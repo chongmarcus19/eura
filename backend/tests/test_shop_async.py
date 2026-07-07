@@ -81,6 +81,47 @@ async def test_await_returns_empty_on_error(monkeypatch):
     assert c._pending_shop is None
 
 
+# --- peek_pending_shop (board R3 P0 — bounded, non-consuming, non-cancelling) ---------
+
+
+async def test_peek_returns_products_without_consuming(monkeypatch):
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "Uniqlo", "title": "Tee"}]))
+    c = _bare_controller()
+    c._fire_shop_search("navy tee", None, "minimalist")
+    await asyncio.sleep(0.05)  # let the fast search complete
+    products = await c.peek_pending_shop(timeout=2)
+    assert products and products[0]["brand"] == "Uniqlo"
+    # Non-consuming: the slot survives so the handler decides when to drop it (review #2).
+    assert c._pending_shop is not None
+
+
+async def test_peek_miss_leaves_task_running_not_cancelled(monkeypatch):
+    # Slow query: peek times out and returns None, but the background task keeps running
+    # (asyncio.wait, not wait_for) so _narrate_pending_shop can narrate on a later turn.
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([{"brand": "X"}], delay=0.3))
+    c = _bare_controller()
+    c._fire_shop_search("q", None, "")
+    task = c._pending_shop["task"]
+    products = await c.peek_pending_shop(timeout=0.05)
+    assert products is None
+    assert not task.cancelled() and not task.done()  # still in flight
+    assert c._pending_shop is not None
+    # And it does complete + narrate on a later turn.
+    got = await c.await_pending_shop(timeout=5)
+    assert got and got[0]["brand"] == "X"
+
+
+async def test_peek_returns_none_on_error_and_no_slot(monkeypatch):
+    monkeypatch.setattr(rec_mod, "recommend_products", _fake_reco([], raises=True))
+    c = _bare_controller()
+    c._fire_shop_search("boom", None, "")
+    await asyncio.sleep(0.05)
+    assert await c.peek_pending_shop(timeout=2) is None  # error slot -> None
+    c._pending_shop = None
+    assert await c.peek_pending_shop(timeout=2) is None  # no slot -> None
+    assert await c.peek_pending_shop(timeout=0) is None  # disabled (0) -> None
+
+
 # --- _narrate_pending_shop gating ----------------------------------------------------
 
 
@@ -182,10 +223,15 @@ async def test_resolve_for_harness_awaits_and_narrates(monkeypatch):
 
     c._narrate_shop_products = _narrate_stub
     c._fire_shop_search("overshirt", None, "")
+    # process_user_request records THIS turn with the bridge before resolve runs (issue #1).
+    c.state.conversation_history.append({"user": "overshirt", "mira": "Let me pull a few options — one sec."})
     resolved = await c.resolve_pending_shop_for_harness("overshirt", timeout=5)
     assert resolved["products"][0]["brand"] == "Uniqlo"
     assert resolved["response"] == "Uniqlo is the move."
     assert c._pending_shop is None  # consumed
+    # Issue #1/#2: history is rewritten to the narration that actually shipped, so a later
+    # "what did you find?" turn sees the products (not the superseded bridge).
+    assert c.state.conversation_history[-1]["mira"] == "Uniqlo is the move."
 
 
 async def test_resolve_for_harness_empty_returns_no_response(monkeypatch):
@@ -263,7 +309,7 @@ async def test_narrate_reads_task_result_if_callback_not_fired_yet():
 # --- Phase 1 handler bridge ----------------------------------------------------------
 
 
-def _async_self():
+def _async_self(peek_products=None, tier1=None):
     s = types.SimpleNamespace()
     s.user_id = "u"
     s.modality = "voice"
@@ -272,16 +318,34 @@ def _async_self():
     # the handler reads state.shop_budget_max, so seed it here as upstream would.
     s.state = types.SimpleNamespace(conversation_history=[], shop_budget_max=300.0)
     fired = {}
-    # dislikes (board #25 Fix D) + narrate_count/over_cap (board commerce P4) are optional/
-    # additive — defaults keep old callers working.
-    s._fire_shop_search = lambda q, b, t, d=None, narrate_count=None, over_cap=False: fired.update(
-        query=q, budget=b, taste=t, dislikes=d, narrate_count=narrate_count, over_cap=over_cap
+    # dislikes (board #25 Fix D) + narrate_count/over_cap (board commerce P4) + gender (board
+    # R3 P1) are optional/additive — defaults keep old callers working.
+    s._fire_shop_search = lambda q, b, t, d=None, narrate_count=None, over_cap=False, gender="men": fired.update(
+        query=q, budget=b, taste=t, dislikes=d, narrate_count=narrate_count, over_cap=over_cap, gender=gender
     )
     s._fired = fired
+
+    # Board R3 P0: the handler reads the profile gender from tier1 and bounded-peeks the
+    # in-flight search. Default: tier1 empty (gender -> men fallback) and peek MISS (cold
+    # query -> bridge). Tests override peek_products to model a warm same-turn hit.
+    s._tier1_memory = tier1 if tier1 is not None else {}
+
+    async def _ensure_tier1_loaded():
+        return None
+
+    s._ensure_tier1_loaded = _ensure_tier1_loaded
+
+    async def _peek(timeout):
+        return peek_products
+
+    s.peek_pending_shop = _peek
+    s._drop_pending_shop = lambda: None
     return s
 
 
-async def test_handler_async_branch_returns_bridge_and_fires(monkeypatch):
+async def test_handler_async_branch_returns_bridge_on_peek_miss(monkeypatch):
+    # Cold query: peek MISSES (search still in flight) -> fall back to the canned bridge,
+    # exactly as before the R3 P0 same-turn change.
     monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
     monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", True)
 
@@ -289,7 +353,7 @@ async def test_handler_async_branch_returns_bridge_and_fires(monkeypatch):
         raise AssertionError("recommend_products should not run inline in async mode")
 
     monkeypatch.setattr(rec_mod, "recommend_products", reco)
-    s = _async_self()
+    s = _async_self(peek_products=None)  # peek miss
     out = await ChatHandlersMixin._handle_shop_for_item(
         s, {"item": "field jacket"}, "find me 5 field jackets under $300", {}
     )
@@ -305,6 +369,87 @@ async def test_handler_async_branch_returns_bridge_and_fires(monkeypatch):
     assert s._fired["narrate_count"] == 5
     assert s._fired["over_cap"] is False
     assert s.state.shop_product_count == 5
+    # board R3 P1 — no profile clothing_gender -> men-first fallback threaded to the fire.
+    assert s._fired["gender"] == "men"
+
+
+async def test_handler_async_branch_narrates_same_turn_on_peek_hit(monkeypatch):
+    # Board R3 P0: warm query -> peek returns products within the window -> narrate INLINE
+    # on the same turn (no bridge), and consume the pending slot via _drop_pending_shop.
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", True)
+
+    products = [{"title": "Rugged Field Jacket", "brand": "Filson", "price": 250, "source": "filson.com"}]
+    s = _async_self(peek_products=products)
+    dropped = {"n": 0}
+    s._drop_pending_shop = lambda: dropped.update(n=dropped["n"] + 1)
+
+    narrated_args = {}
+
+    async def _narrate(query, budget_max, prods, user_input, count=None, over_cap=False):
+        narrated_args.update(query=query, prods=prods, count=count, over_cap=over_cap)
+        return {"response": "The Filson field jacket is the move.", "data": {"products": prods}}
+
+    s._narrate_shop_products = _narrate
+
+    out = await ChatHandlersMixin._handle_shop_for_item(
+        s, {"item": "field jacket"}, "find me a field jacket under $300", {}
+    )
+    # Same-turn product narration in result["response"] (what hume.py speaks) — no bridge,
+    # no shop_pending marker.
+    assert out["response"] == "The Filson field jacket is the move."
+    assert out["data"]["products"] == products
+    assert "shop_pending" not in out["data"]
+    # Slot consumed AFTER narration (review #2): exactly one _drop_pending_shop call.
+    assert dropped["n"] == 1
+    assert narrated_args["prods"] == products
+
+
+async def test_peek_hit_reads_profile_gender_and_p5_offer(monkeypatch):
+    # Board R3 P1 + P5: profile clothing_gender=women threads to the fire, AND a multi-item
+    # request stashes the second garment BEFORE the peek, so the shared narrator can offer it.
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", True)
+
+    products = [{"title": "Cropped Tee", "brand": "Everlane", "price": 40, "source": "everlane.com"}]
+    s = _async_self(peek_products=products, tier1={"known_facts": {"clothing_gender": "women"}})
+
+    async def _narrate(query, budget_max, prods, user_input, count=None, over_cap=False):
+        # The real narrator reads self.state.shop_pending_item; assert the P5 stash is set
+        # by the time narration runs (it is set before the peek).
+        assert s.state.shop_pending_item is not None
+        return {"response": "This tee works.", "data": {"products": prods}}
+
+    s._narrate_shop_products = _narrate
+
+    await ChatHandlersMixin._handle_shop_for_item(s, {"item": "tee"}, "find me a tee and some shorts", {})
+    # Gender read from the profile (not the men-first fallback).
+    assert s._fired["gender"] == "women"
+    # P5: the second garment ("shorts") was stashed for the auto-offer, and the first search
+    # is the clean first item (not the blended phrase).
+    assert "short" in (s.state.shop_pending_item or "").lower()
+    assert s._fired["query"] == "tee"
+
+
+async def test_peek_hit_narration_throw_bridges_and_keeps_slot(monkeypatch):
+    # Review #2: if inline narration raises, the handler degrades to the bridge and does NOT
+    # drop the slot — the completed background result narrates on the next turn.
+    monkeypatch.setattr(cfg, "EURA_SHOP_ENABLED", True)
+    monkeypatch.setattr(cfg, "EURA_SHOP_ASYNC", True)
+
+    s = _async_self(peek_products=[{"title": "Tee", "brand": "Uniqlo"}])
+    dropped = {"n": 0}
+    s._drop_pending_shop = lambda: dropped.update(n=dropped["n"] + 1)
+
+    async def _boom(*a, **k):
+        raise RuntimeError("narration model timeout")
+
+    s._narrate_shop_products = _boom
+
+    out = await ChatHandlersMixin._handle_shop_for_item(s, {"item": "tee"}, "find me a tee", {})
+    assert out["data"] == {"shop_pending": True, "query": "tee"}  # bridge fallback
+    assert out["response"]
+    assert dropped["n"] == 0  # slot NOT consumed -> next-turn narration recovers
 
 
 # --- shop_search_empty flag (board commerce P2/P3) -----------------------------------

@@ -272,6 +272,29 @@ async def test_handler_happy_path(monkeypatch):
     assert captured["kw"]["budget_max"] == 300.0
 
 
+async def test_sync_path_threads_profile_gender(monkeypatch):
+    """Board R3 P1: on the SYNC path (EURA_SHOP_ASYNC=0, the rollback path), the profile's
+    clothing_gender is read from tier1 known_facts and threaded into recommend_products —
+    not hardcoded men. (The men-first fallback + no-crash-on-tier1-failure is already pinned
+    by test_handler_happy_path, whose fake has no _ensure_tier1_loaded.)"""
+    captured = {}
+
+    async def reco(query, **kw):
+        captured["gender"] = kw.get("gender")
+        return [{"title": "T", "brand": "B", "price": "$90", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+
+    async def _tier1():
+        return None
+
+    me._ensure_tier1_loaded = _tier1
+    me._tier1_memory = {"known_facts": {"clothing_gender": "women"}}
+    await ChatHandlersMixin._handle_shop_for_item(me, {"item": "sweater"}, "find me a sweater", {})
+    assert captured["gender"] == "women"
+
+
 async def test_handler_empty_query_asks(monkeypatch):
     async def reco(query, **kw):
         raise AssertionError("search should not run on an empty query")
