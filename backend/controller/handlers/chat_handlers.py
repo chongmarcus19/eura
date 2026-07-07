@@ -1721,5 +1721,10 @@ Hard-to-pair items: {orphan_desc}.
         # empty stash), so commerce_purchase does NOT render on this narration turn — only on the
         # follow-up. Shared narration path: covers the sync, async, and harness entry points.
         self.state.last_shop_products = _compact_shop_products(products)
+        # Board R3 P2 — stash the cleaned query so the NEXT turn can resolve an adjustment
+        # ("cheaper", "in olive", "show me more") by modifying THIS type instead of re-extracting
+        # from a context-less utterance. Same shared narrator -> carries on all three result paths
+        # (inline peek-success, sync, async next-turn); only successful searches overwrite it.
+        self.state.last_shop_query = query
 
         return {"response": response_text, "data": {"products": products, "query": query, "budget_max": budget_max}}

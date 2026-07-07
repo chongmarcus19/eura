@@ -312,6 +312,22 @@ async def test_handler_happy_path(monkeypatch):
     assert captured["kw"]["budget_max"] == 300.0
 
 
+async def test_handler_stashes_last_shop_query(monkeypatch):
+    """Board R3 P2: a successful narrated search stashes the cleaned query on session state so
+    the next turn can resolve an adjustment against it."""
+
+    async def reco(query, **kw):
+        return [{"title": "T", "brand": "B", "price": "$90", "source": "s", "image_url": "i", "product_url": "u"}]
+
+    _patch_common(monkeypatch, reco)
+    me = _fake_self()
+    me.state.last_shop_query = None
+    await ChatHandlersMixin._handle_shop_for_item(
+        me, {"item": "rugged utility jacket"}, "find me a rugged utility jacket", {}
+    )
+    assert me.state.last_shop_query == "rugged utility jacket"
+
+
 async def test_handler_reinjects_dropped_modifiers(monkeypatch):
     """Board R3 P5 end-to-end: when the classifier `item` over-collapses ('dark knit sweaters'
     -> 'sweaters'), the handler re-injects the dropped modifiers from the utterance before
