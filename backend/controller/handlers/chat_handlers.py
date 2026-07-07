@@ -1481,10 +1481,23 @@ Hard-to-pair items: {orphan_desc}.
         except Exception as e:
             logger.warning(f"shop_for_item: dislikes load failed (non-critical): {e}")
 
+        # Gender lane (board R3 P1): read the profile's clothing_gender from tier1 known_facts
+        # (identity-only flat JSON) so the search is scoped to the account, not hardcoded men.
+        # Men-first fallback when unset (launch posture); resolve_query_gender still applies any
+        # explicit cross-gender utterance cue ("mens flannel") on top, for that query only.
+        gender = "men"
+        try:
+            await self._ensure_tier1_loaded()
+            kf = (getattr(self, "_tier1_memory", None) or {}).get("known_facts") or {}
+            gender = kf.get("clothing_gender") or "men"
+        except Exception as e:
+            logger.warning(f"shop_for_item: gender load failed (non-critical, using men): {e}")
+
         if EURA_SHOP_ASYNC:
-            # Phase 1 (board #20): fire the search in the background and return a fast
-            # canned bridge immediately. Products narrate on a later, narration-compatible
-            # turn via MiraController._narrate_pending_shop (or the eura_mcp option-a await).
+            # Phase 1 (board #20): fire the search in the background. Board R3 P0: then
+            # bounded-peek for products so the common (warm SerpAPI) case narrates in the
+            # SAME turn; only a cold query (>EURA_SHOP_INFLIGHT_AWAIT_SEC) falls back to the
+            # canned bridge + later _narrate_pending_shop turn.
             self._fire_shop_search(
                 query,
                 budget_max,
@@ -1492,7 +1505,32 @@ Hard-to-pair items: {orphan_desc}.
                 dislikes,
                 narrate_count=requested_count,
                 over_cap=shop_over_cap,
+                gender=gender,
             )
+            from utils.config import EURA_SHOP_INFLIGHT_AWAIT_SEC
+
+            products = await self.peek_pending_shop(EURA_SHOP_INFLIGHT_AWAIT_SEC)  # non-consuming
+            if products:
+                try:
+                    # Same-turn narration via the SHARED narrator — so the P5 second-item auto-offer
+                    # (reads self.state.shop_pending_item) and the last_shop_products stash both fire
+                    # here exactly as they do on the sync / next-turn paths.
+                    narrated = await self._narrate_shop_products(
+                        query, budget_max, products, user_input, count=requested_count, over_cap=shop_over_cap
+                    )
+                    # Consume the slot ONLY after narration succeeds (review #2): the task is already
+                    # done() so this just clears the slot (no cancel).
+                    self._drop_pending_shop()
+                    return {
+                        "response": narrated["response"],
+                        "data": {"products": products, "query": query, "budget_max": budget_max},
+                    }
+                except Exception as e:
+                    # Narration threw: fall through to the bridge WITHOUT dropping the slot, so the
+                    # completed background result is narrated on the next turn via _narrate_pending_shop.
+                    logger.warning(f"shop_for_item: inline narration failed, bridging (results kept): {e}")
+            # Cold query (or inline-narration failure): bridge now; the background task +
+            # next-turn _narrate_pending_shop stand.
             idx = len(getattr(self.state, "conversation_history", []) or []) % len(_SHOP_BRIDGE_LINES)
             return {"response": _SHOP_BRIDGE_LINES[idx], "data": {"shop_pending": True, "query": query}}
 
@@ -1504,7 +1542,7 @@ Hard-to-pair items: {orphan_desc}.
             products = await recommend_products(
                 query,
                 taste_identity=taste_identity,
-                gender="men",
+                gender=gender,
                 budget_max=budget_max,
                 dislikes=dislikes,
                 top_n=5,
