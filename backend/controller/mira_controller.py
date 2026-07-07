@@ -6,6 +6,7 @@ Handles user interactions, intent classification, workflow execution, and respon
 import asyncio
 import json
 import logging
+import re
 import sys
 import time
 from datetime import datetime
@@ -22,7 +23,7 @@ sys.path.insert(0, str(backend_path))
 # Import memory model
 from api.models import UserMemoryModel
 from controller.clarification import ClarificationMixin
-from controller.handlers.chat_handlers import ChatHandlersMixin, _parse_shop_budget
+from controller.handlers.chat_handlers import _ADJ_VIBE_RE, ChatHandlersMixin, _parse_shop_budget
 from controller.handlers.closet_handlers import ClosetHandlersMixin
 from controller.handlers.generation_handlers import GenerationHandlersMixin
 from controller.handlers.rating_handlers import RatingHandlersMixin
@@ -56,6 +57,7 @@ from controller.taste_context import TasteContextMixin
 from services.llm import OpenAIClient
 
 # Import database
+from services.mart.garment_vocab import COLOR_MODIFIERS, MATERIAL_MODIFIERS
 from services.storage import ClosetDatabase
 
 # Tavily live-search enrichment (optional, fallback-safe — no-ops when unconfigured).
@@ -190,6 +192,52 @@ def _should_keep_in_coaching(intent: str, fsm_state, user_input: str) -> bool:
     return (
         intent in ("general_chat", "small_talk") and fsm_state in _COACHING_STATES and not _is_clean_close(user_input)
     )
+
+
+# Board R4 P2 — promote a coaching-classified ATTRIBUTE-SWAP follow-up back into a shop
+# search. After a shop turn (self.state.last_shop_query set), an utterance like "do they have
+# that in leather?" / "any of those in navy?" swaps a material/color/vibe on the PRIOR item but,
+# lacking an explicit search verb, classifies as coaching (suggest_improvements / fashion_question
+# / check_compatibility). It then never reaches the shop handler where _maybe_adjust_prior_query
+# rebuilds the query from last_shop_query. This guard flips ONLY these routable non-shop intents
+# to shop_for_item. `coaching_read` is deliberately excluded — it is a persona-client label, not
+# in the handler dispatch map, so it never routes as a primary intent.
+_SHOP_PROMOTE_ELIGIBLE = frozenset({"suggest_improvements", "fashion_question", "check_compatibility"})
+
+# The swap attribute (material/color) must appear inside an ADJUSTMENT FRAME so an opinion turn
+# ("is leather worth it?") or a facts turn ("do they have good reviews?") does NOT promote — the
+# attribute is bound to the framing in each pattern, never matched bare. Vibe/aesthetic shifts
+# ("something more streetwear", "make it warmer") are handled by the "more X" pattern + the
+# vibe-lead-in fallback below. Reuses garment_vocab's modifier sets and chat_handlers' _ADJ_VIBE_RE.
+_ADJ_ATTR = "|".join(sorted(MATERIAL_MODIFIERS | COLOR_MODIFIERS, key=len, reverse=True))
+_ADJ_PROMOTE_RES = (
+    re.compile(rf"\b(?:in|with)\s+(?:{_ADJ_ATTR})\b", re.IGNORECASE),
+    re.compile(rf"\b(?:{_ADJ_ATTR})\s+(?:one|ones|version|option|options|pair)\b", re.IGNORECASE),
+    re.compile(rf"\b(?:what|how)\s+about\s+(?:a\s+|an\s+|in\s+|some\s+)?(?:{_ADJ_ATTR})\b", re.IGNORECASE),
+    re.compile(rf"\bbut\s+(?:in\s+)?(?:{_ADJ_ATTR})\b", re.IGNORECASE),
+    re.compile(rf"\bgot\s+any\s+(?:in\s+)?(?:{_ADJ_ATTR})\b", re.IGNORECASE),
+    re.compile(rf"\bany\s+(?:of\s+(?:those|them)\s+)?(?:in\s+)?(?:{_ADJ_ATTR})\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:something|anything|make it|want it|want something|go|get)\s+"
+        r"(?:a bit\s+|a little\s+)?more\s+[a-z][a-z\-]+\b",
+        re.IGNORECASE,
+    ),
+)
+_ADJ_VIBE_LEADIN_RE = re.compile(r"\b(?:something|make it|want it|a bit|a little)\b", re.IGNORECASE)
+
+
+def _is_shop_adjustment(user_input: str) -> bool:
+    """Board R4 P2. True when `user_input` adjusts a PRIOR shop result by swapping an attribute
+    (material/color/vibe/aesthetic) rather than asking an opinion or naming a fresh, unrelated
+    intent. Gates the shop-promotion guard: 'do they have that in leather?' -> True, but
+    'is leather worth it?' / 'do they have good reviews?' -> False. A garment noun is intentionally
+    NOT a disqualifier (the board's own example is 'do they have anything like that in leather? I
+    kinda want a leather bomber') — the attribute-in-frame patterns already separate a swap from a
+    bare desire like 'I kinda want a leather jacket'."""
+    text = (user_input or "").lower()
+    if any(rx.search(text) for rx in _ADJ_PROMOTE_RES):
+        return True
+    return bool(_ADJ_VIBE_LEADIN_RE.search(text) and _ADJ_VIBE_RE.search(text))
 
 
 def _history_has_substantive_intent(history) -> bool:
@@ -807,6 +855,27 @@ class MiraController(
                         f"from={intents[0]['intent']} | to=fashion_question | fsm={self.fsm.state.value}"
                     )
                     intents[0]["intent"] = "fashion_question"
+
+                # Board R4 P2 — promote an attribute-swap follow-up back to a shop search. Runs
+                # AFTER coaching_route_keep so it can also rescue a turn that block just remapped to
+                # fashion_question (fashion_question is in _SHOP_PROMOTE_ELIGIBLE). Fires only when a
+                # prior shop query exists AND the utterance carries a genuine swap frame — so
+                # "do they have that in leather?" enters the shop handler (where
+                # _maybe_adjust_prior_query rebuilds from last_shop_query) while "is leather worth
+                # it?" stays coaching. Exempt the offer-confirm / purchase turns already special-cased.
+                if (
+                    intents
+                    and not _is_offer_confirm
+                    and not _is_purchase
+                    and intents[0]["intent"] in _SHOP_PROMOTE_ELIGIBLE
+                    and getattr(self.state, "last_shop_query", None)
+                    and _is_shop_adjustment(user_input)
+                ):
+                    logger.info(
+                        f"[PIPELINE] stage=adjustment_promote | session={self.state.session_id} | "
+                        f"from={intents[0]['intent']} | to=shop_for_item | prior={self.state.last_shop_query!r}"
+                    )
+                    intents[0]["intent"] = "shop_for_item"
 
                 # Board Problem 6 — one-turn TTL for a proactive offer. If an offer was live
                 # coming into this turn (snapshot) but the user did NOT confirm it this turn, clear
