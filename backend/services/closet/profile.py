@@ -32,6 +32,11 @@ from typing import Any, Protocol
 from services.closet.extract import extract_seen_items
 from services.closet.persist import persist_seen_item
 
+# Cap on conversational_entries pulled into `preferences`: the reader used to return EVERY
+# row, which floods the need-gen prompt for chatty users (plan §4.1b). Take the most RECENT
+# N wardrobe mentions — recency is the better signal for what the user cares about now.
+READ_PREFERENCES_CAP = 40
+
 
 # --------------------------------------------------------------------------- #
 # Pure projection helpers (unit-tested directly)                              #
@@ -124,6 +129,11 @@ class ProfileReader(Protocol):
         """ACTIVE closet_items rows (seen + heard), each a dict with name/category/subcategory/color."""
         ...
 
+    def read_color_palette(self, user_id: str) -> dict[str, Any] | None:
+        """`users.color_palette` (season/undertone/best_colors), or None. OPTIONAL — the caller
+        guards with getattr so older readers (sandbox/sim fakes) without it still work."""
+        ...
+
 
 def update_profile_from_images(
     user_id: str,
@@ -157,12 +167,19 @@ def update_profile_from_images(
     owns_rows = reader.read_owns(user_id) or []
     owns, owns_prov = compose_owns(owns_rows)
 
+    # color_palette is a SOFT lean (need_generator._color_guidance); read it when the reader
+    # supports it. getattr-guarded so pre-existing readers (sandbox/sim fakes) don't break —
+    # None degrades to a byte-identical palette-less prompt. (season/weather deferred per §3.5.)
+    read_cp = getattr(reader, "read_color_palette", None)
+    color_palette = read_cp(user_id) if callable(read_cp) else None
+
     profile: dict[str, Any] = {
         "gender": identity.get("gender") or "men",
         "taste_identity": flatten_taste_identity(identity.get("taste_identity")),
         "preferences": list(reader.read_preferences(user_id) or []),
         "rejections": list(reader.read_rejections(user_id) or []),
         "owns": owns,
+        "color_palette": color_palette,
         "_projection": {
             "owns_provenance": owns_prov,
             "owns_rows": len(owns_rows),
@@ -202,8 +219,19 @@ class DbProfileReader:
         db = self._database()
         with db.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT text FROM conversational_entries WHERE user_id = %s", (user_id,))
+            # Most-recent N only (plan §4.1b) — the unbounded read floods the prompt for
+            # chatty users. created_at DESC so the cap keeps the freshest wardrobe mentions.
+            cursor.execute(
+                "SELECT text FROM conversational_entries WHERE user_id = %s ORDER BY created_at DESC LIMIT %s",
+                (user_id, READ_PREFERENCES_CAP),
+            )
             return [row["text"] for row in cursor.fetchall() if row.get("text")]
+
+    def read_color_palette(self, user_id: str) -> dict[str, Any] | None:
+        db = self._database()
+        user = db.get_user(user_id) or {}
+        palette = user.get("color_palette")
+        return palette if isinstance(palette, dict) else None
 
     def read_rejections(self, user_id: str) -> list[str]:
         db = self._database()

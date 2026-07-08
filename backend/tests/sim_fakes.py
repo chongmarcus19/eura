@@ -166,11 +166,16 @@ class FakeReader:
         self.identity: dict[str, dict[str, Any]] = {}
         self.preferences: dict[str, list[str]] = {}
         self.rejections: dict[str, list[str]] = {}
+        self.color_palette: dict[str, dict[str, Any]] = {}
 
-    def seed(self, user_id: str, *, gender="men", taste_identity=None, preferences=None, rejections=None):
+    def seed(
+        self, user_id: str, *, gender="men", taste_identity=None, preferences=None, rejections=None, color_palette=None
+    ):
         self.identity[user_id] = {"gender": gender, "taste_identity": taste_identity}
         self.preferences[user_id] = list(preferences or [])
         self.rejections[user_id] = list(rejections or [])
+        if color_palette is not None:
+            self.color_palette[user_id] = color_palette
 
     def read_identity(self, user_id: str) -> dict[str, Any]:
         return self.identity.get(user_id, {"gender": "men", "taste_identity": None})
@@ -183,6 +188,9 @@ class FakeReader:
 
     def read_owns(self, user_id: str) -> list[dict[str, Any]]:
         return [r for r in self.closet.rows.get(user_id, []) if r.get("lifecycle_state") == "ACTIVE"]
+
+    def read_color_palette(self, user_id: str) -> dict[str, Any] | None:
+        return self.color_palette.get(user_id)
 
 
 # --------------------------------------------------------------------------- #

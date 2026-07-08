@@ -44,6 +44,36 @@ def test_projection_only_reads_db_when_images_empty():
     assert profile["_projection"]["ingested"] == 0  # pure projection, no CV
 
 
+def test_color_palette_flows_into_profile():
+    closet = FakeCloset()
+    reader = FakeReader(closet)
+    uid = "ucp"
+    palette = {"season": "autumn", "undertone": "warm", "best_colors": ["olive", "rust"]}
+    reader.seed(uid, color_palette=palette)
+    profile = update_profile_from_images(uid, [], reader=reader)
+    assert profile["color_palette"] == palette
+
+
+def test_color_palette_none_when_reader_lacks_method():
+    # Backward-compat: a ProfileReader predating read_color_palette must still work — the
+    # getattr guard yields color_palette=None (byte-identical palette-less prompt).
+    class LegacyReader:
+        def read_identity(self, u):
+            return {"gender": "men", "taste_identity": "clean"}
+
+        def read_preferences(self, u):
+            return []
+
+        def read_rejections(self, u):
+            return []
+
+        def read_owns(self, u):
+            return []
+
+    profile = update_profile_from_images("u", [], reader=LegacyReader())
+    assert profile["color_palette"] is None
+
+
 def test_blank_projection_yields_empty_taste_and_seen_owns():
     closet = FakeCloset()
     reader = FakeReader(closet)
