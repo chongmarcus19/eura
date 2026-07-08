@@ -52,9 +52,19 @@ def _rotate_picks(
 
 def _flat(p: dict[str, Any]) -> dict[str, Any]:
     return {
+        # product_id is what the APP keys bookmarks (mart_bookmarks PK), analytics, and
+        # MartProduct on (§4.1c). SerpAPI provides it (search_service.py:249) and
+        # Product.to_dict carries it (engine.py:90) — it was silently dropped here. Carry
+        # it (+ currency/rating/reviews) through so the REST serializer has a real id;
+        # additive, so every existing by-key consumer + the frozen A/B measurement is
+        # untouched. See docs/plans/EURA_MART_SLICE1_RESPONSE_CONTRACT.md.
+        "product_id": p.get("product_id"),
         "title": p.get("title"),
         "brand": p.get("brand"),
         "price": p.get("price"),
+        "price_currency": p.get("price_currency"),
+        "rating": p.get("rating"),
+        "reviews": p.get("reviews"),
         "source": p.get("source"),
         "url": p.get("product_url") or p.get("url"),
         "image_url": p.get("image_url"),
