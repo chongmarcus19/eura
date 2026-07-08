@@ -351,51 +351,46 @@ def build_gap_feed(
 
 @router.get("/feed")
 async def get_feed(
-    max_per_gap: int = Query(3, ge=1, le=10),
-    page: int = Query(1, ge=1, le=MAX_PAGE),
     current_user: dict = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """
-    Main shopping feed. Auto-detects starter vs gap mode based on closet size.
-    Starter mode (< 20 items): essential wardrobe foundations.
-    Gap mode (>= 20 items): products to fill identified wardrobe gaps.
+    """The Mart feed — the harness engine's proactive drop for the real user (Slice 1a).
 
-    Pagination: page 1-2 = first gap set with different products,
-    page 3-4 = next gap set. Capped at page 4.
+    This is now ONE window into the shared engine (services/mart/harness/) via the shared Mart
+    factory — the same engine the mart_mcp tools drive — replacing the retired inline
+    gap/starter search builders. Taste-first: works with ZERO closet signal (closet is optional
+    enrichment, never a gate).
+
+    Cadence = a STABLE DROP (CD #207 P0-B): build once on the first open (an LLM call + ~8
+    SerpAPI searches), persist it in users.mart_state, and serve the stored drop instantly on
+    every open after. It does NOT rebuild per open (CD #294: that would burn cost and advance
+    the no-repeat window before the user acts). Explicit regen / feedback = Slice 2.
+    Query params are ignored (pagination retired — one drop, no pages).
     """
+    from services.mart.app_feed import build_app_feed_response
+    from services.mart.mart_factory import build_mart_for_user
+
+    user_id = current_user["user_id"]
     try:
-        user_id = current_user["user_id"]
-        count = _get_closet_count(user_id)
-        mode = "gap" if count >= MODE_THRESHOLD else "starter"
+        # Load the persisted drop (Option A, users.mart_state). None/featureless -> first build.
+        state = await asyncio.to_thread(db.get_mart_state, user_id)
+        needs_build = not (isinstance(state, dict) and state.get("feed"))
+        logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop={not needs_build}")
 
-        logger.info(f"[Mart] Feed request - user={user_id[:8]}, mode={mode}, closet={count}, page={page}")
+        # Project the real user's DB profile (1b translator) + construct the Mart (canonical
+        # prod config). DB reads are sync -> off the event loop.
+        mart = await asyncio.to_thread(build_mart_for_user, user_id, db=db, state=state)
 
-        style_dna, user_preferences, user_profile = _load_user_context(user_id)
-        favorite_brands = db.get_favorite_brand_names(user_id)
+        # Build only if there's no stored drop; otherwise serve the hydrated one as-is.
+        await mart.ensure_feed()
 
-        if mode == "starter":
-            result = await asyncio.to_thread(
-                build_starter_feed,
-                user_id,
-                style_dna,
-                user_preferences,
-                max_per_essential=max_per_gap,
-                page=page,
-                favorite_brands=favorite_brands,
-            )
-        else:
-            result = await asyncio.to_thread(
-                build_gap_feed,
-                user_id,
-                style_dna,
-                user_preferences,
-                user_profile,
-                max_per_gap=max_per_gap,
-                page=page,
-                favorite_brands=favorite_brands,
-            )
+        # Persist the freshly built drop so the next open is instant and the no-repeat window
+        # only advances on a real build. Skip the redundant write when we served a stored drop.
+        if needs_build:
+            await asyncio.to_thread(db.save_mart_state, user_id, mart.snapshot()["ledger"])
 
-        return {"success": True, "data": result}
+        closet_size = await asyncio.to_thread(db.count_active_items, user_id)
+        data = build_app_feed_response(mart.feed, closet_size=closet_size)
+        return {"success": True, "data": data}
 
     except HTTPException:
         raise
