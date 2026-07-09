@@ -167,15 +167,31 @@ class FakeReader:
         self.preferences: dict[str, list[str]] = {}
         self.rejections: dict[str, list[str]] = {}
         self.color_palette: dict[str, dict[str, Any]] = {}
+        # RAW user_style_dna JSONB (finding #5) — dict|list|None, exactly as the live query returns.
+        self.style_preferences: dict[str, Any] = {}
+        self.color_preferences: dict[str, Any] = {}
 
     def seed(
-        self, user_id: str, *, gender="men", taste_identity=None, preferences=None, rejections=None, color_palette=None
+        self,
+        user_id: str,
+        *,
+        gender="men",
+        taste_identity=None,
+        preferences=None,
+        rejections=None,
+        color_palette=None,
+        style_preferences=None,
+        color_preferences=None,
     ):
         self.identity[user_id] = {"gender": gender, "taste_identity": taste_identity}
         self.preferences[user_id] = list(preferences or [])
         self.rejections[user_id] = list(rejections or [])
         if color_palette is not None:
             self.color_palette[user_id] = color_palette
+        if style_preferences is not None:
+            self.style_preferences[user_id] = style_preferences
+        if color_preferences is not None:
+            self.color_preferences[user_id] = color_preferences
 
     def read_identity(self, user_id: str) -> dict[str, Any]:
         return self.identity.get(user_id, {"gender": "men", "taste_identity": None})
@@ -191,6 +207,9 @@ class FakeReader:
 
     def read_color_palette(self, user_id: str) -> dict[str, Any] | None:
         return self.color_palette.get(user_id)
+
+    def read_style_dna(self, user_id: str) -> dict[str, Any]:
+        return {"style": self.style_preferences.get(user_id), "colors": self.color_preferences.get(user_id)}
 
 
 # --------------------------------------------------------------------------- #

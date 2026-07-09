@@ -5,7 +5,14 @@ from __future__ import annotations
 import pytest
 from sim_fakes import FakeCloset, FakeReader, photo_bytes
 
-from services.closet.profile import compose_owns, flatten_taste_identity, update_profile_from_images
+from services.closet.profile import (
+    STYLE_PREFERENCES_CAP,
+    collect_color_preferences,
+    collect_style_preferences,
+    compose_owns,
+    flatten_taste_identity,
+    update_profile_from_images,
+)
 from services.sim.harness.sourcer import SourcedImage
 
 
@@ -116,6 +123,160 @@ def test_ingest_requires_deps_when_images_present():
     reader = FakeReader(FakeCloset())
     with pytest.raises(ValueError, match="ingest_deps required"):
         update_profile_from_images("u", [b"x"], reader=reader)
+
+
+# --------------------------------------------------------------------------- #
+# finding #5: user_style_dna affinities (what the user LOVES)                  #
+# --------------------------------------------------------------------------- #
+def test_collect_style_preferences_shapes():
+    # dict shape (the schema default, migration 009): only the TERM-like sub-lanes are read.
+    raw = {
+        "fit_preference": "relaxed",
+        "silhouette_preferences": ["high-waisted", "structured"],
+        "material_preferences": [None, "", 7, "linen"],  # None/blank/non-str dropped
+        # excluded lanes ↓
+        "formality_range": {"low": "casual", "high": "smart_casual"},
+        "style_trajectory": "started new job, wants more polished looks",
+    }
+    terms = collect_style_preferences(raw)
+    assert "relaxed" in terms and "high-waisted" in terms and "linen" in terms
+    assert None not in terms and "" not in terms and 7 not in terms
+    # `formality_range` is a RANGE on a different axis — its endpoints are not style preferences.
+    assert "casual" not in terms and "smart_casual" not in terms
+    # `style_trajectory` is PROSE — a sentence must never be injected as a preference term.
+    assert not any("started new job" in t for t in terms)
+    # an unknown sub-lane added to the JSONB later must not silently leak in (allowlist, not denylist)
+    assert collect_style_preferences({"some_future_key": ["leak"]}) == []
+    # list shape and None both work without raising.
+    assert collect_style_preferences(["clean", "minimal"]) == ["clean", "minimal"]
+    assert collect_style_preferences(None) == []
+
+
+def test_collect_color_preferences_excludes_avoids():
+    raw = {
+        "gravitates_toward": ["olive", "navy"],
+        "avoids": ["neon", "pastels"],  # NEGATIVE — must NOT land in best_colors
+        "favorite_combos": [["navy", "cream"], ["black", "olive"]],
+    }
+    colors = collect_color_preferences(raw)
+    assert "olive" in colors and "navy" in colors and "cream" in colors and "black" in colors
+    assert "neon" not in colors and "pastels" not in colors
+    # allowlist: a future negative sub-lane can't leak into best_colors either
+    assert collect_color_preferences({"seasonal_avoids": ["neon"]}) == []
+    # case-insensitive dedup, first-seen order preserved (navy/olive appear once).
+    assert colors == _dedup_preserve(colors)
+    # list shape and None both work.
+    assert collect_color_preferences(["rust", "rust", "RUST"]) == ["rust"]
+    assert collect_color_preferences(None) == []
+
+
+def _dedup_preserve(xs):
+    seen, out = set(), []
+    for x in xs:
+        k = x.lower()
+        if k not in seen:
+            seen.add(k)
+            out.append(x)
+    return out
+
+
+def test_style_preferences_land_in_preferences_after_conversational():
+    closet = FakeCloset()
+    reader = FakeReader(closet)
+    uid = "usd"
+    reader.seed(
+        uid,
+        preferences=["earthy", "muted tones"],  # conversational
+        style_preferences={"fit_preference": "relaxed", "silhouette_preferences": ["structured"]},
+    )
+    profile = update_profile_from_images(uid, [], reader=reader)
+    # conversational FIRST, style_dna terms appended after.
+    assert profile["preferences"][:2] == ["earthy", "muted tones"]
+    assert "relaxed" in profile["preferences"] and "structured" in profile["preferences"]
+
+
+def test_color_preferences_land_in_best_colors_not_preferences():
+    closet = FakeCloset()
+    reader = FakeReader(closet)
+    uid = "ucolor"
+    reader.seed(uid, color_preferences={"gravitates_toward": ["olive", "rust"], "avoids": ["neon"]})
+    profile = update_profile_from_images(uid, [], reader=reader)
+    assert profile["color_palette"]["best_colors"] == ["olive", "rust"]
+    # color goes to the COLOR channel, NEVER the style lane; avoids excluded everywhere here.
+    assert "olive" not in profile["preferences"] and "rust" not in profile["preferences"]
+    assert "neon" not in profile["color_palette"]["best_colors"]
+
+
+def test_color_preferences_merge_preserves_season_undertone():
+    closet = FakeCloset()
+    reader = FakeReader(closet)
+    uid = "umerge"
+    reader.seed(
+        uid,
+        color_palette={"season": "autumn", "undertone": "warm", "best_colors": ["olive"]},
+        color_preferences={"gravitates_toward": ["rust", "Olive"]},  # 'Olive' dedups with 'olive'
+    )
+    profile = update_profile_from_images(uid, [], reader=reader)
+    cp = profile["color_palette"]
+    assert cp["season"] == "autumn" and cp["undertone"] == "warm"  # not clobbered
+    assert cp["best_colors"] == ["olive", "rust"]  # UNION, case-insensitive dedup, order preserved
+
+
+def test_color_preferences_with_null_palette_builds_valid_palette():
+    closet = FakeCloset()
+    reader = FakeReader(closet)
+    uid = "unull"
+    # No users.color_palette seeded -> read_color_palette returns None; color_preferences alone
+    # must still yield a valid palette carrying just best_colors.
+    reader.seed(uid, color_preferences={"gravitates_toward": ["camel", "cream"]})
+    profile = update_profile_from_images(uid, [], reader=reader)
+    assert profile["color_palette"] == {"best_colors": ["camel", "cream"]}
+
+
+def test_style_dna_reader_without_method_still_builds():
+    # A reader predating read_style_dna (only the pre-finding-#5 methods) must not crash.
+    class LegacyReader:
+        def read_identity(self, u):
+            return {"gender": "men", "taste_identity": "clean"}
+
+        def read_preferences(self, u):
+            return ["earthy"]
+
+        def read_rejections(self, u):
+            return []
+
+        def read_owns(self, u):
+            return []
+
+    profile = update_profile_from_images("u", [], reader=LegacyReader())
+    assert profile["preferences"] == ["earthy"]  # byte-identical: no style_dna folded in
+    assert profile["color_palette"] is None
+
+
+def test_no_style_dna_is_byte_identical():
+    # A seeded reader with NO style/color preferences must project exactly as before finding #5.
+    closet = FakeCloset()
+    reader = FakeReader(closet)
+    uid = "uempty"
+    reader.seed(uid, preferences=["earthy"], color_palette={"season": "winter", "best_colors": ["navy"]})
+    profile = update_profile_from_images(uid, [], reader=reader)
+    assert profile["preferences"] == ["earthy"]
+    assert profile["color_palette"] == {"season": "winter", "best_colors": ["navy"]}
+
+
+def test_style_preferences_cap_enforced():
+    closet = FakeCloset()
+    reader = FakeReader(closet)
+    uid = "ucap"
+    conversational = [f"conv{i}" for i in range(5)]
+    huge = [f"style{i}" for i in range(STYLE_PREFERENCES_CAP + 25)]
+    reader.seed(uid, preferences=conversational, style_preferences={"silhouette_preferences": huge})
+    profile = update_profile_from_images(uid, [], reader=reader)
+    # conversational preserved whole; style contribution capped at STYLE_PREFERENCES_CAP.
+    assert profile["preferences"][:5] == conversational
+    style_folded = profile["preferences"][5:]
+    assert len(style_folded) == STYLE_PREFERENCES_CAP
+    assert style_folded == huge[:STYLE_PREFERENCES_CAP]
 
 
 def _seen(uid, **kw):

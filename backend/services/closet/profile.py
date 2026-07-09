@@ -37,6 +37,14 @@ from services.closet.persist import persist_seen_item
 # N wardrobe mentions — recency is the better signal for what the user cares about now.
 READ_PREFERENCES_CAP = 40
 
+# Sub-budget for `user_style_dna.style_preferences` terms folded into the preference lane
+# (finding #5). Derived from READ_PREFERENCES_CAP so the two caps move together. Conversational
+# mentions (already capped at READ_PREFERENCES_CAP, recency-ordered) come FIRST and survive whole;
+# style_dna terms append AFTER, bounded here so a pathological style_preferences blob can neither
+# flood the need-gen prompt nor crowd out the conversational lane. Combined `preferences` is
+# therefore bounded at READ_PREFERENCES_CAP * 1.5 (40 + 20 = 60).
+STYLE_PREFERENCES_CAP = READ_PREFERENCES_CAP // 2
+
 
 # --------------------------------------------------------------------------- #
 # Pure projection helpers (unit-tested directly)                              #
@@ -53,6 +61,89 @@ def flatten_taste_identity(taste: Any) -> str:
             if isinstance(val, str) and val.strip():
                 return val.strip()
     return ""
+
+
+def _dedup_ci(terms: Any) -> list[str]:
+    """Case-insensitive dedup preserving first-seen order; drops blanks and non-str members.
+    First-seen wins, so the original casing of the earliest occurrence is kept."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for t in terms or []:
+        if not isinstance(t, str):
+            continue
+        s = t.strip()
+        if not s:
+            continue
+        key = s.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(s)
+    return out
+
+
+def _iter_str_leaves(value: Any) -> list[str]:
+    """Flatten a JSONB blob (list | dict | str | scalar | None) into its non-blank string leaves,
+    recursing into nested lists/dicts. `user_style_dna.style_preferences` / `color_preferences`
+    are DICTs in the schema (migration 009), but the reader is defensive: a list, a bare scalar,
+    or None must not raise. Sub-lane selection happens in `_select_lanes` BEFORE this runs.
+    Non-str scalars (int/float/bool) and None are skipped."""
+    out: list[str] = []
+
+    def walk(v: Any) -> None:
+        if isinstance(v, str):
+            s = v.strip()
+            if s:
+                out.append(s)
+        elif isinstance(v, dict):
+            for sub in v.values():
+                walk(sub)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+        # int / float / bool / None -> not a term, skip
+
+    walk(value)
+    return out
+
+
+# Sub-lanes of `user_style_dna.style_preferences` that hold TERM-like values (migration 009).
+# An ALLOWLIST, not a denylist: a new key added to the JSONB must not silently leak into the
+# need-gen prompt. Deliberately excluded:
+#   - `style_trajectory` — a prose narrative ("started new job, wants more polished looks");
+#     injecting a sentence as a preference term is noise, not taste.
+#   - `formality_range`  — a RANGE ({"low": "casual", "high": "smart_casual"}), a different axis.
+#     Flattening it would assert "casual" and "smart_casual" as style preferences.
+STYLE_TERM_LANES = ("fit_preference", "silhouette_preferences", "pattern_preferences", "material_preferences")
+
+# POSITIVE color sub-lanes only. `avoids` is a NEGATIVE signal — routing it into `best_colors`
+# would tell need-gen the user's best colors are the ones they explicitly reject.
+COLOR_TERM_LANES = ("gravitates_toward", "favorite_combos")
+
+
+def _select_lanes(raw: Any, lanes: tuple[str, ...]) -> Any:
+    """Keep only the allowlisted TOP-level sub-lanes of a JSONB dict. Non-dicts (a bare list, a
+    scalar, None — legacy/defensive shapes) pass through untouched."""
+    if isinstance(raw, dict):
+        allowed = {k.lower() for k in lanes}
+        return {k: v for k, v in raw.items() if str(k).strip().lower() in allowed}
+    return raw
+
+
+def collect_style_preferences(raw: Any) -> list[str]:
+    """`user_style_dna.style_preferences` -> ordered, deduped STYLE terms for the preference lane
+    (finding #5). Style and color are orthogonal axes (#173/#223): this is the STYLE lane only —
+    color terms are routed separately by `collect_color_preferences`. Only the term-like sub-lanes
+    in `STYLE_TERM_LANES` are read (prose + ranges excluded). Handles dict/list/None."""
+    return _dedup_ci(_iter_str_leaves(_select_lanes(raw, STYLE_TERM_LANES)))
+
+
+def collect_color_preferences(raw: Any) -> list[str]:
+    """`user_style_dna.color_preferences` -> POSITIVE color terms for the COLOR channel
+    (`color_palette.best_colors`), NEVER the style lane (#173/#223 orthogonal axes;
+    need_generator._color_guidance consumes best_colors). Only `COLOR_TERM_LANES` are read, so the
+    negative `avoids` lane is excluded by construction. Handles dict/list/None."""
+    return _dedup_ci(_iter_str_leaves(_select_lanes(raw, COLOR_TERM_LANES)))
 
 
 def compose_owns(rows: list[dict[str, Any]]) -> tuple[list[str], dict[str, int]]:
@@ -134,6 +225,13 @@ class ProfileReader(Protocol):
         guards with getattr so older readers (sandbox/sim fakes) without it still work."""
         ...
 
+    def read_style_dna(self, user_id: str) -> dict[str, Any]:
+        """`user_style_dna` affinities the user LOVES (finding #5), RAW JSONB for the pure
+        projection helpers to parse: {"style": style_preferences, "colors": color_preferences}.
+        `style` -> preference lane; `colors` -> color_palette.best_colors (orthogonal axes).
+        OPTIONAL — getattr-guarded, so readers predating it degrade to a byte-identical prompt."""
+        ...
+
 
 def update_profile_from_images(
     user_id: str,
@@ -173,10 +271,31 @@ def update_profile_from_images(
     read_cp = getattr(reader, "read_color_palette", None)
     color_palette = read_cp(user_id) if callable(read_cp) else None
 
+    # user_style_dna affinities (finding #5): what the user LOVES, the mirror of read_rejections'
+    # dislikes. getattr-guarded like read_color_palette so readers predating it degrade to a
+    # byte-identical prompt. RAW JSONB is returned; parsing lives in the pure helpers above.
+    # STYLE terms append to the preference lane; COLOR terms merge into best_colors — deliberately
+    # orthogonal axes (#173/#223), so color never dilutes the style lane.
+    read_dna = getattr(reader, "read_style_dna", None)
+    dna = (read_dna(user_id) if callable(read_dna) else None) or {}
+    # Conversational mentions first (already recency-capped in the reader), style_dna terms after,
+    # bounded by STYLE_PREFERENCES_CAP so they can't flood or crowd out the conversational lane.
+    preferences = list(reader.read_preferences(user_id) or [])
+    preferences += collect_style_preferences(dna.get("style"))[:STYLE_PREFERENCES_CAP]
+
+    color_terms = collect_color_preferences(dna.get("colors"))
+    if color_terms:
+        # UNION into the analyzed palette's best_colors without clobbering season/undertone;
+        # build a palette from just best_colors when users.color_palette is NULL. _color_guidance
+        # already slices best_colors[:8] at prompt time, so no extra cap is needed here.
+        palette = dict(color_palette or {})
+        palette["best_colors"] = _dedup_ci(list(palette.get("best_colors") or []) + color_terms)
+        color_palette = palette
+
     profile: dict[str, Any] = {
         "gender": identity.get("gender") or "men",
         "taste_identity": flatten_taste_identity(identity.get("taste_identity")),
-        "preferences": list(reader.read_preferences(user_id) or []),
+        "preferences": preferences,
         "rejections": list(reader.read_rejections(user_id) or []),
         "owns": owns,
         "color_palette": color_palette,
@@ -240,6 +359,15 @@ class DbProfileReader:
         if isinstance(dislikes, dict):
             return [*(dislikes.get("items") or []), *(dislikes.get("attributes") or [])]
         return []
+
+    def read_style_dna(self, user_id: str) -> dict[str, Any]:
+        # Same `user_style_dna` query read_rejections uses, but the POSITIVE lanes (finding #5):
+        # style_preferences -> preference lane, color_preferences -> best_colors. Raw JSONB;
+        # collect_style_preferences / collect_color_preferences parse it. read_rejections is left
+        # untouched (additive), so this is a second cheap round-trip rather than a shared read.
+        db = self._database()
+        style = db.get_user_style_preferences(user_id) or {}
+        return {"style": style.get("style_preferences"), "colors": style.get("color_preferences")}
 
     def read_owns(self, user_id: str) -> list[dict[str, Any]]:
         db = self._database()
