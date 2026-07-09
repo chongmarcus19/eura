@@ -109,7 +109,16 @@ def _iter_str_leaves(value: Any) -> list[str]:
 #     injecting a sentence as a preference term is noise, not taste.
 #   - `formality_range`  — a RANGE ({"low": "casual", "high": "smart_casual"}), a different axis.
 #     Flattening it would assert "casual" and "smart_casual" as style preferences.
-STYLE_TERM_LANES = ("fit_preference", "silhouette_preferences", "pattern_preferences", "material_preferences")
+#   - `style_notes` / `overall_style` / `style_keywords` — PROSE or taste ANCHORS, not term lists.
+# `aesthetic_references` (cultural/era anchors: "90s hip-hop", "Japanese workwear") IS a term lane:
+# Pinterest onboarding is the only writer today (PR B) and coaching had nowhere else to route them.
+STYLE_TERM_LANES = (
+    "fit_preference",
+    "silhouette_preferences",
+    "pattern_preferences",
+    "material_preferences",
+    "aesthetic_references",
+)
 
 # POSITIVE color sub-lanes only. `avoids` is a NEGATIVE signal — routing it into `best_colors`
 # would tell need-gen the user's best colors are the ones they explicitly reject.
@@ -352,12 +361,22 @@ class DbProfileReader:
         return palette if isinstance(palette, dict) else None
 
     def read_rejections(self, user_id: str) -> list[str]:
+        # Rejections come from TWO orthogonal axes (#173/#223): the STYLE/item
+        # dislikes in `dislikes_constraints` AND the COLOR rejections in
+        # `color_preferences.avoids`. `avoids` is a NEGATIVE color signal that
+        # must NEVER reach `best_colors` (COLOR_TERM_LANES excludes it by
+        # construction) — the feed's only correct home for it is the rejections
+        # lane, which is why it is wired here rather than into color_palette.
         db = self._database()
         style = db.get_user_style_preferences(user_id) or {}
         dislikes = style.get("dislikes_constraints") or {}
+        colors = style.get("color_preferences") or {}
+        rejections: list[str] = []
         if isinstance(dislikes, dict):
-            return [*(dislikes.get("items") or []), *(dislikes.get("attributes") or [])]
-        return []
+            rejections += [*(dislikes.get("items") or []), *(dislikes.get("attributes") or [])]
+        if isinstance(colors, dict):
+            rejections += [*(colors.get("avoids") or [])]
+        return rejections
 
     def read_style_dna(self, user_id: str) -> dict[str, Any]:
         # Same `user_style_dna` query read_rejections uses, but the POSITIVE lanes (finding #5):
