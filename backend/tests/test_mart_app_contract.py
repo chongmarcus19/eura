@@ -312,6 +312,18 @@ def test_empty_feed_is_valid():
     assert not (feed_required - set(data))
 
 
+def test_none_blend_yields_valid_empty_drop_never_raises():
+    # The route must not 500 on a feed that didn't build — a None/empty blend serializes to a
+    # valid (empty) MartFeedResponse rather than raising AttributeError.
+    _, feed_required = _required_fields()
+    for blend in (None, {}):
+        data = build_app_feed_response(blend, closet_size=3)
+        assert not (feed_required - set(data)), f"required fields missing for blend={blend!r}"
+        assert data["items"] == [] and data["looks"] == []
+        assert data["item_count"] == 0 and data["closet_size"] == 3
+        assert data["page"] == 1 and data["has_more"] is False
+
+
 # --------------------------------------------------------------------------- #
 # Provenance — a field must come from the RIGHT source key, not just be present. #
 # (A pure key-membership check would pass `"image_url": entry.get("thumbnail")`.) #

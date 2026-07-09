@@ -21,8 +21,8 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).parent.parent / ".env")
 
-from services.mart.app_feed import build_app_feed_response
-from services.mart.mart_factory import MART_CONFIG, build_mart
+from services.mart.app_feed import build_app_feed_response  # noqa: E402  (env must load first)
+from services.mart.mart_factory import MART_CONFIG, build_mart  # noqa: E402
 
 PROFILE = {
     "gender": "men",

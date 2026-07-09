@@ -284,7 +284,6 @@ async def lifespan(app: FastAPI):
     async def _warmup_mira():
         try:
             from api.routes.hume import _get_mira_controller_class
-
             _get_mira_controller_class()
             logger.info("MiraController warm-up complete")
         except Exception as e:

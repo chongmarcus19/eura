@@ -211,13 +211,20 @@ class ClosetDatabase:
             state = row.get("mart_state") if row else None
             return state if isinstance(state, dict) else None
 
-    def save_mart_state(self, user_id: str, state: dict) -> None:
+    def save_mart_state(self, user_id: str, state: dict) -> bool:
         """Persist the Mart ledger (Mart.snapshot()["ledger"]) to users.mart_state. Last-write-
         wins for Slice 1a (single first-build write); Slice 2's feedback writes add row-level
-        locking (§6 concurrency) when concurrent signal application lands."""
+        locking (§6 concurrency) when concurrent signal application lands.
+
+        Returns False (+ warns) when no users row matched — otherwise a drop would be silently
+        discarded and every open would rebuild it, burning SerpAPI/LLM (CD #294)."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("UPDATE users SET mart_state = %s WHERE user_id = %s", (Json(state or {}), user_id))
+            wrote = cursor.rowcount > 0
+            if not wrote:
+                logger.warning(f"save_mart_state: no users row for user_id={user_id[:8]} — drop not persisted")
+            return wrote
 
     def get_user_style_preferences(self, user_id: str) -> dict | None:
         """Get user's style and color preferences from user_style_dna table"""
@@ -544,7 +551,7 @@ class ClosetDatabase:
             # user_phrasing: always accumulate, dedupe, cap 10 FIFO.
             merged_phrasing = list(existing.get("user_phrasing") or [])
             seen = {p.lower().strip() for p in merged_phrasing if isinstance(p, str)}
-            for phrase in incoming.get("user_phrasing") or []:
+            for phrase in (incoming.get("user_phrasing") or []):
                 if not isinstance(phrase, str):
                     continue
                 key = phrase.lower().strip()
@@ -565,9 +572,13 @@ class ClosetDatabase:
                     "practical": incoming.get("practical", existing.get("practical")),
                     "aspirational": incoming.get("aspirational", existing.get("aspirational")),
                     "emotional": incoming.get("emotional", existing.get("emotional")),
-                    "synthesized_anchor": incoming.get("synthesized_anchor", existing.get("synthesized_anchor")),
+                    "synthesized_anchor": incoming.get(
+                        "synthesized_anchor", existing.get("synthesized_anchor")
+                    ),
                     "confidence": incoming_conf,
-                    "set_at_session": incoming.get("set_at_session", existing.get("set_at_session")),
+                    "set_at_session": incoming.get(
+                        "set_at_session", existing.get("set_at_session")
+                    ),
                 }
             else:
                 merged = {
@@ -592,7 +603,8 @@ class ClosetDatabase:
             wrote = cursor.rowcount > 0
             if not wrote:
                 logger.warning(
-                    f"upsert_taste_identity: no users row for user_id={user_id[:8]} — write skipped (rowcount=0)"
+                    f"upsert_taste_identity: no users row for user_id={user_id[:8]} — "
+                    f"write skipped (rowcount=0)"
                 )
             return wrote
 

@@ -162,7 +162,7 @@ def _default_message(n_looks: int, n_items: int) -> str:
 
 
 def build_app_feed_response(
-    blend: dict[str, Any],
+    blend: dict[str, Any] | None,
     *,
     closet_size: int = 0,
     message: str | None = None,
@@ -174,7 +174,9 @@ def build_app_feed_response(
     response preserves drop ORDER — position + ``product_id`` are the diff substrate for the
     later delta surface (CD #7). ``looks`` is a NEW additive array; ``items`` stays exactly
     ``MartProduct[]``. Pagination is retired: ``page:1``/``has_more:false``, kept present so
-    no client breaks."""
+    no client breaks. A ``None``/empty blend yields a valid EMPTY drop rather than raising —
+    the route must never 500 on a feed that didn't build."""
+    blend = blend or {}
     feed = blend.get("feed") or []
     items = [serialize_item(e) for e in feed if e.get("type") != "look"]
     looks = [serialize_look(e) for e in feed if e.get("type") == "look"]
