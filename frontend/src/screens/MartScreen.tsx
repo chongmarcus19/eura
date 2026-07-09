@@ -42,6 +42,7 @@ import {
   MartFeedResponse,
   MartFilters,
   MartPairingItem,
+  MartLook,
   Brand,
 } from "../services/api/mart.types";
 import { getAccessToken } from "../services/api";
@@ -109,55 +110,24 @@ function pluralize(cat: string): string {
   return PLURAL_MAP[lower] ?? (lower.endsWith("s") ? lower : `${lower}s`);
 }
 
-const GAP_SUFFIX: Record<string, (cat: string) => string> = {
-  category: (cat) => `needs ${pluralize(cat)}`,
-  subcategory: (cat) => `needs ${pluralize(cat)}`,
-  color: () => "low on color",
-  versatility: (cat) => `needs versatile ${pluralize(cat)}`,
-  seasonal: () => "seasonal gap",
-  occasion: () => "occasion gap",
-  usage: () => "heavily worn items",
+// Taste-first framing (converged feed): the badge/detail read Eura's own `rationale`
+// and `origin`, not the retired closet-gap fields.
+const ORIGIN_LABEL: Record<string, string> = {
+  gap: "Rounds out your wardrobe",
+  affinity: "Your taste",
+  enhancement: "Level up",
 };
 
 function getBadgeText(item: MartProduct): string {
-  if ((item.outfit_unlock_count ?? 0) > 0) {
-    return `Unlocks ${item.outfit_unlock_count} outfits`;
-  }
-  const suffix =
-    GAP_SUFFIX[item.gap_id]?.(item.gap_category || "items") ??
-    `needs ${pluralize(item.gap_category || "items")}`;
-  return `Your closet: ${suffix}`;
+  if (item.rationale?.trim()) return item.rationale.trim();
+  return ORIGIN_LABEL[item.origin ?? ""] ?? "Picked for you";
 }
 
-const GAP_EXPLANATIONS: Record<string, (cat: string) => string> = {
-  category: (cat) => `Your closet is short on ${pluralize(cat)}`,
-  subcategory: (cat) => `Your closet needs more ${pluralize(cat)}`,
-  color: (cat) =>
-    cat === "neutrals"
-      ? "You're missing neutral basics"
-      : "You're missing this color range in your wardrobe",
-  versatility: (cat) => `Your ${pluralize(cat)} aren't versatile enough`,
-  seasonal: (cat) => `Your wardrobe doesn't cover ${cat} yet`,
-  occasion: (cat) => `You don't have items that work for ${cat.replace("_", " ")} occasions`,
-  usage: (cat) =>
-    cat === "alignment"
-      ? "Some items in your closet may not match your style"
-      : `Your ${pluralize(cat)} are heavily worn and need backups`,
-};
-
 function getDetailText(item: MartProduct): string {
-  const explain =
-    GAP_EXPLANATIONS[item.gap_id]?.(item.gap_category || "items") ??
-    `This fills a gap in your ${pluralize(item.gap_category || "wardrobe")}`;
-
-  if ((item.outfit_unlock_count ?? 0) > 0) {
-    const s = item.outfit_unlock_count === 1 ? "" : "s";
-    return `${explain}. Adding this would unlock ${item.outfit_unlock_count} new outfit${s}.`;
-  }
-  if ((item.integration_score ?? 0) >= 0.8) {
-    return `${explain}. Strong match with what you already own.`;
-  }
-  return `${explain}.`;
+  if (item.rationale?.trim()) return item.rationale.trim();
+  const cat = item.category || item.gap_category;
+  if (cat) return `A ${cat} piece Eura picked for your taste.`;
+  return "Eura picked this for your taste.";
 }
 
 export function MartScreen() {
@@ -167,6 +137,7 @@ export function MartScreen() {
   // Feed state
   const [feedData, setFeedData] = useState<MartFeedResponse | null>(null);
   const [items, setItems] = useState<MartProduct[]>([]);
+  const [looks, setLooks] = useState<MartLook[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -241,6 +212,7 @@ export function MartScreen() {
       const response = await martService.getFeed(3, 1);
       setFeedData(response);
       setItems(response.items);
+      setLooks(response.looks ?? []);
       pageRef.current = 1;
       setHasMore(response.has_more);
       hasMoreRef.current = response.has_more;
@@ -561,10 +533,8 @@ export function MartScreen() {
     trackEvent("modal_open", item.product_id, item.gap_id, { mode: item.mode });
     setSelectedItem(item);
     setDetailError(null);
-
-    if (item.mode === "gap" && (!item.best_pairings || item.best_pairings.length === 0)) {
-      loadItemScoring(item);
-    }
+    // No closet-integration scoring fetch — that /mart/feed/item path is retired by the
+    // converged feed (mode is always "starter"). The detail modal renders Eura's rationale.
   };
 
   const retryDetail = async () => {
@@ -698,25 +668,101 @@ export function MartScreen() {
   const renderHeader = useCallback(
     () => (
       <>
-        {/* Mode banner */}
-        {feedData && (
+        {/* Drop message — Eura's own line for this drop (converged feed) */}
+        {feedData?.message ? (
           <View style={{ backgroundColor: colors.secondary }} className="p-3 rounded-xl mb-4">
-            {feedData.mode === "starter" ? (
-              <Text style={{ color: colors.mutedForeground }} className="text-sm text-center">
-                Build Your Foundation — these essentials go with everything
-              </Text>
-            ) : (
-              <View className="flex-row items-center justify-between">
-                <Text style={{ color: colors.mutedForeground }} className="text-sm">
-                  {feedData.gap_count} gaps found
-                </Text>
-                {feedData.overall_score !== undefined && (
-                  <Text style={{ color: colors.primary }} className="text-sm font-medium">
-                    Wardrobe Score: {feedData.overall_score}%
+            <Text style={{ color: colors.mutedForeground }} className="text-sm text-center">
+              {feedData.message}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Looks Eura made for you — outfit containers (converged feed data.looks[]) */}
+        {looks.length > 0 && (
+          <View className="mb-5">
+            <Text style={{ color: colors.foreground }} className="text-base font-semibold mb-2">
+              Looks Eura made for you
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 12, paddingRight: 8 }}
+            >
+              {looks.map((look) => (
+                <View
+                  key={look.product_id}
+                  style={{
+                    backgroundColor: colors.secondary,
+                    width: 248,
+                    borderRadius: 16,
+                    padding: 12,
+                  }}
+                >
+                  <Text
+                    style={{ color: colors.foreground }}
+                    className="font-semibold"
+                    numberOfLines={1}
+                  >
+                    {look.name || "Look"}
                   </Text>
-                )}
-              </View>
-            )}
+                  {look.taste_lane ? (
+                    <Text
+                      style={{ color: colors.mutedForeground }}
+                      className="text-xs mb-2"
+                      numberOfLines={1}
+                    >
+                      {look.taste_lane}
+                    </Text>
+                  ) : (
+                    <View className="mb-2" />
+                  )}
+                  <View className="flex-row flex-wrap gap-2">
+                    {look.items.slice(0, 4).map((piece) => (
+                      <TouchableOpacity
+                        key={piece.product_id}
+                        onPress={() => handleBuy(piece.product_url)}
+                        activeOpacity={0.7}
+                        style={{ width: 104 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${piece.title}, ${piece.brand}, ${piece.price}`}
+                      >
+                        <View
+                          style={{ backgroundColor: colors.background }}
+                          className="aspect-[3/4] rounded-xl overflow-hidden items-center justify-center"
+                        >
+                          {piece.image_url ? (
+                            <MartImage
+                              url={piece.image_url}
+                              style={{ width: "100%", height: "100%" }}
+                            />
+                          ) : (
+                            <ImageIcon
+                              size={28}
+                              color={colors.mutedForeground}
+                              style={{ opacity: 0.3 }}
+                            />
+                          )}
+                        </View>
+                        <Text
+                          style={{ color: colors.mutedForeground }}
+                          className="text-[10px] mt-1"
+                          numberOfLines={1}
+                        >
+                          {piece.brand}
+                        </Text>
+                        <Text
+                          style={{ color: colors.foreground }}
+                          className="text-xs"
+                          numberOfLines={1}
+                        >
+                          {piece.price}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
           </View>
         )}
 
@@ -735,7 +781,7 @@ export function MartScreen() {
         )}
       </>
     ),
-    [feedData, colors, filters, filteredItems.length, items.length],
+    [feedData, colors, filters, filteredItems.length, items.length, looks, handleBuy],
   );
 
   return (

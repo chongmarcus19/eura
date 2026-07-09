@@ -45,6 +45,55 @@ export interface MartProduct {
   outfit_unlock_count: number | null;
   best_pairings: MartOutfitPairing[];
   is_favorite_brand?: boolean;
+  // Harness-native fields (converged feed). `origin`/`rationale`/`category` are the
+  // taste-first replacements for the retired gap_* semantics — read these for copy.
+  origin?: "gap" | "affinity" | "enhancement";
+  rationale?: string;
+  category?: string;
+  need?: string;
+  score?: number | null;
+  retailer_url?: string | null;
+}
+
+// ============================================
+// Look container (converged feed — data.looks[])
+// ============================================
+
+/** A single piece INSIDE a look (leaner than MartProduct + role context). */
+export interface MartLookItem {
+  product_id: string;
+  title: string;
+  brand: string;
+  price: string;
+  currency: string;
+  image_url: string;
+  product_url: string;
+  source: string;
+  slot?: string;
+  category?: string;
+  descriptor?: string;
+  eura_pov?: string;
+  role_score?: number | null;
+  on_color?: boolean;
+}
+
+/** A whole look Eura assembled — a container of pieces, reacted to as one unit. */
+export interface MartLook {
+  type: "look";
+  look_id: string | null;
+  product_id: string; // "look:<look_id>" — keys bookmark/analytics for the whole look
+  name: string | null;
+  taste_lane?: string | null;
+  palette?: string | null;
+  silhouette?: string | null;
+  eura_pov?: string | null;
+  items: MartLookItem[];
+  item_count: number;
+  role_total?: number | null;
+  covered?: number | null;
+  complete?: boolean | null;
+  set_score?: number | null;
+  set_coherence?: number | null;
 }
 
 // ============================================
@@ -58,9 +107,16 @@ export interface MartFeedResponse {
   gap_count?: number;
   overall_score?: number;
   items: MartProduct[];
+  looks?: MartLook[];
   message: string;
   page: number;
   has_more: boolean;
+  feed_meta?: {
+    size?: number | null;
+    ratio?: string | null;
+    origins?: Record<string, number>;
+    thin?: boolean | null;
+  };
 }
 
 // ============================================
