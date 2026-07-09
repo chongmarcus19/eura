@@ -18,22 +18,6 @@ export async function getFeed(maxPerGap?: number, page?: number): Promise<MartFe
 }
 
 /**
- * Get full integration scoring for a feed item.
- * Passes gap info so the backend can score without re-searching SerpAPI.
- */
-export async function getItemDetail(
-  productId: string,
-  gapType?: string,
-  gapCategory?: string,
-): Promise<Partial<MartProduct>> {
-  const params: Record<string, any> = {};
-  if (gapType) params.gap_type = gapType;
-  if (gapCategory) params.gap_category = gapCategory;
-  // http client already unwraps { success, data } → returns data
-  return http.get<Partial<MartProduct>>(`/mart/feed/item/${productId}`, params);
-}
-
-/**
  * Add a product to bookmarks
  */
 export async function addBookmark(product: MartProduct): Promise<void> {
@@ -118,7 +102,6 @@ export async function prefetchFeed(): Promise<void> {
 
 export const martService = {
   getFeed,
-  getItemDetail,
   addBookmark,
   removeBookmark,
   getBookmarkIds,
