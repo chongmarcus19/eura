@@ -150,6 +150,36 @@ def test_select_looks_ignores_short_noise_tokens():
     assert _ids(select_looks_for_taste(_LOOK_SET, "a of in")) == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
 
 
+# --- the WIRING: build_mart's default path is what actually runs in prod ------------------
+def test_build_mart_default_path_narrows_the_look_set_by_taste(monkeypatch):
+    import services.mart.harness.looks as looks_mod
+
+    monkeypatch.setattr(looks_mod, "get_look_set", lambda set_id: list(_LOOK_SET))
+    mart = build_mart({"gender": "men", "taste_identity": "old-money prep, quiet luxury"})
+    assert _ids(mart.looks) == ["old_money_weekend"], "the app door must hand the engine on-taste looks"
+
+
+def test_build_mart_with_explicit_looks_does_not_narrow_or_read_the_set(monkeypatch):
+    # mart_mcp / mart_surface pass `looks` explicitly — their behavior must be untouched, and the
+    # look-set file must not even be read.
+    import services.mart.harness.looks as looks_mod
+
+    def _boom(set_id):
+        raise AssertionError("explicit looks must not trigger a look-set read")
+
+    monkeypatch.setattr(looks_mod, "get_look_set", _boom)
+    mart = build_mart({"taste_identity": "streetwear"}, looks=list(_LOOK_SET))
+    assert _ids(mart.looks) == _ids(_LOOK_SET)  # all four, unnarrowed
+
+
+def test_build_mart_without_taste_identity_still_yields_candidate_looks(monkeypatch):
+    import services.mart.harness.looks as looks_mod
+
+    monkeypatch.setattr(looks_mod, "get_look_set", lambda set_id: list(_LOOK_SET))
+    mart = build_mart({"gender": "men"})  # no taste_identity at all
+    assert len(mart.looks) == MART_LOOK_CANDIDATES, "a taste-less profile must not lose looks entirely"
+
+
 def test_factory_stamps_canonical_config():
     # build_mart(profile) with no overrides = the canonical prod config both doors share.
     mart = build_mart(dict(_PROFILE), looks=[])  # looks=[] to skip the look-set file read
