@@ -59,12 +59,14 @@ def _look_product_id(entry: dict[str, Any]) -> str:
     return "look:syn_" + hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
 
 
-def serialize_item(entry: dict[str, Any]) -> dict[str, Any]:
+def serialize_item(entry: dict[str, Any], favorite_brands: set[str] | None = None) -> dict[str, Any]:
     """A standalone harness feed item (``type != "look"``) → a ``MartProduct``-shaped dict.
 
     Keeps every required ``MartProduct`` field (never-remove), maps the live product fields,
     exposes the harness-native fields (``origin``/``rationale``/``category``/…) additively,
-    and pins the retired closet-gap fields to safe defaults."""
+    and pins the retired closet-gap fields to safe defaults. ``favorite_brands`` (lowercased)
+    restores the ``is_favorite_brand`` badge the old feed set."""
+    favs = favorite_brands or set()
     return {
         # --- live product fields ------------------------------------------------
         "product_id": _product_id_of(entry),
@@ -101,6 +103,7 @@ def serialize_item(entry: dict[str, Any]) -> dict[str, Any]:
         "integration_score": None,
         "outfit_unlock_count": None,
         "best_pairings": [],
+        "is_favorite_brand": str(entry.get("brand") or "").strip().lower() in favs,
     }
 
 
@@ -166,6 +169,8 @@ def build_app_feed_response(
     *,
     closet_size: int = 0,
     message: str | None = None,
+    building: bool = False,
+    favorite_brands: set[str] | None = None,
 ) -> dict[str, Any]:
     """Turn a harness ``build_blended_feed`` result into the ``data`` payload for
     ``GET /mart/feed`` — a superset of ``MartFeedResponse`` (``mart.types.ts``).
@@ -177,9 +182,13 @@ def build_app_feed_response(
     no client breaks. A ``None``/empty blend yields a valid EMPTY drop rather than raising —
     the route must never 500 on a feed that didn't build."""
     blend = blend or {}
+    favs = {b.strip().lower() for b in (favorite_brands or set()) if str(b).strip()}
     feed = blend.get("feed") or []
-    items = [serialize_item(e) for e in feed if e.get("type") != "look"]
+    items = [serialize_item(e, favs) for e in feed if e.get("type") != "look"]
     looks = [serialize_look(e) for e in feed if e.get("type") == "look"]
+
+    if building:
+        message = message or "Eura is putting your drop together…"
 
     return {
         # --- MartFeedResponse required fields (never-remove) --------------------
@@ -191,6 +200,10 @@ def build_app_feed_response(
         "message": message or _default_message(len(looks), len(items)),
         "page": 1,
         "has_more": False,
+        # A first drop takes ~50s (need-gen + SerpAPI sweep + judge), past the client's 60s
+        # timeout — so it builds in the BACKGROUND and this flag tells the client to show a
+        # loading state and re-fetch. Additive; absent/false on every stored drop.
+        "building": building,
         # --- MartFeedResponse optional fields kept for the header --------------
         "gap_count": len(items),
         # --- NEW additive fields (1d renders looks; feed_meta is drop provenance) ---

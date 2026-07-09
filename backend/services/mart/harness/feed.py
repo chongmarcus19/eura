@@ -13,6 +13,7 @@ Need's per-set score as a proxy, and `thin` flags a coverage gap.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from services.mart.harness import runner
@@ -88,6 +89,7 @@ async def build_feed(
     link_resolver: Any = None,
     exclude: set[tuple[str, str]] | None = None,
     soft_demote_brands: set[str] | None = None,
+    max_concurrency: int = 8,
 ) -> dict[str, Any]:
     """Run each Need through `config`, take its top `per_need` pick(s), then assemble:
     dedup identical products, cap per category, cut to `max_size` — keeping the
@@ -114,8 +116,23 @@ async def build_feed(
     serp_calls = 0
     exclude = exclude or set()
     soft_demote_brands = soft_demote_brands or set()
-    for need in needs:
-        res = await runner.run_spec(need, config, search_fn=search_fn, with_taste=with_taste, judge_fn=judge_fn)
+
+    # Needs are INDEPENDENT (`exclude`/`soft_demote_brands` are read-only inputs; every result
+    # is accumulated below, in need order), so run them CONCURRENTLY. Serially this was one
+    # SerpAPI search + one taste-judge LLM call per need, back to back — a real first build
+    # measured 83s against the iOS client's 60s timeout. The semaphore keeps the SerpAPI burst
+    # bounded (same pattern as retailer_links). Results are consumed in `zip(needs, results)`
+    # order, so per_need/queries/candidates ordering — and therefore the assembled feed and the
+    # frozen A/B measurement — are byte-identical to the sequential version.
+    sem = asyncio.Semaphore(max(1, max_concurrency))
+
+    async def _run(need: ProductSpec) -> dict[str, Any]:
+        async with sem:
+            return await runner.run_spec(need, config, search_fn=search_fn, with_taste=with_taste, judge_fn=judge_fn)
+
+    results = await asyncio.gather(*[_run(need) for need in needs])
+
+    for need, res in zip(needs, results):
         picks = _rotate_picks(res["products"], per_need, exclude, soft_demote_brands)
         counters = res.get("counters") or {}
         fired = counters.get("queries") or []

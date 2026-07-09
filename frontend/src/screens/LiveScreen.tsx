@@ -1176,9 +1176,6 @@ export function LiveScreen() {
             {addMode.backgroundProcessing.isActive && (
               <AddModePill
                 processing={addMode.backgroundProcessing}
-                onViewPress={() =>
-                  sidebarContext.navigation.navigate("Closet", { sortBy: "newest" })
-                }
                 onDismiss={addMode.dismissPill}
               />
             )}

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { View, Text, TouchableOpacity, ActivityIndicator } from "react-native";
+import { View, Text, ActivityIndicator } from "react-native";
 import Animated, { SlideInDown, SlideOutUp } from "react-native-reanimated";
 import { Check, AlertTriangle } from "lucide-react-native";
 
@@ -14,11 +14,10 @@ export interface BackgroundProcessing {
 
 interface AddModePillProps {
   processing: BackgroundProcessing;
-  onViewPress: () => void;
   onDismiss: () => void;
 }
 
-export function AddModePill({ processing, onViewPress, onDismiss }: AddModePillProps) {
+export function AddModePill({ processing, onDismiss }: AddModePillProps) {
   const [visible, setVisible] = useState(true);
 
   // Auto-dismiss after success/partial_failure
@@ -89,18 +88,6 @@ export function AddModePill({ processing, onViewPress, onDismiss }: AddModePillP
           <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "500" }}>
             {processing.totalItemsAdded} items added
           </Text>
-          <TouchableOpacity onPress={onViewPress}>
-            <Text
-              style={{
-                color: "#FFFFFF",
-                fontSize: 14,
-                fontWeight: "700",
-                textDecorationLine: "underline",
-              }}
-            >
-              View
-            </Text>
-          </TouchableOpacity>
         </>
       )}
 

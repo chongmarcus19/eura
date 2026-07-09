@@ -142,6 +142,15 @@ export function MartScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // First-drop background build: the backend returns `building: true` with an empty drop
+  // (the build is ~50s, past our HTTP timeout). Keep the skeleton up and poll until it lands.
+  const [isBuilding, setIsBuilding] = useState(false);
+  const buildPollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const buildAttemptsRef = useRef(0);
+  const fetchFeedRef = useRef<(showRefresh?: boolean) => void>(() => {});
+  const BUILD_POLL_MS = 4000;
+  const MAX_BUILD_POLLS = 30; // ~2 min, then surface a retry rather than spinning forever
+
   // Pagination — refs avoid stale closures in onEndReached
   const [hasMore, setHasMore] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -217,6 +226,20 @@ export function MartScreen() {
       setHasMore(response.has_more);
       hasMoreRef.current = response.has_more;
       lastFetchTime.current = Date.now();
+
+      // Eura is still assembling the first drop — keep the skeleton and re-fetch shortly.
+      setIsBuilding(!!response.building);
+      if (response.building) {
+        if (buildAttemptsRef.current < MAX_BUILD_POLLS) {
+          buildAttemptsRef.current += 1;
+          buildPollRef.current = setTimeout(() => fetchFeedRef.current(), BUILD_POLL_MS);
+        } else {
+          setIsBuilding(false);
+          setError("Your drop is taking longer than usual. Pull down to try again.");
+        }
+      } else {
+        buildAttemptsRef.current = 0;
+      }
 
       // Prefetch first batch of product images so they appear instantly
       const urls = response.items
@@ -378,6 +401,11 @@ export function MartScreen() {
     }
   }, []);
 
+  // Keep a stable handle so the build poll can re-invoke the latest fetchFeed.
+  useEffect(() => {
+    fetchFeedRef.current = fetchFeed;
+  }, [fetchFeed]);
+
   useEffect(() => {
     setActiveScreen("Mart");
     fetchFeed();
@@ -385,6 +413,7 @@ export function MartScreen() {
     startAnalytics();
     return () => {
       stopAnalytics();
+      if (buildPollRef.current) clearTimeout(buildPollRef.current); // don't poll after unmount
     };
   }, []);
 
@@ -945,8 +974,20 @@ export function MartScreen() {
           </View>
         )}
 
-        {/* Loading State */}
-        {(isLoading || (showSaved && isSavedLoading)) && <MartSkeleton />}
+        {/* Loading State — also while Eura assembles the first drop in the background */}
+        {(isLoading || isBuilding || (showSaved && isSavedLoading)) && (
+          <>
+            {isBuilding && !showSaved && (
+              <View className="px-4 pt-4 pb-1 flex-row items-center gap-2">
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={{ color: colors.mutedForeground }} className="text-sm">
+                  {feedData?.message || "Eura is putting your drop together…"}
+                </Text>
+              </View>
+            )}
+            <MartSkeleton />
+          </>
+        )}
 
         {/* Error State */}
         {error && !isLoading && !showSaved && (
@@ -968,59 +1009,70 @@ export function MartScreen() {
         )}
 
         {/* Empty State */}
-        {!isLoading && !(showSaved && isSavedLoading) && !error && filteredItems.length === 0 && (
-          <View className="flex-1 items-center justify-center px-4">
-            <Heart size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
-            <Text style={{ color: colors.mutedForeground }} className="text-center text-lg mt-4">
-              {showSaved
-                ? "No saved items yet"
-                : items.length === 0
-                  ? "No products available"
-                  : "No products match your filters"}
-            </Text>
-            {showSaved ? (
-              <Text style={{ color: colors.mutedForeground }} className="text-center text-sm mt-2">
-                Tap the heart on any product to save it here
+        {!isLoading &&
+          !isBuilding &&
+          !(showSaved && isSavedLoading) &&
+          !error &&
+          filteredItems.length === 0 && (
+            <View className="flex-1 items-center justify-center px-4">
+              <Heart size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
+              <Text style={{ color: colors.mutedForeground }} className="text-center text-lg mt-4">
+                {showSaved
+                  ? "No saved items yet"
+                  : items.length === 0
+                    ? "No products available"
+                    : "No products match your filters"}
               </Text>
-            ) : items.length > 0 ? (
-              <TouchableOpacity
-                onPress={() => setFilters({ categories: [], brands: [] })}
-                style={{ backgroundColor: colors.primary }}
-                className="mt-4 px-6 py-3 rounded-full"
-              >
-                <Text style={{ color: colors.primaryForeground }} className="font-medium">
-                  Clear Filters
+              {showSaved ? (
+                <Text
+                  style={{ color: colors.mutedForeground }}
+                  className="text-center text-sm mt-2"
+                >
+                  Tap the heart on any product to save it here
                 </Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        )}
+              ) : items.length > 0 ? (
+                <TouchableOpacity
+                  onPress={() => setFilters({ categories: [], brands: [] })}
+                  style={{ backgroundColor: colors.primary }}
+                  className="mt-4 px-6 py-3 rounded-full"
+                >
+                  <Text style={{ color: colors.primaryForeground }} className="font-medium">
+                    Clear Filters
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          )}
 
         {/* Product Grid — FlatList with infinite scroll */}
-        {!isLoading && !(showSaved && isSavedLoading) && !error && filteredItems.length > 0 && (
-          <FlatList
-            data={filteredItems}
-            renderItem={renderItem}
-            keyExtractor={(item, index) => `${index}-${item.gap_id}-${item.product_id}`}
-            numColumns={2}
-            columnWrapperStyle={{ justifyContent: "space-between" }}
-            contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 80 }}
-            showsVerticalScrollIndicator={false}
-            ListHeaderComponent={showSaved ? null : renderHeader}
-            ListFooterComponent={renderFooter}
-            onEndReached={showSaved ? undefined : loadNextPage}
-            onEndReachedThreshold={0.5}
-            viewabilityConfig={viewabilityConfig}
-            onViewableItemsChanged={onViewableItemsChanged}
-            refreshControl={
-              <RefreshControl
-                refreshing={isRefreshing}
-                onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true))}
-                tintColor={colors.primary}
-              />
-            }
-          />
-        )}
+        {!isLoading &&
+          !isBuilding &&
+          !(showSaved && isSavedLoading) &&
+          !error &&
+          filteredItems.length > 0 && (
+            <FlatList
+              data={filteredItems}
+              renderItem={renderItem}
+              keyExtractor={(item, index) => `${index}-${item.gap_id}-${item.product_id}`}
+              numColumns={2}
+              columnWrapperStyle={{ justifyContent: "space-between" }}
+              contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 80 }}
+              showsVerticalScrollIndicator={false}
+              ListHeaderComponent={showSaved ? null : renderHeader}
+              ListFooterComponent={renderFooter}
+              onEndReached={showSaved ? undefined : loadNextPage}
+              onEndReachedThreshold={0.5}
+              viewabilityConfig={viewabilityConfig}
+              onViewableItemsChanged={onViewableItemsChanged}
+              refreshControl={
+                <RefreshControl
+                  refreshing={isRefreshing}
+                  onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true))}
+                  tintColor={colors.primary}
+                />
+              }
+            />
+          )}
 
         {/* Filter Dialog */}
         <Dialog

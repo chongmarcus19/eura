@@ -111,6 +111,12 @@ export interface MartFeedResponse {
   message: string;
   page: number;
   has_more: boolean;
+  /**
+   * True while Eura is building this user's first drop in the background (~50s: need-gen +
+   * SerpAPI sweep + judge — past our 60s HTTP timeout, so it can't block the request).
+   * `items`/`looks` are empty; show a loading state and re-fetch until it flips false.
+   */
+  building?: boolean;
   feed_meta?: {
     size?: number | null;
     ratio?: string | null;
