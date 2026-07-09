@@ -13,14 +13,57 @@ tools == refining the app.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # --- canonical prod config (the one place the two doors agree) -----------------
-MART_LOOK_SET = "eura_mart_looks"  # the app's curated look set (empty on main until the looks PR lands)
+MART_LOOK_SET = "eura_mart_looks"  # the app's curated look set
 MART_CONFIG = "brand_gate_filtered_sourced"  # CD #207 P0-A: graph-first sourced standalone engine
 MART_LOOKS_COUNT = 2  # CD #189 locked blend: 2 look containers ...
 MART_STANDALONE_COUNT = 7  # ... + ~7 standalone pieces = 8-10 cards
 MART_BUDGET_TIER = "accessible"
+# Candidate looks handed to the engine. Every candidate is fully RESOLVED (a SerpAPI sweep per
+# role) before `assemble_blend` trims to `looks_count`, so this bounds the wasted resolve cost.
+MART_LOOK_CANDIDATES = 3
+
+_WORD = re.compile(r"[,\s/]+")
+_PUNCT = re.compile(r"[^a-z0-9]+")
+
+
+def _norm(s: Any) -> str:
+    """Squash to bare alnum — mirrors feed_blend._norm so 'old-money' == 'old money' == 'Old_Money'."""
+    return _PUNCT.sub("", str(s or "").lower())
+
+
+def select_looks_for_taste(looks: list[Any], taste_identity: str, *, limit: int = MART_LOOK_CANDIDATES) -> list[Any]:
+    """Pick the candidate looks that match the user's stated taste.
+
+    WHY THIS EXISTS: `assemble_blend` ranks looks by `mart_signals.toward/away` — which are EMPTY
+    for a cold user, because they only accumulate from likes/feedback. So without this, a first
+    drop orders looks purely by `set_coherence` (grader quality, taste-agnostic) and an old-money
+    user leads with a Streetwear look. That is the deferred "toward-signal vocab gap" (plan §3.8);
+    this is the app-door mitigation, deliberately kept OUT of the engine so `assemble_blend` and
+    the frozen A/B measurement are untouched.
+
+    Lexical, not semantic: each whitespace/comma/slash-separated token of `taste_identity` is
+    normalized and matched against the look's lane/id/name. Crude, but it correctly leads
+    old-money → old_money_weekend, streetwear → streetwear_everyday, etc. Replace with the
+    knowledge layer's taste vocabulary when that lands.
+
+    No match (or no taste) -> fall back to ALL looks, so a user with an unrecognized taste string
+    still gets a look rather than a silently look-less drop."""
+    if not looks:
+        return []
+    tokens = [n for t in _WORD.split(str(taste_identity or "").lower()) if len(n := _norm(t)) >= 3]
+    if not tokens:
+        return looks[:limit]
+
+    def _matches(lk: Any) -> bool:
+        text = "".join(_norm(getattr(lk, k, "")) for k in ("taste_lane", "look_id", "name"))
+        return any(t in text for t in tokens)
+
+    matched = [lk for lk in looks if _matches(lk)]
+    return (matched or looks)[:limit]
 
 
 def build_mart(
@@ -41,12 +84,17 @@ def build_mart(
     The config/ratio/tier args default to the canonical constants — override only in tests.
 
     `resolve_links=True` (vs the Mart default False) so the app's feed carries real retailer
-    URLs — the buy links the client opens."""
+    URLs — the buy links the client opens.
+
+    When `looks` is not supplied, the app look set is loaded and narrowed to the candidates that
+    match the profile's `taste_identity` (see `select_looks_for_taste` — a cold user has no
+    `mart_signals`, so the engine alone would order looks taste-blind). Callers that pass `looks`
+    explicitly (the `mart_mcp` tools, tests) are unaffected."""
     from services.mart.harness.looks import get_look_set
     from services.mart.harness.mart import Mart
 
     if looks is None:
-        looks = get_look_set(MART_LOOK_SET)
+        looks = select_looks_for_taste(get_look_set(MART_LOOK_SET), profile.get("taste_identity", ""))
     return Mart(
         profile,
         looks=looks,

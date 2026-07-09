@@ -23,9 +23,11 @@ from services.mart.app_feed import build_app_feed_response
 from services.mart.mart_factory import (
     MART_BUDGET_TIER,
     MART_CONFIG,
+    MART_LOOK_CANDIDATES,
     MART_LOOKS_COUNT,
     MART_STANDALONE_COUNT,
     build_mart,
+    select_looks_for_taste,
 )
 
 _PROFILE = {
@@ -93,6 +95,89 @@ def _offline_mart(**kw):
         need_completer=_const(_NEEDS),
         **kw,
     )
+
+
+class _Look:
+    """Minimal Look stand-in — select_looks_for_taste only reads taste_lane/look_id/name."""
+
+    def __init__(self, look_id, taste_lane, name=""):
+        self.look_id, self.taste_lane, self.name = look_id, taste_lane, name
+
+
+_LOOK_SET = [
+    _Look("old_money_weekend", "old-money / heritage", "Old Money Weekend"),
+    _Look("streetwear_everyday", "streetwear", "Streetwear Everyday"),
+    _Look("rugged_casual_fall", "rugged-casual fall", "Rugged-Casual Fall"),
+    _Look("minimalist_smart_casual", "minimalist / clean", "Minimalist Smart Casual"),
+]
+
+
+def _ids(looks):
+    return [lk.look_id for lk in looks]
+
+
+def test_select_looks_leads_with_the_users_taste_lane():
+    # A cold user has NO mart_signals, so the engine orders looks by set_coherence alone — an
+    # old-money user could lead with Streetwear. Candidate selection prevents that.
+    assert _ids(select_looks_for_taste(_LOOK_SET, "old-money prep, tailored ivy, quiet luxury")) == [
+        "old_money_weekend"
+    ]
+    assert _ids(select_looks_for_taste(_LOOK_SET, "streetwear, sneakers, hype")) == ["streetwear_everyday"]
+    assert "minimalist_smart_casual" in _ids(select_looks_for_taste(_LOOK_SET, "minimalist, clean lines"))
+
+
+def test_select_looks_is_normalization_insensitive():
+    for phrasing in ("old money", "Old-Money", "old_money classic"):
+        assert "old_money_weekend" in _ids(select_looks_for_taste(_LOOK_SET, phrasing)), phrasing
+
+
+def test_select_looks_falls_back_to_all_when_nothing_matches():
+    # An unrecognized taste string must not yield a silently look-less drop.
+    assert _ids(select_looks_for_taste(_LOOK_SET, "cyberpunk goblincore")) == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
+    assert _ids(select_looks_for_taste(_LOOK_SET, "")) == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
+    assert select_looks_for_taste([], "old-money") == []
+
+
+def test_select_looks_caps_candidates():
+    # Every candidate is fully RESOLVED (a SerpAPI sweep per role) before the blend trims to
+    # looks_count — so the candidate list bounds real cost + latency.
+    many = [_Look(f"casual_{i}", "casual") for i in range(10)]
+    assert len(select_looks_for_taste(many, "casual")) == MART_LOOK_CANDIDATES
+
+
+def test_select_looks_ignores_short_noise_tokens():
+    # 1-2 char tokens ("a", "of") must not match everything.
+    assert _ids(select_looks_for_taste(_LOOK_SET, "a of in")) == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
+
+
+# --- the WIRING: build_mart's default path is what actually runs in prod ------------------
+def test_build_mart_default_path_narrows_the_look_set_by_taste(monkeypatch):
+    import services.mart.harness.looks as looks_mod
+
+    monkeypatch.setattr(looks_mod, "get_look_set", lambda set_id: list(_LOOK_SET))
+    mart = build_mart({"gender": "men", "taste_identity": "old-money prep, quiet luxury"})
+    assert _ids(mart.looks) == ["old_money_weekend"], "the app door must hand the engine on-taste looks"
+
+
+def test_build_mart_with_explicit_looks_does_not_narrow_or_read_the_set(monkeypatch):
+    # mart_mcp / mart_surface pass `looks` explicitly — their behavior must be untouched, and the
+    # look-set file must not even be read.
+    import services.mart.harness.looks as looks_mod
+
+    def _boom(set_id):
+        raise AssertionError("explicit looks must not trigger a look-set read")
+
+    monkeypatch.setattr(looks_mod, "get_look_set", _boom)
+    mart = build_mart({"taste_identity": "streetwear"}, looks=list(_LOOK_SET))
+    assert _ids(mart.looks) == _ids(_LOOK_SET)  # all four, unnarrowed
+
+
+def test_build_mart_without_taste_identity_still_yields_candidate_looks(monkeypatch):
+    import services.mart.harness.looks as looks_mod
+
+    monkeypatch.setattr(looks_mod, "get_look_set", lambda set_id: list(_LOOK_SET))
+    mart = build_mart({"gender": "men"})  # no taste_identity at all
+    assert len(mart.looks) == MART_LOOK_CANDIDATES, "a taste-less profile must not lose looks entirely"
 
 
 def test_factory_stamps_canonical_config():
