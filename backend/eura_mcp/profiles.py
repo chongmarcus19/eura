@@ -5,7 +5,7 @@ coaching prompt render) — see EURA_MCP_IMPLEMENTATION_PLAN.md §2 Gap D:
 
   spec field      -> storage                              -> renders as
   identity.*      -> users.known_facts (flat)             -> "Known facts"
-  preferences[]   -> conversational_entries.text          -> taste identity (taste_context)
+  preferences[]   -> conversational_entries.text          -> taste-identity synthesis ONLY
   life_context[]  -> distilled_sessions.life_facts        -> "Life context mentioned"
   rejections[]    -> user_style_dna.dislikes_constraints  -> "Explicit dislikes/avoids" (non-negotiable)
   taste_identity  -> users.taste_identity (clean write)   -> TASTE IDENTITY block
@@ -13,6 +13,17 @@ coaching prompt render) — see EURA_MCP_IMPLEMENTATION_PLAN.md §2 Gap D:
 NB: distilled_sessions.taste_signals is NOT read by the coaching prompt — never
 route a rejection there. lifecycle_state has no DB column; it is stored as an
 INERT sidecar (not read by coaching) pending Marcus's migration.
+
+NB (PR A, 2026-07): `conversational_entries` is now read ONLY by taste-identity
+synthesis (`controller/taste_context.py::_fetch_recent_conversational_for_identity`),
+which consumes it as "the user's own phrasing". It is NO LONGER a mart-feed
+`preferences` source — `services/closet/profile.DbProfileReader.read_preferences`
+stopped reading it (an ownership-contracted table, superseded by
+`closet_items source='heard'`, PR #308). CONSEQUENCE: seeded `preferences[]` reach
+taste-identity synthesis but NOT the shopping feed. The faithful production route
+for "user states a preference" is coaching extraction -> `user_style_dna`
+(silhouette_preferences / color_preferences.gravitates_toward / material_preferences);
+re-homing the seeder to emit that shape is deferred to PR B.
 """
 
 from __future__ import annotations
@@ -177,7 +188,17 @@ def _write_known_facts(cursor, user_uuid: str, identity: dict | None) -> None:
 
 def _write_preferences(cursor, user_uuid: str, preferences: list[str] | None) -> None:
     """spec known_facts.preferences[] -> conversational_entries.text (one row each).
-    The loader reads only the `text` column, so plain strings are enough."""
+    The loader reads only the `text` column, so plain strings are enough.
+
+    SCOPE (PR A): `conversational_entries` is now read ONLY by taste-identity synthesis
+    (`controller/taste_context.py::_fetch_recent_conversational_for_identity`), which treats each
+    row as "the user's own phrasing". So seeded preferences reach TASTE-IDENTITY synthesis but NO
+    LONGER the mart feed's `preferences` lane — `services/closet/profile.DbProfileReader.read_preferences`
+    stopped reading this table (it was an ownership-contracted store, superseded by
+    `closet_items source='heard'`, PR #308). This write is intentionally left here: the table is
+    now internally consistent as a persona taste-phrasing channel. Emitting the mart-feed shape
+    (coaching-extraction vocabulary in `user_style_dna`: silhouette_preferences /
+    color_preferences.gravitates_toward / material_preferences) is deferred to PR B."""
     for text in preferences or []:
         if not text:
             continue
