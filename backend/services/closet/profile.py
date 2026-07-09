@@ -32,18 +32,13 @@ from typing import Any, Protocol
 from services.closet.extract import extract_seen_items
 from services.closet.persist import persist_seen_item
 
-# Cap on conversational_entries pulled into `preferences`: the reader used to return EVERY
-# row, which floods the need-gen prompt for chatty users (plan §4.1b). Take the most RECENT
-# N wardrobe mentions — recency is the better signal for what the user cares about now.
-READ_PREFERENCES_CAP = 40
-
 # Sub-budget for `user_style_dna.style_preferences` terms folded into the preference lane
-# (finding #5). Derived from READ_PREFERENCES_CAP so the two caps move together. Conversational
-# mentions (already capped at READ_PREFERENCES_CAP, recency-ordered) come FIRST and survive whole;
-# style_dna terms append AFTER, bounded here so a pathological style_preferences blob can neither
-# flood the need-gen prompt nor crowd out the conversational lane. Combined `preferences` is
-# therefore bounded at READ_PREFERENCES_CAP * 1.5 (40 + 20 = 60).
-STYLE_PREFERENCES_CAP = READ_PREFERENCES_CAP // 2
+# (finding #5). Standalone bound: it caps how many style_dna STYLE terms append to `preferences`
+# so a pathological style_preferences blob can't flood the need-gen prompt or crowd out any
+# conversation-sourced preferences the reader supplies. (It was previously derived from a
+# `conversational_entries` read cap; that read is gone — `read_preferences` no longer touches
+# that table, see `DbProfileReader.read_preferences` — so this is now a plain constant.)
+STYLE_PREFERENCES_CAP = 20
 
 
 # --------------------------------------------------------------------------- #
@@ -278,8 +273,10 @@ def update_profile_from_images(
     # orthogonal axes (#173/#223), so color never dilutes the style lane.
     read_dna = getattr(reader, "read_style_dna", None)
     dna = (read_dna(user_id) if callable(read_dna) else None) or {}
-    # Conversational mentions first (already recency-capped in the reader), style_dna terms after,
-    # bounded by STYLE_PREFERENCES_CAP so they can't flood or crowd out the conversational lane.
+    # Conversation-sourced preferences first, style_dna STYLE terms after, bounded by
+    # STYLE_PREFERENCES_CAP so a large style_preferences blob can't flood the prompt. The live
+    # reader (`DbProfileReader`) supplies NO conversation preferences today — that lane is not yet
+    # wired (PR B); fakes/other readers may still supply them via the Protocol, so the call stays.
     preferences = list(reader.read_preferences(user_id) or [])
     preferences += collect_style_preferences(dna.get("style"))[:STYLE_PREFERENCES_CAP]
 
@@ -335,16 +332,18 @@ class DbProfileReader:
         }
 
     def read_preferences(self, user_id: str) -> list[str]:
-        db = self._database()
-        with db.get_connection() as conn:
-            cursor = conn.cursor()
-            # Most-recent N only (plan §4.1b) — the unbounded read floods the prompt for
-            # chatty users. created_at DESC so the cap keeps the freshest wardrobe mentions.
-            cursor.execute(
-                "SELECT text FROM conversational_entries WHERE user_id = %s ORDER BY created_at DESC LIMIT %s",
-                (user_id, READ_PREFERENCES_CAP),
-            )
-            return [row["text"] for row in cursor.fetchall() if row.get("text")]
+        # The conversation->preferences lane is NOT wired yet, so this returns []. It used to
+        # SELECT from `conversational_entries`, but that table was contracted (migration 027) for
+        # OWNED wardrobe items the user *mentioned* — an ownership store, not a preferences source —
+        # and was superseded by `closet_items source='heard'` (PR #308) with zero production
+        # writers. Reading it into the mart feed's `preferences` lane was a category error. Live
+        # preferences now come solely from `user_style_dna.style_preferences` (folded in by the
+        # caller via `read_style_dna` + `collect_style_preferences`). PR B will wire a faithful
+        # conversation->preferences lane (`distilled_sessions.preference_facts` is the live
+        # conversation-derived preference store the feed currently ignores). Kept on the class so
+        # the `ProfileReader` Protocol contract holds and `update_profile_from_images`' unguarded
+        # `reader.read_preferences(...)` call stays valid for the live path.
+        return []
 
     def read_color_palette(self, user_id: str) -> dict[str, Any] | None:
         db = self._database()

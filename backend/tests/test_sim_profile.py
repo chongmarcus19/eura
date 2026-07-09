@@ -279,6 +279,52 @@ def test_style_preferences_cap_enforced():
     assert style_folded == huge[:STYLE_PREFERENCES_CAP]
 
 
+def test_db_reader_preferences_never_queries_conversational_entries():
+    """Regression guard (PR A): the mart feed's `preferences` lane must NOT be re-pointed at
+    `conversational_entries`. That table is contracted (migration 027) for OWNED wardrobe items
+    the user mentioned — an ownership store, superseded by `closet_items source='heard'` (PR #308) —
+    NOT a preferences source. Live preferences flow from `user_style_dna` via `read_style_dna`.
+
+    Asserts the DURABLE invariant (no SQL against that table), deliberately NOT the current
+    return value: PR B will wire a real conversation->preferences lane and `read_preferences`
+    will stop returning []. This guard must survive that without being rewritten.
+
+    Offline/fake-based (CI's Postgres runs no migrations). Fails if someone reverts the reader to
+    the old `SELECT ... FROM conversational_entries` query."""
+    from services.closet.profile import DbProfileReader
+
+    executed: list[str] = []
+
+    class _Cursor:
+        def execute(self, sql, params=None):
+            executed.append(sql)
+
+        def fetchall(self):
+            return []
+
+    class _Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def cursor(self):
+            return _Cursor()
+
+    class _SpyDB:
+        def get_connection(self):
+            return _Conn()
+
+    reader = DbProfileReader(db=_SpyDB())
+    result = reader.read_preferences("test-user")
+    assert isinstance(result, list)
+    assert not any("conversational_entries" in sql for sql in executed), (
+        "regression: DbProfileReader.read_preferences queried conversational_entries — the mart "
+        "preferences lane must not read that ownership-contracted table (PR A). SQL seen: " + repr(executed)
+    )
+
+
 def _seen(uid, **kw):
     from services.closet.seen_item import SeenItem
 
