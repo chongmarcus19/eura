@@ -99,6 +99,46 @@ def test_feed_caps_per_category_and_flags_thin():
     assert res["thin"] is True  # below FEED_MIN (5) -> coverage-gap signal
 
 
+def test_feed_drops_aggregate_junk_resale():
+    # CD Pass A: a niche need whose pick is a P2P-resale listing (Depop) must NOT ride into the
+    # feed. The per-need floor can backfill it (thin pool), but build_feed's AGGREGATE hard-drop
+    # removes it when clean candidates exist elsewhere — a clean need fills the freed slot.
+    by_query = {
+        "supreme camp cap": [_raw("cap1", "Supreme Camp Cap", source="depop.com", price="$84.99")],
+        "a sweater": [_raw("k1", "Merino Crewneck")],
+        "a belt": [_raw("b1", "Leather Belt")],
+        "chinos": [_raw("c1", "Slim Chino")],
+        "oxford shirt": [_raw("o1", "Oxford Shirt")],
+    }
+    needs = [
+        _need("accessories_hat", "supreme camp cap"),
+        _need("knitwear", "a sweater"),
+        _need("accessories_belt", "a belt"),
+        _need("pants", "chinos"),
+        _need("shirts", "oxford shirt"),
+    ]
+    res = asyncio.run(
+        build_feed(needs, "raw_serpapi", search_fn=_keyed_search(by_query), with_taste=False, max_size=10)
+    )
+    sources = [f.get("source") for f in res["feed"]]
+    titles = [f["title"] for f in res["feed"]]
+    assert "depop.com" not in sources  # the P2P-resale cap was hard-dropped
+    assert "Supreme Camp Cap" not in titles
+    assert res["size"] == 4  # the 4 clean needs remain; the resale slot is dropped, not backfilled
+
+
+def test_feed_keeps_resale_only_when_nothing_clean():
+    # Floor: if EVERY candidate across all needs is P2P resale (no clean source anywhere), the feed
+    # is never emptied — resale rides along only because it's literally all there is.
+    by_query = {
+        "a belt": [_raw("b1", "Leather Belt", source="poshmark.com")],
+        "a sweater": [_raw("k1", "Merino Crewneck", source="depop.com")],
+    }
+    needs = [_need("accessories", "a belt"), _need("knitwear", "a sweater")]
+    res = asyncio.run(build_feed(needs, "raw_serpapi", search_fn=_keyed_search(by_query), with_taste=False))
+    assert res["size"] == 2  # never emptied by the aggregate drop
+
+
 def test_feed_empty_need_is_uncovered_not_a_crash():
     by_query = {"has results": [_raw("x1", "A Jacket")]}  # the other Need returns nothing
     needs = [_need("outerwear", "has results"), _need("denim", "no results")]

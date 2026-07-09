@@ -295,6 +295,51 @@ def test_feed_look_coherence_branches_on_looks_included():
     assert lc1["applicable"] and lc1["score"] == 0.8
 
 
+def test_feed_source_distribution_instrument(monkeypatch):
+    # CD Pass A instrument-only: tier histogram + unrecognized tally over every feed product.
+    # Force offline (no graph) so recognition = own-domain host only — deterministic, independent
+    # of brand-graph contents. A clean own-domain retailer is still recognized; a boutique isn't.
+    def _no_graph():
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr("services.fashion.brand_graph.get_brand_graph", _no_graph)
+    blend = _blend(
+        items=[
+            # own-domain clean retailer -> recognized (brand token in host), tier ok
+            {
+                "origin": "affinity",
+                "title": "chino",
+                "brand": "Taylor Stitch",
+                "source": "Taylor Stitch",
+                "url": "https://www.taylorstitch.com/x",
+                "retailer_url": "https://www.taylorstitch.com/x",
+            },
+            {"origin": "affinity", "title": "tee", "brand": "Shein", "source": "Shein", "url": "https://x"},  # low_cred
+            {
+                "origin": "affinity",
+                "title": "Aran sweater",
+                "brand": "",
+                "source": "Skellig Gift Store",
+                "url": "https://skelliggiftstore.ie/aran",
+            },  # ok + unrecognized
+            {
+                "origin": "affinity",
+                "title": "Bape cap",
+                "brand": "",
+                "source": "snkrdunk",
+                "url": "https://x",
+            },  # curated
+        ]
+    )
+    sd = grade_feed(blend, owns_rows=[], rejections=[])["source_distribution"]
+    assert sd["tiers"]["low_credibility"] == 1
+    assert sd["tiers"]["curated_resale"] == 1
+    assert sd["tiers"]["ok"] == 2
+    # only the genuine unknown boutique is unrecognized; the own-domain clean retailer is not.
+    assert sd["unrecognized_count"] == 1
+    assert sd["unrecognized"][0]["source"] == "Skellig Gift Store"
+
+
 # --------------------------------------------------------------------------- user_sim
 def test_default_beats_include_probes_and_shop():
     p = build_sim_persona("marcus")
