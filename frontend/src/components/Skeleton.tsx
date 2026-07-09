@@ -49,65 +49,6 @@ function SkeletonBox({ width = "100%", height = 20, borderRadius = 8, style }: S
   );
 }
 
-/** Skeleton grid for ClosetScreen — 2-column item grid */
-export function ClosetSkeleton() {
-  return (
-    <PulseProvider>
-      <View style={styles.container}>
-        {/* Search bar */}
-        <SkeletonBox height={40} borderRadius={20} style={{ marginBottom: 16 }} />
-        {/* Filter chips */}
-        <View style={styles.row}>
-          {[80, 60, 70, 50].map((w, i) => (
-            <SkeletonBox
-              key={i}
-              width={w}
-              height={32}
-              borderRadius={16}
-              style={{ marginRight: 8 }}
-            />
-          ))}
-        </View>
-        {/* Grid items */}
-        <View style={styles.grid}>
-          {Array.from({ length: 6 }).map((_, i) => (
-            <View key={i} style={styles.gridItem}>
-              <SkeletonBox width="100%" height={160} borderRadius={12} />
-              <SkeletonBox width="70%" height={12} borderRadius={4} style={{ marginTop: 8 }} />
-            </View>
-          ))}
-        </View>
-      </View>
-    </PulseProvider>
-  );
-}
-
-/** Skeleton list for OutfitLabScreen — outfit cards */
-export function OutfitLabSkeleton() {
-  return (
-    <PulseProvider>
-      <View style={styles.container}>
-        {/* Tab bar */}
-        <View style={[styles.row, { marginBottom: 20 }]}>
-          <SkeletonBox width={100} height={36} borderRadius={18} style={{ marginRight: 8 }} />
-          <SkeletonBox width={100} height={36} borderRadius={18} style={{ marginRight: 8 }} />
-          <SkeletonBox width={80} height={36} borderRadius={18} />
-        </View>
-        {/* Outfit cards */}
-        {Array.from({ length: 3 }).map((_, i) => (
-          <View key={i} style={{ marginBottom: 16 }}>
-            <SkeletonBox width="100%" height={200} borderRadius={16} />
-            <View style={[styles.row, { marginTop: 10 }]}>
-              <SkeletonBox width="60%" height={14} borderRadius={4} />
-            </View>
-            <SkeletonBox width="40%" height={12} borderRadius={4} style={{ marginTop: 6 }} />
-          </View>
-        ))}
-      </View>
-    </PulseProvider>
-  );
-}
-
 /** Skeleton feed for MartScreen — recommendation cards */
 export function MartSkeleton() {
   return (

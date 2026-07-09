@@ -318,6 +318,21 @@ def test_retired_pagination_params_are_ignored_not_rejected(client):
     assert data["page"] == 1 and data["has_more"] is False
 
 
+def test_retired_feed_item_route_is_gone(client):
+    # The inline mart-kitchen's per-card scoring endpoint (GET /mart/feed/item/{id})
+    # was deleted (PR #345). The route must no longer be mounted — a hit returns 404,
+    # never 200/500. Locks the deletion so nothing silently re-adds it.
+    r = client.get("/mart/feed/item/some-product-id")
+    assert r.status_code == 404
+    # And it is absent from the router's own path table.
+    from fastapi.routing import APIRoute
+
+    from api.routes.mart import router as mart_router
+
+    paths = {rt.path for rt in mart_router.routes if isinstance(rt, APIRoute)}
+    assert not any("/feed/item" in p for p in paths), f"retired /feed/item still mounted: {paths}"
+
+
 # --------------------------------------------------------------------------- #
 # 4. The persistence helpers themselves (users.mart_state) — no Postgres       #
 # --------------------------------------------------------------------------- #

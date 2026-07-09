@@ -94,7 +94,6 @@ sys.path.insert(0, str(backend_path))
 
 from api.auth import get_current_user
 from api.models import UserModel
-from api.routes.mart import gap_cache
 from api.schemas import (
     ApiResponse,
     CreateClothingItemRequest,
@@ -561,7 +560,6 @@ async def create_item(
     # Invalidate caches BEFORE subsequent reads can see the new data,
     # so stale cache hits are impossible (worst case: an extra cache miss).
     bump_closet_version(current_user["user_id"])
-    gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
 
     # Auto-populate tags from semantic_data (Issue #25)
     if semantic_data:
@@ -1001,7 +999,6 @@ async def delete_item(item_id: str, current_user: dict = Depends(get_current_use
 
     # Invalidate caches immediately after mutation commits
     bump_closet_version(current_user["user_id"])
-    gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
 
     logger.info(f"Item deleted: {item_id}")
 
@@ -1047,7 +1044,6 @@ async def update_item_lifecycle(
 
     # Invalidate caches immediately after mutation commits
     bump_closet_version(current_user["user_id"])
-    gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
 
     base_url = _PUBLIC_BASE_URL or f"{req.url.scheme}://{req.url.netloc}"
 
@@ -1687,7 +1683,6 @@ async def direct_add_item(
 
         # Invalidate caches
         bump_closet_version(current_user["user_id"])
-        gap_cache.delete_prefix(f"mart_gaps:{current_user['user_id']}")
 
         # Get created item
         item = db.get_item(item_id, include_embedding=True)

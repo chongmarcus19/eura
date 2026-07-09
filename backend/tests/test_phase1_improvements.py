@@ -350,20 +350,6 @@ class TestClosetCount:
 
         assert hasattr(ClosetDatabase, "count_active_items")
 
-    def test_get_closet_count_uses_count_method(self):
-        """_get_closet_count calls db.count_active_items, not get_user_items."""
-        from api.routes.mart import _get_closet_count
-
-        mock_db = MagicMock()
-        mock_db.count_active_items.return_value = 42
-
-        with patch("api.routes.mart.db", mock_db):
-            result = _get_closet_count("test-user")
-
-        assert result == 42
-        mock_db.count_active_items.assert_called_once_with("test-user")
-        mock_db.get_user_items.assert_not_called()
-
 
 # ===================================================================
 # 1.06 — ASYNC CV/IMAGE OPS
