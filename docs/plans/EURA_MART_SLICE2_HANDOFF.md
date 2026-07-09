@@ -1,10 +1,36 @@
 # Eura Mart — Handoff after Slice 1 (for the next build chat)
 
-**Status:** Slice 1 is **MERGED to `main`** (PR #338, merge commit `8154f94`, 2026-07-09).
+**Status (2026-07-09):** all merged to `main`:
+- **#338** Mart Convergence Slice 1 (the engine merge)
+- **#341** Taste-aware cold-start Look selection + `scripts/reset_mart_drop.py`
+- **#270** the look set (`data/eura_mart_looks.json`, 4 authored looks)
+
 Read `EURA_MART_CONVERGENCE_PLAN.md` (the plan) and `EURA_MART_SLICE1_RESPONSE_CONTRACT.md`
 (the §4.1c contract, still the source of truth for the response shape) before touching anything.
 
 Your job: the three open issues in §3. Do **not** redo Slice 1.
+
+## 0. ⚠️ Lane discipline — read this first
+
+**Marcus ships into the mart ENGINE concurrently.** Do not modify
+`harness/need_generator.py`, `harness/feed.py`, `harness/engine.py`, `harness/grader.py`,
+`harness/looks_resolver.py`, or `mart_mcp/server.py`. He merged "Mart Pass A" and "Pass B P3"
+during Slice 1 alone; `main` moves under you.
+
+Put app-door changes in **`services/mart/mart_factory.py`** or **`services/mart/app_feed.py`**
+(ours). That is exactly why taste-aware look selection lives in
+`mart_factory.select_looks_for_taste` and not in `feed_blend.assemble_blend`. If an engine change
+looks necessary, **surface it as a finding in the PR body** instead of editing his files.
+
+Before pushing:
+```bash
+git diff origin/main...HEAD --name-only | grep -E "need_generator|mart_mcp|harness/(feed|engine|grader)"
+```
+
+**Two open PRs are NOT yours to merge** — they are living editorial review gates on the fashion
+knowledge layer, and they update in place until approved: **#246** (knowledge rules, "awaiting
+editorial vet") and **#215** (brand graph). They need founder judgment on fashion opinions, not a
+code gate.
 
 ---
 
@@ -52,16 +78,27 @@ They are now **one engine, one config, one per-user state**:
    (`test_shop_for_item`, `test_taste_ledger`, `test_memories_routes`, `test_pinterest_routes`, …).
    **You cannot write a DB integration test that passes in CI.** Use fakes + a contract test
    (see `test_mart_feed_route.py::test_mart_state_migration_is_additive_and_registered`).
-5. **The baseline you must match exactly:** `cd backend && source venv/bin/activate && pytest tests/ -q`
-   → **81 failed, 22 skipped, 2 xfailed, across exactly 14 files.** Passing count may only go UP
-   (it was 3109 on `main` before Slice 1; 3155 after). Any *new* failure is yours.
-   The venv is `backend/venv` (Python 3.12), NOT `.venv`.
+5. **The baseline:** `cd backend && source venv/bin/activate && pytest tests/ -q`
+   → **82 failed, 22 skipped, 2 xfailed, across exactly 15 files.** Passing count may only go UP.
+   Any *new* failure is yours. The venv is `backend/venv` (Python 3.12), NOT `.venv`.
+   **It moved from 81/14 to 82/15** because PR #339 merged a failing test —
+   `test_brand_graph_research.py::test_judge_brand_value_tier_real_but_not_vouch` fails on clean
+   `origin/main`. Re-derive the baseline from `origin/main` in a worktree yourself; `main` moves.
 6. **`ruff check` is advisory in CI (`|| true`); `ruff format --check` GATES** (and is already red).
    Format your own files; do **not** reformat files you didn't otherwise touch — `closet_db.py`
    and `api/main.py` are CRITICAL "do not modify without explicit ask" files.
 7. **Mutation-test your guards.** The "stored drop is never rebuilt" test is only meaningful
    because forcing `state=None` makes it fail. Do the same for anything load-bearing.
 8. Live smoke against real SerpAPI+LLM: `python scripts/smoke_mart_convergence.py` (costs money).
+9. **The feed is a stable drop; there is no regen endpoint until Slice 2.** After changing the look
+   set or engine config a user's stored drop is STILL served verbatim. Clear it with
+   `python scripts/reset_mart_drop.py --email <you>` (`--dry-run` first); the next open returns
+   `building: true` and rebuilds (~60s).
+10. **Looks are live** (4 in `data/eura_mart_looks.json`). `mart_factory.select_looks_for_taste`
+   narrows candidates by `taste_identity` BEFORE the engine resolves them: a cold user has no
+   `mart_signals`, so without it `assemble_blend` ranks looks purely on `set_coherence` and an
+   old-money user leads with a Streetwear look. Every candidate is fully resolved (a SerpAPI sweep
+   per role) before the blend trims to `looks_count`, so `MART_LOOK_CANDIDATES` bounds real cost.
 
 ---
 
