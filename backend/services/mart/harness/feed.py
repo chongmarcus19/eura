@@ -94,6 +94,7 @@ async def build_feed(
     soft_demote_brands: set[str] | None = None,
     max_concurrency: int = 8,
     reserve_per_need: int = 0,
+    diagnostics: bool = False,
 ) -> dict[str, Any]:
     """Run each Need through `config`, take its top `per_need` pick(s), then assemble:
     dedup identical products, cap per category, cut to `max_size` — keeping the
@@ -119,7 +120,16 @@ async def build_feed(
     RESERVES. They cost nothing — `_rotate_picks` already ranks the full result list and
     discards everything past the pick — and let `assemble_blend` refill a slot its brand cap
     would otherwise delete. Reserves never enter THIS feed; they ride out on the `reserves`
-    key, already filtered of junk resale. Default 0 -> every existing caller byte-identical."""
+    key, already filtered of junk resale. Default 0 -> every existing caller byte-identical.
+
+    `diagnostics` (CD Pass D, D0, default OFF) adds the PER-CANDIDATE detail a precision
+    investigation needs: each Need's full ranked candidate list and the titles every post-fetch
+    stage dropped. It is OFF by default because `per_need` is not a throwaway report structure —
+    it rides `standalone_diag` into `Mart.state["ledger"]["feed"]`, which prod persists to
+    `users.mart_state` and hydrates on every feed open. An unbounded per-candidate array does not
+    belong in a hot-path DB column. The eval/report caller (mart_mcp) turns it on; production
+    leaves it off and still gets the cheap scalars (fit_default, rules_applied, stage drop
+    COUNTS) that were always there."""
     per_need_rows: list[dict[str, Any]] = []
     candidates: list[dict[str, Any]] = []
     reserves: list[dict[str, Any]] = []
@@ -168,17 +178,35 @@ async def build_feed(
             "source_quality",
         )
         floors = {k: counters[k]["dropped"] for k in _stages if counters.get(k, {}).get("dropped")}
-        # CD Pass D (D0) — instrument before optimizing. A per-stage DROP COUNT tells you a
-        # slot lost an item; it can't tell you the baggy trouser survived and the straight one
-        # didn't. The engine already ranks the full candidate list and `_rotate_picks` throws
-        # away everything past picks+reserves, so the evidence for a precision miss was being
-        # discarded. Carry the ranked candidates + the titles each stage dropped + the fit the
-        # query actually asked for. Diagnostics only: nothing here feeds selection or scoring.
-        stage_drops = {k: counters[k]["dropped_titles"] for k in _stages if counters.get(k, {}).get("dropped")}
-        # `picks` is _rotate_picks output — reordered by the brand soft-demote and filtered by
-        # the no-repeat window — so a candidate's position in `res["products"]` says nothing
-        # about whether it was picked. Match on identity, not index.
-        picked_ids = {_identity(p) for p in picks}
+        # CD Pass D (D0) — instrument before optimizing. A per-stage DROP COUNT tells you a slot
+        # lost an item; it can't tell you the baggy trouser survived and the straight one didn't.
+        # The engine already ranks the full candidate list and `_rotate_picks` throws away
+        # everything past picks+reserves, so the evidence for a precision miss was discarded.
+        #
+        # Gated: this is the only UNBOUNDED part of `per_need`, and `per_need` is persisted (see
+        # the `diagnostics` note in the signature). Nothing here feeds selection or scoring.
+        heavy: dict[str, Any] = {}
+        if diagnostics:
+            # `picks` is _rotate_picks output — reordered by the brand soft-demote and filtered
+            # by the no-repeat window — so a candidate's position in `res["products"]` says
+            # nothing about whether it was picked. Match on identity, not index.
+            picked_ids = {_identity(p) for p in picks}
+            heavy = {
+                "stage_drops": {
+                    k: counters[k]["dropped_titles"] for k in _stages if counters.get(k, {}).get("dropped")
+                },
+                "candidates": [
+                    {
+                        "rank": i,
+                        "title": p.get("title"),
+                        "brand": p.get("brand"),
+                        "price": p.get("price"),
+                        "source": p.get("source"),
+                        "picked": _identity(p) in picked_ids,
+                    }
+                    for i, p in enumerate(res["products"])
+                ],
+            }
         per_need_rows.append(
             {
                 "need": need.spec_id,
@@ -199,22 +227,11 @@ async def build_feed(
                 "eliminated_by_zero_fit": gate.get("eliminated_by_zero_fit") or [],
                 "substitutions": gate.get("substitutions") or [],
                 "floors": floors,
-                # D0 diagnostics
+                # D0 diagnostics — cheap scalars, always on (bounded: one fit word, 1-2 rule ids).
                 "fit_default": rules.get("fit_default"),
                 "rules_applied": rules.get("applied") or [],
                 "fit_suppressed_by_taste": rules.get("fit_suppressed_by_taste") or [],
-                "stage_drops": stage_drops,
-                "candidates": [
-                    {
-                        "rank": i,
-                        "title": p.get("title"),
-                        "brand": p.get("brand"),
-                        "price": p.get("price"),
-                        "source": p.get("source"),
-                        "picked": _identity(p) in picked_ids,
-                    }
-                    for i, p in enumerate(res["products"])
-                ],
+                **heavy,
             }
         )
         for p in picks:

@@ -128,9 +128,10 @@ def contradicts_cut(text: str, target: str) -> bool:
     Two deliberate non-contradictions:
       - Text naming NO cut. 'Charcoal Wool Trouser' says nothing about silhouette; dropping it
         would gut the result set for the majority of titles, which omit the cut word.
-      - Text naming SEVERAL cuts, only some of them distant. 'Relaxed Straight Leg Jean' is an
-        answer to a straight query, not a contradiction — so we require EVERY named cut to
-        contradict. This is why the check is `all`, not `any`."""
+      - Text naming SEVERAL cuts, only some of them distant. `all` here is exactly "the NEAREST
+        named cut is still far" — a title that admits any close reading is not a contradiction.
+        'Levi's 513 Slim Straight Leg Jean' is a literal straight-leg jean, and under `any` the
+        'slim' token alone would drop it from a straight query. Hence `all`, not `any`."""
     named = cuts_in_text(text)
     if not named or target not in _CUT_INDEX:
         return False

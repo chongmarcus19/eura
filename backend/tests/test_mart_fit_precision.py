@@ -15,6 +15,7 @@ pre-Pass-D code path:
 No network, no LLM, no graph writes.
 """
 
+import asyncio
 import sys
 from pathlib import Path
 
@@ -89,6 +90,15 @@ def test_mixed_cut_title_survives_if_any_named_cut_matches():
     # to contradict would drop the very item we asked for.
     assert not contradicts_cut("Relaxed Straight Leg Jean", "straight")
     assert contradicts_cut("Baggy Wide Leg Jean", "straight")  # every named cut is distant
+
+
+def test_slim_straight_survives_a_straight_query():
+    # The case that separates `all` from `any`, and the reason contradicts_cut uses `all`:
+    # 'Slim Straight' is a real and extremely common retailer cut (Levi's 513). Under `any`,
+    # the 'slim' token alone (2 steps from straight) would drop it — losing a literal
+    # straight-leg jean from a straight-fit query.
+    assert cuts_in_text("Levi's 513 Slim Straight Leg Jean") == {"slim", "straight"}
+    assert not contradicts_cut("Levi's 513 Slim Straight Leg Jean", "straight")
 
 
 def test_regular_is_not_a_cut_word():
@@ -280,6 +290,41 @@ def test_fit_guard_never_empties_a_slot():
 # --------------------------------------------------------------------------- #
 
 
+async def _feed_rows(diagnostics):
+    from services.mart.harness.feed import build_feed
+
+    needs = [_spec("trousers", "straight fit wool blend trousers charcoal grey", THEO, budget_max=150)]
+    out = await build_feed(
+        needs,
+        "brand_gate_filtered",
+        search_fn=_search_returning(_THEO_ROWS),
+        with_taste=False,
+        resolve_links=False,
+        diagnostics=diagnostics,
+    )
+    return out["per_need"][0]
+
+
+def test_per_candidate_diagnostics_are_off_by_default():
+    # `per_need` is not a throwaway report structure: it rides standalone_diag into
+    # Mart.state["ledger"]["feed"], which prod persists to users.mart_state and hydrates on every
+    # feed open. The unbounded per-candidate array must not land in that column by default.
+    row = asyncio.run(_feed_rows(diagnostics=False))
+    assert "candidates" not in row
+    assert "stage_drops" not in row
+    # the cheap, bounded scalars are still there
+    assert row["fit_default"] == "straight"
+    assert row["floors"]["fit_guard"] == 2  # the drop COUNT always survives
+
+
+def test_per_candidate_diagnostics_when_requested():
+    row = asyncio.run(_feed_rows(diagnostics=True))
+    titles = [c["title"] for c in row["candidates"]]
+    assert "Bonobos Straight Fit Wool Trouser Charcoal" in titles
+    assert sum(1 for c in row["candidates"] if c["picked"]) == 1
+    assert "Abercrombie & Fitch Baggy Trouser" in row["stage_drops"]["fit_guard"]
+
+
 def test_stage_counters_carry_the_dropped_titles():
     counters = {}
     run_spec_through_engine(
@@ -343,3 +388,153 @@ def test_lane_purity_off_by_default_keeps_selection_byte_identical():
         for category in ("tees", "trousers", "knitwear", "denim"):
             spec = _spec(category, "x", taste)
             assert select_brands(spec, graph)[0] == select_brands(spec, graph, lane_purity=False)[0]
+
+
+# --------------------------------------------------------------------------- #
+# Seams the Pass D diff introduced that the cases above don't reach            #
+# --------------------------------------------------------------------------- #
+
+_NEEDS_JSON = (
+    '[{"category": "trousers", "query": "straight fit wool trousers", "intent": "vouched", '
+    '"origin": "affinity", "rationale": "him"}]'
+)
+
+
+async def _blend(diagnostics):
+    from services.mart.harness.feed_blend import build_blended_feed
+
+    async def _completer(_prompt):
+        return _NEEDS_JSON
+
+    return await build_blended_feed(
+        {"gender": "men", "taste_identity": THEO, "owns": [], "preferences": [], "rejections": []},
+        None,
+        standalone_count=1,
+        config="brand_gate_filtered",
+        with_taste=False,
+        resolve_links=False,
+        use_vision=False,
+        search_fn=_search_returning(_THEO_ROWS),
+        need_completer=_completer,
+        diagnostics=diagnostics,
+    )
+
+
+def test_persisted_blend_carries_no_per_candidate_diagnostics():
+    # The seam that matters: `standalone_diag.per_need` rides into Mart.state["ledger"]["feed"],
+    # which prod writes to users.mart_state and hydrates on every feed open. build_feed's default
+    # is not enough — build_blended_feed must not silently turn diagnostics on.
+    rows = asyncio.run(_blend(diagnostics=False))["standalone_diag"]["per_need"]
+    assert rows and all("candidates" not in r and "stage_drops" not in r for r in rows)
+
+
+def test_blended_feed_forwards_the_diagnostics_flag():
+    rows = asyncio.run(_blend(diagnostics=True))["standalone_diag"]["per_need"]
+    assert rows and all("candidates" in r for r in rows)
+
+
+def test_stage_counter_attributes_drops_across_a_reordering_stage():
+    # `_apply_source_quality` DROPS junk resale and then RE-SORTS what remains, so `after` is
+    # neither a prefix nor a positional subsequence of `before`. Attribution has to key on the
+    # Product objects; a positional before/after diff would name the wrong title.
+    from services.mart.harness.engine import Product, _apply_source_quality, _stage_counter
+
+    before = [
+        Product.from_raw(
+            {"product_id": str(i), "title": t, "brand": "X", "price": "$40", "source": s, "product_url": u}
+        )
+        for i, (t, s, u) in enumerate(
+            [
+                ("Clean Tee A", "Noah", "https://noah.com/a"),
+                ("Marketplace Tee", "Amazon", "https://amazon.com/b"),
+                ("Clean Tee B", "Stussy", "https://stussy.com/c"),
+                ("Resale Tee", "Poshmark", "https://poshmark.com/d"),
+            ]
+        )
+    ]
+    after = _apply_source_quality(before)
+    # the stage really does reorder (the marketplace item sinks below the clean ones)...
+    assert [p.title for p in after] == ["Clean Tee A", "Clean Tee B", "Marketplace Tee"]
+    # ...and the counter still names the one item that was actually dropped.
+    assert _stage_counter(before, after) == {
+        "before": 4,
+        "after": 3,
+        "dropped": 1,
+        "dropped_titles": ["Resale Tee"],
+    }
+
+
+def test_shape_query_tolerates_a_null_taste():
+    # need_generator builds user_context["taste_identity"] from profile.get("taste_identity", ""),
+    # so a profile row with a NULL taste hands `None` straight into the regex path.
+    sq = mart_rules.shape_query("mens wool trousers", "trousers", "men", taste=None)
+    assert "straight fit" in sq.query.lower()
+    assert sq.fit_suppressed == ()
+
+
+def test_engine_survives_a_null_taste_identity():
+    spec = ProductSpec(
+        spec_id="s",
+        query="wool trousers",
+        intent="vouched",
+        category="trousers",
+        constraints={"currency": "USD"},
+        user_context={"gender": "men", "taste_identity": None, "owned_brands": []},
+    )
+    out = run_spec_through_engine(spec, "brand_gate_filtered", _search_returning(_THEO_ROWS))
+    assert out  # no crash, and the guard still ran off the rule's straight default
+    assert "Abercrombie & Fitch Baggy Trouser" not in _titles(out)
+
+
+def test_resolve_config_accepts_the_new_flags_from_a_dict():
+    from services.mart.harness.engine import resolve_config
+
+    cfg = resolve_config({"name": "custom", "fit_guard": True, "lane_purity": True})
+    assert cfg.fit_guard and cfg.lane_purity
+    assert cfg.describe()["fit_guard"] is True
+
+
+def test_chained_knowledge_and_fit_floors_never_empty_the_slot():
+    # knowledge_filter drops the slim ones (trend rule) and backfills; fit_guard then drops the
+    # baggy ones and backfills. Two floors in a row, each with its own min_results, must not
+    # interact into an empty result.
+    rows = [
+        {
+            "product_id": "1",
+            "title": "Slim Fit Trouser",
+            "brand": "B",
+            "price": "$50",
+            "source": "B",
+            "product_url": "https://b.com/1",
+        },
+        {
+            "product_id": "2",
+            "title": "Skinny Trouser",
+            "brand": "B",
+            "price": "$50",
+            "source": "B",
+            "product_url": "https://b.com/2",
+        },
+        {
+            "product_id": "3",
+            "title": "Baggy Trouser",
+            "brand": "B",
+            "price": "$50",
+            "source": "B",
+            "product_url": "https://b.com/3",
+        },
+        {
+            "product_id": "4",
+            "title": "Wide Leg Trouser",
+            "brand": "B",
+            "price": "$50",
+            "source": "B",
+            "product_url": "https://b.com/4",
+        },
+    ]
+    out = run_spec_through_engine(
+        _spec("trousers", "straight fit trousers", THEO, budget_max=150),
+        "brand_gate_filtered",
+        _search_returning(rows),
+    )
+    assert len(out) >= 3

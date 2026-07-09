@@ -923,6 +923,10 @@ async def blended_feed(
             config=config,
             with_taste=with_taste,
             grade_looks=grade_looks,
+            # CD Pass D (D0): this is the eval/report path — it wants each need's full ranked
+            # candidate list + per-stage dropped titles. Production (Mart.build) leaves it off,
+            # since that blend is persisted to users.mart_state.
+            diagnostics=True,
         )
         result["who"] = who
         # THE FLAG FOR MARCUS: standalone-only until the looks data (PR #270) is in this
