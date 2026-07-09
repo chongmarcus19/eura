@@ -6,7 +6,7 @@ import { useNavigation } from "@react-navigation/native";
 import { View, Text, ActivityIndicator } from "react-native";
 import { GestureDetector, Gesture } from "react-native-gesture-handler";
 import { runOnJS } from "react-native-reanimated";
-import { Sparkles, Grid, Calendar, ShoppingBag, User } from "lucide-react-native";
+import { Sparkles, ShoppingBag, User } from "lucide-react-native";
 import type { MainTabParamList, RootStackParamList } from "../types/navigation";
 import { useTheme } from "../theme/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
@@ -16,8 +16,6 @@ import { prefetchFeed } from "../services/api/mart.service";
 // Import screens
 import {
   LiveScreen,
-  ClosetScreen,
-  OutfitLabScreen,
   MartScreen,
   ProfileScreen,
   OnboardingScreen,
@@ -127,31 +125,6 @@ function MainNavigator() {
                 {() => (
                   <TabsWrapper>
                     <LiveScreen />
-                  </TabsWrapper>
-                )}
-              </Tab.Screen>
-              <Tab.Screen
-                name="Closet"
-                options={{
-                  tabBarIcon: ({ color, size }) => <Grid color={color} size={size} />,
-                }}
-              >
-                {() => (
-                  <TabsWrapper>
-                    <ClosetScreen />
-                  </TabsWrapper>
-                )}
-              </Tab.Screen>
-              <Tab.Screen
-                name="OutfitLab"
-                options={{
-                  title: "Outfit Lab",
-                  tabBarIcon: ({ color, size }) => <Calendar color={color} size={size} />,
-                }}
-              >
-                {() => (
-                  <TabsWrapper>
-                    <OutfitLabScreen />
                   </TabsWrapper>
                 )}
               </Tab.Screen>

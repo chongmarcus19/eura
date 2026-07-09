@@ -1,7 +1,7 @@
 import React from "react";
 import { View, Text, TouchableOpacity, Modal, Pressable } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Camera, Grid, ShoppingBag, Sparkles, User } from "lucide-react-native";
+import { Camera, ShoppingBag, User } from "lucide-react-native";
 import Animated, {
   FadeIn,
   FadeOut,
@@ -31,18 +31,6 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
       label: "Eura",
       description: "Voice & text AI styling",
       icon: Camera,
-    },
-    {
-      id: "Closet",
-      label: "Closet",
-      description: "Browse & manage wardrobe",
-      icon: Grid,
-    },
-    {
-      id: "OutfitLab",
-      label: "Outfit Lab",
-      description: "Create or generate outfits",
-      icon: Sparkles,
     },
     {
       id: "Mart",

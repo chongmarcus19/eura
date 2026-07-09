@@ -42,6 +42,7 @@ import {
   MartFeedResponse,
   MartFilters,
   MartPairingItem,
+  MartLook,
   Brand,
 } from "../services/api/mart.types";
 import { getAccessToken } from "../services/api";
@@ -109,55 +110,24 @@ function pluralize(cat: string): string {
   return PLURAL_MAP[lower] ?? (lower.endsWith("s") ? lower : `${lower}s`);
 }
 
-const GAP_SUFFIX: Record<string, (cat: string) => string> = {
-  category: (cat) => `needs ${pluralize(cat)}`,
-  subcategory: (cat) => `needs ${pluralize(cat)}`,
-  color: () => "low on color",
-  versatility: (cat) => `needs versatile ${pluralize(cat)}`,
-  seasonal: () => "seasonal gap",
-  occasion: () => "occasion gap",
-  usage: () => "heavily worn items",
+// Taste-first framing (converged feed): the badge/detail read Eura's own `rationale`
+// and `origin`, not the retired closet-gap fields.
+const ORIGIN_LABEL: Record<string, string> = {
+  gap: "Rounds out your wardrobe",
+  affinity: "Your taste",
+  enhancement: "Level up",
 };
 
 function getBadgeText(item: MartProduct): string {
-  if ((item.outfit_unlock_count ?? 0) > 0) {
-    return `Unlocks ${item.outfit_unlock_count} outfits`;
-  }
-  const suffix =
-    GAP_SUFFIX[item.gap_id]?.(item.gap_category || "items") ??
-    `needs ${pluralize(item.gap_category || "items")}`;
-  return `Your closet: ${suffix}`;
+  if (item.rationale?.trim()) return item.rationale.trim();
+  return ORIGIN_LABEL[item.origin ?? ""] ?? "Picked for you";
 }
 
-const GAP_EXPLANATIONS: Record<string, (cat: string) => string> = {
-  category: (cat) => `Your closet is short on ${pluralize(cat)}`,
-  subcategory: (cat) => `Your closet needs more ${pluralize(cat)}`,
-  color: (cat) =>
-    cat === "neutrals"
-      ? "You're missing neutral basics"
-      : "You're missing this color range in your wardrobe",
-  versatility: (cat) => `Your ${pluralize(cat)} aren't versatile enough`,
-  seasonal: (cat) => `Your wardrobe doesn't cover ${cat} yet`,
-  occasion: (cat) => `You don't have items that work for ${cat.replace("_", " ")} occasions`,
-  usage: (cat) =>
-    cat === "alignment"
-      ? "Some items in your closet may not match your style"
-      : `Your ${pluralize(cat)} are heavily worn and need backups`,
-};
-
 function getDetailText(item: MartProduct): string {
-  const explain =
-    GAP_EXPLANATIONS[item.gap_id]?.(item.gap_category || "items") ??
-    `This fills a gap in your ${pluralize(item.gap_category || "wardrobe")}`;
-
-  if ((item.outfit_unlock_count ?? 0) > 0) {
-    const s = item.outfit_unlock_count === 1 ? "" : "s";
-    return `${explain}. Adding this would unlock ${item.outfit_unlock_count} new outfit${s}.`;
-  }
-  if ((item.integration_score ?? 0) >= 0.8) {
-    return `${explain}. Strong match with what you already own.`;
-  }
-  return `${explain}.`;
+  if (item.rationale?.trim()) return item.rationale.trim();
+  const cat = item.category || item.gap_category;
+  if (cat) return `A ${cat} piece Eura picked for your taste.`;
+  return "Eura picked this for your taste.";
 }
 
 export function MartScreen() {
@@ -167,9 +137,19 @@ export function MartScreen() {
   // Feed state
   const [feedData, setFeedData] = useState<MartFeedResponse | null>(null);
   const [items, setItems] = useState<MartProduct[]>([]);
+  const [looks, setLooks] = useState<MartLook[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // First-drop background build: the backend returns `building: true` with an empty drop
+  // (the build is ~50s, past our HTTP timeout). Keep the skeleton up and poll until it lands.
+  const [isBuilding, setIsBuilding] = useState(false);
+  const buildPollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const buildAttemptsRef = useRef(0);
+  const fetchFeedRef = useRef<(showRefresh?: boolean) => void>(() => {});
+  const BUILD_POLL_MS = 4000;
+  const MAX_BUILD_POLLS = 30; // ~2 min, then surface a retry rather than spinning forever
 
   // Pagination — refs avoid stale closures in onEndReached
   const [hasMore, setHasMore] = useState(false);
@@ -241,10 +221,25 @@ export function MartScreen() {
       const response = await martService.getFeed(3, 1);
       setFeedData(response);
       setItems(response.items);
+      setLooks(response.looks ?? []);
       pageRef.current = 1;
       setHasMore(response.has_more);
       hasMoreRef.current = response.has_more;
       lastFetchTime.current = Date.now();
+
+      // Eura is still assembling the first drop — keep the skeleton and re-fetch shortly.
+      setIsBuilding(!!response.building);
+      if (response.building) {
+        if (buildAttemptsRef.current < MAX_BUILD_POLLS) {
+          buildAttemptsRef.current += 1;
+          buildPollRef.current = setTimeout(() => fetchFeedRef.current(), BUILD_POLL_MS);
+        } else {
+          setIsBuilding(false);
+          setError("Your drop is taking longer than usual. Pull down to try again.");
+        }
+      } else {
+        buildAttemptsRef.current = 0;
+      }
 
       // Prefetch first batch of product images so they appear instantly
       const urls = response.items
@@ -406,6 +401,11 @@ export function MartScreen() {
     }
   }, []);
 
+  // Keep a stable handle so the build poll can re-invoke the latest fetchFeed.
+  useEffect(() => {
+    fetchFeedRef.current = fetchFeed;
+  }, [fetchFeed]);
+
   useEffect(() => {
     setActiveScreen("Mart");
     fetchFeed();
@@ -413,6 +413,7 @@ export function MartScreen() {
     startAnalytics();
     return () => {
       stopAnalytics();
+      if (buildPollRef.current) clearTimeout(buildPollRef.current); // don't poll after unmount
     };
   }, []);
 
@@ -561,10 +562,8 @@ export function MartScreen() {
     trackEvent("modal_open", item.product_id, item.gap_id, { mode: item.mode });
     setSelectedItem(item);
     setDetailError(null);
-
-    if (item.mode === "gap" && (!item.best_pairings || item.best_pairings.length === 0)) {
-      loadItemScoring(item);
-    }
+    // No closet-integration scoring fetch — that /mart/feed/item path is retired by the
+    // converged feed (mode is always "starter"). The detail modal renders Eura's rationale.
   };
 
   const retryDetail = async () => {
@@ -698,25 +697,101 @@ export function MartScreen() {
   const renderHeader = useCallback(
     () => (
       <>
-        {/* Mode banner */}
-        {feedData && (
+        {/* Drop message — Eura's own line for this drop (converged feed) */}
+        {feedData?.message ? (
           <View style={{ backgroundColor: colors.secondary }} className="p-3 rounded-xl mb-4">
-            {feedData.mode === "starter" ? (
-              <Text style={{ color: colors.mutedForeground }} className="text-sm text-center">
-                Build Your Foundation — these essentials go with everything
-              </Text>
-            ) : (
-              <View className="flex-row items-center justify-between">
-                <Text style={{ color: colors.mutedForeground }} className="text-sm">
-                  {feedData.gap_count} gaps found
-                </Text>
-                {feedData.overall_score !== undefined && (
-                  <Text style={{ color: colors.primary }} className="text-sm font-medium">
-                    Wardrobe Score: {feedData.overall_score}%
+            <Text style={{ color: colors.mutedForeground }} className="text-sm text-center">
+              {feedData.message}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Looks Eura made for you — outfit containers (converged feed data.looks[]) */}
+        {looks.length > 0 && (
+          <View className="mb-5">
+            <Text style={{ color: colors.foreground }} className="text-base font-semibold mb-2">
+              Looks Eura made for you
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 12, paddingRight: 8 }}
+            >
+              {looks.map((look) => (
+                <View
+                  key={look.product_id}
+                  style={{
+                    backgroundColor: colors.secondary,
+                    width: 248,
+                    borderRadius: 16,
+                    padding: 12,
+                  }}
+                >
+                  <Text
+                    style={{ color: colors.foreground }}
+                    className="font-semibold"
+                    numberOfLines={1}
+                  >
+                    {look.name || "Look"}
                   </Text>
-                )}
-              </View>
-            )}
+                  {look.taste_lane ? (
+                    <Text
+                      style={{ color: colors.mutedForeground }}
+                      className="text-xs mb-2"
+                      numberOfLines={1}
+                    >
+                      {look.taste_lane}
+                    </Text>
+                  ) : (
+                    <View className="mb-2" />
+                  )}
+                  <View className="flex-row flex-wrap gap-2">
+                    {look.items.slice(0, 4).map((piece) => (
+                      <TouchableOpacity
+                        key={piece.product_id}
+                        onPress={() => handleBuy(piece.product_url)}
+                        activeOpacity={0.7}
+                        style={{ width: 104 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${piece.title}, ${piece.brand}, ${piece.price}`}
+                      >
+                        <View
+                          style={{ backgroundColor: colors.background }}
+                          className="aspect-[3/4] rounded-xl overflow-hidden items-center justify-center"
+                        >
+                          {piece.image_url ? (
+                            <MartImage
+                              url={piece.image_url}
+                              style={{ width: "100%", height: "100%" }}
+                            />
+                          ) : (
+                            <ImageIcon
+                              size={28}
+                              color={colors.mutedForeground}
+                              style={{ opacity: 0.3 }}
+                            />
+                          )}
+                        </View>
+                        <Text
+                          style={{ color: colors.mutedForeground }}
+                          className="text-[10px] mt-1"
+                          numberOfLines={1}
+                        >
+                          {piece.brand}
+                        </Text>
+                        <Text
+                          style={{ color: colors.foreground }}
+                          className="text-xs"
+                          numberOfLines={1}
+                        >
+                          {piece.price}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
           </View>
         )}
 
@@ -735,7 +810,7 @@ export function MartScreen() {
         )}
       </>
     ),
-    [feedData, colors, filters, filteredItems.length, items.length],
+    [feedData, colors, filters, filteredItems.length, items.length, looks, handleBuy],
   );
 
   return (
@@ -899,8 +974,20 @@ export function MartScreen() {
           </View>
         )}
 
-        {/* Loading State */}
-        {(isLoading || (showSaved && isSavedLoading)) && <MartSkeleton />}
+        {/* Loading State — also while Eura assembles the first drop in the background */}
+        {(isLoading || isBuilding || (showSaved && isSavedLoading)) && (
+          <>
+            {isBuilding && !showSaved && (
+              <View className="px-4 pt-4 pb-1 flex-row items-center gap-2">
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={{ color: colors.mutedForeground }} className="text-sm">
+                  {feedData?.message || "Eura is putting your drop together…"}
+                </Text>
+              </View>
+            )}
+            <MartSkeleton />
+          </>
+        )}
 
         {/* Error State */}
         {error && !isLoading && !showSaved && (
@@ -922,59 +1009,70 @@ export function MartScreen() {
         )}
 
         {/* Empty State */}
-        {!isLoading && !(showSaved && isSavedLoading) && !error && filteredItems.length === 0 && (
-          <View className="flex-1 items-center justify-center px-4">
-            <Heart size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
-            <Text style={{ color: colors.mutedForeground }} className="text-center text-lg mt-4">
-              {showSaved
-                ? "No saved items yet"
-                : items.length === 0
-                  ? "No products available"
-                  : "No products match your filters"}
-            </Text>
-            {showSaved ? (
-              <Text style={{ color: colors.mutedForeground }} className="text-center text-sm mt-2">
-                Tap the heart on any product to save it here
+        {!isLoading &&
+          !isBuilding &&
+          !(showSaved && isSavedLoading) &&
+          !error &&
+          filteredItems.length === 0 && (
+            <View className="flex-1 items-center justify-center px-4">
+              <Heart size={48} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
+              <Text style={{ color: colors.mutedForeground }} className="text-center text-lg mt-4">
+                {showSaved
+                  ? "No saved items yet"
+                  : items.length === 0
+                    ? "No products available"
+                    : "No products match your filters"}
               </Text>
-            ) : items.length > 0 ? (
-              <TouchableOpacity
-                onPress={() => setFilters({ categories: [], brands: [] })}
-                style={{ backgroundColor: colors.primary }}
-                className="mt-4 px-6 py-3 rounded-full"
-              >
-                <Text style={{ color: colors.primaryForeground }} className="font-medium">
-                  Clear Filters
+              {showSaved ? (
+                <Text
+                  style={{ color: colors.mutedForeground }}
+                  className="text-center text-sm mt-2"
+                >
+                  Tap the heart on any product to save it here
                 </Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        )}
+              ) : items.length > 0 ? (
+                <TouchableOpacity
+                  onPress={() => setFilters({ categories: [], brands: [] })}
+                  style={{ backgroundColor: colors.primary }}
+                  className="mt-4 px-6 py-3 rounded-full"
+                >
+                  <Text style={{ color: colors.primaryForeground }} className="font-medium">
+                    Clear Filters
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          )}
 
         {/* Product Grid — FlatList with infinite scroll */}
-        {!isLoading && !(showSaved && isSavedLoading) && !error && filteredItems.length > 0 && (
-          <FlatList
-            data={filteredItems}
-            renderItem={renderItem}
-            keyExtractor={(item, index) => `${index}-${item.gap_id}-${item.product_id}`}
-            numColumns={2}
-            columnWrapperStyle={{ justifyContent: "space-between" }}
-            contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 80 }}
-            showsVerticalScrollIndicator={false}
-            ListHeaderComponent={showSaved ? null : renderHeader}
-            ListFooterComponent={renderFooter}
-            onEndReached={showSaved ? undefined : loadNextPage}
-            onEndReachedThreshold={0.5}
-            viewabilityConfig={viewabilityConfig}
-            onViewableItemsChanged={onViewableItemsChanged}
-            refreshControl={
-              <RefreshControl
-                refreshing={isRefreshing}
-                onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true))}
-                tintColor={colors.primary}
-              />
-            }
-          />
-        )}
+        {!isLoading &&
+          !isBuilding &&
+          !(showSaved && isSavedLoading) &&
+          !error &&
+          filteredItems.length > 0 && (
+            <FlatList
+              data={filteredItems}
+              renderItem={renderItem}
+              keyExtractor={(item, index) => `${index}-${item.gap_id}-${item.product_id}`}
+              numColumns={2}
+              columnWrapperStyle={{ justifyContent: "space-between" }}
+              contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 80 }}
+              showsVerticalScrollIndicator={false}
+              ListHeaderComponent={showSaved ? null : renderHeader}
+              ListFooterComponent={renderFooter}
+              onEndReached={showSaved ? undefined : loadNextPage}
+              onEndReachedThreshold={0.5}
+              viewabilityConfig={viewabilityConfig}
+              onViewableItemsChanged={onViewableItemsChanged}
+              refreshControl={
+                <RefreshControl
+                  refreshing={isRefreshing}
+                  onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true))}
+                  tintColor={colors.primary}
+                />
+              }
+            />
+          )}
 
         {/* Filter Dialog */}
         <Dialog

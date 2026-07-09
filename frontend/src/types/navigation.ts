@@ -25,8 +25,6 @@ export interface BridgeParams {
 
 export type MainTabParamList = {
   Live: BridgeParams | undefined;
-  Closet: { sortBy?: string } | undefined;
-  OutfitLab: undefined;
   Mart: undefined;
   Profile: undefined;
 };

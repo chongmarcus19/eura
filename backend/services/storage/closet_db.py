@@ -199,6 +199,33 @@ class ClosetDatabase:
             result = cursor.fetchone()
             return dict(result) if result else None
 
+    def get_mart_state(self, user_id: str) -> dict | None:
+        """The user's persisted Mart ledger (Slice 1a, Option A: users.mart_state JSONB).
+
+        Returns the serialized Mart.snapshot()["ledger"] (the stored DROP + feedback ledger),
+        or None if the user has never opened Mart. Hydrates a Mart via Mart(state=...)."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT mart_state FROM users WHERE user_id = %s", (user_id,))
+            row = cursor.fetchone()
+            state = row.get("mart_state") if row else None
+            return state if isinstance(state, dict) else None
+
+    def save_mart_state(self, user_id: str, state: dict) -> bool:
+        """Persist the Mart ledger (Mart.snapshot()["ledger"]) to users.mart_state. Last-write-
+        wins for Slice 1a (single first-build write); Slice 2's feedback writes add row-level
+        locking (§6 concurrency) when concurrent signal application lands.
+
+        Returns False (+ warns) when no users row matched — otherwise a drop would be silently
+        discarded and every open would rebuild it, burning SerpAPI/LLM (CD #294)."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("UPDATE users SET mart_state = %s WHERE user_id = %s", (Json(state or {}), user_id))
+            wrote = cursor.rowcount > 0
+            if not wrote:
+                logger.warning(f"save_mart_state: no users row for user_id={user_id[:8]} — drop not persisted")
+            return wrote
+
     def get_user_style_preferences(self, user_id: str) -> dict | None:
         """Get user's style and color preferences from user_style_dna table"""
         with self.get_connection() as conn:

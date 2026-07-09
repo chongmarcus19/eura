@@ -1,0 +1,215 @@
+"""Serialize a harness blended-feed into the app's REST ``GET /mart/feed`` ``data`` shape.
+
+This is the ONE place the harness engine's blended-feed dict
+(``services/mart/harness/feed_blend.py::build_blended_feed``) becomes the app response.
+It is a PURE function — Slice 1a calls it after ``Mart.ensure_feed()``; the MCP tools keep
+rendering the raw blend. Keeping it pure + isolated is what lets the shape-contract test
+(``tests/test_mart_app_contract.py``) lock the mapping without booting a route or a DB.
+
+The mapping (which harness field → which ``MartProduct``/``MartFeedResponse`` field, and how
+the retired closet-gap fields stay present under ``api/CLAUDE.md``'s never-remove-response-
+fields rule) is documented in ``docs/plans/EURA_MART_SLICE1_RESPONSE_CONTRACT.md`` (§4.1c).
+
+Design invariants the contract test enforces:
+  - Every REQUIRED ``MartProduct`` / ``MartFeedResponse`` field is present (never-remove).
+  - ``product_id`` is always a stable non-empty string (SerpAPI id, else a ``syn_`` hash of
+    (title, source)) so ``mart_bookmarks`` / analytics keys survive.
+  - Looks serialize as a NEW additive ``data.looks[]`` (containers, NOT flattened into
+    ``items[]``); a saved look keys on ``look:<look_id>``.
+  - ``items[]`` stays exactly ``MartProduct[]`` in feed order → the existing grid is unchanged.
+  - ``page==1`` / ``has_more==False`` — the feed is one stable drop, no pages.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from typing import Any
+
+# The standalone origins the engine emits (gap/affinity/enhancement). Used only for the
+# default `gap_id` fallback; the field's closet-gap meaning is retired (see the doc).
+_DEFAULT_ORIGIN = "affinity"
+
+
+def _synth_product_id(title: Any, source: Any) -> str:
+    """A STABLE synthetic id for a product SerpAPI didn't give a `product_id` (mock/dev
+    path, or a sparse row). Stable so the SAME (title, source) keys the SAME bookmark across
+    drops — a random id would orphan saves. Real SerpAPI ids always win when present."""
+    base = f"{(title or '').strip().lower()}|{(source or '').strip().lower()}"
+    return "syn_" + hashlib.sha1(base.encode("utf-8")).hexdigest()[:16]
+
+
+def _product_id_of(entry: dict[str, Any]) -> str:
+    pid = str(entry.get("product_id") or "").strip()
+    return pid or _synth_product_id(entry.get("title"), entry.get("source"))
+
+
+def _look_product_id(entry: dict[str, Any]) -> str:
+    """A stable, non-colliding id for a look (mart_bookmarks PK / analytics key).
+
+    Prefer `look:<look_id>` (or the name). If BOTH are missing, derive a stable id from the
+    look's piece identities instead of the bare shared constant ``"look:"`` — two nameless
+    looks must not collapse to one bookmark key."""
+    raw = str(entry.get("look_id") or entry.get("name") or "").strip()
+    if raw:
+        return f"look:{raw}"
+    basis = "|".join(
+        f"{(it.get('title') or '').strip().lower()}~{(it.get('source') or '').strip().lower()}"
+        for it in (entry.get("items") or [])
+    )
+    return "look:syn_" + hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
+
+
+def serialize_item(entry: dict[str, Any]) -> dict[str, Any]:
+    """A standalone harness feed item (``type != "look"``) → a ``MartProduct``-shaped dict.
+
+    Keeps every required ``MartProduct`` field (never-remove), maps the live product fields,
+    exposes the harness-native fields (``origin``/``rationale``/``category``/…) additively,
+    and pins the retired closet-gap fields to safe defaults."""
+    return {
+        # --- live product fields ------------------------------------------------
+        "product_id": _product_id_of(entry),
+        "title": entry.get("title"),
+        "brand": entry.get("brand"),
+        "price": entry.get("price"),
+        "currency": entry.get("price_currency") or "USD",
+        "image_url": entry.get("image_url"),
+        # resolved retailer link (board #133) wins over the Google Shopping link.
+        "product_url": entry.get("retailer_url") or entry.get("url"),
+        "source": entry.get("source"),
+        "rating": entry.get("rating"),
+        "reviews": entry.get("reviews"),
+        # --- harness-native additive fields (1d renders these) ------------------
+        "origin": entry.get("origin"),
+        "rationale": entry.get("rationale"),
+        "category": entry.get("category"),
+        "need": entry.get("need"),
+        "score": entry.get("score"),
+        "retailer_url": entry.get("retailer_url"),
+        # --- retired closet-gap fields, KEPT per never-remove (semantics dead) ---
+        # gap_id stays non-null for the frontend keyExtractor + /mart/events; its old
+        # closet-gap-type meaning is retired (1d reads `origin`/`category` instead).
+        "gap_id": entry.get("origin") or _DEFAULT_ORIGIN,
+        "gap_title": entry.get("rationale") or "",
+        "gap_category": entry.get("category") or "",
+        # Pinned to "starter", NOT "gap": shipped clients fire the retired /mart/feed/item
+        # scoring fetch ONLY on mode==="gap" (MartScreen.handleItemPress) — which on a
+        # zero-closet user renders a fabricated 0% "Closet Integration" block, and once that
+        # endpoint is retired shows a permanent error. "starter" is the safe member of the
+        # frozen "starter"|"gap" union (benign "Wardrobe Essential" copy). 1d reworks the
+        # detail modal to read origin/rationale and drops the mode branch entirely.
+        "mode": "starter",
+        "integration_score": None,
+        "outfit_unlock_count": None,
+        "best_pairings": [],
+        # `is_favorite_brand` is deliberately omitted (optional in MartProduct, never rendered):
+        # hand-curated favorite brands are a manual-curation surface the product rejects. Brand
+        # affinity is learned implicitly from positive signals — see mart_factory.
+    }
+
+
+def serialize_look_item(it: dict[str, Any]) -> dict[str, Any]:
+    """A piece INSIDE a look → a ``MartLookItem`` dict (a leaner product shape + role fields)."""
+    return {
+        "product_id": _product_id_of(it),
+        "title": it.get("title"),
+        "brand": it.get("brand"),
+        "price": it.get("price"),
+        "currency": it.get("price_currency") or "USD",
+        "image_url": it.get("image_url"),
+        "product_url": it.get("retailer_url") or it.get("url"),
+        "source": it.get("source"),
+        # role context (what this piece IS in the look)
+        "slot": it.get("slot"),
+        "category": it.get("category"),
+        "descriptor": it.get("descriptor"),
+        "eura_pov": it.get("eura_pov"),
+        "role_score": it.get("role_score"),
+        "on_color": it.get("on_color"),
+    }
+
+
+def serialize_look(entry: dict[str, Any]) -> dict[str, Any]:
+    """A look container entry (``type == "look"``) → a ``MartLook`` dict. A look is kept WHOLE
+    (CD #188), never flattened into ``items[]``. It keys on ``look:<look_id>`` so the app can
+    bookmark / react to it as one unit (CD #200)."""
+    items = [serialize_look_item(it) for it in (entry.get("items") or [])]
+    return {
+        "type": "look",
+        "look_id": entry.get("look_id"),
+        "product_id": _look_product_id(entry),
+        "name": entry.get("name"),
+        "taste_lane": entry.get("taste_lane"),
+        "palette": entry.get("palette"),
+        "silhouette": entry.get("silhouette"),
+        "eura_pov": entry.get("eura_pov"),
+        "items": items,
+        "item_count": entry.get("item_count", len(items)),
+        "role_total": entry.get("role_total"),
+        "covered": entry.get("covered"),
+        "complete": entry.get("complete"),
+        "set_score": entry.get("set_score"),
+        "set_coherence": entry.get("set_coherence"),
+    }
+
+
+def _default_message(n_looks: int, n_items: int) -> str:
+    if n_looks and n_items:
+        return (
+            f"Your drop — {n_looks} look{'s' if n_looks != 1 else ''} and {n_items} piece{'s' if n_items != 1 else ''}."
+        )
+    if n_looks:
+        return f"Your drop — {n_looks} look{'s' if n_looks != 1 else ''}."
+    if n_items:
+        return f"Your drop — {n_items} piece{'s' if n_items != 1 else ''} picked for you."
+    return "No picks right now — check back soon."
+
+
+def build_app_feed_response(
+    blend: dict[str, Any] | None,
+    *,
+    closet_size: int = 0,
+    message: str | None = None,
+    building: bool = False,
+) -> dict[str, Any]:
+    """Turn a harness ``build_blended_feed`` result into the ``data`` payload for
+    ``GET /mart/feed`` — a superset of ``MartFeedResponse`` (``mart.types.ts``).
+
+    Iterates ``blend["feed"]`` (the canonical ordered mix: looks lead, then items) so the
+    response preserves drop ORDER — position + ``product_id`` are the diff substrate for the
+    later delta surface (CD #7). ``looks`` is a NEW additive array; ``items`` stays exactly
+    ``MartProduct[]``. Pagination is retired: ``page:1``/``has_more:false``, kept present so
+    no client breaks. A ``None``/empty blend yields a valid EMPTY drop rather than raising —
+    the route must never 500 on a feed that didn't build."""
+    blend = blend or {}
+    feed = blend.get("feed") or []
+    items = [serialize_item(e) for e in feed if e.get("type") != "look"]
+    looks = [serialize_look(e) for e in feed if e.get("type") == "look"]
+
+    if building:
+        message = message or "Eura is putting your drop together…"
+
+    return {
+        # --- MartFeedResponse required fields (never-remove) --------------------
+        # "starter" (not "gap"): the safe union member — see serialize_item's mode note.
+        "mode": "starter",
+        "item_count": len(items),
+        "closet_size": closet_size,
+        "items": items,
+        "message": message or _default_message(len(looks), len(items)),
+        "page": 1,
+        "has_more": False,
+        # A first drop takes ~50s (need-gen + SerpAPI sweep + judge), past the client's 60s
+        # timeout — so it builds in the BACKGROUND and this flag tells the client to show a
+        # loading state and re-fetch. Additive; absent/false on every stored drop.
+        "building": building,
+        # --- MartFeedResponse optional fields kept for the header --------------
+        "gap_count": len(items),
+        # --- NEW additive fields (1d renders looks; feed_meta is drop provenance) ---
+        "looks": looks,
+        "feed_meta": {
+            "size": blend.get("size"),
+            "ratio": blend.get("ratio"),
+            "origins": blend.get("origins") or {},
+            "thin": blend.get("thin"),
+        },
+    }

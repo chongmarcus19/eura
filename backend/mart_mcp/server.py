@@ -39,6 +39,10 @@ with contextlib.redirect_stdout(sys.stderr):
         list_spec_sets,
     )
 
+    # The shared Mart factory (§6) — the ONE canonical config both doors use, so the MCP
+    # tools and the app REST feed can't drift on config/ratio/look-set.
+    from services.mart.mart_factory import MART_CONFIG
+
 mcp = FastMCP("eura-mart-harness")
 
 
@@ -823,7 +827,7 @@ async def blended_feed(
     looks_count: int = 2,
     standalone_count: int = 7,
     budget_tier: str = "accessible",
-    config: str = "brand_gate_filtered",
+    config: str = MART_CONFIG,  # the app factory's config — was "brand_gate_filtered", a drift from the app (§6)
     with_taste: bool = True,
     grade_looks: bool = True,
     set_id: str = "eura_mart_looks",
@@ -985,7 +989,7 @@ async def mart_surface(
     looks_count: int = 2,
     standalone_count: int = 7,
     budget_tier: str = "accessible",
-    config: str = "brand_gate_filtered_sourced",  # CD #207 P0-A: mart feed sources graph-first
+    config: str = MART_CONFIG,  # the app factory's config — one source of truth (§6)
     with_taste: bool = True,
     grade_looks: bool = True,
     regen_now: bool = True,
@@ -1035,8 +1039,9 @@ async def mart_surface(
     rest of the harness."""
     with contextlib.redirect_stdout(sys.stderr):
         from services.mart.harness.looks import get_look, get_look_set
-        from services.mart.harness.mart import SIGNALS, Mart
+        from services.mart.harness.mart import SIGNALS
         from services.mart.harness.personas import get_persona, list_personas
+        from services.mart.mart_factory import build_mart
 
         if profile:
             prof, who = profile, {"source": "inline"}
@@ -1065,15 +1070,19 @@ async def mart_surface(
                 looks = [lk for lid in look_ids if (lk := get_look(lid, set_id=set_id))]
             else:
                 looks = get_look_set(set_id)
-            mart = Mart(
+            # Construct via the shared factory — same door the app REST route uses (§6), so
+            # a sim and the app build byte-identical Marts. resolve_links=False here (the sim
+            # doesn't need the Immersive retailer-link cost; the app sets it True).
+            mart = build_mart(
                 prof,
                 looks=looks,
+                config=config,
                 looks_count=looks_count,
                 standalone_count=standalone_count,
                 budget_tier=budget_tier,
-                config=config,
                 with_taste=with_taste,
                 grade_looks=grade_looks,
+                resolve_links=False,
             )
             _MART_SESSIONS[key] = mart
 

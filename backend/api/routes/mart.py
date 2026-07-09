@@ -28,6 +28,11 @@ sys.path.insert(0, str(backend_path))
 from api.auth import get_current_user
 from api.models import UserModel
 from methods.generation import USE_STYLING_PROFILE
+
+# Bound as a MODULE (not `from … import build_mart_for_user`) so the name resolves at call
+# time — keeps the factory patchable in tests and avoids a stale binding.
+from services.mart import mart_factory
+from services.mart.app_feed import build_app_feed_response
 from services.mart.gap_mapper import gap_to_hypothetical, get_starter_essentials, map_gap_to_query
 from services.mart.search_service import SearchService
 from services.storage.closet_db import ClosetDatabase
@@ -349,53 +354,76 @@ def build_gap_feed(
 # ---------------------------------------------------------------------------
 
 
+# In-flight first builds, keyed by user_id. A drop build takes ~50s (need-gen LLM + a
+# concurrent SerpAPI sweep + judge), so it runs OFF the request path (below). This guard makes
+# a build idempotent per user: repeated opens / double-taps while one is running do NOT kick
+# off a second build (which would double the SerpAPI+LLM spend and race the mart_state write).
+# In-memory + single-process, exactly like the auth rate limiter — Railway runs one worker. A
+# restart mid-build just means the next open starts a fresh one (the drop is only persisted on
+# success), so the guard failing open is safe.
+_BUILDS_IN_FLIGHT: dict[str, asyncio.Task] = {}
+
+
+async def _build_drop_in_background(user_id: str, state: dict[str, Any] | None) -> None:
+    """Build the user's first drop and persist it. Never raises into the event loop."""
+    try:
+        mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
+        await mart.ensure_feed()
+        await asyncio.to_thread(db.save_mart_state, user_id, mart.snapshot()["ledger"])
+        logger.info(f"[Mart] Drop built + persisted for user={user_id[:8]}")
+    except Exception as e:
+        # Leave mart_state untouched so the next open retries cleanly.
+        logger.error(f"[Mart] Background drop build failed for user={user_id[:8]}: {e}", exc_info=True)
+    finally:
+        _BUILDS_IN_FLIGHT.pop(user_id, None)
+
+
 @router.get("/feed")
 async def get_feed(
-    max_per_gap: int = Query(3, ge=1, le=10),
-    page: int = Query(1, ge=1, le=MAX_PAGE),
     current_user: dict = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """
-    Main shopping feed. Auto-detects starter vs gap mode based on closet size.
-    Starter mode (< 20 items): essential wardrobe foundations.
-    Gap mode (>= 20 items): products to fill identified wardrobe gaps.
+    """The Mart feed — the harness engine's proactive drop for the real user (Slice 1a).
 
-    Pagination: page 1-2 = first gap set with different products,
-    page 3-4 = next gap set. Capped at page 4.
+    This is now ONE window into the shared engine (services/mart/harness/) via the shared Mart
+    factory — the same engine the mart_mcp tools drive — replacing the retired inline
+    gap/starter search builders. Taste-first: works with ZERO closet signal (closet is optional
+    enrichment, never a gate).
+
+    Cadence = a STABLE DROP (CD #207 P0-B): build ONCE, persist it in users.mart_state, and
+    serve the stored drop instantly on every open after. It never rebuilds per open (CD #294:
+    that burns cost and advances the no-repeat window before the user acts).
+
+    The first build runs in the BACKGROUND (plan §4.1a): it measures ~50s — well past the iOS
+    client's 60s timeout budget — so blocking the open on it would fail every new user's first
+    visit. Instead the first open returns immediately with `building: true` and an empty drop;
+    the client shows a loading state and re-fetches until the drop lands. Explicit regen /
+    feedback = Slice 2. Query params are ignored (pagination retired — one drop, no pages).
     """
+    user_id = current_user["user_id"]
     try:
-        user_id = current_user["user_id"]
-        count = _get_closet_count(user_id)
-        mode = "gap" if count >= MODE_THRESHOLD else "starter"
+        # Load the persisted drop (Option A, users.mart_state). Absent/feedless -> needs a build.
+        state = await asyncio.to_thread(db.get_mart_state, user_id)
+        has_drop = isinstance(state, dict) and bool(state.get("feed"))
+        closet_size = await asyncio.to_thread(db.count_active_items, user_id)
 
-        logger.info(f"[Mart] Feed request - user={user_id[:8]}, mode={mode}, closet={count}, page={page}")
+        if has_drop:
+            # Serve the STORED drop. Hydrating + ensure_feed() returns it as-is (no rebuild),
+            # and we deliberately do not re-persist (no redundant write, window doesn't advance).
+            mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
+            await mart.ensure_feed()
+            logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop=True")
+            return {"success": True, "data": build_app_feed_response(mart.feed, closet_size=closet_size)}
 
-        style_dna, user_preferences, user_profile = _load_user_context(user_id)
-        favorite_brands = db.get_favorite_brand_names(user_id)
-
-        if mode == "starter":
-            result = await asyncio.to_thread(
-                build_starter_feed,
-                user_id,
-                style_dna,
-                user_preferences,
-                max_per_essential=max_per_gap,
-                page=page,
-                favorite_brands=favorite_brands,
-            )
-        else:
-            result = await asyncio.to_thread(
-                build_gap_feed,
-                user_id,
-                style_dna,
-                user_preferences,
-                user_profile,
-                max_per_gap=max_per_gap,
-                page=page,
-                favorite_brands=favorite_brands,
-            )
-
-        return {"success": True, "data": result}
+        # No drop yet: kick off ONE background build and tell the client we're building.
+        if user_id not in _BUILDS_IN_FLIGHT:
+            task = asyncio.create_task(_build_drop_in_background(user_id, state))
+            _BUILDS_IN_FLIGHT[user_id] = task  # hold a ref so the task isn't GC'd mid-flight
+        building = True
+        logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop=False, building=True")
+        return {
+            "success": True,
+            "data": build_app_feed_response(None, closet_size=closet_size, building=building),
+        }
 
     except HTTPException:
         raise

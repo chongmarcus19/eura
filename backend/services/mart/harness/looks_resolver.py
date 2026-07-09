@@ -178,10 +178,19 @@ def role_to_spec(
 def _summary(p: dict[str, Any]) -> dict[str, Any]:
     """Compact product view for the resolved set (mirrors feed._flat + extensions)."""
     return {
+        # product_id/price_currency/rating/reviews keep this whitelist a true mirror of
+        # feed._flat (§4.1c): they ride through look_to_feed_entry -> app_feed so a look's
+        # INTERNAL pieces carry the real SerpAPI id (mart_bookmarks PK) + real currency,
+        # instead of falling back to a synthetic id (which would split a piece's bookmark
+        # identity from the same product surfaced standalone). Additive; empty on mock data.
+        "product_id": p.get("product_id"),
         "title": p.get("title"),
         "brand": p.get("brand"),
         "price": p.get("price"),
         "price_amount": p.get("price_amount"),
+        "price_currency": p.get("price_currency"),
+        "rating": p.get("rating"),
+        "reviews": p.get("reviews"),
         "source": p.get("source"),
         "url": p.get("product_url") or p.get("url"),
         "image_url": p.get("image_url"),

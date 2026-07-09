@@ -76,9 +76,15 @@ def look_to_feed_entry(resolved: dict[str, Any], grade: dict[str, Any] | None = 
                 "eura_pov": r.get("eura_pov"),
                 "role_score": r.get("score"),
                 "on_color": r.get("on_color"),
+                # product_id keys the app's bookmark/analytics on a look's INTERNAL pieces,
+                # same as a standalone item (§4.1c); price_currency lets app_feed serialize a
+                # look piece's real currency instead of hardwiring USD. Both ride from
+                # looks_resolver._summary. Additive — absent on mock/fixture data.
+                "product_id": p.get("product_id"),
                 "title": p.get("title"),
                 "brand": p.get("brand"),
                 "price": p.get("price"),
+                "price_currency": p.get("price_currency"),
                 "source": p.get("source"),
                 "url": p.get("retailer_url") or p.get("url"),
                 "image_url": p.get("image_url"),
