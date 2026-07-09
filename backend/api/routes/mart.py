@@ -1,9 +1,10 @@
 """
-Mira Mart routes — shopping feed for wardrobe gaps.
+Mira Mart routes — the shopping surface.
 
-Provides a two-mode product feed (starter / gap) using SerpAPI for
-product search and the existing closet analysis + integration scoring
-services for personalized recommendations.
+The live feed (GET /mart/feed) runs entirely through the shared harness engine via
+the Mart factory (services/mart/mart_factory + app_feed). This module also hosts
+bookmarks, favorite brands, analytics events, and the image proxy. The retired inline
+starter/gap search builders have been removed.
 """
 
 import asyncio
@@ -12,7 +13,6 @@ import logging
 import sys
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -26,18 +26,13 @@ backend_path = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_path))
 
 from api.auth import get_current_user
-from api.models import UserModel
-from methods.generation import USE_STYLING_PROFILE
 
 # Bound as a MODULE (not `from … import build_mart_for_user`) so the name resolves at call
 # time — keeps the factory patchable in tests and avoids a stale binding.
 from services.mart import mart_factory
 from services.mart.app_feed import build_app_feed_response
-from services.mart.gap_mapper import gap_to_hypothetical, get_starter_essentials, map_gap_to_query
 from services.mart.search_service import SearchService
 from services.storage.closet_db import ClosetDatabase
-from services.styling_profile import load_styling_profile
-from utils.cache import LRUCacheTTL
 
 logger = logging.getLogger(__name__)
 
@@ -47,306 +42,10 @@ router = APIRouter(prefix="/mart", tags=["Mart"])
 db = ClosetDatabase()
 search = SearchService()
 
-MODE_THRESHOLD = 20
-GAPS_PER_PAGE = 8
-MAX_PAGE = 4  # Cap at 4 pages — SerpAPI quality degrades after offset ~10-15
-
 # Image proxy cache directory
 IMAGE_CACHE_DIR = Path(__file__).parent.parent.parent / "data" / "mart_image_cache"
 IMAGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 IMAGE_CACHE_TTL = 7 * 24 * 3600  # 7 days
-
-# Gap cache — avoids re-running expensive LLM-based gap analysis on every page
-gap_cache = LRUCacheTTL(max_items=200, ttl_seconds=3600)
-
-
-# ---------------------------------------------------------------------------
-# Internal helpers — call existing service classes directly
-# ---------------------------------------------------------------------------
-
-
-def _get_closet_count(user_id: str) -> int:
-    return db.count_active_items(user_id)
-
-
-def _load_user_context(user_id: str):
-    """Load style DNA, user prefs, and optional styling profile."""
-    from api.models import StyleDNAModel
-
-    style_dna_model = StyleDNAModel(db=db)
-    style_dna = style_dna_model.get_style_dna(user_id)
-
-    user_model = UserModel(db=db)
-    user = user_model.get_user_by_id(user_id)
-    user_preferences = user.get("preferences", {}) if user else {}
-
-    user_profile = None
-    if USE_STYLING_PROFILE:
-        styling_data = load_styling_profile(user_id, db=db, user_model=user_model)
-        if styling_data.get("has_profile"):
-            user_profile = {
-                "style_dials": styling_data.get("style_dials"),
-                "color_palette": styling_data.get("color_palette"),
-                "fit_preferences": styling_data.get("fit_preferences"),
-            }
-
-    return style_dna, user_preferences, user_profile
-
-
-def _get_gap_report(user_id: str, style_dna, user_preferences) -> dict[str, Any]:
-    from methods.closet_analysis import ClosetGapAnalyzer
-
-    analyzer = ClosetGapAnalyzer()
-    return analyzer.analyze_closet_gaps(
-        user_id=user_id,
-        db=db,
-        style_dna=style_dna,
-        user_preferences=user_preferences,
-    )
-
-
-def _get_enriched_gaps(user_id: str, style_dna, user_preferences, user_profile) -> dict[str, Any]:
-    from methods.closet_analysis import ClosetGapAnalyzer
-    from methods.wardrobe_integration import StrategicGapRecommender
-
-    analyzer = ClosetGapAnalyzer()
-    gap_report = analyzer.analyze_closet_gaps(
-        user_id=user_id,
-        db=db,
-        style_dna=style_dna,
-        user_preferences=user_preferences,
-    )
-
-    recommender = StrategicGapRecommender()
-    return recommender.enrich_gaps_with_outfit_projections(
-        gap_report=gap_report,
-        user_id=user_id,
-        db=db,
-        user_profile=user_profile,
-    )
-
-
-def _get_enriched_gaps_cached(user_id: str, style_dna, user_preferences, user_profile) -> dict[str, Any]:
-    """Return enriched gaps from cache if available, otherwise compute and cache.
-
-    Cache key includes the closet version so adding/removing items auto-invalidates.
-    """
-    from utils.cache import get_closet_version
-
-    closet_ver = get_closet_version(user_id)
-    cache_key = f"mart_gaps:{user_id}:v{closet_ver}"
-    cached = gap_cache.get(cache_key)
-    if cached is not None:
-        logger.info(f"[Mart] Gap cache hit for user={user_id[:8]} closet_v={closet_ver}")
-        return cached
-    result = _get_enriched_gaps(user_id, style_dna, user_preferences, user_profile)
-    # Re-check version — if closet changed during computation, don't cache stale result
-    post_ver = get_closet_version(user_id)
-    if post_ver == closet_ver:
-        gap_cache.set(cache_key, result)
-    else:
-        logger.info(
-            f"[Mart] Closet version changed during gap analysis ({closet_ver} → {post_ver}), skipping cache store"
-        )
-    return result
-
-
-def _score_integration(hypothetical: dict, user_id: str, user_profile) -> dict[str, Any]:
-    from methods.wardrobe_integration import IntegrationScorer
-
-    candidate_item = {
-        "item_id": "HYPOTHETICAL",
-        "category": hypothetical.get("category", "top"),
-        "color": hypothetical.get("color", "neutral"),
-        "semantic_data": {
-            "formality": hypothetical.get("formality", 5),
-            "vibes": hypothetical.get("vibes", []),
-            "tone": hypothetical.get("tone", "neutral"),
-            "pattern": hypothetical.get("pattern", "solid"),
-            "material": hypothetical.get("material", "cotton"),
-            "base_type": hypothetical.get("baseType", hypothetical.get("category", "top")),
-        },
-    }
-
-    scorer = IntegrationScorer()
-    return scorer.score_item_integration(
-        candidate_item=candidate_item,
-        user_id=user_id,
-        db=db,
-        user_profile=user_profile,
-        target_outfit_count=5,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Feed builders
-# ---------------------------------------------------------------------------
-
-
-def _search_products(
-    query: str, max_results: int = 3, start: int = 0, brands: list[str] = None
-) -> list[dict[str, Any]]:
-    """Wrap search with error handling — never let SerpAPI crash the feed."""
-    try:
-        return search.search_products(query=query, brands=brands, max_results=max_results, start=start)
-    except Exception as e:
-        logger.warning(f"[Mart] SerpAPI search failed for '{query}': {e}")
-        return []
-
-
-def build_starter_feed(
-    user_id: str,
-    style_dna,
-    user_preferences,
-    max_per_essential: int = 3,
-    page: int = 1,
-    favorite_brands: list[str] = None,
-) -> dict[str, Any]:
-    gap_report = _get_gap_report(user_id, style_dna, user_preferences)
-    next_purchases = gap_report.get("nextPurchases", [])
-    gender = gap_report.get("stats", {}).get("gender", "male")
-
-    essentials = get_starter_essentials(next_purchases, gender=gender)
-
-    # Pagination: alternate between product pages
-    serp_offset = ((page - 1) % 2) * max_per_essential
-    essential_offset = ((page - 1) // 2) * GAPS_PER_PAGE
-    page_essentials = essentials[essential_offset : essential_offset + GAPS_PER_PAGE]
-
-    has_more = page < MAX_PAGE and (essential_offset + GAPS_PER_PAGE < len(essentials) or (page % 2) == 1)
-
-    items: list[dict[str, Any]] = []
-
-    # Parallelize SerpAPI calls
-    search_results: dict[int, list[dict]] = {}
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        futures = {
-            pool.submit(_search_products, essential["query"], max_per_essential, serp_offset, favorite_brands): idx
-            for idx, essential in enumerate(page_essentials)
-        }
-        for future in as_completed(futures):
-            idx = futures[future]
-            search_results[idx] = future.result()
-
-    fav_lower = {b.lower() for b in (favorite_brands or [])}
-    for idx, essential in enumerate(page_essentials):
-        products = search_results.get(idx, [])
-        for product in products:
-            product["gap_id"] = essential["label"].lower().replace(" ", "-")
-            product["gap_title"] = essential["label"]
-            product["gap_category"] = essential.get("hypothetical", {}).get("category", "")
-            product["mode"] = "starter"
-            product["integration_score"] = None
-            product["outfit_unlock_count"] = None
-            product["best_pairings"] = []
-            product["is_favorite_brand"] = (product.get("brand") or "").lower() in fav_lower
-        items.extend(products)
-
-    return {
-        "mode": "starter",
-        "item_count": len(items),
-        "closet_size": gap_report.get("stats", {}).get("totalItems", 0),
-        "items": items,
-        "page": page,
-        "has_more": has_more,
-        "message": "Build your foundation — these essentials go with everything",
-    }
-
-
-def build_gap_feed(
-    user_id: str,
-    style_dna,
-    user_preferences,
-    user_profile,
-    max_per_gap: int = 3,
-    score_top_n: int = 2,
-    page: int = 1,
-    favorite_brands: list[str] = None,
-) -> dict[str, Any]:
-    enriched = _get_enriched_gaps_cached(user_id, style_dna, user_preferences, user_profile)
-    gaps = enriched.get("gaps", [])
-
-    # Pagination: page 1 = gaps 0-7 offset 0, page 2 = gaps 0-7 offset 3,
-    # page 3 = gaps 8-15 offset 0, page 4 = gaps 8-15 offset 3
-    gap_offset = ((page - 1) // 2) * GAPS_PER_PAGE
-    serp_offset = ((page - 1) % 2) * max_per_gap
-    active_gaps = gaps[gap_offset : gap_offset + GAPS_PER_PAGE]
-
-    has_more = page < MAX_PAGE and (gap_offset + GAPS_PER_PAGE < len(gaps) or (page % 2) == 1)
-
-    items: list[dict[str, Any]] = []
-
-    # Parallelize SerpAPI calls — all queries fire concurrently
-    gap_queries = [(gap, map_gap_to_query(gap)) for gap in active_gaps]
-    search_results: dict[int, list[dict]] = {}
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = {
-            pool.submit(_search_products, query, max_per_gap, serp_offset, favorite_brands): idx
-            for idx, (gap, query) in enumerate(gap_queries)
-        }
-        for future in as_completed(futures):
-            idx = futures[future]
-            search_results[idx] = future.result()
-
-    # Parallelize integration scoring across gaps
-    fav_lower = {b.lower() for b in (favorite_brands or [])}
-
-    # Fire all integration scoring calls concurrently
-    score_results: dict[int, dict] = {}
-    gaps_needing_scores = [
-        (idx, gap) for idx, (gap, query) in enumerate(gap_queries) if search_results.get(idx) and score_top_n > 0
-    ]
-    if gaps_needing_scores:
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            score_futures = {
-                pool.submit(_score_integration, gap_to_hypothetical(gap), user_id, user_profile): idx
-                for idx, gap in gaps_needing_scores
-            }
-            for future in as_completed(score_futures):
-                idx = score_futures[future]
-                try:
-                    score_results[idx] = future.result()
-                except Exception as e:
-                    gap_type = gap_queries[idx][0].get("type", "unknown")
-                    logger.warning(f"[Mart] Integration scoring failed for gap {gap_type}: {e}")
-
-    # Annotate products with gap metadata + integration scores
-    for idx, (gap, query) in enumerate(gap_queries):
-        products = search_results.get(idx, [])
-        gap_score_result = score_results.get(idx)
-
-        for i, product in enumerate(products):
-            product["gap_id"] = gap.get("type", "unknown")
-            product["gap_title"] = gap.get("description", "")[:60]
-            product["gap_category"] = gap.get("category", "")
-            product["gap_severity"] = gap.get("severity", "medium")
-            product["outfit_unlock_count"] = gap.get("outfitUnlockCount", 0)
-            product["mode"] = "gap"
-            product["is_favorite_brand"] = (product.get("brand") or "").lower() in fav_lower
-
-            if i < score_top_n and gap_score_result is not None:
-                product["integration_score"] = gap_score_result.get("integrationScore")
-                product["viable_outfits"] = gap_score_result.get("viableOutfitCount")
-                product["verdict"] = gap_score_result.get("verdict")
-                product["best_pairings"] = gap_score_result.get("viableOutfits", [])[:3]
-            else:
-                product["integration_score"] = None
-                product["best_pairings"] = []
-
-        items.extend(products)
-
-    return {
-        "mode": "gap",
-        "item_count": len(items),
-        "closet_size": enriched.get("stats", {}).get("totalItems", 0),
-        "gap_count": len(gaps),
-        "overall_score": enriched.get("overallScore", 0),
-        "items": items,
-        "page": page,
-        "has_more": has_more,
-        "message": f"Found {len(gaps)} gaps to strengthen your wardrobe",
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -433,63 +132,6 @@ async def get_feed(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to load mart feed",
             headers={"X-Error-Code": "MART_FEED_FAILED"},
-        )
-
-
-@router.get("/feed/item/{product_id}")
-async def get_feed_item(
-    product_id: str,
-    gap_type: str = Query("", description="Gap type from feed item"),
-    gap_category: str = Query("", description="Gap category from feed item"),
-    current_user: dict = Depends(get_current_user),
-) -> dict[str, Any]:
-    """
-    Get full integration scoring for a feed item.
-    The frontend already has all product data from the feed — this endpoint
-    only computes the detailed scoring based on the gap info.
-    """
-    try:
-        user_id = current_user["user_id"]
-
-        style_dna, user_preferences, user_profile = _load_user_context(user_id)
-
-        # Build a minimal gap dict from the query params for hypothetical generation
-        gap = {"type": gap_type, "category": gap_category, "recommendations": []}
-
-        # If we have gap_type/category, try to find the real gap for richer data
-        if gap_type or gap_category:
-            try:
-                enriched = _get_enriched_gaps_cached(user_id, style_dna, user_preferences, user_profile)
-                for g in enriched.get("gaps", []):
-                    if g.get("type") == gap_type or g.get("category") == gap_category:
-                        gap = g
-                        break
-            except Exception as e:
-                logger.warning(f"[Mart] Could not load enriched gaps for detail: {e}")
-
-        hypothetical = gap_to_hypothetical(gap)
-        score_result = _score_integration(hypothetical, user_id, user_profile)
-
-        return {
-            "success": True,
-            "data": {
-                "product_id": product_id,
-                "integration_score": score_result.get("integrationScore"),
-                "viable_outfits": score_result.get("viableOutfitCount"),
-                "verdict": score_result.get("verdict"),
-                "best_pairings": score_result.get("viableOutfits", []),
-                "confidence": score_result.get("confidence", "medium"),
-            },
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"[Mart] Item detail failed for {product_id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to load item details",
-            headers={"X-Error-Code": "MART_ITEM_DETAIL_FAILED"},
         )
 
 
