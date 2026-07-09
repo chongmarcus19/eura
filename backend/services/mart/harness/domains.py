@@ -45,6 +45,8 @@ KNOWN_DROPSHIP: frozenset[str] = frozenset(
         "cicinia",
         "suits outlets",
         "suitsoutlets",
+        # Grey-market storefront surfacing hype items (Bape) at implausible prices — CD Pass A.
+        "winniemodo",
     }
 )
 
@@ -54,9 +56,10 @@ KNOWN_DROPSHIP: frozenset[str] = frozenset(
 # low-stakes function — with an honest caveat (see brand_graph_research caveat text),
 # never as a taste vouch. Formerly mis-listed as dropship/junk; reclassified per the
 # 2026-06-11 brand-safety policy. Matched like the scam list (name fragment).
+# NOTE (CD Pass A): SHEIN was moved OUT of value -> LOW_CREDIBILITY_* below. Eura should
+# never surface it (a stylist wouldn't recommend Shein), so it demotes, not caveats.
 VALUE_BRANDS: frozenset[str] = frozenset(
     {
-        "shein",
         "romwe",
         "zaful",
         "cider",
@@ -73,13 +76,39 @@ VALUE_BRANDS: frozenset[str] = frozenset(
 # Value-brand hosts (so a product URL host also classifies as value, not junk).
 VALUE_DOMAINS: frozenset[str] = frozenset(
     {
-        "shein.com",
         "romwe.com",
         "zaful.com",
         "shopcider.com",
         "yesstyle.com",
     }
 )
+
+# LOW-CREDIBILITY sources (CD Pass A): the shared tier promoted from recommend.py so BOTH
+# the feed (engine._retailer_rank) and the shop (recommend._is_low_credibility) use ONE
+# definition. DEMOTED below any recognized retailer, NEVER dropped (they may be the only
+# result). Distinct from VALUE_BRANDS (cheap-but-real, caveat-recommendable) and from
+# KNOWN_DROPSHIP (outright scams, floor-dropped): these are real-but-untrusted retailers a
+# stylist wouldn't vouch. SHEIN lives here now, not in value. Matched by name fragment on
+# the feed (_matches_name_set) and by exact/prefix on the shop (recommend._is_low_credibility)
+# — one set, each surface keeps its own matcher.
+LOW_CREDIBILITY_NAMES: frozenset[str] = frozenset(
+    {
+        "mensusa",
+        "mensusa products",
+        "contempo suits",
+        "cali clothing",
+        "fashion nova",
+        "temu",
+        "shein",
+        "wish",
+        "aliexpress",
+        "dhgate",
+    }
+)
+# Low-credibility hosts (so a product URL host also classifies as low_credibility). temu/
+# wish/aliexpress/dhgate already resolve to "junk" via JUNK_DOMAINS (a stronger penalty),
+# so only shein.com — moved off VALUE_DOMAINS — needs a host entry here.
+LOW_CREDIBILITY_DOMAINS: frozenset[str] = frozenset({"shein.com"})
 
 # RESALE splits into two tiers (CD #240). JUNK resale = random-reseller P2P: no
 # authentication, variable quality, no affiliate path — floor-backed DROPPED (the #216/#237
@@ -103,10 +132,21 @@ JUNK_RESALE_NAMES: frozenset[str] = frozenset({"ebay", "poshmark", "mercari", "d
 # exact source-field override (`_SOURCE_ONLY_CURATED_RESALE`) — live SerpAPI only ever gives
 # source="GOAT" behind a Google redirect. Social Status is NOT here — it sells new releases at
 # retail, so flagging it as resale would mislabel new stock.
+# snkrdunk (SNKRDUNK — authenticated JP sneaker/streetwear marketplace) added CD Pass A, the
+# sibling of the StockX/GOAT gap. Unlike "goat", the "snkrdunk" token can't collide with a
+# product title, so it's safe in the NAME set (no _SOURCE_ONLY override needed).
 CURATED_RESALE_DOMAINS: frozenset[str] = frozenset(
-    {"grailed.com", "therealreal.com", "vestiairecollective.com", "thredup.com", "stockx.com", "goat.com"}
+    {
+        "grailed.com",
+        "therealreal.com",
+        "vestiairecollective.com",
+        "thredup.com",
+        "stockx.com",
+        "goat.com",
+        "snkrdunk.com",
+    }
 )
-CURATED_RESALE_NAMES: frozenset[str] = frozenset({"grailed", "realreal", "vestiaire", "thredup", "stockx"})
+CURATED_RESALE_NAMES: frozenset[str] = frozenset({"grailed", "realreal", "vestiaire", "thredup", "stockx", "snkrdunk"})
 # Curated-resale merchants matched ONLY as an exact, case-sensitive source-field value — never
 # via the (source, brand, title) name matcher — because the token collides with product-title
 # words. "GOAT" (the sneaker marketplace) vs "goat" (leather/animal in a title). See P8 polish.
@@ -171,14 +211,15 @@ def domain_of(url: str) -> str:
 
 
 def classify_domain(domain_or_url: str) -> str:
-    """Classify a result's source by DOMAIN as 'junk', 'value', 'junk_resale',
-    'curated_resale', 'marketplace', or 'ok'.
+    """Classify a result's source by DOMAIN as 'junk', 'low_credibility', 'value',
+    'junk_resale', 'curated_resale', 'marketplace', or 'ok'.
 
-    'value' = cheap-but-real fast-fashion (SHEIN etc.): real goods, low quality —
-    recommendable with a caveat, NOT junk. 'junk_resale' = random-reseller P2P
-    (eBay/Poshmark): floor-dropped. 'curated_resale' = authenticated marketplace
-    (Grailed/The RealReal): demoted, kept. 'ok' means "not on a known-bad/mixed list" —
-    NOT "vetted retailer." Domain-only; use `classify_source` to also catch display names.
+    'value' = cheap-but-real fast-fashion (Romwe/Zaful): real goods, low quality —
+    recommendable with a caveat, NOT junk. 'low_credibility' = real-but-untrusted retailer
+    (MensUSA/SHEIN): demoted below any recognized source, never dropped. 'junk_resale' =
+    random-reseller P2P (eBay/Poshmark): floor-dropped. 'curated_resale' = authenticated
+    marketplace (Grailed/The RealReal): demoted, kept. 'ok' means "not on a known-bad/mixed
+    list" — NOT "vetted retailer." Domain-only; use `classify_source` to also catch display names.
     """
     host = domain_of(domain_or_url) or (domain_or_url or "").lower().strip()
     if not host:
@@ -189,6 +230,10 @@ def classify_domain(domain_or_url: str) -> str:
         candidate = ".".join(parts[i:])
         if candidate in JUNK_DOMAINS:
             return "junk"
+        # low_credibility BEFORE value so a low-cred host never escapes via a value match
+        # (kept consistent with classify_source's name ordering — CD Pass A).
+        if candidate in LOW_CREDIBILITY_DOMAINS:
+            return "low_credibility"
         if candidate in VALUE_DOMAINS:
             return "value"
         if candidate in JUNK_RESALE_DOMAINS:
@@ -207,7 +252,8 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
     redirect, so a domain-only check misses resale/marketplace entirely (#237). This checks
     the source host, then the URL host, then falls back to display-name matching over
     (source, brand, title) — the same `_matches_name_set` machinery `is_value_brand` uses.
-    Returns one of: 'junk', 'junk_resale', 'curated_resale', 'value', 'marketplace', 'ok'.
+    Returns one of: 'junk', 'junk_resale', 'curated_resale', 'low_credibility', 'value',
+    'marketplace', 'ok'.
     Known-scam storefronts stay a separate hard override (`is_known_dropship`), not here.
     """
     # Source-field-ONLY exact overrides (P8 polish). Some resale merchants can't go in the
@@ -228,6 +274,10 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
         return "junk_resale"
     if _matches_name_set(fields, CURATED_RESALE_NAMES):
         return "curated_resale"
+    # low_credibility BEFORE value (a low-cred merchant must never read as caveat-recommendable
+    # value) — mirrors the classify_domain ordering above (CD Pass A).
+    if _matches_name_set(fields, LOW_CREDIBILITY_NAMES):
+        return "low_credibility"
     if is_value_brand(*fields):
         return "value"
     if _matches_name_set(fields, MARKETPLACE_NAMES):

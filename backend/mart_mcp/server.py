@@ -562,6 +562,34 @@ def _load_blend_template() -> dict[str, Any]:
     return _blend_template_cache
 
 
+def _blend_stat_line(r: dict[str, Any]) -> str:
+    """CD Pass A observability: link-resolution + source-tier line for the report summary, so
+    'all google (unresolved)' is never again ambiguous between resolution-OFF and resolution-
+    FAILING. `resolved` = cards carrying a real retailer_url; `link_calls` = Immersive lookups
+    the enrichment actually fired (from standalone_meta). The source-tier histogram (via the
+    shared classify_source) surfaces how many low_credibility / unclassified ('ok') sources
+    rode in — the instrument-first baseline for a future unknown-source demote."""
+    from services.mart.harness.domains import classify_source
+
+    cards = list(r.get("items", []) or [])
+    for le in r.get("looks", []) or []:
+        cards.extend(le.get("items", []) or [])
+    total = len(cards)
+    resolved = sum(1 for it in cards if it.get("retailer_url"))
+    link_calls = (r.get("standalone_meta") or {}).get("link_calls")
+    tiers: dict[str, int] = {}
+    for it in cards:
+        tier = classify_source(
+            it.get("source") or "",
+            it.get("url") or it.get("product_url") or "",
+            it.get("brand") or "",
+            it.get("title") or "",
+        )
+        tiers[tier] = tiers.get(tier, 0) + 1
+    tier_str = ", ".join(f"{k} {v}" for k, v in sorted(tiers.items()))
+    return f"links {resolved}/{total} resolved (link_calls={link_calls}) · sources {{{tier_str}}}"
+
+
 def _blend_report_html(results: list[dict[str, Any]]) -> str:
     """Fill the blend report template with the structured blend data: each LOOK as a folder-
     container (header + its product cards), then the standalone pieces. Card markup matches the
@@ -633,7 +661,7 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
         summary = (
             f"ratio {r.get('ratio')} (looks {r.get('looks_included')}/{r.get('looks_requested')} · "
             f"pieces {r.get('standalone_included')}) · size {r.get('size')} thin={r.get('thin')} · "
-            f"origins {_html.escape(str(r.get('origins')))}"
+            f"origins {_html.escape(str(r.get('origins')))} · {_html.escape(_blend_stat_line(r))}"
         )
         personas.append(
             t["PERSONA"].substitute(
@@ -997,6 +1025,7 @@ async def mart_surface(
     reset: bool = False,
     report: bool = False,
     show: bool = False,
+    resolve_links: bool = False,  # CD Pass A: OFF by default (~17 SerpAPI lookups/drop); ON to review link quality
 ) -> Any:
     """Drive the MART SURFACE — the feedback-only mart (CD #200, Marcus-directed,
     supersedes #195). The mart is where Eura BRINGS you a curated feed and you SHAPE it;
@@ -1071,8 +1100,9 @@ async def mart_surface(
             else:
                 looks = get_look_set(set_id)
             # Construct via the shared factory — same door the app REST route uses (§6), so
-            # a sim and the app build byte-identical Marts. resolve_links=False here (the sim
-            # doesn't need the Immersive retailer-link cost; the app sets it True).
+            # a sim and the app build byte-identical Marts. resolve_links defaults OFF for the
+            # sim (the Immersive retailer-link cost isn't needed to review a feed); pass the
+            # tool's resolve_links flag through to flip it ON when reviewing link quality (CD Pass A).
             mart = build_mart(
                 prof,
                 looks=looks,
@@ -1082,7 +1112,7 @@ async def mart_surface(
                 budget_tier=budget_tier,
                 with_taste=with_taste,
                 grade_looks=grade_looks,
-                resolve_links=False,
+                resolve_links=resolve_links,  # CD Pass A: flip ON to review retailer-link quality
             )
             _MART_SESSIONS[key] = mart
 

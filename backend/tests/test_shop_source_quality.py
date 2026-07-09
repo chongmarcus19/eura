@@ -134,6 +134,24 @@ async def test_shop_demotes_low_credibility_below_recognized(monkeypatch):
     assert sources.index("Nordstrom") < sources.index("MensUSA")
 
 
+async def test_shop_demotes_shein_below_recognized_after_value_move(monkeypatch):
+    # CD Pass A regression: SHEIN moved from VALUE_BRANDS -> the shared LOW_CREDIBILITY set. It must
+    # still sink below a recognized-source product on the shop path. If the move left SHEIN read as
+    # 'value' (un-demoted), Nordstrom would no longer lead — this pins the moved item's behavior.
+    products = [
+        _prod("Aldous Two Button Blazer", "Aldous", source="Shein"),  # low-credibility, input-first
+        _prod("Bratton Field Jacket", "Bratton", source="Nordstrom"),  # recognized
+    ]
+    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", lambda *a, **k: list(products))
+    monkeypatch.setattr(cfg, "EURA_SHOP_OPENWEB_PRIMARY", False)
+    monkeypatch.setattr(cfg, "EURA_SHOP_SOURCE_QUALITY", False)
+    monkeypatch.setattr(cfg, "EURA_SHOP_TASTE_REORDER", False)
+
+    cards = await rec.recommend_products("blazer", taste_identity="tailored", resolve_links=False)
+    sources = [c["source"] for c in cards]
+    assert sources.index("Nordstrom") < sources.index("Shein")
+
+
 async def test_shop_low_credibility_still_shown_when_only_result(monkeypatch):
     # Never filtered to zero: a lone MensUSA product is still returned.
     products = [_prod("Aldous Two Button Blazer", "Aldous", source="MensUSA")]

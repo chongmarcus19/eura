@@ -160,6 +160,66 @@ def _origins_distribution(blend: dict[str, Any]) -> dict[str, int]:
     return dist
 
 
+def _source_distribution(blend: dict[str, Any]) -> dict[str, Any]:
+    """CD Pass A — INSTRUMENT-ONLY source baseline (never changes rank/selection). Two reads over
+    every purchasable product in the feed:
+
+      - `tiers`: the classify_source histogram (ok / low_credibility / curated_resale / marketplace
+        / value / junk_resale / junk) — how the source-quality classifier already sees the feed.
+      - `unrecognized`: the sources that classify as 'ok' AND are NOT recognized by the same oracle
+        `grader._legitimacy_for` uses (a brand-graph brand, or an own-domain retailer whose brand
+        token is in the host). This separates a legit-but-small clean retailer from a genuine
+        unknown — the baseline CD wants before deciding whether to demote unknowns.
+
+    The brand graph is loaded lazily and defensively (mirrors grader.allowlist_compliance); with no
+    graph, recognition falls back to the own-domain host check only, so every 'ok' source without a
+    brand-in-host reads as unrecognized (an honest over-count, flagged by `graph_available`)."""
+    from services.mart.harness.domains import classify_source, domain_of
+    from services.mart.harness.grader import _brand_token_in_host
+
+    graph = None
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+
+        graph = get_brand_graph()
+    except Exception:  # graph optional; instrumentation must never crash grading
+        graph = None
+
+    def _recognized(brand: str, title: str, host: str) -> bool:
+        if graph is not None:
+            try:
+                rec = graph.get_brand(brand) if brand else None
+                if rec is None and title:
+                    hits = graph.detect_brands_in_text(title, max_brands=1)
+                    rec = hits[0] if hits else None
+                if rec is not None:
+                    return True
+            except Exception:
+                pass
+        return _brand_token_in_host(brand, host)
+
+    tiers: dict[str, int] = {}
+    unrecognized: list[dict[str, str]] = []
+    for p in _feed_products(blend):
+        src = p.get("source") or ""
+        url = p.get("url") or p.get("product_url") or ""
+        brand = p.get("brand") or ""
+        title = p.get("title") or ""
+        tier = classify_source(src, url, brand, title)
+        tiers[tier] = tiers.get(tier, 0) + 1
+        if tier != "ok":
+            continue  # already recognized AS a class (resale / marketplace / value / low_cred / junk)
+        host = domain_of(p.get("retailer_url") or url)
+        if not _recognized(brand, title, host):
+            unrecognized.append({"source": src or brand or "?", "title": title})
+    return {
+        "tiers": tiers,
+        "unrecognized_count": len(unrecognized),
+        "unrecognized": unrecognized,
+        "graph_available": graph is not None,
+    }
+
+
 def grade_feed(
     blend: dict[str, Any], *, owns_rows: list[Any] | None = None, rejections: list[str] | None = None
 ) -> dict[str, Any]:
@@ -186,5 +246,6 @@ def grade_feed(
         "aggregate": {"overall": overall, "applicable_axes": len(scored)},
         "looks_included": blend.get("looks_included", 0),
         "origins_distribution": _origins_distribution(blend),
+        "source_distribution": _source_distribution(blend),  # CD Pass A: instrument-only baseline
         "flags": flags,
     }
