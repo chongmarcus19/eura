@@ -573,3 +573,126 @@ def test_build_feed_threads_budget_substitution_flag_end_to_end():
     sub = asyncio.run(build_feed([need], "brand_gate_filtered", search_fn=fn, with_taste=False))
     assert base["per_need"][0]["substitutions"] == []  # baseline (flag off) -> no substitution
     assert sub["per_need"][0]["substitutions"]  # ship (flag on) -> substitutions recorded in per_need
+
+
+# --- CD Pass C (P6): reserves + short-feed attribution -----------------------------
+
+
+def test_reserves_are_empty_by_default():
+    by_query = {"a belt": [_raw("b1", "Leather Belt"), _raw("b2", "Suede Belt")]}
+    res = asyncio.run(
+        build_feed([_need("accessories", "a belt")], "raw_serpapi", search_fn=_keyed_search(by_query), with_taste=False)
+    )
+    assert res["reserves"] == []  # every existing caller is byte-identical
+
+
+def test_reserve_per_need_carries_the_runner_up_products():
+    by_query = {
+        "a belt": [_raw("b1", "Leather Belt"), _raw("b2", "Suede Belt"), _raw("b3", "Woven Belt")],
+    }
+    res = asyncio.run(
+        build_feed(
+            [_need("accessories", "a belt")],
+            "raw_serpapi",
+            search_fn=_keyed_search(by_query),
+            with_taste=False,
+            reserve_per_need=2,
+        )
+    )
+    assert [f["title"] for f in res["feed"]] == ["Leather Belt"]  # the pick is unchanged
+    assert [r["title"] for r in res["reserves"]] == ["Suede Belt", "Woven Belt"]
+    assert [r["rank"] for r in res["reserves"]] == [1, 2]
+    r0 = res["reserves"][0]
+    assert r0["need"] == res["feed"][0]["need"] and r0["category"] == "accessories"
+    assert r0["score"] == res["feed"][0]["score"]  # reserves inherit their need's score
+
+
+def test_reserves_drop_junk_resale():
+    junk = _raw("e1", "Vintage Belt", source="ebay.com")
+    by_query = {"a belt": [_raw("b1", "Leather Belt"), junk, _raw("b3", "Woven Belt")]}
+    res = asyncio.run(
+        build_feed(
+            [_need("accessories", "a belt")],
+            "raw_serpapi",
+            search_fn=_keyed_search(by_query),
+            with_taste=False,
+            reserve_per_need=2,
+        )
+    )
+    titles = [r["title"] for r in res["reserves"]]
+    assert "Vintage Belt" not in titles  # a P2P resale listing is never promotable
+    assert titles == ["Woven Belt"]
+
+
+def test_short_reasons_attributes_a_category_cap_loss():
+    by_query = {
+        "sneakers a": [_raw("a1", "A Sneaker"), _raw("a2", "B Sneaker")],
+        "sneakers b": [_raw("c1", "C Sneaker"), _raw("c2", "D Sneaker")],
+    }
+    needs = [_need("sneakers", "sneakers a"), _need("sneakers", "sneakers b")]
+    res = asyncio.run(
+        build_feed(
+            needs,
+            "raw_serpapi",
+            search_fn=_keyed_search(by_query),
+            with_taste=False,
+            per_need=2,
+            max_per_category=2,
+            max_size=10,
+        )
+    )
+    assert res["size"] == 2
+    assert res["short_reasons"] == {"category_cap": 2}  # 4 candidates, 2 capped
+
+
+def test_short_reasons_attributes_a_zero_result_need_and_dedup():
+    dup = _raw("d1", "White Leather Sneaker")
+    by_query = {
+        "white sneakers": [dup],
+        "casual sneakers": [dup],  # same product -> deduped
+        "a sweater": [],  # search returned nothing -> zero_need
+    }
+    needs = [
+        _need("sneakers", "white sneakers"),
+        _need("sneakers", "casual sneakers"),
+        _need("knitwear", "a sweater"),
+    ]
+    res = asyncio.run(
+        build_feed(needs, "raw_serpapi", search_fn=_keyed_search(by_query), with_taste=False, max_size=10)
+    )
+    assert res["size"] == 1
+    assert res["short_reasons"] == {"zero_need": 1, "dedup": 1}
+
+
+def test_reserve_per_need_does_not_perturb_the_picks():
+    """The 'reserves are free' claim: asking for reserves must not change which product each need
+    contributes, or the frozen A/B measurement moves the moment the blend turns them on."""
+    by_query = {
+        "a belt": [_raw("b1", "Leather Belt"), _raw("b2", "Suede Belt"), _raw("b3", "Woven Belt")],
+        "a sweater": [_raw("k1", "Merino Crew"), _raw("k2", "Lambswool Crew")],
+    }
+    needs = [_need("accessories", "a belt"), _need("knitwear", "a sweater")]
+    args = dict(search_fn=_keyed_search(by_query), with_taste=False, max_size=10)
+    plain = asyncio.run(build_feed(needs, "raw_serpapi", **args))
+    with_reserves = asyncio.run(build_feed(needs, "raw_serpapi", reserve_per_need=2, **args))
+    assert with_reserves["feed"] == plain["feed"]
+    assert with_reserves["size"] == plain["size"] and plain["reserves"] == []
+
+
+def test_reserves_honor_the_no_repeat_window():
+    """A reserve inherits _rotate_picks' exclusion, so a product shown in a prior drop can never be
+    promoted back in by the blend's backfill."""
+    by_query = {"a belt": [_raw("b1", "Leather Belt"), _raw("b2", "Suede Belt"), _raw("b3", "Woven Belt")]}
+    windowed = {("suede belt", "brand.com")}
+    res = asyncio.run(
+        build_feed(
+            [_need("accessories", "a belt")],
+            "raw_serpapi",
+            search_fn=_keyed_search(by_query),
+            with_taste=False,
+            reserve_per_need=2,
+            exclude=windowed,
+        )
+    )
+    assert [f["title"] for f in res["feed"]] == ["Leather Belt"]
+    assert [r["title"] for r in res["reserves"]] == ["Woven Belt"]  # Suede Belt is windowed out

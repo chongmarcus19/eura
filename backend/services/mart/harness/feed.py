@@ -14,11 +14,14 @@ Need's per-set score as a proxy, and `thin` flags a coverage gap.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from services.mart.harness import runner
 from services.mart.harness.engine import SearchFn, _is_junk_resale
 from services.mart.harness.specs import ProductSpec
+
+logger = logging.getLogger(__name__)
 
 FEED_MIN = 5
 FEED_MAX = 10
@@ -90,6 +93,7 @@ async def build_feed(
     exclude: set[tuple[str, str]] | None = None,
     soft_demote_brands: set[str] | None = None,
     max_concurrency: int = 8,
+    reserve_per_need: int = 0,
 ) -> dict[str, Any]:
     """Run each Need through `config`, take its top `per_need` pick(s), then assemble:
     dedup identical products, cap per category, cut to `max_size` — keeping the
@@ -109,9 +113,16 @@ async def build_feed(
     a side-profile thumbnail for footwear. It runs ONLY on the assembled items, is
     token-gated + graceful (no token / failure -> keep the Google link), and never
     affects selection or scoring — so the frozen gate measurement is untouched. Pass
-    `link_resolver` to inject a fake in tests."""
+    `link_resolver` to inject a fake in tests.
+
+    `reserve_per_need` (CD Pass C, P6): also carry each Need's next-best `k` products as
+    RESERVES. They cost nothing — `_rotate_picks` already ranks the full result list and
+    discards everything past the pick — and let `assemble_blend` refill a slot its brand cap
+    would otherwise delete. Reserves never enter THIS feed; they ride out on the `reserves`
+    key, already filtered of junk resale. Default 0 -> every existing caller byte-identical."""
     per_need_rows: list[dict[str, Any]] = []
     candidates: list[dict[str, Any]] = []
+    reserves: list[dict[str, Any]] = []
     all_queries: list[dict[str, Any]] = []  # the actual searches Eura fired (cost + tuning)
     serp_calls = 0
     exclude = exclude or set()
@@ -133,7 +144,11 @@ async def build_feed(
     results = await asyncio.gather(*[_run(need) for need in needs])
 
     for need, res in zip(needs, results):
-        picks = _rotate_picks(res["products"], per_need, exclude, soft_demote_brands)
+        # One ranked slice, split: the first `per_need` are the feed's picks, the rest are
+        # reserves. Ranking already applied the no-repeat window + brand soft-demote, so a
+        # reserve inherits both for free.
+        ranked = _rotate_picks(res["products"], per_need + max(0, reserve_per_need), exclude, soft_demote_brands)
+        picks = ranked[:per_need]
         counters = res.get("counters") or {}
         fired = counters.get("queries") or []
         serp_calls += counters.get("search_calls", 0)
@@ -180,6 +195,25 @@ async def build_feed(
                     "product": p,
                 }
             )
+        # Reserves are emitted FLAT (same shape as a feed item, so the blender can promote one
+        # straight into the mix). Junk resale is dropped outright — no min_results floor, since
+        # an empty reserve list is fine. `immersive_token` rides along so a promoted reserve can
+        # still have its retailer link resolved; build_blended_feed strips it after.
+        for rank, p in enumerate(ranked[per_need:], start=per_need):
+            if _is_junk_resale(p):
+                continue
+            reserves.append(
+                {
+                    "category": need.category,
+                    "need": need.spec_id,
+                    "origin": need.origin or None,
+                    "rationale": need.rationale or None,
+                    "score": res["aggregate"]["overall"],
+                    "rank": rank,
+                    "immersive_token": p.get("immersive_token"),
+                    **_flat(p),
+                }
+            )
 
     # Best Needs first, so a dedup/cap/size drop sheds the weakest pick.
     candidates.sort(key=lambda c: (c["score"] is None, -(c["score"] or 0.0)))
@@ -193,15 +227,25 @@ async def build_feed(
     # per-need floor: a proactive feed is Eura CHOOSING to surface an item, a higher trust bar than a
     # user-initiated search, so junk resale rides along only if it is literally all there is.
     non_resale = [c for c in candidates if not _is_junk_resale(c["product"])]
+    drop_junk = (len(candidates) - len(non_resale)) if non_resale else 0
     candidates = non_resale if non_resale else candidates
     seen: set[tuple[str, str]] = set()
     per_cat: dict[str, int] = {}
     feed: list[dict[str, Any]] = []
-    for c in candidates:
+    # CD Pass C (P6 phase 1): dedup and the per-category cap used to share one `continue`,
+    # so a short feed couldn't be attributed to either. Split + counted; behavior identical
+    # (the checks run in the same order, and `max_size` still breaks after both).
+    drop_dedup = drop_cat = drop_size = 0
+    for i, c in enumerate(candidates):
         pid = _identity(c["product"])
-        if pid in seen or per_cat.get(c["category"], 0) >= max_per_category:
+        if pid in seen:
+            drop_dedup += 1
+            continue
+        if per_cat.get(c["category"], 0) >= max_per_category:
+            drop_cat += 1
             continue
         if len(feed) >= max_size:
+            drop_size = len(candidates) - i
             break
         seen.add(pid)
         per_cat[c["category"]] = per_cat.get(c["category"], 0) + 1
@@ -225,10 +269,32 @@ async def build_feed(
             link_calls = sum(1 for p in final_products if (p.get("immersive_token") or "").strip())
             await resolve_retailer_links(final_products, resolver=resolver)
 
+    # CD Pass C (P6 phase 1) — WHY a feed shipped short, attributed per stage. `thin` only
+    # trips below FEED_MIN, so a 6-of-7 feed was previously invisible. Instrument before
+    # optimizing: this lands (and is read) before the reserve-pick backfill changes selection.
+    zero_need = sum(1 for r in per_need_rows if not r["covered"])
+    short_reasons = {
+        k: v
+        for k, v in (
+            ("zero_need", zero_need),
+            ("junk_resale", drop_junk),
+            ("dedup", drop_dedup),
+            ("category_cap", drop_cat),
+            ("max_size", drop_size),
+        )
+        if v
+    }
+    expected = min(max_size, len(needs) * max(1, per_need))
+    if len(feed) < expected:
+        logger.warning(
+            "feed_short: size=%d expected=%d reasons=%s", len(feed), expected, short_reasons or "unattributed"
+        )
+
     scores = [c["score"] for c in feed if c["score"] is not None]
     return {
         "size": len(feed),
         "thin": len(feed) < FEED_MIN,  # coverage-gap signal (per board #45)
+        "short_reasons": short_reasons,  # stage attribution when size < expected
         "categories": sorted({c["category"] for c in feed}),
         "mean_item_score": round(sum(scores) / len(scores), 4) if scores else None,
         "needs_total": len(needs),
@@ -252,5 +318,8 @@ async def build_feed(
             }
             for c in feed
         ],
+        # CD Pass C: next-best products per need, for assemble_blend's slot backfill. [] unless
+        # `reserve_per_need` was asked for. Never link-resolved here (only promoted ones are).
+        "reserves": reserves,
         "per_need": per_need_rows,
     }

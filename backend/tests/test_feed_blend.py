@@ -473,3 +473,236 @@ def test_assemble_blend_brand_cap_configurable():
     items = [_branded_item(f"CS {i}", 0.9 - i * 0.01, "Colorful Standard") for i in range(4)]
     out = assemble_blend([], items, looks_count=0, standalone_count=4, max_per_brand=1)
     assert len(out["items"]) == 1  # only one per brand allowed
+
+
+# --- CD Pass C (P6): reserve backfill — the brand cap displaces, it never deletes -----
+
+
+def _pc_item(title, score, brand, need, category, rank=None):
+    """A standalone item entry carrying the fields the Pass C backfill reasons over."""
+    e = {
+        "type": ITEM_ENTRY,
+        "title": title,
+        "source": f"{brand}.com",
+        "score": score,
+        "origin": "affinity",
+        "brand": brand,
+        "need": need,
+        "category": category,
+    }
+    if rank is not None:
+        e["rank"] = rank
+    return e
+
+
+def _theo():
+    """The measured Theo case: the brand gate hands three of his needs the same brand, so the
+    3rd is capped and his OUTERWEAR slot vanishes. Reserves hold that need's runner-up."""
+    primaries = [
+        _pc_item("AF Sweater", 0.95, "A&F", "n_knit", "knitwear"),
+        _pc_item("AF Trouser", 0.93, "A&F", "n_trou", "trousers"),
+        _pc_item("AF Mac Coat", 0.91, "A&F", "n_outer", "outerwear"),  # 3rd A&F -> capped
+    ]
+    reserves = [
+        # a COVERED need's runner-up, scored higher than the lost need's — tier 2 must lose to
+        # tier 1 anyway, or Theo hits 3/3 while still shipping no jacket.
+        _pc_item("Todd Snyder Sweater", 0.95, "Todd Snyder", "n_knit", "knitwear", rank=1),
+        _pc_item("Suit Depot Overcoat", 0.91, "The Suit Depot", "n_outer", "outerwear", rank=2),
+    ]
+    return primaries, reserves
+
+
+def test_backfill_off_by_default_even_when_reserves_are_passed():
+    primaries, reserves = _theo()
+    out = assemble_blend([], primaries, looks_count=0, standalone_count=3, reserves=reserves)
+    assert len(out["items"]) == 2  # delete-the-slot semantics preserved for direct callers
+    assert out["backfilled"] == {}
+    assert out["short_reasons"] == {"brand_cap": 1}
+
+
+def test_backfill_tier1_restores_the_lost_needs_own_category():
+    primaries, reserves = _theo()
+    out = assemble_blend([], primaries, looks_count=0, standalone_count=3, reserves=reserves, backfill=True)
+    titles = [it["title"] for it in out["items"]]
+    assert len(titles) == 3 and not out["thin"]
+    assert "Suit Depot Overcoat" in titles  # tier 1: the LOST need's runner-up
+    assert "Todd Snyder Sweater" not in titles  # tier 2, despite the higher score
+    assert "outerwear" in {it["category"] for it in out["items"]}
+    assert out["backfilled"] == {"reserve": 1}
+    assert [it["brand"] for it in out["items"]].count("A&F") == 2  # cap still honored
+
+
+def test_backfill_tier2_uses_a_covered_needs_runner_up_when_no_tier1_exists():
+    primaries, reserves = _theo()
+    reserves = [r for r in reserves if r["need"] != "n_outer"]  # lost need has no reserve
+    out = assemble_blend([], primaries, looks_count=0, standalone_count=3, reserves=reserves, backfill=True)
+    titles = [it["title"] for it in out["items"]]
+    assert "Todd Snyder Sweater" in titles
+    assert out["backfilled"] == {"reserve": 1}
+
+
+def test_backfill_tier3_readmits_a_brand_capped_item_as_last_resort():
+    primaries, _ = _theo()
+    out = assemble_blend([], primaries, looks_count=0, standalone_count=3, reserves=[], backfill=True)
+    titles = [it["title"] for it in out["items"]]
+    assert "AF Mac Coat" in titles  # a 3rd same-brand item beats shipping short
+    assert [it["brand"] for it in out["items"]].count("A&F") == 3
+    assert out["backfilled"] == {"deferred": 1}
+
+
+def test_backfill_prefers_a_reserve_over_relaxing_the_brand_cap():
+    primaries, reserves = _theo()
+    out = assemble_blend([], primaries, looks_count=0, standalone_count=3, reserves=reserves, backfill=True)
+    assert "AF Mac Coat" not in [it["title"] for it in out["items"]]
+    assert "deferred" not in out["backfilled"]
+
+
+def test_backfill_honors_the_per_category_cap():
+    primaries = [
+        _pc_item("AF Knit A", 0.95, "A&F", "n_k1", "knitwear"),
+        _pc_item("AF Knit B", 0.93, "A&F", "n_k2", "knitwear"),
+        _pc_item("AF Knit C", 0.91, "A&F", "n_k3", "knitwear"),  # capped by brand
+    ]
+    reserves = [_pc_item("Other Knit", 0.90, "Other", "n_k3", "knitwear", rank=1)]
+    out = assemble_blend([], primaries, looks_count=0, standalone_count=3, reserves=reserves, backfill=True)
+    # knitwear already holds 2 — neither the reserve nor the deferred item may enter.
+    assert len(out["items"]) == 2
+    assert out["backfilled"] == {}
+
+
+def test_backfill_skips_windowed_and_duplicate_reserves():
+    primaries, reserves = _theo()
+    windowed = {("suit depot overcoat", "the suit depot.com")}
+    out = assemble_blend(
+        [], primaries, looks_count=0, standalone_count=3, reserves=reserves, backfill=True, exclude=windowed
+    )
+    titles = [it["title"] for it in out["items"]]
+    assert "Suit Depot Overcoat" not in titles  # in the no-repeat window
+    assert "Todd Snyder Sweater" in titles  # falls through to tier 2
+
+
+def test_backfill_is_a_noop_when_nothing_was_lost():
+    items = [_pc_item(f"Brand{i} Thing", 0.9 - i * 0.01, f"Brand{i}", f"n{i}", f"cat{i}") for i in range(3)]
+    reserves = [_pc_item("Reserve", 0.99, "Zed", "n0", "cat0", rank=1)]
+    out = assemble_blend([], items, looks_count=0, standalone_count=3, reserves=reserves, backfill=True)
+    assert [it["title"] for it in out["items"]] == [i["title"] for i in items]
+    assert out["backfilled"] == {} and out["short_reasons"] == {}
+
+
+def test_promoted_reserve_gets_its_retailer_link_resolved_and_token_stripped():
+    """build_feed's link pass runs on the assembled items BEFORE the blend, so a reserve promoted
+    afterwards would ship the raw Google intermediate URL. Three needs all pick brand X (the 3rd
+    is brand-capped); the lost need's reserve is a brand-Y product carrying an immersive token."""
+    needs = json.dumps(
+        [
+            {"category": "outerwear", "query": "q1", "intent": "open", "origin": "affinity", "rationale": "r"},
+            {"category": "knitwear", "query": "q2", "intent": "open", "origin": "affinity", "rationale": "r"},
+            {"category": "denim", "query": "q3", "intent": "open", "origin": "affinity", "rationale": "r"},
+        ]
+    )
+
+    def _p(title, brand, token=None):
+        r = _raw(title)
+        r["brand"] = brand
+        if token:
+            r["immersive_token"] = token
+        return r
+
+    def _search(query, brands, max_results, start, max_price=None):
+        # the engine prepends "mens " to each query
+        if "q3" in query:
+            return [_p("X Jean", "BrandX"), _p("Y Jean", "BrandY", token="tok-y")][:max_results]
+        return [_p(f"X {query}", "BrandX")][:max_results]
+
+    calls = []
+
+    def _resolver(token):
+        calls.append(token)
+        return {"link": "https://retailer.example/p", "thumbnails": []}
+
+    blend = asyncio.run(
+        build_blended_feed(
+            _PROFILE,
+            [],
+            looks_count=0,
+            standalone_count=3,
+            config="raw_serpapi",
+            with_taste=False,
+            grade_looks=False,
+            resolve_links=True,
+            use_vision=False,
+            search_fn=_search,
+            need_completer=_fake_completer(needs),
+            link_resolver=_resolver,
+        )
+    )
+    titles = [it["title"] for it in blend["items"]]
+    assert len(titles) == 3 and not blend["thin"]  # the brand cap displaced rather than deleted
+    assert "Y Jean" in titles  # the lost need's reserve was promoted
+    assert calls == ["tok-y"]  # exactly one added Immersive call, for the promoted reserve only
+
+    promoted = next(it for it in blend["items"] if it["title"] == "Y Jean")
+    assert promoted["retailer_url"] == "https://retailer.example/p"  # would be None without the pass
+    assert promoted["url"] == "https://retailer.example/p"
+    assert "immersive_token" not in promoted  # never ships to the client
+    assert blend["standalone_meta"]["link_calls"] == 1  # the added cost is counted, not dropped
+    assert blend["standalone_meta"]["backfilled"] == {"reserve": 1}
+
+
+def test_backfill_is_a_noop_at_standalone_count_zero():
+    reserves = [_pc_item("R", 0.9, "Zed", "n0", "cat0", rank=1)]
+    out = assemble_blend([], [], looks_count=0, standalone_count=0, reserves=reserves, backfill=True)
+    assert out["items"] == [] and out["backfilled"] == {}
+
+
+def test_backfill_never_promotes_a_reserve_already_in_the_feed():
+    """A reserve can be the same product another need already contributed. Identity dedup must win
+    before tier 3, or the feed ships a duplicate instead of relaxing the brand cap."""
+    primaries = [
+        _pc_item("X One", 0.95, "BrandX", "n1", "cat1"),
+        _pc_item("X Two", 0.93, "BrandX", "n2", "cat2"),
+        _pc_item("X Three", 0.91, "BrandX", "n3", "cat3"),  # 3rd BrandX -> capped
+    ]
+    dup_of_chosen = _pc_item("X One", 0.91, "BrandX", "n3", "cat1", rank=1)  # same title+source as a pick
+    out = assemble_blend([], primaries, looks_count=0, standalone_count=3, reserves=[dup_of_chosen], backfill=True)
+    titles = [it["title"] for it in out["items"]]
+    assert titles.count("X One") == 1  # never duplicated
+    assert "X Three" in titles  # falls through to the tier-3 re-admit instead
+    assert out["backfilled"] == {"deferred": 1}
+
+
+def test_backfill_treats_a_blank_brand_the_same_as_the_main_pass():
+    """The main pass never caps an item with no brand string; the backfill's brand guard must
+    match, or a brandless reserve is silently unpromotable."""
+    primaries = [
+        _pc_item("X One", 0.95, "BrandX", "n1", "cat1"),
+        _pc_item("X Two", 0.93, "BrandX", "n2", "cat2"),
+        _pc_item("X Three", 0.91, "BrandX", "n3", "cat3"),  # capped
+    ]
+    brandless = _pc_item("No Brand Coat", 0.91, "", "n3", "cat3", rank=1)
+    brandless["source"] = "nobrand.com"
+    out = assemble_blend([], primaries, looks_count=0, standalone_count=3, reserves=[brandless], backfill=True)
+    assert "No Brand Coat" in [it["title"] for it in out["items"]]
+    assert out["backfilled"] == {"reserve": 1}
+
+
+def test_blended_feed_survives_a_degraded_need_generator():
+    """The LLM returns nothing usable -> zero needs. The blend must yield a valid EMPTY drop, not
+    raise: app_feed's route contract is 'never 500 on a feed that didn't build'."""
+    blend = asyncio.run(
+        build_blended_feed(
+            _PROFILE,
+            [],
+            looks_count=0,
+            standalone_count=3,
+            config="raw_serpapi",
+            with_taste=False,
+            grade_looks=False,
+            resolve_links=False,
+            use_vision=False,
+            search_fn=_query_search,
+            need_completer=_fake_completer("[]"),
+        )
+    )
+    assert blend["size"] == 0 and blend["items"] == [] and blend["thin"] is True
+    assert blend["standalone_meta"]["backfilled"] == {}
