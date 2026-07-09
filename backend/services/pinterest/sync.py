@@ -471,8 +471,21 @@ class PinterestSyncService:
         """
         Store style DNA using StyleDNAModel.
 
-        If user has existing style DNA from closet, this will merge it.
-        Otherwise, it creates new Pinterest-sourced style DNA.
+        Persistence is split into a NON-DESTRUCTIVE taste-term merge and a
+        separate embedding/metadata write (PR B, BUG 1 + BUG 2):
+
+        1. Taste terms — Pinterest preferences are translated into the COACHING
+           vocabulary (`services.pinterest.vocabulary`) and DEEP-MERGED into
+           user_style_dna via `upsert_taste_extraction`, exactly the way the
+           coaching extractor merges. This is what stops a `POST /pinterest/sync`
+           from wiping the coaching-learned style/color/dislikes terms the mart
+           feed reads. The original Pinterest keys are ALSO preserved (dual-write
+           via `update_style_preferences`) so the coaching prompt's Pinterest
+           block keeps rendering untouched.
+        2. Embedding + source/item_count/confidence bookkeeping — written LAST so
+           its metadata wins, with style/color preferences OMITTED so it never
+           clobbers the JSONB taste terms merged in step 1. The weighted-embedding
+           merge is preserved for existing closet/merged users.
         """
         if not self.db:
             logger.warning(f"No database - would store style DNA for user {user_id}")
@@ -483,44 +496,57 @@ class PinterestSyncService:
         try:
             style_dna_model = StyleDNAModel(db=self.db)
 
-            # Check if user has existing style DNA
+            # Check if user has existing style DNA (drives the embedding path below)
             existing = style_dna_model.get_style_dna(user_id)
+            embedding_list = embedding.tolist() if embedding is not None else None
 
-            if existing and existing.get("source") in ["closet", "merged"]:
-                # Merge with existing closet data
-                new_preferences = {
-                    "style_preferences": preferences or {},
-                    "color_preferences": {},  # TODO: Extract from pins if needed
-                    "cluster_count": None,  # Can add cluster count if available
-                }
+            # ── 1. Non-destructive taste-term merge (BUG 1 + BUG 2) ──────────
+            if preferences:
+                from services.pinterest.vocabulary import normalize_pinterest_preferences
 
+                normalized = normalize_pinterest_preferences(preferences)
+
+                # Coaching-vocabulary terms: deep-merged (APPEND to lists, merge
+                # dicts) under FOR UPDATE — silhouette/pattern/formality_range +
+                # color_preferences.gravitates_toward + dislikes_constraints.attributes.
+                if normalized.taste_extraction:
+                    self.db.upsert_taste_extraction(user_id, normalized.taste_extraction)
+
+                # Original Pinterest keys (overall_style, color_palette,
+                # style_keywords, preferred_fits, aesthetic_references, …):
+                # shallow `||` merge so the coaching prompt stays fed.
+                if normalized.style_passthrough:
+                    self.db.update_style_preferences(user_id, normalized.style_passthrough)
+
+            # ── 2. Embedding + source/count bookkeeping (JSONB untouched) ────
+            if existing and existing.get("embedding") and existing.get("source") in ["closet", "merged"]:
+                # Preserve the weighted-embedding merge for closet/merged users.
+                # Empty preference dicts => merge_style_dna writes the existing
+                # JSONB back unchanged (the real term-merge already happened above).
                 result = style_dna_model.merge_style_dna(
                     user_id=user_id,
-                    new_embedding=embedding.tolist(),
-                    new_preferences=new_preferences,
+                    new_embedding=embedding_list,
+                    new_preferences={"style_preferences": {}, "color_preferences": {}, "cluster_count": None},
                     new_item_count=pin_count,
                     source="pinterest",
                 )
-
                 logger.info(
-                    f"Merged style DNA for user {user_id}: "
-                    f"pins={pin_count}, total_items={result['itemCount']}, "
-                    f"style={preferences.get('overall_style', 'N/A') if preferences else 'N/A'}"
+                    f"Merged style DNA (weighted embedding) for user {user_id}: "
+                    f"pins={pin_count}, total_items={result['itemCount']}"
                 )
             else:
-                # Create or replace Pinterest style DNA
+                # Fresh row or pinterest/manual re-sync: write embedding + metadata
+                # only. style_preferences/color_preferences are omitted (None) so
+                # the coaching + Pinterest terms merged in step 1 survive intact.
                 result = style_dna_model.update_style_dna(
                     user_id=user_id,
-                    embedding=embedding.tolist(),
-                    style_preferences=preferences or {},
-                    color_preferences={},
-                    source="pinterest",
+                    embedding=embedding_list,
+                    source=source,
                     item_count=pin_count,
                     confidence=min(1.0, pin_count / 50.0),
                 )
-
                 logger.info(
-                    f"Stored style DNA for user {user_id}: source=pinterest, "
+                    f"Stored style DNA for user {user_id}: source={source}, "
                     f"pins={pin_count}, style={preferences.get('overall_style', 'N/A') if preferences else 'N/A'}"
                 )
 
