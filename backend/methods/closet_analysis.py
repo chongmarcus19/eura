@@ -4,6 +4,23 @@ Closet Gap Analysis for Mira.
 Analyzes user's wardrobe to identify gaps and provide shopping recommendations
 across multiple dimensions: category coverage, color diversity, occasion readiness,
 item versatility, usage patterns, and seasonal coverage.
+
+NOT WIRED. Retained as a candidate structured-gap input to need_generator's gap
+origin. Do not delete; do not assume live.
+
+No production code imports this module. The routes that used it were deleted in
+Cleanup #2 (GET /closet/gaps, /gaps/enriched, /orphans, /seasonal-suggestions,
+POST /closet/integration-score, and GET /closet/compatibility/orphans, which was
+`get_orphan_details`' only caller). The mart's gap detection is an LLM step over
+free text in need_generator, which never imported this module.
+
+`get_seasonal_suggestions` is imported by tests/test_user_scenarios.py, and by
+nothing else. That is the module's only remaining importer of any kind.
+
+Note the direction of the dependency: this module imports
+`services.compatibility.get_orphan_items`, which IS live — coaching reads the
+compatibility graph in-process via chat_handlers._handle_fashion_question. This
+module being dead says nothing about that one.
 """
 
 import logging

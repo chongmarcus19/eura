@@ -9,7 +9,6 @@ venv/
 env/
 ENV/
 taste_profile/venv/
-mira_mart/backend/venv/
 
 # Node modules
 node_modules/
@@ -68,7 +67,6 @@ docs/
 color_pallette/
 livekit/
 livekit_html/
-mira_mart/
 taste_profile/
 package.json
 package-lock.json

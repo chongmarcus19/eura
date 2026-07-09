@@ -36,7 +36,6 @@ migrations/__pycache__/
 
 # Don't include other subprojects
 ../taste_profile/
-../mira_mart/
 ../frontend/
 ../ios/
 ../testing_images/

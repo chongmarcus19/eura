@@ -7,6 +7,15 @@ Provides holistic wardrobe analysis treating closet as a coordinated system:
 3. Strategic Gap Recommendations - What to buy to unlock most outfits?
 
 All scoring is deterministic (no LLM calls) for <100ms latency.
+
+NOT WIRED. Retained as a candidate structured-gap input to need_generator's gap
+origin. Do not delete; do not assume live.
+
+This module has zero importers repo-wide. `IntegrationScorer`, `OrphanDetector`,
+and `StrategicGapRecommender` were consumed only by POST /closet/integration-score,
+GET /closet/orphans, and GET /closet/gaps/enriched respectively — all deleted.
+No test imports it either, so nothing will fail if it silently rots. Verify
+against the code before assuming any of it still runs.
 """
 
 import logging
