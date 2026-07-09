@@ -71,6 +71,12 @@ _CATEGORY_TO_GRAPH: dict[str, str] = {
     # casual categories (CD #118): sweatpants maps to the canonical `joggers` shelf.
     "shorts": "shorts",
     "sweatpants": "joggers",
+    # NOT MAPPED, deliberately (CD Pass C): `watches` and `jewelry`. The brand graph carries no
+    # watch or jewelry brands and has no shelf for either — `jewelry` is only an ALIAS onto
+    # `accessories`, whose 20 brands are belt/bag/hat labels (Supreme, Vans, Timberland, Gucci).
+    # Mapping them there would steer a watch query at Supreme, which is worse than not gating:
+    # unmapped falls through to `_tighten_query`'s open-web requery, anchored on the category
+    # noun below. Map them once the graph grows a real watch/jewelry shelf.
 }
 
 # A noun to tighten the open-web requery with when the gate finds no graph brand,
@@ -97,6 +103,10 @@ _CATEGORY_NOUN: dict[str, str] = {
     "suits": "suit",
     "shorts": "shorts",
     "sweatpants": "sweatpants",
+    # CD Pass C: load-bearing, not cosmetic — watches/jewelry are unmapped in _CATEGORY_TO_GRAPH,
+    # so the open-web requery is their ONLY retrieval path and this noun is what anchors it.
+    "watches": "watch",
+    "jewelry": "jewelry",
 }
 
 # Authored cold-start price ceilings per category (USD). ONLY used when the spec
@@ -130,6 +140,10 @@ _CATEGORY_PRICE_BAND: dict[str, float] = {
     "suits": 600.0,
     "shorts": 80.0,
     "sweatpants": 100.0,
+    # CD Pass C, first-class categories. Without a band these resolve to ceiling=None, which is
+    # NO ceiling at all (not a default) — the same query then admits a $2,995 coat. Marcus-set.
+    "watches": 250.0,
+    "jewelry": 150.0,
 }
 
 # Map free-text taste_identity fragments to brand-graph taste_direction tags.

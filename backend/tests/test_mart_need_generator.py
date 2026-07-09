@@ -290,3 +290,93 @@ def test_generate_needs_without_signals_omits_key():
     payload = json.dumps([{"category": "outerwear", "query": "field jacket", "intent": "vouched", "origin": "gap"}])
     needs = asyncio.run(generate_needs(_PROFILE, completer=_fake(payload), graph=_EmptyGraph()))
     assert "mart_signals" not in needs[0].user_context
+
+
+# --- CD Pass C (P5): gender-aware category pool ------------------------------------
+
+from services.mart.harness.brand_gate import resolve_budget_ceiling  # noqa: E402
+from services.mart.harness.need_generator import (  # noqa: E402
+    _apply_cold_origin_policy,
+    _category_pool,
+    _coerce_need,
+)
+
+
+def test_mens_pool_has_watches_and_no_jewelry_without_a_signal():
+    pool = _category_pool(_PROFILE)
+    assert "watches" in pool
+    assert "jewelry" not in pool  # fine jewelry is signal-gated, never inferred from silence
+    assert "outerwear" in pool and "accessories" in pool  # base categories intact
+
+
+def test_mens_jewelry_enters_the_pool_on_any_single_signal():
+    owned = {**_PROFILE, "owns": ["work boots", "a gold signet ring"]}
+    stated = {**_PROFILE, "preferences": ["earthy tones", "silver bracelets"]}
+    toward = {**_PROFILE, "mart_signals": {"toward": ["chain necklaces"], "away": []}}
+    for p in (owned, stated, toward):
+        assert "jewelry" in _category_pool(p)  # OR across owns / preferences / toward
+
+
+def test_womens_pool_has_jewelry_and_not_watches():
+    pool = _category_pool({**_PROFILE, "gender": "women"})
+    assert "jewelry" in pool and "watches" not in pool
+
+
+def test_prompt_is_gendered_and_renders_the_pool():
+    mens = build_generation_prompt(_PROFILE)
+    womens = build_generation_prompt({**_PROFILE, "gender": "women"})
+    assert "Men's items only." in mens and "Women's items only." not in mens
+    assert "Women's items only." in womens  # was hardcoded men's regardless of gender
+    assert "/watches" in mens and "jewelry" not in mens
+    assert "/jewelry" in womens and "watches" not in womens
+
+
+def test_gender_value_is_canonicalized():
+    assert _category_pool({**_PROFILE, "gender": "female"}) == _category_pool({**_PROFILE, "gender": "women"})
+    assert "Men's items only." in build_generation_prompt({**_PROFILE, "gender": "male"})
+
+
+def test_off_pool_category_coerces_to_accessories():
+    allowed = frozenset(_category_pool(_PROFILE))
+    spec = _coerce_need(
+        {"category": "hats", "query": "wool beanie", "origin": "affinity"}, "men", "t", [], 0, None, allowed
+    )
+    # an off-pool category has no price band -> no budget ceiling at all. Coerce, don't drop.
+    assert spec.category == "accessories"
+    # jorts normalization still runs first, and shorts IS in the pool
+    jorts = _coerce_need(
+        {"category": "jorts", "query": "denim jorts", "origin": "affinity"}, "men", "t", [], 1, None, allowed
+    )
+    assert jorts.category == "shorts"
+    # a pool category is untouched
+    watch = _coerce_need(
+        {"category": "watches", "query": "field watch", "origin": "affinity"}, "men", "t", [], 2, None, allowed
+    )
+    assert watch.category == "watches"
+
+
+def test_new_categories_have_budget_bands():
+    def _ceiling(cat):
+        spec = _coerce_need({"category": cat, "query": "q", "origin": "affinity"}, "men", "t", [], 0, None, None)
+        return resolve_budget_ceiling(spec, graph=None)
+
+    assert _ceiling("watches") == 250.0  # without a band this would be None = NO ceiling
+    assert _ceiling("jewelry") == 150.0
+
+
+def _spec(cat):
+    return _coerce_need({"category": cat, "query": "q", "origin": "enhancement"}, "men", "t", [], 0, None, None)
+
+
+def test_enhancement_gate_handles_plural_watches_and_no_longer_leaks_into_accessories():
+    # an owned watch is a WATCH, not a blanket claim on bags/belts/hats
+    watch_owner = {**_PROFILE, "owns": ["a vintage watch"]}
+    needs = [_spec("watches"), _spec("accessories")]
+    _apply_cold_origin_policy(needs, watch_owner)
+    assert needs[0].origin == "enhancement"  # owned -> stays honest
+    assert needs[1].origin == "affinity"  # accessories NOT owned -> demoted
+
+    # "watches" folds to "watche" under the plural strip, so the plural form is carried explicitly
+    plural = [_spec("watches")]
+    _apply_cold_origin_policy(plural, {**_PROFILE, "owns": ["two watches"]})
+    assert plural[0].origin == "enhancement"

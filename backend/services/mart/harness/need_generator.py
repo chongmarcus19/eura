@@ -127,14 +127,55 @@ _CATEGORY_TERMS: dict[str, tuple[str, ...]] = {
         "cap",
         "beanie",
         "scarf",
-        "watch",
-        "chain",
         "sunglasses",
         "glove",
         "tie",
         "sock",
     ),
+    # CD Pass C: watches / jewelry are FIRST-CLASS categories, not accessories — they get their
+    # own budget band and cap slot. `watch`/`chain` moved OUT of the accessories tuple above, so
+    # an owned watch no longer marks bags+belts as owned for the enhancement gate.
+    # "watches" (plural) is NOT redundant: `_words` folds a trailing 's' ("boots"->"boot"), which
+    # turns "watches" into "watche" and never matches "watch". Every other category's terms are
+    # plain -s plurals, so this has never bitten.
+    "watches": ("watch", "watches"),
+    "jewelry": ("ring", "bracelet", "necklace", "chain", "pendant", "earring"),
 }
+
+# The default garment categories the generator may propose, shared by every gender. Rendered
+# into the prompt by `_category_pool` (which adds the gender-conditional pieces) and enforced
+# in `_coerce_need`, so an off-pool category can never reach a table that has no entry for it.
+_BASE_CATEGORIES: tuple[str, ...] = (
+    "outerwear",
+    "knitwear",
+    "shirts",
+    "denim",
+    "trousers",
+    "chinos",
+    "sneakers",
+    "boots",
+    "tees",
+    "sweatshirts",
+    "accessories",
+    "shorts",
+    "sweatpants",
+)
+
+# Men's fine jewelry is SIGNAL-GATED (CD Pass C): it enters the pool only when the user has it,
+# reacted toward it, or said he likes it. Watches are unconditional for men; women get jewelry
+# by default. Matched word-level, same basis as the enhancement gate.
+_JEWELRY_SIGNAL_TERMS: tuple[str, ...] = (
+    "ring",
+    "bracelet",
+    "necklace",
+    "chain",
+    "pendant",
+    "earring",
+    "jewelry",
+    "signet",
+)
+
+_GENDER_POSSESSIVE: dict[str, str] = {"men": "Men's", "women": "Women's"}
 
 _OWNS_WORD_RE = re.compile(r"[a-z][a-z-]*")
 
@@ -155,18 +196,54 @@ def _is_cold(profile: dict[str, Any]) -> bool:
     return _logged_item_count(profile) < COLD_ITEM_THRESHOLD
 
 
-def _owned_words(profile: dict[str, Any]) -> set[str]:
-    """Word set from the owns lines (internal hyphens kept, so 't-shirt' / 'short-sleeve' stay
-    single tokens), plus a crude singular for each plural. The enhancement gate matches category
-    terms against WORDS, so 'bag' hits "bag"/"bags" but never "baggy", and 'short' never leaks
-    from "short-sleeve" — the conservative direction the gate exists to enforce."""
-    blob = " ".join(str(o) for o in (profile.get("owns") or [])).lower()
+def _words(texts: Any) -> set[str]:
+    """Word set from free-text lines (internal hyphens kept, so 't-shirt' / 'short-sleeve' stay
+    single tokens), plus a crude singular for each plural. Gates match category terms against
+    WORDS, so 'bag' hits "bag"/"bags" but never "baggy", and 'short' never leaks from
+    "short-sleeve" — the conservative direction the gates exist to enforce."""
+    blob = " ".join(str(t) for t in (texts or [])).lower()
     words: set[str] = set()
     for w in _OWNS_WORD_RE.findall(blob):
         words.add(w)
         if len(w) > 3 and w.endswith("s"):
             words.add(w[:-1])  # crude plural -> singular ('boots' -> 'boot')
     return words
+
+
+def _owned_words(profile: dict[str, Any]) -> set[str]:
+    """Words from the OWNS lines only — the basis for Pass B's enhancement gate."""
+    return _words(profile.get("owns"))
+
+
+def _gender_of(profile: dict[str, Any]) -> str:
+    """The engine's "men"/"women" convention, men-first when absent/unknown — so a profile
+    carrying 'male' still selects the right pool and reaches the engine's gender filter."""
+    from services.mart.garment_vocab import normalize_gender
+
+    return normalize_gender(profile.get("gender")) or "men"
+
+
+def _has_jewelry_signal(profile: dict[str, Any]) -> bool:
+    """CD Pass C: does the user give ANY positive jewelry signal? OR across what he OWNS, what
+    he's pulled TOWARD, and what he's STATED — one signal is enough. Gates men's fine jewelry
+    into the category pool; never inferred from silence."""
+    signals = profile.get("mart_signals") or {}
+    seen = _words([*(profile.get("owns") or []), *(profile.get("preferences") or []), *(signals.get("toward") or [])])
+    return any(t in seen for t in _JEWELRY_SIGNAL_TERMS)
+
+
+def _category_pool(profile: dict[str, Any]) -> list[str]:
+    """The categories the generator may propose, gender-aware (CD Pass C). Men get watches by
+    default and fine jewelry only on signal; women get jewelry by default. Pure given `profile`,
+    so `build_generation_prompt` stays a valid cache key."""
+    pool = list(_BASE_CATEGORIES)
+    if _gender_of(profile) == "women":
+        pool.append("jewelry")
+        return pool
+    pool.append("watches")
+    if _has_jewelry_signal(profile):
+        pool.append("jewelry")
+    return pool
 
 
 def _category_is_owned(category: str, owned_words: set[str]) -> bool:
@@ -262,7 +339,8 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
     cache key. When knowledge_rules is on, the current fit guidance (board #88 (a)) is
     injected so the generator stops emitting dated cuts (e.g. 'slim-fit chinos') at the
     source, rather than relying on the search-side filter to clean up after it."""
-    gender = profile.get("gender", "men")
+    gender = _gender_of(profile)
+    pool = _category_pool(profile)
     taste = profile.get("taste_identity", "")
     owns = profile.get("owns", []) or []
     prefs = profile.get("preferences", []) or []
@@ -311,13 +389,13 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
         f"- enhancement: levels up or completes something he ALREADY owns. Reason from his OWNS list.\n"
         f"{cold_line}\n"
         f"Rules: respect the AVOID list strictly. Each `query` is an EFFECTIVE search string (specific "
-        f"garment + material/style, e.g. 'waxed cotton field jacket' not 'a jacket'). Men's items only. "
+        f"garment + material/style, e.g. 'waxed cotton field jacket' not 'a jacket'). "
+        f"{_GENDER_POSSESSIVE[gender]} items only. "
         f"Do NOT include price or budget — that's handled separately.\n\n"
         f"Respond ONLY with a JSON array of {n} objects:\n"
         f'[{{"category": "outerwear", "query": "waxed cotton field jacket", "intent": "vouched", '
         f'"origin": "gap", "rationale": "one sentence in your voice on why him, why now"}}]\n'
-        f"category: one of outerwear/knitwear/shirts/denim/trousers/chinos/sneakers/boots/tees/"
-        f"sweatshirts/accessories/shorts/sweatpants (denim jorts count as shorts). "
+        f"category: one of {'/'.join(pool)} (denim jorts count as shorts). "
         f'intent: "vouched" (you recommend the kind of thing) or "open" '
         f"(a specific named product)."
     )
@@ -330,6 +408,7 @@ def _coerce_need(
     owned_brands: list[str],
     idx: int,
     mart_signals: dict[str, Any] | None = None,
+    allowed: frozenset[str] | None = None,
 ) -> ProductSpec | None:
     """Turn one model object into a ProductSpec Need (no budget yet — resolved later)."""
     query = (d.get("query") or "").strip()
@@ -338,6 +417,13 @@ def _coerce_need(
     category = (d.get("category") or "").strip() or "uncategorized"
     if category == "jorts":  # CD #118: jorts are the same category as shorts
         category = "shorts"
+    # CD Pass C: an off-pool category used to flow straight through — and since every downstream
+    # table (price band, graph mapping, category noun) is keyed on these names, a miss meant NO
+    # budget ceiling at all, not a safe default. Coerce to `accessories` (CD: dropping the need
+    # would shrink the feed, the very thing P6 fixes) and say so loudly.
+    if allowed is not None and category not in allowed:
+        logger.warning("need_generator: off-pool category %r -> accessories (query=%r)", category, query)
+        category = "accessories"
     intent = d.get("intent") if d.get("intent") in ("open", "vouched") else "vouched"
     origin = d.get("origin") if d.get("origin") in _ORIGINS else "affinity"
     user_context: dict[str, Any] = {"gender": gender, "taste_identity": taste, "owned_brands": owned_brands}
@@ -375,12 +461,15 @@ async def generate_needs(
     objs = parse_json_array(raw)
 
     g = graph if graph is not None else _safe_graph()
-    gender = profile.get("gender", "men")
+    gender = _gender_of(profile)
     taste = profile.get("taste_identity", "")
     owned_brands = _owned_brands_from_owns(profile.get("owns", []), g)
     mart_signals = profile.get("mart_signals")  # CD #207 P0-C — set by Mart.effective_profile()
+    allowed = frozenset(_category_pool(profile))  # CD Pass C: the same pool the prompt offered
 
-    needs = [s for i, d in enumerate(objs) if (s := _coerce_need(d, gender, taste, owned_brands, i, mart_signals))]
+    needs = [
+        s for i, d in enumerate(objs) if (s := _coerce_need(d, gender, taste, owned_brands, i, mart_signals, allowed))
+    ]
     _apply_cold_origin_policy(needs, profile)  # CD Pass B: cold-tier gap->affinity + enhancement gate
     for nd in needs:  # per-category budget, infer-first (CD #66) — NOT from the model
         cap = resolve_budget_ceiling(nd, graph=g)
