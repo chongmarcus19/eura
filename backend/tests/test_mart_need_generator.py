@@ -17,7 +17,22 @@ _PROFILE = {
     "taste_identity": "rugged-casual, heritage",
     "preferences": ["earthy tones"],
     "rejections": ["nothing flashy"],
-    "owns": ["work boots", "flannels"],
+    "owns": ["work boots", "flannels"],  # 2 items -> COLD (< COLD_ITEM_THRESHOLD)
+}
+
+# 8 logged items -> WARM (>= COLD_ITEM_THRESHOLD): gaps stay honest, the enhancement gate is off.
+_WARM_PROFILE = {
+    **_PROFILE,
+    "owns": [
+        "work boots",
+        "flannels",
+        "raw denim jeans",
+        "waxed field jacket",
+        "wool sweater",
+        "white oxford shirt",
+        "leather belt",
+        "grey tee",
+    ],
 }
 
 
@@ -71,7 +86,8 @@ def test_generate_needs_parses_origins_and_resolves_per_category_budget():
             },
         ]
     )
-    needs = asyncio.run(generate_needs(_PROFILE, completer=_fake(payload), graph=_EmptyGraph()))
+    # WARM profile: origins pass through untouched (the cold-tier relabel/gate is off).
+    needs = asyncio.run(generate_needs(_WARM_PROFILE, completer=_fake(payload), graph=_EmptyGraph()))
     assert [n.origin for n in needs] == ["gap", "affinity", "enhancement"]
     assert [n.category for n in needs] == ["outerwear", "knitwear", "accessories"]
     # budget is the per-category COLD-START band (not from the model), deterministic:
@@ -108,6 +124,116 @@ def test_generate_needs_folds_jorts_into_shorts():
 
 def test_generate_needs_empty_on_garbage():
     assert asyncio.run(generate_needs(_PROFILE, completer=_fake("not json"), graph=_EmptyGraph())) == []
+
+
+# --- Cold-tier origin policy (CD Pass B): gap->affinity relabel + enhancement gate ---
+
+
+def _gen(profile, payload):
+    return asyncio.run(generate_needs(profile, completer=_fake(json.dumps(payload)), graph=_EmptyGraph()))
+
+
+def test_cold_tier_relabels_gap_to_affinity():
+    # Below the coverage threshold a "gap" (absence claim) is dishonest -> relabel to affinity.
+    # The item, its category and its budget are untouched — only the label changes, so the
+    # category-diversity spread is preserved.
+    payload = [{"category": "outerwear", "query": "waxed field jacket", "origin": "gap", "rationale": "x"}]
+    needs = _gen(_PROFILE, payload)  # _PROFILE owns 2 items -> cold
+    assert len(needs) == 1
+    assert needs[0].origin == "affinity"  # gap -> affinity at cold tier
+    assert needs[0].category == "outerwear"  # category (diversity) untouched
+    assert needs[0].constraints["budget_max"] == 300  # budget untouched
+
+
+def test_warm_tier_keeps_gap_honest():
+    # With real coverage, a gap is honest and valuable -> left as-is (warm tier untouched).
+    payload = [{"category": "outerwear", "query": "waxed field jacket", "origin": "gap", "rationale": "x"}]
+    needs = _gen(_WARM_PROFILE, payload)  # 8 items -> warm
+    assert needs[0].origin == "gap"
+
+
+def test_cold_enhancement_in_unowned_category_demoted():
+    # Enhancement asserts "levels up something you OWN" — dishonest for a category the user
+    # doesn't have. _PROFILE owns boots + flannels but no chinos -> demote to affinity.
+    payload = [{"category": "chinos", "query": "slim chinos", "origin": "enhancement", "rationale": "x"}]
+    needs = _gen(_PROFILE, payload)
+    assert needs[0].origin == "affinity"
+
+
+def test_cold_enhancement_in_owned_category_survives():
+    # _PROFILE owns "work boots" -> an enhancement for boots is honest even at cold tier.
+    payload = [{"category": "boots", "query": "resoleable service boot", "origin": "enhancement", "rationale": "x"}]
+    needs = _gen(_PROFILE, payload)
+    assert needs[0].origin == "enhancement"
+
+
+def test_warm_enhancement_never_gated():
+    # The enhancement gate is cold-only; at warm tier enhancement passes through regardless of
+    # whether that exact category is in the (richer, real) closet.
+    payload = [{"category": "chinos", "query": "slim chinos", "origin": "enhancement", "rationale": "x"}]
+    needs = _gen(_WARM_PROFILE, payload)  # warm, and chinos not in owns
+    assert needs[0].origin == "enhancement"
+
+
+def test_cold_enhancement_gate_is_word_level_not_substring():
+    # Regression: a substring gate leaks the WRONG way — "baggy jeans" must NOT count as owning
+    # accessories ('bag' in 'baggy'), but MUST count as owning denim ('jean' in 'jeans').
+    baggy = {**_PROFILE, "owns": ["baggy jeans"]}  # 1 item -> cold
+    acc = _gen(baggy, [{"category": "accessories", "query": "leather belt", "origin": "enhancement", "rationale": "x"}])
+    assert acc[0].origin == "affinity"  # accessories NOT owned -> demoted
+    den = _gen(baggy, [{"category": "denim", "query": "raw selvedge denim", "origin": "enhancement", "rationale": "x"}])
+    assert den[0].origin == "enhancement"  # denim IS owned -> survives
+
+
+def test_logged_count_prefers_projection_owns_rows_over_owns_lines():
+    # Production supplies the authoritative ACTIVE-row count in `_projection.owns_rows`; it wins
+    # over the composed owns-line count. Pin both directions so the prod count source is covered.
+    payload = [{"category": "outerwear", "query": "field jacket", "origin": "gap", "rationale": "x"}]
+    warm_by_rows = {**_PROFILE, "owns": ["one thing"], "_projection": {"owns_rows": 10}}
+    assert _gen(warm_by_rows, payload)[0].origin == "gap"  # rows=10 -> warm despite 1 owns line
+    cold_by_rows = {**_WARM_PROFILE, "_projection": {"owns_rows": 3}}
+    assert _gen(cold_by_rows, payload)[0].origin == "affinity"  # rows=3 -> cold despite 8 owns lines
+
+
+def test_cold_relabel_preserves_diversity_and_budget():
+    # The core safety invariant: the cold-tier relabel changes ONLY the origin label. Category,
+    # query and per-category budget must be byte-identical to the warm run — so the diversity
+    # spread and the feed's category cap are provably untouched. Guards against a future edit
+    # that drops/reorders/re-budgets needs at cold tier.
+    feed = [
+        {"category": "outerwear", "query": "waxed field jacket", "origin": "gap", "rationale": "r"},
+        {"category": "knitwear", "query": "shawl cardigan", "origin": "affinity", "rationale": "r"},
+        {"category": "denim", "query": "raw selvedge denim", "origin": "gap", "rationale": "r"},
+        {"category": "tees", "query": "boxy tee", "origin": "gap", "rationale": "r"},
+    ]
+    cold = _gen(_PROFILE, feed)  # 2 owns -> cold
+    warm = _gen(_WARM_PROFILE, feed)  # 8 owns -> warm
+    assert [n.category for n in cold] == [n.category for n in warm]
+    assert [n.query for n in cold] == [n.query for n in warm]
+    assert [n.constraints.get("budget_max") for n in cold] == [n.constraints.get("budget_max") for n in warm]
+    assert "gap" not in [n.origin for n in cold]  # cold: absence claims removed
+    assert "gap" in [n.origin for n in warm]  # warm: gaps stay honest
+
+
+def test_cold_threshold_boundary_is_strict_less_than():
+    # Pin the < operator: 7 logged items is cold (gap relabeled), 8 is warm (gap kept).
+    payload = [{"category": "outerwear", "query": "field jacket", "origin": "gap", "rationale": "r"}]
+    seven = _gen({**_PROFILE, "owns": ["x"] * 7}, payload)
+    eight = _gen({**_PROFILE, "owns": ["x"] * 8}, payload)
+    assert seven[0].origin == "affinity"  # 7 < 8 -> cold
+    assert eight[0].origin == "gap"  # 8 >= 8 -> warm
+
+
+def test_cold_prompt_frames_diversity_as_affinity():
+    # The companion prompt line keeps the LLM-written rationale coherent with the relabel.
+    cold = build_generation_prompt(_PROFILE)
+    assert "NEW ACCOUNT" in cold and "frame EVERY item as affinity" in cold
+
+
+def test_warm_prompt_omits_cold_directive():
+    # Warm profile -> no cold directive (prompt stays byte-identical to the pre-Pass-B baseline).
+    warm = build_generation_prompt(_WARM_PROFILE)
+    assert "NEW ACCOUNT" not in warm
 
 
 def test_palette_absent_prompt_unchanged():
