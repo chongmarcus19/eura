@@ -43,8 +43,10 @@ async def main() -> None:
 
     data = build_app_feed_response(mart.feed, closet_size=len(PROFILE["owns"]))
 
-    print(f"\nmode={data['mode']} item_count={data['item_count']} looks={len(data['looks'])} "
-          f"page={data['page']} has_more={data['has_more']}")
+    print(
+        f"\nmode={data['mode']} item_count={data['item_count']} looks={len(data['looks'])} "
+        f"page={data['page']} has_more={data['has_more']}"
+    )
     print(f"feed_meta={json.dumps(data['feed_meta'])}")
     print(f"message: {data['message']}\n")
 
@@ -65,8 +67,18 @@ async def main() -> None:
                 print(f"    - {pc['brand']} {pc['title']} ({pc['product_id']})")
 
     # contract sanity — the never-remove fields the iOS client reads
-    required = {"product_id", "title", "brand", "price", "currency", "image_url",
-                "product_url", "source", "gap_id", "mode"}
+    required = {
+        "product_id",
+        "title",
+        "brand",
+        "price",
+        "currency",
+        "image_url",
+        "product_url",
+        "source",
+        "gap_id",
+        "mode",
+    }
     ok = all(not (required - set(it)) for it in data["items"])
     real_ids = sum(1 for it in data["items"] if not it["product_id"].startswith("syn_"))
     print(f"\n[contract] every item has the required fields: {ok}")
