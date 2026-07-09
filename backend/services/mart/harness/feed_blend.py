@@ -34,12 +34,20 @@ Two layers, mirroring the rest of the harness:
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 # CD #189 LOCKED default blend: 2 look containers + ~7 standalone pieces = 8-10 cards.
 BLEND_LOOKS_DEFAULT = 2
 BLEND_STANDALONE_DEFAULT = 7
+
+# CD Pass C (P6): reserves per need for the blend's slot backfill. 2 is enough to cover the
+# measured failure (the top reserve is often junk resale and gets filtered) without bloating
+# the payload. Costs no extra SerpAPI calls — these products are already fetched and ranked.
+_RESERVE_PER_NEED = 2
 
 LOOK_ENTRY = "look"
 ITEM_ENTRY = "item"
@@ -164,6 +172,96 @@ def _look_taste_bucket(le: dict[str, Any], toward_n: list[str], away_n: list[str
     return 1
 
 
+def _reserve_rank(it: dict[str, Any]) -> tuple[bool, float, int]:
+    """Order reserves by their need's score, then by the product's rank WITHIN that need.
+    Every reserve of a need inherits that need's single score, so `rank` is what actually
+    separates them — without it a need's 3rd-best pick could beat its 2nd-best."""
+    return (*_item_rank(it), int(it.get("rank") or 0))
+
+
+def _backfill(
+    chosen: list[dict[str, Any]],
+    per_brand: dict[str, int],
+    *,
+    reserves: list[dict[str, Any]] | None,
+    deferred: list[dict[str, Any]],
+    in_looks: set[tuple[str, str]],
+    exclude: set[tuple[str, str]],
+    standalone_count: int,
+    max_per_brand: int,
+    max_per_category: int,
+    dedup: bool,
+    enabled: bool,
+) -> dict[str, int]:
+    """CD Pass C (P6): refill slots the main pass lost, so the brand cap DISPLACES an item
+    instead of DELETING a slot. Mutates `chosen` / `per_brand` in place; returns what it took.
+
+    Three tiers, best-first inside each:
+      1. a reserve belonging to a need whose primary pick did NOT survive — restores that
+         need's own CATEGORY with a different brand (the measured Theo case: his outerwear
+         need lost its A&F pick to the cap, and its own rank-3 candidate is an on-budget
+         overcoat from another brand). A flat "best reserve anywhere" rule would hit the
+         target size while still shipping him a feed with no jacket.
+      2. any other reserve — a covered need's runner-up (CD's spec option (a)).
+      3. LAST RESORT: re-admit a brand-capped item, ignoring the cap. CD: a 3rd item of one
+         brand beats shipping short.
+    Tiers 1-2 honor the brand cap; every tier honors dedup / the no-repeat window / the
+    per-category cap. Off by default (`enabled`) — direct callers of assemble_blend keep the
+    delete-the-slot semantics their tests pin."""
+    if not enabled or len(chosen) >= standalone_count:
+        return {}
+
+    chosen_ids = {_identity(it) for it in chosen}
+    per_cat: dict[str, int] = {}
+    for it in chosen:
+        cat = it.get("category")
+        if cat:
+            per_cat[cat] = per_cat.get(cat, 0) + 1
+
+    def _admit(it: dict[str, Any], *, enforce_brand: bool) -> bool:
+        ident = _identity(it)
+        if ident in chosen_ids or ident in exclude:
+            return False
+        if dedup and ident in in_looks:
+            return False
+        cat = it.get("category")
+        if cat and max_per_category and per_cat.get(cat, 0) >= max_per_category:
+            return False
+        brand = (it.get("brand") or "").strip().lower()
+        return not (enforce_brand and brand and max_per_brand and per_brand.get(brand, 0) >= max_per_brand)
+
+    def _take(it: dict[str, Any]) -> None:
+        chosen.append(it)
+        chosen_ids.add(_identity(it))
+        cat = it.get("category")
+        if cat:
+            per_cat[cat] = per_cat.get(cat, 0) + 1
+        brand = (it.get("brand") or "").strip().lower()
+        if brand:
+            per_brand[brand] = per_brand.get(brand, 0) + 1
+
+    covered = {it.get("need") for it in chosen}
+    pool = list(reserves or [])
+    tier1 = [r for r in pool if r.get("need") not in covered]  # the lost need's own runner-up
+    tier2 = [r for r in pool if r.get("need") in covered]
+
+    took = {"reserve": 0, "deferred": 0}
+    for tier in (tier1, tier2):
+        for it in sorted(tier, key=_reserve_rank):
+            if len(chosen) >= standalone_count:
+                break
+            if _admit(it, enforce_brand=True):
+                _take(it)
+                took["reserve"] += 1
+    for it in sorted(deferred, key=_reserve_rank):  # tier 3
+        if len(chosen) >= standalone_count:
+            break
+        if _admit(it, enforce_brand=False):
+            _take(it)
+            took["deferred"] += 1
+    return {k: v for k, v in took.items() if v}
+
+
 def assemble_blend(
     look_entries: list[dict[str, Any]],
     item_entries: list[dict[str, Any]],
@@ -175,6 +273,9 @@ def assemble_blend(
     away: list[str] | None = None,
     max_per_brand: int = 2,
     exclude: set[tuple[str, str]] | None = None,
+    reserves: list[dict[str, Any]] | None = None,
+    max_per_category: int = 2,
+    backfill: bool = False,
 ) -> dict[str, Any]:
     """Blend already-transformed look containers + standalone items to the configured
     ratio. Looks LEAD, then loose pieces (best score first) — the stylist order from CD #189.
@@ -189,6 +290,13 @@ def assemble_blend(
     `exclude` (CD #212, the simulator's no-repeat weekly drops): standalone items whose
     identity is in this set were shown in a PRIOR drop — skip them so each drop is NEW (the
     saved collection persists separately). Looks aren't excluded here (they rotate on taste).
+
+    CD Pass C (P6): with `backfill=True`, a slot the main pass loses is REFILLED from
+    `reserves` (each need's already-fetched runner-up products, free of extra SerpAPI cost)
+    before falling back to re-admitting a brand-capped item — so `max_per_brand` becomes a
+    strong preference that yields rather than let the feed ship short. `max_per_category`
+    bounds the backfill only; the main pass never capped by category (build_feed does that).
+    Defaults keep every existing caller byte-identical: no reserves, no backfill.
     Pure + deterministic; the orchestrator and the simulator both call it."""
     exclude = exclude or set()
     toward_n = [n for t in (toward or []) if (n := _norm(t))]
@@ -204,22 +312,47 @@ def assemble_blend(
 
     chosen: list[dict[str, Any]] = []
     per_brand: dict[str, int] = {}
+    deferred: list[dict[str, Any]] = []  # brand-capped — reconsidered in the backfill below
+    skip_looks = skip_exclude = 0
     for it in sorted(item_entries, key=_item_rank):
         if len(chosen) >= max(0, standalone_count):
             break
         if dedup and _identity(it) in in_looks:
+            skip_looks += 1
             continue
         if _identity(it) in exclude:  # CD #212 no-repeat: shown in a prior drop
+            skip_exclude += 1
             continue
         brand = (it.get("brand") or "").strip().lower()
         if brand and max_per_brand and per_brand.get(brand, 0) >= max_per_brand:
-            continue  # CD #207 P2-A: brand already at its cap — skip to a different brand
+            # CD #207 P2-A: brand already at its cap — skip to a different brand.
+            # CD Pass C: HOLD it rather than lose it; the backfill below may re-admit it
+            # as a last resort rather than let the feed ship short.
+            deferred.append(it)
+            continue
         chosen.append(it)
         if brand:
             per_brand[brand] = per_brand.get(brand, 0) + 1
 
+    backfilled = _backfill(
+        chosen,
+        per_brand,
+        reserves=reserves,
+        deferred=deferred,
+        in_looks=in_looks,
+        exclude=exclude,
+        standalone_count=standalone_count,
+        max_per_brand=max_per_brand,
+        max_per_category=max_per_category,
+        dedup=dedup,
+        enabled=backfill,
+    )
+
     feed = [*looks, *chosen]  # looks lead, then loose pieces (CD #189)
     target = max(0, looks_count) + max(0, standalone_count)
+    short_reasons = {
+        k: v for k, v in (("brand_cap", len(deferred)), ("in_looks", skip_looks), ("exclude", skip_exclude)) if v
+    }
     return {
         "looks_count": looks_count,
         "standalone_count": standalone_count,
@@ -229,6 +362,8 @@ def assemble_blend(
         "size": len(feed),
         "target_size": target,
         "thin": len(feed) < target,  # short of the requested blend (coverage signal)
+        "short_reasons": short_reasons,  # CD Pass C: which stage cost the standalone mix a slot
+        "backfilled": backfilled,  # CD Pass C: slots recovered ({} when backfill is off)
         "feed": feed,
         "looks": looks,
         "items": chosen,
@@ -356,8 +491,12 @@ async def build_blended_feed(
         # final guard below.
         exclude=exclude,
         soft_demote_brands=soft_demote_brands,
+        # CD Pass C (P6): carry each need's next-best products so the blend can refill a slot
+        # the brand cap would otherwise delete. Free — no extra SerpAPI calls.
+        reserve_per_need=_RESERVE_PER_NEED,
     )
     item_entries = [_item_entry(x) for x in standalone.get("feed", [])]
+    reserve_entries = [_item_entry(x) for x in standalone.get("reserves", [])]
 
     # CD #207 P1-A: looks rotate on the mart's taste signals (set by Mart.effective_profile;
     # absent for a plain profile -> neutral, so a direct build_blended_feed call is unchanged).
@@ -371,7 +510,23 @@ async def build_blended_feed(
         exclude=exclude,
         toward=signals.get("toward"),
         away=signals.get("away"),
+        reserves=reserve_entries,
+        backfill=True,  # CD Pass C: the brand cap displaces an item, it never deletes a slot
     )
+    # A promoted reserve never went through build_feed's link pass (that runs on the assembled
+    # items only, BEFORE the blend), so it would ship the raw Google intermediate URL. Resolve
+    # just the promoted ones — typically 0 or 1 — rather than paying for every reserve. Then
+    # strip the token so a promoted reserve's shape matches a normal item's.
+    if resolve_links and blend["items"]:
+        promoted = [it for it in blend["items"] if it.get("immersive_token") is not None]
+        if promoted:
+            from services.mart.retailer_links import default_link_resolver, resolve_retailer_links
+
+            resolver = link_resolver or default_link_resolver()
+            if resolver:
+                await resolve_retailer_links(promoted, resolver=resolver)
+    for it in blend["items"]:
+        it.pop("immersive_token", None)
 
     # Provenance + cost metadata (mirrors build_feed's reporting shape).
     blend["profile"] = profile
@@ -390,7 +545,20 @@ async def build_blended_feed(
         "needs_covered": standalone.get("needs_covered"),
         "serp_calls": standalone.get("serp_calls"),
         "link_calls": standalone.get("link_calls"),
+        # CD Pass C: stage attribution for a short mix, from BOTH assembly layers, plus what
+        # the backfill recovered. build_feed's own losses (zero-result need, junk resale, dedup,
+        # per-category cap) and the blend's (brand cap, no-repeat window) are named separately.
+        "short_reasons": {**(standalone.get("short_reasons") or {}), **(blend.get("short_reasons") or {})},
+        "backfilled": blend.get("backfilled") or {},
     }
+    if blend["thin"]:
+        logger.warning(
+            "feed_short: size=%d target=%d reasons=%s backfilled=%s",
+            blend["size"],
+            blend["target_size"],
+            blend["standalone_meta"]["short_reasons"] or "unattributed",
+            blend["standalone_meta"]["backfilled"] or "none",
+        )
     # Per-need provenance the ITEM entries don't carry on their own — the SerpAPI queries Eura
     # actually fired + the brand-gate diagnostics (ceiling / selected brands), keyed by need
     # spec_id. build_feed computes these but drops them when it flattens to item entries; the
