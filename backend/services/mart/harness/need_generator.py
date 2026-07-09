@@ -24,6 +24,7 @@ so tests run offline with a fake — same pattern as brand_graph_research.py.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -87,6 +88,108 @@ def _safe_graph() -> Any:
     except Exception as e:  # offline / no data -> cold-start bands still apply
         logger.warning(f"need_generator: brand graph unavailable ({e}); budget falls to cold-start bands")
         return None
+
+
+# --------------------------------------------------------------------------- #
+# Cold-tier origin policy (CD Pass B, 2026-07-09)                              #
+# --------------------------------------------------------------------------- #
+# Below COLD_ITEM_THRESHOLD logged owned items the closet is too thin for a "gap"
+# (absence) claim to be honest — not-mentioned != missing. So at cold tier we KEEP the
+# category-diversity behavior gaps drive but relabel gap -> affinity (drop the absence
+# assertion), and restrict enhancement to categories the user actually owns. The diversity
+# spread and warm-tier behavior are untouched. Interim item-count proxy for closet
+# coverage; a per-category coverage signal is the eventual refinement (CD: global for now).
+COLD_ITEM_THRESHOLD = 8  # < this many logged owns -> cold (conservative end of CD's 8-10)
+
+# Which owned garment words count as "owning" each feed category — the enhancement gate.
+# Matched WORD-level (not substring) against the user's owns lines, so enhancement fires at
+# cold tier ONLY for a category actually in the logged closet. Word-level matters: a substring
+# check leaks the WRONG way ('bag' in "baggy", 'short' in "short-sleeve") — marking a category
+# owned when it isn't, the opposite of the conservatism CD asked for. Terms are singular base
+# forms; `_owned_words` folds plurals so 'boot' hits "boots".
+_CATEGORY_TERMS: dict[str, tuple[str, ...]] = {
+    "tees": ("tee", "t-shirt", "tshirt"),
+    "knitwear": ("knit", "sweater", "cardigan", "jumper", "turtleneck"),
+    "shirts": ("shirt", "oxford", "flannel", "overshirt", "henley", "polo"),
+    "sweatshirts": ("sweatshirt", "hoodie", "crewneck"),
+    "denim": ("denim", "jean"),
+    "trousers": ("trouser", "slack"),
+    "chinos": ("chino",),
+    "sweatpants": ("sweatpant", "jogger", "trackpant"),
+    "shorts": ("short", "jort"),
+    "outerwear": ("outerwear", "jacket", "coat", "blazer", "parka", "trench", "overcoat"),
+    "sneakers": ("sneaker", "trainer"),
+    "boots": ("boot",),
+    "accessories": (
+        "belt",
+        "bag",
+        "hat",
+        "cap",
+        "beanie",
+        "scarf",
+        "watch",
+        "chain",
+        "sunglasses",
+        "glove",
+        "tie",
+        "sock",
+    ),
+}
+
+_OWNS_WORD_RE = re.compile(r"[a-z][a-z-]*")
+
+
+def _logged_item_count(profile: dict[str, Any]) -> int:
+    """How many owned items are logged. Prefers the authoritative ACTIVE-row count from the
+    projection (`_projection.owns_rows`); falls back to the composed owns-line count for
+    profiles built without it (persona / eval / offline)."""
+    proj = profile.get("_projection")
+    if isinstance(proj, dict) and isinstance(proj.get("owns_rows"), int):
+        return proj["owns_rows"]
+    return len(profile.get("owns", []) or [])
+
+
+def _is_cold(profile: dict[str, Any]) -> bool:
+    """Cold = the closet is too thin to assert absence. Drives the gap->affinity relabel and
+    the enhancement gate; warm tier (>= threshold) keeps gaps honest and is left untouched."""
+    return _logged_item_count(profile) < COLD_ITEM_THRESHOLD
+
+
+def _owned_words(profile: dict[str, Any]) -> set[str]:
+    """Word set from the owns lines (internal hyphens kept, so 't-shirt' / 'short-sleeve' stay
+    single tokens), plus a crude singular for each plural. The enhancement gate matches category
+    terms against WORDS, so 'bag' hits "bag"/"bags" but never "baggy", and 'short' never leaks
+    from "short-sleeve" — the conservative direction the gate exists to enforce."""
+    blob = " ".join(str(o) for o in (profile.get("owns") or [])).lower()
+    words: set[str] = set()
+    for w in _OWNS_WORD_RE.findall(blob):
+        words.add(w)
+        if len(w) > 3 and w.endswith("s"):
+            words.add(w[:-1])  # crude plural -> singular ('boots' -> 'boot')
+    return words
+
+
+def _category_is_owned(category: str, owned_words: set[str]) -> bool:
+    """True when the logged closet contains an item of `category`, so an enhancement for it is
+    honest at cold tier. Word-level membership over a small per-category term set; an unmatched
+    category simply demotes enhancement to affinity — the safe direction."""
+    return any(t in owned_words for t in _CATEGORY_TERMS.get(category, (category,)))
+
+
+def _apply_cold_origin_policy(needs: list[ProductSpec], profile: dict[str, Any]) -> None:
+    """Mutate `needs` in place per the cold-tier origin policy (CD Pass B). Below the coverage
+    threshold: relabel every `gap` -> `affinity` (keep the diversity item, drop the absence
+    claim), and demote any `enhancement` whose category isn't in the logged closet -> `affinity`.
+    No-op at warm tier. Category / query / budget are never touched, so the diversity spread and
+    the feed's per-category cap are unaffected — only the origin label changes."""
+    if not _is_cold(profile):
+        return
+    owned = _owned_words(profile)
+    for nd in needs:
+        # gap -> always demoted (drop the absence claim); enhancement -> demoted unless its
+        # category is actually owned. Both collapse to affinity, the honest cold-tier label.
+        if nd.origin == "gap" or (nd.origin == "enhancement" and not _category_is_owned(nd.category, owned)):
+            nd.origin = "affinity"
 
 
 def _owned_brands_from_owns(owns: list[str], graph: Any) -> list[str]:
@@ -169,6 +272,17 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
     avoid_str = "; ".join(rejections) if rejections else "none stated"
     color_line = _color_guidance(profile.get("color_palette"))
     focus_line, mix_lead = _focus_directive(profile)  # L1/L2: '' + original mix when not narrowing
+    # CD Pass B: at cold tier the closet is too thin to assert absence, so frame the diverse
+    # spread as affinity (never "you're missing X"). Keeps the LLM-written rationale coherent
+    # with the deterministic gap->affinity relabel in generate_needs. '' when warm -> the
+    # warm/persona/eval prompt is byte-identical.
+    cold_line = (
+        "- NEW ACCOUNT (few known owned items): still cover a DIVERSE spread of categories, but "
+        "frame EVERY item as affinity ('this is so you') — do NOT state or imply he is MISSING or "
+        "LACKS any category; use gap ONLY if he explicitly said he needs it.\n"
+        if _is_cold(profile)
+        else ""
+    )
     fit_line = ""
     if knowledge_rules:
         from services.mart.harness.mart_rules import fit_guidance
@@ -194,7 +308,8 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
         f"invented from silence (not-mentioned != missing).\n"
         f"- affinity: 'this is so you' — aligned to his aesthetic, fills no gap, the piece he didn't "
         f"know he wanted. Reason from his TASTE.\n"
-        f"- enhancement: levels up or completes something he ALREADY owns. Reason from his OWNS list.\n\n"
+        f"- enhancement: levels up or completes something he ALREADY owns. Reason from his OWNS list.\n"
+        f"{cold_line}\n"
         f"Rules: respect the AVOID list strictly. Each `query` is an EFFECTIVE search string (specific "
         f"garment + material/style, e.g. 'waxed cotton field jacket' not 'a jacket'). Men's items only. "
         f"Do NOT include price or budget — that's handled separately.\n\n"
@@ -266,6 +381,7 @@ async def generate_needs(
     mart_signals = profile.get("mart_signals")  # CD #207 P0-C — set by Mart.effective_profile()
 
     needs = [s for i, d in enumerate(objs) if (s := _coerce_need(d, gender, taste, owned_brands, i, mart_signals))]
+    _apply_cold_origin_policy(needs, profile)  # CD Pass B: cold-tier gap->affinity + enhancement gate
     for nd in needs:  # per-category budget, infer-first (CD #66) — NOT from the model
         cap = resolve_budget_ceiling(nd, graph=g)
         if cap:
