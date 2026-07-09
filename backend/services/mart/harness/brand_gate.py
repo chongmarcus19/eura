@@ -326,13 +326,31 @@ def _aspiration_inverse(graph: Any) -> dict[str, set[str]]:
     return inv
 
 
+def _purity(fit: float, distinct: float) -> float:
+    """Share of a brand's total distinctiveness that sits ON the user's lane (CD Pass D, D2).
+
+    `distinct` (the sum of a brand's tag IDFs) was the tie-break, documented as favoring "a
+    more opinionated brand over a generic one". It does the opposite: it sums over ALL tags,
+    so it measures BREADTH. A five-tag brand beats a pure two-tag one at equal taste fit —
+    which is how `sporty_and_rich` (athletic/casual-default/minimalist/prep/streetwear) came
+    out the #1 steered tee brand for BOTH a streetwear persona and an old-money one. And
+    because `athletic` carries the highest IDF in the graph, the biggest breadth bonus
+    available was paid for the most off-register tag.
+
+    Purity inverts that: breadth becomes a cost. It only ever RANKS — a brand still has to
+    earn its way in on category fit and the budget ceiling first."""
+    return (fit / distinct) if distinct else 0.0
+
+
 def select_brands(
     spec: Any,
     graph: Any,
     *,
     max_brands: int = 6,
+    min_brands: int = 3,
     learned_spend: float | None = None,
     substitute: bool = False,
+    lane_purity: bool = False,
 ) -> tuple[list[str], dict[str, Any]]:
     """Pick category-appropriate graph brands for a vouched spec, IDF-ranked by
     taste fit and filtered to the budget ceiling. Returns (brand_slugs, debug).
@@ -341,7 +359,19 @@ def select_brands(
     When `substitute` is set (board #114), an ON-TASTE brand knocked out by the ceiling
     routes DOWN to its value counterpart (inverse aspiration_alternatives) instead of
     just dropping — 'cut-or-substitute'. Ceiling-only, no floor (Marcus #109): we never
-    push UP. Ranking stays taste-only; the substitute enters the pool on its OWN fit."""
+    push UP. Ranking stays taste-only; the substitute enters the pool on its OWN fit.
+
+    When `lane_purity` is set (CD Pass D, D2), two precision moves apply. Note the returned list
+    is an OR-filter passed whole to the search (`"a" OR "b" OR ...`), so ORDER inside it has no
+    search effect — only MEMBERSHIP does. Both therefore work by changing who survives the
+    `max_brands` cut, which is the only lever that reaches SerpAPI:
+      - zero-fit FLOOR: a brand with no taste overlap at all is cut whenever some brand has
+        overlap, down to `min_brands`. The docstring below always claimed this ("if taste gave
+        no signal AT ALL"), but it was applied per-brand, so zero-fit brands still filled slots
+        next to on-lane ones — three of the six brands steering a streetwear knitwear query had
+        zero streetwear overlap.
+      - purity RANK: see `_purity`. Fit stays primary, purity breaks its ties, `distinct` is
+        the last resort."""
     graph_cat = _CATEGORY_TO_GRAPH.get(spec.category)
     # Pass the graph so the ceiling can fall back to spend inferred from owned brands.
     ceiling, ceiling_source = resolve_budget_ceiling_with_source(spec, learned_spend, graph=graph)
@@ -361,6 +391,9 @@ def select_brands(
         "eliminated_by_ceiling": [],
         # Over-budget on-taste brand -> value counterpart routed in (board #114).
         "substitutions": [],
+        # CD Pass D (D2), [] unless lane_purity is on.
+        "lane_purity": lane_purity,
+        "eliminated_by_zero_fit": [],  # no taste overlap, while on-lane brands existed
     }
     if graph_cat is None:
         debug["reason"] = f"no graph-category mapping for {spec.category!r}"
@@ -377,6 +410,15 @@ def select_brands(
             continue
         if graph_cat in canonical_categories(rec.get("skip_categories")):
             continue
+        # NOTE (CD Pass D): `avoid_for` is deliberately NOT read here, though it looked like
+        # free precision. It is a MIXED vocabulary — the intake prompt asks for "use-cases or
+        # category slugs" — so it holds taste words next to garment slugs, and the shelf
+        # normalizer resolves several of the taste words to real categories:
+        # canonical_category("workwear") == "trousers". Every brand that says "don't pick me
+        # for workwear" would therefore be cut from TROUSERS — including bonobos and
+        # abercrombie, the two best-fitting trouser brands for an old-money lane. Usable only
+        # once the field is split into taste-avoid vs category-avoid, or validated against
+        # canonical categories at intake. See the board post for Pass D.
         dirs = _lower_set(rec.get("taste_directions"))
         # IDF-weighted taste overlap — a distinctive match outweighs casual-default.
         fit = sum(idf.get(t, 0.0) for t in (dirs & taste))
@@ -441,13 +483,39 @@ def select_brands(
         debug["reason"] = f"no graph brand lists {graph_cat!r} in best_categories"
         return [], debug
 
-    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    # Zero-fit floor (CD Pass D, D2). Runs AFTER substitution, which can lift a value cousin's
+    # fit above zero by having it stand in for an over-budget on-taste brand — floor it first
+    # and we'd cut the very brand substitution just promoted.
+    #
+    # BACKFILLED to `min_brands`, like every other floor in this pipeline (the engine's
+    # constraint / legitimacy / knowledge filters all keep min_results=3). Without it the floor
+    # starves thin lanes: the graph carries exactly ONE streetwear knitwear brand, so a strict
+    # cut left a single-brand OR-filter, which retrieves almost nothing and then burns a second
+    # SerpAPI call on the open-web requery. A precision guard must never empty the slot it is
+    # trying to improve. Backfill is ranked by the brand's own distinctiveness, and lands below
+    # every on-lane brand anyway (fit is the primary sort key, and theirs is 0).
+    if lane_purity:
+        on_lane = [t for t in scored if t[0] > 0]
+        if on_lane:
+            zero = sorted((t for t in scored if t[0] <= 0), key=lambda x: x[1], reverse=True)
+            need = max(0, min_brands - len(on_lane))
+            debug["eliminated_by_zero_fit"] = [rec.get("brand") for _f, _d, rec in zero[need:]]
+            scored = on_lane + zero[:need]
+
+    if lane_purity:
+        # Fit first (a brand that matches MORE of the lane still wins), purity to break its
+        # ties — and ties are the norm, not the exception: a single-tag persona like
+        # "streetwear" scores every streetwear brand at exactly idf('streetwear'), so before
+        # this the tie-break WAS the ranking. `distinct` drops to last resort.
+        scored.sort(key=lambda x: (x[0], _purity(x[0], x[1]), x[1]), reverse=True)
+    else:
+        scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
     # If taste gave no signal at all (fit==0 everywhere), the ranking is still
     # category-correct — keep the most distinctive brands rather than nothing.
     selected = [str(rec.get("brand", "")) for _fit, _d, rec in scored if rec.get("brand")][:max_brands]
     debug["selected"] = selected
     debug["ranked"] = [
-        {"brand": rec.get("brand"), "fit": round(fit, 3), "distinct": round(d, 3)}
+        {"brand": rec.get("brand"), "fit": round(fit, 3), "distinct": round(d, 3), "purity": round(_purity(fit, d), 3)}
         for fit, d, rec in scored[:max_brands]
     ]
     return selected, debug
@@ -479,6 +547,7 @@ def plan_brand_gate_query(
     graph: Any = None,
     learned_spend: float | None = None,
     substitute: bool = False,
+    lane_purity: bool = False,
 ) -> tuple[str, list[str] | None, dict[str, Any]]:
     """Decide the single search call for the brand_gate engine. Behavior depends on
     the category's gate_mode (steer/floor/none — see brand_graph_schema).
@@ -513,7 +582,9 @@ def plan_brand_gate_query(
     if graph is None:
         return spec.query, None, {**base, "bypassed": True, "reason": "brand graph unavailable"}
 
-    selected, debug = select_brands(spec, graph, learned_spend=learned_spend, substitute=substitute)
+    selected, debug = select_brands(
+        spec, graph, learned_spend=learned_spend, substitute=substitute, lane_purity=lane_purity
+    )
     debug["gate_mode"] = mode
     if selected:
         debug.update({"bypassed": False, "requery": False})

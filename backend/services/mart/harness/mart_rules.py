@@ -73,6 +73,9 @@ class ShapedQuery:
     exclude_terms: tuple[str, ...] = ()
     applied: tuple[str, ...] = ()  # rule_ids that fired — for logging / measurement
     fit_default: str | None = None
+    # rule_ids whose fit_default + query_hint were suppressed because the user's own taste
+    # names a contradicting cut (CD Pass D). Their exclude_terms still apply. Diagnostics.
+    fit_suppressed: tuple[str, ...] = ()
 
 
 def _coerce_rule(entry: dict[str, Any], *, staged: bool) -> MartRule | None:
@@ -151,22 +154,43 @@ def _strip_excluded(query: str, exclude_terms: tuple[str, ...]) -> str:
     return " ".join(kept)
 
 
-def shape_query(query: str, category: str, gender: str) -> ShapedQuery:
+def shape_query(query: str, category: str, gender: str, *, taste: str = "") -> ShapedQuery:
     """Apply matching rules to a Need's query: STRIP any contradicting dated cut the
     query already carries, then append the rule's query_hint, and collect its
     exclude_terms for the post-fetch drop. No matching rule -> the query is returned
     byte-identical (an un-ruled Need's search is unchanged). The hint is only appended
-    when absent, so 'mens straight fit jeans' doesn't gain a second 'straight fit'."""
+    when absent, so 'mens straight fit jeans' doesn't gain a second 'straight fit'.
+
+    `taste` is the user's free-text taste_identity, and it OVERRIDES a rule's silhouette
+    opinion when the two disagree (CD Pass D). A mart_rule is scoped by {categories,
+    gender_scope} and nothing else, so the men's "default to straight" trousers rule fired on
+    EVERY man — including one whose stated taste is "streetwear, baggy fits". That appended
+    "straight fit" to his baggy query, producing a self-contradicting search string.
+
+    When the taste names a cut that contradicts a rule's fit_default, that rule's fit_default
+    and query_hint are suppressed. Its `exclude_terms` are KEPT: those encode a trend opinion
+    ("skinny reads dated"), which is true for the streetwear user too — he wants baggy, not
+    skinny. So he loses the straight-fit steer and keeps the anti-skinny floor.
+
+    Defaults to `taste=""` -> no cut named -> nothing suppressed, so every existing caller and
+    the frozen fixtures are byte-identical."""
     matched = rules_for(category, gender)
     if not matched:
         return ShapedQuery(query=query)
+    from services.fashion.fit_vocab import contradicts_cut
+
     excludes: list[str] = []
     hints: list[str] = []
     applied: list[str] = []
+    suppressed: list[str] = []
     fit_default: str | None = None
     for r in matched:
         applied.append(r.rule_id)
-        excludes.extend(r.exclude_terms)
+        excludes.extend(r.exclude_terms)  # the trend floor survives a taste override
+        # The user's own words beat the category default when they name an opposing cut.
+        if r.fit_default and contradicts_cut(taste, r.fit_default):
+            suppressed.append(r.rule_id)
+            continue
         if r.query_hint:
             hints.append(r.query_hint)
         if fit_default is None:
@@ -178,7 +202,13 @@ def shape_query(query: str, category: str, gender: str) -> ShapedQuery:
         if hint.lower() not in q_lower:
             q = f"{q} {hint}".strip()
             q_lower = q.lower()
-    return ShapedQuery(query=q, exclude_terms=excludes_t, applied=tuple(applied), fit_default=fit_default)
+    return ShapedQuery(
+        query=q,
+        exclude_terms=excludes_t,
+        applied=tuple(applied),
+        fit_default=fit_default,
+        fit_suppressed=tuple(suppressed),
+    )
 
 
 def violates_exclude(title: str, exclude_terms: tuple[str, ...]) -> bool:

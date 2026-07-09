@@ -398,6 +398,9 @@ async def build_blended_feed(
     link_resolver: Any = None,
     use_vision: bool = True,
     vision_fn: Any = None,
+    # CD Pass D (D0): per-candidate diagnostics into `standalone_diag.per_need`. OFF by default
+    # because this blend is persisted to `users.mart_state` — see build_feed's `diagnostics` note.
+    diagnostics: bool = False,
 ) -> dict[str, Any]:
     """One blended feed end to end for a simulated user.
 
@@ -494,6 +497,7 @@ async def build_blended_feed(
         # CD Pass C (P6): carry each need's next-best products so the blend can refill a slot
         # the brand cap would otherwise delete. Free — no extra SerpAPI calls.
         reserve_per_need=_RESERVE_PER_NEED,
+        diagnostics=diagnostics,
     )
     item_entries = [_item_entry(x) for x in standalone.get("feed", [])]
     reserve_entries = [_item_entry(x) for x in standalone.get("reserves", [])]
