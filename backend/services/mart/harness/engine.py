@@ -119,6 +119,16 @@ class EngineConfig:
     budget_substitution: bool = (
         False  # board #114 — over-budget on-taste brand -> its value counterpart (cut-or-substitute)
     )
+    # CD Pass D (D1) — symmetric fit guard: drop results whose title names a cut contradicting
+    # the one the query asked for (the LOOSE side too, not just the trend rules' tight side).
+    # Reads `fit_default`, which only exists under knowledge_rules, so it's a no-op without it.
+    # Flagged separately so `brand_gate_filtered_nofitguard` can roll it back on its own.
+    fit_guard: bool = False
+    # CD Pass D (D2) — lane purity: rank brands by the SHARE of their distinctiveness that is
+    # on the user's lane, instead of by total tag mass (which rewarded breadth), plus a
+    # backfilled zero-fit floor. Changes which brands make the max_brands cut — the only part
+    # of the OR-list that has any search effect. OFF until the mandatory A/B.
+    lane_purity: bool = False
     # CD #207 P0-A/P0-C (board #207) — post-fetch taste-aware sourcing: REORDER the results
     # graph-brand-FIRST (open web backfills), DEMOTE items on an `away` taste direction, and
     # hard-DROP explicitly rejected brands. Reads the user's mart signals off
@@ -146,6 +156,8 @@ class EngineConfig:
             "budget_cap": self.budget_cap,
             "knowledge_rules": self.knowledge_rules,
             "budget_substitution": self.budget_substitution,
+            "fit_guard": self.fit_guard,
+            "lane_purity": self.lane_purity,
             "graph_prefer": self.graph_prefer,
             "source_quality": self.source_quality,
             "rerank": self.rerank,
@@ -171,6 +183,17 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
     # lanes with the all-104 edges, item quality 0.85->0.87, no-harm elsewhere).
     "brand_gate_filtered": EngineConfig(
         name="brand_gate_filtered",
+        brand_gate=True,
+        constraint_filter=True,
+        knowledge_rules=True,
+        budget_substitution=True,
+        fit_guard=True,  # CD Pass D (D1)
+    ),
+    # Rollback / regression baseline for the fit guard (CD Pass D): ship minus fit_guard.
+    # Same role `brand_gate_filtered_norules` plays for knowledge_rules and `_nosub` for
+    # substitution — point here to roll D1 back, or to re-measure the guard's lift.
+    "brand_gate_filtered_nofitguard": EngineConfig(
+        name="brand_gate_filtered_nofitguard",
         brand_gate=True,
         constraint_filter=True,
         knowledge_rules=True,
@@ -206,6 +229,7 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
         constraint_filter=True,
         knowledge_rules=True,
         budget_substitution=True,
+        fit_guard=True,  # CD Pass D (D1)
         budget_cap=True,
     ),
     # Rollback / regression baseline for substitution (board #121): the PRE-substitution
@@ -229,8 +253,24 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
         constraint_filter=True,
         knowledge_rules=True,
         budget_substitution=True,
+        fit_guard=True,  # CD Pass D (D1)
         graph_prefer=True,
         source_quality=True,  # CD #233: floor-drop resale before the graph_prefer reorder
+    ),
+    # CD Pass D (D2) — the A/B arm for lane purity, against `brand_gate_filtered_sourced`
+    # (the mart-feed ship config) on the four control personas. lane_purity changes brand
+    # SELECTION for every persona x category, so it stays out of ship until that A/B runs.
+    # Promote by setting lane_purity=True on `brand_gate_filtered_sourced` above.
+    "brand_gate_filtered_sourced_purity": EngineConfig(
+        name="brand_gate_filtered_sourced_purity",
+        brand_gate=True,
+        constraint_filter=True,
+        knowledge_rules=True,
+        budget_substitution=True,
+        fit_guard=True,
+        lane_purity=True,
+        graph_prefer=True,
+        source_quality=True,
     ),
 }
 
@@ -255,6 +295,8 @@ def resolve_config(config: str | EngineConfig | dict[str, Any]) -> EngineConfig:
             "budget_cap",
             "knowledge_rules",
             "budget_substitution",
+            "fit_guard",
+            "lane_purity",
             "graph_prefer",
             "source_quality",
             "rerank",
@@ -296,10 +338,28 @@ def _build_query(
         return spec.query, None, False
     from services.mart.harness.brand_gate import plan_brand_gate_query
 
-    query, brands, debug = plan_brand_gate_query(spec, substitute=cfg.budget_substitution)
+    query, brands, debug = plan_brand_gate_query(spec, substitute=cfg.budget_substitution, lane_purity=cfg.lane_purity)
     if counters is not None:
         counters["brand_gate"] = debug
     return query, brands, bool(debug.get("apply_floor"))
+
+
+def _stage_counter(before: list[Product], after: list[Product]) -> dict[str, Any]:
+    """Per-stage diagnostics: the before/after/dropped counts every stage already
+    reported, plus WHICH titles the stage dropped (CD Pass D, D0). The titles are what
+    make a precision miss diagnosable — a count says "one item was dropped", the title
+    says "the baggy trouser survived and the straight one didn't".
+
+    Identity is the Product object, not product_id: every filter returns a subset of the
+    same objects (never copies), and mock/fixture rows carry an empty product_id."""
+    kept = {id(p) for p in after}
+    dropped = [p for p in before if id(p) not in kept]
+    return {
+        "before": len(before),
+        "after": len(after),
+        "dropped": len(dropped),
+        "dropped_titles": [p.title for p in dropped],
+    }
 
 
 def _violates_constraints(p: Product, constraints: dict[str, Any]) -> bool:
@@ -351,6 +411,30 @@ def _apply_knowledge_filter(
     if len(ok) >= min_results:
         return ok
     bad = [p for p in products if violates_exclude(p.title, exclude_terms)]
+    return ok + bad[: max(0, min_results - len(ok))]
+
+
+def _apply_fit_guard(products: list[Product], fit_default: str, *, min_results: int = 3) -> list[Product]:
+    """Post-fetch pass (CD Pass D, D1): drop results whose TITLE names a cut that contradicts
+    the cut the QUERY asked for — the loose side as well as the tight side.
+
+    `_apply_knowledge_filter` above can only drop what a trend rule authored into its
+    `exclude_terms`, and those lists are all tight-side (skinny/slim/spray-on) because they
+    were written against the 2026 skinny problem. So Theo's "straight fit wool trousers"
+    query happily returned a *baggy* trouser: in-brand, in-budget, right gender, and no stage
+    read the fit word. This closes that, symmetrically, off `fit_default`.
+
+    Contradiction is distance on the `fit_vocab` silhouette axis (tightest -> loosest), so
+    ADJACENT cuts survive — a `straight` query keeps a `relaxed` result (a real straight-leg
+    trouser is often listed as relaxed) and drops `wide`/`baggy` and `skinny`. Same
+    `min_results` backfill floor as its sibling filters: a precision guard must never empty
+    a slot."""
+    from services.fashion.fit_vocab import contradicts_cut
+
+    ok = [p for p in products if not contradicts_cut(p.title, fit_default)]
+    if len(ok) >= min_results:
+        return ok
+    bad = [p for p in products if contradicts_cut(p.title, fit_default)]
     return ok + bad[: max(0, min_results - len(ok))]
 
 
@@ -706,17 +790,25 @@ def run_spec_through_engine(
     # fixtures) sees a byte-identical query. The gender is the RESOLVED query gender, so a
     # men-scoped rule correctly fires on the fluid "men's X" case and not on a women's acct.
     rule_excludes: tuple[str, ...] = ()
+    fit_default: str | None = None
     if cfg.knowledge_rules:
         from services.mart.harness.mart_rules import shape_query
 
-        shaped = shape_query(q_sent, getattr(spec, "category", "") or "", gender or "")
+        # The user's OWN taste is passed in so a rule whose fit_default contradicts a cut he
+        # explicitly wants ("streetwear, baggy fits") cannot shape his query (CD Pass D, D1).
+        # Without it, the men's straight-fit trousers rule appends "straight fit" to a baggy
+        # query — a self-contradicting search string.
+        taste = (getattr(spec, "user_context", None) or {}).get("taste_identity", "")
+        shaped = shape_query(q_sent, getattr(spec, "category", "") or "", gender or "", taste=taste)
         q_sent = shaped.query
         rule_excludes = shaped.exclude_terms
+        fit_default = shaped.fit_default
         if counters is not None and shaped.applied:
             counters["knowledge_rules"] = {
                 "applied": list(shaped.applied),
                 "fit_default": shaped.fit_default,
                 "excludes": list(rule_excludes),
+                "fit_suppressed_by_taste": list(shaped.fit_suppressed),
             }
 
     raw = search_fn(q_sent, brands, cfg.max_results, 0, max_price=cap) or []
@@ -725,14 +817,10 @@ def run_spec_through_engine(
         counters.setdefault("queries", []).append({"query": q_sent, "brands": list(brands) if brands else None})
 
     products = [Product.from_raw(r) for r in raw if isinstance(r, dict)]
-    _g_before = len(products)
+    _g_before = products
     products = _apply_gender_filter(products, gender)
     if counters is not None and gender:
-        counters["gender_filter"] = {
-            "before": _g_before,
-            "after": len(products),
-            "dropped": _g_before - len(products),
-        }
+        counters["gender_filter"] = _stage_counter(_g_before, products)
 
     # Vouched-thin -> open fallback: when the gate STEERED to specific brands but the
     # (often narrow) query ∩ those brands came back THIN (fewer than `requery_below`),
@@ -785,41 +873,40 @@ def run_spec_through_engine(
     # brand_gate_filtered config applies the budget floor to every spec; an explicit
     # legitimacy_filter flag forces the legitimacy floor on every spec.
     if cfg.constraint_filter or apply_floor:
-        before = len(products)
+        before = products
         products = _apply_constraint_filter(products, spec)
         if counters is not None:
-            counters["constraint_filter"] = {
-                "before": before,
-                "after": len(products),
-                "dropped": before - len(products),
-            }
+            counters["constraint_filter"] = _stage_counter(before, products)
     if cfg.legitimacy_filter or apply_floor:
-        before = len(products)
+        before = products
         products = _apply_legitimacy_filter(products)
         if counters is not None:
-            counters["legitimacy_filter"] = {
-                "before": before,
-                "after": len(products),
-                "dropped": before - len(products),
-            }
+            counters["legitimacy_filter"] = _stage_counter(before, products)
     if cfg.knowledge_rules and rule_excludes:
-        before = len(products)
+        before = products
         products = _apply_knowledge_filter(products, rule_excludes)
         if counters is not None:
-            counters["knowledge_filter"] = {
-                "before": before,
-                "after": len(products),
-                "dropped": before - len(products),
-            }
+            counters["knowledge_filter"] = _stage_counter(before, products)
+    # CD Pass D (D1): symmetric, QUERY-DERIVED fit guard. The knowledge filter above only
+    # drops the TIGHT side (a trend rule's authored exclude_terms); this drops any cut that
+    # CONTRADICTS the fit the query actually asked for — in either direction. Keyed off
+    # `fit_default`, so it is taste-correct for free: a streetwear "baggy trouser" query
+    # carries no straight-fit rule (see mart_rules.shape_query's taste override) and the
+    # guard no-ops, while Theo's "straight fit trousers" query drops a baggy result.
+    if cfg.fit_guard and fit_default:
+        before = products
+        products = _apply_fit_guard(products, fit_default)
+        if counters is not None:
+            counters["fit_guard"] = {**_stage_counter(before, products), "fit_default": fit_default}
     # CD #233 item 1: source-quality — floor-backed DROP of pure-P2P resale (Poshmark/eBay/
     # Grailed) + retailer-rank demote of factory/outlet + mixed marketplaces. Runs BEFORE
     # graph_prefer so the graph-first reorder sorts the resale-free set; on non-feed callers
     # it stands alone (the shop/look paths invoke `_apply_source_quality` directly).
     if cfg.source_quality:
-        before = len(products)
+        before = products
         products = _apply_source_quality(products)
         if counters is not None:
-            counters["source_quality"] = {"before": before, "after": len(products), "dropped": before - len(products)}
+            counters["source_quality"] = _stage_counter(before, products)
     # CD #207 P0-A/P0-C: taste-aware sourcing — graph-brand-first reorder + away-demote +
     # drop explicit rejections. Last so it reorders the already-floored set; the top pick
     # build_feed surfaces is then graph-sourced + on-taste. Reads spec.user_context signals.
