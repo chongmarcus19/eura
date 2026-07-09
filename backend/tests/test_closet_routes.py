@@ -248,3 +248,135 @@ class TestGetItemImage:
         with patch("api.auth.decode_token", return_value={"sub": _USER_ID, "email": "test@eura.style"}):
             resp = c.get(f"/closet/items/{uuid.uuid4()}/image", params={"token": "fake.jwt"})
         assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Retired closet-first routes (Cleanup #2)
+# ---------------------------------------------------------------------------
+
+
+def _mounted_routes() -> set[tuple[str, str]]:
+    """Every (method, path) the closet router actually serves.
+
+    Exact pairs, never substrings: `"/orphans" in path` would have matched the
+    then-retained /closet/compatibility/orphans against /closet/orphans, and the
+    guard would have passed forever while a deleted route lived on.
+    """
+    from fastapi.routing import APIRoute
+
+    from api.routes.closet import router as closet_router
+
+    return {(m, rt.path) for rt in closet_router.routes if isinstance(rt, APIRoute) for m in rt.methods}
+
+
+# The closet-first gap/integration/compatibility routes, deleted because no client
+# ever called them — `git log -S` over frontend/ is empty for every one, across the
+# entire history. Method matters: only these exact (method, path) pairs are retired.
+_RETIRED_ROUTES = [
+    # Gap / wardrobe-integration surface
+    ("GET", "/closet/gaps"),
+    ("GET", "/closet/gaps/enriched"),
+    ("POST", "/closet/integration-score"),
+    ("GET", "/closet/orphans"),
+    ("GET", "/closet/seasonal-suggestions"),
+    # Compatibility-graph REST surface. The graph ENGINE (services/compatibility.py)
+    # stays live — coaching reads it in-process via _handle_fashion_question. Only
+    # these HTTP windows onto it, built for the retired ClosetScreen, are gone.
+    ("GET", "/closet/items/{item_id}/compatibility"),
+    ("GET", "/closet/items/{item_id}/compatibility/explain"),
+    ("GET", "/closet/compatibility/stats"),
+    ("GET", "/closet/compatibility/orphans"),
+    ("POST", "/closet/compatibility/override"),
+]
+
+# Concrete URLs to fire at the app: path params substituted, so a resurrected route
+# would actually match and answer instead of 404-ing on a malformed path.
+_RETIRED_URLS = [
+    ("GET", "/closet/gaps"),
+    ("GET", "/closet/gaps/enriched"),
+    ("POST", "/closet/integration-score"),
+    ("GET", "/closet/orphans"),
+    ("GET", "/closet/seasonal-suggestions"),
+    ("GET", f"/closet/items/{_ITEM_ID}/compatibility"),
+    ("GET", f"/closet/items/{_ITEM_ID}/compatibility/explain"),
+    ("GET", "/closet/compatibility/stats"),
+    ("GET", "/closet/compatibility/orphans"),
+    ("POST", "/closet/compatibility/override"),
+]
+
+# Routes that must SURVIVE the sweep. Negative control: proves the deletion was
+# surgical, and that the guards above are not passing because the router is empty.
+_RETAINED_ROUTES = [
+    ("GET", "/closet/items"),
+    ("GET", "/closet/items/{item_id}"),
+    ("POST", "/closet/items/{item_id}/tags"),
+    ("PATCH", "/closet/items/{item_id}/lifecycle"),
+    ("GET", "/closet/items/{item_id}/image"),
+]
+
+
+class TestRetiredClosetFirstRoutes:
+    """Locks Cleanup #2's deletions.
+
+    A deletion PR's suite gets *quieter* when you delete wrongly — nothing fails.
+    So assert the deletion positively: each retired path 404s, and is absent from
+    the router's own path table, so nothing silently re-adds it.
+    """
+
+    @pytest.mark.parametrize("method,url", _RETIRED_URLS)
+    def test_retired_route_404s(self, client, method, url):
+        c, _ = client
+        # Auth is overridden by the fixture, so a resurrected route would answer
+        # 200/422/500 here, never 404. The 404 is therefore load-bearing.
+        resp = c.request(method, url)
+        assert resp.status_code == 404, f"{method} {url} is still served: {resp.status_code}"
+
+    @pytest.mark.parametrize("method,path", _RETIRED_ROUTES)
+    def test_retired_route_absent_from_router_table(self, method, path):
+        mounted = _mounted_routes()
+        assert (method, path) not in mounted, f"retired route still mounted: {method} {path}"
+
+    @pytest.mark.parametrize("method,path", _RETAINED_ROUTES)
+    def test_retained_route_still_mounted(self, method, path):
+        """Negative control: the sweep must be surgical, not indiscriminate.
+
+        Without this, every guard above would pass trivially if the router were
+        emptied — a deletion PR's suite goes *quiet* when it goes wrong.
+        """
+        mounted = _mounted_routes()
+        assert (method, path) in mounted, f"retained route was deleted: {method} {path}"
+
+    def test_compatibility_engine_survives_its_routes(self):
+        """The graph ENGINE is live via coaching; only its REST surface was retired.
+
+        chat_handlers._handle_fashion_question imports get_connectivity_stats and
+        get_orphan_items in-process (dispatched at mira_controller.py's handler map).
+        Deleting the routes must not have taken the engine with them.
+        """
+        from services.compatibility import (
+            compute_edges_for_item,
+            get_connectivity_stats,
+            get_orphan_items,
+            store_edges,
+        )
+
+        for fn in (get_connectivity_stats, get_orphan_items, compute_edges_for_item, store_edges):
+            assert callable(fn)
+
+    def test_retired_wardrobe_integration_schemas_are_gone(self):
+        """The deleted routes' request/response DTOs. None was ever a response_model."""
+        import api.schemas as schemas
+
+        for name in (
+            "HypotheticalItem",
+            "IntegrationScoreRequest",
+            "ConflictAnalysis",
+            "PreviewOutfit",
+            "IntegrationScoreResponse",
+            "OrphanItem",
+            "OrphanDetectionResponse",
+            "GapOutfitProjection",
+            "EnrichedGap",
+            "EnrichedGapResponse",
+        ):
+            assert not hasattr(schemas, name), f"retired schema still defined: api.schemas.{name}"
