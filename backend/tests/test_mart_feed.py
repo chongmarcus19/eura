@@ -662,3 +662,37 @@ def test_short_reasons_attributes_a_zero_result_need_and_dedup():
     )
     assert res["size"] == 1
     assert res["short_reasons"] == {"zero_need": 1, "dedup": 1}
+
+
+def test_reserve_per_need_does_not_perturb_the_picks():
+    """The 'reserves are free' claim: asking for reserves must not change which product each need
+    contributes, or the frozen A/B measurement moves the moment the blend turns them on."""
+    by_query = {
+        "a belt": [_raw("b1", "Leather Belt"), _raw("b2", "Suede Belt"), _raw("b3", "Woven Belt")],
+        "a sweater": [_raw("k1", "Merino Crew"), _raw("k2", "Lambswool Crew")],
+    }
+    needs = [_need("accessories", "a belt"), _need("knitwear", "a sweater")]
+    args = dict(search_fn=_keyed_search(by_query), with_taste=False, max_size=10)
+    plain = asyncio.run(build_feed(needs, "raw_serpapi", **args))
+    with_reserves = asyncio.run(build_feed(needs, "raw_serpapi", reserve_per_need=2, **args))
+    assert with_reserves["feed"] == plain["feed"]
+    assert with_reserves["size"] == plain["size"] and plain["reserves"] == []
+
+
+def test_reserves_honor_the_no_repeat_window():
+    """A reserve inherits _rotate_picks' exclusion, so a product shown in a prior drop can never be
+    promoted back in by the blend's backfill."""
+    by_query = {"a belt": [_raw("b1", "Leather Belt"), _raw("b2", "Suede Belt"), _raw("b3", "Woven Belt")]}
+    windowed = {("suede belt", "brand.com")}
+    res = asyncio.run(
+        build_feed(
+            [_need("accessories", "a belt")],
+            "raw_serpapi",
+            search_fn=_keyed_search(by_query),
+            with_taste=False,
+            reserve_per_need=2,
+            exclude=windowed,
+        )
+    )
+    assert [f["title"] for f in res["feed"]] == ["Leather Belt"]
+    assert [r["title"] for r in res["reserves"]] == ["Woven Belt"]  # Suede Belt is windowed out

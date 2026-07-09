@@ -517,13 +517,15 @@ async def build_blended_feed(
     # items only, BEFORE the blend), so it would ship the raw Google intermediate URL. Resolve
     # just the promoted ones — typically 0 or 1 — rather than paying for every reserve. Then
     # strip the token so a promoted reserve's shape matches a normal item's.
+    promoted_link_calls = 0
     if resolve_links and blend["items"]:
-        promoted = [it for it in blend["items"] if it.get("immersive_token") is not None]
+        promoted = [it for it in blend["items"] if (it.get("immersive_token") or "").strip()]
         if promoted:
             from services.mart.retailer_links import default_link_resolver, resolve_retailer_links
 
             resolver = link_resolver or default_link_resolver()
             if resolver:
+                promoted_link_calls = len(promoted)  # one Immersive call each — the added cost
                 await resolve_retailer_links(promoted, resolver=resolver)
     for it in blend["items"]:
         it.pop("immersive_token", None)
@@ -544,7 +546,9 @@ async def build_blended_feed(
         "needs_total": standalone.get("needs_total"),
         "needs_covered": standalone.get("needs_covered"),
         "serp_calls": standalone.get("serp_calls"),
-        "link_calls": standalone.get("link_calls"),
+        # build_feed's link pass runs pre-blend, so a promoted reserve's resolution is an ADDED
+        # Immersive call it never counted. Sum both or the cost telemetry silently undercounts.
+        "link_calls": (standalone.get("link_calls") or 0) + promoted_link_calls,
         # CD Pass C: stage attribution for a short mix, from BOTH assembly layers, plus what
         # the backfill recovered. build_feed's own losses (zero-result need, junk resale, dedup,
         # per-category cap) and the blend's (brand cap, no-repeat window) are named separately.

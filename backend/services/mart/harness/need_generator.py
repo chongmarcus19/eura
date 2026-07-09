@@ -29,7 +29,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from services.fashion.brand_graph_research import parse_json_array
-from services.mart.harness.brand_gate import resolve_budget_ceiling
+from services.mart.harness.brand_gate import has_price_band, resolve_budget_ceiling
 from services.mart.harness.specs import ProductSpec
 
 logger = logging.getLogger(__name__)
@@ -176,6 +176,12 @@ _JEWELRY_SIGNAL_TERMS: tuple[str, ...] = (
 )
 
 _GENDER_POSSESSIVE: dict[str, str] = {"men": "Men's", "women": "Women's"}
+
+# Categories whose absence from the pool is a POLICY decision — the gender split and the men's
+# fine-jewelry signal gate. The model must not slip past that gate by naming one directly, so
+# these coerce even though they carry a price band. Every OTHER off-pool category is only a
+# hazard when it has no band (see `_coerce_need`).
+_POLICY_GATED_CATEGORIES: frozenset[str] = frozenset({"watches", "jewelry"})
 
 _OWNS_WORD_RE = re.compile(r"[a-z][a-z-]*")
 
@@ -421,7 +427,17 @@ def _coerce_need(
     # table (price band, graph mapping, category noun) is keyed on these names, a miss meant NO
     # budget ceiling at all, not a safe default. Coerce to `accessories` (CD: dropping the need
     # would shrink the feed, the very thing P6 fixes) and say so loudly.
-    if allowed is not None and category not in allowed:
+    #
+    # Off-pool splits two ways, and conflating them is a bug: a POLICY-gated category must coerce
+    # so the model can't name `jewelry` past the signal gate — but the legacy vibe-named cells
+    # (suits/suiting/overshirt/shirt/old_money_knit/rugged_outerwear/streetwear_sneakers/
+    # boots_dress_shoes) are BANDED and graph-mapped, merely not offered. Coercing those would
+    # swap a suit's $600 ceiling for the $100 accessories band and gate it as an accessory.
+    if (
+        allowed is not None
+        and category not in allowed
+        and (category in _POLICY_GATED_CATEGORIES or not has_price_band(category))
+    ):
         logger.warning("need_generator: off-pool category %r -> accessories (query=%r)", category, query)
         category = "accessories"
     intent = d.get("intent") if d.get("intent") in ("open", "vouched") else "vouched"

@@ -146,6 +146,14 @@ _CATEGORY_PRICE_BAND: dict[str, float] = {
     "jewelry": 150.0,
 }
 
+
+def has_price_band(category: str) -> bool:
+    """True when `category` carries an authored cold-start ceiling. A category WITHOUT one
+    resolves to ceiling=None — no ceiling at all, not a safe default — so callers use this to
+    tell a BOUNDED category from an unbounded one before letting a Need through."""
+    return category in _CATEGORY_PRICE_BAND
+
+
 # Map free-text taste_identity fragments to brand-graph taste_direction tags.
 # Substring match against the lowercased taste string; a graph tag named
 # literally in the string is also picked up directly.
