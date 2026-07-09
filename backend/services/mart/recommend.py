@@ -22,7 +22,7 @@ import re
 from typing import Any
 
 from services.mart.garment_vocab import detected_color, first_garment_noun, has_garment_noun, normalize_gender
-from services.mart.harness.domains import classify_source
+from services.mart.harness.domains import LOW_CREDIBILITY_NAMES, classify_source
 
 logger = logging.getLogger(__name__)
 
@@ -202,20 +202,10 @@ def _is_known_retailer(source: str) -> bool:
 # deliberately conservative — legit small brands (Flint and Tinder, Thursday Boot Co.) are NOT
 # here. Lowercased, exact/prefix-matched like KNOWN_RETAILERS, never substring (a substring test
 # would false-match "wish" inside "Wishlist Boutique").
-LOW_CREDIBILITY_SOURCES: frozenset[str] = frozenset(
-    {
-        "mensusa",
-        "mensusa products",
-        "contempo suits",
-        "cali clothing",
-        "fashion nova",
-        "temu",
-        "shein",
-        "wish",
-        "aliexpress",
-        "dhgate",
-    }
-)
+# CD Pass A: the SET now lives in harness/domains.py (LOW_CREDIBILITY_NAMES) so the feed
+# (engine._retailer_rank via classify_source) and the shop (_is_low_credibility below) share ONE
+# definition. This module keeps its own exact/prefix matcher; only the source of truth moved.
+LOW_CREDIBILITY_SOURCES: frozenset[str] = LOW_CREDIBILITY_NAMES
 
 
 def _is_low_credibility(source: str) -> bool:

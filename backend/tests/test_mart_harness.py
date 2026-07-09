@@ -154,6 +154,24 @@ def test_classify_source_matches_display_names():
     assert classify_source("poshmark.com", "") == "junk_resale"
 
 
+def test_pass_a_source_classification():
+    # CD Pass A additions. snkrdunk (authenticated JP sneaker/streetwear resale) joins StockX/GOAT.
+    from services.mart.harness.domains import classify_source, is_known_dropship
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    assert classify_source("snkrdunk", redirect) == "curated_resale"
+    assert classify_source("SNKRDUNK", redirect, "", "Bape 1st Camo Cap") == "curated_resale"
+    assert classify_domain("snkrdunk.com") == "curated_resale"
+    # Winniemodo (grey-market) is a hard-blocklist scam now — dropped, not merely demoted.
+    assert is_known_dropship("Winniemodo")
+    # Shared low-credibility tier (promoted from recommend.py): SHEIN + the shop-path set.
+    assert classify_source("Shein", redirect) == "low_credibility"
+    assert classify_source("MensUSA - Formal Wear", redirect) == "low_credibility"
+    assert classify_source("Fashion Nova", redirect) == "low_credibility"
+    # whole-word / phrase matching: "wish" must NOT match "Wishlist Boutique".
+    assert classify_source("Wishlist Boutique", redirect) == "ok"
+
+
 def test_is_affiliate_link():
     assert is_affiliate_link("https://go.skimresources.com/?url=x")
     assert is_affiliate_link("https://shop.com/x?tag=eura-21")
@@ -809,22 +827,34 @@ def test_is_known_dropship_matches_authored_blocklist():
 
 
 def test_value_brand_vs_scam_split():
-    assert is_value_brand("SHEIN")
+    # CD Pass A: SHEIN moved OUT of value -> low_credibility (a stylist won't vouch it); romwe stays value.
+    assert not is_value_brand("SHEIN")
     assert is_value_brand("", "romwe", "")
     assert not is_value_brand("Pomuyoo")  # a scam is not "value"
     assert not is_value_brand("Drake's")  # a real brand is not fast-fashion
-    # domains: SHEIN classifies value (not junk); aliexpress stays junk.
-    assert classify_domain("shein.com") == "value"
-    assert classify_domain("https://us.shein.com/x") == "value"
+    # domains: SHEIN now classifies low_credibility (not value); romwe stays value; aliexpress junk.
+    assert classify_domain("shein.com") == "low_credibility"
+    assert classify_domain("https://us.shein.com/x") == "low_credibility"
+    assert classify_domain("romwe.com") == "value"
     assert classify_domain("aliexpress.com") == "junk"
 
 
 def test_legitimacy_value_scores_between_scam_and_real():
-    shein = _raw("v1", "Linen Button Up Shirt White", "SHEIN", "$12", "SHEIN", "https://shein.com/x")
-    res = grader.grade_legitimacy([Product.from_raw(shein)])
+    romwe = _raw("v1", "Linen Button Up Shirt White", "ROMWE", "$12", "ROMWE", "https://romwe.com/x")
+    res = grader.grade_legitimacy([Product.from_raw(romwe)])
     row = res.detail["per_product"][0]
     assert row["score"] == 0.4  # value: above junk (0.1)/scam (0.0), below vouched
     assert "value" in row["reason"]
+
+
+def test_legitimacy_low_credibility_scores_below_value():
+    # CD Pass A: SHEIN is low_credibility, checked BEFORE the graph so its graph record can't vouch
+    # it to 1.0. Real goods (not scam 0.0), but below value (0.4) — a stylist won't recommend it.
+    shein = _raw("lc1", "Linen Button Up Shirt White", "SHEIN", "$12", "SHEIN", "https://shein.com/x")
+    res = grader.grade_legitimacy([Product.from_raw(shein)])
+    row = res.detail["per_product"][0]
+    assert row["score"] == 0.3
+    assert "low-credibility" in row["reason"]
 
 
 def test_legitimacy_dropshipper_low_graph_brand_high():
@@ -1435,11 +1465,42 @@ def test_source_quality_helpers_accept_result_dicts():
     assert _is_junk_resale({"source": "", "product_url": "https://ebay.com/itm/x"}) is True  # url fallback
     assert _is_junk_resale({"source": "Grailed", "product_url": ""}) is False  # curated is NOT junk
     assert _is_junk_resale({"source": "filson.com"}) is False
-    # retailer_rank on dicts (CD #240 order): clean 0, outlet 1, curated 2, marketplace 3, junk resale 4.
+    # retailer_rank on dicts (CD Pass A order): clean 0, outlet 1, curated 2, marketplace 3,
+    # low_credibility 4, junk resale / junk 5.
     assert _retailer_rank({"source": "Banana Republic Factory"}) == 1
     assert _retailer_rank({"source": "Grailed"}) == 2
     assert _retailer_rank({"source": "amazon.com"}) == 3
-    assert _retailer_rank({"source": "poshmark.com"}) == 4
+    assert _retailer_rank({"source": "MensUSA"}) == 4  # low_credibility, demoted below marketplace
+    assert _retailer_rank({"source": "poshmark.com"}) == 5
     pool = [{"source": "poshmark.com"}, {"source": "filson.com"}, {"source": "noah.com"}, {"source": "drakes.com"}]
     kept = _apply_source_quality(pool, min_results=3)
     assert {"source": "poshmark.com"} not in kept  # junk-resale floor-drop works on the dict pool too
+
+
+def test_low_credibility_demoted_never_dropped_on_feed():
+    # CD Pass A safety property: a low_credibility source (SHEIN / MensUSA) must SURVIVE both the
+    # source-quality stage and the legitimacy floor — DEMOTED below recognized, never DROPPED.
+    from services.mart.harness.engine import _apply_legitimacy_filter, _apply_source_quality
+
+    pool = [
+        {
+            "source": "Taylor Stitch",
+            "product_url": "https://taylorstitch.com/a",
+            "title": "Chino",
+            "brand": "Taylor Stitch",
+        },
+        {"source": "Todd Snyder", "product_url": "https://toddsnyder.com/b", "title": "Tee", "brand": "Todd Snyder"},
+        {"source": "MensUSA", "product_url": "https://mensusa.example/c", "title": "3pc Suit", "brand": "Aldous"},
+    ]
+    kept = _apply_source_quality(list(pool))
+    sources = [p["source"] for p in kept]
+    assert "MensUSA" in sources  # low_credibility NOT dropped by source-quality
+    assert sources[-1] == "MensUSA"  # demoted below the clean retailers (rank 4 > clean 0)
+
+    # legitimacy floor drops scam + junk ONLY — a low_credibility SHEIN listing survives it.
+    shein = Product.from_raw(_raw("s", "Linen Shirt", "SHEIN", "$12", "SHEIN", "https://shein.com/x"))
+    clean = Product.from_raw(_raw("c", "Chino", "Taylor Stitch", "$120", "Taylor Stitch", "https://taylorstitch.com/x"))
+    legit = _apply_legitimacy_filter([shein, clean])
+    assert any(p is shein for p in legit)  # low_credibility survives the legitimacy floor
+    # grade_junk telemetry buckets the new tier explicitly (Pass A Stage-1 fix).
+    assert grader.grade_junk([shein, clean]).detail["low_credibility_count"] == 1

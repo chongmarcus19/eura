@@ -556,13 +556,21 @@ def _retailer_rank(p: Any) -> int:
     retailers, then value/outlet lines, then curated resale, then mixed marketplaces. 0 =
     clean, 1 = value / outlet-factory line, 2 = curated resale (Grailed/The RealReal —
     authenticated, ranks ABOVE mixed marketplace per CD #240), 3 = mixed marketplace
-    (amazon/etsy/...), 4 = junk resale / junk (floor-backfill only; junk resale is dropped
-    upstream by `_apply_source_quality`). A tie-break BELOW taste; never itself a drop."""
+    (amazon/etsy/...), 4 = low_credibility (real-but-untrusted retailers / SHEIN — demoted
+    below marketplace, NEVER dropped; CD Pass A), 5 = junk resale / junk (floor-backfill only;
+    junk resale is dropped upstream by `_apply_source_quality`). A tie-break BELOW taste;
+    never itself a drop."""
     if _OUTLET_RE.search(_src_of(p)):  # 'Banana Republic Factory', '... Outlet' — discount line
         return 1
-    return {"ok": 0, "value": 1, "curated_resale": 2, "marketplace": 3, "junk_resale": 4, "junk": 4}.get(
-        _source_class(p), 0
-    )
+    return {
+        "ok": 0,
+        "value": 1,
+        "curated_resale": 2,
+        "marketplace": 3,
+        "low_credibility": 4,
+        "junk_resale": 5,
+        "junk": 5,
+    }.get(_source_class(p), 0)
 
 
 def _is_junk_resale(p: Any) -> bool:

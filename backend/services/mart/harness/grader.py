@@ -205,6 +205,7 @@ def grade_junk(products: list[Product]) -> AxisResult:
             "marketplace_count": classes.count("marketplace"),
             "junk_resale_count": classes.count("junk_resale"),
             "curated_resale_count": classes.count("curated_resale"),
+            "low_credibility_count": classes.count("low_credibility"),  # CD Pass A tier
             "ok_count": classes.count("ok"),
             "total": total,
             "junk_rate": junk / total,
@@ -266,8 +267,9 @@ def grade_allowlist(products: list[Product]) -> AxisResult:
 #   0.55  curated resale (authenticated)    — Grailed/The RealReal: checked AFTER graph
 #   0.50  unrecognized retailer             — neutral, neither flagged nor vouched
 #   0.45  mixed-provenance marketplace      — amazon/etsy/walmart, uncertain seller
-#   0.40  value / fast-fashion (caveated)   — SHEIN etc.: real cheap goods, not junk
+#   0.40  value / fast-fashion (caveated)   — Romwe/Zaful: real cheap goods, recommendable w/ caveat
 #   0.35  junk resale                       — eBay/Poshmark/Mercari: checked BEFORE graph
+#   0.30  low-credibility retailer          — MensUSA/Fashion Nova/SHEIN: real but a stylist won't vouch
 #   0.10  junk marketplace                  — aliexpress/temu/... (scam-seller risk)
 #   0.00  authored known-scam blocklist     — Pomuyoo/Cicinia/Suits Outlets/...
 #
@@ -287,6 +289,7 @@ _LEGIT_CURATED_RESALE = 0.55  # CD #240 — authenticated resale, above neutral,
 _LEGIT_NEUTRAL = 0.5
 _LEGIT_MARKETPLACE = 0.45
 _LEGIT_VALUE = 0.4
+_LEGIT_LOW_CREDIBILITY = 0.3  # CD Pass A — real goods, untrusted retailer (MensUSA/Fashion Nova/SHEIN)
 _LEGIT_RESALE = 0.35  # CD #233 D4 / #240 — JUNK (unauthenticated) P2P resale
 _LEGIT_JUNK = 0.1
 _LEGIT_DROPSHIP = 0.0
@@ -315,6 +318,12 @@ def _legitimacy_for(p: Product, graph: Any) -> tuple[float, str]:
     # 2b. Cheap-but-real value / fast-fashion — real goods, recommendable w/ caveat.
     if verdict == "value":
         return _LEGIT_VALUE, "value / fast-fashion (real but cheap — caveat)"
+    # 2b-ii. LOW-CREDIBILITY retailer (CD Pass A) — real goods but a source a stylist would never
+    # vouch (MensUSA/Fashion Nova/SHEIN). Checked BEFORE the graph so a graph-listed name (SHEIN is
+    # in the graph) can't vouch the RETAILER to 1.0 — the seller's credibility overrides the brand.
+    # Demote-only downstream (never dropped by the legitimacy filter, which drops only scam + junk).
+    if verdict == "low_credibility":
+        return _LEGIT_LOW_CREDIBILITY, "low-credibility retailer (real but untrusted — avoid)"
     # 2c. JUNK resale (CD #240) — checked BEFORE the graph vouch: an unauthenticated P2P
     # listing (eBay/Poshmark) of a graph brand could be counterfeit, so provenance OVERRIDES
     # the brand (0.35). This also keeps the source-quality DROP visible in the eval.

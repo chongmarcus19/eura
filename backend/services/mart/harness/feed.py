@@ -17,7 +17,7 @@ import asyncio
 from typing import Any
 
 from services.mart.harness import runner
-from services.mart.harness.engine import SearchFn
+from services.mart.harness.engine import SearchFn, _is_junk_resale
 from services.mart.harness.specs import ProductSpec
 
 FEED_MIN = 5
@@ -183,6 +183,17 @@ async def build_feed(
 
     # Best Needs first, so a dedup/cap/size drop sheds the weakest pick.
     candidates.sort(key=lambda c: (c["score"] is None, -(c["score"] or 0.0)))
+    # CD Pass A — AGGREGATE junk-resale hard-drop. The per-need `_apply_source_quality` floor
+    # (engine.py, min_results=3) can BACKFILL a P2P-resale pick (eBay/Poshmark/Depop) when a single
+    # niche need's search pool is thin, and `build_feed` otherwise surfaces it straight into the feed
+    # (the Depop camp-cap leak). The shop path already re-drops resale on its aggregated pool
+    # (recommend.py, EURA_SHOP_SOURCE_QUALITY); this mirrors that pass for the feed. DROP-ONLY —
+    # candidates are already score-sorted and assemble_blend re-sorts by score downstream, so order is
+    # preserved. The floor is the WHOLE feed (never empty it), deliberately STRICTER than the shop's
+    # per-need floor: a proactive feed is Eura CHOOSING to surface an item, a higher trust bar than a
+    # user-initiated search, so junk resale rides along only if it is literally all there is.
+    non_resale = [c for c in candidates if not _is_junk_resale(c["product"])]
+    candidates = non_resale if non_resale else candidates
     seen: set[tuple[str, str]] = set()
     per_cat: dict[str, int] = {}
     feed: list[dict[str, Any]] = []
