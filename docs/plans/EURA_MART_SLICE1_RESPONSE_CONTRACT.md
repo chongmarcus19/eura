@@ -111,7 +111,7 @@ Rule key: **KEEP** = real value from harness · **DERIVE** = computed/renamed ·
 | `viable_outfits` | – | DEPRECATE | omit (optional) |
 | `verdict` | – | DEPRECATE | omit (optional) |
 | `confidence` | – | DEPRECATE | omit (optional) |
-| `is_favorite_brand` | – | DERIVE (deferred) | omit in Slice 1; 1a may set it from the user's favorite brands |
+| `is_favorite_brand` | – | **DEPRECATE** | omit. Optional, and **never rendered** by the app (type-only). It was fed by `user_favorite_brands`, whose only write path is a manual brand-picker UI — hand-curation is the closet-first friction the product rejects. Eura learns brand affinity **implicitly**: a positive signal on a card resolves to the item's brand and increments the ledger's `toward` (`mart.py::_resolve_card` / `apply_signal`), which `effective_profile()` projects into the engine's graph-prefer boost. That is the one brand channel; it lands with Slice 2. Retiring the picker UI + `/mart/brands*` + `user_favorite_brands` is a follow-up deletion PR. |
 
 **Additive harness-native fields** (new, safe — clients ignore unknown keys; 1d renders
 them): `origin`, `rationale`, `category`, `need`, `score`, `retailer_url`.

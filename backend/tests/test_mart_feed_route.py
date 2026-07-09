@@ -84,10 +84,9 @@ def _boom_search(*a, **k):
 class _FakeDb:
     """Stands in for the module-level ClosetDatabase — no Postgres."""
 
-    def __init__(self, state: dict | None = None, favorites: list[str] | None = None):
+    def __init__(self, state: dict | None = None):
         self.state = state
         self.saved: list[dict] = []
-        self.favorites = favorites or []
 
     def get_mart_state(self, user_id: str):
         return self.state
@@ -98,9 +97,6 @@ class _FakeDb:
 
     def count_active_items(self, user_id: str) -> int:
         return 4
-
-    def get_favorite_brand_names(self, user_id: str) -> list[str]:
-        return list(self.favorites)
 
 
 def _offline_mart(state=None, *, search_fn=_query_search):
@@ -131,8 +127,8 @@ def route(monkeypatch):
         mart_module._BUILDS_IN_FLIGHT.clear()
         calls: list[dict] = []
 
-        def _fake_build_mart_for_user(user_id, *, db=None, state=None, favorite_brands=None):
-            calls.append({"state": state, "favorite_brands": favorite_brands})
+        def _fake_build_mart_for_user(user_id, *, db=None, state=None):
+            calls.append({"state": state})
             if build_error:
                 raise build_error
             return _offline_mart(state=state, search_fn=search_fn)
@@ -402,75 +398,3 @@ def test_mart_state_migration_is_additive_and_registered():
     assert "043_add_users_mart_state.sql" in main_py, (
         "migration must be listed in api/main.py `migration_files` or it never runs on startup"
     )
-
-
-# --------------------------------------------------------------------------- #
-# 5. Favorite brands — a SOFT lean on the next drop + the is_favorite_brand badge
-# --------------------------------------------------------------------------- #
-def test_favorite_brands_join_preferences_as_a_soft_lean():
-    import services.closet.profile as profile_mod
-    from services.mart.mart_factory import MAX_FAVORITE_BRAND_LEAN, build_mart_for_user
-
-    class _Reader:
-        def read_identity(self, u):
-            return {"gender": "men", "taste_identity": "old money"}
-
-        def read_preferences(self, u):
-            return ["earthy tones"]
-
-        def read_rejections(self, u):
-            return []
-
-        def read_owns(self, u):
-            return []
-
-    orig = profile_mod.DbProfileReader
-    profile_mod.DbProfileReader = lambda db=None: _Reader()  # type: ignore[assignment]
-    try:
-        mart = build_mart_for_user("u", favorite_brands=["A.P.C.", "  ", "Drake's"])
-        assert mart.profile["preferences"] == ["earthy tones", "A.P.C.", "Drake's"]  # blank dropped
-
-        # capped so a long favorites list can't crowd out taste identity
-        many = [f"Brand{i}" for i in range(MAX_FAVORITE_BRAND_LEAN + 5)]
-        capped = build_mart_for_user("u", favorite_brands=many)
-        assert len(capped.profile["preferences"]) == 1 + MAX_FAVORITE_BRAND_LEAN
-    finally:
-        profile_mod.DbProfileReader = orig  # type: ignore[assignment]
-
-
-def test_route_passes_favorites_to_the_factory_and_badges_the_stored_drop(route):
-    seed = _offline_mart()
-    asyncio.run(seed.ensure_feed())
-    db = _FakeDb(state=seed.snapshot()["ledger"], favorites=["brand-a.com item", "Nope"])
-    mart_module, calls = route(db, search_fn=_boom_search)
-
-    async def go():
-        data = (await mart_module.get_feed(current_user=_FAKE_USER))["data"]
-        assert calls[0]["favorite_brands"] == ["brand-a.com item", "Nope"]  # soft lean -> next drop
-        # every item carries the badge field (never-remove), set from the LIVE favorites
-        assert all("is_favorite_brand" in it for it in data["items"])
-
-    asyncio.run(go())
-
-
-def test_favorites_read_failure_never_breaks_the_feed(route):
-    seed = _offline_mart()
-    asyncio.run(seed.ensure_feed())
-    db = _FakeDb(state=seed.snapshot()["ledger"])
-    db.get_favorite_brand_names = lambda uid: (_ for _ in ()).throw(RuntimeError("db blip"))
-    mart_module, _ = route(db, search_fn=_boom_search)
-
-    async def go():
-        resp = await mart_module.get_feed(current_user=_FAKE_USER)
-        assert resp["success"] is True and resp["data"]["items"], "favorites are decoration, not a dependency"
-
-    asyncio.run(go())
-
-
-def test_is_favorite_brand_badge_is_set_case_insensitively():
-    from services.mart.app_feed import serialize_item
-
-    entry = {"type": "item", "title": "Coat", "brand": "A.P.C.", "source": "apc.com", "product_id": "p1"}
-    assert serialize_item(entry, {"a.p.c."})["is_favorite_brand"] is True
-    assert serialize_item(entry, {"drake's"})["is_favorite_brand"] is False
-    assert serialize_item(entry)["is_favorite_brand"] is False  # no favorites -> False, never absent

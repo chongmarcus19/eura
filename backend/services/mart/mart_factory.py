@@ -60,32 +60,20 @@ def build_mart(
     )
 
 
-# A user's favorite brands are a SOFT lean, not a filter. Cap them so a 20-brand list can't
-# crowd the taste identity out of the need-gen prompt.
-MAX_FAVORITE_BRAND_LEAN = 10
-
-
-def build_mart_for_user(
-    user_id: str,
-    *,
-    db: Any = None,
-    state: dict[str, Any] | None = None,
-    favorite_brands: list[str] | None = None,
-):
+def build_mart_for_user(user_id: str, *, db: Any = None, state: dict[str, Any] | None = None):
     """The REST door: project the real user's DB profile (1b translator) and construct the Mart.
 
     `images=[]` → pure projection (no CV) over live DB state, the feed-time convention. `state`
     is the caller's `users.mart_state` read (None first open). The route persists
     `Mart.snapshot()["ledger"]` back after `ensure_feed()`.
 
-    `favorite_brands` join `preferences` as a SOFT lean — the same free-text channel
-    need_generator already reads. They shape the NEXT drop, never the current one: the drop is
-    stable by design (CD #207 P0-B), so a favorite toggle must not mutate the feed the user is
-    looking at."""
+    Deliberately does NOT read `user_favorite_brands`: that list is hand-curated through a
+    brand-picker UI, and manual curation is the closet-first friction the product rejects.
+    Eura learns brand affinity IMPLICITLY instead — a positive signal on a card resolves to the
+    item's brand and increments the ledger's `toward` (mart.py `_resolve_card` / `apply_signal`),
+    which `effective_profile()` projects into the engine's graph-prefer boost. That is the one
+    brand channel; it lands with Slice 2's feedback endpoints."""
     from services.closet.profile import DbProfileReader, update_profile_from_images
 
     profile = update_profile_from_images(user_id, [], reader=DbProfileReader(db))
-    favs = [str(b).strip() for b in (favorite_brands or []) if str(b).strip()][:MAX_FAVORITE_BRAND_LEAN]
-    if favs:
-        profile["preferences"] = [*(profile.get("preferences") or []), *favs]
     return build_mart(profile, state=state)

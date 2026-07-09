@@ -364,23 +364,10 @@ def build_gap_feed(
 _BUILDS_IN_FLIGHT: dict[str, asyncio.Task] = {}
 
 
-def _favorite_brand_names(user_id: str) -> list[str]:
-    """The user's favorite brands — a soft lean on the next drop + the is_favorite_brand badge.
-    Never let a favorites read break the feed."""
-    try:
-        return db.get_favorite_brand_names(user_id) or []
-    except Exception as e:  # noqa: BLE001 — favorites are decoration, not a dependency
-        logger.warning(f"[Mart] favorite brands read failed for user={user_id[:8]}: {e}")
-        return []
-
-
 async def _build_drop_in_background(user_id: str, state: dict[str, Any] | None) -> None:
     """Build the user's first drop and persist it. Never raises into the event loop."""
     try:
-        favs = await asyncio.to_thread(_favorite_brand_names, user_id)
-        mart = await asyncio.to_thread(
-            mart_factory.build_mart_for_user, user_id, db=db, state=state, favorite_brands=favs
-        )
+        mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
         await mart.ensure_feed()
         await asyncio.to_thread(db.save_mart_state, user_id, mart.snapshot()["ledger"])
         logger.info(f"[Mart] Drop built + persisted for user={user_id[:8]}")
@@ -422,17 +409,10 @@ async def get_feed(
         if has_drop:
             # Serve the STORED drop. Hydrating + ensure_feed() returns it as-is (no rebuild),
             # and we deliberately do not re-persist (no redundant write, window doesn't advance).
-            # Favorites badge the CURRENT drop live; they only re-shape the NEXT one.
-            favs = await asyncio.to_thread(_favorite_brand_names, user_id)
-            mart = await asyncio.to_thread(
-                mart_factory.build_mart_for_user, user_id, db=db, state=state, favorite_brands=favs
-            )
+            mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
             await mart.ensure_feed()
             logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop=True")
-            return {
-                "success": True,
-                "data": build_app_feed_response(mart.feed, closet_size=closet_size, favorite_brands=set(favs)),
-            }
+            return {"success": True, "data": build_app_feed_response(mart.feed, closet_size=closet_size)}
 
         # No drop yet: kick off ONE background build and tell the client we're building.
         if user_id not in _BUILDS_IN_FLIGHT:
