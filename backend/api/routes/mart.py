@@ -31,7 +31,6 @@ from api.auth import get_current_user
 # time — keeps the factory patchable in tests and avoids a stale binding.
 from services.mart import mart_factory
 from services.mart.app_feed import build_app_feed_response
-from services.mart.search_service import SearchService
 from services.storage.closet_db import ClosetDatabase
 
 logger = logging.getLogger(__name__)
@@ -40,7 +39,6 @@ router = APIRouter(prefix="/mart", tags=["Mart"])
 
 # Initialize services
 db = ClosetDatabase()
-search = SearchService()
 
 # Image proxy cache directory
 IMAGE_CACHE_DIR = Path(__file__).parent.parent.parent / "data" / "mart_image_cache"
