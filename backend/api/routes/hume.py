@@ -379,13 +379,106 @@ _HUME_GREETING_PATTERNS = (
 )
 
 
-async def generate_live_response(messages: list[dict], custom_session_id: str | None):
+# Weather is per-session with refresh (CD #322 / #314): resolve once at session init,
+# re-resolve if the session runs longer than this. calendar_season is a pure
+# hemisphere+month function so a stale-refresh is cheap; the API cost is get_weather.
+_AMBIENT_REFRESH_SEC = 30 * 60
+_AMBIENT_RESOLVED_KEY = "_ambient_resolved_monotonic"
+
+
+def _parse_location(query_params) -> str | None:
+    """Build a "lat,lon" location string from the CLM request query params.
+
+    Frontend (Wahab) appends lat / lon on the Hume EVI / CLM endpoint URL from
+    useEuraLocation. Graceful: missing or non-float params -> None, which makes
+    get_weather a no-op (calendar_season still fires from hemisphere + month).
+    Tomorrow.io accepts a "lat,lon" location string, so no downstream signature change.
+    """
+    lat = query_params.get("lat")
+    lon = query_params.get("lon")
+    if lat is None or lon is None:
+        return None
+    try:
+        return f"{float(lat)},{float(lon)}"
+    except (TypeError, ValueError):
+        return None
+
+
+async def _load_session_ambient_context(controller, user_id: str, location: str | None) -> None:
+    """Fire proactive ambient context and write it into state.context.
+
+    Board #319 item 6 (audit Cluster A). load_proactive_context had no production
+    caller, so the authored cold-weather / seasonal coaching rules never fired — the
+    readers only ever saw the static context defaults ("weather":"mild",
+    "calendar_season":"current"). This is the missing writer.
+
+    Silent + non-fatal by design ("Eura was thinking about you" — she uses it, never
+    recites it). A failure leaves the existing defaults in place. Stamps a monotonic
+    timestamp so _refresh_ambient_if_stale can re-resolve on long sessions.
+
+    - load_proactive_context returns raw tool dicts under "weather" / "current_season";
+      the readers expect short STRINGS, so we flatten here (weather shape is CC's call
+      per CD #322 — a short "52°F, light rain" is what the prompt rules want).
+    - Canonical season key is "calendar_season" (CD #322). Only that key is written;
+      the reader rename lands in a separate commit.
+    - location is "lat,lon" from the CLM query params, or None until the frontend piece
+      lands; with None, get_weather no-ops and only calendar_season fires.
+    """
+    try:
+        from services.agent import load_proactive_context
+
+        ambient = await load_proactive_context(user_id, location=location)
+
+        season_block = ambient.get("current_season") or {}
+        season = season_block.get("season") if isinstance(season_block, dict) else None
+        if season:
+            controller.state.context["calendar_season"] = season
+
+        weather_block = ambient.get("weather") or {}
+        if isinstance(weather_block, dict) and not weather_block.get("error"):
+            desc = weather_block.get("description")
+            temp = weather_block.get("temperature_f")
+            if temp is not None and desc:
+                controller.state.context["weather"] = f"{round(temp)}°F, {desc}"
+            elif desc:
+                controller.state.context["weather"] = desc
+            elif temp is not None:
+                controller.state.context["weather"] = f"{round(temp)}°F"
+
+        controller.state.context[_AMBIENT_RESOLVED_KEY] = time.monotonic()
+        logger.info(
+            f"[{user_id}] proactive ambient context loaded: "
+            f"calendar_season={controller.state.context.get('calendar_season')!r} "
+            f"weather={controller.state.context.get('weather')!r}"
+        )
+    except Exception as e:
+        logger.warning(f"[{user_id}] proactive ambient context load failed (non-fatal): {e}")
+
+
+async def _refresh_ambient_if_stale(controller, user_id: str, location: str | None) -> None:
+    """Resolve ambient context on first turn, and re-resolve after _AMBIENT_REFRESH_SEC.
+
+    Called on every live turn. New controller -> no timestamp -> resolves. Reused
+    controller within the window -> skips (cheap no-op). Reused past the window ->
+    re-resolves (weather drifts over a long session). Never touches the live weather
+    API inside build_generation_prompt — that must stay a pure cache key (CD #322).
+    """
+    last = controller.state.context.get(_AMBIENT_RESOLVED_KEY)
+    if last is not None and (time.monotonic() - last) <= _AMBIENT_REFRESH_SEC:
+        return
+    await _load_session_ambient_context(controller, user_id, location)
+
+
+async def generate_live_response(messages: list[dict], custom_session_id: str | None, location: str | None = None):
     """Route through MiraController — real Eura coaching.
 
     Hume's CLM protocol: the entire SSE stream becomes ONE TTS utterance.
     No progress/filler messages — they'd concatenate with the real response
     and the user would hear "Give me a sec. Hey what are we working on?"
     as one sentence. Just wait for the controller and stream the result.
+
+    location is a "lat,lon" string parsed from the CLM query params (or None),
+    used to resolve weather/season ambient context for the coaching rules.
     """
     MiraController = _get_mira_controller_class()
 
@@ -458,6 +551,13 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         _controllers[user_id] = controller
     controller = _controllers[user_id]
 
+    # Proactive ambient context (board #319 item 6 / audit Cluster A). Resolves
+    # weather + calendar_season into state.context so the coaching rules that READ
+    # them (mira_controller.py outfit scoring + coaching prompt) stop seeing the
+    # static "mild"/"current" defaults. Resolves on the first turn and re-resolves
+    # after 30 min; a no-op within the window. Silent + non-fatal.
+    await _refresh_ambient_if_stale(controller, user_id, location=location)
+
     # 2026-05-26: [PIPELINE] Stage 1 — session init. controller=new on first turn /
     # cold start; controller=reused on subsequent turns + Hume reconnects (cached
     # by user_id, so a fresh Hume chatId does not fragment the session).
@@ -509,6 +609,9 @@ async def chat_completions(request: Request):
         raise HTTPException(status_code=400, detail="Invalid CLM payload: expected {messages: [...]}")
     messages = body.get("messages", [])
     custom_session_id = request.query_params.get("custom_session_id")
+    # Frontend (useEuraLocation) appends lat / lon on the CLM URL. Parsed once here,
+    # threaded into the ambient-context resolve. Absent/malformed -> None (weather no-op).
+    location = _parse_location(request.query_params)
 
     # 2026-05-26: Log the RAW pre-fallback query param, clearly labeled. The
     # resolved session_id is logged separately in generate_live_response.
@@ -525,7 +628,7 @@ async def chat_completions(request: Request):
     if CLM_MODE == "echo":
         generator = generate_echo_response(messages, custom_session_id)
     else:
-        generator = generate_live_response(messages, custom_session_id)
+        generator = generate_live_response(messages, custom_session_id, location=location)
     return StreamingResponse(generator, media_type="text/event-stream")
 
 
