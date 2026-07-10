@@ -172,6 +172,117 @@ def test_pass_a_source_classification():
     assert classify_source("Wishlist Boutique", redirect) == "ok"
 
 
+def test_r2_pass_a_resale_platforms_drop():
+    # R2 Pass A: three platforms shipped into R1 validation feeds as "ok". All -> junk_resale
+    # (hard-dropped), not curated_resale (demoted-but-kept), so they actually leave the feed.
+    from services.mart.harness.domains import classify_source
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    assert classify_source("Whatnot", redirect) == "junk_resale"
+    assert classify_source("loopi", redirect) == "junk_resale"
+    assert classify_source("Reversible", redirect) == "junk_resale"
+    # Domain belt (fires only when SerpAPI exposes a real host); parent-suffix walk included.
+    assert classify_domain("whatnot.com") == "junk_resale"
+    assert classify_domain("reversible.com") == "junk_resale"
+    assert classify_domain("loopi.com") == "junk_resale"
+    assert classify_domain("shop.loopi.com") == "junk_resale"
+    # ...but a segment-lookalike must NOT match (suffix walk, never substring).
+    assert classify_domain("myloopi.com") == "ok"
+
+
+def test_r2_pass_a_reversible_never_matches_a_product_title():
+    """THE guard for the whole _SOURCE_ONLY_JUNK_RESALE design.
+
+    "reversible" is a common garment descriptor. In JUNK_RESALE_NAMES it would whole-word match
+    these real R1 products (name matching runs over source, brand AND title) and hard-drop them
+    from the feed. It must only ever match on the SOURCE field.
+    """
+    from services.mart.harness.domains import classify_source
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    assert classify_source("Huckberry", redirect, "Flint and Tinder", "Reversible Bomber Jacket") == "ok"
+    assert classify_source("Todd Snyder", redirect, "Todd Snyder", "Reversible Leather Belt") == "ok"
+    assert classify_source("Uniqlo", redirect, "Uniqlo", "Reversible Down Vest") == "ok"
+
+
+def test_r2_pass_a_source_only_match_is_case_and_suffix_tolerant():
+    # Unlike the GOAT override, the junk source-only set normalizes: SerpAPI's casing and its
+    # " - <seller>" suffix must not let a Reversible listing through.
+    from services.mart.harness.domains import classify_source
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    for src in ("reversible", "Reversible", "REVERSIBLE", " Reversible ", "Reversible - discount-gifts"):
+        assert classify_source(src, redirect) == "junk_resale", src
+    # Never a substring: a merchant that merely contains the token stays ok.
+    assert classify_source("Reversible Threads Co", redirect) == "ok"
+
+
+def test_r2_pass_a_scan_tiers_from_cd():
+    """The three extra platforms the R1 scan surfaced, tiered by CD (board id=5).
+
+    Each NAME entry is chosen from the field shape the R1 reports actually render, because the
+    domain belt rarely fires in production (Google redirect). marrkt renders brand="Marrkt";
+    arvadasurplus renders brand="Arvada Army Navy Surplus" — so the token is "arvada", NOT the
+    phrase "arvada surplus", which is not contiguous and would miss.
+    """
+    from services.mart.harness.domains import classify_source
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    assert classify_source("Marrkt", redirect) == "curated_resale"  # curated pre-owned: demoted, kept
+    assert classify_source("Google Shopping", redirect, "Marrkt", "Stone Island Overshirt") == "curated_resale"
+    assert classify_domain("marrkt.com") == "curated_resale"
+
+    assert classify_source("Arvada Army Navy Surplus", redirect) == "junk_resale"
+    assert classify_source("Messina Hembry Stock", redirect, "Puma", "Puma Track Jacket") == "junk_resale"
+    assert classify_domain("messinahembry.com") == "junk_resale"
+    assert classify_domain("arvadasurplus.com") == "junk_resale"
+
+
+def test_r2_pass_a_scan_tiers_do_not_misfire():
+    # "messina" alone is an Italian city and a plausible brand -> it is a PHRASE entry, not a token.
+    # "army surplus" is not an entry at all; only the town name "arvada" is.
+    from services.mart.harness.domains import classify_source
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    assert classify_source("Nordstrom", redirect, "Messina Denim Co", "Messina Slim Jean") == "ok"
+    assert classify_source("Todd Snyder", redirect, "Todd Snyder", "Army Surplus Field Jacket") == "ok"
+    assert classify_source("REI", redirect, "Marmot", "Marmot Precip Jacket") == "ok"
+
+
+def test_r2_pass_a_source_only_tolerates_missing_source():
+    # The new source-only check runs FIRST in classify_source, so it must survive the
+    # None/blank sources the shop + look paths pass when SerpAPI omits the merchant.
+    from services.mart.harness.domains import classify_source
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    assert classify_source(None, redirect) == "ok"
+    assert classify_source("", "") == "ok"
+    assert classify_source("   ", redirect) == "ok"
+    # ...and a None source must not mask a resale product_url.
+    assert classify_source(None, "https://poshmark.com/x") == "junk_resale"
+
+
+def test_r2_pass_a_aggregators_demote_without_a_brand_collision():
+    # lyst + simon are aggregators -> marketplace (demoted, never dropped).
+    from services.mart.harness.domains import classify_source
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    assert classify_domain("lyst.com") == "marketplace"
+    assert classify_source("Lyst", redirect) == "marketplace"
+    assert classify_domain("shop.simon.com") == "marketplace"
+    # "simon" is domain-ONLY: a name-set entry would whole-word match the brand Simon Miller.
+    assert classify_source("Nordstrom", redirect, "Simon Miller", "Simon Miller Trousers") == "ok"
+
+
+def test_r2_pass_a_leaves_goat_alone():
+    # The curated source-only override is untouched, and junk-first ordering can't shadow it.
+    from services.mart.harness.domains import classify_source
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    assert classify_source("GOAT", redirect) == "curated_resale"
+    assert classify_source("Huckberry", redirect, "", "Goat Suede Chelsea Boot") == "ok"
+
+
 def test_is_affiliate_link():
     assert is_affiliate_link("https://go.skimresources.com/?url=x")
     assert is_affiliate_link("https://shop.com/x?tag=eura-21")

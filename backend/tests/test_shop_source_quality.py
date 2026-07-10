@@ -196,3 +196,53 @@ async def test_shop_demotion_holds_after_taste_reorder(monkeypatch):
     cards = await rec.recommend_products("jacket", taste_identity="workwear rugged", resolve_links=False)
     sources = [c["source"] for c in cards]
     assert sources.index("Nordstrom") < sources.index("MensUSA")
+
+
+# --- R2 Pass A: the shared classifier reaches this surface too --------------------#
+# domains.py is the single source of truth, so classifying whatnot/reversible/loopi as
+# junk_resale changes the SHOP path as well as the feed. `_card` passes the product TITLE
+# into classify_source, which is exactly where a naive "reversible" name-set entry would
+# have mislabeled (and, via _apply_source_quality, dropped) a legitimate garment.
+
+_REDIRECT = "https://www.google.com/search?ibp=oshop&q=x"
+
+
+def _prod_named(title, brand, source):
+    """A product whose `source` is a merchant DISPLAY NAME behind a Google redirect — the
+    shape live SerpAPI actually returns, where the domain belt never fires."""
+    return Product.from_raw(
+        {
+            "product_id": title,
+            "title": title,
+            "brand": brand,
+            "price": "$120.00",
+            "currency": "USD",
+            "image_url": "https://img/x.jpg",
+            "product_url": _REDIRECT,
+            "source": source,
+            "rating": 4.5,
+            "reviews": 100,
+        }
+    )
+
+
+def test_r2_pass_a_platforms_drop_on_the_shop_path():
+    from services.mart.harness.engine import _apply_source_quality
+
+    clean = [_prod_named(f"Chore Coat {i}", "Todd Snyder", "Huckberry") for i in range(3)]
+    leaker = _prod_named("Bape Sta Sneaker", "Bape", "Reversible")
+    out = _apply_source_quality([leaker, *clean])
+    assert leaker not in out
+    assert len(out) == 3
+
+
+def test_r2_pass_a_does_not_mislabel_a_reversible_garment_on_the_shop_path():
+    # The marketplace -> resale. The garment descriptor in a title -> untouched.
+    assert _card_source_type("Bape Sta Sneaker", "Bape", "Reversible") == "resale"
+    assert _card_source_type("Supreme Puffy Jacket", "Supreme", "Whatnot") == "resale"
+    assert _card_source_type("Reversible Bomber Jacket", "Flint and Tinder", "Huckberry") == ""
+    assert _card_source_type("Reversible Leather Belt", "Todd Snyder", "Todd Snyder") == ""
+
+
+def _card_source_type(title, brand, source):
+    return rec._card(_prod_named(title, brand, source))["source_type"]
