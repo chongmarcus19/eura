@@ -25,7 +25,6 @@ methods/
 ├── rating.py                 (1097)  — score_outfit_from_photo / from_items (Vision)
 ├── retrieval.py                (594) — Item fetching, filtering, similarity search
 ├── closet_analysis.py        (1171) — Wardrobe analysis, gap detection
-├── wardrobe_integration.py   (1021) — Cross-category integration scoring
 ├── reverse_search.py           (757) — Reverse item search
 ├── reverse_search_config.py    (121) — Reverse search config
 ├── rejection_extractor.py      (223) — Extract rejection signals from user feedback
