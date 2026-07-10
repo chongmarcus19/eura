@@ -138,6 +138,49 @@ def contradicts_cut(text: str, target: str) -> bool:
     return all((d := cut_distance(c, target)) is not None and d >= _CONTRADICTION_STEPS for c in named)
 
 
+# The retailer phrase to append to a SEARCH query to POSITIVELY steer toward a canonical cut. Used
+# when a user's taste re-points a rule's fit_default to their own (looser) cut (CD Pass B): arming
+# the post-fetch guard alone isn't enough, because `_apply_fit_guard`'s min_results backfill floor
+# would re-admit the very straight results it dropped — the query itself has to ask for the loose
+# cut so the pool comes back correct. One phrase per canonical cut; keep it a plain restatement of
+# the cut, the same discipline as CUT_SYNONYMS (a new cut belongs in CUT_ORDER, its phrase here).
+CUT_QUERY_HINT: dict[str, str] = {
+    "skinny": "skinny",
+    "slim": "slim fit",
+    "slim_tapered": "tapered",
+    "straight": "straight fit",
+    "relaxed": "relaxed fit",
+    "wide": "wide leg",
+}
+
+
+def query_hint_for(cut: str) -> str:
+    """The SEARCH-query phrase for a canonical cut (e.g. 'wide' -> 'wide leg'), '' if not a cut."""
+    return CUT_QUERY_HINT.get(cut, "")
+
+
+def looser_taste_cut(taste: str, rule_default: str) -> str | None:
+    """The single cut a user's taste asks for when it is strictly LOOSER than a rule's default — the
+    cut to re-point fit_default toward (CD Pass B). Returns None when the taste is silent, names more
+    than one cut (ambiguous), names a cut that is NOT looser than the default, or the default isn't a
+    canonical cut.
+
+    Directional on purpose: re-steering only toward the loose side is what lets a 'baggy' user arm
+    the guard for `wide`, while a 'skinny' user does NOT re-arm it toward a dated cut — that tight
+    side stays governed by the rule's `exclude_terms` trend floor, never by a taste-driven steer."""
+    di = _CUT_INDEX.get(rule_default)
+    if di is None:
+        return None
+    named = cuts_in_text(taste)
+    if len(named) != 1:
+        return None
+    cut = next(iter(named))
+    ci = _CUT_INDEX.get(cut)
+    if ci is None or ci <= di:
+        return None
+    return cut
+
+
 # How a brand/garment runs relative to its label size — for brand-graph fit_profiles.
 SIZING: frozenset[str] = frozenset(
     {
