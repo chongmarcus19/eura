@@ -16,7 +16,7 @@ import { AppState, AppStateStatus } from "react-native";
 import NativeAudio, { type AudioEventPayload } from "../../modules/audio";
 import { ensureValidToken } from "../services/api/auth.service";
 import { API_BASE_URL } from "../services/api/config";
-import { useEuraLocation, type EuraLocation } from "./useEuraLocation";
+import { readCachedLocation } from "./useEuraLocation";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 export type AgentState = "idle" | "listening" | "thinking" | "speaking";
@@ -60,16 +60,6 @@ export function useHumeEVI(): UseHumeEVIReturn {
 
   const wsRef = useRef<WebSocket | null>(null);
   const isConnectingRef = useRef(false);
-
-  // Location awareness — cached coords (never prompts; useEuraLocation hydrates from
-  // AsyncStorage on mount). Threaded into the CLM connection URL so the backend can
-  // resolve weather/season ambient context. Held in a ref so connect()'s identity
-  // doesn't churn as coords hydrate. Null (no cache / permission denied) → omitted.
-  const { location: euraLocation } = useEuraLocation();
-  const locationRef = useRef<EuraLocation | null>(null);
-  useEffect(() => {
-    locationRef.current = euraLocation;
-  }, [euraLocation]);
   const audioListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
   const errorListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
 
@@ -144,9 +134,11 @@ export function useHumeEVI(): UseHumeEVIReturn {
       // Build WebSocket URL with API key and config. Hume forwards socket query
       // params through to our custom language model endpoint, so append the cached
       // lat/lon — the backend CLM reads them (parse_location) to resolve weather.
-      // Omitted when there's no cached location (permission denied / not yet asked).
+      // Read imperatively (not via hook state) so the mount-time pre-connect doesn't
+      // race the location cache's async hydration. Omitted when there's no fresh
+      // cached fix (permission denied / not yet asked / stale).
       let wsUrl = `${HUME_EVI_WS_URL}?api_key=${HUME_API_KEY}&config_id=${HUME_CONFIG_ID}`;
-      const loc = locationRef.current;
+      const loc = await readCachedLocation();
       if (loc) {
         wsUrl += `&lat=${loc.latitude.toFixed(4)}&lon=${loc.longitude.toFixed(4)}`;
       }

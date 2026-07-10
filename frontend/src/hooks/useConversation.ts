@@ -2,10 +2,10 @@
  * useConversation — manages chat state for Text Mode
  */
 
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useRef } from "react";
 import { conversationService } from "../services/api/conversation.service";
 import type { Message, MessageAttachment } from "../services/api/types";
-import { useEuraLocation } from "./useEuraLocation";
+import { readCachedLocation } from "./useEuraLocation";
 
 interface UseConversationReturn {
   conversationId: string | null;
@@ -29,16 +29,6 @@ export function useConversation(): UseConversationReturn {
   const conversationIdRef = useRef<string | null>(null);
   const startingRef = useRef(false);
 
-  // Location awareness — cached "lat,lon" (never prompts). Passed as context.location
-  // on conversation start so the backend resolves weather/season ambient context for
-  // the text path. Held in a ref so startNewConversation's identity stays stable; null
-  // (no cache / permission denied) → omitted.
-  const { location, asBackendString } = useEuraLocation();
-  const locationStrRef = useRef<string | null>(null);
-  useEffect(() => {
-    locationStrRef.current = asBackendString();
-  }, [location, asBackendString]);
-
   const startNewConversation = useCallback(async () => {
     if (startingRef.current) return; // Prevent race from rapid taps
     startingRef.current = true;
@@ -49,9 +39,13 @@ export function useConversation(): UseConversationReturn {
     setIsLoading(true);
     setError(null);
     try {
-      const loc = locationStrRef.current;
+      // Cached coords (never prompts) → context.location so the backend resolves
+      // weather/season ambient context for the text path. Read imperatively at start
+      // time; omitted when there's no fresh cached fix (denied / not asked / stale).
+      const loc = await readCachedLocation();
+      const location = loc ? `${loc.latitude.toFixed(4)},${loc.longitude.toFixed(4)}` : null;
       const result = await conversationService.startConversation(
-        loc ? { context: { location: loc } } : undefined,
+        location ? { context: { location } } : undefined,
       );
       const conv = result.conversation;
       conversationIdRef.current = conv.id;
