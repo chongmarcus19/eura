@@ -30,7 +30,6 @@ from api.schemas import (
     ScheduleOutfitRequest,
     UpdateOutfitRequest,
     VisualizeOutfitByItemsRequest,
-    VisualizeOutfitRequest,
     VisualizeOutfitResponse,
 )
 from methods.generation import USE_STYLING_PROFILE, create_outfit
@@ -1207,41 +1206,6 @@ import base64
 # ============================================
 # VISUALIZATION ENDPOINTS
 # ============================================
-
-
-@router.post("/visualize", response_model=VisualizeOutfitResponse)
-async def visualize_outfit_endpoint(
-    request: VisualizeOutfitRequest, current_user: dict = Depends(get_current_user)
-) -> dict[str, Any]:
-    """
-    Generate a visualization of an outfit on a mannequin.
-
-    Takes garment images (base64) and composites them onto a mannequin
-    using AI image generation.
-    """
-    logger.info(
-        f"Visualization request: {len(request.garments)} garments (user: {current_user.get('user_id') if current_user else 'anonymous'})"
-    )
-
-    if not request.garments:
-        return {"success": False, "image": None, "error": "No garments provided"}
-
-    # Convert to format expected by visualization method
-    garment_data = [{"image": g.image, "category": g.category} for g in request.garments]
-
-    # Generate visualization using the method
-    result = visualize_outfit(
-        garment_images=garment_data,
-        mannequin_gender=request.mannequin_gender,
-        mannequin_body_type=request.mannequin_body_type,
-    )
-
-    if not result["success"]:
-        logger.error(f"Visualization failed: {result['error']}")
-        return {"success": False, "image": None, "error": result["error"]}
-
-    logger.info(f"Visualization successful: {len(result['image_bytes'])} bytes")
-    return {"success": True, "image": result["image"], "error": None}
 
 
 @router.post("/visualize-items", response_model=VisualizeOutfitResponse)
