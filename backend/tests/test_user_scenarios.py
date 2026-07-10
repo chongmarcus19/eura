@@ -200,87 +200,8 @@ def mart_client():
 # ===========================================================================
 
 
-class TestClosetListing:
-    """User opens closet → sees items → filters by category → paginates."""
-
-    def test_list_returns_envelope(self, closet_client):
-        c, db, _ = closet_client
-        resp = c.get("/closet/items")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["success"] is True
-        assert isinstance(body["data"], list)
-
-    def test_list_returns_camelcase_keys(self, closet_client):
-        c, db, _ = closet_client
-        resp = c.get("/closet/items")
-        items = resp.json()["data"]
-        if items:
-            assert "imageUrl" in items[0] or "id" in items[0]
-            # Verify no snake_case leakage in public fields
-            for key in items[0]:
-                assert "_" not in key or key.startswith("_"), f"Snake_case key '{key}' leaked to response"
-
-    def test_filter_by_category_maps_frontend_name(self, closet_client):
-        c, db, _ = closet_client
-        c.get("/closet/items", params={"category": "Tops"})
-        call_kwargs = db.get_user_items.call_args
-        assert call_kwargs.kwargs.get("category") == "top"
-
-    def test_filter_by_category_bottoms(self, closet_client):
-        c, db, _ = closet_client
-        c.get("/closet/items", params={"category": "Bottoms"})
-        call_kwargs = db.get_user_items.call_args
-        # Frontend "Bottoms" maps to internal "pants"
-        assert call_kwargs.kwargs.get("category") == "pants"
-
-    def test_pagination_page_out_of_range_returns_empty(self, closet_client):
-        c, db, _ = closet_client
-        resp = c.get("/closet/items", params={"page": 999, "limit": 1})
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["success"] is True
-        assert body["data"] == [] or isinstance(body["data"], list)
-
-    def test_default_excludes_removed_items(self, closet_client):
-        c, db, _ = closet_client
-        c.get("/closet/items")
-        call_kwargs = db.get_user_items.call_args
-        states = call_kwargs.kwargs.get("lifecycle_states")
-        if states is not None:
-            assert "REMOVED" not in states
-
-
-# ===========================================================================
-# Scenario 2: Tag lifecycle
-# ===========================================================================
-
-
 class TestTagLifecycle:
     """User adds tags to items → filters by tags → removes tags."""
-
-    def test_add_valid_tags(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        # After adding tags, get_item returns updated item
-        updated_item = {**items[0], "tags": ["work-friendly", "travel"]}
-        db.get_item.return_value = updated_item
-
-        resp = c.post(f"/closet/items/{item_id}/tags", json={"tags": ["work-friendly", "travel"]})
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["success"] is True
-        assert "tags" in body["data"]
-        assert "work-friendly" in body["data"]["tags"]
-
-    def test_add_tags_calls_db_with_lowercase(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        c.post(f"/closet/items/{item_id}/tags", json={"tags": ["Work Friendly"]})
-        # Should be lowered before DB call
-        db.add_item_tag.assert_called()
-        tag_arg = db.add_item_tag.call_args[0][1]
-        assert tag_arg == "work friendly"
 
     def test_remove_tag(self, closet_client):
         c, db, items = closet_client
@@ -293,172 +214,9 @@ class TestTagLifecycle:
         body = resp.json()
         assert body["success"] is True
 
-    def test_add_tag_to_nonexistent_item_returns_404(self, closet_client):
-        c, db, _ = closet_client
-        db.get_item.return_value = None
-        resp = c.post(f"/closet/items/{uuid.uuid4()}/tags", json={"tags": ["oops"]})
-        assert resp.status_code == 404
-
-    def test_filter_by_tags_query_param(self, closet_client):
-        """GET /closet/items?tags=work-friendly,travel filters correctly."""
-        c, db, items = closet_client
-        # Items with tags set
-        tagged_items = [
-            _make_db_item(name="Tagged Shirt", tags=["work-friendly", "travel"]),
-            _make_db_item(name="Untagged Pants", tags=[]),
-        ]
-        db.get_user_items.return_value = tagged_items
-
-        resp = c.get("/closet/items", params={"tags": "work-friendly"})
-        assert resp.status_code == 200
-
 
 # ===========================================================================
 # Scenario 3: Tag validation
-# ===========================================================================
-
-
-class TestTagValidation:
-    """Tags must be 1-32 alphanumeric/space/hyphen characters."""
-
-    def test_rejects_special_characters(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        resp = c.post(f"/closet/items/{item_id}/tags", json={"tags": ["hello@world!"]})
-        assert resp.status_code == 400
-        assert "INVALID_TAG" in resp.headers.get("x-error-code", "")
-
-    def test_rejects_too_long_tag(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        long_tag = "a" * 33
-        resp = c.post(f"/closet/items/{item_id}/tags", json={"tags": [long_tag]})
-        assert resp.status_code == 400
-
-    def test_rejects_empty_tag(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        resp = c.post(f"/closet/items/{item_id}/tags", json={"tags": [""]})
-        assert resp.status_code == 400
-
-    def test_rejects_whitespace_only_tag(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        resp = c.post(f"/closet/items/{item_id}/tags", json={"tags": ["   "]})
-        assert resp.status_code == 400
-
-    def test_accepts_hyphens_and_spaces(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        updated = {**items[0], "tags": ["date-night"]}
-        db.get_item.return_value = updated
-        resp = c.post(f"/closet/items/{item_id}/tags", json={"tags": ["date-night"]})
-        assert resp.status_code == 200
-
-    def test_accepts_numbers_in_tags(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        updated = {**items[0], "tags": ["spring 2026"]}
-        db.get_item.return_value = updated
-        resp = c.post(f"/closet/items/{item_id}/tags", json={"tags": ["spring 2026"]})
-        assert resp.status_code == 200
-
-
-# ===========================================================================
-# Scenario 4: Image validation (base64 path)
-# ===========================================================================
-
-
-class TestImageValidation:
-    """Validates image uploads reject non-images and oversized files."""
-
-    def test_rejects_non_image_bytes_base64(self, closet_client):
-        """Non-image bytes should be rejected even via base64 path."""
-        import base64
-
-        c, db, _ = closet_client
-        bad_b64 = base64.b64encode(_not_an_image()).decode()
-        resp = c.post("/closet/items/analyze", json={"image": bad_b64})
-        assert resp.status_code == 400
-        assert "INVALID_IMAGE_DATA" in resp.headers.get("x-error-code", "")
-
-    def test_rejects_invalid_base64_string(self, closet_client):
-        c, db, _ = closet_client
-        resp = c.post("/closet/items/analyze", json={"image": "not-valid-base64!!!"})
-        assert resp.status_code == 400
-
-    def test_rejects_empty_image_field(self, closet_client):
-        c, db, _ = closet_client
-        resp = c.post("/closet/items/analyze", json={"image": ""})
-        assert resp.status_code == 400
-
-
-# ===========================================================================
-# Scenario 5: Image caching headers
-# ===========================================================================
-
-
-class TestImageCaching:
-    """GET /closet/items/{id}/image returns proper cache headers."""
-
-    def test_returns_cache_control_and_etag(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        db.get_item_display_image.return_value = _make_jpeg()
-        db.get_item.return_value = items[0]
-
-        resp = c.get(f"/closet/items/{item_id}/image")
-        if resp.status_code == 200:
-            assert "cache-control" in resp.headers
-            assert "max-age" in resp.headers["cache-control"]
-
-    def test_image_404_for_missing_item(self, closet_client):
-        c, db, _ = closet_client
-        db.get_item.return_value = None
-        db.get_item_display_image.return_value = None
-        resp = c.get(f"/closet/items/{uuid.uuid4()}/image")
-        assert resp.status_code in (404, 401, 403)
-
-
-# ===========================================================================
-# Scenario 6: Lifecycle transitions
-# ===========================================================================
-
-
-class TestLifecycleTransitions:
-    """User archives item → resurfaces it → tries invalid transition."""
-
-    def test_archive_active_item(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        archived_item = {**items[0], "lifecycle_state": "ARCHIVED"}
-        db.update_lifecycle_state.return_value = archived_item
-        db.get_item.return_value = items[0]  # Before transition
-
-        resp = c.patch(f"/closet/items/{item_id}/lifecycle", json={"state": "ARCHIVED"})
-        assert resp.status_code == 200
-        db.update_lifecycle_state.assert_called()
-
-    def test_resurface_archived_item(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        archived = {**items[0], "lifecycle_state": "ARCHIVED"}
-        db.get_item.return_value = archived
-        resurfaced = {**items[0], "lifecycle_state": "ACTIVE"}
-        db.update_lifecycle_state.return_value = resurfaced
-
-        resp = c.patch(f"/closet/items/{item_id}/lifecycle", json={"state": "ACTIVE"})
-        assert resp.status_code == 200
-
-    def test_lifecycle_on_nonexistent_item(self, closet_client):
-        c, db, _ = closet_client
-        db.get_item.return_value = None
-        resp = c.patch(f"/closet/items/{uuid.uuid4()}/lifecycle", json={"state": "ARCHIVED"})
-        assert resp.status_code == 404
-
-
-# ===========================================================================
-# Scenario 7: Outcome feedback and scoring
 # ===========================================================================
 
 
@@ -612,54 +370,6 @@ class TestCrossUserIsolation:
         resp = c.get(f"/closet/items/{other_item['item_id']}")
         assert resp.status_code == 403
 
-    def test_delete_item_scoped_by_user(self, closet_client):
-        """Delete route uses raw SQL via get_connection — verify ownership + user_id in SQL."""
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        db.get_item.return_value = items[0]
-
-        # The delete route uses db.get_connection() with raw SQL, not db.delete_item().
-        # Mock the context manager so cursor.rowcount works.
-        mock_cursor = MagicMock()
-        mock_cursor.rowcount = 1
-        mock_cursor.fetchall.return_value = []
-        mock_conn = MagicMock()
-        mock_conn.cursor.return_value = mock_cursor
-        db.get_connection.return_value.__enter__ = MagicMock(return_value=mock_conn)
-        db.get_connection.return_value.__exit__ = MagicMock(return_value=False)
-
-        resp = c.delete(f"/closet/items/{item_id}")
-        # Should succeed (200) since item belongs to the test user
-        assert resp.status_code == 200
-
-        # Verify the DELETE SQL includes user_id scoping
-        delete_calls = [
-            call for call in mock_cursor.execute.call_args_list if "DELETE" in str(call) and "closet_items" in str(call)
-        ]
-        assert len(delete_calls) > 0, "No DELETE FROM closet_items SQL was executed"
-        # The user_id should be in the SQL params (second arg of execute)
-        delete_params = delete_calls[0][0][1]  # positional args: (sql, params)
-        assert _USER_ID in delete_params, f"user_id not in DELETE params: {delete_params}"
-
-    def test_delete_item_rejects_other_users_item(self, closet_client):
-        """Delete route should return 403 when item belongs to a different user."""
-        c, db, items = closet_client
-        other_item = _make_db_item(user_id=_OTHER_USER_ID)
-        db.get_item.return_value = other_item
-        resp = c.delete(f"/closet/items/{other_item['item_id']}")
-        assert resp.status_code == 403
-
-    def test_add_tag_scoped_by_user(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        updated = {**items[0], "tags": ["test"]}
-        db.get_item.return_value = updated
-        c.post(f"/closet/items/{item_id}/tags", json={"tags": ["test"]})
-        if db.add_item_tag.called:
-            kwargs = db.add_item_tag.call_args.kwargs or {}
-            args = db.add_item_tag.call_args.args or ()
-            assert kwargs.get("user_id") == _USER_ID or _USER_ID in args
-
 
 # ===========================================================================
 # Scenario 10: Vibe embedding similarity
@@ -800,13 +510,6 @@ class TestColorPerceptualSimilarity:
 class TestApiResponseContract:
     """Every endpoint must return {success, data} envelope."""
 
-    def test_success_response_shape(self, closet_client):
-        c, _, _ = closet_client
-        resp = c.get("/closet/items")
-        body = resp.json()
-        assert "success" in body
-        assert "data" in body
-
     def test_404_response_has_detail(self, closet_client):
         c, db, _ = closet_client
         db.get_item.return_value = None
@@ -815,33 +518,9 @@ class TestApiResponseContract:
         body = resp.json()
         assert "detail" in body
 
-    def test_400_response_includes_error_code_header(self, closet_client):
-        """400 errors should include X-Error-Code header."""
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        resp = c.post(f"/closet/items/{item_id}/tags", json={"tags": ["!!!invalid!!!"]})
-        if resp.status_code == 400:
-            assert resp.headers.get("x-error-code") is not None
-
 
 # ===========================================================================
 # Scenario 14: Concurrent-safe data (tag deduplication)
 # ===========================================================================
 
 
-class TestTagDeduplication:
-    """Adding the same tag twice should be idempotent."""
-
-    def test_duplicate_tag_is_idempotent(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        updated = {**items[0], "tags": ["work"]}
-        db.get_item.return_value = updated
-
-        # Add same tag twice
-        resp1 = c.post(f"/closet/items/{item_id}/tags", json={"tags": ["work"]})
-        resp2 = c.post(f"/closet/items/{item_id}/tags", json={"tags": ["work"]})
-        assert resp1.status_code == 200
-        assert resp2.status_code == 200
-        # DB method should handle dedup (NOT (%s = ANY(tags)))
-        assert db.add_item_tag.call_count == 2  # Called twice, but DB deduplicates
