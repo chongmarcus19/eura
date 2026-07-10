@@ -77,7 +77,6 @@ from api.routes import (
     daily_snaps_router,
     hume_router,
     mart_router,
-    memories_router,
     outfits_router,
     photo_grading_router,
     pinterest_router,
@@ -447,7 +446,6 @@ app.include_router(conversation_router)
 app.include_router(daily_snaps_router)
 app.include_router(hume_router)
 app.include_router(mart_router)
-app.include_router(memories_router)
 app.include_router(outfits_router)
 app.include_router(photo_grading_router)
 app.include_router(pinterest_router)
