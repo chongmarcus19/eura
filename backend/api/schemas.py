@@ -182,7 +182,6 @@ class UserResponse(BaseModel):
     id: str
     email: str
     name: str
-    avatar: str | None = None
     style_profile: StyleProfile | None = Field(None, alias="styleProfile")
     preferences: UserPreferences
     stats: UserStats | None = None
@@ -244,7 +243,6 @@ class UpdateProfileRequest(BaseModel):
     """Update user profile request"""
 
     name: str | None = Field(None, max_length=255)
-    avatar: str | None = None
     style_profile: StyleProfile | None = Field(None, alias="styleProfile")
     preferences: UserPreferences | None = None
 

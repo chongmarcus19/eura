@@ -39,7 +39,6 @@ _FAKE_DB_USER = {
     "user_id": _USER_ID,
     "email": _EMAIL,
     "name": _NAME,
-    "avatar": None,
     "preferences": {},
     "created_at": _NOW,
     "updated_at": _NOW,

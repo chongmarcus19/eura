@@ -56,7 +56,7 @@ async def update_profile(
     """
     Update the current user's profile.
 
-    Allows updating name, avatar, style profile, and preferences.
+    Allows updating name, style profile, and preferences.
     Only provided fields are updated.
     """
     # Prepare update data
@@ -83,7 +83,6 @@ async def update_profile(
     updated_user = user_model.update_user(
         user_id=current_user["user_id"],
         name=request.name,
-        avatar=request.avatar,
         style_profile=style_profile,
         preferences=preferences,
     )

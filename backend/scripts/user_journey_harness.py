@@ -122,7 +122,7 @@ def _fetch_distilled(db: ClosetDatabase, session_id: str) -> dict | None:
             """
             SELECT occasion, items_worn, decisions_made, outcome,
                    taste_signals, preference_facts, life_facts, what_worked,
-                   turn_count, distilled_at
+                   distilled_at
             FROM distilled_sessions WHERE session_id = %s
             """,
             (session_id,),

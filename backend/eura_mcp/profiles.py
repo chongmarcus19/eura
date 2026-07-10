@@ -274,7 +274,6 @@ def _insert_distilled_session(
     life_facts: list | None,
     what_worked: list | None,
     age_seconds: int,
-    turn_count: int | None = None,
 ) -> None:
     """Insert one distilled_sessions row. session_embedding is left NULL (Tier-2
     episodic recall not exercised). distilled_at is offset so multiple rows order
@@ -283,9 +282,9 @@ def _insert_distilled_session(
         """
         INSERT INTO distilled_sessions (
             session_id, user_id, occasion, items_worn, outcome, taste_signals,
-            preference_facts, life_facts, what_worked, turn_count, distilled_at
+            preference_facts, life_facts, what_worked, distilled_at
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,
                 NOW() - (%s * interval '1 second'))
         """,
         (
@@ -298,7 +297,6 @@ def _insert_distilled_session(
             Json(preference_facts or []),
             Json(life_facts or []),
             Json(what_worked or []),
-            turn_count,
             age_seconds,
         ),
     )
@@ -400,7 +398,6 @@ def seed_profile(
                 life_facts=s.get("life_facts") or [],
                 what_worked=s.get("what_worked") or [],
                 age_seconds=age,
-                turn_count=s.get("turn_count"),
             )
 
     _write_inert_state(user_uuid, lifecycle_state)
