@@ -286,16 +286,6 @@ async def remove_favorite_brand(
 # Analytics events
 # ---------------------------------------------------------------------------
 
-VALID_EVENT_TYPES = {
-    "impression",
-    "card_click",
-    "modal_close",
-    "like",
-    "unlike",
-    "buy_click",
-}
-MAX_BATCH_SIZE = 50
-
 
 class MartEvent(BaseModel):
     event_type: str
@@ -303,33 +293,6 @@ class MartEvent(BaseModel):
     gap_id: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     timestamp: str | None = None
-
-
-class MartEventsRequest(BaseModel):
-    events: list[MartEvent]
-
-
-@router.post("/events")
-async def log_mart_events(
-    body: MartEventsRequest,
-    current_user: dict = Depends(get_current_user),
-) -> dict[str, Any]:
-    """Batch-log analytics events. Always returns 200 — analytics must never break the client."""
-    user_id = current_user["user_id"]
-
-    valid_events = [
-        e.dict() for e in body.events[:MAX_BATCH_SIZE] if e.event_type in VALID_EVENT_TYPES and e.product_id
-    ]
-
-    if not valid_events:
-        return {"success": True, "data": {"inserted": 0}}
-
-    try:
-        count = db.insert_mart_events(user_id, valid_events)
-        return {"success": True, "data": {"inserted": count}}
-    except Exception as e:
-        logger.error(f"[Mart] Analytics insert failed for user={user_id[:8]}: {e}")
-        return {"success": True, "data": {"inserted": 0}}
 
 
 # ---------------------------------------------------------------------------
