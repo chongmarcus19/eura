@@ -22,7 +22,6 @@ import {
   type BridgeOutfitResponse,
   type BridgeSwapResponse,
 } from "../services/api/bridge.service";
-import { getClosetCount } from "../services/api/closet.service";
 import { generateOutfit, recordOutcome } from "../services/api/outfit.service";
 import { trackItemSwap } from "../services/api/tracking.service";
 import type { ClothingItem } from "../services/api/types";
@@ -324,21 +323,9 @@ export function usePostOnboardingBridge(
         hasPalette: !!navPalette,
       });
 
-      // Not from onboarding? Check if return visit with few items.
+      // Not from onboarding? Bridge stays inactive — no closet gating.
       if (!fromOnboarding) {
-        try {
-          const count = await getClosetCount();
-          if (!cancelled) {
-            setClosetCount(count);
-            if (count >= 5) {
-              setPhase("inactive");
-            } else {
-              setPhase("inactive");
-            }
-          }
-        } catch {
-          if (!cancelled) setPhase("inactive");
-        }
+        if (!cancelled) setPhase("inactive");
         return;
       }
 
@@ -725,7 +712,7 @@ export function usePostOnboardingBridge(
   }, [aestheticPicks]);
 
   // Ref to always hold the latest generateRealOutfit — avoids stale closure
-  // in onItemsAdded which is passed to useAddMode (doesn't re-init on every render)
+  // in onItemsAdded (kept on the bridge return; doesn't re-init on every render)
   const generateRealOutfitRef = useRef(generateRealOutfit);
   generateRealOutfitRef.current = generateRealOutfit;
 

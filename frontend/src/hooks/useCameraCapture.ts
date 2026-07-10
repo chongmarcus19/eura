@@ -1,10 +1,6 @@
 import { useState, useCallback, useRef } from "react";
 import * as FileSystem from "expo-file-system/legacy";
 import { gradePhoto, PhotoGradeMetric } from "../services/api/photoGrading.service";
-import { analyzeAndAddItems, directAddItem } from "../services/api/closet.service";
-import { logDailySnap } from "../services/api/dailySnap.service";
-import { ApiError } from "../services/api/client";
-import type { BackgroundProcessing } from "../components/AddModePill";
 
 /** Resize image to max 1500px on longest side before upload (downscale only). */
 async function resizeForUpload(uri: string): Promise<string> {
@@ -81,7 +77,7 @@ function getGradeTier(score: number): "good" | "okay" | "poor" {
   return "poor";
 }
 
-export interface UseAddModeReturn {
+export interface UseCameraCaptureReturn {
   photos: CapturedPhoto[];
   canCapture: boolean;
   remainingSlots: number;
@@ -96,32 +92,16 @@ export interface UseAddModeReturn {
   updateOriginalFromUri: (captureId: string, originalUri: string) => void;
   replacePhoto: (oldCaptureId: string, newBase64: string, newCaptureId: string) => void;
   removePhoto: (id: string) => void;
-  commitPhotos: () => void;
   getPhotosBase64: () => Promise<{ photos: { uri: string; base64: string }[]; skipped: number }>;
   clearPhotos: () => void;
-  backgroundProcessing: BackgroundProcessing;
-  dismissPill: () => void;
 }
 
-export interface UseAddModeOptions {
-  /** Called after each successful analyzeAndAddItems call with returned items. */
-  onItemsAdded?: (items: import("../services/api/types").ClothingItem[]) => void;
-}
-
-export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
+export function useCameraCapture(): UseCameraCaptureReturn {
   const [photos, setPhotos] = useState<CapturedPhoto[]>([]);
-  const [backgroundProcessing, setBackgroundProcessing] = useState<BackgroundProcessing>({
-    isActive: false,
-    totalPhotos: 0,
-    completedPhotos: 0,
-    totalItemsAdded: 0,
-    failedPhotos: 0,
-    status: "processing",
-  });
 
   // Only count manual photos (no captureId) against the limit — auto-captured items are unlimited
   const manualPhotoCount = photos.filter((p) => !p.captureId).length;
-  const canCapture = manualPhotoCount < MAX_PHOTOS && !backgroundProcessing.isActive;
+  const canCapture = manualPhotoCount < MAX_PHOTOS;
 
   const addPhoto = useCallback((uri: string, options?: { skipGrading?: boolean }) => {
     const photoId = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -389,105 +369,6 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     return { photos: results, skipped };
   }, [photos]);
 
-  const commitPhotos = useCallback(() => {
-    if (photos.length === 0) return;
-
-    const photosToProcess = [...photos];
-    setPhotos([]);
-    setBackgroundProcessing({
-      isActive: true,
-      totalPhotos: photosToProcess.length,
-      completedPhotos: 0,
-      totalItemsAdded: 0,
-      failedPhotos: 0,
-      status: "processing",
-    });
-
-    // Background processing loop
-    (async () => {
-      let totalItemsAdded = 0;
-      let failedPhotos = 0;
-
-      for (let i = 0; i < photosToProcess.length; i++) {
-        const photo = photosToProcess[i];
-
-        // Use original frame if available (better quality), then resize
-        const sourceUri = photo.originalUri || photo.uri;
-        const resizedUri = await resizeForUpload(sourceUri);
-
-        const MAX_RETRIES = 3;
-        let succeeded = false;
-        for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
-          try {
-            if (photo.embedding && photo.autoCategory) {
-              // Auto-mode item — direct ingest, skip re-segmentation
-              const base64 = await FileSystem.readAsStringAsync(photo.uri, {
-                encoding: FileSystem.EncodingType.Base64,
-              });
-              const result = await directAddItem(base64, photo.autoCategory, photo.embedding);
-              totalItemsAdded += result.count;
-              options?.onItemsAdded?.(result.items);
-            } else {
-              // Manual photo — full analysis pipeline
-              const result = await analyzeAndAddItems(resizedUri);
-              totalItemsAdded += result.count;
-              options?.onItemsAdded?.(result.items);
-            }
-            succeeded = true;
-            break;
-          } catch (err: unknown) {
-            // Only retry on 5xx server errors, not 4xx client errors
-            const is5xx = err instanceof ApiError && err.statusCode >= 500 && err.statusCode < 600;
-            if (!is5xx || attempt === MAX_RETRIES - 1) {
-              failedPhotos++;
-              break;
-            }
-            // Exponential backoff: 1s, 2s, 4s with ±25% jitter
-            const baseDelay = 1000 * Math.pow(2, attempt);
-            const jitter = baseDelay * 0.25 * (Math.random() * 2 - 1);
-            await new Promise((resolve) => setTimeout(resolve, baseDelay + jitter));
-          }
-        }
-
-        setBackgroundProcessing((prev) => ({
-          ...prev,
-          completedPhotos: i + 1,
-          totalItemsAdded,
-          failedPhotos,
-        }));
-      }
-
-      // Clean up temp files
-      for (const photo of photosToProcess) {
-        FileSystem.deleteAsync(photo.uri, { idempotent: true }).catch(() => {});
-        if (photo.originalUri) {
-          FileSystem.deleteAsync(photo.originalUri, { idempotent: true }).catch(() => {});
-        }
-      }
-
-      // Log daily snap (fire-and-forget — don't block on failure)
-      if (totalItemsAdded > 0) {
-        logDailySnap().catch(() => {});
-      }
-
-      setBackgroundProcessing((prev) => ({
-        ...prev,
-        status: failedPhotos > 0 ? "partial_failure" : "success",
-      }));
-    })();
-  }, [photos]);
-
-  const dismissPill = useCallback(() => {
-    setBackgroundProcessing({
-      isActive: false,
-      totalPhotos: 0,
-      completedPhotos: 0,
-      totalItemsAdded: 0,
-      failedPhotos: 0,
-      status: "processing",
-    });
-  }, []);
-
   return {
     photos,
     canCapture,
@@ -498,10 +379,7 @@ export function useAddMode(options?: UseAddModeOptions): UseAddModeReturn {
     updateOriginalFromUri,
     replacePhoto,
     removePhoto,
-    commitPhotos,
     getPhotosBase64,
     clearPhotos,
-    backgroundProcessing,
-    dismissPill,
   };
 }
