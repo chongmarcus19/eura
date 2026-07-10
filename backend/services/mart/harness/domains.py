@@ -120,10 +120,35 @@ LOW_CREDIBILITY_DOMAINS: frozenset[str] = frozenset({"shein.com"})
 # `product_url` as a Google-Shopping redirect — the real host is never visible, so a
 # domain-only check misses everything (the #237 looks bug). Name-matching mirrors the
 # is_value_brand / is_known_dropship machinery.
+# whatnot / reversible / loopi added R2 Pass A — all three shipped into R1 validation feeds as
+# "ok" (live-selling auction, resale marketplace, UK secondhand consignment respectively).
 JUNK_RESALE_DOMAINS: frozenset[str] = frozenset(
-    {"ebay.com", "ebay.co.uk", "poshmark.com", "mercari.com", "depop.com", "vinted.com"}
+    {
+        "ebay.com",
+        "ebay.co.uk",
+        "poshmark.com",
+        "mercari.com",
+        "depop.com",
+        "vinted.com",
+        "whatnot.com",
+        "reversible.com",
+        "loopi.com",
+    }
 )
-JUNK_RESALE_NAMES: frozenset[str] = frozenset({"ebay", "poshmark", "mercari", "depop", "vinted"})
+# "reversible" is deliberately ABSENT here — see _SOURCE_ONLY_JUNK_RESALE below. "whatnot" and
+# "loopi" are safe: neither is an English word that appears in a garment title or brand.
+JUNK_RESALE_NAMES: frozenset[str] = frozenset({"ebay", "poshmark", "mercari", "depop", "vinted", "whatnot", "loopi"})
+
+# Junk-resale merchants matched ONLY on the source field — never via the (source, brand, title)
+# name matcher — because the token is a common garment DESCRIPTOR. "Reversible" (the resale
+# marketplace) vs "Reversible Bomber Jacket" / "Reversible Leather Belt" / "Reversible Down Vest",
+# all real R1 products from Huckberry, Todd Snyder and Uniqlo. A NAME-set entry would whole-word
+# match those titles and HARD-DROP them from the feed. Same hazard as GOAT, opposite tier.
+#
+# Unlike _SOURCE_ONLY_CURATED_RESALE this matches NORMALIZED (lowercase + " - " prefix), reusing
+# the shape of recommend._is_low_credibility, so "reversible" / "REVERSIBLE" / "Reversible - Seller"
+# all land. Still source-field-only, so product titles remain untouched.
+_SOURCE_ONLY_JUNK_RESALE: frozenset[str] = frozenset({"reversible"})
 
 # StockX + GOAT added Problem 8 R2 (authenticated sneaker/streetwear consignment — curated,
 # not junk). GOAT is kept OUT of CURATED_RESALE_NAMES: a bare "goat" merchant-name token would
@@ -157,15 +182,20 @@ _SOURCE_ONLY_CURATED_RESALE: frozenset[str] = frozenset({"GOAT"})
 # lives in the JUNK/CURATED_RESALE sets above; what remains is mixed 1st/3rd-party where the
 # brand-direct or a legit retailer is common. NAME set added (CD #240 Q2) for the same
 # display-name blind spot.
+# lyst + simon added R2 Pass A: aggregators, not retailers — the user lands on an interstitial,
+# not the store. `simon.com` covers shop.simon.com via classify_domain's parent-suffix walk, and
+# is domain-ONLY: a bare "simon" name token would whole-word match the brand Simon Miller.
 MARKETPLACE_DOMAINS: frozenset[str] = frozenset(
     {
         "etsy.com",
         "amazon.com",
         "amazon.co.uk",
         "walmart.com",
+        "lyst.com",
+        "simon.com",
     }
 )
-MARKETPLACE_NAMES: frozenset[str] = frozenset({"amazon", "walmart", "etsy"})
+MARKETPLACE_NAMES: frozenset[str] = frozenset({"amazon", "walmart", "etsy", "lyst"})
 
 # Substrings that signal an affiliate-wrapped / tracked link. Used by the link
 # axis to check whether monetization is in place. Phase 1 (pre-wrapper) expects
@@ -256,11 +286,16 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
     'marketplace', 'ok'.
     Known-scam storefronts stay a separate hard override (`is_known_dropship`), not here.
     """
-    # Source-field-ONLY exact overrides (P8 polish). Some resale merchants can't go in the
-    # NAME set because the token also appears in product titles — "GOAT" the marketplace vs
-    # "goat" leather. Live SerpAPI never exposes goat.com (the product_url is a Google-Shopping
-    # redirect), so the domain belt below never fires; this exact, case-sensitive source-field
-    # match is what actually recognizes a GOAT listing, without any title-collision risk.
+    # Source-field-ONLY overrides. Some resale merchants can't go in the NAME set because the
+    # token also appears in product titles — "GOAT" the marketplace vs "goat" leather;
+    # "Reversible" the marketplace vs a reversible jacket. Live SerpAPI never exposes their real
+    # host (the product_url is a Google-Shopping redirect), so the domain belt below never fires;
+    # these source-field matches are what actually recognize such a listing, with no title risk.
+    #
+    # JUNK is checked FIRST: the two sets are disjoint today, so ordering can't change any
+    # verdict, but a hard DROP must outrank a mere DEMOTE if they ever overlap.
+    if _matches_source_only(source, _SOURCE_ONLY_JUNK_RESALE):
+        return "junk_resale"
     if (source or "").strip() in _SOURCE_ONLY_CURATED_RESALE:
         return "curated_resale"
     verdict = classify_domain(source)
@@ -309,6 +344,20 @@ def _matches_name_set(fields: tuple[str, ...], names: frozenset[str]) -> bool:
             elif name in tokens:
                 return True
     return False
+
+
+def _matches_source_only(source: str, names: frozenset[str]) -> bool:
+    """True if the SOURCE field alone names a merchant in `names`. Case-insensitive, and
+    tolerant of the seller suffix SerpAPI appends ("Reversible - discount-gifts" -> "reversible").
+    Never looks at brand or title, so a merchant token that doubles as a garment descriptor
+    ("reversible") can be blocked without touching legitimate products. Mirrors the exact/
+    prefix-before-" - " matching in recommend._is_low_credibility. Never a substring match."""
+    if not isinstance(source, str):
+        return False
+    norm = source.strip().lower()
+    if not norm:
+        return False
+    return norm in names or norm.split(" - ", 1)[0].strip() in names
 
 
 def is_known_dropship(*fields: str) -> bool:
