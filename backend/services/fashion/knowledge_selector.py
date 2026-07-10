@@ -279,12 +279,15 @@ def _derive_coaching_moment(context: dict[str, Any]) -> str:
     turn 1.
     """
     intent = context.get("intent")
-    fsm_state = context.get("current_state")
+    # FSM state values are lowercase (`EuraState.*.value`, e.g. "coaching_clothing"); the
+    # live doors pass `self.fsm.state.value`. Compare case-insensitively so a differently
+    # cased state (or an uppercase enum NAME) still matches (C9 casing fix).
+    fsm_state = (context.get("current_state") or "").lower()
     camera_active = bool(context.get("camera_active", False))
 
     if intent in _OUTFIT_CHECK_INTENTS:
         return "outfit_check"
-    if fsm_state == "COACHING_CLOTHING" and camera_active:
+    if fsm_state == "coaching_clothing" and camera_active:
         return "outfit_check"
 
     transcript = (context.get("transcript") or "").lower()
@@ -319,13 +322,17 @@ def _allowed_coaching_surfaces(fsm_state: str | None) -> set[str] | None:
     None = no surface filter (every entry passes). Entries with no
     coaching_surface always pass the filter.
     """
-    if fsm_state == "COACHING_CLOTHING":
+    # FSM state values are lowercase (EuraState.*.value); normalize so a differently
+    # cased state still matches (C9 casing fix — this filter was silently dead in prod
+    # because callers pass "coaching_clothing" while the literals were uppercase).
+    fsm_state = fsm_state.lower() if isinstance(fsm_state, str) else fsm_state
+    if fsm_state == "coaching_clothing":
         return {"clothing", "footwear"}
-    if fsm_state == "COACHING_ACCESSORIES":
+    if fsm_state == "coaching_accessories":
         return {"accessories"}
-    if fsm_state == "COACHING_GROOMING":
+    if fsm_state == "coaching_grooming":
         return {"grooming"}
-    if fsm_state == "BUILDING_OUTFIT":
+    if fsm_state == "building_outfit":
         return {"clothing", "footwear", "occasion", "accessories"}
     return None
 
@@ -635,7 +642,8 @@ def _score_entry(
     # multiplier ranks mirror_fix/planning above cultural_context/education
     # in those cases without changing the camera-on outfit_check path.
     actionability_bias = 1.0
-    if current_state in _ACTIVE_COACHING_STATES and entry_act is not None:
+    _cur = current_state.lower() if isinstance(current_state, str) else current_state
+    if _cur in _ACTIVE_COACHING_STATES and entry_act is not None:
         actionability_bias = _ACTIONABILITY_FSM_MULTIPLIERS.get(entry_act, 1.0)
 
     # Surface mismatch soft penalty (see comment on entry_surfaces filter).
@@ -692,7 +700,8 @@ _TASTE_MATCH_BOOST: float = 1.3
 # entries (e.g. blundstone_chelsea_wearability_loop) ranking above on-topic
 # planning entries (date_outfit_calibration_sweet_spot) in those cases — this
 # closes the gap softly without changing the existing hard filter.
-_ACTIVE_COACHING_STATES: frozenset[str] = frozenset({"COACHING_CLOTHING", "COACHING_ACCESSORIES", "COACHING_GROOMING"})
+# Lowercase to match `EuraState.*.value` (the doors pass `self.fsm.state.value`); C9 casing fix.
+_ACTIVE_COACHING_STATES: frozenset[str] = frozenset({"coaching_clothing", "coaching_accessories", "coaching_grooming"})
 
 _ACTIONABILITY_FSM_MULTIPLIERS: dict[str, float] = {
     "mirror_fix": 1.5,

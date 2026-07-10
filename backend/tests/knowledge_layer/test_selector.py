@@ -24,8 +24,12 @@ from pathlib import Path
 
 import pytest
 
-# Make `backend/` importable when running pytest from the repo root.
+# Make `backend/` importable when running pytest from the repo root, and this test's
+# own directory importable so `scenarios` resolves as a bare module. `tests/` is not a
+# package (no __init__.py), so `from tests.knowledge_layer.scenarios import ...` fails to
+# collect; import `scenarios` directly instead.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from services.fashion.knowledge_selector import (  # noqa: E402
     _score_entry,
@@ -33,7 +37,7 @@ from services.fashion.knowledge_selector import (  # noqa: E402
     select_knowledge,
 )
 from services.fashion.knowledge_store import get_entries  # noqa: E402
-from tests.knowledge_layer.scenarios import (  # noqa: E402
+from scenarios import (  # noqa: E402
     ACTIONABILITY_FILTER_CASES,
     BRAND_LOOKUP_CASES,
     COACHING_SURFACE_CASES,
@@ -291,6 +295,31 @@ def test_coaching_surface_filter(fsm_state, expected_surfaces, corpus_has_select
 
 
 # ---------------------------------------------------------------------------
+# 1.3b State-casing regression (C9) — the doors pass `EuraState.*.value` (lowercase);
+# the selector must match those, not only the uppercase enum-name form the scenario
+# fixtures happen to use. This pins the *production* casing so the filter can't silently
+# go dead again (it was returning None for every real turn).
+# ---------------------------------------------------------------------------
+
+
+def test_state_casing_is_normalized_for_prod_lowercase():
+    from services.fashion.knowledge_selector import (
+        _allowed_coaching_surfaces,
+        _derive_coaching_moment,
+    )
+
+    # Lowercase (what mira_controller passes via self.fsm.state.value) must match,
+    # identically to the uppercase form the scenario fixtures use.
+    assert _allowed_coaching_surfaces("coaching_clothing") == {"clothing", "footwear"}
+    assert _allowed_coaching_surfaces("COACHING_CLOTHING") == {"clothing", "footwear"}
+    assert _allowed_coaching_surfaces("building_outfit") == {"clothing", "footwear", "occasion", "accessories"}
+    assert _allowed_coaching_surfaces(None) is None
+
+    # Camera-on COACHING_CLOTHING must resolve to outfit_check on the lowercase prod value.
+    assert _derive_coaching_moment({"current_state": "coaching_clothing", "camera_active": True}) == "outfit_check"
+
+
+# ---------------------------------------------------------------------------
 # 1.4 Brand graph lookup (delegated to brand-graph integration test file)
 # ---------------------------------------------------------------------------
 # Kept here as a duplicate quick-check so test_selector.py can also fail loudly
@@ -357,6 +386,13 @@ def test_selector_p99_under_10ms(tmp_path):
     Writes a small json record of the percentiles to tests/knowledge_layer/
     raw_responses/ so the report generator can pick it up. Failing here means
     the corpus or selector has degraded past the contract."""
+    # Warm up the one-time memoized state (corpus load + `_corpus_idf`) with an untimed
+    # call first — otherwise the first sample carries the ~20ms cold-start cost and becomes
+    # the p99, which measures warmup rather than the steady-state per-turn latency this
+    # test is contracted on. p50/p95 already exclude that single spike; the warmup makes
+    # p99 measure the same steady state deterministically.
+    select_knowledge({"transcript": PERFORMANCE_TRANSCRIPTS[0], "modality": "voice"})
+
     samples_ms: list[float] = []
     for i in range(100):
         transcript = PERFORMANCE_TRANSCRIPTS[i % len(PERFORMANCE_TRANSCRIPTS)]
