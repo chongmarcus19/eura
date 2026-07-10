@@ -406,6 +406,17 @@ def test_resolve_look_junk_resale_only_role_goes_uncovered():
     assert res["set"]["complete"] is False
 
 
+def test_apply_source_quality_backfill_divergence():
+    # CD Pass C: the look path passes allow_backfill=False (hard drop); the feed/shop paths keep
+    # the default allow_backfill=True (floor keeps a slot filled). Pin BOTH on the same junk-only
+    # pool so flipping either default is caught. Junk = an eBay P2P listing.
+    from services.mart.harness.engine import Product, _apply_source_quality
+
+    junk_only = [Product.from_raw(_raw("secondhand watch", source="ebay.com"))]
+    assert _apply_source_quality(junk_only, min_results=1, allow_backfill=False) == []  # look path
+    assert len(_apply_source_quality(junk_only, min_results=1)) == 1  # default (feed/shop): floor keeps it
+
+
 def test_resolve_look_keeps_clean_source_over_junk_resale():
     # C3 control: when a clean retailer coexists with the junk resale, the clean one is picked
     # (the junk is dropped) — the role stays covered.
