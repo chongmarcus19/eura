@@ -93,6 +93,20 @@ _PERSONAS: dict[str, Persona] = {
             owns_warm=["carpenter pants", "brown flannel", "white tee", "brown boots", "chore jacket"],
             owns_cold=["brown boots", "chore jacket", "carpenter pants"],
         ),
+        # CD Pass C (C2): the first WOMENS persona. All authored looks are mens, so the gender
+        # filter leaves Ava zero look candidates -> a standalone-only feed (looks_count 0), which
+        # is the intended v1 behavior ("no look beats a wrong-gender look"). She exists so that
+        # path is validatable end-to-end and reusable for future womens-look rounds.
+        Persona(
+            persona_id="ava",
+            name="Ava",
+            gender="women",
+            taste_identity="minimalist, clean, elevated basics",
+            preferences=["clean lines", "neutral tones"],
+            rejections=["logos", "fussy"],
+            owns_warm=["black trousers", "white tee", "trench coat", "white sneakers", "silk blouse"],
+            owns_cold=["white tee", "white sneakers", "black trousers"],
+        ),
     ]
 }
 

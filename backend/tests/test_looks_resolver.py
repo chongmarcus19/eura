@@ -382,6 +382,53 @@ def test_resolve_look_uncovered_required_role_marks_incomplete():
     assert res["set"]["required_covered"] == 2 and res["set"]["required_total"] == 3
 
 
+def test_resolve_look_junk_resale_only_role_goes_uncovered():
+    # CD Pass C (C3): a role whose ONLY candidate is a random-reseller P2P listing (eBay) must
+    # go UNCOVERED, not ship a stranger's secondhand listing (the R1 eBay-watch leak). Look roles
+    # resolve with allow_backfill=False, so the source-quality DROP is hard — no floor re-admit.
+    lk = _look(
+        roles=[
+            {
+                "slot": "feet",
+                "canonical_category": "boots",
+                "descriptor": "boots",
+                "required": True,
+                "eura_pov": "x",
+            }
+        ]
+    )
+    fake = _fake_search([_raw("secondhand boots", source="ebay.com")])
+    res = asyncio.run(
+        resolve_look(lk, taste_identity="x", tier="accessible", config="raw_serpapi", search_fn=fake, with_taste=False)
+    )
+    feet = res["roles"][0]
+    assert feet["covered"] is False and feet["product"] is None  # dropped, not floor-backfilled
+    assert res["set"]["complete"] is False
+
+
+def test_resolve_look_keeps_clean_source_over_junk_resale():
+    # C3 control: when a clean retailer coexists with the junk resale, the clean one is picked
+    # (the junk is dropped) — the role stays covered.
+    lk = _look(
+        roles=[
+            {
+                "slot": "feet",
+                "canonical_category": "boots",
+                "descriptor": "boots",
+                "required": True,
+                "eura_pov": "x",
+            }
+        ]
+    )
+    fake = _fake_search([_raw("resale boots", source="ebay.com"), _raw("nordstrom boots", source="nordstrom.com")])
+    res = asyncio.run(
+        resolve_look(lk, taste_identity="x", tier="accessible", config="raw_serpapi", search_fn=fake, with_taste=False)
+    )
+    feet = res["roles"][0]
+    assert feet["covered"] is True
+    assert "nordstrom" in feet["product"]["title"]
+
+
 def test_resolve_look_optional_role_uncovered_still_complete():
     lk = _look()
     lk.roles[3].descriptor = "zzz belt"  # accent is OPTIONAL -> empty shouldn't break completeness

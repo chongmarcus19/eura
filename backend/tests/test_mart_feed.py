@@ -335,7 +335,12 @@ def test_feed_show_mode_opens_browser_and_returns_board(monkeypatch):
 
 def test_personas_are_the_buildloop_roster_with_cold_warm_tiers():
     ids = {p["persona_id"] for p in list_personas()}
-    assert ids == {"marcus", "dev", "theo", "cole"}  # the canonical build-loop roster
+    # the canonical build-loop roster is 4 mens personas; CD Pass C (C2) added `ava` (womens)
+    # so the gender-filtered look path (all authored looks are mens -> zero looks for her) is
+    # validatable end-to-end.
+    assert ids == {"marcus", "dev", "theo", "cole", "ava"}
+    assert get_persona("ava").gender == "women"  # the only womens persona
+    assert {get_persona(p).gender for p in ("marcus", "dev", "theo", "cole")} == {"men"}
     theo = get_persona("theo")
     cold = theo.profile("cold")
     warm = theo.profile("warm")
