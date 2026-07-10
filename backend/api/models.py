@@ -658,6 +658,50 @@ class UserModel:
             )
             return cursor.rowcount > 0
 
+    def set_onboarding_gender(self, user_id: str, gender: str) -> bool:
+        """Persist the onboarding gender pick to BOTH backend gender reads (convergence
+        Cluster A — the onboarding write was the gap; every user's gender_preference was NULL).
+
+        Two separate reads, two targets, one atomic write:
+          - ``users.gender_preference`` — the coaching-context / persona read (mira_controller,
+            eura_persona, the coaching prompt). Stored VERBATIM as the onboarding id
+            ("womenswear"/"menswear"/"both-fluid"): eura_persona already branches on the raw
+            "womenswear" form, so this is the shape those readers expect.
+          - ``users.known_facts.clothing_gender`` — the mart/shop gender lane (chat_handlers
+            reads it through ``normalize_gender``). Stored NORMALIZED ("men"/"women"). Merged
+            into the flat known_facts JSON without clobbering other identity facts.
+
+        "both-fluid" normalizes to "" → clothing_gender is deliberately LEFT UNSET so the shop
+        lane keeps its men-first launch default; a later conversation cue can still set it.
+        Idempotent; returns False if no users row matched (so a lost write is visible, not silent)."""
+        from services.mart.garment_vocab import normalize_gender
+
+        gp = (gender or "").strip()
+        if not gp:
+            return False
+        clothing_gender = normalize_gender(gp)  # "men"/"women"; "" for both-fluid/unknown
+        now = datetime.now(timezone.utc)
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            if clothing_gender:
+                cursor.execute(
+                    """
+                    UPDATE users
+                    SET gender_preference = %s,
+                        known_facts = COALESCE(known_facts, '{}'::jsonb)
+                                      || jsonb_build_object('clothing_gender', %s::text),
+                        updated_at = %s
+                    WHERE user_id = %s
+                    """,
+                    (gp, clothing_gender, now, user_id),
+                )
+            else:
+                cursor.execute(
+                    "UPDATE users SET gender_preference = %s, updated_at = %s WHERE user_id = %s",
+                    (gp, now, user_id),
+                )
+            return cursor.rowcount > 0
+
     def set_color_palette_completed(self, user_id: str) -> bool:
         """Mark color palette step as completed. Idempotent."""
         with self.db.get_connection() as conn:

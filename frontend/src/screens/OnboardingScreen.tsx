@@ -86,7 +86,7 @@ export function OnboardingScreen() {
     (async () => {
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
-          await onboardingService.completeOnboarding();
+          await onboardingService.completeOnboarding(selectedGender);
           return;
         } catch (err) {
           if (attempt < 3) await new Promise((r) => setTimeout(r, 1000 * attempt));
