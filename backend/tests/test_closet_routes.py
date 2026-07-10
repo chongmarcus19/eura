@@ -347,11 +347,13 @@ class TestRetiredClosetFirstRoutes:
         assert (method, path) in mounted, f"retained route was deleted: {method} {path}"
 
     def test_compatibility_engine_survives_its_routes(self):
-        """The graph ENGINE is live via coaching; only its REST surface was retired.
+        """The graph ENGINE module stays importable; only its REST surface was retired.
 
-        chat_handlers._handle_fashion_question imports get_connectivity_stats and
-        get_orphan_items in-process (dispatched at mira_controller.py's handler map).
-        Deleting the routes must not have taken the engine with them.
+        The chat_handlers._handle_fashion_question read of get_connectivity_stats /
+        get_orphan_items was removed in the convergence cleanup (board #319 item 1) —
+        the precomputed-edge graph is a closet-first relic, so no coaching path reads
+        it today. The module itself is left intact; deleting the routes must not have
+        taken the engine with them.
         """
         from services.compatibility import (
             compute_edges_for_item,
