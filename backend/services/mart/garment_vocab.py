@@ -252,12 +252,24 @@ _GARMENT_FAMILY: dict[str, str] = {
 }
 
 
+# GARMENT_NOUNS stores these three as PLURAL-ONLY (jeans/shorts/trousers) — their singulars are
+# absent, and _norm only depluralizes when the singular is in the set. So a title written in the
+# SINGULAR ("Straight Jean", "Pleated Trouser") matched no noun and keyed '' — a silent cap
+# bypass (board id=7: two jeans shipped). Normalize the singular to the plural key here, in
+# canonical_garment's own helper, so GARMENT_NOUNS (shared with first_garment_noun / the intent
+# classifier / _clean_shop_query) is untouched. Only these three need it; chinos already carries
+# both 'chino' and 'chinos', which is why it never had the bug.
+_GARMENT_SINGULAR: dict[str, str] = {"jean": "jeans", "short": "shorts", "trouser": "trousers"}
+
+
 def _garment_base(tok: str) -> str:
-    """The GARMENT_NOUN `tok` denotes, singularized — or '' if it names none."""
+    """The GARMENT_NOUN `tok` denotes, singularized to its canonical key — or '' if none."""
     if tok in GARMENT_NOUNS:
         return _norm(tok)
     base = tok[:-1] if tok.endswith("s") else tok
-    return base if base in GARMENT_NOUNS else ""
+    if base in GARMENT_NOUNS:
+        return base
+    return _GARMENT_SINGULAR.get(tok, "")
 
 
 def _garment_in_token(tok: str) -> str:

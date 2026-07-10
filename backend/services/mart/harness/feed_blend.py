@@ -137,7 +137,16 @@ def _item_entry(item: dict[str, Any]) -> dict[str, Any]:
     the standalone items and the backfill reserves pass through, so the per-garment cap and the
     backfill that honors it read the same key. `category` can't serve: it is `need.category`, a
     coarse label the need generator stamped, not an attribute of the product that came back."""
-    return {"type": ITEM_ENTRY, **item, "garment": canonical_garment(item.get("title") or "")}
+    title = item.get("title") or ""
+    garment = canonical_garment(title)
+    if title and not garment:
+        # An empty key silently bypasses the per-garment cap (the item competes on score alone).
+        # Usually correct — accessories with no garment noun (wallet, tote, socks) — but it is
+        # also how a garment we FAILED to key slips a duplicate through: board id=7, a singular
+        # "Straight Jean" keyed '' while "Selvedge Jeans" keyed 'jeans'. Debug-level so a dup is
+        # greppable after the fact, without spamming the legitimate accessory case.
+        logger.debug("garment_key_empty: title=%r bypasses the per-garment cap", title)
+    return {"type": ITEM_ENTRY, **item, "garment": garment}
 
 
 # ---------------------------------------------------------------------------

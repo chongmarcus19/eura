@@ -120,6 +120,38 @@ def test_a_modifier_noun_is_never_mapped_to_a_family():
     assert canonical_garment("Cotton Crewneck") == canonical_garment("Merino Wool Sweater") == "sweater"
 
 
+@pytest.mark.parametrize(
+    ("plural", "singular", "expected"),
+    [
+        ("Taylor Stitch Selvedge Jeans", "Tommy Hilfiger Straight Jean", "jeans"),
+        ("Patagonia Cargo Shorts", "Bonobos Chino Short", "shorts"),
+        ("Wool Flannel Trousers", "Pleated Trouser", "trousers"),
+    ],
+)
+def test_plural_only_nouns_key_the_same_in_either_spelling(plural, singular, expected):
+    """Board id=7: GARMENT_NOUNS stores jeans/shorts/trousers plural-only, so a title in the
+    SINGULAR ("Straight Jean") keyed '' and slipped past the per-garment cap while the plural
+    keyed 'jeans'. Both spellings must now produce the same key.
+    """
+    assert canonical_garment(plural) == expected
+    assert canonical_garment(singular) == expected
+    assert canonical_garment(plural) == canonical_garment(singular)
+
+
+def test_singular_short_is_not_mislabeled_as_the_earlier_noun():
+    # Extra teeth on the shorts case: before the fix the invisible singular 'short' let
+    # head-final fall back to 'chino', so "Chino Short" wrongly keyed as a chino.
+    assert canonical_garment("Chino Short") == "shorts"
+    assert canonical_garment("Chino Short") != canonical_garment("Slim Fit Chino")
+
+
+def test_short_as_an_adjective_does_not_hijack_the_key():
+    # "short" only wins when it is the last garment-ish token (i.e. actually means shorts).
+    # As a leading adjective, head-final keeps the real head noun.
+    assert canonical_garment("Short Sleeve Henley") == "henley"
+    assert canonical_garment("Short Trench Coat") == "coat"
+
+
 def test_pants_and_trousers_stay_distinct():
     # Cargo pants and tailored trousers are different garments; no family entry joins them.
     assert canonical_garment("Cargo Pants") != canonical_garment("Slim Fit Trousers")

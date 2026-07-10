@@ -760,6 +760,35 @@ def test_no_repeat_skip_does_not_consume_a_garment_slot():
     assert out["short_reasons"] == {"exclude": 1}  # attributed to the window, not the garment cap
 
 
+def test_singular_and_plural_jeans_cap_each_other_end_to_end():
+    # Board id=7 in the assembler: the two real Theo titles (one plural "Jeans", one singular
+    # "Jean") must now share the key `jeans`, so the cap drops the second.
+    items = [
+        _g_item("Taylor Stitch Mens Rigid Organic Selvedge Jeans", 0.95, "Taylor Stitch", "n1", "denim"),
+        _g_item("Tommy Hilfiger Mens Selvedge Regular Straight Jean", 0.93, "Tommy Hilfiger", "n2", "denim"),
+    ]
+    assert [it["garment"] for it in items] == ["jeans", "jeans"]
+    out = assemble_blend([], items, looks_count=0, standalone_count=3, max_per_garment=1)
+    assert len(out["items"]) == 1
+    assert out["short_reasons"]["garment_cap"] == 1
+
+
+def test_item_entry_logs_a_debug_line_only_for_a_titled_but_unkeyed_item(caplog):
+    # Observability for the silent-bypass class (board id=7): a non-empty title that keys ''
+    # is greppable at DEBUG, without spamming the legitimate no-garment accessory... actually
+    # the accessory IS the case we log; the point is we do NOT log keyed items or blank titles.
+    import logging
+
+    with caplog.at_level(logging.DEBUG, logger="services.mart.harness.feed_blend"):
+        _prod_item_entry({"title": "Leather Wallet"})  # titled, no garment noun -> logs
+        _prod_item_entry({"title": "Tommy Hilfiger Straight Jean"})  # now keys 'jeans' -> no log
+        _prod_item_entry({"title": "A&F Merino Sweater"})  # keyed -> no log
+        _prod_item_entry({"title": ""})  # blank -> no log
+    empties = [r for r in caplog.records if "garment_key_empty" in r.getMessage()]
+    assert len(empties) == 1
+    assert "Leather Wallet" in empties[0].getMessage()
+
+
 def test_garment_cap_ships_short_when_every_candidate_shares_a_garment():
     # The accepted regression: reserves are a need's OWN runner-ups, so they share its garment
     # and cannot refill the slot it lost. A homogeneous need set ships short — attributed, not silent.
