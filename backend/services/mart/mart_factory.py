@@ -115,9 +115,10 @@ def build_mart_for_user(user_id: str, *, db: Any = None, state: dict[str, Any] |
     is the caller's `users.mart_state` read (None first open). The route persists
     `Mart.snapshot()["ledger"]` back after `ensure_feed()`.
 
-    Deliberately does NOT read `user_favorite_brands`: that list is hand-curated through a
-    brand-picker UI, and manual curation is the closet-first friction the product rejects.
-    Eura learns brand affinity IMPLICITLY instead — a positive signal on a card resolves to the
+    Does not read any hand-curated favorite-brands list: manual curation is the closet-first
+    friction the product rejects, so the brand-picker UI + `user_favorite_brands` table were
+    removed (convergence PR D). Eura learns brand affinity IMPLICITLY instead — a positive
+    signal on a card resolves to the
     item's brand and increments the ledger's `toward` (mart.py `_resolve_card` / `apply_signal`),
     which `effective_profile()` projects into the engine's graph-prefer boost. That is the one
     brand channel; it lands with Slice 2's feedback endpoints."""
