@@ -177,7 +177,7 @@ def shape_query(query: str, category: str, gender: str, *, taste: str = "") -> S
     matched = rules_for(category, gender)
     if not matched:
         return ShapedQuery(query=query)
-    from services.fashion.fit_vocab import contradicts_cut
+    from services.fashion.fit_vocab import contradicts_cut, looser_taste_cut, query_hint_for
 
     excludes: list[str] = []
     hints: list[str] = []
@@ -190,6 +190,18 @@ def shape_query(query: str, category: str, gender: str, *, taste: str = "") -> S
         # The user's own words beat the category default when they name an opposing cut.
         if r.fit_default and contradicts_cut(taste, r.fit_default):
             suppressed.append(r.rule_id)
+            # Directional re-steer (CD Pass B): when the taste names a single LOOSER cut, re-point
+            # the default to it and steer the query toward it — arming the fit guard for the user's
+            # OWN silhouette instead of leaving it disarmed (fit_default=None had let a straight jean
+            # survive a baggy user, since the guard is gated on a non-None default). A tighter or
+            # ambiguous taste returns None here and falls through to a plain suppression: the tight
+            # side stays governed by the rule's exclude_terms trend floor, never a taste-driven steer.
+            retarget = looser_taste_cut(taste, r.fit_default)
+            if retarget is not None:
+                if hint := query_hint_for(retarget):
+                    hints.append(hint)
+                if fit_default is None:
+                    fit_default = retarget
             continue
         if r.query_hint:
             hints.append(r.query_hint)
