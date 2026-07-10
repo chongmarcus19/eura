@@ -18,9 +18,15 @@ export async function getOnboardingStatus(): Promise<OnboardingStatus> {
 /**
  * Mark onboarding as complete. Idempotent.
  * Called when the user finishes or skips through the onboarding flow.
+ *
+ * `gender` is the onboarding presentation pick (the GENDER_OPTIONS id —
+ * "womenswear"/"menswear"/"both-fluid", not the label). When present it's PUT as
+ * the body so the backend persists it to both gender reads (convergence Cluster A);
+ * absent keeps the original no-body behavior.
  */
-export async function completeOnboarding(): Promise<OnboardingStatus> {
-  const response = await http.put<{ data: OnboardingStatus }>("/user/onboarding-status");
+export async function completeOnboarding(gender?: string | null): Promise<OnboardingStatus> {
+  const body = gender ? { gender } : undefined;
+  const response = await http.put<{ data: OnboardingStatus }>("/user/onboarding-status", body);
   return (response as any).data ?? response;
 }
 
