@@ -252,6 +252,40 @@ _GARMENT_FAMILY: dict[str, str] = {
 }
 
 
+def _garment_base(tok: str) -> str:
+    """The GARMENT_NOUN `tok` denotes, singularized — or '' if it names none."""
+    if tok in GARMENT_NOUNS:
+        return _norm(tok)
+    base = tok[:-1] if tok.endswith("s") else tok
+    return base if base in GARMENT_NOUNS else ""
+
+
+def _garment_in_token(tok: str) -> str:
+    """The garment a single `_TOKEN_RE` token denotes, resolving hyphenated compounds.
+
+    `_TOKEN_RE` keeps hyphens inside a token, which is what `first_garment_noun` needs (the
+    vocabulary contains "t-shirt"). But retailers hyphenate freely — "Sweater-Neck",
+    "Crew-Neck", "Button-Down" — and a bare `tok in GARMENT_NOUNS` misses all of them, so the
+    item gets an empty key and silently bypasses the per-garment cap.
+
+    Three attempts, in order. The whole token FIRST, or the fix would break the vocabulary's own
+    hyphenated nouns: splitting "t-shirt" yields "shirt", which would collide every tee with
+    every oxford shirt. Then the de-hyphenated join ("crew-neck" -> "crewneck", a real noun).
+    Then the parts, last match winning, because compounds are head-final ("shirt-jacket" is a
+    jacket). Resolved here rather than in `_TOKEN_RE`, which is shared with the intent
+    classifier and `_clean_shop_query`.
+    """
+    hit = _garment_base(tok)
+    if hit or "-" not in tok:
+        return hit
+    hit = _garment_base(tok.replace("-", ""))
+    if hit:
+        return hit
+    for part in tok.split("-"):
+        hit = _garment_base(part) or hit
+    return hit
+
+
 def canonical_garment(text: str) -> str:
     """The garment FAMILY `text` names — a cross-brand dedup key — or '' if none.
 
@@ -268,12 +302,7 @@ def canonical_garment(text: str) -> str:
         return ""
     found = ""
     for tok in _TOKEN_RE.findall(text.lower()):
-        if tok in GARMENT_NOUNS:
-            found = _norm(tok)
-            continue
-        base = tok[:-1] if tok.endswith("s") else tok
-        if base in GARMENT_NOUNS:
-            found = base
+        found = _garment_in_token(tok) or found
     return _GARMENT_FAMILY.get(found, found)
 
 

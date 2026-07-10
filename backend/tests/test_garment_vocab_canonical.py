@@ -49,13 +49,49 @@ from services.mart.garment_vocab import canonical_garment, first_garment_noun
         # `knit` is NOT mapped to sweater — it is a modifier, not a head noun. See
         # test_a_modifier_noun_is_never_mapped_to_a_family.
         ("Lambswool Knit", "knit"),
+        # Hyphenated compounds. _TOKEN_RE keeps the hyphen inside the token, so a bare
+        # `tok in GARMENT_NOUNS` used to miss all of these and hand back an empty key.
+        ("Banana Republic Merino Crew Sweater-Neck", "sweater"),
+        ("Merino Crew-Neck", "sweater"),
+        ("Wool Mock-Neck", "sweater"),
+        ("Quarter-Zip Sweater", "sweater"),
+        ("Flannel Over-Shirt", "overshirt"),
+        ("Nike Sweat-Shirt", "sweatshirt"),
+        ("Oxford Cloth Button-Down", "oxford"),
         # No garment noun -> no key. Such items are never capped.
         ("Leather Wallet", ""),
+        ("Half-Zip Pullover", ""),
         ("", ""),
     ],
 )
 def test_canonical_garment_keys(title: str, expected: str) -> None:
     assert canonical_garment(title) == expected
+
+
+def test_hyphen_bypass_is_closed():
+    """CD's R2 Pass A regression: Theo shipped two merino crew sweaters because
+    "Sweater-Neck" is one hyphenated token, matched no garment noun, and an empty key is
+    never capped. The two titles must now share a key.
+    """
+    assert canonical_garment("Banana Republic Merino Crew Sweater-Neck") == "sweater"
+    assert canonical_garment("A&F Merino Crew Sweater") == canonical_garment("Banana Republic Merino Crew Sweater-Neck")
+
+
+def test_hyphen_handling_preserves_the_vocabularys_own_hyphenated_nouns():
+    """Why the fix is not "split the tokenizer on hyphens".
+
+    "t-shirt" IS a GARMENT_NOUN and a _GARMENT_FAMILY key. A naive split yields "shirt",
+    which would key every tee as a shirt and collide it with an oxford shirt. The whole token
+    must be tried before any splitting.
+    """
+    assert canonical_garment("Uniqlo Cotton T-Shirt") == "tee"
+    assert canonical_garment("Everlane T-Shirts") == "tee"
+    assert canonical_garment("Uniqlo Cotton T-Shirt") != canonical_garment("Brooks Brothers Oxford Shirt")
+
+
+def test_hyphenated_compound_is_head_final_too():
+    # Within a compound the LAST matching part wins, same rule as across the title.
+    assert canonical_garment("Wool Shirt-Jacket") == "jacket"
 
 
 def test_no_cross_garment_collapse_for_ambiguous_head_nouns():
