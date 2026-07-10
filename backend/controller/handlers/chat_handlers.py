@@ -775,8 +775,6 @@ class ChatHandlersMixin:
                 try:
                     from collections import Counter
 
-                    from services.compatibility import get_connectivity_stats, get_orphan_items
-
                     items = get_closet_items(self.user_id)
                     if items:
                         # Category breakdown
@@ -787,27 +785,9 @@ class ChatHandlersMixin:
                         colors = Counter(item.get("color", "").lower() for item in items if item.get("color"))
                         color_summary = ", ".join(color for color, _ in colors.most_common(5))
 
-                        # Graph stats
-                        stats = get_connectivity_stats(self.user_id, self.db)
-                        avg_compat = stats.get("avg_score", 0)
-
-                        # Orphan items (hard to pair)
-                        orphan_ids = get_orphan_items(self.user_id, self.db, threshold=0.3)
-                        orphan_items = self.db.get_items_batch(orphan_ids) if orphan_ids else {}
-                        orphan_desc = (
-                            ", ".join(
-                                f"{item.get('name') or (item.get('color', '') + ' ' + item.get('category', '')).strip()}"
-                                for item in list(orphan_items.values())[:3]
-                            )
-                            if orphan_items
-                            else "none identified"
-                        )
-
                         closet_context = f"""
 The user's closet has {len(items)} items: {cat_summary}.
 Top colors: {color_summary}.
-Average item compatibility: {avg_compat:.0%}.
-Hard-to-pair items: {orphan_desc}.
 """
                 except Exception as e:
                     logger.warning(f"Could not build closet context for fashion question: {e}")
