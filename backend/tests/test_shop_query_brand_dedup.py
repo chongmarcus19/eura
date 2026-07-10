@@ -69,9 +69,11 @@ def test_resolve_brand_from_graph():
 
 
 def test_resolve_brand_falls_back_to_source_on_graph_miss():
-    # Non-graph brand -> source (board #19 dropped the garbage-prone title-prefix guess).
-    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Huckberry")
-    assert rc._resolve_brand(p) == "Huckberry"
+    # Non-graph brand + a source that is neither a known retailer nor a bare domain -> keep the
+    # source (board #19 dropped the garbage-prone title-prefix guess). Grailed is deliberately
+    # NOT in KNOWN_RETAILERS, so the retailer recovery path never fires.
+    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Grailed")
+    assert rc._resolve_brand(p) == "Grailed"
 
 
 def test_resolve_brand_falls_back_to_source_when_no_title():
@@ -169,10 +171,64 @@ def test_resolve_brand_two_word_before_gender_marker_unchanged():
 
 
 def test_resolve_brand_non_listed_retailer_still_falls_back_to_source():
-    # Huckberry is NOT on the board list -> retailer path never fires, source is preserved
-    # (guards the pre-existing graph-miss fallback contract).
-    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Huckberry")
+    # A retailer NOT on the recovery list -> retailer path never fires, source is preserved
+    # (guards the pre-existing graph-miss fallback contract). Grailed is deliberately not added.
+    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Grailed")
+    assert rc._resolve_brand(p) == "Grailed"
+
+
+# --- R2 Pass D2 (board #14): the six multi-brand retailers now recover the real brand ---------
+# Previously Huckberry/SSENSE/Mr Porter/END/Nordstrom/Farfetch counted as the BRAND for
+# max_per_brand (a Taylor Stitch listing via Huckberry surfaced brand="Huckberry"), letting one
+# brand exceed its cap via two retailers. They are now known multi-brand retailers, so the brand
+# is taken from the graph (title match) or recovered from the title, never the retailer name.
+
+
+def test_d2_new_multi_brand_retailers_recognized():
+    for src in ("Huckberry", "SSENSE", "Mr Porter", "END.", "Farfetch", "Nordstrom"):
+        assert rc._is_known_retailer(src), src
+
+
+def test_d2_taylor_stitch_via_huckberry_resolves_to_brand():
+    # The reported bug: graph match on the title wins regardless of the retailer.
+    p = FakeProduct(title="Taylor Stitch The Long Haul Jacket", source="Huckberry")
+    assert rc._resolve_brand(p) == "Taylor Stitch"
+
+
+def test_d2_taylor_stitch_via_own_site_converges_on_same_brand():
+    # Same brand via its own domain resolves identically -> the two listings now share one
+    # max_per_brand counter instead of counting as "Huckberry" + "Taylor Stitch" separately.
+    p = FakeProduct(title="Taylor Stitch The Long Haul Jacket", source="taylorstitch.com")
+    assert rc._resolve_brand(p) == "Taylor Stitch"
+
+
+def test_d2_nike_on_own_site_no_regression():
+    # Q4 non-regression: retailer-IS-brand. Nike is in the graph, so title detection returns
+    # "Nike" and it agrees with the source — unchanged.
+    p = FakeProduct(title="Nike Sportswear Tech Fleece Jacket", source="Nike")
+    assert rc._resolve_brand(p) == "Nike"
+
+
+def test_d2_carhartt_off_graph_keeps_real_brand_source():
+    # The Carhartt trap: the graph has only carhartt_wip, so bare "Carhartt" misses the graph.
+    # With a clean brand source (not a multi-brand retailer, not a domain) the source IS the
+    # brand and is preserved — brand_graph.jsonl is left untouched.
+    p = FakeProduct(title="Carhartt Detroit Jacket", source="Carhartt")
+    assert rc._resolve_brand(p) == "Carhartt"
+
+
+def test_d2_huckberry_house_label_keeps_retailer():
+    # A retailer's own house label (title leads with the retailer name) correctly resolves back
+    # to the retailer — membership in KNOWN_RETAILERS doesn't wrongly suppress it.
+    p = FakeProduct(title="Huckberry Waffle Knit Henley", source="Huckberry")
     assert rc._resolve_brand(p) == "Huckberry"
+
+
+def test_d2_off_graph_brand_via_huckberry_recovered_from_title():
+    # An off-graph brand sold via Huckberry is recovered from the title (retailer path), not
+    # surfaced as "Huckberry" — the concrete win for the newly-added retailers.
+    p = FakeProduct(title="Topo Designs Mens Dirt Utility Jacket", source="Huckberry")
+    assert rc._resolve_brand(p) == "Topo Designs"
 
 
 def test_p8_bare_domain_path_keeps_garment_gate():

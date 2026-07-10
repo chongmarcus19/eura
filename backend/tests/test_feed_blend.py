@@ -890,7 +890,10 @@ def test_promoted_reserve_gets_its_retailer_link_resolved_and_token_stripped():
     )
 
     def _p(title, brand, token=None):
-        r = _raw(title)
+        # source=brand so build_feed's brand resolution (CD R2 Pass D2, resolve_brands=True)
+        # keeps these synthetic brands: an off-graph, non-retailer, non-domain source resolves
+        # back to itself, so BrandX/BrandY survive to drive the max_per_brand cap this test needs.
+        r = _raw(title, source=brand)
         r["brand"] = brand
         if token:
             r["immersive_token"] = token

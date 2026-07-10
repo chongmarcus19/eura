@@ -1,0 +1,233 @@
+"""Shared brand resolution — the ONE place a retailer-as-brand becomes the real brand.
+
+Promoted out of `recommend.py` (CD R2 Pass D2) so BOTH surfaces share one definition:
+  - the conversational shop path (`recommend._resolve_brand`, a thin re-export of `resolve_brand`)
+  - the proactive FEED path (`runner.run_spec(..., resolve_brands=True)`, called by `build_feed`)
+
+Before this, only the shop path resolved brand; the feed path carried `search_service._extract_brand`'s
+crude value (a 20-name hardcoded stub, else the retailer `source`) straight into `max_per_brand` and
+dedup — so a Taylor Stitch listing via Huckberry counted as "Huckberry", letting the same brand exceed
+its cap via two different retailers (board Problem 6). Same for END/SSENSE/Mr Porter/Nordstrom/Farfetch.
+
+`resolve_brand` fallback order (highest-confidence first):
+  1. brand-graph match on the TITLE -> canonical full_name (Eura's curated vouch);
+  2. else, when the source is a KNOWN multi-brand RETAILER or a bare DOMAIN, a title proper-noun
+     guess (display-only) — recovers off-graph brands (Flint and Tinder, mainline Carhartt) the
+     graph can't vouch for, without ever attributing the retailer name as the brand;
+  3. else the raw source — at least a real entity name (board #19 discipline: no garbage guesses).
+
+The brand graph (`brand_graph.jsonl`) is Marcus's curated data and is NOT edited here — off-graph
+brands are handled entirely by step 2's title guess.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from services.mart.garment_vocab import has_garment_noun
+
+# Problem 8 R2 FIX 3 — a source that is a bare domain ("nordstrom.com", "LUISAVIAROMA.COM")
+# is worse in narration than a rough title guess. `_looks_like_domain` fires ONLY on that
+# domain-shaped case (a known TLD, no spaces), so "J.Crew" (a dotted brand name) and plain
+# names are left untouched. Kept deliberately narrow — board #19 dropped the unconditional
+# title-prefix heuristic because it produced garbage; this only substitutes when the
+# alternative is already a URL.
+_DOMAIN_LIKE = re.compile(r"^\S+\.(?:com|net|org|co|io|us|uk|store|shop|fashion|nyc|de|fr|it|jp|ca|eu|co\.uk)$", re.I)
+# R4 P4-C — a trailing country/region tag ("2tall.com US", "asos.com UK") breaks the bare-domain
+# match (the space fails `^\S+...$` and the `" " not in s` guard), so the raw URL surfaces as the
+# brand. Strip the suffix BEFORE the domain check so the fallback title-guess path fires instead.
+_COUNTRY_SUFFIX = re.compile(r"\s+(?:US|USA|UK|EU|CA|AU|DE|FR|IT|JP)$", re.I)
+# Gender marker that ends the brand span; and the leading proper-noun run (up to 3 Cap tokens).
+_GENDER_MARKER = re.compile(r"\b(?:men'?s|women'?s|mens|womens)\b", re.I)
+_PROPER_SPAN = re.compile(r"[A-Z][A-Za-z&.\-]*(?:\s+[A-Z0-9][A-Za-z0-9&.\-]*){0,2}")
+
+
+def _looks_like_domain(s: str) -> bool:
+    """True if `s` is a bare retailer domain (known TLD, no whitespace), not a brand name. A
+    trailing country tag ("2tall.com US") is stripped first so region-suffixed domains still
+    match — the country regex only fires on a genuine `<domain> <2-3 letter tag>` shape."""
+    base = _COUNTRY_SUFFIX.sub("", s.strip())
+    return bool(_DOMAIN_LIKE.match(base)) and " " not in base
+
+
+# R3 P4 — plain retailer DISPLAY-NAMES ("Kohls", "REI", "Target") that P8 FIX 3's domain gate
+# misses: they aren't domain-shaped, so `_looks_like_domain` never fires and the retailer name
+# lands as the brand on ~40% of cards (board Step 19). This is the exact board list, LOWERCASED.
+# Matched exact / prefix-before-" - " (see `_is_known_retailer`), never substring — a substring
+# test would false-match "rei" inside "Reiss", "target" inside product words, etc. SEPARATE from
+# recommend._MAJOR_RETAILERS (a substring dedup tie-break) on purpose: different concern, unsafe
+# to merge (substring vs exact/prefix matching semantics differ).
+KNOWN_RETAILERS: frozenset[str] = frozenset(
+    {
+        "nordstrom",
+        "nordstrom rack",
+        "kohls",
+        "rei",
+        "target",
+        "dicks sporting goods",
+        "tractor supply company",
+        "walmart",
+        "macys",
+        "jcpenney",
+        "tj maxx",
+        "marshalls",
+        "dsw",
+        "zappos",
+        "amazon.com",
+        "scheels",
+        "academy sports",
+        "famous footwear",
+        "6pm.com",
+        "saks fifth avenue",
+        "neiman marcus",
+        "bloomingdales",
+        "shopbop",
+        "rack room shoes",
+        "usa work uniforms",
+        "dtlr",
+        "urban outfitters",
+        "anthropologie",
+        "steep and cheap",
+        # R4 P4-A — retailers that branded their name onto product cards in Step 16
+        # (Frye->"Dillards", Kenneth Cole->"Mens Wearhouse"). Same lowercased, exact/
+        # prefix-matched convention as the rest of the set.
+        "dillards",
+        "mens wearhouse",
+        "men's wearhouse",  # `_is_known_retailer` doesn't strip apostrophes — cover both forms
+        "jos. a. bank",
+        "jos a bank",  # SerpAPI may omit the periods — cover the punctuation-less form too
+        "sierra",
+        "belk",
+        "burlington",
+        "costco",
+        "sams club",
+        "sam's club",
+        "overstock",
+        # explicit Walmart sub-store variants (also caught by the prefix-before-" - " rule)
+        "walmart - affordable family clothing",
+        "walmart - digital aboard",
+        # R2 Pass D2 (board #14) — the six multi-brand retailers that dominate rugged-casual /
+        # elevated-menswear feeds by counting against the RETAILER name instead of the product
+        # brand for max_per_brand. Previously only in recommend._MAJOR_RETAILERS (dedup tie-break),
+        # which never drove brand recovery, so e.g. a Flint and Tinder jacket via Huckberry
+        # surfaced brand="Huckberry". Now recovered from the title like every other known retailer.
+        "huckberry",
+        "ssense",
+        "mr porter",
+        "mr. porter",
+        "mrporter",
+        "end.",
+        "end. clothing",
+        "end clothing",
+        "farfetch",
+    }
+)
+
+
+def _is_known_retailer(source: str) -> bool:
+    """True if `source` is a known multi-brand retailer display-name (so the brand must be
+    recovered from the title). Exact match, or the segment before a " - " sub-store suffix
+    ("Walmart - Affordable Family Clothing" -> "walmart"). Case-insensitive, never substring."""
+    norm = source.strip().lower()
+    if not norm:
+        return False
+    base = norm.split(" - ", 1)[0].strip()
+    return norm in KNOWN_RETAILERS or base in KNOWN_RETAILERS
+
+
+def _brand_from_title(title: str) -> str:
+    """Rough brand guess from the leading proper-noun span of the title (display-only). '' when
+    there's no trustworthy guess, so the caller falls back to the source.
+
+    Two guards keep it from over-extracting a product line as the brand (P8 polish — the
+    'Rick Owens Beatle' / 'Mega Bumper Geobasket' cases):
+      - GARMENT-NOUN gate: with no garment noun in the title (a bare sneaker model line like
+        'Mega Bumper Geobasket'), there's no brand/product boundary to trust -> '' (source).
+      - 2-WORD CAP: a designer brand that reaches this fallback (the graph missed it) is
+        near-always a 1-2 word name (Rick Owens, Todd Snyder); words past that are the product
+        line (Temple, Beatle) and are dropped. A wider net re-introduces the board #19 garbage.
+      - FULL-TITLE belt: if even the 2-word guess is ~the whole title, we probably grabbed the
+        product name itself -> '' (source).
+    """
+    head = _GENDER_MARKER.split(title, 1)[0].strip() or title
+    m = _PROPER_SPAN.match(head)
+    if not m or not has_garment_noun(title):
+        return ""
+    guess = " ".join(m.group(0).split()[:2]).strip()
+    if not guess or len(guess) >= 0.8 * len(title.strip()):
+        return ""
+    return guess
+
+
+def _brand_from_retailer_title(title: str) -> str:
+    """Brand guess for a KNOWN-RETAILER source (display-only). Distinct from `_brand_from_title`
+    (the bare-domain path) — that one is deliberately conservative for arbitrary domains, which
+    misfires on the retailer population: its garment-noun gate rejects bag/accessory titles
+    ("YETI Camino 20 Carryall", "Longchamp Le Pliage") and its 2-word cap over-extracts
+    single-word brands ("KUHL Renegade Recon Pants" -> "KUHL Renegade").
+
+    Because we already KNOW `source` is a retailer (never the brand), the leading proper-noun
+    token is a trustworthy brand guess without a garment noun. The gender marker sets the word
+    count: a marked title has a clean pre-marker brand span (2-word cap -> "Topo Designs"); an
+    unmarked title yields the single leading proper token ("YETI", "KUHL", "Longchamp"). The
+    full-title belt (guess ~= whole title -> '') is retained so a brand-less product-model line
+    falls back to the retailer name rather than surfacing a product word as the brand.
+    """
+    parts = _GENDER_MARKER.split(title, 1)
+    has_gender = len(parts) > 1
+    head = parts[0].strip()
+    # A gender marker at the START of the title means no brand precedes it — mass-retailer
+    # white-label titles like "Men's Slim Fit Dress Shirt" or "Womens Quilted Puffer Jacket".
+    # Extracting the leading descriptor here would surface "Men" / "Womens Quilted" as the
+    # brand, WORSE than the retailer name, so bail and let the caller keep the source (board
+    # criterion C: no worse than today).
+    if has_gender and not head:
+        return ""
+    head = head or title
+    m = _PROPER_SPAN.match(head)
+    if not m:
+        return ""
+    tokens = m.group(0).split()
+    guess = " ".join(tokens[:2]).strip() if has_gender else tokens[0].strip()
+    if not guess or len(guess) >= 0.8 * len(title.strip()):
+        return ""
+    return guess
+
+
+def resolve_brand(p: Any) -> str:
+    """Replace the retailer-as-brand with the real brand.
+
+    (a) brand-graph match on the title -> canonical full_name; (b) else, when the raw source is
+    a KNOWN RETAILER (R3 P4) or a bare DOMAIN (FIX 3), a title proper-noun guess (display-only);
+    (c) else the raw source (retailer) — at least a real entity name.
+
+    Pure + side-effect free given `p` (reads `.title`/`.source`). Callers assign the result back
+    onto `p.brand` (Product is a non-frozen dataclass) BEFORE dedup / max_per_brand read it.
+    """
+    title = (getattr(p, "title", "") or "").strip()
+    if title:
+        try:
+            from services.fashion.brand_graph import get_brand_graph
+
+            hits = get_brand_graph().detect_brands_in_text(title, max_brands=1)
+            if hits:
+                name = str(hits[0].get("full_name") or hits[0].get("brand") or "").strip()
+                if name:
+                    return name
+        except Exception:
+            pass  # brand graph is best-effort enrichment, never fatal
+    source = (getattr(p, "source", "") or "").strip()
+    # Recover the real brand from the title when the fallback would otherwise be a retailer:
+    # R3 P4 known-retailer display-name FIRST (its own single-token-aware extractor), then the
+    # narrower P8 FIX 3 bare-domain path (unchanged). Either miss -> raw source (no worse today).
+    if title:
+        if _is_known_retailer(source):
+            guess = _brand_from_retailer_title(title)
+            if guess:
+                return guess
+        elif _looks_like_domain(source):
+            guess = _brand_from_title(title)
+            if guess:
+                return guess
+    return source

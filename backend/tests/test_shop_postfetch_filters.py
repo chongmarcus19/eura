@@ -216,9 +216,11 @@ def test_resolve_brand_title_guess_on_domain_source():
 
 
 def test_resolve_brand_keeps_clean_source():
-    # A non-domain source is left untouched (board #19 discipline) — no title guessing.
-    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Huckberry")
-    assert rec._resolve_brand(p) == "Huckberry"
+    # A non-domain source that is not a known multi-brand retailer is left untouched (board #19
+    # discipline) — no title guessing. (Huckberry became a known retailer in R2 Pass D2, so this
+    # uses Grailed, which is deliberately not on the recovery list.)
+    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Grailed")
+    assert rec._resolve_brand(p) == "Grailed"
 
 
 def test_resolve_brand_domain_source_but_lowercase_title_falls_back():

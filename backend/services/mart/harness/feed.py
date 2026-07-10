@@ -149,7 +149,12 @@ async def build_feed(
 
     async def _run(need: ProductSpec) -> dict[str, Any]:
         async with sem:
-            return await runner.run_spec(need, config, search_fn=search_fn, with_taste=with_taste, judge_fn=judge_fn)
+            # resolve_brands=True (CD R2 Pass D2): resolve retailer-as-brand to the real brand
+            # before max_per_brand/dedup see it, so one brand can't exceed its cap via two
+            # different retailers (Taylor Stitch via taylorstitch.com + via Huckberry).
+            return await runner.run_spec(
+                need, config, search_fn=search_fn, with_taste=with_taste, judge_fn=judge_fn, resolve_brands=True
+            )
 
     results = await asyncio.gather(*[_run(need) for need in needs])
 
