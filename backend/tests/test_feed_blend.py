@@ -337,6 +337,48 @@ def test_build_blended_feed_empty_looks_is_standalone_only():
     assert blend["feed"][0]["type"] == ITEM_ENTRY
 
 
+_DUP_GARMENT_NEEDS = json.dumps(
+    [
+        {"category": "knitwear", "query": "merino crew sweater", "intent": "open", "origin": "gap", "rationale": "a"},
+        {
+            "category": "knitwear",
+            "query": "lambswool sweater",
+            "intent": "open",
+            "origin": "affinity",
+            "rationale": "b",
+        },
+        {"category": "accessories", "query": "leather belt", "intent": "open", "origin": "affinity", "rationale": "c"},
+    ]
+)
+
+
+def test_build_blended_feed_opts_into_the_garment_cap():
+    """R2 Pass A: guards the production opt-in (`max_per_garment=1`) in build_blended_feed.
+
+    assemble_blend defaults the cap OFF, so every unit test that passes it explicitly still
+    passes if the orchestrator's opt-in is deleted. This is the only test that fails if the one
+    line wiring the feature into production goes away.
+    """
+    blend = asyncio.run(
+        build_blended_feed(
+            _PROFILE,
+            [],
+            looks_count=0,
+            standalone_count=3,
+            config="raw_serpapi",
+            with_taste=False,
+            grade_looks=False,
+            resolve_links=False,
+            use_vision=False,
+            search_fn=_query_search,
+            need_completer=_fake_completer(_DUP_GARMENT_NEEDS),
+        )
+    )
+    keys = [it["garment"] for it in blend["items"] if it["garment"]]
+    assert sorted(keys) == ["belt", "sweater"]  # the second sweater was capped
+    assert blend["standalone_meta"]["short_reasons"]["garment_cap"] == 1
+
+
 # --- blended-feed HTML report (harness view) ------------------------------------
 
 
@@ -681,6 +723,41 @@ def test_backfill_will_not_promote_a_same_garment_reserve():
     out = assemble_blend([], items, looks_count=0, standalone_count=3, reserves=other, backfill=True, max_per_garment=1)
     assert "Taylor Stitch Chore Jacket" in [it["title"] for it in out["items"]]
     assert out["backfilled"] == {"reserve": 1}
+
+
+def test_tier3_backfill_honors_the_garment_cap_even_with_the_brand_cap_relaxed():
+    """The invariant that makes "drop, don't defer" safe.
+
+    Tier 3 re-admits a brand-capped item with `enforce_brand=False`. The garment cap is NOT
+    relaxed there, so a 3rd same-garment item can never sneak back in through the last-resort
+    tier. Contrast with the cap off, where tier 3 does re-admit it.
+    """
+    items = [
+        _g_item("A&F Merino Sweater", 0.95, "A&F", "n1", "knitwear"),
+        _g_item("A&F Leather Belt", 0.93, "A&F", "n2", "accessories"),
+        _g_item("A&F Lambswool Sweater", 0.91, "A&F", "n3", "knitwear"),  # brand-capped -> deferred
+    ]
+    off = assemble_blend([], items, looks_count=0, standalone_count=3, backfill=True)
+    assert len(off["items"]) == 3  # tier 3 relaxes the brand cap and re-admits the 3rd A&F item
+    assert off["backfilled"] == {"deferred": 1}
+
+    on = assemble_blend([], items, looks_count=0, standalone_count=3, backfill=True, max_per_garment=1)
+    assert [it["title"] for it in on["items"]] == ["A&F Merino Sweater", "A&F Leather Belt"]
+    assert on["backfilled"] == {}  # tier 3 refused it — a 2nd sweater is what the cap prevents
+    assert on["thin"] is True
+
+
+def test_no_repeat_skip_does_not_consume_a_garment_slot():
+    # An item skipped by the no-repeat window never entered `chosen`, so it must not count
+    # toward its garment family — the next-best sweater still ships.
+    items = [
+        _g_item("A&F Merino Sweater", 0.95, "A&F", "n1", "knitwear"),
+        _g_item("BR Lambswool Sweater", 0.93, "Banana Republic", "n2", "knitwear"),
+    ]
+    windowed = {("a&f merino sweater", "a&f.com")}
+    out = assemble_blend([], items, looks_count=0, standalone_count=2, exclude=windowed, max_per_garment=1)
+    assert [it["title"] for it in out["items"]] == ["BR Lambswool Sweater"]
+    assert out["short_reasons"] == {"exclude": 1}  # attributed to the window, not the garment cap
 
 
 def test_garment_cap_ships_short_when_every_candidate_shares_a_garment():

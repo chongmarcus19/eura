@@ -217,6 +217,19 @@ def test_r2_pass_a_source_only_match_is_case_and_suffix_tolerant():
     assert classify_source("Reversible Threads Co", redirect) == "ok"
 
 
+def test_r2_pass_a_source_only_tolerates_missing_source():
+    # The new source-only check runs FIRST in classify_source, so it must survive the
+    # None/blank sources the shop + look paths pass when SerpAPI omits the merchant.
+    from services.mart.harness.domains import classify_source
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    assert classify_source(None, redirect) == "ok"
+    assert classify_source("", "") == "ok"
+    assert classify_source("   ", redirect) == "ok"
+    # ...and a None source must not mask a resale product_url.
+    assert classify_source(None, "https://poshmark.com/x") == "junk_resale"
+
+
 def test_r2_pass_a_aggregators_demote_without_a_brand_collision():
     # lyst + simon are aggregators -> marketplace (demoted, never dropped).
     from services.mart.harness.domains import classify_source

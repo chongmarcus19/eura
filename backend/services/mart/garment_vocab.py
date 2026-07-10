@@ -234,6 +234,13 @@ def has_garment_noun(text: str) -> bool:
 #     which is exactly where the word is ambiguous.
 #   * Cross-garment collapse is a correctness bug, not a taste call: `oxford -> shirt` would key
 #     "Allen Edmonds Leather Oxfords" (a dress SHOE) as `shirt`. Same for `derby -> boot`.
+#
+# EVERY KEY HERE MUST BE A HEAD NOUN, never a modifier. `knit` was tried and removed: it is
+# usually a modifier, and when the real head noun is absent from GARMENT_NOUNS ("Knit Gloves",
+# "Knit Tie" — glove/tie aren't nouns here) the head-final scan lands on `knit`, so `knit ->
+# sweater` would key a glove as a sweater and DROP it against a real sweater. Leaving `knit`
+# unmapped keys it as its own family: two knits don't collide with a sweater. That is an
+# under-cap, which is the safe failure direction — a missed dedup, never a wrong drop.
 # Grow this on evidence, not on intuition.
 _GARMENT_FAMILY: dict[str, str] = {
     "tshirt": "tee",
@@ -242,7 +249,6 @@ _GARMENT_FAMILY: dict[str, str] = {
     "crewneck": "sweater",
     "mockneck": "sweater",
     "turtleneck": "sweater",
-    "knit": "sweater",
 }
 
 

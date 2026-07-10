@@ -136,7 +136,8 @@ JUNK_RESALE_DOMAINS: frozenset[str] = frozenset(
     }
 )
 # "reversible" is deliberately ABSENT here — see _SOURCE_ONLY_JUNK_RESALE below. "whatnot" and
-# "loopi" are safe: neither is an English word that appears in a garment title or brand.
+# "loopi" are safe as NAME tokens: neither occurs as a whole word in a garment title or brand.
+# ("whatnot" is an English word — a small shelf — but not menswear vocabulary.)
 JUNK_RESALE_NAMES: frozenset[str] = frozenset({"ebay", "poshmark", "mercari", "depop", "vinted", "whatnot", "loopi"})
 
 # Junk-resale merchants matched ONLY on the source field — never via the (source, brand, title)

@@ -46,7 +46,9 @@ from services.mart.garment_vocab import canonical_garment, first_garment_noun
         ("Nike Air Force 1 Trainers", "sneaker"),
         ("Cotton Crewneck", "sweater"),
         ("Merino Turtleneck", "sweater"),
-        ("Lambswool Knit", "sweater"),
+        # `knit` is NOT mapped to sweater — it is a modifier, not a head noun. See
+        # test_a_modifier_noun_is_never_mapped_to_a_family.
+        ("Lambswool Knit", "knit"),
         # No garment noun -> no key. Such items are never capped.
         ("Leather Wallet", ""),
         ("", ""),
@@ -65,6 +67,21 @@ def test_no_cross_garment_collapse_for_ambiguous_head_nouns():
     assert canonical_garment("Allen Edmonds Leather Oxfords") == "oxford"
     assert canonical_garment("Brooks Brothers Oxford Shirt") == "shirt"
     assert canonical_garment("Loake Derbys") == "derby"
+
+
+def test_a_modifier_noun_is_never_mapped_to_a_family():
+    """Every _GARMENT_FAMILY key must be a HEAD noun, never a modifier.
+
+    "glove" and "tie" are not in GARMENT_NOUNS, so the head-final scan of "Knit Gloves" lands on
+    the modifier `knit`. Mapping `knit -> sweater` would therefore key a glove as a sweater and
+    let the per-garment cap DROP it against a real sweater. Leaving `knit` unmapped keys it as
+    its own family — an under-cap (missed dedup), which is the safe failure direction.
+    """
+    assert canonical_garment("Knit Gloves") == "knit"
+    assert canonical_garment("Knit Tie") == "knit"
+    assert canonical_garment("Knit Gloves") != canonical_garment("A&F Merino Crew Sweater")
+    # ...while genuine head nouns still collapse.
+    assert canonical_garment("Cotton Crewneck") == canonical_garment("Merino Wool Sweater") == "sweater"
 
 
 def test_pants_and_trousers_stay_distinct():
