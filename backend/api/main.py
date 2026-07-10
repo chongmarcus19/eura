@@ -157,6 +157,7 @@ async def lifespan(app: FastAPI):
                 "042_add_closet_seen_source_columns.sql",
                 "043_add_users_mart_state.sql",
                 "044_drop_inspo_tables.sql",
+                "045_drop_orphaned_columns.sql",
             ]
 
             with db.get_connection() as conn:
