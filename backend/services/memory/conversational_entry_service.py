@@ -4,8 +4,10 @@ Heard-item extraction (the "heard" track of the two-track internal closet).
 Extracts clothing items the user mentions owning from conversation and writes them
 into `closet_items` as `source='heard'` rows — the same wardrobe table the seen/bought
 tracks use, so the coaching prompt tiers all three by a single `source` + `confidence`
-read (root CLAUDE.md phrasing discipline). Heard rows carry NO image embedding (they are
-text-only) and start at the heard confidence anchor, decayed by recency at read time.
+read (root CLAUDE.md phrasing discipline). Heard rows carry NO image embedding (there is no
+photo), but DO carry a real FashionCLIP `text_embedding` — the same joint space the seen
+track's image crops occupy — so a heard item is vector-searchable exactly like a seen one.
+They start at the heard confidence anchor, decayed by recency at read time.
 
 Runs async after Eura starts speaking. Never blocks the voice path. A regex pre-filter
 avoids wasting LLM calls on turns that mention no wardrobe items ("yeah", "okay",
@@ -18,6 +20,7 @@ import re
 from datetime import datetime, timezone
 
 from services.closet.confidence import assign_confidence
+from services.closet.text_embed import safe_text_embedding
 from services.clothing_taxonomy import classify_clothing_item, derive_layer_position
 from services.llm.model_router import get_model_for_task
 
@@ -134,6 +137,12 @@ async def extract_and_save_entries(
                 # Heard confidence is provenance-based (the heard anchor), NOT the extraction
                 # confidence — "how sure we are they said it" is a different axis than the phrasing
                 # tier. Recency decay is applied at read time from last_referenced_at.
+                #
+                # Real FashionCLIP text_embedding so the heard item is vector-searchable in the same
+                # joint space as the seen track's image crops (degrades to NULL without CV weights;
+                # never blocks the write). Embedded from the LLM-normalized item_type when present
+                # (e.g. "navy blazer") else the raw mention — the same signal that drives category.
+                text_embedding = safe_text_embedding(item_type or text)
                 db.add_seen_item(
                     user_id=user_id,
                     name=text,
@@ -142,6 +151,7 @@ async def extract_and_save_entries(
                     layer_position=layer_position,
                     source="heard",
                     confidence=assign_confidence(source="heard"),
+                    text_embedding=text_embedding,
                     last_referenced_at=now,
                     semantic_data={
                         "heard": True,

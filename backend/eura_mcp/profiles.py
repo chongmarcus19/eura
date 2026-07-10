@@ -48,6 +48,7 @@ from pathlib import Path
 from psycopg2.extras import Json
 
 from services.closet.confidence import assign_confidence
+from services.closet.text_embed import safe_text_embedding as _text_embed  # shared w/ prod heard writer
 from services.clothing_taxonomy import classify_clothing_item
 from services.memory.session_memory import load_tier1_memory
 
@@ -63,23 +64,6 @@ _STATE_DIR = Path(__file__).parent / "_profile_state"
 # not depend on FK cascade configuration. `closet_items` is included because the seeder
 # now writes both heard (`_write_owned`) and seen (`seed_closet_from_photos`) rows there.
 _SEEDED_TABLES = ("user_style_dna", "conversational_entries", "distilled_sessions", "closet_items")
-
-
-def _text_embed(text: str) -> list[float] | None:
-    """Real FashionCLIP text embedding (512-dim) for a heard item, so a seeded persona's closet
-    is vector-searchable in the same joint space prod camera crops embed into. Lazy import +
-    singleton model load on first call; degrades to None when CV weights aren't on the seeding
-    host (mig 042 permits NULL embeddings on heard rows), so seeding never hard-fails for lack of
-    a model."""
-    if not text or not str(text).strip():
-        return None
-    try:
-        from services.computer_vision.fashion_clip import generate_text_embedding
-
-        vec = generate_text_embedding(str(text))
-        return vec.tolist() if hasattr(vec, "tolist") else list(vec)
-    except Exception:
-        return None
 
 
 def _vector_literal(vec: list[float] | None) -> str | None:
