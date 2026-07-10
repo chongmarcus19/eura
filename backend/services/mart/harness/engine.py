@@ -664,15 +664,21 @@ def _is_junk_resale(p: Any) -> bool:
     return _source_class(p) == "junk_resale"
 
 
-def _apply_source_quality(products: list[Any], *, min_results: int = 3) -> list[Any]:
+def _apply_source_quality(products: list[Any], *, min_results: int = 3, allow_backfill: bool = True) -> list[Any]:
     """CD #233 item 1 / #240 — source-quality stage, applied on the feed / shop / look paths.
 
     Two moves, in order:
-      1. FLOOR-BACKED DROP of JUNK resale (CD #240): drop random-reseller P2P listings
-         (eBay/Poshmark/Mercari/Depop/Vinted), but if that leaves fewer than `min_results`
-         (junk resale was the ONLY source for a role), backfill the lowest-ranked so a slot
-         is never emptied — mirrors `_apply_legitimacy_filter`'s junk floor. CURATED resale
-         (Grailed/The RealReal — authenticated) is NOT dropped; it's demoted below.
+      1. DROP of JUNK resale (CD #240): drop random-reseller P2P listings
+         (eBay/Poshmark/Mercari/Depop/Vinted). By default FLOOR-BACKED — if the drop leaves
+         fewer than `min_results` (junk resale was the ONLY source for a role), backfill the
+         lowest-ranked so a slot is never emptied — mirrors `_apply_legitimacy_filter`'s junk
+         floor. CURATED resale (Grailed/The RealReal — authenticated) is NOT dropped; it's
+         demoted below.
+         `allow_backfill=False` (CD Pass C, look roles) makes this a HARD drop with no floor:
+         a junk-only role returns [] and goes uncovered rather than shipping a stranger's
+         secondhand listing. A dropped look role is safely omitted (the look still ships), so
+         "no pick" beats "junk pick" there — unlike the standalone feed, where the floor keeps
+         a slot filled.
       2. Stable retailer-rank DEMOTE of what remains: clean / brand-direct first, then value
          + outlet-factory lines, then curated resale, then mixed marketplaces. Same-brand
          mainline outranks its Factory line (the #216 Gap Factory issue). A demote, never a
@@ -685,7 +691,7 @@ def _apply_source_quality(products: list[Any], *, min_results: int = 3) -> list[
     and consistent, only the junk-resale DROP is net-new there.
     """
     clean = [p for p in products if not _is_junk_resale(p)]
-    if len(clean) < min_results:
+    if allow_backfill and len(clean) < min_results:
         dropped = [p for p in products if _is_junk_resale(p)]
         clean = clean + dropped[: max(0, min_results - len(clean))]
     return sorted(clean, key=_retailer_rank)

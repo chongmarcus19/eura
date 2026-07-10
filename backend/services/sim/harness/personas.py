@@ -45,6 +45,11 @@ _SIM_META: dict[str, dict[str, Any]] = {
         "in_play": "carpenter pants",
         "unowned": ["a silk shirt", "loafers"],
     },
+    # CD Pass C (C2): Ava is the first WOMENS persona (added to the mart roster to validate the
+    # look gender filter end-to-end — all authored looks are mens, so she gets a standalone-only
+    # feed). She flows into the sim roster too; give her a deliberate slug/occasion rather than
+    # letting her fall through to the mens-flavored defaults.
+    "ava": {"slug": "test_sim_minimal_w", "occasion": "brunch", "unowned": ["a wrap dress", "ankle boots"]},
 }
 
 # Confidence to seed the taste anchor at for the ONBOARDED variant. Matches personas.md (0.7);
@@ -215,8 +220,9 @@ def build_sim_persona(persona_id: str, *, tier: str = "cold", blank: bool = Fals
 
 
 def build_sim_roster(*, tier: str = "cold", include_blank: bool = True) -> list[SimPersona]:
-    """The v1 roster: the 4 canonical personas, each ONBOARDED and (optionally) BLANK — the
-    blank-vs-onboarded v1 axis (plan §2.2 / exit criterion §4)."""
+    """The v1 roster: every mart persona (4 mens + Ava, the womens persona added in CD Pass C),
+    each ONBOARDED and (optionally) BLANK — the blank-vs-onboarded v1 axis (plan §2.2 /
+    exit criterion §4)."""
     personas: list[SimPersona] = []
     for meta in _list_mart_personas():
         base = build_sim_persona(meta["persona_id"], tier=tier, blank=False)

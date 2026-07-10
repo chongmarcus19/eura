@@ -491,6 +491,22 @@ async def build_blended_feed(
     gender = profile.get("gender", "men")
     look_cfg = look_config or SHIP_CONFIG
 
+    # CD Pass C (C1/C2): narrow the candidate look pool BEFORE resolving (so only survivors
+    # pay the per-role SerpAPI cost). This is the convergence fix — production's build_mart
+    # already taste-filters via select_looks_for_taste, but this harness/direct path passed the
+    # full set, so a streetwear user led with an old-money look. Two filters, different fall-back
+    # semantics on purpose:
+    #   - taste: falls back to ALL looks on no match (a taste-adjacent look beats no look);
+    #   - gender: NO fall-back (a wrong-gender look is worse than no look) -> [] means the blend
+    #     runs standalone-only (looks_count effectively 0). Idempotent with build_mart's pre-filter.
+    # looks_count stays a CEILING: if the taste filter leaves 1 candidate, the feed carries 1 look.
+    if looks:
+        from services.mart.harness.looks import filter_looks_by_gender
+        from services.mart.mart_factory import select_looks_for_taste
+
+        looks = select_looks_for_taste(looks, taste_identity)
+        looks = filter_looks_by_gender(looks, gender)
+
     # --- origin 3: resolve (+ grade) the candidate looks, concurrently --------
     async def _resolve_one(look: Any) -> dict[str, Any]:
         resolved = await _resolve_look(

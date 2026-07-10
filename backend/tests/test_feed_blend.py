@@ -337,6 +337,70 @@ def test_build_blended_feed_empty_looks_is_standalone_only():
     assert blend["feed"][0]["type"] == ITEM_ENTRY
 
 
+_STREETWEAR_PROFILE = {
+    "gender": "men",
+    "taste_identity": "streetwear, baggy fits, bold but intentional",
+    "preferences": ["baggy fits"],
+    "rejections": ["slim fits"],
+    "owns": ["chunky sneakers"],
+}
+
+
+def test_build_blended_feed_filters_look_pool_to_taste():
+    # CD Pass C (C1): a streetwear user must NOT lead with an old-money look. The pool is taste-
+    # filtered BEFORE resolve, so only the streetwear-lane look survives. looks_count is a CEILING:
+    # 1 surviving candidate -> a 1-look feed (not backfilled to 2 with an off-taste look).
+    blend = asyncio.run(
+        build_blended_feed(
+            _STREETWEAR_PROFILE,
+            [
+                _look("lk_street", lane="streetwear"),
+                _look("lk_om", lane="old-money / heritage"),
+                _look("lk_min", lane="minimalist / clean"),
+            ],
+            looks_count=2,
+            standalone_count=2,
+            config="raw_serpapi",
+            look_config="raw_serpapi",
+            with_taste=False,
+            grade_looks=True,
+            resolve_links=False,
+            use_vision=False,
+            search_fn=_query_search,
+            need_completer=_fake_completer(_NEEDS_PAYLOAD),
+        )
+    )
+    assert blend["looks_available"] == 1  # only the streetwear look survived the taste filter
+    assert blend["looks_included"] == 1  # ceiling, not padded back to 2
+    assert blend["feed"][0]["type"] == LOOK_ENTRY
+
+
+def test_build_blended_feed_womens_persona_gets_no_looks():
+    # CD Pass C (C2): all authored looks are mens, so a womens user gets ZERO look candidates ->
+    # a standalone-only feed. A wrong-gender look is worse than no look (no fall-back).
+    womens = {**_STREETWEAR_PROFILE, "gender": "women"}
+    blend = asyncio.run(
+        build_blended_feed(
+            womens,
+            [_look("lk_street", lane="streetwear")],  # mens by default (gender defaults to "men")
+            looks_count=2,
+            standalone_count=3,
+            config="raw_serpapi",
+            look_config="raw_serpapi",
+            with_taste=False,
+            grade_looks=True,
+            resolve_links=False,
+            use_vision=False,
+            search_fn=_query_search,
+            need_completer=_fake_completer(_NEEDS_PAYLOAD),
+        )
+    )
+    assert blend["looks_available"] == 0
+    assert blend["looks_included"] == 0
+    assert blend["standalone_included"] == 3
+    assert blend["feed"][0]["type"] == ITEM_ENTRY
+
+
 _DUP_GARMENT_NEEDS = json.dumps(
     [
         {"category": "knitwear", "query": "merino crew sweater", "intent": "open", "origin": "gap", "rationale": "a"},

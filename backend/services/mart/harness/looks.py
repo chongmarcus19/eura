@@ -34,6 +34,7 @@ from typing import Any
 
 from services.clothing_taxonomy import LAYER_DISPLAY_ORDER
 from services.fashion.brand_graph_schema import canonical_category
+from services.mart.garment_vocab import normalize_gender
 
 # The shared role vocab — locked, not invented (CD #149 decision 1).
 VALID_SLOTS: frozenset[str] = frozenset(LAYER_DISPLAY_ORDER)
@@ -105,6 +106,9 @@ class Look:
     taste_lane: str  # e.g. "rugged-casual fall" — the adaptable template key
     palette: str  # shared palette band (earthy / muted / warm) — the co-constraint param
     roles: list[Role] = field(default_factory=list)
+    gender: str = "men"  # "men" | "women" — the shopping gender this look is authored for (CD Pass C).
+    #                      Defaults to "men" so pre-Pass-C data (which had no gender) reads as the
+    #                      men-first launch set; the blend gender-filters the look pool against it.
     silhouette: str = ""  # graded-only signal in v1 (co-constrain in v2 if the grader says so)
     occasion: str = ""
     season: str = ""
@@ -200,8 +204,27 @@ def validate_look(record: dict[str, Any]) -> dict[str, list[str]]:
         warnings.append("look has no look-level eura_pov (why the set coheres)")
     if not (record.get("silhouette") or "").strip():
         warnings.append("no silhouette (graded-only in v1, but worth stating)")
+    # Gender is optional (defaults to "men" for pre-Pass-C data), but an unrecognized value is
+    # worse than an absent one — it would silently fail the blend's gender filter.
+    gender_raw = record.get("gender")
+    if gender_raw is None or not str(gender_raw).strip():
+        warnings.append("no gender — defaults to 'men' (the launch set); state it explicitly")
+    elif normalize_gender(str(gender_raw)) == "":
+        errors.append(f"gender {gender_raw!r} does not canonicalize to 'men'/'women'")
 
     return {"errors": errors, "warnings": warnings}
+
+
+def filter_looks_by_gender(looks: list[Look], gender: str) -> list[Look]:
+    """Keep only the looks whose shopping gender matches `gender` (CD Pass C, C2).
+
+    Unlike `select_looks_for_taste`, there is NO fall-back to all: a wrong-gender look is worse
+    than no look, so zero matches -> [] -> the blend runs standalone-only (looks_count effectively
+    0). `gender` and each look's gender are canonicalized through `normalize_gender`; a persona
+    with an unrecognized/absent gender defaults to the men-first launch convention so mens looks
+    still show rather than the feed silently going look-less."""
+    want = normalize_gender(gender) or "men"
+    return [lk for lk in looks if (normalize_gender(getattr(lk, "gender", "")) or "men") == want]
 
 
 # ---------------------------------------------------------------------------

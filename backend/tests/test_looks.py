@@ -170,6 +170,40 @@ def test_validate_look_missing_pov_is_warning_not_error():
     assert any("look-level eura_pov" in w for w in res["warnings"])
 
 
+def test_look_gender_defaults_to_men():
+    # CD Pass C (C2): pre-Pass-C look data had no gender; it must read as the men-first launch set.
+    lk = Look.from_dict(_candidate())  # _candidate has no gender key
+    assert lk.gender == "men"
+
+
+def test_look_gender_round_trips():
+    lk = Look.from_dict(_candidate(gender="women"))
+    assert lk.gender == "women"
+    assert Look.from_dict(lk.to_dict()).gender == "women"
+
+
+def test_validate_look_missing_gender_is_warning_not_error():
+    res = validate_look(_candidate())  # no gender key
+    assert res["errors"] == []
+    assert any("gender" in w for w in res["warnings"])
+
+
+def test_validate_look_unrecognized_gender_is_error():
+    res = validate_look(_candidate(gender="nonbinary-unknown"))
+    assert any("gender" in e for e in res["errors"])
+
+
+def test_filter_looks_by_gender():
+    from services.mart.harness.looks import filter_looks_by_gender
+
+    mens = get_look_set("eura_mart_looks")  # all authored looks are mens
+    assert mens, "expected the authored look set to be non-empty"
+    assert filter_looks_by_gender(mens, "men") == mens  # men keeps all
+    assert filter_looks_by_gender(mens, "women") == []  # NO fall-back -> standalone-only feed
+    # an unrecognized / absent persona gender defaults to men-first, so mens looks still show.
+    assert filter_looks_by_gender(mens, "") == mens
+
+
 def test_validate_look_empty_roles_is_error():
     res = validate_look(_candidate(roles=[]))
     assert any("roles" in e for e in res["errors"])

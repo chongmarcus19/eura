@@ -150,6 +150,15 @@ def test_select_looks_ignores_short_noise_tokens():
     assert _ids(select_looks_for_taste(_LOOK_SET, "a of in")) == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
 
 
+def test_select_looks_is_idempotent():
+    # CD Pass C: build_blended_feed re-applies this filter, but production's build_mart already
+    # narrowed the set once. Re-filtering the SAME taste must be a no-op (matched looks all still
+    # match) — otherwise the prod double-application would drift.
+    for taste in ("old-money prep", "streetwear hype", "cyberpunk goblincore", ""):
+        once = select_looks_for_taste(_LOOK_SET, taste)
+        assert _ids(select_looks_for_taste(once, taste)) == _ids(once), taste
+
+
 # --- the WIRING: build_mart's default path is what actually runs in prod ------------------
 def test_build_mart_default_path_narrows_the_look_set_by_taste(monkeypatch):
     import services.mart.harness.looks as looks_mod

@@ -253,16 +253,19 @@ async def resolve_look(
     roles_out: list[dict[str, Any]] = []
     for role, res, target_color in zip(look.roles, results, target_colors):
         products = res["products"]
-        # CD #233 item 1: source quality — floor-backed DROP of pure-P2P resale (Poshmark/
-        # eBay/Grailed) + retailer-rank demote, BEFORE the color re-rank / pick so a role's
-        # product isn't a stranger's secondhand listing (the #216 Todd Snyder/Poshmark case;
-        # look-resolution had zero source handling). Runs on the per-role candidate DICTS via
-        # the shared engine helper. min_results scoped to per_role so a small pool isn't over-
-        # dropped — the floor keeps enough that the pick always survives.
+        # CD #233 item 1: source quality — DROP of pure-P2P resale (Poshmark/eBay/Grailed) +
+        # retailer-rank demote, BEFORE the color re-rank / pick so a role's product isn't a
+        # stranger's secondhand listing (the #216 Todd Snyder/Poshmark case; look-resolution
+        # had zero source handling). Runs on the per-role candidate DICTS via the shared engine
+        # helper. CD Pass C: `allow_backfill=False` makes this a HARD drop with no floor — a
+        # junk-only role goes UNCOVERED (pick=None, omitted from the look) rather than shipping
+        # an eBay/Poshmark listing (the R1 eBay-watch leak). A dropped look role is safe: the
+        # look still ships with its remaining pieces, so "no pick" beats "junk pick" here —
+        # unlike the standalone feed, where the floor keeps a slot filled.
         if source_quality and products:
             from services.mart.harness.engine import _apply_source_quality
 
-            products = _apply_source_quality(products, min_results=max(1, per_role))
+            products = _apply_source_quality(products, min_results=max(1, per_role), allow_backfill=False)
         # POST-HOC color re-rank (board #163): prefer candidates whose color matches
         # (over extensions+title+family), preserving the engine's taste/brand order within
         # the matches; if NONE match, keep the engine's top pick and let the grader flag it
