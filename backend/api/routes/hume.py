@@ -52,9 +52,11 @@ def verify_clm_auth(request: Request) -> None:
 # Session management — shared between CLM endpoint and sidecar
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class Session:
     """Represents a connected client session (voice + data)."""
+
     session_id: str
     websocket: Optional[WebSocket] = None
     connected_at: float = field(default_factory=time.time)
@@ -127,9 +129,15 @@ sessions = SessionManager()
 # ---------------------------------------------------------------------------
 
 OUTBOUND_TYPES = {
-    "agent_ready", "outfit_header", "outfit_item", "visualization_result",
-    "auto_snap_request", "auto_snap_confirmed", "auto_snap_rejected",
-    "auto_capture_stable", "auto_capture_summary",
+    "agent_ready",
+    "outfit_header",
+    "outfit_item",
+    "visualization_result",
+    "auto_snap_request",
+    "auto_snap_confirmed",
+    "auto_snap_rejected",
+    "auto_capture_stable",
+    "auto_capture_summary",
 }
 
 INBOUND_TYPES = {"mic_muted", "auto_mode", "visualize_outfit"}
@@ -142,6 +150,7 @@ BINARY_ADD_TO_CONTEXT = 0x03
 # ---------------------------------------------------------------------------
 # Inbound message handlers (frontend → backend)
 # ---------------------------------------------------------------------------
+
 
 async def handle_inbound(session: Session, message: dict) -> None:
     msg_type = message.get("type")
@@ -188,6 +197,7 @@ async def handle_binary(session: Session, data: bytes) -> None:
 # Outbound helpers — called when coaching logic returns data
 # ---------------------------------------------------------------------------
 
+
 async def push_outfit(session: Session, outfit_data: dict) -> None:
     items = outfit_data.get("items", [])
     score = outfit_data.get("score", 0)
@@ -232,6 +242,7 @@ async def push_outfit(session: Session, outfit_data: dict) -> None:
 # ---------------------------------------------------------------------------
 # CLM endpoint — Hume sends user transcriptions here
 # ---------------------------------------------------------------------------
+
 
 def make_chunk(content: str, finish_reason: str | None = None) -> str:
     chunk = {
@@ -330,8 +341,7 @@ async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
         )
     except Exception as e:
         logger.warning(
-            f"[PIPELINE] stage=session_end | user={user_id} | "
-            f"distillation failed (non-fatal): {type(e).__name__}: {e}"
+            f"[PIPELINE] stage=session_end | user={user_id} | distillation failed (non-fatal): {type(e).__name__}: {e}"
         )
     finally:
         _controllers.pop(user_id, None)
@@ -342,6 +352,7 @@ def _get_mira_controller_class():
     global _MiraController
     if _MiraController is None:
         from controller.mira_controller import MiraController
+
         _MiraController = MiraController
     return _MiraController
 
@@ -356,6 +367,7 @@ def _strip_hume_emotions(text: str) -> str:
     not mixed into the transcript.
     """
     import re
+
     return re.sub(r"\s*\{[^}]*\}\s*$", "", text).strip()
 
 
@@ -521,6 +533,7 @@ async def chat_completions(request: Request):
 # WebSocket sidecar endpoint
 # ---------------------------------------------------------------------------
 
+
 @router.websocket("/ws/{session_id}")
 async def websocket_endpoint(websocket: WebSocket, session_id: str):
     await websocket.accept()
@@ -577,44 +590,3 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             _task = asyncio.create_task(_finalize_session_end(end_user_id, session_id))
             _session_end_tasks.add(_task)
             _task.add_done_callback(_session_end_tasks.discard)
-
-
-# ---------------------------------------------------------------------------
-# Debug endpoints — gated behind DEBUG_ROUTES_ENABLED env var
-# ---------------------------------------------------------------------------
-
-_DEBUG_ENABLED = os.getenv("DEBUG_ROUTES_ENABLED", "").lower() in ("1", "true", "yes")
-
-
-@router.get("/sessions")
-async def list_sessions():
-    if not _DEBUG_ENABLED:
-        raise HTTPException(status_code=404, detail="Not found")
-    return {"active": sessions.active_count, "sessions": sessions.list_sessions()}
-
-
-@router.post("/test/push-outfit/{session_id}")
-async def test_push_outfit(session_id: str):
-    if not _DEBUG_ENABLED:
-        raise HTTPException(status_code=404, detail="Not found")
-    session = sessions.get(session_id)
-    if not session or not session.is_connected:
-        return {"error": f"No connected session: {session_id}"}
-
-    fake_outfit = {
-        "items": [
-            {"item_id": "test-1", "category": "top", "color": "navy",
-             "display_name": "Navy blazer", "description": "Classic navy blazer", "image": ""},
-            {"item_id": "test-2", "category": "pants", "color": "charcoal",
-             "display_name": "Charcoal chinos", "description": "Slim-fit charcoal chinos", "image": ""},
-            {"item_id": "test-3", "category": "shoes", "color": "brown",
-             "display_name": "Brown loafers", "description": "Leather penny loafers", "image": ""},
-        ],
-        "score": 87.5,
-        "reasoning": "Classic business casual combination",
-        "outfit_index": 0,
-        "total_outfits": 1,
-    }
-
-    await push_outfit(session, fake_outfit)
-    return {"status": "pushed", "items": len(fake_outfit["items"])}
