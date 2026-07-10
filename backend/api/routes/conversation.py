@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from cachetools import TTLCache
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 # Add backend to path
 backend_path = Path(__file__).parent.parent.parent
@@ -19,7 +19,7 @@ sys.path.insert(0, str(backend_path))
 
 from api.auth import get_current_user, rate_limiter
 from api.models import ConversationModel
-from api.schemas import ApiResponse, SendMessageRequest, StartConversationRequest, StyleAdviceRequest
+from api.schemas import ApiResponse, SendMessageRequest, StartConversationRequest
 from controller.mira_controller import MiraController
 from services.storage.closet_db import ClosetDatabase
 
@@ -517,101 +517,6 @@ async def send_message(
         raise HTTPException(status_code=502, detail="AI processing failed. Please try again.")
 
 
-@router.post("/{conversation_id}/voice", response_model=ApiResponse)
-async def send_voice_message(
-    conversation_id: str, audio: UploadFile = File(...), current_user: dict = Depends(get_current_user)
-) -> dict[str, Any]:
-    """
-    Send voice input for transcription and response.
-    """
-    # Validate file type
-    allowed_types = ["audio/wav", "audio/mpeg", "audio/mp3", "audio/m4a", "audio/x-m4a", "audio/mp4"]
-    if audio.content_type not in allowed_types:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported audio format",
-            headers={"X-Error-Code": "UNSUPPORTED_FILE_TYPE"},
-        )
-
-    # Check file size (25MB limit)
-    contents = await audio.read()
-    if len(contents) > 25 * 1024 * 1024:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Audio file too large (max 25MB)",
-            headers={"X-Error-Code": "FILE_TOO_LARGE"},
-        )
-
-    # Verify conversation
-    conversation = conversation_model.get_conversation(conversation_id)
-
-    if not conversation:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
-
-    if conversation["userId"] != current_user["user_id"]:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
-
-    try:
-        # Use OpenAI Whisper for transcription
-        import os
-        import tempfile
-
-        from services.llm import OpenAIClient
-
-        llm_client = OpenAIClient()
-
-        # Save audio to temp file for OpenAI API
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp:
-            tmp.write(contents)
-            tmp_path = tmp.name
-
-        try:
-            # Transcribe using OpenAI Whisper
-            with open(tmp_path, "rb") as audio_file:
-                transcription_response = llm_client.client.audio.transcriptions.create(
-                    model="whisper-1", file=audio_file
-                )
-            transcription = transcription_response.text
-        finally:
-            os.unlink(tmp_path)
-
-        # Add user message with transcription
-        user_message = conversation_model.add_message(
-            conversation_id=conversation_id,
-            role="user",
-            content=transcription,
-            attachments=[{"type": "audio", "transcription": transcription}],
-        )
-
-        # Get AI response
-        controller = get_or_create_controller(user_id=current_user["user_id"], session_id=conversation_id)
-
-        response_text = await controller.process_user_request(transcription)
-
-        # Add assistant message
-        assistant_message = conversation_model.add_message(
-            conversation_id=conversation_id, role="assistant", content=response_text
-        )
-
-        return {
-            "success": True,
-            "data": {
-                "transcription": transcription,
-                "userMessage": user_message,
-                "assistantMessage": assistant_message,
-                "audioResponse": None,  # TTS response would go here
-            },
-        }
-
-    except Exception as e:
-        logger.error(f"Voice processing failed: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to process voice input",
-            headers={"X-Error-Code": "AI_SERVICE_ERROR"},
-        )
-
-
 @router.get("/{conversation_id}", response_model=ApiResponse)
 async def get_conversation(conversation_id: str, current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
     """
@@ -649,43 +554,3 @@ async def delete_conversation(conversation_id: str, current_user: dict = Depends
         del _controllers[key]
 
     return {"success": True, "message": "Conversation deleted"}
-
-
-@router.post("/style-advice", response_model=ApiResponse)
-async def get_style_advice(
-    request: StyleAdviceRequest, current_user: dict = Depends(get_current_user)
-) -> dict[str, Any]:
-    """
-    Get quick style advice without a full conversation.
-    """
-    # Rate limiting
-    is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
-        f"advice:{current_user['user_id']}", limit=30, window_seconds=60
-    )
-    if is_limited:
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many requests")
-
-    try:
-        # Create a temporary controller
-        controller = MiraController(user_id=current_user["user_id"])
-
-        # Process the question
-        response = await controller.process_user_request(request.question, return_full_result=True)
-
-        advice = response.get("response", response) if isinstance(response, dict) else response
-
-        # Get suggestions if context includes items
-        suggestions = None
-        if request.context and request.context.get("itemIds"):
-            # Could add item-based suggestions here
-            pass
-
-        return {"success": True, "data": {"advice": advice, "suggestions": suggestions}}
-
-    except Exception as e:
-        logger.error(f"Style advice failed: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to get style advice",
-            headers={"X-Error-Code": "AI_SERVICE_ERROR"},
-        )

@@ -11,7 +11,7 @@ import logging
 from typing import Any
 
 import numpy as np
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException
 from PIL import Image
 from pydantic import BaseModel, Field
 
@@ -280,69 +280,3 @@ async def grade_photo(request: GradePhotoRequest, current_user: dict = Depends(g
     except Exception as e:
         logger.error(f"Photo grading failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Photo grading failed. Please try again.")
-
-
-@router.post("/grade-upload", response_model=GradePhotoResponse)
-async def grade_uploaded_file(
-    file: UploadFile = File(...),
-    is_reference: bool = Form(False),
-    current_user: dict = Depends(get_current_user),
-):
-    """
-    Grade an uploaded photo file.
-
-    Alternative endpoint that accepts file upload instead of base64.
-    Useful for testing with file uploads from HTML forms.
-
-    Args:
-        file: Uploaded image file
-        is_reference: Whether this is a reference photo
-
-    Returns:
-        Grading results with individual metric scores
-
-    Raises:
-        HTTPException: If file cannot be processed
-    """
-    try:
-        # Read file content
-        content = await file.read()
-
-        # Convert to base64
-        base64_str = base64.b64encode(content).decode("utf-8")
-
-        # Create request and use main grading endpoint
-        request = GradePhotoRequest(image=base64_str, is_reference=is_reference)
-
-        return await grade_photo(request)
-
-    except Exception as e:
-        logger.error(f"File upload grading failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="File upload grading failed. Please try again.")
-
-
-@router.get("/config")
-async def get_config(current_user: dict = Depends(get_current_user)):
-    """
-    Get current grading configuration.
-
-    Returns default thresholds and weights for all metrics.
-    Useful for populating threshold adjustment UI.
-
-    Returns:
-        Current grading configuration
-    """
-    config = GradingConfig()
-    return {
-        "blur_threshold": config.BLUR_THRESHOLD,
-        "lighting_min": config.LIGHTING_MIN,
-        "lighting_max": config.LIGHTING_MAX,
-        "lighting_contrast_min": config.LIGHTING_CONTRAST_MIN,
-        "resolution_min_width": config.RESOLUTION_MIN_WIDTH,
-        "resolution_min_height": config.RESOLUTION_MIN_HEIGHT,
-        "visibility_min": config.VISIBILITY_MIN,
-        "visibility_max": config.VISIBILITY_MAX,
-        "recognition_confidence_min": config.RECOGNITION_CONFIDENCE_MIN,
-        "completeness_edge_buffer": config.COMPLETENESS_EDGE_THRESHOLD,
-        "weights": config.WEIGHTS,
-    }

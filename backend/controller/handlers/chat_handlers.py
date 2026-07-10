@@ -3,7 +3,6 @@ Chat handler mixin — general chat, small talk, fashion questions, unclear, war
 Covers general conversation, fashion Q&A, and wardrobe analytics.
 """
 
-import base64
 import logging
 import random
 import re
@@ -953,61 +952,6 @@ Hard-to-pair items: {orphan_desc}.
         # "say that again" that read as dead air in testing. 2026-05-28, Fix A.
         logger.info("[PIPELINE] stage=reroute | from=unclear | to=general_chat | reason=classifier_fallback")
         return await self._handle_general_chat(params, user_input, context)
-
-    async def _handle_wardrobe_analytics(self, params: dict, user_input: str, context: dict) -> dict:
-        """Handle: 'What are my most versatile pieces?'"""
-        try:
-            from services.compatibility import get_most_versatile_items
-
-            # Get top versatile items from graph
-            versatile = get_most_versatile_items(self.user_id, self.db, k=5)
-
-            if not versatile:
-                return {
-                    "response": "I don't have enough data yet to identify your most versatile pieces. Keep building outfits and I'll learn which pieces work best!",
-                    "data": None,
-                }
-
-            # Build response
-            items_data = []
-            item_descriptions = []
-
-            for i, item in enumerate(versatile, 1):
-                name = item.get("name") or f"{item.get('color', '')} {item.get('category', '')}".strip()
-                edge_count = item.get("_edge_count", 0)
-                avg_score = item.get("_avg_compatibility", 0)
-
-                item_descriptions.append(f"{name} \u2014 pairs with {edge_count} items")
-
-                # Encode image for frontend
-                from utils.image_utils import get_image_bytes_from_item
-
-                item_copy = dict(item)
-                # Prefer S3 URL, fall back to DB blob
-                display_img = get_image_bytes_from_item(item_copy)
-                if display_img:
-                    item_copy["image_base64"] = base64.b64encode(display_img).decode("utf-8")
-                    item_copy.pop("display_image_data", None)
-                item_copy.pop("image_data", None)
-                item_copy.pop("image_embedding", None)
-                item_copy.pop("text_embedding", None)
-                items_data.append(item_copy)
-
-            # Natural voice-friendly response
-            top_name = (
-                versatile[0].get("name")
-                or f"{versatile[0].get('color', '')} {versatile[0].get('category', '')}".strip()
-            )
-            response = f"Your most versatile piece is your {top_name}! Here are your top {len(versatile)} wardrobe workhorses: {', '.join(item_descriptions)}."
-
-            return {
-                "response": response,
-                "data": {"items": items_data, "count": len(items_data), "analytics_type": "versatile_pieces"},
-            }
-
-        except Exception as e:
-            logger.error(f"Wardrobe analytics handler failed: {e}")
-            return {"response": "I had trouble analyzing your wardrobe. Let me try again later!", "data": None}
 
     async def _handle_celebrity_style(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: 'dress me like SGA', 'what does Zendaya wear'.
