@@ -140,3 +140,43 @@ def test_seed_closet_from_photos_empty_folder_is_a_noop(tmp_path):
     assert out["inserted"] == 0 and out["merged"] == 0
     assert out["status"] == "closet_seeded_from_photos"
     assert pool.invalidated, "pool must be invalidated so the next send_message reloads the closet"
+
+
+# --------------------------------------------------------------------------- #
+# End-to-end pgvector write path (real DB, deterministic vector — no model).
+# The fake-cursor tests above prove the SQL SHAPE; this proves the `%s::vector`
+# cast + column actually round-trip a 512-d vector through Postgres/pgvector.
+# The autouse fixture supplies a fixed [0.01]*512 so no FashionCLIP is loaded.
+# Uses the real DB (project convention) under a test_ slug and cleans up via reset.
+# --------------------------------------------------------------------------- #
+def test_seed_profile_writes_pgvector_text_embedding_end_to_end():
+    try:
+        from services.storage.closet_db import ClosetDatabase
+
+        db = ClosetDatabase()
+    except Exception as e:  # no DB reachable in this environment
+        pytest.skip(f"DB unavailable: {e}")
+
+    from eura_mcp.profiles import reset_profile, seed_profile, slug_to_uuid
+
+    slug = "test_w3_pgvector_e2e_guard"
+    pool = _FakePool()
+    reset_profile(db, pool, slug)  # start clean
+    try:
+        seed_profile(db, pool, slug, taste_identity=None, known_facts=None, owns=["navy field jacket"])
+        uid = slug_to_uuid(slug)
+        with db.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT source, confidence, (text_embedding IS NOT NULL) AS has_emb, "
+                "vector_dims(text_embedding::vector) AS dims FROM closet_items WHERE user_id = %s",
+                (uid,),
+            )
+            row = cur.fetchone()
+        assert row is not None, "seeded heard item must persist to closet_items"
+        assert row["source"] == "heard"
+        assert row["has_emb"] is True, "text_embedding must round-trip through the ::vector cast"
+        assert row["dims"] == 512, "must persist as a full 512-d FashionCLIP vector"
+        assert float(row["confidence"]) == pytest.approx(0.6), "heard confidence must be tier-anchored"
+    finally:
+        reset_profile(db, pool, slug)  # always clean up the test_ user
