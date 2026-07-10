@@ -203,9 +203,9 @@ async def distill_session_async(session_id: str, user_id: str):
                     INSERT INTO distilled_sessions
                     (session_id, user_id, occasion, items_worn, decisions_made,
                      outcome, taste_signals, preference_facts, life_facts,
-                     what_worked, session_embedding, turn_count)
+                     what_worked, session_embedding)
                     VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s, %s::jsonb,
-                            %s::jsonb, %s::jsonb, %s::jsonb, %s::vector, %s)
+                            %s::jsonb, %s::jsonb, %s::jsonb, %s::vector)
                     ON CONFLICT (session_id) DO NOTHING
                     """,
                     (
@@ -233,7 +233,6 @@ async def distill_session_async(session_id: str, user_id: str):
                         json.dumps(summary.get("life_facts", [])),
                         json.dumps(summary.get("what_worked", [])),
                         embedding,
-                        len(turns),
                     ),
                 )
 

@@ -72,12 +72,12 @@ class UserModel:
             cursor.execute(
                 """
                 INSERT INTO users (
-                    user_id, email, password_hash, name, 
-                    preferences, avatar,
+                    user_id, email, password_hash, name,
+                    preferences,
                     created_at, updated_at
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                RETURNING user_id, email, name, avatar, preferences, created_at, updated_at
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING user_id, email, name, preferences, created_at, updated_at
             """,
                 (
                     user_id,
@@ -85,7 +85,6 @@ class UserModel:
                     password_hash,
                     name,
                     json.dumps(default_preferences),
-                    None,  # avatar
                     now,
                     now,
                 ),
@@ -109,7 +108,7 @@ class UserModel:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                SELECT user_id, email, password_hash, name, avatar,
+                SELECT user_id, email, password_hash, name,
                        preferences, created_at, updated_at
                 FROM users WHERE email = %s
             """,
@@ -126,7 +125,7 @@ class UserModel:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                SELECT user_id, email, name, avatar,
+                SELECT user_id, email, name,
                        preferences, created_at, updated_at
                 FROM users WHERE user_id = %s
             """,
@@ -143,7 +142,7 @@ class UserModel:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                SELECT user_id, email, password_hash, name, avatar,
+                SELECT user_id, email, password_hash, name,
                        preferences, created_at, updated_at
                 FROM users WHERE google_id = %s
             """,
@@ -160,7 +159,7 @@ class UserModel:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                SELECT user_id, email, password_hash, name, avatar,
+                SELECT user_id, email, password_hash, name,
                        preferences, created_at, updated_at
                 FROM users WHERE apple_id = %s
             """,
@@ -205,7 +204,7 @@ class UserModel:
                     created_at, updated_at
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                RETURNING user_id, email, name, avatar, preferences, created_at, updated_at
+                RETURNING user_id, email, name, preferences, created_at, updated_at
             """,
                 (
                     user_id,
@@ -248,7 +247,6 @@ class UserModel:
         self,
         user_id: str,
         name: str | None = None,
-        avatar: str | None = None,
         style_profile: dict | None = None,
         preferences: dict | None = None,
         password_hash: str | None = None,
@@ -260,9 +258,6 @@ class UserModel:
         if name is not None:
             updates.append("name = %s")
             params.append(name)
-        if avatar is not None:
-            updates.append("avatar = %s")
-            params.append(avatar)
         if style_profile is not None:
             # Update style DNA in user_style_dna table instead
             style_dna_model = StyleDNAModel(db=self.db)
@@ -287,7 +282,7 @@ class UserModel:
                 f"""
                 UPDATE users SET {", ".join(updates)}
                 WHERE user_id = %s
-                RETURNING user_id, email, name, avatar,
+                RETURNING user_id, email, name,
                           preferences, created_at, updated_at
             """,
                 params,
@@ -341,7 +336,6 @@ class UserModel:
             "id": user_id,
             "email": row["email"],
             "name": row["name"],
-            "avatar": row.get("avatar"),
             "styleProfile": {},  # Fetch separately via StyleDNAModel if needed
             "preferences": row.get("preferences")
             or {"notifications": True, "darkMode": False, "language": "en", "measurementUnit": "metric"},
