@@ -5,6 +5,7 @@
 import { useState, useCallback, useRef } from "react";
 import { conversationService } from "../services/api/conversation.service";
 import type { Message, MessageAttachment } from "../services/api/types";
+import { readCachedLocation } from "./useEuraLocation";
 
 interface UseConversationReturn {
   conversationId: string | null;
@@ -38,7 +39,14 @@ export function useConversation(): UseConversationReturn {
     setIsLoading(true);
     setError(null);
     try {
-      const result = await conversationService.startConversation();
+      // Cached coords (never prompts) → context.location so the backend resolves
+      // weather/season ambient context for the text path. Read imperatively at start
+      // time; omitted when there's no fresh cached fix (denied / not asked / stale).
+      const loc = await readCachedLocation();
+      const location = loc ? `${loc.latitude.toFixed(4)},${loc.longitude.toFixed(4)}` : null;
+      const result = await conversationService.startConversation(
+        location ? { context: { location } } : undefined,
+      );
       const conv = result.conversation;
       conversationIdRef.current = conv.id;
       setConversationId(conv.id);
