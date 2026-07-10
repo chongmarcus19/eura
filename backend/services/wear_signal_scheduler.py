@@ -5,7 +5,7 @@ Background service that infers "worn" signals from scheduled outfits.
 When a user schedules an outfit for a date and that date passes, we assume
 the outfit was worn with ~0.8 confidence (schedule-inferred, not explicit).
 
-Runs daily, similar to data_retention_scheduler.
+Runs daily.
 """
 
 import logging
