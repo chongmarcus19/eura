@@ -77,6 +77,9 @@ def _make_controller():
     )
     ctrl.state = MagicMock()
     ctrl.state.touch = MagicMock()
+    # Real dict so the shared ambient-context resolve (refresh_ambient_if_stale, called
+    # in start/send) reads/writes it like the live SessionState.context does.
+    ctrl.state.context = {"occasion": "casual", "calendar_season": "current", "weather": "mild", "location": "home"}
     ctrl.set_frame = MagicMock()
     return ctrl
 

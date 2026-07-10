@@ -20,6 +20,7 @@ sys.path.insert(0, str(backend_path))
 from api.auth import get_current_user, rate_limiter
 from api.models import ConversationModel
 from api.schemas import ApiResponse, SendMessageRequest, StartConversationRequest
+from controller.ambient_context import refresh_ambient_if_stale
 from controller.mira_controller import MiraController
 from services.storage.closet_db import ClosetDatabase
 
@@ -266,6 +267,13 @@ async def start_conversation(
     # Get or create controller
     controller = get_or_create_controller(user_id=current_user["user_id"], session_id=conversation["id"])
 
+    # Resolve proactive ambient context (weather + calendar_season) at session init —
+    # SAME shared seam the voice door uses, so text and voice coaching see identical
+    # ambient state. context.location should carry "lat,lon"; other/None -> weather
+    # no-ops, calendar_season still fires. Silent + non-fatal.
+    location = request.context.location if (request and request.context) else None
+    await refresh_ambient_if_stale(controller, current_user["user_id"], location)
+
     # Generate personalized greeting
     greeting = "Hi! I'm Eura, your stylist. What are we working with today?"
 
@@ -367,6 +375,13 @@ async def send_message(
 
     # Get or create controller
     controller = get_or_create_controller(user_id=current_user["user_id"], session_id=conversation_id)
+
+    # Resolve/refresh ambient context (weather + calendar_season) from the stored
+    # conversation location — covers the case where the controller was evicted mid-
+    # conversation (TTLCache) and recreated here without going back through /start.
+    # Shared seam with the voice door; silent + non-fatal.
+    stored_location = (conversation.get("context") or {}).get("location")
+    await refresh_ambient_if_stale(controller, current_user["user_id"], stored_location)
 
     # Touch activity so session doesn't appear expired (prevents
     # clear_temporary_state from wiping the frame we're about to set)
