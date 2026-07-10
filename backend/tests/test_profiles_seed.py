@@ -142,6 +142,35 @@ def test_seed_closet_from_photos_empty_folder_is_a_noop(tmp_path):
     assert pool.invalidated, "pool must be invalidated so the next send_message reloads the closet"
 
 
+def test_seed_closet_from_photos_aggregates_and_isolates_per_photo(tmp_path):
+    """With injected ingest seams (no CV stack): totals sum across photos, and a photo whose
+    ingest RAISES is captured as a per-photo error without aborting the rest of the run."""
+    (tmp_path / "a.jpg").write_bytes(b"fake-a")
+    (tmp_path / "b.jpg").write_bytes(b"fake-b")
+    (tmp_path / "c.png").write_bytes(b"fake-c")
+
+    def fake_build_deps(uid):
+        return {"marker": uid}  # deps are opaque to the loop; just handed to ingest_frame
+
+    calls = {"n": 0}
+
+    def fake_ingest(frame, *, user_id, max_items, **deps):
+        calls["n"] += 1
+        if calls["n"] == 2:  # the middle photo fails — must not abort the run
+            raise RuntimeError("simulated bad frame")
+        return {"extracted": 2, "inserted": 2, "merged": 1}
+
+    out = seed_closet_from_photos(
+        _FakeDb(), _FakePool(), "test_photos_02", str(tmp_path), _build_deps=fake_build_deps, _ingest_frame=fake_ingest
+    )
+    assert out["photos_found"] == 3
+    assert calls["n"] == 3, "every photo is attempted despite one failing"
+    # two successes contribute 2+2 inserted / 1+1 merged; the failure contributes nothing
+    assert out["inserted"] == 4 and out["merged"] == 2
+    errors = [p for p in out["per_photo"] if "error" in p]
+    assert len(errors) == 1 and "simulated bad frame" in errors[0]["error"]
+
+
 # --------------------------------------------------------------------------- #
 # End-to-end pgvector write path (real DB, deterministic vector — no model).
 # The fake-cursor tests above prove the SQL SHAPE; this proves the `%s::vector`

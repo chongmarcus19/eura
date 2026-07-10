@@ -481,7 +481,9 @@ def seed_scenario(
     }
 
 
-def seed_closet_from_photos(db, pool, slug: str, folder: str, max_items: int = 5) -> dict:
+def seed_closet_from_photos(
+    db, pool, slug: str, folder: str, max_items: int = 5, *, _build_deps=None, _ingest_frame=None
+) -> dict:
     """Build a REAL `source='seen'` closet track for a test persona from a folder of garment
     photos — the seen-track counterpart to seed_profile's heard track (Wave 3 item ①).
 
@@ -494,7 +496,12 @@ def seed_closet_from_photos(db, pool, slug: str, folder: str, max_items: int = 5
     Needs, on the seeding host: FashionCLIP + segmentation weights and an OpenAI key for the
     GPT-4V classify step. Per-image failures (missing weights, OpenAI 429, unreadable file) are
     caught and reported per photo, never raised — a partial/degraded run still returns a summary.
-    The users row is created if absent, so this runs standalone (photos-only) or after seed_profile."""
+    The users row is created if absent, so this runs standalone (photos-only) or after seed_profile.
+
+    `_build_deps` / `_ingest_frame` are TEST seams (same injection idiom as extract_seen_items):
+    default None -> the real `controller.closet_ingest` functions, imported lazily so the CV stack
+    is only pulled in when a photo is actually ingested. Tests inject fakes to exercise the
+    aggregation / per-photo isolation without the heavy pipeline."""
     require_test_slug(slug)
     user_uuid = slug_to_uuid(slug)
 
@@ -511,13 +518,19 @@ def seed_closet_from_photos(db, pool, slug: str, folder: str, max_items: int = 5
     per_photo: list[dict] = []
     total_inserted = total_merged = 0
     if images:
-        # Imported HERE (not at module top, and only when there's a photo to ingest) so the
-        # eura_mcp import graph — and the guard/empty-folder paths — stay free of the heavy CV
-        # stack (which spawns a background prewarm thread on import). Deps are built once and
-        # reused so in-run dedup sees prior sightings.
-        from controller.closet_ingest import _build_ingest_deps, ingest_frame
+        # Resolve the ingest seams. Imported HERE (not at module top, and only when there's a
+        # photo to ingest) so the eura_mcp import graph — and the guard/empty-folder paths — stay
+        # free of the heavy CV stack (which spawns a background prewarm thread on import).
+        build_deps = _build_deps
+        ingest_frame = _ingest_frame
+        if build_deps is None or ingest_frame is None:
+            from controller.closet_ingest import _build_ingest_deps as _bd
+            from controller.closet_ingest import ingest_frame as _if
 
-        deps = _build_ingest_deps(user_uuid)
+            build_deps = build_deps or _bd
+            ingest_frame = ingest_frame or _if
+
+        deps = build_deps(user_uuid)  # built once, reused so in-run dedup sees prior sightings
         for img in images:
             try:
                 summary = ingest_frame(img.read_bytes(), user_id=user_uuid, max_items=max_items, **deps)
