@@ -22,7 +22,6 @@ export * from "./types";
 
 // Services
 export { authService, default as auth } from "./auth.service";
-export { closetService, default as closet } from "./closet.service";
 export { outfitService, default as outfit } from "./outfit.service";
 export * as pinterestService from "./pinterest.service";
 export { onboardingService } from "./onboarding.service";
@@ -38,7 +37,6 @@ export * from "./mart.types";
 // Convenience object for all services
 export const api = {
   auth: require("./auth.service").authService,
-  closet: require("./closet.service").closetService,
   outfit: require("./outfit.service").outfitService,
   pinterest: require("./pinterest.service"),
   mart: require("./mart.service").martService,

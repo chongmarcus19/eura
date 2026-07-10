@@ -10,10 +10,10 @@ import {
   Pressable,
 } from "react-native";
 import { Image } from "expo-image";
-import { X, ShoppingBag, ChevronUp, MessageCircle, Trash2 } from "lucide-react-native";
+import { X, ChevronUp, MessageCircle, Trash2 } from "lucide-react-native";
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from "react-native-reanimated";
 import { GradeBadge } from "./GradeBadge";
-import type { CapturedPhoto } from "../hooks/useAddMode";
+import type { CapturedPhoto } from "../hooks/useCameraCapture";
 
 const MAX_PHOTOS = 10;
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
@@ -22,7 +22,6 @@ const PREVIEW_SIZE = SCREEN_WIDTH * 0.8;
 interface PhotoFilmstripProps {
   photos: CapturedPhoto[];
   onRemovePhoto: (id: string) => void;
-  onCommit: () => void;
   onShowEura: () => void;
   onClear: () => void;
   isAutoStable?: boolean;
@@ -31,7 +30,6 @@ interface PhotoFilmstripProps {
 export function PhotoFilmstrip({
   photos,
   onRemovePhoto,
-  onCommit,
   onShowEura,
   onClear,
   isAutoStable,
@@ -142,13 +140,6 @@ export function PhotoFilmstrip({
 
         {/* Destination buttons */}
         <View style={styles.destinationRow}>
-          <TouchableOpacity
-            onPress={onCommit}
-            style={[styles.commitButton, isAutoStable && styles.commitButtonHighlight]}
-          >
-            <ShoppingBag color="#F7F6F3" size={16} />
-            <Text style={styles.commitText}>Add to Closet</Text>
-          </TouchableOpacity>
           <TouchableOpacity onPress={onShowEura} style={styles.showEuraButton}>
             <MessageCircle color="#F7F6F3" size={16} />
             <Text style={styles.commitText}>Show Eura</Text>

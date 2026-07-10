@@ -32,7 +32,6 @@ import {
   Calendar,
   MessageCircle,
   ImagePlus,
-  Aperture,
   Zap,
 } from "lucide-react-native";
 import Animated, {
@@ -56,9 +55,8 @@ import { useEuraSidecar, type OutfitItem, type OutfitGroup } from "../hooks/useE
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { outfitService } from "../services/api/outfit.service";
 import { trackOutfitDismissed, trackOutfitRegenerated } from "../services/api/tracking.service";
-import { useAddMode } from "../hooks/useAddMode";
+import { useCameraCapture } from "../hooks/useCameraCapture";
 import { PhotoFilmstrip } from "../components/PhotoFilmstrip";
-import { AddModePill } from "../components/AddModePill";
 import { withAlpha } from "../utils/withAlpha";
 import { useConversation } from "../hooks/useConversation";
 import { MessageBubble } from "../components/chat/MessageBubble";
@@ -74,7 +72,6 @@ import { BridgeItemComment } from "../components/BridgeItemComment";
 import { BridgeOutcomePrompt } from "../components/BridgeOutcomePrompt";
 import { BridgeCollage } from "../components/BridgeCollage";
 import { OutfitCarousel } from "../components/live/OutfitCarousel";
-import { DailySnapOverlay } from "../components/live/DailySnapOverlay";
 import { useScheduleState } from "../components/live/SchedulePanel";
 
 interface Message {
@@ -98,9 +95,6 @@ export function LiveScreen() {
   const [videoError, setVideoError] = useState<string | null>(null);
   const [viewScale, setViewScale] = useState(1.0);
   const viewScaleBaseRef = useRef(1.0);
-  const [dailySnapVisible, setDailySnapVisible] = useState(false);
-  const [dailySnapCanSnap, setDailySnapCanSnap] = useState(false);
-  const [dailySnapStreak, setDailySnapStreak] = useState(0);
   const [isVisualizingOutfit, setIsVisualizingOutfit] = useState(false);
   const [isSavingOutfit, setIsSavingOutfit] = useState(false);
   const [savedMessageIds, setSavedMessageIds] = useState<Set<string>>(new Set());
@@ -148,8 +142,8 @@ export function LiveScreen() {
   );
   const isBridgeInProgress = !["inactive", "complete"].includes(bridge.phase);
 
-  // Add Mode
-  const addMode = useAddMode({ onItemsAdded: bridge.onItemsAdded });
+  // Camera capture (capture buffer + grading — no closet-add)
+  const capture = useCameraCapture();
   const cameraRef = useRef<CameraView>(null);
   const flashOpacity = useRef(new RNAnimated.Value(0)).current;
   const isCapturingRef = useRef(false);
@@ -290,9 +284,9 @@ export function LiveScreen() {
       if (!item.image || autoBridgedIdsRef.current.has(item.item_id)) continue;
       autoBridgedIdsRef.current.add(item.item_id);
       console.log(`[AutoCapture] Adding to filmstrip: ${item.item_id}`);
-      addMode.addPhotoFromBase64(item.image, undefined, item.item_id);
+      capture.addPhotoFromBase64(item.image, undefined, item.item_id);
     }
-  }, [autoCapturedItems, addMode.addPhotoFromBase64]);
+  }, [autoCapturedItems, capture.addPhotoFromBase64]);
 
   // Clear tracking when auto mode resets
   useEffect(() => {
@@ -493,7 +487,7 @@ export function LiveScreen() {
   };
 
   const handleCapture = useCallback(async () => {
-    if (!addMode.canCapture || !cameraRef.current || isCapturingRef.current) return;
+    if (!capture.canCapture || !cameraRef.current || isCapturingRef.current) return;
     isCapturingRef.current = true;
     let needsResume = false;
     try {
@@ -505,7 +499,7 @@ export function LiveScreen() {
         }).start(() => resolve());
       });
       const result = await cameraRef.current!.takePictureAsync({ quality: 0.85 });
-      if (result) addMode.addPhoto(result.uri);
+      if (result) capture.addPhoto(result.uri);
     } catch (err) {
       console.error("Capture failed:", err);
     } finally {
@@ -515,14 +509,10 @@ export function LiveScreen() {
         },
       );
     }
-  }, [addMode.canCapture, connectionStatus, flashOpacity]);
-
-  const handleCommitPhotos = useCallback(() => {
-    addMode.commitPhotos();
-  }, [addMode.commitPhotos]);
+  }, [capture.canCapture, connectionStatus, flashOpacity]);
 
   const handleShowEura = useCallback(async () => {
-    const { photos: photosData, skipped } = await addMode.getPhotosBase64();
+    const { photos: photosData, skipped } = await capture.getPhotosBase64();
     if (photosData.length === 0) {
       if (skipped > 0)
         setChatError(
@@ -551,7 +541,7 @@ export function LiveScreen() {
       attachments,
     );
   }, [
-    addMode.getPhotosBase64,
+    capture.getPhotosBase64,
     interactionMode,
     connectionStatus,
     isVideoEnabled,
@@ -606,9 +596,9 @@ export function LiveScreen() {
   }, [chatInputText, chatAttachment, sendChatMessage]);
 
   const handlePickFromGallery = useCallback(async () => {
-    if (!addMode.canCapture) return;
+    if (!capture.canCapture) return;
     try {
-      const remaining = addMode.remainingSlots;
+      const remaining = capture.remainingSlots;
       if (remaining <= 0) return;
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
@@ -619,12 +609,12 @@ export function LiveScreen() {
       if (result.canceled) return;
       const assets = result.assets ?? [];
       for (const asset of assets) {
-        if (asset?.uri) addMode.addPhoto(asset.uri, { skipGrading: true });
+        if (asset?.uri) capture.addPhoto(asset.uri, { skipGrading: true });
       }
     } catch {
       setChatError("Could not open photo library — check permissions");
     }
-  }, [addMode.canCapture, addMode.remainingSlots, addMode.addPhoto, setChatError]);
+  }, [capture.canCapture, capture.remainingSlots, capture.addPhoto, setChatError]);
 
   const handleChatAttach = useCallback(async () => {
     try {
@@ -861,7 +851,7 @@ export function LiveScreen() {
                 height: "100%",
               }}
             >
-              {(isVideoEnabled || addMode.canCapture) && (
+              {(isVideoEnabled || capture.canCapture) && (
                 <CameraView
                   ref={cameraRef}
                   style={[StyleSheet.absoluteFill, { transform: [{ scale: viewScale }] }]}
@@ -915,31 +905,6 @@ export function LiveScreen() {
                 </TouchableOpacity>
               </View>
             )}
-
-            {/* Daily Snap button (always visible — DailySnapScreen handles cooldown messaging) */}
-            <View
-              style={{ position: "absolute", top: 60, left: 76, zIndex: 9999 }}
-              pointerEvents="box-none"
-            >
-              <TouchableOpacity
-                style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: 20,
-                  backgroundColor:
-                    interactionMode === "text" ? colors.secondary : "rgba(13, 13, 15, 0.4)",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: dailySnapCanSnap ? 1 : 0.5,
-                }}
-                onPress={() => setDailySnapVisible(true)}
-              >
-                <Aperture
-                  color={interactionMode === "text" ? colors.foreground : "#F7F6F3"}
-                  size={20}
-                />
-              </TouchableOpacity>
-            </View>
 
             {/* Mode Toggle — Voice / Text + Auto lightning (top right) */}
             {!isBridgeActive && (
@@ -1173,13 +1138,6 @@ export function LiveScreen() {
             )}
 
             {/* ===== VOICE MODE UI ===== */}
-            {addMode.backgroundProcessing.isActive && (
-              <AddModePill
-                processing={addMode.backgroundProcessing}
-                onDismiss={addMode.dismissPill}
-              />
-            )}
-
             {/* Post-Onboarding Bridge UI */}
             {isBridgeActive && (
               <Animated.View
@@ -1611,7 +1569,7 @@ export function LiveScreen() {
                 >
                   <TouchableOpacity
                     onPress={handlePickFromGallery}
-                    disabled={!addMode.canCapture || !isVideoEnabled}
+                    disabled={!capture.canCapture || !isVideoEnabled}
                     style={{
                       width: 48,
                       height: 48,
@@ -1619,7 +1577,7 @@ export function LiveScreen() {
                       backgroundColor: "rgba(255, 255, 255, 0.12)",
                       alignItems: "center",
                       justifyContent: "center",
-                      opacity: addMode.canCapture && isVideoEnabled ? 1 : 0.4,
+                      opacity: capture.canCapture && isVideoEnabled ? 1 : 0.4,
                     }}
                     accessibilityRole="button"
                     accessibilityLabel="Pick photo from gallery"
@@ -1629,7 +1587,7 @@ export function LiveScreen() {
                   <View style={{ flex: 1 }} />
                   <TouchableOpacity
                     onPress={handleCapture}
-                    disabled={!addMode.canCapture || !isVideoEnabled}
+                    disabled={!capture.canCapture || !isVideoEnabled}
                     style={{
                       width: 72,
                       height: 72,
@@ -1639,7 +1597,7 @@ export function LiveScreen() {
                       justifyContent: "center",
                       borderWidth: 3,
                       borderColor: "rgba(255, 255, 255, 0.3)",
-                      opacity: addMode.canCapture && isVideoEnabled ? 1 : 0.4,
+                      opacity: capture.canCapture && isVideoEnabled ? 1 : 0.4,
                     }}
                     accessibilityRole="button"
                     accessibilityLabel="Capture photo"
@@ -1679,13 +1637,12 @@ export function LiveScreen() {
             )}
 
             {/* Photo Filmstrip - shows captured thumbnails (both modes, including auto-capture) */}
-            {addMode.photos.length > 0 && (
+            {capture.photos.length > 0 && (
               <PhotoFilmstrip
-                photos={addMode.photos}
-                onRemovePhoto={addMode.removePhoto}
-                onCommit={handleCommitPhotos}
+                photos={capture.photos}
+                onRemovePhoto={capture.removePhoto}
                 onShowEura={handleShowEura}
-                onClear={addMode.clearPhotos}
+                onClear={capture.clearPhotos}
                 isAutoStable={isAutoStable}
               />
             )}
@@ -1794,18 +1751,6 @@ export function LiveScreen() {
           </SafeAreaView>
         </GestureDetector>
       </View>
-
-      {/* Daily Snap Overlay */}
-      <DailySnapOverlay
-        isBridgeInProgress={isBridgeInProgress}
-        dailySnapVisible={dailySnapVisible}
-        setDailySnapVisible={setDailySnapVisible}
-        dailySnapStreak={dailySnapStreak}
-        onStatusLoaded={(canSnap, streak) => {
-          setDailySnapCanSnap(canSnap);
-          setDailySnapStreak(streak);
-        }}
-      />
     </View>
   );
 }

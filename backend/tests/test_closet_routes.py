@@ -1,13 +1,11 @@
-"""Integration tests for closet CRUD routes — exercises real HTTP pipeline.
+"""Integration tests for the surviving closet routes + the deletion guards.
 
-Scenarios:
-- GET /closet/items → paginated list, envelope shape, filtering
-- GET /closet/items/{id} → single item, 404, 403 (cross-user)
-- POST /closet/items → create item via form, image validation
-- PUT /closet/items/{id} → update item metadata
-- DELETE /closet/items/{id} → delete item, 404/403
-- GET /closet/items/{id}/image → serve image bytes
-- GET /closet/summary → category summary
+After PR D-2 the closet-CRUD surface (grid/add/edit/analyze) is retired with the
+AddMode frontend; only GET /items/{id}, GET /items/{id}/thumbnail, POST /items/{id}/wear,
+DELETE /items/{id}/tags/{tag} remain. This file now covers:
+- GET /closet/items/{id} → single item, 404, 403 (cross-user)  [retained]
+- TestRetiredClosetFirstRoutes → every retired route 404s + is absent from the router
+  table, and the 4 retained routes stay mounted (negative control).
 """
 
 import sys
@@ -121,60 +119,6 @@ def client():
 
 
 # ---------------------------------------------------------------------------
-# GET /closet/items
-# ---------------------------------------------------------------------------
-
-
-class TestGetItems:
-    def test_list_items_envelope(self, client):
-        c, db = client
-        resp = c.get("/closet/items")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["success"] is True
-        assert isinstance(body["data"], list)
-
-    def test_list_items_default_excludes_removed(self, client):
-        """By default lifecycle_states should NOT include REMOVED."""
-        c, db = client
-        c.get("/closet/items")
-        call_kwargs = db.get_user_items.call_args
-        # lifecycle_states should be None (default excludes REMOVED)
-        assert call_kwargs.kwargs.get("lifecycle_states") is None or "REMOVED" not in (
-            call_kwargs.kwargs.get("lifecycle_states") or []
-        )
-
-    def test_list_items_with_category_filter(self, client):
-        c, db = client
-        resp = c.get("/closet/items", params={"category": "Tops"})
-        assert resp.status_code == 200
-        # Should map frontend "Tops" → internal "top"
-        call_kwargs = db.get_user_items.call_args
-        assert call_kwargs.kwargs.get("category") == "top"
-
-    def test_list_items_pagination_params_passed(self, client):
-        """Pagination params are forwarded to DB query."""
-        c, db = client
-        resp = c.get("/closet/items", params={"page": 2, "limit": 1})
-        assert resp.status_code == 200
-        # Items are sliced in-memory based on page/limit
-        body = resp.json()
-        assert body["success"] is True
-
-    def test_list_items_response_has_camelcase_keys(self, client):
-        """iOS app expects camelCase field names."""
-        c, db = client
-        resp = c.get("/closet/items")
-        body = resp.json()
-        if body["data"]:
-            item = body["data"][0]
-            assert "imageUrl" in item
-            assert "createdAt" in item
-            assert "wearCount" in item
-            assert "userId" in item
-
-
-# ---------------------------------------------------------------------------
 # GET /closet/items/{id}
 # ---------------------------------------------------------------------------
 
@@ -199,55 +143,6 @@ class TestGetItem:
         db.get_item.return_value = _make_db_item(user_id=_OTHER_USER_ID)
         resp = c.get(f"/closet/items/{_ITEM_ID}")
         assert resp.status_code == 403
-
-
-# ---------------------------------------------------------------------------
-# DELETE /closet/items/{id}
-# ---------------------------------------------------------------------------
-
-
-class TestDeleteItem:
-    def test_delete_item_success(self, client):
-        c, db = client
-        resp = c.delete(f"/closet/items/{_ITEM_ID}")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["success"] is True
-
-    def test_delete_item_not_found(self, client):
-        c, db = client
-        db.get_item.return_value = None
-        resp = c.delete(f"/closet/items/{uuid.uuid4()}")
-        assert resp.status_code == 404
-
-    def test_delete_item_wrong_user_403(self, client):
-        c, db = client
-        db.get_item.return_value = _make_db_item(user_id=_OTHER_USER_ID)
-        resp = c.delete(f"/closet/items/{_ITEM_ID}")
-        assert resp.status_code == 403
-
-
-# ---------------------------------------------------------------------------
-# GET /closet/items/{id}/image
-# ---------------------------------------------------------------------------
-
-
-class TestGetItemImage:
-    def test_get_image_returns_bytes(self, client):
-        c, db = client
-        item = _make_db_item()
-        db.get_item.return_value = item
-        with patch("api.auth.decode_token", return_value={"sub": _USER_ID, "email": "test@eura.style"}):
-            resp = c.get(f"/closet/items/{_ITEM_ID}/image", params={"token": "fake.jwt"})
-        assert resp.status_code == 200
-        assert "image/" in resp.headers.get("content-type", "")
-
-    def test_get_image_not_found(self, client):
-        c, db = client
-        db.get_item.return_value = None
-        with patch("api.auth.decode_token", return_value={"sub": _USER_ID, "email": "test@eura.style"}):
-            resp = c.get(f"/closet/items/{uuid.uuid4()}/image", params={"token": "fake.jwt"})
-        assert resp.status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -287,6 +182,22 @@ _RETIRED_ROUTES = [
     ("GET", "/closet/compatibility/stats"),
     ("GET", "/closet/compatibility/orphans"),
     ("POST", "/closet/compatibility/override"),
+    # Closet-CRUD surface (PR D-2): the manual wardrobe grid/add/edit routes, retired
+    # with the AddMode/closet-first frontend. The internal closet pipeline (camera
+    # ingest, closet_db, computer_vision) stays; only these HTTP routes are gone.
+    ("GET", "/closet/items"),
+    ("POST", "/closet/items"),
+    ("POST", "/closet/items/upload"),
+    ("POST", "/closet/items/direct-add"),
+    ("PUT", "/closet/items/{item_id}"),
+    ("DELETE", "/closet/items/{item_id}"),
+    ("PATCH", "/closet/items/{item_id}/lifecycle"),
+    ("POST", "/closet/items/{item_id}/favorite"),
+    ("GET", "/closet/items/{item_id}/image"),
+    ("POST", "/closet/analyze-image"),
+    ("POST", "/closet/items/analyze"),
+    ("GET", "/closet/categories"),
+    ("POST", "/closet/items/{item_id}/tags"),
 ]
 
 # Concrete URLs to fire at the app: path params substituted, so a resurrected route
@@ -302,16 +213,29 @@ _RETIRED_URLS = [
     ("GET", "/closet/compatibility/stats"),
     ("GET", "/closet/compatibility/orphans"),
     ("POST", "/closet/compatibility/override"),
+    # Closet-CRUD surface (PR D-2)
+    ("GET", "/closet/items"),
+    ("POST", "/closet/items"),
+    ("POST", "/closet/items/upload"),
+    ("POST", "/closet/items/direct-add"),
+    ("PUT", f"/closet/items/{_ITEM_ID}"),
+    ("DELETE", f"/closet/items/{_ITEM_ID}"),
+    ("PATCH", f"/closet/items/{_ITEM_ID}/lifecycle"),
+    ("POST", f"/closet/items/{_ITEM_ID}/favorite"),
+    ("GET", f"/closet/items/{_ITEM_ID}/image"),
+    ("POST", "/closet/analyze-image"),
+    ("POST", "/closet/items/analyze"),
+    ("GET", "/closet/categories"),
+    ("POST", f"/closet/items/{_ITEM_ID}/tags"),
 ]
 
 # Routes that must SURVIVE the sweep. Negative control: proves the deletion was
 # surgical, and that the guards above are not passing because the router is empty.
 _RETAINED_ROUTES = [
-    ("GET", "/closet/items"),
     ("GET", "/closet/items/{item_id}"),
-    ("POST", "/closet/items/{item_id}/tags"),
-    ("PATCH", "/closet/items/{item_id}/lifecycle"),
-    ("GET", "/closet/items/{item_id}/image"),
+    ("GET", "/closet/items/{item_id}/thumbnail"),
+    ("POST", "/closet/items/{item_id}/wear"),
+    ("DELETE", "/closet/items/{item_id}/tags/{tag}"),
 ]
 
 
@@ -324,12 +248,14 @@ class TestRetiredClosetFirstRoutes:
     """
 
     @pytest.mark.parametrize("method,url", _RETIRED_URLS)
-    def test_retired_route_404s(self, client, method, url):
+    def test_retired_route_not_served(self, client, method, url):
         c, _ = client
         # Auth is overridden by the fixture, so a resurrected route would answer
-        # 200/422/500 here, never 404. The 404 is therefore load-bearing.
+        # 200/422/500 here. 404 = no route at that path; 405 = the path still exists
+        # for a *retained* method (e.g. GET /closet/items/{id}) but this retired
+        # method is gone — both prove the retired (method, path) is not served.
         resp = c.request(method, url)
-        assert resp.status_code == 404, f"{method} {url} is still served: {resp.status_code}"
+        assert resp.status_code in (404, 405), f"{method} {url} is still served: {resp.status_code}"
 
     @pytest.mark.parametrize("method,path", _RETIRED_ROUTES)
     def test_retired_route_absent_from_router_table(self, method, path):
