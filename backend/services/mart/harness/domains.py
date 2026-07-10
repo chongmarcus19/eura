@@ -122,6 +122,8 @@ LOW_CREDIBILITY_DOMAINS: frozenset[str] = frozenset({"shein.com"})
 # is_value_brand / is_known_dropship machinery.
 # whatnot / reversible / loopi added R2 Pass A — all three shipped into R1 validation feeds as
 # "ok" (live-selling auction, resale marketplace, UK secondhand consignment respectively).
+# messinahembry (vintage/used — a $4.96 "Puma" in Dev's R1 feed) and arvadasurplus (military
+# surplus, not a fashion source) added on CD's tiering call.
 JUNK_RESALE_DOMAINS: frozenset[str] = frozenset(
     {
         "ebay.com",
@@ -133,12 +135,21 @@ JUNK_RESALE_DOMAINS: frozenset[str] = frozenset(
         "whatnot.com",
         "reversible.com",
         "loopi.com",
+        "messinahembry.com",
+        "arvadasurplus.com",
     }
 )
 # "reversible" is deliberately ABSENT here — see _SOURCE_ONLY_JUNK_RESALE below. "whatnot" and
 # "loopi" are safe as NAME tokens: neither occurs as a whole word in a garment title or brand.
 # ("whatnot" is an English word — a small shelf — but not menswear vocabulary.)
-JUNK_RESALE_NAMES: frozenset[str] = frozenset({"ebay", "poshmark", "mercari", "depop", "vinted", "whatnot", "loopi"})
+#
+# "arvada" is the single token, not the phrase "arvada surplus": R1 renders this merchant's brand
+# as "Arvada Army Navy Surplus", and multi-word entries match as a CONTIGUOUS phrase, so
+# "arvada surplus" would miss it. The bare town name cannot occur in a garment title.
+# "messina hembry" stays a PHRASE — "messina" alone is an Italian city and a plausible brand.
+JUNK_RESALE_NAMES: frozenset[str] = frozenset(
+    {"ebay", "poshmark", "mercari", "depop", "vinted", "whatnot", "loopi", "arvada", "messina hembry"}
+)
 
 # Junk-resale merchants matched ONLY on the source field — never via the (source, brand, title)
 # name matcher — because the token is a common garment DESCRIPTOR. "Reversible" (the resale
@@ -161,6 +172,9 @@ _SOURCE_ONLY_JUNK_RESALE: frozenset[str] = frozenset({"reversible"})
 # snkrdunk (SNKRDUNK — authenticated JP sneaker/streetwear marketplace) added CD Pass A, the
 # sibling of the StockX/GOAT gap. Unlike "goat", the "snkrdunk" token can't collide with a
 # product title, so it's safe in the NAME set (no _SOURCE_ONLY override needed).
+# marrkt (curated pre-owned menswear) added R2 Pass A on CD's call — same class as Grailed /
+# Vestiaire. R1 renders its brand field as "Marrkt", so the NAME token is what actually fires;
+# the token can't collide with a garment title.
 CURATED_RESALE_DOMAINS: frozenset[str] = frozenset(
     {
         "grailed.com",
@@ -170,9 +184,12 @@ CURATED_RESALE_DOMAINS: frozenset[str] = frozenset(
         "stockx.com",
         "goat.com",
         "snkrdunk.com",
+        "marrkt.com",
     }
 )
-CURATED_RESALE_NAMES: frozenset[str] = frozenset({"grailed", "realreal", "vestiaire", "thredup", "stockx", "snkrdunk"})
+CURATED_RESALE_NAMES: frozenset[str] = frozenset(
+    {"grailed", "realreal", "vestiaire", "thredup", "stockx", "snkrdunk", "marrkt"}
+)
 # Curated-resale merchants matched ONLY as an exact, case-sensitive source-field value — never
 # via the (source, brand, title) name matcher — because the token collides with product-title
 # words. "GOAT" (the sneaker marketplace) vs "goat" (leather/animal in a title). See P8 polish.

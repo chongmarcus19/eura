@@ -217,6 +217,38 @@ def test_r2_pass_a_source_only_match_is_case_and_suffix_tolerant():
     assert classify_source("Reversible Threads Co", redirect) == "ok"
 
 
+def test_r2_pass_a_scan_tiers_from_cd():
+    """The three extra platforms the R1 scan surfaced, tiered by CD (board id=5).
+
+    Each NAME entry is chosen from the field shape the R1 reports actually render, because the
+    domain belt rarely fires in production (Google redirect). marrkt renders brand="Marrkt";
+    arvadasurplus renders brand="Arvada Army Navy Surplus" — so the token is "arvada", NOT the
+    phrase "arvada surplus", which is not contiguous and would miss.
+    """
+    from services.mart.harness.domains import classify_source
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    assert classify_source("Marrkt", redirect) == "curated_resale"  # curated pre-owned: demoted, kept
+    assert classify_source("Google Shopping", redirect, "Marrkt", "Stone Island Overshirt") == "curated_resale"
+    assert classify_domain("marrkt.com") == "curated_resale"
+
+    assert classify_source("Arvada Army Navy Surplus", redirect) == "junk_resale"
+    assert classify_source("Messina Hembry Stock", redirect, "Puma", "Puma Track Jacket") == "junk_resale"
+    assert classify_domain("messinahembry.com") == "junk_resale"
+    assert classify_domain("arvadasurplus.com") == "junk_resale"
+
+
+def test_r2_pass_a_scan_tiers_do_not_misfire():
+    # "messina" alone is an Italian city and a plausible brand -> it is a PHRASE entry, not a token.
+    # "army surplus" is not an entry at all; only the town name "arvada" is.
+    from services.mart.harness.domains import classify_source
+
+    redirect = "https://www.google.com/search?ibp=oshop&q=x"
+    assert classify_source("Nordstrom", redirect, "Messina Denim Co", "Messina Slim Jean") == "ok"
+    assert classify_source("Todd Snyder", redirect, "Todd Snyder", "Army Surplus Field Jacket") == "ok"
+    assert classify_source("REI", redirect, "Marmot", "Marmot Precip Jacket") == "ok"
+
+
 def test_r2_pass_a_source_only_tolerates_missing_source():
     # The new source-only check runs FIRST in classify_source, so it must survive the
     # None/blank sources the shop + look paths pass when SerpAPI omits the merchant.
