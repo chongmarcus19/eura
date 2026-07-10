@@ -12,7 +12,6 @@ import hashlib
 import logging
 import sys
 import time
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -198,88 +197,6 @@ async def get_bookmark_ids(
     user_id = current_user["user_id"]
     ids = db.get_mart_bookmark_ids(user_id)
     return {"success": True, "data": ids}
-
-
-# ---------------------------------------------------------------------------
-# Favorite brands
-# ---------------------------------------------------------------------------
-
-
-def _validate_uuid(value: str) -> str:
-    """Validate a string is a valid UUID, raise 400 if not."""
-    try:
-        uuid.UUID(value)
-        return value
-    except (ValueError, AttributeError, TypeError):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid brand_id format",
-        )
-
-
-class FavoriteBrandRequest(BaseModel):
-    brand_id: str
-
-
-@router.get("/brands")
-async def search_brands(
-    q: str = Query("", min_length=0, max_length=100),
-    current_user: dict = Depends(get_current_user),
-) -> dict[str, Any]:
-    """Search the shared brand catalog. Returns brands with is_favorite flag."""
-    user_id = current_user["user_id"]
-    if not q.strip():
-        # No query — return all brands (capped at 50)
-        brands = db.search_brands("", user_id=user_id, limit=50)
-    else:
-        brands = db.search_brands(q.strip(), user_id=user_id, limit=20)
-    return {"success": True, "data": brands}
-
-
-@router.get("/brands/favorites")
-async def get_favorite_brands(
-    current_user: dict = Depends(get_current_user),
-) -> dict[str, Any]:
-    """Get user's favorite brands."""
-    user_id = current_user["user_id"]
-    brands = db.get_favorite_brands(user_id)
-    return {"success": True, "data": brands}
-
-
-@router.post("/brands/favorites")
-async def add_favorite_brand(
-    body: FavoriteBrandRequest,
-    current_user: dict = Depends(get_current_user),
-) -> dict[str, Any]:
-    """Add a brand to user's favorites. Max 20."""
-    user_id = current_user["user_id"]
-    _validate_uuid(body.brand_id)
-    try:
-        added = db.add_favorite_brand(user_id, body.brand_id)
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Brand not found",
-        )
-    if not added:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Favorite brands limit reached (max 20)",
-            headers={"X-Error-Code": "BRAND_LIMIT_REACHED"},
-        )
-    return {"success": True, "data": None}
-
-
-@router.delete("/brands/favorites/{brand_id}")
-async def remove_favorite_brand(
-    brand_id: str,
-    current_user: dict = Depends(get_current_user),
-) -> dict[str, Any]:
-    """Remove a brand from user's favorites."""
-    user_id = current_user["user_id"]
-    _validate_uuid(brand_id)
-    db.remove_favorite_brand(user_id, brand_id)
-    return {"success": True, "data": None}
 
 
 # ---------------------------------------------------------------------------

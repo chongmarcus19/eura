@@ -5,7 +5,7 @@
 
 import { Image } from "expo-image";
 import { http } from "./client";
-import { MartProduct, MartFeedResponse, Brand } from "./mart.types";
+import { MartProduct, MartFeedResponse } from "./mart.types";
 
 /**
  * Get the product feed (auto-detects starter vs gap mode)
@@ -50,34 +50,6 @@ export async function getBookmarks(): Promise<MartProduct[]> {
 }
 
 /**
- * Search the shared brand catalog
- */
-export async function searchBrands(query: string): Promise<Brand[]> {
-  return http.get<Brand[]>("/mart/brands", { q: query });
-}
-
-/**
- * Get user's favorite brands
- */
-export async function getFavoriteBrands(): Promise<Brand[]> {
-  return http.get<Brand[]>("/mart/brands/favorites");
-}
-
-/**
- * Add a brand to favorites
- */
-export async function addFavoriteBrand(brandId: string): Promise<void> {
-  await http.post("/mart/brands/favorites", { brand_id: brandId });
-}
-
-/**
- * Remove a brand from favorites
- */
-export async function removeFavoriteBrand(brandId: string): Promise<void> {
-  await http.delete(`/mart/brands/favorites/${brandId}`);
-}
-
-/**
  * Background prefetch: fetch page-1 feed and cache product images.
  * Call once after auth so images are ready before the user opens Mart.
  */
@@ -106,10 +78,6 @@ export const martService = {
   removeBookmark,
   getBookmarkIds,
   getBookmarks,
-  searchBrands,
-  getFavoriteBrands,
-  addFavoriteBrand,
-  removeFavoriteBrand,
   prefetchFeed,
   resetPrefetch,
 };
