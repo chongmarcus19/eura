@@ -575,7 +575,7 @@ class MiraController(
                 result = await score_outfit_from_photo(
                     image_data=compressed,
                     occasion=occasion,
-                    season=self.state.context.get("season", "current"),
+                    season=self.state.context.get("calendar_season", "current"),
                     weather=self.state.context.get("weather", "mild"),
                     user_profile=user_profile,
                 )
@@ -1887,7 +1887,7 @@ class MiraController(
             "product_count": getattr(self.state, "shop_product_count", 3),
             "occasion": self.fsm.occasion if self.fsm else None,
             "weather": self.state.context.get("weather"),
-            "current_season": self.state.context.get("season", "unknown"),
+            "current_season": self.state.context.get("calendar_season", "unknown"),
             "user_color_season": profile.get("color_palette", {}).get("season_type")
             if isinstance(profile.get("color_palette"), dict)
             else None,

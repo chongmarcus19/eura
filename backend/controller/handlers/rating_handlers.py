@@ -248,7 +248,7 @@ class RatingHandlersMixin:
             if self.fsm is not None and not self.fsm.occasion and user_provided_occasion:
                 self.fsm.occasion = occasion
 
-            season = params.get("season", self.state.context.get("season", "current"))
+            season = params.get("season", self.state.context.get("calendar_season", "current"))
             weather = params.get("weather", self.state.context.get("weather", "mild"))
 
             # Profile + aesthetic fingerprint (cached)

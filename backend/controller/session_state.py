@@ -200,7 +200,12 @@ class SessionState:
     # ============================================
 
     context: dict = field(
-        default_factory=lambda: {"occasion": "casual", "season": "current", "weather": "mild", "location": "home"}
+        default_factory=lambda: {
+            "occasion": "casual",
+            "calendar_season": "current",
+            "weather": "mild",
+            "location": "home",
+        }
     )
     """Default context for requests when user does not specify"""
 
