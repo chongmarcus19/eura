@@ -44,12 +44,9 @@ FROZEN_MARTPRODUCT_REQUIRED = {
     "source",
     "rating",
     "reviews",
-    "gap_id",
-    "gap_title",
+    # `origin` is the non-null taste-first key that replaced the retired `gap_id` (PR D tail).
+    "origin",
     "mode",
-    "integration_score",
-    "outfit_unlock_count",
-    "best_pairings",
 }
 FROZEN_FEEDRESPONSE_REQUIRED = {
     "mode",
@@ -61,9 +58,11 @@ FROZEN_FEEDRESPONSE_REQUIRED = {
     "has_more",
 }
 
-# The six fields the kickoff named as "harness will NOT produce" — must stay present with
-# safe defaults (never-remove), semantics retired.
-DEPRECATE_KEEP = {"gap_id", "gap_title", "mode", "integration_score", "best_pairings", "outfit_unlock_count"}
+# The retired closet-gap fields the harness doesn't produce. PR D tail deleted the five inert
+# ones (gap_id→origin rename; gap_title/integration_score/outfit_unlock_count/best_pairings/
+# is_favorite_brand dropped from the frozen TS type). `mode` survives — pinned to "starter" so
+# shipped clients don't fire the retired /mart/feed/item scoring fetch (see serialize_item).
+DEPRECATE_KEEP = {"mode"}
 
 
 def _parse_interface_required(ts_src: str, name: str) -> set[str]:
@@ -221,10 +220,23 @@ def test_deprecate_keep_fields_present_with_safe_defaults():
     # "starter", NOT "gap": mode==="gap" makes shipped clients fire the retired
     # /mart/feed/item scoring fetch on every card tap (see serialize_item's mode note).
     assert it["mode"] == "starter"
-    assert it["integration_score"] is None
-    assert it["outfit_unlock_count"] is None
-    assert it["best_pairings"] == []
-    assert it["gap_id"]  # non-null (keyExtractor / analytics)
+    assert it["origin"]  # non-null (keyExtractor / analytics) — the gap_id replacement
+    # the five inert fields are gone from the serialized shape (PR D tail).
+    for dropped in ("gap_id", "gap_title", "integration_score", "outfit_unlock_count", "best_pairings"):
+        assert dropped not in it, f"retired field {dropped!r} should no longer be serialized"
+
+
+def test_origin_falls_back_to_non_null_when_entry_omits_it():
+    # `origin` replaced `gap_id` as the keyExtractor / analytics key — it MUST be non-null even
+    # when the harness entry has None, "", or no origin at all, or a null key would orphan
+    # bookmarks. This pins the `entry.get("origin") or _DEFAULT_ORIGIN` fallback.
+    assert serialize_item(_standalone_entry(origin=None))["origin"] == "affinity"
+    assert serialize_item(_standalone_entry(origin=""))["origin"] == "affinity"
+    absent = _standalone_entry()
+    absent.pop("origin")
+    assert serialize_item(absent)["origin"] == "affinity"
+    # a real origin is preserved, not overwritten by the default.
+    assert serialize_item(_standalone_entry(origin="enhancement"))["origin"] == "enhancement"
 
 
 def test_feed_level_mode_is_starter():
@@ -363,8 +375,8 @@ def test_item_fields_sourced_from_correct_keys():
     assert it["image_url"] == "IMAGE"  # NOT the "thumbnail" decoy
     assert it["product_url"] == "RETAILER"  # retailer_url wins over url/product_url decoy
     assert it["gap_category"] == "CATEGORY"  # from category
-    assert it["gap_title"] == "RATIONALE"  # from rationale
-    assert it["gap_id"] == "ORIGIN"  # from origin
+    assert it["rationale"] == "RATIONALE"  # taste-first copy source (gap_title retired)
+    assert it["origin"] == "ORIGIN"  # non-null key sourced from origin (gap_id retired)
 
 
 def test_product_url_falls_back_to_url_when_no_retailer_url():

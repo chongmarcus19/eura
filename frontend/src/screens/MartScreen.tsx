@@ -36,7 +36,6 @@ import {
   MartProduct,
   MartFeedResponse,
   MartFilters,
-  MartPairingItem,
   MartLook,
 } from "../services/api/mart.types";
 import { getAccessToken } from "../services/api";
@@ -301,7 +300,7 @@ export function MartScreen() {
       for (const { item } of viewableItems) {
         if (!impressedIds.current.has(item.product_id)) {
           impressedIds.current.add(item.product_id);
-          trackEvent("impression", item.product_id, item.gap_id, {
+          trackEvent("impression", item.product_id, item.origin, {
             mode: item.mode,
           });
         }
@@ -326,7 +325,7 @@ export function MartScreen() {
   const toggleBookmark = useCallback(
     async (item: MartProduct) => {
       const isBookmarked = bookmarkedIds.has(item.product_id);
-      trackEvent(isBookmarked ? "unlike" : "like", item.product_id, item.gap_id);
+      trackEvent(isBookmarked ? "unlike" : "like", item.product_id, item.origin);
       // Optimistic update
       setBookmarkedIds((prev) => {
         const next = new Set(prev);
@@ -402,8 +401,8 @@ export function MartScreen() {
   };
 
   const handleItemPress = async (item: MartProduct) => {
-    trackEvent("card_click", item.product_id, item.gap_id, { mode: item.mode, brand: item.brand });
-    trackEvent("modal_open", item.product_id, item.gap_id, { mode: item.mode });
+    trackEvent("card_click", item.product_id, item.origin, { mode: item.mode, brand: item.brand });
+    trackEvent("modal_open", item.product_id, item.origin, { mode: item.mode });
     setSelectedItem(item);
     // No closet-integration scoring fetch — that /mart/feed/item path is retired by the
     // converged feed (mode is always "starter"). The detail modal renders Eura's rationale.
@@ -412,7 +411,7 @@ export function MartScreen() {
   // Buy action
   const handleBuy = async (url: string) => {
     if (selectedItem) {
-      trackEvent("buy_click", selectedItem.product_id, selectedItem.gap_id, {
+      trackEvent("buy_click", selectedItem.product_id, selectedItem.origin, {
         product_url: url,
         brand: selectedItem.brand,
         price: selectedItem.price,
@@ -834,7 +833,7 @@ export function MartScreen() {
             <FlatList
               data={filteredItems}
               renderItem={renderItem}
-              keyExtractor={(item, index) => `${index}-${item.gap_id}-${item.product_id}`}
+              keyExtractor={(item, index) => `${index}-${item.origin}-${item.product_id}`}
               numColumns={2}
               columnWrapperStyle={{ justifyContent: "space-between" }}
               contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 80 }}
@@ -1037,204 +1036,6 @@ export function MartScreen() {
                       <Text style={{ color: colors.foreground }} className="flex-1">
                         {getDetailText(selectedItem)}
                       </Text>
-                    </View>
-                  )}
-
-                  {/* Integration Score Section (gap mode) */}
-                  {selectedItem?.mode === "gap" && (
-                    <View className="mt-4">
-                      {/* Integration score display */}
-                      {selectedItem.integration_score !== null && (
-                        <>
-                          <Text
-                            style={{ color: colors.foreground }}
-                            className="text-lg font-semibold mb-2"
-                          >
-                            Closet Integration
-                          </Text>
-
-                          {/* Score bar */}
-                          <View className="flex-row justify-between mb-1">
-                            <Text style={{ color: colors.mutedForeground }}>Integration Score</Text>
-                            <Text style={{ color: colors.foreground }} className="font-semibold">
-                              {Math.round(selectedItem.integration_score * 100)}%
-                            </Text>
-                          </View>
-                          <View
-                            style={{
-                              backgroundColor: colors.secondary,
-                              height: 8,
-                              borderRadius: 4,
-                            }}
-                          >
-                            <View
-                              style={{
-                                width: `${selectedItem.integration_score * 100}%`,
-                                height: "100%",
-                                borderRadius: 4,
-                                backgroundColor:
-                                  selectedItem.integration_score >= 0.7
-                                    ? "#16a34a"
-                                    : selectedItem.integration_score >= 0.5
-                                      ? "#ca8a04"
-                                      : colors.destructive,
-                              }}
-                            />
-                          </View>
-
-                          {/* Verdict */}
-                          {selectedItem.verdict && (
-                            <Text
-                              style={{ color: colors.mutedForeground }}
-                              className="mt-2 text-sm italic"
-                            >
-                              {selectedItem.verdict}
-                            </Text>
-                          )}
-
-                          {/* Viable outfits */}
-                          {(selectedItem.viable_outfits ?? 0) > 0 && (
-                            <Text
-                              style={{ color: colors.mutedForeground }}
-                              className="mt-1 text-sm"
-                            >
-                              Works with {selectedItem.viable_outfits} items in your closet
-                            </Text>
-                          )}
-
-                          {/* Closet Item Pairings */}
-                          {selectedItem.best_pairings.length > 0 &&
-                            (() => {
-                              // Extract real closet items (filter out hypothetical mart items)
-                              const closetPartners: (MartPairingItem & {
-                                pairingScore: number;
-                              })[] = [];
-                              for (const pairing of selectedItem.best_pairings.slice(0, 3)) {
-                                const partners = (pairing.items || []).filter(
-                                  (i) => i.id && i.id !== "HYPOTHETICAL",
-                                );
-                                for (const p of partners) {
-                                  if (!closetPartners.some((cp) => cp.id === p.id)) {
-                                    closetPartners.push({ ...p, pairingScore: pairing.score });
-                                  }
-                                }
-                              }
-                              if (closetPartners.length === 0) return null;
-
-                              return (
-                                <View className="mt-4">
-                                  <Text
-                                    style={{ color: colors.foreground }}
-                                    className="font-semibold mb-2"
-                                  >
-                                    Pairs With Your Closet
-                                  </Text>
-                                  {closetPartners.map((partner) => {
-                                    const imageUri = partner.id
-                                      ? `${API_BASE_URL}/closet/items/${partner.id}/image`
-                                      : null;
-                                    const label = [
-                                      partner.color
-                                        ? partner.color.charAt(0).toUpperCase() +
-                                          partner.color.slice(1)
-                                        : null,
-                                      partner.category
-                                        ? partner.category.charAt(0).toUpperCase() +
-                                          partner.category.slice(1)
-                                        : null,
-                                    ]
-                                      .filter(Boolean)
-                                      .join(" \u00b7 ");
-
-                                    return (
-                                      <View
-                                        key={partner.id}
-                                        style={{ backgroundColor: colors.secondary }}
-                                        className="p-3 rounded-xl mb-2 flex-row items-center gap-3"
-                                      >
-                                        {/* Closet item thumbnail */}
-                                        <View
-                                          style={{
-                                            width: 56,
-                                            height: 56,
-                                            borderRadius: 12,
-                                            backgroundColor: colors.background,
-                                            overflow: "hidden",
-                                          }}
-                                          className="items-center justify-center"
-                                        >
-                                          <ImageIcon
-                                            size={24}
-                                            color={colors.mutedForeground}
-                                            style={{ opacity: 0.4, position: "absolute" }}
-                                          />
-                                          {imageUri && (
-                                            <Image
-                                              source={{
-                                                uri: imageUri,
-                                                ...(imageUri?.includes("s3.")
-                                                  ? {}
-                                                  : {
-                                                      headers: {
-                                                        Authorization: `Bearer ${getAccessToken()}`,
-                                                      },
-                                                    }),
-                                              }}
-                                              style={{ width: 56, height: 56 }}
-                                              contentFit="cover"
-                                              cachePolicy="memory-disk"
-                                              recyclingKey={imageUri}
-                                              transition={150}
-                                            />
-                                          )}
-                                        </View>
-
-                                        {/* Item info */}
-                                        <View className="flex-1">
-                                          <Text
-                                            style={{ color: colors.foreground }}
-                                            className="font-medium"
-                                            numberOfLines={1}
-                                          >
-                                            {partner.name && partner.name !== "Unnamed Item"
-                                              ? partner.name
-                                              : partner.category || "Item"}
-                                          </Text>
-                                          {label ? (
-                                            <Text
-                                              style={{ color: colors.mutedForeground }}
-                                              className="text-sm"
-                                              numberOfLines={1}
-                                            >
-                                              {label}
-                                            </Text>
-                                          ) : null}
-                                        </View>
-
-                                        {/* Match score */}
-                                        <View
-                                          style={{
-                                            backgroundColor: colors.primary + "20",
-                                            paddingHorizontal: 10,
-                                            paddingVertical: 4,
-                                            borderRadius: 12,
-                                          }}
-                                        >
-                                          <Text
-                                            style={{ color: colors.primary }}
-                                            className="text-sm font-semibold"
-                                          >
-                                            {Math.round((partner.pairingScore || 0) * 100)}%
-                                          </Text>
-                                        </View>
-                                      </View>
-                                    );
-                                  })}
-                                </View>
-                              );
-                            })()}
-                        </>
-                      )}
                     </View>
                   )}
 
