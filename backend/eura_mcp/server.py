@@ -44,6 +44,7 @@ with contextlib.redirect_stdout(sys.stderr):
         inspect_profile_async,
         read_scenario,
         reset_profile,
+        seed_closet_from_photos,
         seed_profile,
         seed_scenario,
         slug_to_uuid,
@@ -157,6 +158,25 @@ def set_profile(
             in_play=in_play,
             occasion=occasion,
         )
+    except ProfileError as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
+def set_closet_from_photos(user_id: str, folder: str, max_items: int = 5) -> dict:
+    """Build a REAL seen-track closet for a test persona from a folder of garment photos.
+
+    user_id: readable slug, MUST start with 'test_'.
+    folder:  a directory of images (.jpg/.jpeg/.png/.webp); each is run through the exact
+             production camera-ingest pipeline -> real FASHN segmentation + FashionCLIP IMAGE
+             embeddings + dedup, i.e. genuine `source='seen'` closet_items rows identical to a
+             live camera invoke. The seen-track counterpart to set_profile's heard `owns`.
+    max_items: cap on garments extracted per photo (default 5).
+
+    Runs standalone (creates the user if absent) or after set_profile to enrich a persona. Needs
+    CV weights + an OpenAI key on the host; per-photo failures are reported, not raised."""
+    try:
+        return seed_closet_from_photos(_db, _db_pool(), user_id, folder, max_items=max_items)
     except ProfileError as e:
         return {"error": str(e)}
 
