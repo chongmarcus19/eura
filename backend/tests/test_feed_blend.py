@@ -25,6 +25,9 @@ from services.mart.harness.feed_blend import (
     build_blended_feed,
     look_to_feed_entry,
 )
+
+# Aliased: this module defines its own local `_item_entry` fixture helper below.
+from services.mart.harness.feed_blend import _item_entry as _prod_item_entry
 from services.mart.harness.looks import Look
 
 # --- transform: resolver output -> a look CONTAINER entry ------------------------
@@ -579,6 +582,121 @@ def test_backfill_skips_windowed_and_duplicate_reserves():
     titles = [it["title"] for it in out["items"]]
     assert "Suit Depot Overcoat" not in titles  # in the no-repeat window
     assert "Todd Snyder Sweater" in titles  # falls through to tier 2
+
+
+# --- R2 Pass A: the per-garment cap ---------------------------------------------#
+# The two R1 bugs: Theo got two merino crew sweaters from two brands; Marcus got two J.Crew
+# chinos. Neither the brand cap (2 is literally "allow two") nor build_feed's per-category cap
+# (keyed on the coarse NEED label) can see them. Items are built through _item_entry so the
+# real `garment` stamping is exercised, not a hand-set key.
+
+
+def _g_item(title, score, brand, need, category, rank=None):
+    """A standalone item entry, stamped with its garment family exactly as production does."""
+    e = _prod_item_entry(
+        {
+            "title": title,
+            "source": f"{brand}.com",
+            "score": score,
+            "origin": "affinity",
+            "brand": brand,
+            "need": need,
+            "category": category,
+        }
+    )
+    if rank is not None:
+        e["rank"] = rank
+    return e
+
+
+def test_item_entry_stamps_the_garment_family():
+    assert _prod_item_entry({"title": "A&F Merino Crew Sweater"})["garment"] == "sweater"
+    assert _prod_item_entry({"title": "Leather Wallet"})["garment"] == ""
+    assert _prod_item_entry({})["garment"] == ""
+
+
+def test_assemble_blend_caps_per_garment_across_brands():
+    # Theo's bug. Two sweaters, two brands -> only one ships; the jacket takes the freed slot.
+    items = [
+        _g_item("A&F Merino Crew Sweater", 0.95, "A&F", "n1", "knitwear"),
+        _g_item("Banana Republic Merino Crew Sweater", 0.93, "Banana Republic", "n2", "knitwear"),
+        _g_item("Taylor Stitch Chore Jacket", 0.91, "Taylor Stitch", "n3", "outerwear"),
+    ]
+    out = assemble_blend([], items, looks_count=0, standalone_count=3, max_per_garment=1)
+    titles = [it["title"] for it in out["items"]]
+    assert titles == ["A&F Merino Crew Sweater", "Taylor Stitch Chore Jacket"]
+    assert out["short_reasons"]["garment_cap"] == 1
+    assert "brand_cap" not in out["short_reasons"]  # not a brand problem
+
+
+def test_assemble_blend_caps_two_chinos_from_one_brand():
+    # Marcus's bug: both survive max_per_brand=2 (the cap permits exactly two).
+    items = [
+        _g_item("J.Crew Broken-in Straight Chino", 0.95, "J.Crew", "n1", "chinos"),
+        _g_item("J.Crew 770 Straight-fit Chino", 0.93, "J.Crew", "n2", "trousers"),
+    ]
+    uncapped = assemble_blend([], items, looks_count=0, standalone_count=3)
+    assert len(uncapped["items"]) == 2  # today's behavior — the bug
+
+    capped = assemble_blend([], items, looks_count=0, standalone_count=3, max_per_garment=1)
+    assert len(capped["items"]) == 1
+    assert capped["short_reasons"]["garment_cap"] == 1
+
+
+def test_garment_cap_is_off_by_default():
+    # Byte-identical guard: every direct assemble_blend caller keeps the uncapped semantics.
+    items = [
+        _g_item("A&F Merino Crew Sweater", 0.95, "A&F", "n1", "knitwear"),
+        _g_item("Banana Republic Merino Crew Sweater", 0.93, "Banana Republic", "n2", "knitwear"),
+    ]
+    out = assemble_blend([], items, looks_count=0, standalone_count=3)
+    assert len(out["items"]) == 2
+    assert "garment_cap" not in out["short_reasons"]
+
+
+def test_garment_cap_never_caps_an_empty_key():
+    # No garment noun in the title -> no key -> the item competes on score alone.
+    items = [
+        _g_item("Leather Wallet", 0.95, "Bellroy", "n1", "accessories"),
+        _g_item("Canvas Tote", 0.93, "Baggu", "n2", "accessories"),
+    ]
+    out = assemble_blend([], items, looks_count=0, standalone_count=3, max_per_garment=1)
+    assert len(out["items"]) == 2
+    assert "garment_cap" not in out["short_reasons"]
+
+
+def test_backfill_will_not_promote_a_same_garment_reserve():
+    # The garment cap is never relaxed — not by tier 1/2, not by tier 3's enforce_brand=False.
+    items = [
+        _g_item("A&F Merino Crew Sweater", 0.95, "A&F", "n1", "knitwear"),
+        _g_item("Banana Republic Merino Crew Sweater", 0.93, "Banana Republic", "n2", "knitwear"),
+    ]
+    same = [_g_item("Uniqlo Lambswool Sweater", 0.90, "Uniqlo", "n2", "knitwear", rank=1)]
+    out = assemble_blend([], items, looks_count=0, standalone_count=3, reserves=same, backfill=True, max_per_garment=1)
+    assert [it["title"] for it in out["items"]] == ["A&F Merino Crew Sweater"]
+    assert out["backfilled"] == {}
+
+    # ...but a DIFFERENT-garment reserve refills the freed slot (tier 1: n2 lost its pick).
+    other = [_g_item("Taylor Stitch Chore Jacket", 0.90, "Taylor Stitch", "n2", "outerwear", rank=1)]
+    out = assemble_blend([], items, looks_count=0, standalone_count=3, reserves=other, backfill=True, max_per_garment=1)
+    assert "Taylor Stitch Chore Jacket" in [it["title"] for it in out["items"]]
+    assert out["backfilled"] == {"reserve": 1}
+
+
+def test_garment_cap_ships_short_when_every_candidate_shares_a_garment():
+    # The accepted regression: reserves are a need's OWN runner-ups, so they share its garment
+    # and cannot refill the slot it lost. A homogeneous need set ships short — attributed, not silent.
+    items = [
+        _g_item("A&F Merino Crew Sweater", 0.95, "A&F", "n1", "knitwear"),
+        _g_item("Banana Republic Merino Crew Sweater", 0.93, "Banana Republic", "n2", "knitwear"),
+    ]
+    reserves = [_g_item("Uniqlo Lambswool Sweater", 0.90, "Uniqlo", "n2", "knitwear", rank=1)]
+    out = assemble_blend(
+        [], items, looks_count=0, standalone_count=3, reserves=reserves, backfill=True, max_per_garment=1
+    )
+    assert len(out["items"]) == 1
+    assert out["thin"] is True
+    assert out["short_reasons"]["garment_cap"] == 1
 
 
 def test_backfill_is_a_noop_when_nothing_was_lost():

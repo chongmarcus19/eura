@@ -1,0 +1,87 @@
+"""Unit tests for canonical_garment — the cross-brand garment dedup key (R2 Pass A).
+
+Pure function, no LLM/DB/network. Pins the head-final extraction, the deliberately-minimal
+family map, and — critically — that `first_garment_noun` is left untouched (the intent
+classifier, `_clean_shop_query` and `recommend._dedup` all depend on its first-match semantics).
+
+Run:  cd backend && pytest tests/test_garment_vocab_canonical.py -q
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import pytest
+
+from services.mart.garment_vocab import canonical_garment, first_garment_noun
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        # The two R1 bugs this key exists to catch: cross-brand and same-brand duplicates.
+        ("A&F Merino Crew Sweater", "sweater"),
+        ("Banana Republic Merino Crew Sweater", "sweater"),
+        ("J.Crew Broken-in Straight Chino", "chino"),
+        ("J.Crew 770 Straight-fit Chino", "chino"),
+        # Head-final: the LAST noun is the garment. first_garment_noun gets these wrong.
+        ("Oxford Shirt", "shirt"),
+        ("Poplin Shirt", "shirt"),
+        ("Reversible Bomber Jacket", "jacket"),
+        ("Supreme Puffy Jacket", "jacket"),
+        ("Chelsea Boot", "boot"),
+        ("Chore Coat", "coat"),
+        ("Sweater Vest", "vest"),
+        ("Shirt Jacket", "jacket"),
+        # _norm folds the plurals; no family entry needed.
+        ("Broken-in Straight Chinos", "chino"),
+        ("Boots for Men", "boot"),
+        ("Levi's 501 Original Fit Jeans", "jeans"),
+        # Family map: spelling + dialect variants, and the editorial neckline collapse.
+        ("Everlane Organic Cotton Tee", "tee"),
+        ("Uniqlo Cotton T-Shirt", "tee"),
+        ("Nike Air Force 1 Trainers", "sneaker"),
+        ("Cotton Crewneck", "sweater"),
+        ("Merino Turtleneck", "sweater"),
+        ("Lambswool Knit", "sweater"),
+        # No garment noun -> no key. Such items are never capped.
+        ("Leather Wallet", ""),
+        ("", ""),
+    ],
+)
+def test_canonical_garment_keys(title: str, expected: str) -> None:
+    assert canonical_garment(title) == expected
+
+
+def test_no_cross_garment_collapse_for_ambiguous_head_nouns():
+    """`oxford -> shirt` and `derby -> boot` are excluded from the family map on purpose.
+
+    Both words are garment nouns in their own right AND name a shoe. Collapsing them would key
+    a dress shoe as a shirt, so the cap would drop it against a genuine oxford shirt.
+    """
+    assert canonical_garment("Allen Edmonds Leather Oxfords") == "oxford"
+    assert canonical_garment("Brooks Brothers Oxford Shirt") == "shirt"
+    assert canonical_garment("Loake Derbys") == "derby"
+
+
+def test_pants_and_trousers_stay_distinct():
+    # Cargo pants and tailored trousers are different garments; no family entry joins them.
+    assert canonical_garment("Cargo Pants") != canonical_garment("Slim Fit Trousers")
+
+
+def test_coarse_by_construction_two_jackets_collide():
+    # Documented limit: head-final keying cannot separate a denim from a puffer jacket.
+    # Pinned so a future change to the family map is a deliberate decision, not a surprise.
+    assert canonical_garment("Levi's Denim Jacket") == canonical_garment("Uniqlo Puffer Jacket") == "jacket"
+
+
+def test_first_garment_noun_semantics_are_unchanged():
+    # Shared with the intent classifier / _clean_shop_query / recommend._dedup. If these flip,
+    # canonical_garment was implemented by mutating the wrong function.
+    assert first_garment_noun("Oxford Shirt") == "oxford"
+    assert first_garment_noun("Reversible Bomber Jacket") == "bomber"
+    assert first_garment_noun("Supreme Puffy Jacket") == "jacket"
+    assert first_garment_noun("Leather Wallet") == ""

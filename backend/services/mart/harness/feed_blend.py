@@ -38,6 +38,8 @@ import logging
 import re
 from typing import Any
 
+from services.mart.garment_vocab import canonical_garment
+
 logger = logging.getLogger(__name__)
 
 # CD #189 LOCKED default blend: 2 look containers + ~7 standalone pieces = 8-10 cards.
@@ -129,8 +131,13 @@ def look_to_feed_entry(resolved: dict[str, Any], grade: dict[str, Any] | None = 
 def _item_entry(item: dict[str, Any]) -> dict[str, Any]:
     """Tag a build_feed flat item (origin 2 standalone piece) as an item entry. Origin
     1 explicit needs, once Marcus's read lands, become item entries too (same shape,
-    distinguished by `origin`)."""
-    return {"type": ITEM_ENTRY, **item}
+    distinguished by `origin`).
+
+    R2 Pass A: stamp the product-derived garment family here — this is the ONE transform both
+    the standalone items and the backfill reserves pass through, so the per-garment cap and the
+    backfill that honors it read the same key. `category` can't serve: it is `need.category`, a
+    coarse label the need generator stamped, not an attribute of the product that came back."""
+    return {"type": ITEM_ENTRY, **item, "garment": canonical_garment(item.get("title") or "")}
 
 
 # ---------------------------------------------------------------------------
@@ -190,6 +197,7 @@ def _backfill(
     standalone_count: int,
     max_per_brand: int,
     max_per_category: int,
+    max_per_garment: int,
     dedup: bool,
     enabled: bool,
 ) -> dict[str, int]:
@@ -202,21 +210,31 @@ def _backfill(
          need lost its A&F pick to the cap, and its own rank-3 candidate is an on-budget
          overcoat from another brand). A flat "best reserve anywhere" rule would hit the
          target size while still shipping him a feed with no jacket.
+         R2 Pass A: that only holds for a BRAND-cap loss. A need whose pick lost to the GARMENT
+         cap cannot be restored by tier 1 — its own reserves share its garment and are rejected
+         again — so the slot correctly falls through to a different-garment tier-2 reserve, or
+         the feed ships short. That is the intended cost of the garment cap, not a bug.
       2. any other reserve — a covered need's runner-up (CD's spec option (a)).
       3. LAST RESORT: re-admit a brand-capped item, ignoring the cap. CD: a 3rd item of one
          brand beats shipping short.
     Tiers 1-2 honor the brand cap; every tier honors dedup / the no-repeat window / the
-    per-category cap. Off by default (`enabled`) — direct callers of assemble_blend keep the
-    delete-the-slot semantics their tests pin."""
+    per-category cap / the per-garment cap. The GARMENT cap is never relaxed, not even by tier 3
+    — re-admitting a duplicate garment is exactly what it exists to prevent. Off by default
+    (`enabled`) — direct callers of assemble_blend keep the delete-the-slot semantics their
+    tests pin."""
     if not enabled or len(chosen) >= standalone_count:
         return {}
 
     chosen_ids = {_identity(it) for it in chosen}
     per_cat: dict[str, int] = {}
+    per_garment: dict[str, int] = {}
     for it in chosen:
         cat = it.get("category")
         if cat:
             per_cat[cat] = per_cat.get(cat, 0) + 1
+        gkey = it.get("garment")
+        if gkey:
+            per_garment[gkey] = per_garment.get(gkey, 0) + 1
 
     def _admit(it: dict[str, Any], *, enforce_brand: bool) -> bool:
         ident = _identity(it)
@@ -227,6 +245,9 @@ def _backfill(
         cat = it.get("category")
         if cat and max_per_category and per_cat.get(cat, 0) >= max_per_category:
             return False
+        gkey = it.get("garment")
+        if gkey and max_per_garment and per_garment.get(gkey, 0) >= max_per_garment:
+            return False
         brand = (it.get("brand") or "").strip().lower()
         return not (enforce_brand and brand and max_per_brand and per_brand.get(brand, 0) >= max_per_brand)
 
@@ -236,6 +257,9 @@ def _backfill(
         cat = it.get("category")
         if cat:
             per_cat[cat] = per_cat.get(cat, 0) + 1
+        gkey = it.get("garment")
+        if gkey:
+            per_garment[gkey] = per_garment.get(gkey, 0) + 1
         brand = (it.get("brand") or "").strip().lower()
         if brand:
             per_brand[brand] = per_brand.get(brand, 0) + 1
@@ -276,6 +300,7 @@ def assemble_blend(
     reserves: list[dict[str, Any]] | None = None,
     max_per_category: int = 2,
     backfill: bool = False,
+    max_per_garment: int = 0,
 ) -> dict[str, Any]:
     """Blend already-transformed look containers + standalone items to the configured
     ratio. Looks LEAD, then loose pieces (best score first) — the stylist order from CD #189.
@@ -296,7 +321,16 @@ def assemble_blend(
     before falling back to re-admitting a brand-capped item — so `max_per_brand` becomes a
     strong preference that yields rather than let the feed ship short. `max_per_category`
     bounds the backfill only; the main pass never capped by category (build_feed does that).
-    Defaults keep every existing caller byte-identical: no reserves, no backfill.
+
+    R2 Pass A (`max_per_garment`, 0 = off): cap the standalone mix by product-derived garment
+    FAMILY, so a feed never ships two merino crew sweaters from two brands, or two chinos from
+    one. Neither existing cap catches that — `max_per_brand=2` literally permits two J.Crew
+    chinos, and `category` is the coarse NEED label, so a `chinos` need and a `trousers` need
+    never collide even when both return chinos. Standalone-only: items inside a chosen look are
+    NOT counted, because a look is a styled outfit, not a wasted slot. Unlike the brand cap this
+    one is never relaxed — a garment-capped item is DROPPED, not held in `deferred` for tier 3.
+
+    Defaults keep every existing caller byte-identical: no reserves, no backfill, no garment cap.
     Pure + deterministic; the orchestrator and the simulator both call it."""
     exclude = exclude or set()
     toward_n = [n for t in (toward or []) if (n := _norm(t))]
@@ -312,8 +346,9 @@ def assemble_blend(
 
     chosen: list[dict[str, Any]] = []
     per_brand: dict[str, int] = {}
+    per_garment: dict[str, int] = {}
     deferred: list[dict[str, Any]] = []  # brand-capped — reconsidered in the backfill below
-    skip_looks = skip_exclude = 0
+    skip_looks = skip_exclude = skip_garment = 0
     for it in sorted(item_entries, key=_item_rank):
         if len(chosen) >= max(0, standalone_count):
             break
@@ -330,9 +365,18 @@ def assemble_blend(
             # as a last resort rather than let the feed ship short.
             deferred.append(it)
             continue
+        gkey = it.get("garment")
+        if gkey and max_per_garment and per_garment.get(gkey, 0) >= max_per_garment:
+            # R2 Pass A: this garment family already filled its slot. DROP, don't defer —
+            # `deferred` means "brand-capped, tier-3 relaxable", and the garment cap is never
+            # relaxed. An empty `gkey` (no garment noun in the title) is never capped.
+            skip_garment += 1
+            continue
         chosen.append(it)
         if brand:
             per_brand[brand] = per_brand.get(brand, 0) + 1
+        if gkey:
+            per_garment[gkey] = per_garment.get(gkey, 0) + 1
 
     backfilled = _backfill(
         chosen,
@@ -344,6 +388,7 @@ def assemble_blend(
         standalone_count=standalone_count,
         max_per_brand=max_per_brand,
         max_per_category=max_per_category,
+        max_per_garment=max_per_garment,
         dedup=dedup,
         enabled=backfill,
     )
@@ -351,7 +396,14 @@ def assemble_blend(
     feed = [*looks, *chosen]  # looks lead, then loose pieces (CD #189)
     target = max(0, looks_count) + max(0, standalone_count)
     short_reasons = {
-        k: v for k, v in (("brand_cap", len(deferred)), ("in_looks", skip_looks), ("exclude", skip_exclude)) if v
+        k: v
+        for k, v in (
+            ("brand_cap", len(deferred)),
+            ("garment_cap", skip_garment),
+            ("in_looks", skip_looks),
+            ("exclude", skip_exclude),
+        )
+        if v
     }
     return {
         "looks_count": looks_count,
@@ -516,6 +568,9 @@ async def build_blended_feed(
         away=signals.get("away"),
         reserves=reserve_entries,
         backfill=True,  # CD Pass C: the brand cap displaces an item, it never deletes a slot
+        # R2 Pass A: one item per garment family in the standalone mix. Production opts in here;
+        # direct assemble_blend callers keep the uncapped behavior their tests pin.
+        max_per_garment=1,
     )
     # A promoted reserve never went through build_feed's link pass (that runs on the assembled
     # items only, BEFORE the blend), so it would ship the raw Google intermediate URL. Resolve

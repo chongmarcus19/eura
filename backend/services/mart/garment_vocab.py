@@ -226,6 +226,51 @@ def has_garment_noun(text: str) -> bool:
     return first_garment_noun(text) != ""
 
 
+# Collapses only TRUE variants of one garment — spelling, dialect, and (editorially) the
+# sweater necklines. Deliberately near-empty, for three reasons:
+#   * `_norm` already folds the plurals (chinos->chino, boots->boot, joggers->jogger).
+#   * Head-final extraction already resolves compounds in context ("Bomber Jacket" -> jacket,
+#     "Oxford Shirt" -> shirt), so a cross-garment entry would only fire on a BARE head noun —
+#     which is exactly where the word is ambiguous.
+#   * Cross-garment collapse is a correctness bug, not a taste call: `oxford -> shirt` would key
+#     "Allen Edmonds Leather Oxfords" (a dress SHOE) as `shirt`. Same for `derby -> boot`.
+# Grow this on evidence, not on intuition.
+_GARMENT_FAMILY: dict[str, str] = {
+    "tshirt": "tee",
+    "t-shirt": "tee",
+    "trainer": "sneaker",
+    "crewneck": "sweater",
+    "mockneck": "sweater",
+    "turtleneck": "sweater",
+    "knit": "sweater",
+}
+
+
+def canonical_garment(text: str) -> str:
+    """The garment FAMILY `text` names — a cross-brand dedup key — or '' if none.
+
+    Distinct from `first_garment_noun`, which returns the FIRST noun and is load-bearing for the
+    intent classifier / `_clean_shop_query` / `recommend._dedup`. That makes it unusable as a
+    dedup key: modifier nouns are themselves in GARMENT_NOUNS, so it yields "oxford" for "Oxford
+    Shirt" and "bomber" for "Bomber Jacket" but "jacket" for "Puffy Jacket" — two shirts wouldn't
+    collide. English garment compounds are head-final, so take the LAST noun instead.
+
+    Coarse by construction: a denim jacket and a puffer jacket both key `jacket`. Two items with
+    the same key are treated as one wasted feed slot (see feed_blend's per-garment cap).
+    """
+    if not text:
+        return ""
+    found = ""
+    for tok in _TOKEN_RE.findall(text.lower()):
+        if tok in GARMENT_NOUNS:
+            found = _norm(tok)
+            continue
+        base = tok[:-1] if tok.endswith("s") else tok
+        if base in GARMENT_NOUNS:
+            found = base
+    return _GARMENT_FAMILY.get(found, found)
+
+
 # Conjunctions/commas that separate distinct shop items. Adjacent nouns with NO separator
 # between them ("chelsea boots", "trench coat") stay in one segment — only a conjunction or
 # comma splits items, so a compound single garment never false-splits.
