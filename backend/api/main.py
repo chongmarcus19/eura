@@ -76,7 +76,6 @@ from api.routes import (
     conversation_router,
     daily_snaps_router,
     hume_router,
-    inspo_router,
     mart_router,
     memories_router,
     outfits_router,
@@ -158,6 +157,7 @@ async def lifespan(app: FastAPI):
                 "041_add_inspo_collage_cache.sql",
                 "042_add_closet_seen_source_columns.sql",
                 "043_add_users_mart_state.sql",
+                "044_drop_inspo_tables.sql",
             ]
 
             with db.get_connection() as conn:
@@ -446,7 +446,6 @@ app.include_router(color_analysis_router)
 app.include_router(conversation_router)
 app.include_router(daily_snaps_router)
 app.include_router(hume_router)
-app.include_router(inspo_router)
 app.include_router(mart_router)
 app.include_router(memories_router)
 app.include_router(outfits_router)
