@@ -22,7 +22,7 @@ methods/
 ├── scorecard_penalties.py     (487)  — Scoring penalties
 ├── scorecard_adapter.py       (493)  — Adapter between scorecard + scoring path
 ├── scorecard_fixes.py          (95)  — Fix recommendations
-├── rating.py                 (1097)  — score_outfit_from_photo / from_items (Vision)
+├── rating.py                  (405)  — score_outfit_from_photo (Vision, camera "rate me")
 ├── retrieval.py                (594) — Item fetching, filtering, similarity search
 ├── reverse_search.py           (757) — Reverse item search
 ├── reverse_search_config.py    (121) — Reverse search config
