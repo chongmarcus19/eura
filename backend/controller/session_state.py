@@ -10,6 +10,12 @@ from enum import Enum
 
 logger = logging.getLogger(__name__)
 
+# How long a camera read stays fresh enough to feed coaching (get_fresh_cv_context). Longer than
+# the 30s rate-me frame gate — an outfit persists across a normal back-and-forth about it — but
+# short enough that a look seen early doesn't get referenced a whole session later. A new
+# invocation frame resets the clock; session timeout clears it entirely.
+CV_CONTEXT_MAX_AGE_SECONDS = 120
+
 
 class ConversationFlow(Enum):
     """
@@ -109,6 +115,16 @@ class SessionState:
 
     frame_timestamp: datetime | None = None
     """When the frame was captured (for staleness check)"""
+
+    latest_cv_context: dict | None = None
+    """What the camera saw on the body, from the last invocation frame ({items, closet_matches,
+    cold_identified}). Set by the closet-ingest read (controller/closet_ingest) when an invocation
+    frame arrives on the WS, and read by the NEXT coaching turn via get_fresh_cv_context() so Eura
+    references the outfit. None = Voice Mode / no recent camera read (renders "nothing")."""
+
+    cv_context_timestamp: datetime | None = None
+    """When latest_cv_context was captured — coaching only uses it while it's fresh (see
+    get_fresh_cv_context), so a look she saw early doesn't get styled against a whole session later."""
 
     last_rating: dict | None = None
     """
@@ -406,6 +422,22 @@ class SessionState:
         age = (datetime.now() - self.frame_timestamp).total_seconds()
         return age > max_age_seconds
 
+    def set_cv_context(self, cv_context: dict | None):
+        """Store what the camera just saw on the body (+ stamp the time so coaching can age it out)."""
+        self.latest_cv_context = cv_context
+        self.cv_context_timestamp = datetime.now()
+        self.touch()
+
+    def get_fresh_cv_context(self, max_age_seconds: int = CV_CONTEXT_MAX_AGE_SECONDS) -> dict | None:
+        """The camera read to feed coaching THIS turn — but only while it's still fresh. Past the
+        window we treat it as gone (returns None -> the prompt renders "nothing") so Eura doesn't
+        keep styling against an outfit she saw much earlier in the session. A new invocation frame
+        resets the clock; session timeout clears it entirely (clear_temporary_state)."""
+        if not self.latest_cv_context or not self.cv_context_timestamp:
+            return None
+        age = (datetime.now() - self.cv_context_timestamp).total_seconds()
+        return self.latest_cv_context if age <= max_age_seconds else None
+
     def add_to_history(self, user_input: str, mira_response: str, intents: list[str]):
         """Add exchange to conversation history (keep last 5)"""
         self.conversation_history.append(
@@ -429,6 +461,8 @@ class SessionState:
         """Clear frame and recent results (call after timeout)"""
         self.current_frame = None
         self.frame_timestamp = None
+        self.latest_cv_context = None
+        self.cv_context_timestamp = None
         self.last_rating = None
         self.last_suggested_outfit = None
         self.last_suggested_items = []
