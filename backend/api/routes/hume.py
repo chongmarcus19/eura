@@ -193,7 +193,15 @@ async def handle_binary(session: Session, data: bytes) -> None:
 
         spawn_closet_ingest(session, payload)
     elif msg_type == BINARY_ADD_TO_CONTEXT:
-        logger.info(f"[{session.session_id}] Add to context: {len(payload)} bytes")
+        # Explicit-invocation frame ("rate me" / "look at this"): fan the one frame out — set it on
+        # the controller so the rate-me scorer has a photo, and run the CV read to populate
+        # cv_context for the next coaching turn (+ ingest). No-op on the CV half unless
+        # CLOSET_INGEST_ENABLED. See controller/closet_ingest.spawn_invocation_frame.
+        logger.info(f"[{session.session_id}] Invocation frame (add to context): {len(payload)} bytes")
+        from controller.closet_ingest import spawn_invocation_frame
+
+        controller = _controllers.get(session.user_id) if session.user_id else None
+        spawn_invocation_frame(session, controller, payload)
     else:
         logger.warning(f"[{session.session_id}] Unknown binary type: {msg_type:#x}")
 
@@ -480,7 +488,11 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         f"[PIPELINE] stage=session_init | session={session_id} | user={user_id} | "
         f"controller={controller_status} | modality=voice"
     )
-    cv_context = session.latest_cv_context if hasattr(session, "latest_cv_context") else None
+    # What the camera last saw on the body, stashed on the shared controller by an invocation
+    # frame's ingest read (controller/closet_ingest). The controller is cached by user_id, so it
+    # survives Hume reconnects — unlike the transient WS Session. None in Voice Mode / no recent
+    # camera read -> the coaching prompt renders "nothing".
+    cv_context = getattr(controller.state, "latest_cv_context", None)
 
     # Await the full response — no filler. Hume concatenates all SSE chunks
     # into one TTS utterance, so streaming filler + response produces garbled

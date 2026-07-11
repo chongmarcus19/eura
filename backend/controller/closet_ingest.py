@@ -79,11 +79,15 @@ def ingest_frame(
     )
     existing = list(existing_fetch(user_id) or [])
     inserted = merged = 0
+    worn: list[str] = []  # every garment seen on the body this frame -> cv_context.items
+    matches: list[str] = []  # of those, the ones already in his closet (nameable) -> closet_matches
     for item in items:
         # These were just seen right now — stamp recency so the row isn't written with
         # last_referenced_at NULL (which would make decay / recency-ordering inert for it).
         if item.last_referenced_at is None:
             item.last_referenced_at = now
+        if item.name:
+            worn.append(item.name)
         result = persist_seen_item(item, existing, insert_fn=insert_fn, touch_fn=touch_fn, now=now)
         if result.inserted:
             inserted += 1
@@ -91,8 +95,23 @@ def ingest_frame(
             existing.append(item)
         elif result.action == "merged":
             merged += 1
+            # A merge means the sighting matched an item he already owns — a closet piece Eura
+            # can name ("that navy blazer you showed me"), so it rides cv_context.closet_matches.
+            if result.target is not None and result.target.name:
+                matches.append(result.target.name)
+    # cv_context: what the camera saw on the body, in the shape _build_coaching_context reads. Built
+    # from the SAME extract the persist above ran on (one CV read feeds both the closet write and the
+    # coaching turn's outfit awareness). `cold_identified` = something new (not previously owned).
+    cv_context = {"items": worn, "closet_matches": matches, "cold_identified": inserted > 0}
     logger.info("closet ingest: user=%s extracted=%d inserted=%d merged=%d", user_id, len(items), inserted, merged)
-    return {"user_id": user_id, "extracted": len(items), "inserted": inserted, "merged": merged, "meta": meta}
+    return {
+        "user_id": user_id,
+        "extracted": len(items),
+        "inserted": inserted,
+        "merged": merged,
+        "meta": meta,
+        "cv_context": cv_context,
+    }
 
 
 def spawn_closet_ingest(session, frame_bytes: bytes) -> None:
@@ -118,6 +137,56 @@ async def _run_ingest(user_id: str, frame_bytes: bytes) -> None:
         logger.info("closet ingest done: %s", summary)
     except Exception:
         logger.exception("closet ingest failed for user=%s (frame dropped)", user_id)
+
+
+def spawn_invocation_frame(session, controller, frame_bytes: bytes) -> None:
+    """Handle an EXPLICIT-INVOCATION camera frame (the ``0x03`` add-to-context wire type — the user
+    said "rate me" / "look at this", so this frame is meant to be reacted to, not just archived).
+    Fans the one frame out to the paths a passive frame doesn't reach:
+
+      1. sets it on the controller so the rate-me scorer has a photo — the FSM already flips
+         camera_active from the transcript, the Hume path just never supplied the frame. Cheap,
+         synchronous, no CV — works regardless of the ingest flag.
+      2. runs the closet-ingest CV read ONCE and stashes the result as cv_context on the shared
+         controller (``state.latest_cv_context``) so the NEXT coaching turn is aware of the outfit,
+         plus the normal closet persist. This half rides ``CLOSET_INGEST_ENABLED`` + the CV deps and
+         is a graceful no-op (cv_context stays None) when off — same ship-safety as passive ingest.
+
+    Never blocks the voice path, never raises into the caller. `controller` may be None (no cached
+    controller yet) — then only the flag-gated CV read is attempted (against the session's user_id).
+    """
+    if controller is not None and frame_bytes:
+        try:
+            # The rate-me frame-gate reads state.current_frame; supplying it is what turns the live
+            # "rate me" feature on for the phone. camera_active is owned by the FSM (transcript), so
+            # we don't touch it here.
+            controller.set_frame(frame_bytes)
+        except Exception:
+            logger.exception("invocation frame: set_frame failed (rate-me photo not set)")
+
+    if not _ingest_enabled():
+        return
+    user_id = getattr(session, "user_id", None)
+    if not user_id:
+        logger.debug("invocation frame skipped CV read — no user_id on session")
+        return
+    task = asyncio.create_task(_run_invocation_cv(user_id, controller, frame_bytes))
+    _ingest_tasks.add(task)
+    task.add_done_callback(_ingest_tasks.discard)
+
+
+async def _run_invocation_cv(user_id: str, controller, frame_bytes: bytes) -> None:
+    """Run the ingest CV read off the event loop and stash its cv_context on the controller for the
+    next coaching turn (also persists to the closet — it's the same ingest). Fire-and-forget."""
+    try:
+        deps = _build_ingest_deps(user_id)
+        summary = await asyncio.to_thread(ingest_frame, frame_bytes, user_id=user_id, **deps)
+        cv = summary.get("cv_context")
+        if controller is not None and cv is not None:
+            controller.state.latest_cv_context = cv
+        logger.info("invocation cv read done: user=%s cv_items=%d", user_id, len((cv or {}).get("items", [])))
+    except Exception:
+        logger.exception("invocation cv read failed for user=%s (frame dropped)", user_id)
 
 
 def _get_segmenter():

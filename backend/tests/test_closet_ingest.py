@@ -23,6 +23,7 @@ from controller.closet_ingest import (
     _row_to_seen_item,
     ingest_frame,
     spawn_closet_ingest,
+    spawn_invocation_frame,
 )
 from services.closet.seen_item import SeenItem
 
@@ -154,6 +155,92 @@ def test_spawn_closet_ingest_is_noop_when_flag_unset(monkeypatch):
 
     # Must not raise and must not require an event loop (returns before create_task).
     assert spawn_closet_ingest(_Sess(), b"frame") is None
+
+
+# ---------------------------------------------------------------------------
+# Camera-into-voice Phase 2: ingest_frame surfaces cv_context (the SAME extract that persists to
+# the closet also tells the coaching turn what's on the body), and spawn_invocation_frame fans an
+# invocation frame to the rate-me photo slot.
+# ---------------------------------------------------------------------------
+def _ext(category, cutout, description):
+    e = _FakeExt(category, cutout)
+    e.semantics = {"description": description}  # extract maps semantics.description -> SeenItem.name
+    return e
+
+
+def test_ingest_frame_builds_cv_context_items_and_cold():
+    seg = _FakeSegmenter([_ext("top", [1.0, 0.0], "navy blazer"), _ext("bottom", [0.0, 1.0], "grey trousers")])
+    insert_fn, _ = _recording_db()
+    summary = ingest_frame(
+        "frame",
+        user_id="u1",
+        segmenter=seg,
+        embed_fn=_embed_from_sentinel,
+        existing_fetch=lambda uid: [],
+        insert_fn=insert_fn,
+    )
+    cv = summary["cv_context"]
+    assert set(cv["items"]) == {"navy blazer", "grey trousers"}  # what's worn, from the extract
+    assert cv["closet_matches"] == []  # nothing in the closet yet
+    assert cv["cold_identified"] is True  # both are new
+
+
+def test_ingest_frame_cv_context_names_closet_matches():
+    # A garment already owned -> merges -> rides cv_context.closet_matches (Eura can name it).
+    existing = [
+        SeenItem(
+            item_id="e1",
+            user_id="u1",
+            category="top",
+            name="navy blazer",
+            image_embedding=_embed_from_sentinel([1.0, 0.0]),
+        )
+    ]
+    seg = _FakeSegmenter([_ext("top", [1.0, 0.0], "navy blazer")])
+    insert_fn, _ = _recording_db()
+    summary = ingest_frame(
+        "frame",
+        user_id="u1",
+        segmenter=seg,
+        embed_fn=_embed_from_sentinel,
+        existing_fetch=lambda uid: existing,
+        insert_fn=insert_fn,
+    )
+    cv = summary["cv_context"]
+    assert cv["closet_matches"] == ["navy blazer"]
+    assert cv["cold_identified"] is False  # matched an owned item, nothing new
+
+
+def test_spawn_invocation_frame_sets_rate_me_photo_even_when_ingest_disabled(monkeypatch):
+    # The rate-me half is cheap + always runs (the FSM owns camera_active; the frame was the gap).
+    # The CV half is skipped when the flag is off -> ship-safe, no event loop needed.
+    monkeypatch.delenv("CLOSET_INGEST_ENABLED", raising=False)
+    frames = []
+
+    class _State:
+        latest_cv_context = None
+
+    class _Ctrl:
+        state = _State()
+
+        def set_frame(self, b):
+            frames.append(b)
+
+    class _Sess:
+        user_id = "u1"
+
+    assert spawn_invocation_frame(_Sess(), _Ctrl(), b"jpegbytes") is None
+    assert frames == [b"jpegbytes"], "rate-me frame must be set even with ingest disabled"
+
+
+def test_spawn_invocation_frame_handles_missing_controller(monkeypatch):
+    # No cached controller yet -> the rate-me set is skipped, and with the flag off it's a total no-op.
+    monkeypatch.delenv("CLOSET_INGEST_ENABLED", raising=False)
+
+    class _Sess:
+        user_id = "u1"
+
+    assert spawn_invocation_frame(_Sess(), None, b"jpegbytes") is None
 
 
 def test_spawn_closet_ingest_noop_without_user_id(monkeypatch):

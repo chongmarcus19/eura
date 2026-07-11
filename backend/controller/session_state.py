@@ -110,6 +110,12 @@ class SessionState:
     frame_timestamp: datetime | None = None
     """When the frame was captured (for staleness check)"""
 
+    latest_cv_context: dict | None = None
+    """What the camera saw on the body, from the last invocation frame ({items, closet_matches,
+    cold_identified}). Set by the closet-ingest read (controller/closet_ingest) when an invocation
+    frame arrives on the WS, and read by the NEXT coaching turn (process_user_request cv_context=)
+    so Eura references the outfit. None = Voice Mode / no recent camera read (renders "nothing")."""
+
     last_rating: dict | None = None
     """
     Most recent outfit rating result.
@@ -429,6 +435,7 @@ class SessionState:
         """Clear frame and recent results (call after timeout)"""
         self.current_frame = None
         self.frame_timestamp = None
+        self.latest_cv_context = None
         self.last_rating = None
         self.last_suggested_outfit = None
         self.last_suggested_items = []
