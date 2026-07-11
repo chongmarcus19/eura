@@ -24,6 +24,19 @@ taste-identity synthesis but NOT the shopping feed. The faithful production rout
 for "user states a preference" is coaching extraction -> `user_style_dna`
 (silhouette_preferences / color_preferences.gravitates_toward / material_preferences);
 re-homing the seeder to emit that shape is deferred to PR B.
+
+SEEDING FIDELITY (Wave 3 item ①): a seeded persona is now built the same way a real user is,
+so downstream work (feed wiring, refinements) is verifiable on it:
+  - heard items (`owns[]`) carry a REAL FashionCLIP `text_embedding` (512-dim, the joint space
+    prod camera crops embed into) and a tier-anchored `confidence` from `assign_confidence`,
+    not a flat placeholder — see `_write_owned`.
+  - a REAL `source='seen'` track can be built from a folder of persona garment photos via
+    `seed_closet_from_photos`, which drives the exact production camera-ingest pipeline
+    (`controller.closet_ingest.ingest_frame`) — genuine image embeddings + dedup.
+Embeddings degrade to NULL (heard) / a skipped photo (seen) when CV weights / OpenAI are absent
+on the seeding host, so seeding never hard-fails for lack of a model. `distilled_sessions.
+session_embedding` (OpenAI text-embedding-3-small, 1536-dim) stays NULL here — that one is gated
+on the prod OpenAI quota and is the only embedding this seeder does not populate.
 """
 
 from __future__ import annotations
@@ -34,6 +47,8 @@ from pathlib import Path
 
 from psycopg2.extras import Json
 
+from services.closet.confidence import assign_confidence
+from services.closet.text_embed import safe_text_embedding as _text_embed  # shared w/ prod heard writer
 from services.clothing_taxonomy import classify_clothing_item
 from services.memory.session_memory import load_tier1_memory
 
@@ -46,8 +61,18 @@ _NAMESPACE = uuid.UUID("6f1d2e7a-3b9c-5d4e-8a1f-0c2b3d4e5f60")
 _STATE_DIR = Path(__file__).parent / "_profile_state"
 
 # Tables this MCP writes to / clears. Used by reset for a robust wipe that does
-# not depend on FK cascade configuration.
-_SEEDED_TABLES = ("user_style_dna", "conversational_entries", "distilled_sessions")
+# not depend on FK cascade configuration. `closet_items` is included because the seeder
+# now writes both heard (`_write_owned`) and seen (`seed_closet_from_photos`) rows there.
+_SEEDED_TABLES = ("user_style_dna", "conversational_entries", "distilled_sessions", "closet_items")
+
+
+def _vector_literal(vec: list[float] | None) -> str | None:
+    """Format a vector as the pgvector text literal the `%s::vector` cast consumes
+    ('[0.1,0.2,...]'); None -> NULL. The explicit-cast write mirrors the `::vector` read
+    convention in closet_db and needs no psycopg2 vector adapter registered on the pool."""
+    if not vec:
+        return None
+    return "[" + ",".join(repr(float(x)) for x in vec) + "]"
 
 
 class ProfileError(ValueError):
@@ -215,8 +240,14 @@ def _write_owned(cursor, user_uuid: str, owns: list[str] | None) -> None:
     """spec owns[] -> closet_items `source='heard'` rows (one each). Owned items are the
     "heard" wardrobe track now (single wardrobe table), so declared items render in the
     heard/mentioned bucket with confidence — not hedged-unknown — which is what makes the
-    build-loop substitute path reproducible ("owns a tee, does NOT own a henley"). Seeded at
-    the heard anchor with a fresh last_referenced_at so they read as recent (surfaced, hedged)."""
+    build-loop substitute path reproducible ("owns a tee, does NOT own a henley").
+
+    Wave 3 item ① fidelity: each row now carries a REAL FashionCLIP `text_embedding` (512-dim,
+    same joint space as prod camera crops — so the seeded closet is vector-searchable exactly
+    like a real user's) and a tier-anchored `confidence` from `assign_confidence(source='heard')`
+    rather than a hardcoded 0.6. Seeded at the heard anchor with a fresh last_referenced_at so
+    they read as recent (surfaced, hedged). The embedding is NULL when CV weights are absent."""
+    heard_confidence = assign_confidence(source="heard")
     for text in owns or []:
         if not text:
             continue
@@ -227,15 +258,17 @@ def _write_owned(cursor, user_uuid: str, owns: list[str] | None) -> None:
             """
             INSERT INTO closet_items
                 (user_id, name, category, subcategory, source, confidence,
-                 lifecycle_state, last_referenced_at, semantic_data)
-            VALUES (%s, %s, %s, %s, 'heard', 0.6, 'ACTIVE', NOW(), %s)
+                 lifecycle_state, last_referenced_at, semantic_data, text_embedding)
+            VALUES (%s, %s, %s, %s, 'heard', %s, 'ACTIVE', NOW(), %s, %s::vector)
             """,
             (
                 user_uuid,
                 str(text),
                 category,
                 subcategory,
+                heard_confidence,
                 Json({"heard": True, "item_type": "seeded_owned", "normalized_text": str(text).lower().strip()}),
+                _vector_literal(_text_embed(text)),
             ),
         )
 
@@ -429,6 +462,84 @@ def seed_scenario(
         "resolved_uuid": user_uuid,
         "scenario": read_scenario(user_uuid),
         "status": "scenario_set",
+    }
+
+
+def seed_closet_from_photos(
+    db, pool, slug: str, folder: str, max_items: int = 5, *, _build_deps=None, _ingest_frame=None
+) -> dict:
+    """Build a REAL `source='seen'` closet track for a test persona from a folder of garment
+    photos — the seen-track counterpart to seed_profile's heard track (Wave 3 item ①).
+
+    Each image is run through the EXACT production camera-ingest pipeline
+    (`controller.closet_ingest._build_ingest_deps` -> `ingest_frame` -> `extract_seen_items` ->
+    `persist_seen_item` -> `closet_db.add_seen_item`): real FASHN/SegFormer segmentation, real
+    FashionCLIP IMAGE embeddings, and real dedup-on-add — byte-identical to a live camera invoke.
+    The deps are built ONCE and reused across photos so in-run dedup sees prior sightings.
+
+    Needs, on the seeding host: FashionCLIP + segmentation weights and an OpenAI key for the
+    GPT-4V classify step. Per-image failures (missing weights, OpenAI 429, unreadable file) are
+    caught and reported per photo, never raised — a partial/degraded run still returns a summary.
+    The users row is created if absent, so this runs standalone (photos-only) or after seed_profile.
+
+    `_build_deps` / `_ingest_frame` are TEST seams (same injection idiom as extract_seen_items):
+    default None -> the real `controller.closet_ingest` functions, imported lazily so the CV stack
+    is only pulled in when a photo is actually ingested. Tests inject fakes to exercise the
+    aggregation / per-photo isolation without the heavy pipeline."""
+    require_test_slug(slug)
+    user_uuid = slug_to_uuid(slug)
+
+    exts = {".jpg", ".jpeg", ".png", ".webp"}
+    dir_path = Path(folder)
+    if not dir_path.is_dir():
+        raise ProfileError(f"photos folder not found or not a directory: {folder!r}")
+    images = sorted(p for p in dir_path.iterdir() if p.is_file() and p.suffix.lower() in exts)
+
+    # Ensure the users row exists (photos-only path — no prior seed_profile required).
+    with db.get_connection() as conn:
+        _upsert_user_row(conn.cursor(), user_uuid, slug)
+
+    per_photo: list[dict] = []
+    total_inserted = total_merged = 0
+    if images:
+        # Resolve the ingest seams. Imported HERE (not at module top, and only when there's a
+        # photo to ingest) so the eura_mcp import graph — and the guard/empty-folder paths — stay
+        # free of the heavy CV stack (which spawns a background prewarm thread on import).
+        build_deps = _build_deps
+        ingest_frame = _ingest_frame
+        if build_deps is None or ingest_frame is None:
+            from controller.closet_ingest import _build_ingest_deps as _bd
+            from controller.closet_ingest import ingest_frame as _if
+
+            build_deps = build_deps or _bd
+            ingest_frame = ingest_frame or _if
+
+        deps = build_deps(user_uuid)  # built once, reused so in-run dedup sees prior sightings
+        for img in images:
+            try:
+                summary = ingest_frame(img.read_bytes(), user_id=user_uuid, max_items=max_items, **deps)
+                total_inserted += summary.get("inserted", 0)
+                total_merged += summary.get("merged", 0)
+                per_photo.append(
+                    {
+                        "photo": img.name,
+                        "extracted": summary.get("extracted"),
+                        "inserted": summary.get("inserted"),
+                        "merged": summary.get("merged"),
+                    }
+                )
+            except Exception as e:  # per-photo isolation — a bad frame must not abort the whole run
+                per_photo.append({"photo": img.name, "error": f"{type(e).__name__}: {e}"})
+
+    pool.invalidate(user_uuid)  # next send_message reloads the enriched closet from DB
+    return {
+        "user_id": slug,
+        "resolved_uuid": user_uuid,
+        "photos_found": len(images),
+        "inserted": total_inserted,
+        "merged": total_merged,
+        "per_photo": per_photo,
+        "status": "closet_seeded_from_photos",
     }
 
 
