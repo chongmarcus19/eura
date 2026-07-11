@@ -317,6 +317,49 @@ def test_resolve_look_assembles_full_set():
     assert outer["eura_pov"] == "heavy"
 
 
+_BOOT_ROLE = [
+    {
+        "slot": "feet",
+        "canonical_category": "boots",
+        "descriptor": "boots",
+        "palette_hint": "amber",
+        "required": True,
+        "eura_pov": "x",
+    }
+]
+
+
+def test_resolve_look_drops_rejected_brand_from_role():
+    """Re-audit board #330: a look role is now reaction-signal aware. With the user's 'Timberland'
+    rejection in mart_signals, the Timberland candidate is dropped and the role resolves to the
+    other brand — the look reshapes on the reaction instead of shipping a rejected brand."""
+    lk = _look(roles=_BOOT_ROLE)
+    fake = _fake_search([_raw("6-inch premium boot", brand="Timberland"), _raw("iron ranger boot", brand="Red Wing")])
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            mart_signals={"drop": ["Timberland"]},
+        )
+    )
+    assert res["roles"][0]["product"]["brand"] == "Red Wing", "rejected Timberland must leave the look role"
+
+
+def test_resolve_look_without_signals_is_unchanged():
+    """No signals -> the taste-sourcing pass is skipped, so resolution is byte-identical to today
+    (the engine-first pick stays). This is what keeps the frozen look measurement untouched."""
+    lk = _look(roles=_BOOT_ROLE)
+    fake = _fake_search([_raw("6-inch premium boot", brand="Timberland"), _raw("iron ranger boot", brand="Red Wing")])
+    res = asyncio.run(
+        resolve_look(lk, taste_identity="x", tier="accessible", config="raw_serpapi", search_fn=fake, with_taste=False)
+    )
+    assert res["roles"][0]["product"]["brand"] == "Timberland", "no signal -> engine-first pick, unchanged"
+
+
 def test_resolve_look_reranks_to_color_match_over_engine_first():
     # feet wants amber -> normalized brown. Engine returns a BLACK boot first, a TAN boot
     # second; the post-hoc re-rank should pick the TAN (brown family), not the engine-first black.

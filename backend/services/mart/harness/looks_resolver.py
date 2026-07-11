@@ -154,6 +154,7 @@ def role_to_spec(
     gender: str = "men",
     currency: str = "USD",
     color: str | None = None,
+    mart_signals: dict[str, Any] | None = None,
 ) -> ProductSpec:
     """Turn one Look role into a vouched ProductSpec the existing engine resolves.
 
@@ -161,15 +162,22 @@ def role_to_spec(
     the gate resolves a PER-CATEGORY ceiling from the tier (boots != tee). `color` (board
     #163) is folded into the QUERY to bias the pool — NOT into constraints, so the shared
     constraint_filter never hard-drops on color (which cascaded to floor-backfill); color
-    is enforced by the resolver's post-hoc re-rank instead."""
+    is enforced by the resolver's post-hoc re-rank instead.
+
+    `mart_signals` (toward/away/drop from the Mart ledger) rides `user_context` — the SAME
+    place a feed Need carries it — so the resolver's per-role `_apply_taste_sourcing` pass can
+    hard-drop rejected brands and demote `away` directions on this role's candidates."""
     query = f"{color} {role.descriptor}" if color else role.descriptor
+    user_context: dict[str, Any] = {"taste_identity": taste_identity, "budget_tier": tier, "gender": gender}
+    if mart_signals:
+        user_context["mart_signals"] = mart_signals
     return ProductSpec(
         spec_id=f"{look.look_id}__{role.slot}_{role.canonical_category}",
         query=query,
         intent="vouched",
         category=role.canonical_category,
         constraints={"currency": currency},
-        user_context={"taste_identity": taste_identity, "budget_tier": tier, "gender": gender},
+        user_context=user_context,
         note=f"look {look.look_id} role {role.slot}",
         rationale=role.eura_pov,
     )
@@ -217,6 +225,7 @@ async def resolve_look(
     use_vision: bool = True,
     vision_fn: Any = None,
     source_quality: bool = True,
+    mart_signals: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve every role of a Look to a real product, IN PARALLEL, and assemble the
     SET. Returns per-role resolution (pick + score + coverage + the color it constrained
@@ -242,16 +251,31 @@ async def resolve_look(
     checker in tests; None uses the env-gated default."""
     target_colors = [engine_color(role, look) for role in look.roles]
     specs = [
-        role_to_spec(look, role, taste_identity=taste_identity, tier=tier, gender=gender, currency=currency, color=tc)
+        role_to_spec(
+            look,
+            role,
+            taste_identity=taste_identity,
+            tier=tier,
+            gender=gender,
+            currency=currency,
+            color=tc,
+            mart_signals=mart_signals,
+        )
         for role, tc in zip(look.roles, target_colors)
     ]
+    # CD #207 P0-C applied to LOOKS (re-audit board #330): a look was resolution-blind to the
+    # Mart's reaction signals — a rejected brand could still land in a role. Gate on signals
+    # PRESENT so a signal-less resolve is byte-identical to today (the frozen look measurement
+    # and grader tuning are untouched); the looks ship config (brand_gate_filtered_budget) has
+    # no graph_prefer, so — exactly like the source-quality pass below — we invoke it here.
+    _apply_signals = bool(mart_signals and any(mart_signals.get(k) for k in ("toward", "away", "drop")))
     # Roles resolve concurrently — no cross-role deps in v1 (CD #149).
     results = await asyncio.gather(
         *[runner.run_spec(s, config, search_fn=search_fn, with_taste=with_taste, judge_fn=judge_fn) for s in specs]
     )
 
     roles_out: list[dict[str, Any]] = []
-    for role, res, target_color in zip(look.roles, results, target_colors):
+    for role, spec, res, target_color in zip(look.roles, specs, results, target_colors):
         products = res["products"]
         # CD #233 item 1: source quality — DROP of pure-P2P resale (Poshmark/eBay/Grailed) +
         # retailer-rank demote, BEFORE the color re-rank / pick so a role's product isn't a
@@ -266,6 +290,16 @@ async def resolve_look(
             from services.mart.harness.engine import _apply_source_quality
 
             products = _apply_source_quality(products, min_results=max(1, per_role), allow_backfill=False)
+        # Reaction-signal pass (re-audit board #330): hard-drop the user's rejected brands and
+        # demote `away` taste directions on this role's candidates, reusing the SAME engine pass
+        # the feed applies (reads spec.user_context.mart_signals, threaded via role_to_spec). Runs
+        # on the candidate DICTS, after the source-quality drop and BEFORE the color re-rank/pick,
+        # so a rejected brand leaves the look; never drops to empty (the pass keeps the original
+        # pool if a rejection matched everything). Only when signals are present.
+        if _apply_signals and products:
+            from services.mart.harness.engine import _apply_taste_sourcing, _safe_graph
+
+            products = _apply_taste_sourcing(products, spec, _safe_graph())
         # POST-HOC color re-rank (board #163): prefer candidates whose color matches
         # (over extensions+title+family), preserving the engine's taste/brand order within
         # the matches; if NONE match, keep the engine's top pick and let the grader flag it
