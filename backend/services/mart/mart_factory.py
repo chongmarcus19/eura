@@ -93,6 +93,20 @@ def build_mart(
     from services.mart.harness.looks import get_look_set
     from services.mart.harness.mart import Mart
 
+    # Ambient SEASON lever (convergence): stamp calendar_season onto the profile HERE — the one
+    # construction point BOTH doors share (§6) — so the app REST feed and the mart_mcp feed lean
+    # on the SAME hemisphere+month signal coaching already uses (agent_tools.get_current_season),
+    # and can't diverge. Resolved at build time (not inside build_generation_prompt, which must stay
+    # a pure cache key); the key then varies by month, refreshing the feed seasonally. Non-destructive
+    # + only when absent, so a caller/persona that pre-sets calendar_season (e.g. an MCP scenario
+    # testing a fixed season) keeps control. Northern default matches coaching's proactive_context.
+    if not profile.get("calendar_season"):
+        from services.agent.agent_tools import get_current_season
+
+        season = (get_current_season() or {}).get("season")
+        if season and season != "unknown":
+            profile = {**profile, "calendar_season": season}
+
     if looks is None:
         looks = select_looks_for_taste(get_look_set(MART_LOOK_SET), profile.get("taste_identity", ""))
     return Mart(

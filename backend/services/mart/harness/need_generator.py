@@ -71,6 +71,25 @@ def _color_guidance(palette: dict[str, Any] | None) -> str:
     )
 
 
+def _season_guidance(profile: dict[str, Any]) -> str:
+    """A SOFT seasonal lean from the feed's `calendar_season` — the SAME hemisphere+month signal
+    coaching's ambient context uses (`agent_tools.get_current_season`), resolved at feed-build time
+    in `mart_factory.build_mart` and carried on the profile (never computed here, so this stays a
+    pure cache key). "" when absent/unknown so a season-less profile's prompt is byte-identical.
+    Lever/pipe only: a prompt hint, not a hard filter or a score."""
+    season = profile.get("calendar_season")
+    if not isinstance(season, str):
+        return ""
+    s = season.strip().lower()
+    if not s or s == "unknown":
+        return ""
+    return (
+        f"- SEASON (soft — it is currently {s.replace('_', ' ')}): lean toward seasonally-apt pieces "
+        f"(fabric weight, layering, coverage) and do NOT surface clearly off-season items (no heavy "
+        f"coats in summer, no shorts in deep winter); timeless staples stay fine year-round.\n"
+    )
+
+
 async def _default_completer(prompt: str) -> str:
     # Routes through task_completer so the need_generation task can point at an Anthropic
     # model (sonnet) — the OpenAI-only get_client path can't. Provider-agnostic; the
@@ -355,6 +374,7 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
     prefs_str = "; ".join(prefs) if prefs else "none stated"
     avoid_str = "; ".join(rejections) if rejections else "none stated"
     color_line = _color_guidance(profile.get("color_palette"))
+    season_line = _season_guidance(profile)
     focus_line, mix_lead = _focus_directive(profile)  # L1/L2: '' + original mix when not narrowing
     # CD Pass B: at cold tier the closet is too thin to assert absence, so frame the diverse
     # spread as affinity (never "you're missing X"). Keeps the LLM-written rationale coherent
@@ -386,6 +406,7 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
         f"- Already owns: {owns_str}\n"
         f"{focus_line}"
         f"{color_line}"
+        f"{season_line}"
         f"{fit_line}\n"
         f"Propose {n} items for his feed. Each item has an ORIGIN — {mix_lead}\n"
         f"- gap: a missing ESSENTIAL he should own. Be CONSERVATIVE — only an obvious hole, never "
