@@ -143,7 +143,7 @@ def format_rating_response(score_result: dict, tier: int = 2, analysis_mode: boo
     Convert outfit rating data to conversational response with tier-based depth.
 
     Args:
-        score_result: Output from score_outfit_from_photo() or score_outfit_from_items()
+        score_result: Output from score_outfit_from_photo()
         tier: Response depth (1=quick, 2=standard, 3=deep teach)
         analysis_mode: If True, omit explicit numeric score from voice output.
             Used when the user asked "what do you think?" rather than "rate my outfit".
