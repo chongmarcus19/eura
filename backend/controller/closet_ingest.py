@@ -183,7 +183,7 @@ async def _run_invocation_cv(user_id: str, controller, frame_bytes: bytes) -> No
         summary = await asyncio.to_thread(ingest_frame, frame_bytes, user_id=user_id, **deps)
         cv = summary.get("cv_context")
         if controller is not None and cv is not None:
-            controller.state.latest_cv_context = cv
+            controller.state.set_cv_context(cv)  # stamps the time so coaching can age it out
         logger.info("invocation cv read done: user=%s cv_items=%d", user_id, len((cv or {}).get("items", [])))
     except Exception:
         logger.exception("invocation cv read failed for user=%s (frame dropped)", user_id)

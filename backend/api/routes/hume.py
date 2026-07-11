@@ -490,9 +490,10 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     )
     # What the camera last saw on the body, stashed on the shared controller by an invocation
     # frame's ingest read (controller/closet_ingest). The controller is cached by user_id, so it
-    # survives Hume reconnects — unlike the transient WS Session. None in Voice Mode / no recent
-    # camera read -> the coaching prompt renders "nothing".
-    cv_context = getattr(controller.state, "latest_cv_context", None)
+    # survives Hume reconnects — unlike the transient WS Session. get_fresh_cv_context ages it out
+    # after CV_CONTEXT_MAX_AGE_SECONDS so a look seen early isn't styled against a whole session
+    # later; None (Voice Mode / stale / no camera read) -> the coaching prompt renders "nothing".
+    cv_context = controller.state.get_fresh_cv_context()
 
     # Await the full response — no filler. Hume concatenates all SSE chunks
     # into one TTS utterance, so streaming filler + response produces garbled
