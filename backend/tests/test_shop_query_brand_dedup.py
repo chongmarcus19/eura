@@ -68,6 +68,17 @@ def test_resolve_brand_from_graph():
     assert rc._resolve_brand(p) == "Uniqlo"
 
 
+def test_resolve_brand_accepts_a_feed_dict():
+    # The feed passes product DICTS (not Product objects). _resolve_brand must read title/source
+    # off a dict too — a bare getattr would return the default and silently blank the brand.
+    # Same resolution as the object paths above.
+    assert rc._resolve_brand({"title": "Uniqlo Men's Supima Cotton Crew Neck T-Shirt", "source": "Walmart"}) == "Uniqlo"
+    # known-retailer title recovery works on a dict
+    assert rc._resolve_brand({"title": "YETI Camino 20 Carryall", "source": "DICKS Sporting Goods"}) == "YETI"
+    # graph miss -> source preserved (no worse than today)
+    assert rc._resolve_brand({"title": "Some Unknown Maker Waxed Trucker Jacket", "source": "Huckberry"}) == "Huckberry"
+
+
 def test_resolve_brand_falls_back_to_source_on_graph_miss():
     # Non-graph brand -> source (board #19 dropped the garbage-prone title-prefix guess).
     p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Huckberry")

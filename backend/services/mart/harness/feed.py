@@ -301,6 +301,20 @@ async def build_feed(
         per_cat[c["category"]] = per_cat.get(c["category"], 0) + 1
         feed.append(c)
 
+    # Retailer-as-brand fix (re-audit board #330): the feed otherwise shows the retailer
+    # ("Zappos.com", "Huckberry", "ShopSimon") as the brand. Resolve each final item's brand
+    # the SAME way the coaching shop path does (title -> brand-graph canonical, else a
+    # retailer/domain-aware title guess, else the source unchanged) — reusing recommend._resolve_brand
+    # so both doors agree. Post-select decoration on the final items ONLY (like the retailer-link
+    # pass below): selection/scoring already ran on the raw brand, so this never perturbs the gate.
+    # Local + graceful (the brand graph is best-effort inside _resolve_brand). Imported lazily to
+    # avoid a harness -> shop import cycle (recommend imports harness.domains).
+    if feed:
+        from services.mart.recommend import _resolve_brand
+
+        for c in feed:
+            c["product"]["brand"] = _resolve_brand(c["product"])
+
     # Board #133: resolve real retailer links (+ footwear thumbnails) on ONLY the
     # final assembled items. Post-select decoration — selection/scoring already done
     # above, so this never touches the gate measurement. Token-gated + graceful.

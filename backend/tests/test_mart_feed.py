@@ -77,6 +77,21 @@ def test_feed_dedups_across_needs_and_reports_coverage():
     assert res["size"] == 3  # dup(sneakers) + merino + belt
 
 
+def test_feed_resolves_retailer_as_brand():
+    """Re-audit board #330: the feed must show the real brand, not the retailer. A Zappos.com
+    listing for a Red Wing boot resolves to 'Red Wing' (brand graph) in the assembled feed, while
+    the retailer stays in `source`. Post-select decoration — selection is unaffected."""
+    by_query = {"boots": [_raw("p1", "Red Wing Heritage Iron Ranger Boots", source="Zappos.com")]}
+    needs = [_need("footwear", "boots")]
+    res = asyncio.run(
+        build_feed(needs, "raw_serpapi", search_fn=_keyed_search(by_query), with_taste=False, max_size=10)
+    )
+    assert res["size"] == 1
+    item = res["feed"][0]
+    assert item["brand"] == "Red Wing", "retailer-as-brand must resolve to the real brand on the feed"
+    assert item["source"] == "Zappos.com", "the retailer is preserved in source"
+
+
 def test_feed_caps_per_category_and_flags_thin():
     by_query = {
         "sneakers a": [_raw("a1", "A Sneaker"), _raw("a2", "B Sneaker")],
