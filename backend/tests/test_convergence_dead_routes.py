@@ -36,6 +36,8 @@ class TestDeletedModules:
         [
             "api.routes.inspo",
             "api.routes.memories",
+            "api.routes.outfits",
+            "api.routes.daily_snaps",
             "methods.wardrobe_integration",
             "services.product_library.inspo",
         ],
@@ -44,7 +46,7 @@ class TestDeletedModules:
         with pytest.raises(ModuleNotFoundError):
             importlib.import_module(module)
 
-    @pytest.mark.parametrize("name", ["inspo_router", "memories_router"])
+    @pytest.mark.parametrize("name", ["inspo_router", "memories_router", "outfits_router", "daily_snaps_router"])
     def test_router_unregistered(self, name):
         import api.routes as routes
 
@@ -103,8 +105,17 @@ _PHOTO_KEPT = [("POST", "/api/v1/photo-grading/grade")]
 _MART_GONE = [("POST", "/mart/events")]
 _MART_KEPT = [("GET", "/mart/feed")]
 
-_OUTFITS_GONE = [("POST", "/outfits/visualize")]
-_OUTFITS_KEPT = [("POST", "/outfits/visualize-items")]
+# bridge.py was reduced to its non-generation surface (taste-first cut): the
+# outfit-generation routes are gone; mock-closet image serving + Eura TTS stay.
+_BRIDGE_GONE = [
+    ("POST", "/bridge/generate-outfit"),
+    ("POST", "/bridge/swap-item"),
+    ("POST", "/bridge/visualize"),
+]
+_BRIDGE_KEPT = [
+    ("GET", "/bridge/items/{item_id}/image"),
+    ("POST", "/bridge/tts"),
+]
 
 _CONV_GONE = [
     ("POST", "/conversation/{conversation_id}/voice"),
@@ -130,7 +141,7 @@ def _router(modpath):
         ("api.routes.profile", _PROFILE_GONE, _PROFILE_KEPT),
         ("api.routes.photo_grading", _PHOTO_GONE, _PHOTO_KEPT),
         ("api.routes.mart", _MART_GONE, _MART_KEPT),
-        ("api.routes.outfits", _OUTFITS_GONE, _OUTFITS_KEPT),
+        ("api.routes.bridge", _BRIDGE_GONE, _BRIDGE_KEPT),
         ("api.routes.conversation", _CONV_GONE, _CONV_KEPT),
         ("api.routes.hume", _HUME_GONE, _HUME_KEPT),
     ],
