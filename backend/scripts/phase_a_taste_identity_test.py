@@ -17,8 +17,8 @@ What this does NOT test:
 - First-session consultation flow (bypassed by pre-populating identity).
 - Taste identity extraction quality (pre-populated, not extracted).
 - Camera mode / vision (voice only).
-- Outfit generation pipeline (cold-start path only — the users have no
-  closet_items, just conversational_entries).
+- Outfit generation pipeline (cold-start path only — the users' only
+  closet_items are heard-track mentions, no seen/uploaded garments).
 - Latency (coaching quality is the metric).
 
 Runs against the real Railway DB + live OpenAI. Test users have
@@ -49,6 +49,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from psycopg2.extras import Json  # noqa: E402
 
 from controller.mira_controller import MiraController  # noqa: E402
+from services.clothing_taxonomy import classify_clothing_item  # noqa: E402
 from services.storage.closet_db import ClosetDatabase  # noqa: E402
 
 
@@ -318,25 +319,36 @@ def seed_users(db: ClosetDatabase) -> None:
                     ),
                 ),
             )
-            # Wipe and re-insert conversational_entries so the set is exact
-            # even if the script gets re-run.
+            # Wipe and re-insert the heard wardrobe track so the set is exact even if the
+            # script gets re-run. The taste-identity reader now reads garment mentions from
+            # closet_items source='heard' (name column) — conversational_entries was dropped
+            # (migration 049). category is NOT NULL, so classify each mention to a canonical slot.
             cur.execute(
-                "DELETE FROM conversational_entries WHERE user_id = %s",
+                "DELETE FROM closet_items WHERE user_id = %s AND source = 'heard'",
                 (u.user_id,),
             )
             for text in u.conversational_items:
+                category, subcategory = classify_clothing_item(text)
                 cur.execute(
                     """
-                    INSERT INTO conversational_entries
-                        (user_id, text, normalized_text, item_type, confidence)
-                    VALUES (%s, %s, %s, %s, %s)
+                    INSERT INTO closet_items
+                        (user_id, name, category, subcategory, source, confidence,
+                         lifecycle_state, last_referenced_at, semantic_data)
+                    VALUES (%s, %s, %s, %s, 'heard', %s, 'ACTIVE', NOW(), %s)
                     """,
-                    (u.user_id, text, text.lower(), "clothing", 1.0),
+                    (
+                        u.user_id,
+                        text,
+                        category,
+                        subcategory,
+                        1.0,
+                        Json({"heard": True, "normalized_text": text.lower()}),
+                    ),
                 )
 
 
 def cleanup_users(db: ClosetDatabase) -> None:
-    """Delete test users; cascading FK on conversational_entries /
+    """Delete test users; cascading FK on closet_items /
     distilled_sessions / raw_session_logs handles the rest."""
     with db.get_connection() as conn:
         cur = conn.cursor()

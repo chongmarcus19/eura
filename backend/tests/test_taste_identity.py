@@ -1135,8 +1135,8 @@ class TestSchemaSmoke:
 
     def test_extractor_queries_use_real_column_names(self):
         """The extractor reads preference_facts/life_facts/what_worked from
-        distilled_sessions and text from conversational_entries. These column
-        names must match the schema — otherwise runtime extraction silently
+        distilled_sessions and `name` from closet_items (source='heard'). These
+        column names must match the schema — otherwise runtime extraction silently
         returns empty rows and falls back to 'no distilled sessions yet'.
         """
         from pathlib import Path
@@ -1146,7 +1146,6 @@ class TestSchemaSmoke:
         migrations_dir = Path(__file__).parent.parent / "migrations"
         distilled_sql = (migrations_dir / "029_distilled_sessions.sql").read_text()
         enriched_sql = (migrations_dir / "031_enriched_memory.sql").read_text()
-        convo_sql = (migrations_dir / "027_conversational_entries.sql").read_text()
 
         # Columns referenced by _fetch_recent_distilled_for_identity:
         assert "occasion" in distilled_sql
@@ -1155,16 +1154,31 @@ class TestSchemaSmoke:
         assert "life_facts" in enriched_sql
         assert "what_worked" in enriched_sql
 
-        # Column referenced by _fetch_recent_conversational_for_identity:
-        assert "text" in convo_sql.lower()
+        # Columns referenced by _fetch_recent_conversational_for_identity, which now reads
+        # heard wardrobe mentions from closet_items (conversational_entries was dropped,
+        # migration 049). Assert against the live reader source so the query can't drift
+        # off the schema silently.
+        import inspect
+
+        from controller import taste_context
+
+        reader_src = inspect.getsource(taste_context.TasteContextMixin._fetch_recent_conversational_for_identity)
+        assert "closet_items" in reader_src
+        assert "source = 'heard'" in reader_src
+        assert "SELECT name" in reader_src
+        # The reader must no longer QUERY conversational_entries (the docstring may still
+        # name the retired table for provenance — only the SQL FROM-clause matters).
+        assert "FROM conversational_entries" not in reader_src
+
         # Ordering columns:
         # distilled_sessions uses `distilled_at` (migration 029), NOT created_at.
-        # conversational_entries uses `created_at` (migration 027).
         assert "distilled_at" in distilled_sql, (
             "distilled_sessions schema has changed — the extractor ORDER BY "
             "must be updated at taste_context.py _fetch_recent_distilled_for_identity"
         )
-        assert "created_at" in convo_sql
+        # The heard reader orders by last_referenced_at (falling back to created_at) —
+        # both are real closet_items columns (migrations 002 base table + 042 heard cols).
+        assert "last_referenced_at" in reader_src
 
 
 # ---------------------------------------------------------------------------

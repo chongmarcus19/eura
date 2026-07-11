@@ -90,9 +90,9 @@ async def run(check_coaching: bool) -> bool:
     passed &= _check("user does not exist after reset", snap["exists"] is False)
 
     print("set_profile -> inspect (expect fields match input):")
-    # owns[] seeds the heard wardrobe track (closet_items source='heard'); preferences[] seed
-    # conversational_entries, which post-PR-A feeds taste-identity synthesis ONLY (the user's own
-    # phrasing) — not the wardrobe block and no longer the mart feed's preferences lane.
+    # owns[] seeds the heard wardrobe track (closet_items source='heard'), which renders in the
+    # wardrobe block AND feeds taste-identity synthesis (the user's own phrasing) via the repointed
+    # reader. preferences[] is now inert (its conversational_entries store was dropped, migration 049).
     profiles.seed_profile(db, pool, SLUG, TASTE_IDENTITY, KNOWN_FACTS, SESSIONS, "acquiring", owns=["oxford shirt"])
     snap = await profiles.inspect_profile_async(db, pool, SLUG)
     passed &= _check("user exists", snap["exists"] is True)

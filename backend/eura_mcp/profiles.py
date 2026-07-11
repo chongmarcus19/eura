@@ -5,25 +5,26 @@ coaching prompt render) — see EURA_MCP_IMPLEMENTATION_PLAN.md §2 Gap D:
 
   spec field      -> storage                              -> renders as
   identity.*      -> users.known_facts (flat)             -> "Known facts"
-  preferences[]   -> conversational_entries.text          -> taste-identity synthesis ONLY
   life_context[]  -> distilled_sessions.life_facts        -> "Life context mentioned"
   rejections[]    -> user_style_dna.dislikes_constraints  -> "Explicit dislikes/avoids" (non-negotiable)
   taste_identity  -> users.taste_identity (clean write)   -> TASTE IDENTITY block
+  owns[]          -> closet_items source='heard'          -> "heard" wardrobe + taste-identity synthesis
 
 NB: distilled_sessions.taste_signals is NOT read by the coaching prompt — never
 route a rejection there. lifecycle_state has no DB column; it is stored as an
 INERT sidecar (not read by coaching) pending Marcus's migration.
 
-NB (PR A, 2026-07): `conversational_entries` is now read ONLY by taste-identity
-synthesis (`controller/taste_context.py::_fetch_recent_conversational_for_identity`),
-which consumes it as "the user's own phrasing". It is NO LONGER a mart-feed
-`preferences` source — `services/closet/profile.DbProfileReader.read_preferences`
-stopped reading it (an ownership-contracted table, superseded by
-`closet_items source='heard'`, PR #308). CONSEQUENCE: seeded `preferences[]` reach
-taste-identity synthesis but NOT the shopping feed. The faithful production route
-for "user states a preference" is coaching extraction -> `user_style_dna`
-(silhouette_preferences / color_preferences.gravitates_toward / material_preferences);
-re-homing the seeder to emit that shape is deferred to PR B.
+NB (Wave 3 item ②, 2026-07): `preferences[]` no longer has a seed destination. It
+formerly wrote to `conversational_entries.text` for taste-identity synthesis, but that
+table was dropped (migration 049) after PR #308 superseded it with `closet_items
+source='heard'` and its last reader (taste-identity synthesis) was repointed there. A
+general style-preference phrase ("I love earth tones") is NOT a garment mention, so it
+does not belong in a heard closet_items row — folding it there would misclassify it as
+wardrobe. The faithful production route for "user states a preference" is coaching
+extraction -> `user_style_dna` (silhouette_preferences / color_preferences.gravitates_toward /
+material_preferences); re-homing the seeder to emit that shape is still deferred (PR B).
+Until then a persona's stated taste rides `taste_identity` + `sessions_summary[].preference_facts`
++ `owns[]` (which reaches taste-identity synthesis via the repointed heard reader).
 
 SEEDING FIDELITY (Wave 3 item ①): a seeded persona is now built the same way a real user is,
 so downstream work (feed wiring, refinements) is verifiable on it:
@@ -63,7 +64,7 @@ _STATE_DIR = Path(__file__).parent / "_profile_state"
 # Tables this MCP writes to / clears. Used by reset for a robust wipe that does
 # not depend on FK cascade configuration. `closet_items` is included because the seeder
 # now writes both heard (`_write_owned`) and seen (`seed_closet_from_photos`) rows there.
-_SEEDED_TABLES = ("user_style_dna", "conversational_entries", "distilled_sessions", "closet_items")
+_SEEDED_TABLES = ("user_style_dna", "distilled_sessions", "closet_items")
 
 
 def _vector_literal(vec: list[float] | None) -> str | None:
@@ -211,31 +212,6 @@ def _write_known_facts(cursor, user_uuid: str, identity: dict | None) -> None:
     )
 
 
-def _write_preferences(cursor, user_uuid: str, preferences: list[str] | None) -> None:
-    """spec known_facts.preferences[] -> conversational_entries.text (one row each).
-    The loader reads only the `text` column, so plain strings are enough.
-
-    SCOPE (PR A): `conversational_entries` is now read ONLY by taste-identity synthesis
-    (`controller/taste_context.py::_fetch_recent_conversational_for_identity`), which treats each
-    row as "the user's own phrasing". So seeded preferences reach TASTE-IDENTITY synthesis but NO
-    LONGER the mart feed's `preferences` lane — `services/closet/profile.DbProfileReader.read_preferences`
-    stopped reading this table (it was an ownership-contracted store, superseded by
-    `closet_items source='heard'`, PR #308). This write is intentionally left here: the table is
-    now internally consistent as a persona taste-phrasing channel. Emitting the mart-feed shape
-    (coaching-extraction vocabulary in `user_style_dna`: silhouette_preferences /
-    color_preferences.gravitates_toward / material_preferences) is deferred to PR B."""
-    for text in preferences or []:
-        if not text:
-            continue
-        cursor.execute(
-            """
-            INSERT INTO conversational_entries (user_id, text, item_type, confidence)
-            VALUES (%s, %s, 'seeded_preference', 1.0)
-            """,
-            (user_uuid, str(text)),
-        )
-
-
 def _write_owned(cursor, user_uuid: str, owns: list[str] | None) -> None:
     """spec owns[] -> closet_items `source='heard'` rows (one each). Owned items are the
     "heard" wardrobe track now (single wardrobe table), so declared items render in the
@@ -371,7 +347,9 @@ def seed_profile(
 
     `known_facts` is the spec's NESTED shape:
         {identity:{}, preferences:[], life_context:[], rejections:[]}
-    routed per the verified Gap D destination table.
+    routed per the verified Gap D destination table. NB: `preferences` is now INERT —
+    its former store (conversational_entries) was dropped in migration 049; see the module
+    docstring for why folding it into the heard track would misclassify it as wardrobe.
 
     Build-loop fixture fields (all optional, TEST-only — see build-loop spec A.0):
       owns:     declared wardrobe -> closet_items source='heard' (renders in the heard bucket),
@@ -385,7 +363,9 @@ def seed_profile(
 
     kf = known_facts or {}
     identity = kf.get("identity")
-    preferences = kf.get("preferences")
+    # NB: kf["preferences"] no longer has a seed destination — the conversational_entries
+    # table it wrote to was dropped (migration 049); see module docstring. A persona's stated
+    # taste rides taste_identity + sessions_summary[].preference_facts + owns[] instead.
     life_context = kf.get("life_context")
     rejections = kf.get("rejections")
 
@@ -394,7 +374,6 @@ def seed_profile(
         _upsert_user_row(cursor, user_uuid, slug)
         _write_taste_identity(cursor, user_uuid, taste_identity)
         _write_known_facts(cursor, user_uuid, identity)
-        _write_preferences(cursor, user_uuid, preferences)
         _write_owned(cursor, user_uuid, owns)
         _write_rejections(cursor, user_uuid, rejections)
 
