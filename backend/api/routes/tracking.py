@@ -20,7 +20,6 @@ from models.tracking_models import (
     OutfitGenerationUpdate,
 )
 from services.metadata_validators import (
-    validate_mart_event_metadata,
     validate_outfit_generation_metadata,
 )
 from services.storage.closet_db import ClosetDatabase
@@ -63,27 +62,22 @@ async def log_mart_events_batch(
         with db.get_connection() as conn:
             cursor = conn.cursor()
 
-            # Insert all events in one transaction
+            # Insert all events in one transaction. gap_id/session_id/metadata
+            # were retired (convergence cleanup): gap_id carried the dead
+            # closet-first "gap" semantic, session_id was never written, and
+            # metadata was never read. The request model still accepts them for
+            # client compatibility; we just no longer persist them.
             for event in batch.events:
-                # Validate and filter metadata for each event
-                validated_metadata = validate_mart_event_metadata(event.metadata)
-
                 cursor.execute(
                     """
-                    INSERT INTO mart_events (
-                        user_id, event_type, product_id, gap_id,
-                        session_id, metadata, created_at
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                    INSERT INTO mart_events (user_id, event_type, product_id, created_at)
+                    VALUES (%s, %s, %s, NOW())
                     RETURNING event_id
                 """,
                     (
                         user_id,
                         event.event_type.value,
                         event.product_id,
-                        event.gap_id,
-                        event.session_id,
-                        Json(validated_metadata) if validated_metadata else None,
                     ),
                 )
 
