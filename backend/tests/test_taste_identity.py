@@ -1181,6 +1181,78 @@ class TestSchemaSmoke:
         assert "last_referenced_at" in reader_src
 
 
+class TestHeardIdentityReader:
+    """Exercise the real _fetch_recent_conversational_for_identity SQL/extraction against a
+    fake DB connection. Every other test in this file mocks this method out, so the actual
+    query (repointed from conversational_entries to closet_items source='heard' in Wave 3 ②)
+    would otherwise be validated only by static string checks.
+    """
+
+    class _FakeCursor:
+        def __init__(self, rows):
+            self._rows = rows
+            self.executed = []
+
+        def execute(self, sql, params=None):
+            self.executed.append((sql, params))
+
+        def fetchall(self):
+            return self._rows
+
+    class _FakeConn:
+        def __init__(self, cursor):
+            self._cursor = cursor
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def cursor(self):
+            return self._cursor
+
+    def _host_with_rows(self, rows):
+        from controller.taste_context import TasteContextMixin
+
+        host = TasteContextMixin()
+        cursor = self._FakeCursor(rows)
+        host._last_cursor = cursor
+        host.db = MagicMock()
+        host.db.get_connection.return_value = self._FakeConn(cursor)
+        return host, cursor
+
+    def test_returns_heard_names_in_order(self):
+        host, cursor = self._host_with_rows(
+            [{"name": "navy blazer"}, {"name": "white sneakers"}, {"name": "grey crewneck"}]
+        )
+        out = host._fetch_recent_conversational_for_identity("u-123")
+        assert out == ["navy blazer", "white sneakers", "grey crewneck"]
+        # Query shape: heard rows only, ACTIVE only, from closet_items, capped at 20.
+        sql, params = cursor.executed[0]
+        assert "closet_items" in sql
+        assert "source = 'heard'" in sql
+        assert "lifecycle_state = 'ACTIVE'" in sql
+        assert "LIMIT 20" in sql
+        assert params == ("u-123",)
+
+    def test_filters_rows_with_missing_name(self):
+        # A null/absent name must not surface as an empty phrasing fragment.
+        host, _ = self._host_with_rows(
+            [{"name": "olive chinos"}, {"name": None}, {"name": ""}, {"other": "x"}]
+        )
+        assert host._fetch_recent_conversational_for_identity("u-1") == ["olive chinos"]
+
+    def test_db_error_degrades_to_empty_list(self):
+        from controller.taste_context import TasteContextMixin
+
+        host = TasteContextMixin()
+        host.db = MagicMock()
+        host.db.get_connection.side_effect = RuntimeError("connection blew up")
+        # Non-fatal: identity synthesis must tolerate a dead read.
+        assert host._fetch_recent_conversational_for_identity("u-1") == []
+
+
 # ---------------------------------------------------------------------------
 # Duplicate-turn interaction with consultation capture (reviewer catch #6/#7)
 # ---------------------------------------------------------------------------
