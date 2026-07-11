@@ -29,21 +29,41 @@ def _no_model_load(monkeypatch):
 
 
 class _FakeCursor:
-    def __init__(self):
+    def __init__(self, existing_normalized=None):
         self.calls = []
+        # rows returned by the dedup preload SELECT (normalized names of existing heard items)
+        self._existing = [{"n": n} for n in (existing_normalized or [])]
 
-    def execute(self, sql, params):
+    def execute(self, sql, params=None):
         self.calls.append((sql, params))
+
+    def fetchall(self):
+        return self._existing
+
+    @property
+    def inserts(self):
+        return [(s, p) for (s, p) in self.calls if "INSERT INTO closet_items" in s]
+
+    @property
+    def updates(self):
+        return [(s, p) for (s, p) in self.calls if "UPDATE closet_items" in s]
+
+
+# _write_owned INSERT param order (convergence rows #28/#32):
+#   (user_uuid, name, category, subcategory, layer_position, confidence, semantic_json, text_embedding)
+_CATEGORY_IDX = 2
+_LAYER_IDX = 4
+_CONFIDENCE_IDX = 5
 
 
 def test_write_owned_supplies_non_null_category():
     cur = _FakeCursor()
     _write_owned(cur, "00000000-0000-0000-0000-000000000001", ["oxford shirt", "chelsea boots"])
-    assert len(cur.calls) == 2
-    for sql, params in cur.calls:
+    inserts = cur.inserts
+    assert len(inserts) == 2
+    for sql, params in inserts:
         assert "category" in sql  # column present in the INSERT
-        # params: (user_uuid, name, category, subcategory, confidence, semantic_data_json, text_embedding)
-        assert params[2], "category must be non-null (closet_items.category is NOT NULL)"
+        assert params[_CATEGORY_IDX], "category must be non-null (closet_items.category is NOT NULL)"
 
 
 def test_write_owned_skips_empty_and_none_owns():
@@ -58,10 +78,10 @@ def test_write_owned_writes_real_text_embedding_and_tiered_confidence():
     tier-anchored confidence (heard = 0.6 via assign_confidence), not a flat hardcoded value."""
     cur = _FakeCursor()
     _write_owned(cur, "00000000-0000-0000-0000-000000000001", ["navy field jacket"])
-    sql, params = cur.calls[0]
+    sql, params = cur.inserts[0]
     assert "text_embedding" in sql and "%s::vector" in sql, "embedding column + cast must be in the INSERT"
-    # confidence at index 4 comes from assign_confidence(source='heard') == 0.6
-    assert params[4] == pytest.approx(0.6), "heard confidence must be tier-anchored, not arbitrary"
+    # confidence comes from assign_confidence(source='heard') == 0.6
+    assert params[_CONFIDENCE_IDX] == pytest.approx(0.6), "heard confidence must be tier-anchored, not arbitrary"
     # text_embedding at index -1 is a pgvector literal string of a 512-d vector
     emb = params[-1]
     assert isinstance(emb, str) and emb.startswith("[") and emb.endswith("]")
@@ -74,8 +94,37 @@ def test_write_owned_null_embedding_when_model_unavailable(monkeypatch):
     monkeypatch.setattr(profiles, "_text_embed", lambda text: None)
     cur = _FakeCursor()
     _write_owned(cur, "00000000-0000-0000-0000-000000000001", ["oxford shirt"])
-    _sql, params = cur.calls[0]
+    _sql, params = cur.inserts[0]
     assert params[-1] is None, "NULL embedding when the model is unavailable"
+
+
+def test_write_owned_stamps_layer_position():
+    """#28 convergence: heard rows carry a `layer_position` derived the same way prod's heard +
+    seen writers do, so a seeded item occupies the same layer slot a real one would."""
+    cur = _FakeCursor()
+    _write_owned(cur, "00000000-0000-0000-0000-000000000001", ["navy blazer"])
+    sql, params = cur.inserts[0]
+    assert "layer_position" in sql, "layer_position column must be in the INSERT"
+    assert isinstance(params[_LAYER_IDX], str) and params[_LAYER_IDX], "layer_position must be a non-empty slot"
+
+
+def test_write_owned_dedups_repeat_mentions_within_a_seed():
+    """#32 convergence: a repeated item in one owns[] inserts once and touches recency instead of
+    inflating the wardrobe with a duplicate row (mirrors prod _touch_existing_heard)."""
+    cur = _FakeCursor()
+    _write_owned(cur, "00000000-0000-0000-0000-000000000001", ["navy tee", "navy tee"])
+    assert len(cur.inserts) == 1, "duplicate mention must not create a second row"
+    assert len(cur.updates) == 1, "the repeat must refresh last_referenced_at"
+
+
+def test_write_owned_dedups_against_existing_heard_rows():
+    """#32 cross-session: an item the persona already has an ACTIVE heard row for is touched, not
+    re-inserted, on a re-seed without reset."""
+    normalized = profiles._normalize_heard_name("navy tee")
+    cur = _FakeCursor(existing_normalized=[normalized])
+    _write_owned(cur, "00000000-0000-0000-0000-000000000001", ["navy tee"])
+    assert cur.inserts == [], "an already-owned heard item must not be re-inserted"
+    assert len(cur.updates) == 1, "it must refresh recency instead"
 
 
 def test_vector_literal_formatting():
@@ -197,7 +246,7 @@ def test_seed_profile_writes_pgvector_text_embedding_end_to_end():
         with db.get_connection() as conn:
             cur = conn.cursor()
             cur.execute(
-                "SELECT source, confidence, (text_embedding IS NOT NULL) AS has_emb, "
+                "SELECT source, confidence, layer_position, (text_embedding IS NOT NULL) AS has_emb, "
                 "vector_dims(text_embedding::vector) AS dims FROM closet_items WHERE user_id = %s",
                 (uid,),
             )
@@ -207,5 +256,6 @@ def test_seed_profile_writes_pgvector_text_embedding_end_to_end():
         assert row["has_emb"] is True, "text_embedding must round-trip through the ::vector cast"
         assert row["dims"] == 512, "must persist as a full 512-d FashionCLIP vector"
         assert float(row["confidence"]) == pytest.approx(0.6), "heard confidence must be tier-anchored"
+        assert row["layer_position"], "#28: heard rows must carry a derived layer_position"
     finally:
         reset_profile(db, pool, slug)  # always clean up the test_ user

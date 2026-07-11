@@ -50,7 +50,8 @@ from psycopg2.extras import Json
 
 from services.closet.confidence import assign_confidence
 from services.closet.text_embed import safe_text_embedding as _text_embed  # shared w/ prod heard writer
-from services.clothing_taxonomy import classify_clothing_item
+from services.clothing_taxonomy import classify_clothing_item, derive_layer_position
+from services.memory.conversational_entry_service import _normalize_heard_name  # prod heard normalizer
 from services.memory.session_memory import load_tier1_memory
 
 from .diagnostics import jsonable
@@ -222,28 +223,64 @@ def _write_owned(cursor, user_uuid: str, owns: list[str] | None) -> None:
     same joint space as prod camera crops — so the seeded closet is vector-searchable exactly
     like a real user's) and a tier-anchored `confidence` from `assign_confidence(source='heard')`
     rather than a hardcoded 0.6. Seeded at the heard anchor with a fresh last_referenced_at so
-    they read as recent (surfaced, hedged). The embedding is NULL when CV weights are absent."""
+    they read as recent (surfaced, hedged). The embedding is NULL when CV weights are absent.
+
+    Convergence cleanup (re-audit rows #28/#32): the write is now shaped like prod's heard
+    writer (services/memory/conversational_entry_service). It stamps the same `layer_position`
+    (via `derive_layer_position`, so a seeded "navy blazer" occupies the layer slot a real one
+    would — closet coaching keys off it), and dedups on the same normalized name: a repeat
+    mention refreshes recency (bump `last_referenced_at`) instead of inflating the wardrobe with
+    a duplicate row, both within one seed and across re-seeds without a reset."""
+    if not any(owns or []):  # None / [] / all-empty → nothing to write, skip the preload SELECT
+        return
     heard_confidence = assign_confidence(source="heard")
+    # Cross-session dedup, mirroring prod's _touch_existing_heard: pre-load the normalized names
+    # of the persona's existing ACTIVE heard rows, then touch-or-insert per declared item.
+    cursor.execute(
+        """
+        SELECT semantic_data->>'normalized_text' AS n
+        FROM closet_items
+        WHERE user_id = %s AND source = 'heard' AND lifecycle_state = 'ACTIVE'
+        """,
+        (user_uuid,),
+    )
+    existing = {row["n"] for row in cursor.fetchall() if row.get("n")}
     for text in owns or []:
         if not text:
             continue
+        normalized = _normalize_heard_name(str(text))
+        if normalized in existing:
+            # Repeat mention → refresh recency instead of duplicating (decay resets).
+            cursor.execute(
+                """
+                UPDATE closet_items SET last_referenced_at = NOW()
+                WHERE user_id = %s AND source = 'heard' AND lifecycle_state = 'ACTIVE'
+                  AND semantic_data->>'normalized_text' = %s
+                """,
+                (user_uuid, normalized),
+            )
+            continue
+        existing.add(normalized)
         # closet_items.category is NOT NULL — classify the declared item up to its canonical
-        # category/subcategory (never None) rather than omitting it (which would crash the seed txn).
+        # category/subcategory (never None) rather than omitting it (which would crash the seed txn),
+        # then derive the layer slot the same way prod's heard + seen writers do.
         category, subcategory = classify_clothing_item(str(text))
+        layer_position = derive_layer_position(category, subcategory)
         cursor.execute(
             """
             INSERT INTO closet_items
-                (user_id, name, category, subcategory, source, confidence,
+                (user_id, name, category, subcategory, layer_position, source, confidence,
                  lifecycle_state, last_referenced_at, semantic_data, text_embedding)
-            VALUES (%s, %s, %s, %s, 'heard', %s, 'ACTIVE', NOW(), %s, %s::vector)
+            VALUES (%s, %s, %s, %s, %s, 'heard', %s, 'ACTIVE', NOW(), %s, %s::vector)
             """,
             (
                 user_uuid,
                 str(text),
                 category,
                 subcategory,
+                layer_position,
                 heard_confidence,
-                Json({"heard": True, "item_type": "seeded_owned", "normalized_text": str(text).lower().strip()}),
+                Json({"heard": True, "item_type": "seeded_owned", "normalized_text": normalized}),
                 _vector_literal(_text_embed(text)),
             ),
         )
