@@ -216,8 +216,17 @@ class DbStateStore:
             self._ensure_table(cursor)
             cursor.execute("SELECT payload FROM sandbox_state WHERE slug = %s", (slug,))
             row = cursor.fetchone()
-        meta = row["payload"] if row and isinstance(row["payload"], dict) else None
+        stored = row["payload"] if row and isinstance(row["payload"], dict) else None
         ledger = db.get_mart_state(self._uuid(slug))
+        # Back-compat: #369 briefly stored the FULL wrapped {slug, ledger, meta} in this column
+        # before the ledger was split out to users.mart_state. Detect that shape and unwrap it —
+        # take the inner meta, and recover the inner ledger when users.mart_state hasn't been
+        # written yet (else that user's evolution would silently reset on the format switch).
+        if stored is not None and "meta" in stored and "ledger" in stored:
+            if ledger is None:
+                ledger = stored.get("ledger")
+            stored = stored.get("meta")
+        meta = stored if isinstance(stored, dict) else None
         # Brand-new / fully-reset user: nothing in either home.
         if meta is None and ledger is None:
             return None

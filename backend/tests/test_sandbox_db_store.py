@@ -163,6 +163,31 @@ def test_exists_and_list_track_the_sandbox_roster():
     assert s.list_slugs() == ["test_sim_a", "test_sim_b"]
 
 
+def test_backcompat_unwraps_old_full_payload_row():
+    # #369 briefly stored the FULL {slug, ledger, meta} in sandbox_state before the split.
+    # load() must unwrap it: take inner meta, and recover the inner ledger when mart_state is empty.
+    db = _FakeDB()
+    s = _store(db)
+    db.sandbox_meta["test_sim_a"] = {
+        "slug": "test_sim_a",
+        "ledger": {"turn": 9, "feed": ["old"]},
+        "meta": {"persona_id": "legacy"},
+    }
+    loaded = s.load("test_sim_a")
+    assert loaded == {"slug": "test_sim_a", "ledger": {"turn": 9, "feed": ["old"]}, "meta": {"persona_id": "legacy"}}
+
+
+def test_backcompat_prefers_migrated_mart_state_ledger_over_old_blob():
+    # If the ledger has since been written to users.mart_state, that wins over the stale inner one.
+    db = _FakeDB()
+    s = _store(db)
+    db.mart_state["uuid::test_sim_a"] = {"turn": 20}  # freshly migrated
+    db.sandbox_meta["test_sim_a"] = {"slug": "test_sim_a", "ledger": {"turn": 9}, "meta": {"variant": "B"}}
+    loaded = s.load("test_sim_a")
+    assert loaded["ledger"] == {"turn": 20}
+    assert loaded["meta"] == {"variant": "B"}
+
+
 @pytest.mark.parametrize("slug", ["prod_user", "../escape", "test_sim/x", "", "nope"])
 def test_guardrail_rejects_non_test_and_unsafe_slugs(slug):
     s = _store()
