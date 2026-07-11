@@ -1,12 +1,14 @@
--- Persistent sandbox state (CD #294 "DB later"): the dev sandbox's Mart ledger + feed snapshot.
+-- Persistent sandbox metadata (CD #294 "DB later"): the dev sandbox's EXPERIMENT bookkeeping.
 --
--- Previously LOCAL JSON under services/sim/harness/fixtures/sandbox_state, which is EPHEMERAL on
--- Railway (no mounted volume) and reset on every redeploy. `DbStateStore`
--- (services/sim/harness/state_store.py) persists the same payload here instead, keyed by the
--- test_-prefixed sandbox slug. Every writer is `require_sandbox_slug`-guarded (test_* only).
+-- The sandbox's Mart LEDGER now converges onto the prod seam (users.mart_state) — see DbStateStore
+-- in services/sim/harness/state_store.py. This table holds ONLY the sandbox-only metadata that has
+-- no prod home: persona/variant, the seed card, and the delta + coaching history the arc report
+-- reads. `payload` is that metadata dict, keyed by the test_-prefixed slug; every writer is
+-- `require_sandbox_slug`-guarded (test_* only).
 --
--- DbStateStore ALSO self-bootstraps this table (CREATE TABLE IF NOT EXISTS) so the sandbox works
--- whether or not this migration has been applied — this file is the schema-of-record. Idempotent.
+-- Previously the local-JSON fixtures dir was EPHEMERAL on Railway (no mounted volume, reset every
+-- redeploy). DbStateStore ALSO self-bootstraps this table (CREATE TABLE IF NOT EXISTS) so the
+-- sandbox works whether or not this migration has been applied — this file is the schema-of-record.
 CREATE TABLE IF NOT EXISTS sandbox_state (
     slug       TEXT PRIMARY KEY,
     payload    JSONB NOT NULL,
