@@ -224,7 +224,7 @@ def score_fit_preference(item_semantic_data: dict, item_category: str, fit_prefe
         fit_preferences: User's fit preferences:
             - tops (str): "slim" | "regular" | "oversized"
             - bottoms (str): "slim" | "regular" | "oversized"
-            - source (str): "onboarding" | "closet_analysis"
+            - source (str): "onboarding"
             - confidence (str): "low" | "medium" | "high"
 
     Returns:
