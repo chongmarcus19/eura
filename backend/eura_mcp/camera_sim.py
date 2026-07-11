@@ -39,6 +39,31 @@ def disable() -> dict:
     return {"enabled": False}
 
 
+def cv_context_from_read(read) -> dict | None:
+    """Derive a coaching `cv_context` from the SAME scripted read the rate-me scorer gets, so a
+    build-loop turn's coaching is aware of what's on the body. This is the sim mirror of the prod
+    decision to reuse ONE vision read for both the rate-me verdict and cv_context (Phase 1).
+
+    Shape consumed by `_build_coaching_context`: {items, closet_matches, cold_identified} — `items`
+    renders as the prompt's `cv_output` (what she sees on him now).
+      * free-text read ("navy blazer, white tee") -> that description IS what's worn -> items=[read];
+      * dict read -> honor an explicit `items`/`worn`, else fall back to `reasoning`, and carry
+        `closet_matches`/`cold_identified` if the author scripted them.
+    Returns None for an empty read, so coaching stays unaware exactly as it is today."""
+    if not read:
+        return None
+    if isinstance(read, dict):
+        items = read.get("items") or read.get("worn")
+        if not items and read.get("reasoning"):
+            items = [read["reasoning"]]
+        return {
+            "items": list(items or []),
+            "closet_matches": list(read.get("closet_matches") or []),
+            "cold_identified": bool(read.get("cold_identified", False)),
+        }
+    return {"items": [str(read)], "closet_matches": [], "cold_identified": False}
+
+
 def _canned_result(read) -> dict:
     try:
         from methods.rating import _default_structured_fields

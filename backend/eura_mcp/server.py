@@ -299,6 +299,10 @@ async def send_message(
     the scorer returns this read instead of running vision; restored after the turn. Pair
     with a "how's this look?"-style `text` so the turn routes to analyze_outfit. Use it to
     run Eura's invite -> see -> verdict loop. Independent of the `camera_invite` signal.
+    The SAME read ALSO fills coaching's `cv_context` this turn (Phase 1), so a COACHING turn
+    (e.g. "what should I wear with this?") is aware of what's on the body — the sim mirror of
+    prod reusing one vision read for both the rate-me verdict and cv_context. The items it fed
+    are echoed at `build_loop.cv_context_seen`.
 
     Return (reconstructed read-only; no controller edits). Includes, IN ADDITION to
     response / latency_ms / intent / knowledge_count / knowledge_fired / state_diff:
@@ -376,6 +380,7 @@ async def send_message(
         # rating frame-gate passes and it takes the camera-OFF sequential route to the
         # (monkeypatched) scorer, which returns the scripted read. Restored after the turn.
         _cam_sim = False
+        _cv_context = None
         if camera_result is not None and fsm is not None:
             from eura_mcp import camera_sim
 
@@ -383,6 +388,10 @@ async def send_message(
             camera_sim.enable(camera_result)
             controller.state.set_frame(camera_sim.stub_frame())
             fsm.camera_active = False  # force the sequential scorer path, not the parallel camera-active one
+            # Phase 1: the SAME scripted read that feeds the rate-me scorer also feeds coaching's
+            # cv_context, so a coaching turn is aware of what's on the body (mirrors prod reusing one
+            # vision read for both). None when no read -> coaching stays unaware, as today.
+            _cv_context = camera_sim.cv_context_from_read(camera_result)
             _cam_sim = True
 
         diagnostics.reset_enrichment_routing()
@@ -397,7 +406,7 @@ async def send_message(
         # drain-style take_*; it would read [] after the wrapper is removed.
         with _shop_config_override(shop_enabled), diagnostics.knowledge_disabled(mode):
             with diagnostics.knowledge_capture() as cap:
-                result = await controller.process_user_request(text, return_full_result=True)
+                result = await controller.process_user_request(text, return_full_result=True, cv_context=_cv_context)
             knowledge_fired = cap.fired
         latency_ms = round((time.monotonic() - t0) * 1000)
         # Board #20/#23 — async shop. With EURA_SHOP_ASYNC on, a shop turn returns a fast
@@ -480,6 +489,9 @@ async def send_message(
             # weather MOCK as rendered into the coaching prompt this turn (None if unseeded)
             "weather_applied": format_weather(scenario["weather"]) if scenario.get("weather") is not None else None,
             "camera_sim": camera_result is not None,  # this turn carried a simulated on-body read
+            # Phase 1: the on-body items the SAME read fed into coaching's cv_context this turn
+            # ([] when no read) — lets the grader confirm coaching actually "saw" the outfit.
+            "cv_context_seen": (_cv_context or {}).get("items", []),
         },
         "state_diff": {
             "fsm": {"from": before_fsm, "to": after_fsm},
