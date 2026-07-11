@@ -158,6 +158,20 @@ async def lifespan(app: FastAPI):
                 "043_add_users_mart_state.sql",
                 "044_drop_inspo_tables.sql",
                 "045_drop_orphaned_columns.sql",
+                # Convergence cleanup drop-migrations. Applied out-of-band to prod
+                # ahead of being listed here; all are idempotent (IF EXISTS), so the
+                # runner records them as applied (or no-ops) on any DB — and a fresh
+                # DB now drops the retired columns/tables instead of stranding them
+                # (e.g. 049 drops conversational_entries, created back in 027).
+                "046_drop_avatar_turncount.sql",
+                "047_drop_scheduler_tables.sql",
+                "048_drop_user_favorite_brands.sql",
+                "049_drop_conversational_entries.sql",
+                "050_sandbox_state.sql",
+                # 051 drops the dead mart_events columns; its .sql file lands in the
+                # Batch B PR. Listing it here is safe before that merges — the runner
+                # skips any migration whose file is absent (see migration_path.exists()).
+                "051_drop_mart_events_dead_columns.sql",
             ]
 
             with db.get_connection() as conn:

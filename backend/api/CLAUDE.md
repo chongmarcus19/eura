@@ -13,7 +13,7 @@ api/
 └── routes/       (19 files, ~11,520 lines total)
     ├── auth.py            (581)  — register/login/refresh/reset 🟡
     ├── user.py            (350)  — profile, style preferences 🟢
-    ├── closet.py         (2385)  — item CRUD, uploads, image serving 🔴
+    ├── closet.py          (336)  — item read/thumbnail/wear/untag (CRUD retired, PR #358) 🟢
     ├── outfits.py        (1330)  — outfit CRUD, generation, scheduling, visualize 🔴
     ├── conversation.py    (691)  — text/voice chat, controller invocation 🟡
     ├── pinterest.py       (821)  — OAuth, board sync, Style DNA 🟡
