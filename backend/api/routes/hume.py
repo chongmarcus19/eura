@@ -440,7 +440,7 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         logger.warning(f"No authenticated user_id — using fallback '{user_id}'")
 
     # Resolve session_id. Reuse the cached controller's session_id when we
-    # have one so memory writes (raw_session_logs, conversational_entries,
+    # have one so memory writes (raw_session_logs, closet_items heard rows,
     # distilled_sessions) all key off a single UUID across Hume reconnects —
     # Hume mints a fresh chatId on each reconnect which otherwise fragments
     # the memory pipeline into single-turn sessions.

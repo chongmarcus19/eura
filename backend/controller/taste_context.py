@@ -559,8 +559,9 @@ class TasteContextMixin:
         When consultation_response_transcript is present (FSM first-session
         consultation gate fired and captured the user's reply), it's the
         primary source of user_phrasing with confidence 0.85. Without it,
-        behavioral synthesis from distilled_sessions + conversational_entries
-        yields confidence 0.40-0.65 depending on signal strength.
+        behavioral synthesis from distilled_sessions + heard wardrobe mentions
+        (closet_items source='heard') yields confidence 0.40-0.65 depending on
+        signal strength.
 
         Returns the written identity dict on success, None on any failure
         (graceful degradation — the prompt path handles a null identity).
@@ -715,20 +716,31 @@ class TasteContextMixin:
             return []
 
     def _fetch_recent_conversational_for_identity(self, user_id: str) -> list[str]:
-        """Last up-to-20 conversational entries (user's own phrasing)."""
+        """Last up-to-20 heard wardrobe mentions (garments the user said they own,
+        in their own phrasing) as identity-synthesis signal.
+
+        Sourced from `closet_items source='heard'` — the live store that superseded
+        the retired `conversational_entries` table (PR #308 moved the heard writer
+        there; migration 049 dropped the old table). The item `name` column holds the
+        user's verbatim mention ("navy blazer", "those beat-up white sneakers"), which
+        is exactly the "conversational wardrobe entries (user's own phrasing)" the
+        identity prompt consumes. Ordered by recency (last_referenced_at, bumped on
+        re-mention; created_at as the tiebreak/fallback), ACTIVE rows only.
+        """
         try:
             with self.db.get_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute(
                     """
-                    SELECT text FROM conversational_entries
-                    WHERE user_id = %s
-                    ORDER BY created_at DESC
+                    SELECT name FROM closet_items
+                    WHERE user_id = %s AND source = 'heard'
+                      AND lifecycle_state = 'ACTIVE'
+                    ORDER BY COALESCE(last_referenced_at, created_at) DESC
                     LIMIT 20
                     """,
                     (user_id,),
                 )
-                return [r["text"] for r in cursor.fetchall() if r.get("text")]
+                return [r["name"] for r in cursor.fetchall() if r.get("name")]
         except Exception as e:
             logger.warning(f"Identity conversational read failed: {e}")
             return []

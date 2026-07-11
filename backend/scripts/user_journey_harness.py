@@ -61,7 +61,6 @@ def _wipe_user(db: ClosetDatabase, user_id: str) -> None:
         cursor = conn.cursor()
         # Order matters — children first, users row last.
         for table in (
-            "conversational_entries",
             "raw_session_logs",
             "distilled_sessions",
             "closet_items",

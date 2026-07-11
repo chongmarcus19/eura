@@ -1135,8 +1135,8 @@ class TestSchemaSmoke:
 
     def test_extractor_queries_use_real_column_names(self):
         """The extractor reads preference_facts/life_facts/what_worked from
-        distilled_sessions and text from conversational_entries. These column
-        names must match the schema — otherwise runtime extraction silently
+        distilled_sessions and `name` from closet_items (source='heard'). These
+        column names must match the schema — otherwise runtime extraction silently
         returns empty rows and falls back to 'no distilled sessions yet'.
         """
         from pathlib import Path
@@ -1146,7 +1146,6 @@ class TestSchemaSmoke:
         migrations_dir = Path(__file__).parent.parent / "migrations"
         distilled_sql = (migrations_dir / "029_distilled_sessions.sql").read_text()
         enriched_sql = (migrations_dir / "031_enriched_memory.sql").read_text()
-        convo_sql = (migrations_dir / "027_conversational_entries.sql").read_text()
 
         # Columns referenced by _fetch_recent_distilled_for_identity:
         assert "occasion" in distilled_sql
@@ -1155,16 +1154,103 @@ class TestSchemaSmoke:
         assert "life_facts" in enriched_sql
         assert "what_worked" in enriched_sql
 
-        # Column referenced by _fetch_recent_conversational_for_identity:
-        assert "text" in convo_sql.lower()
+        # Columns referenced by _fetch_recent_conversational_for_identity, which now reads
+        # heard wardrobe mentions from closet_items (conversational_entries was dropped,
+        # migration 049). Assert against the live reader source so the query can't drift
+        # off the schema silently.
+        import inspect
+
+        from controller import taste_context
+
+        reader_src = inspect.getsource(taste_context.TasteContextMixin._fetch_recent_conversational_for_identity)
+        assert "closet_items" in reader_src
+        assert "source = 'heard'" in reader_src
+        assert "SELECT name" in reader_src
+        # The reader must no longer QUERY conversational_entries (the docstring may still
+        # name the retired table for provenance — only the SQL FROM-clause matters).
+        assert "FROM conversational_entries" not in reader_src
+
         # Ordering columns:
         # distilled_sessions uses `distilled_at` (migration 029), NOT created_at.
-        # conversational_entries uses `created_at` (migration 027).
         assert "distilled_at" in distilled_sql, (
             "distilled_sessions schema has changed — the extractor ORDER BY "
             "must be updated at taste_context.py _fetch_recent_distilled_for_identity"
         )
-        assert "created_at" in convo_sql
+        # The heard reader orders by last_referenced_at (falling back to created_at) —
+        # both are real closet_items columns (migrations 002 base table + 042 heard cols).
+        assert "last_referenced_at" in reader_src
+
+
+class TestHeardIdentityReader:
+    """Exercise the real _fetch_recent_conversational_for_identity SQL/extraction against a
+    fake DB connection. Every other test in this file mocks this method out, so the actual
+    query (repointed from conversational_entries to closet_items source='heard' in Wave 3 ②)
+    would otherwise be validated only by static string checks.
+    """
+
+    class _FakeCursor:
+        def __init__(self, rows):
+            self._rows = rows
+            self.executed = []
+
+        def execute(self, sql, params=None):
+            self.executed.append((sql, params))
+
+        def fetchall(self):
+            return self._rows
+
+    class _FakeConn:
+        def __init__(self, cursor):
+            self._cursor = cursor
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def cursor(self):
+            return self._cursor
+
+    def _host_with_rows(self, rows):
+        from controller.taste_context import TasteContextMixin
+
+        host = TasteContextMixin()
+        cursor = self._FakeCursor(rows)
+        host._last_cursor = cursor
+        host.db = MagicMock()
+        host.db.get_connection.return_value = self._FakeConn(cursor)
+        return host, cursor
+
+    def test_returns_heard_names_in_order(self):
+        host, cursor = self._host_with_rows(
+            [{"name": "navy blazer"}, {"name": "white sneakers"}, {"name": "grey crewneck"}]
+        )
+        out = host._fetch_recent_conversational_for_identity("u-123")
+        assert out == ["navy blazer", "white sneakers", "grey crewneck"]
+        # Query shape: heard rows only, ACTIVE only, from closet_items, capped at 20.
+        sql, params = cursor.executed[0]
+        assert "closet_items" in sql
+        assert "source = 'heard'" in sql
+        assert "lifecycle_state = 'ACTIVE'" in sql
+        assert "LIMIT 20" in sql
+        assert params == ("u-123",)
+
+    def test_filters_rows_with_missing_name(self):
+        # A null/absent name must not surface as an empty phrasing fragment.
+        host, _ = self._host_with_rows(
+            [{"name": "olive chinos"}, {"name": None}, {"name": ""}, {"other": "x"}]
+        )
+        assert host._fetch_recent_conversational_for_identity("u-1") == ["olive chinos"]
+
+    def test_db_error_degrades_to_empty_list(self):
+        from controller.taste_context import TasteContextMixin
+
+        host = TasteContextMixin()
+        host.db = MagicMock()
+        host.db.get_connection.side_effect = RuntimeError("connection blew up")
+        # Non-fatal: identity synthesis must tolerate a dead read.
+        assert host._fetch_recent_conversational_for_identity("u-1") == []
 
 
 # ---------------------------------------------------------------------------
