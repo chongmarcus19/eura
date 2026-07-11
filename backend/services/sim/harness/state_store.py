@@ -120,3 +120,95 @@ class JsonStateStore:
         if not self.root.exists():
             return []
         return sorted(p.stem for p in self.root.glob("test_*.json") if _SLUG_RE.match(p.stem))
+
+
+class DbStateStore:
+    """DB-backed `StateStore` (CD #294 "DB later"): the sandbox ledger persists to a `sandbox_state`
+    table (slug PK + JSONB payload) instead of a local JSON file, so it SURVIVES a Railway redeploy —
+    the fixtures dir has no mounted volume and resets on every deploy, silently wiping evolution
+    state. Same five methods + the same `require_sandbox_slug` guard as `JsonStateStore`, so the swap
+    never reaches the sandbox driver.
+
+    Lazy DB handle (import-light, like `DbProfileReader`). Self-bootstraps the table with a
+    `CREATE TABLE IF NOT EXISTS`, so it works whether or not migration 050 has been applied on the
+    target DB (the app's migration runner only auto-applies a hardcoded list). Payload is serialized
+    with `default=str` to match `JsonStateStore` (a datetime in the ledger stringifies, never raises)."""
+
+    def __init__(self, db: Any = None) -> None:
+        self._db = db
+        self._ensured = False
+
+    def _database(self):
+        if self._db is None:
+            from services.storage.closet_db import ClosetDatabase
+
+            self._db = ClosetDatabase()
+        return self._db
+
+    def _ensure_table(self, cursor) -> None:
+        if self._ensured:
+            return
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sandbox_state (
+                slug TEXT PRIMARY KEY,
+                payload JSONB NOT NULL,
+                updated_at TIMESTAMPTZ DEFAULT NOW()
+            )
+            """
+        )
+        self._ensured = True
+
+    def save(self, slug: str, payload: dict[str, Any]) -> None:
+        require_sandbox_slug(slug)
+        from psycopg2.extras import Json
+
+        wrapped = Json(payload, dumps=lambda o: json.dumps(o, ensure_ascii=False, default=str))
+        with self._database().get_connection() as conn:
+            cursor = conn.cursor()
+            self._ensure_table(cursor)
+            cursor.execute(
+                """
+                INSERT INTO sandbox_state (slug, payload, updated_at)
+                VALUES (%s, %s, NOW())
+                ON CONFLICT (slug) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()
+                """,
+                (slug, wrapped),
+            )
+
+    def load(self, slug: str) -> dict[str, Any] | None:
+        require_sandbox_slug(slug)
+        with self._database().get_connection() as conn:
+            cursor = conn.cursor()
+            self._ensure_table(cursor)
+            cursor.execute("SELECT payload FROM sandbox_state WHERE slug = %s", (slug,))
+            row = cursor.fetchone()
+        if not row:
+            return None
+        payload = row["payload"]  # JSONB comes back already parsed
+        return payload if isinstance(payload, dict) else None
+
+    def delete(self, slug: str) -> bool:
+        require_sandbox_slug(slug)
+        with self._database().get_connection() as conn:
+            cursor = conn.cursor()
+            self._ensure_table(cursor)
+            cursor.execute("DELETE FROM sandbox_state WHERE slug = %s", (slug,))
+            return cursor.rowcount > 0
+
+    def exists(self, slug: str) -> bool:
+        require_sandbox_slug(slug)
+        with self._database().get_connection() as conn:
+            cursor = conn.cursor()
+            self._ensure_table(cursor)
+            cursor.execute("SELECT 1 FROM sandbox_state WHERE slug = %s", (slug,))
+            return cursor.fetchone() is not None
+
+    def list_slugs(self) -> list[str]:
+        with self._database().get_connection() as conn:
+            cursor = conn.cursor()
+            self._ensure_table(cursor)
+            cursor.execute("SELECT slug FROM sandbox_state ORDER BY slug")
+            rows = cursor.fetchall()
+        # Only test_ slugs can ever be written (require_sandbox_slug on save); filter defensively.
+        return [r["slug"] for r in rows if _SLUG_RE.match(r["slug"])]
