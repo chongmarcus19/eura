@@ -149,6 +149,7 @@ export function LiveScreen() {
   } = useHumeEVI();
 
   const {
+    isConnected: isSidecarConnected,
     connectSidecar,
     disconnectSidecar,
     currentOutfit,
@@ -1136,7 +1137,9 @@ export function LiveScreen() {
                     onPress={handleConnect}
                     audioLevel={audioLevel}
                   />
-                  {connectionStatus === "connected" ? (
+                  {/* Both sockets, not just voice: the photo rides the sidecar, so offering a
+                      camera before the sidecar is up would hand her a photo with nowhere to go. */}
+                  {connectionStatus === "connected" && isSidecarConnected ? (
                     <TouchableOpacity
                       onPress={handleOpenCamera}
                       style={{
