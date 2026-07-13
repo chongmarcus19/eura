@@ -22,7 +22,6 @@ from controller.closet_ingest import (
     _ingest_enabled,
     _row_to_seen_item,
     _run_invocation_cv,
-    _send_ack,
     ingest_frame,
     spawn_closet_ingest,
     spawn_invocation_frame,
@@ -502,7 +501,7 @@ class _RecordingSession:
         return True
 
 
-def test_invocation_ack_reports_what_eura_read(monkeypatch):
+def test_invocation_cv_read_reports_what_it_saw(monkeypatch):
     monkeypatch.setattr(ingest_mod, "_build_ingest_deps", lambda uid: {})
     monkeypatch.setattr(
         ingest_mod,
@@ -520,11 +519,11 @@ def test_invocation_ack_reports_what_eura_read(monkeypatch):
 
     asyncio.run(_run_invocation_cv(session, "u1", _Ctrl(), b"jpegbytes"))
 
-    assert session.sent == [{"type": "invocation_frame_ready", "cv_items": 2}]
+    # NOT invocation_frame_ready — nothing is holding Eura's turn on the slow read.
+    assert session.sent == [{"type": "invocation_cv_ready", "cv_items": 2}]
 
 
-def test_invocation_ack_still_fires_when_the_cv_read_blows_up(monkeypatch):
-    # A broken read must degrade to "Eura speaks from the photo alone", never to silence.
+def test_cv_read_still_reports_when_it_blows_up(monkeypatch):
     monkeypatch.setattr(ingest_mod, "_build_ingest_deps", lambda uid: {})
 
     def _boom(frame, user_id, **deps):
@@ -535,10 +534,10 @@ def test_invocation_ack_still_fires_when_the_cv_read_blows_up(monkeypatch):
 
     asyncio.run(_run_invocation_cv(session, "u1", None, b"jpegbytes"))
 
-    assert session.sent == [{"type": "invocation_frame_ready", "cv_items": 0}]
+    assert session.sent == [{"type": "invocation_cv_ready", "cv_items": 0}]
 
 
-def test_send_ack_never_raises_into_the_frame_path():
+def test_send_never_raises_into_the_frame_path():
     class _Mute:  # a session with no send at all (torn-down socket)
         user_id = "u1"
 
@@ -548,8 +547,41 @@ def test_send_ack_never_raises_into_the_frame_path():
         async def send(self, message):
             raise ConnectionResetError("socket went away")
 
-    asyncio.run(_send_ack(_Mute(), 0))  # must not raise
-    asyncio.run(_send_ack(_Broken(), 2))  # must not raise
+    asyncio.run(ingest_mod._send(_Mute(), {"type": "invocation_frame_ready"}))  # must not raise
+    asyncio.run(ingest_mod._send(_Broken(), {"type": "invocation_frame_ready"}))  # must not raise
+
+
+def test_phone_is_released_as_soon_as_the_photo_is_set_not_after_the_cv_read(monkeypatch):
+    """THE LATENCY FIX. The ack must fire off set_frame — synchronous, instant — and NOT wait on the
+    ingest read (segment -> classify -> embed -> persist), which runs for tens of seconds. The first
+    device test sat through 8s of dead air waiting on it and timed out anyway."""
+    monkeypatch.setenv("CLOSET_INGEST_ENABLED", "1")
+    monkeypatch.setattr(ingest_mod, "_build_ingest_deps", lambda uid: {})
+
+    cv_started = asyncio.Event()
+    release_cv = asyncio.Event()
+
+    async def _never_finishing_cv(session, user_id, controller, frame_bytes):
+        cv_started.set()
+        await release_cv.wait()  # the slow read, still going
+
+    monkeypatch.setattr(ingest_mod, "_run_invocation_cv", _never_finishing_cv)
+    session = _RecordingSession()
+
+    class _Ctrl:
+        def set_frame(self, b):
+            pass
+
+    async def _drive():
+        spawn_invocation_frame(session, _Ctrl(), b"jpegbytes")
+        await asyncio.sleep(0)  # let the ack task and the cv task both get scheduled
+        await asyncio.sleep(0)
+        assert cv_started.is_set(), "the cv read should have started"
+        # ...and the phone is ALREADY free, with the read still in flight.
+        assert session.sent == [{"type": "invocation_frame_ready", "frame_set": True}]
+        release_cv.set()
+
+    asyncio.run(_drive())
 
 
 def test_invocation_acks_immediately_when_ingest_is_disabled(monkeypatch):
@@ -567,4 +599,4 @@ def test_invocation_acks_immediately_when_ingest_is_disabled(monkeypatch):
 
     asyncio.run(_drive())
 
-    assert session.sent == [{"type": "invocation_frame_ready", "cv_items": 0}]
+    assert session.sent == [{"type": "invocation_frame_ready", "frame_set": True}]
