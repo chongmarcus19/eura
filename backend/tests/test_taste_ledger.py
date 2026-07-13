@@ -12,7 +12,6 @@ Tests cover:
 - insert_outcome idempotency
 - rebuild_outcomes_summary correctness
 - Extraction pipeline skips non-style intents + shape validation
-- Outcome endpoint integration (call order, idempotency, wear_count, UUID validation)
 - Awaiting outcome 3-turn expiry walkthrough
 - Combined taste+closet context concatenation
 """
@@ -21,7 +20,7 @@ import asyncio
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 # Add backend to path
 backend_path = Path(__file__).parent.parent
@@ -485,226 +484,15 @@ def test_extraction_handles_llm_failure_gracefully():
 
 
 # ============================================
-# Outcome Endpoint Integration Tests
+# Outcome Endpoint Integration Tests — REMOVED
 # ============================================
-
-_TEST_OUTFIT_UUID = "00000000-0000-0000-0000-000000000001"
-_TEST_USER_UUID = "00000000-0000-0000-0000-000000000002"
-
-
-def _make_outcome_endpoint_mocks(outcome="wore", notes=None, inserted=True):
-    """Set up mocks for record_outfit_outcome handler tests.
-
-    Returns (db_mock, user_model_mock, request_mock, current_user).
-    """
-    from api.schemas import OutcomeRequest
-
-    mock_db = MagicMock()
-    mock_db.get_outfit.return_value = {
-        "user_id": _TEST_USER_UUID,
-        "outfit_id": _TEST_OUTFIT_UUID,
-    }
-    mock_db.insert_outcome.return_value = inserted
-    mock_db.get_connection.return_value.__enter__ = MagicMock(return_value=MagicMock())
-    mock_db.get_connection.return_value.__exit__ = MagicMock(return_value=False)
-
-    mock_user_model = MagicMock()
-    req = OutcomeRequest(outcome=outcome, notes=notes)
-    current_user = {"user_id": _TEST_USER_UUID}
-
-    return mock_db, mock_user_model, req, current_user
-
-
-def test_outcome_endpoint_wore_call_order():
-    """Outcome 'wore' calls insert → wear_count update → feedback → rebuild in order."""
-    mock_db, mock_user_model, req, current_user = _make_outcome_endpoint_mocks(outcome="wore", inserted=True)
-
-    # Patch module-level db and user_model used by the route handler
-    with (
-        patch("api.routes.outfits.db", mock_db),
-        patch("api.routes.outfits.user_model", mock_user_model),
-        patch("api.routes.outfits.update_co_occurrence", create=True),
-    ):
-        from api.routes.outfits import record_outfit_outcome
-
-        result = asyncio.get_event_loop().run_until_complete(
-            record_outfit_outcome(
-                outfit_id=_TEST_OUTFIT_UUID,
-                request=req,
-                current_user=current_user,
-            )
-        )
-
-    # 1. insert_outcome called with correct args
-    mock_db.insert_outcome.assert_called_once_with(_TEST_USER_UUID, _TEST_OUTFIT_UUID, "wore", None)
-
-    # 2. wear_count SQL executed (get_connection was called for UPDATE)
-    mock_db.get_connection.assert_called()
-
-    # 3. track_outfit_feedback called with mapped action 'like' (wore→like)
-    mock_user_model.track_outfit_feedback.assert_called_once_with(
-        user_id=_TEST_USER_UUID,
-        outfit_id=_TEST_OUTFIT_UUID,
-        action="like",
-        context=None,
-    )
-
-    # 4. rebuild_outcomes_summary called
-    mock_db.rebuild_outcomes_summary.assert_called_once_with(_TEST_USER_UUID)
-
-    # 5. Response is success, no duplicate flag
-    assert result["success"] is True
-    assert result["data"]["outcome"] == "wore"
-    assert "duplicate" not in result["data"]
-
-
-def test_outcome_endpoint_rejected_skips_wear_count():
-    """Outcome 'rejected' does NOT update wear_count."""
-    mock_db, mock_user_model, req, current_user = _make_outcome_endpoint_mocks(outcome="rejected", inserted=True)
-
-    # Reset get_connection call tracking — we only want to see if
-    # it's called for the wear_count UPDATE (not by insert_outcome)
-    mock_db.get_connection.reset_mock()
-
-    with (
-        patch("api.routes.outfits.db", mock_db),
-        patch("api.routes.outfits.user_model", mock_user_model),
-        patch("api.routes.outfits.update_co_occurrence", create=True),
-    ):
-        from api.routes.outfits import record_outfit_outcome
-
-        result = asyncio.get_event_loop().run_until_complete(
-            record_outfit_outcome(
-                outfit_id=_TEST_OUTFIT_UUID,
-                request=req,
-                current_user=current_user,
-            )
-        )
-
-    # wear_count update uses db.get_connection() — should NOT be called for 'rejected'
-    mock_db.get_connection.assert_not_called()
-
-    # feedback mapped to 'reject' for 'rejected'
-    mock_user_model.track_outfit_feedback.assert_called_once_with(
-        user_id=_TEST_USER_UUID,
-        outfit_id=_TEST_OUTFIT_UUID,
-        action="reject",
-        context=None,
-    )
-
-    assert result["success"] is True
-    assert result["data"]["outcome"] == "rejected"
-
-
-def test_outcome_endpoint_idempotent_duplicate_skips_side_effects():
-    """Duplicate outcome (insert_outcome returns False) short-circuits with duplicate flag."""
-    mock_db, mock_user_model, req, current_user = _make_outcome_endpoint_mocks(
-        outcome="wore",
-        inserted=False,  # Duplicate
-    )
-
-    with patch("api.routes.outfits.db", mock_db), patch("api.routes.outfits.user_model", mock_user_model):
-        from api.routes.outfits import record_outfit_outcome
-
-        result = asyncio.get_event_loop().run_until_complete(
-            record_outfit_outcome(
-                outfit_id=_TEST_OUTFIT_UUID,
-                request=req,
-                current_user=current_user,
-            )
-        )
-
-    # Short-circuited — steps 2-5 never run
-    mock_user_model.track_outfit_feedback.assert_not_called()
-    mock_db.rebuild_outcomes_summary.assert_not_called()
-
-    # Response includes duplicate flag
-    assert result["success"] is True
-    assert result["data"]["duplicate"] is True
-    assert result["data"]["outcome"] == "wore"
-
-
-def test_outcome_endpoint_feedback_action_mapping():
-    """All 4 outcome types map to correct feedback actions."""
-    expected_mapping = {
-        "wore": "like",
-        "saved": "save",
-        "rejected": "reject",
-        "tweaked": "dislike",
-    }
-
-    for outcome, expected_action in expected_mapping.items():
-        mock_db, mock_user_model, req, current_user = _make_outcome_endpoint_mocks(outcome=outcome, inserted=True)
-
-        with (
-            patch("api.routes.outfits.db", mock_db),
-            patch("api.routes.outfits.user_model", mock_user_model),
-            patch("api.routes.outfits.update_co_occurrence", create=True),
-        ):
-            from api.routes.outfits import record_outfit_outcome
-
-            asyncio.get_event_loop().run_until_complete(
-                record_outfit_outcome(
-                    outfit_id=_TEST_OUTFIT_UUID,
-                    request=req,
-                    current_user=current_user,
-                )
-            )
-
-        actual_action = mock_user_model.track_outfit_feedback.call_args.kwargs.get(
-            "action", mock_user_model.track_outfit_feedback.call_args[1].get("action")
-        )
-        assert actual_action == expected_action, (
-            f"Outcome '{outcome}' should map to action '{expected_action}', got '{actual_action}'"
-        )
-
-
-def test_outcome_endpoint_outfit_not_found():
-    """404 when outfit doesn't exist."""
-    import pytest
-    from fastapi import HTTPException
-
-    mock_db, mock_user_model, req, current_user = _make_outcome_endpoint_mocks()
-    mock_db.get_outfit.return_value = None
-
-    with patch("api.routes.outfits.db", mock_db), patch("api.routes.outfits.user_model", mock_user_model):
-        from api.routes.outfits import record_outfit_outcome
-
-        nonexistent_uuid = "00000000-0000-0000-0000-000000000099"
-        with pytest.raises(HTTPException) as exc_info:
-            asyncio.get_event_loop().run_until_complete(
-                record_outfit_outcome(
-                    outfit_id=nonexistent_uuid,
-                    request=req,
-                    current_user=current_user,
-                )
-            )
-        assert exc_info.value.status_code == 404
-
-
-def test_outcome_endpoint_access_denied():
-    """403 when outfit belongs to different user."""
-    import pytest
-    from fastapi import HTTPException
-
-    mock_db, mock_user_model, req, current_user = _make_outcome_endpoint_mocks()
-    mock_db.get_outfit.return_value = {
-        "user_id": "00000000-0000-0000-0000-000000000099",
-        "outfit_id": _TEST_OUTFIT_UUID,
-    }
-
-    with patch("api.routes.outfits.db", mock_db), patch("api.routes.outfits.user_model", mock_user_model):
-        from api.routes.outfits import record_outfit_outcome
-
-        with pytest.raises(HTTPException) as exc_info:
-            asyncio.get_event_loop().run_until_complete(
-                record_outfit_outcome(
-                    outfit_id=_TEST_OUTFIT_UUID,
-                    request=req,
-                    current_user=current_user,
-                )
-            )
-        assert exc_info.value.status_code == 403
+# The outfit-outcome route (POST /outfits/{id}/outcome) was deleted with the
+# rest of the closet-first outfit surface (taste-first Eura feeds the ledger
+# from conversation distillation, camera reads, and Mart signals — not from
+# saved-outfit "wore/skipped" feedback). The record_outfit_outcome handler
+# tests that lived here are gone with it. The live taste-ledger surface
+# (_check_outcome_signal, awaiting-outcome expiry, _log_voice_outcome,
+# upsert_taste_extraction) is still covered below.
 
 
 # ============================================
@@ -1144,33 +932,6 @@ def test_taste_context_cache_uses_total_seconds():
     result = ctrl._get_taste_context_block()
     assert result == "fresh context"
     ctrl.db.get_taste_context.assert_called_once()
-
-
-# ============================================
-# UUID Validation Test
-# ============================================
-
-
-def test_outcome_endpoint_invalid_uuid_returns_400():
-    """Non-UUID outfit_id should return 400, not 500."""
-    import asyncio
-
-    from fastapi import HTTPException
-
-    # Import the endpoint function
-    sys.path.insert(0, str(Path(__file__).parent.parent))
-    from api.routes.outfits import record_outfit_outcome
-    from api.schemas import OutcomeRequest
-
-    request = OutcomeRequest(outcome="wore")
-    current_user = {"user_id": "user-123"}
-
-    try:
-        asyncio.get_event_loop().run_until_complete(record_outfit_outcome("not-a-uuid", request, current_user))
-        assert False, "Should have raised HTTPException"
-    except HTTPException as e:
-        assert e.status_code == 400
-        assert "Invalid" in e.detail
 
 
 # ============================================

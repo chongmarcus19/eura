@@ -74,10 +74,8 @@ from api.routes import (
     closet_router,
     color_analysis_router,
     conversation_router,
-    daily_snaps_router,
     hume_router,
     mart_router,
-    outfits_router,
     photo_grading_router,
     pinterest_router,
     profile_router,
@@ -282,6 +280,7 @@ async def lifespan(app: FastAPI):
     async def _warmup_mira():
         try:
             from api.routes.hume import _get_mira_controller_class
+
             _get_mira_controller_class()
             logger.info("MiraController warm-up complete")
         except Exception as e:
@@ -426,10 +425,8 @@ app.include_router(bridge_router)
 app.include_router(closet_router)
 app.include_router(color_analysis_router)
 app.include_router(conversation_router)
-app.include_router(daily_snaps_router)
 app.include_router(hume_router)
 app.include_router(mart_router)
-app.include_router(outfits_router)
 app.include_router(photo_grading_router)
 app.include_router(pinterest_router)
 app.include_router(profile_router)

@@ -10,20 +10,16 @@ api/
 ├── auth.py        (372 lines)  — JWT issuance/validation, password hashing, rate limiter 🟡
 ├── schemas.py    (1345 lines)  — Pydantic request/response models 🟢
 ├── models.py     (2218 lines)  — DB models for auth/extended tables 🟡
-└── routes/       (19 files, ~11,520 lines total)
+└── routes/       (15 files)
     ├── auth.py            (581)  — register/login/refresh/reset 🟡
     ├── user.py            (350)  — profile, style preferences 🟢
     ├── closet.py          (336)  — item read/thumbnail/wear/untag (CRUD retired, PR #358) 🟢
-    ├── outfits.py        (1330)  — outfit CRUD, generation, scheduling, visualize 🔴
     ├── conversation.py    (691)  — text/voice chat, controller invocation 🟡
     ├── pinterest.py       (821)  — OAuth, board sync, Style DNA 🟡
     ├── hume.py            (620)  — Hume EVI tokens, sidecar handshake 🟡
-    ├── bridge.py          (754)  — Post-onboarding bridge (mock-closet → outfit) 🟡
+    ├── bridge.py          (~175)  — Post-onboarding bridge: mock-closet image + Eura TTS (outfit generation removed, taste-first) 🟢
     ├── mart.py            (836)  — Eura Mart shopping discovery 🟡
     ├── tracking.py       (1079)  — User analytics + outcome logging 🟡
-    ├── inspo.py           (408)  — Inspo-feed outfit generation, swipe/tap tracking 🟡
-    ├── memories.py        (132)  — User memory CRUD 🟢
-    ├── daily_snaps.py     (131)  — Daily inspo snaps 🟢
     ├── photo_grading.py   (348)  — Photo quality scoring 🟢
     ├── color_analysis.py  (223)  — Selfie → seasonal palette 🟢
     ├── style_signals.py   (206)  — Pinterest-style reference uploads 🟢
@@ -49,10 +45,10 @@ api/
 ## Eura context for new endpoints
 - **Coaching first.** Endpoints that serve the Eura Live screen (voice CLM, sidecar, frame ingest) are highest priority — first-session quality is the #1 metric.
 - **Closet endpoints support passive accumulation**, not upload-first onboarding. Don't introduce flows that require a populated closet to function.
-- The `bridge.py` route serves the post-onboarding three-beat flow (Style Read → First Outfit → Handoff). It queries a *mock* user's closet items while authenticated as the real user — by design.
+- The `bridge.py` route serves the post-onboarding flow's non-generation support surface (mock-closet image serving + Eura-voice TTS). It queries a *mock* user's closet items while authenticated as the real user — by design. The outfit-generation beat was removed in the taste-first cut.
 - The `ec2_proxy.py` route fronts CV calls; `EC2_ML_HOST` env var routes between EC2 and Modal (track N0.1 in `EURA_CLAUDE_CODE_PLAN.md`).
 
 ## Pitfalls
 - Rate limiter is in-memory: meaningless on multi-worker deploys (Railway runs one worker — fine for now).
-- `closet.py` and `outfits.py` are too large; if splitting, keep paths/router prefixes identical to avoid frontend changes.
+- Keep router prefixes/paths identical when refactoring a route file, to avoid frontend changes.
 - The `/conversation/*` routes share state with the Hume CLM endpoint via `MiraController` — changing the controller's signature breaks both.
