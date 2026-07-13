@@ -169,6 +169,23 @@ async def handle_inbound(session: Session, message: dict) -> None:
     elif msg_type == "visualize_outfit":
         logger.info(f"[{session.session_id}] Visualize request: {len(message.get('item_ids', []))} items")
 
+    elif msg_type == "camera_feedback":
+        # What the phone knows about the camera and Eura can't: whether it can be opened at all
+        # (permission), and whether the user turned down a look. The SILENT no matters as much as
+        # the spoken one — a user who opens the camera and closes it without showing her has
+        # declined, and without this she'd never know and would happily ask again.
+        controller = _get_or_create_controller(session.user_id) if session.user_id else None
+        if controller is None:
+            return
+        if "available" in message:
+            available = bool(message["available"])
+            controller.state.camera_available = available
+            # Granting permission later should un-silence her — a reversed no is not a no.
+            logger.info(f"[{session.session_id}] Camera {'available' if available else 'UNAVAILABLE'}")
+        if message.get("declined"):
+            controller.state.camera_declined = True
+            logger.info(f"[{session.session_id}] User declined the camera — Eura will stop offering")
+
     else:
         logger.warning(f"[{session.session_id}] Unknown message type: {msg_type}")
 
@@ -539,6 +556,14 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         response_text = result.get("response", "")
     else:
         response_text = result or ""
+
+    # Eura asked to LOOK. The controller already stripped her marker out of the text (so it can
+    # never reach TTS) and left the decision on state. Push it to the phone BEFORE streaming her
+    # words: TTS lags the wire, so the camera rises just as she starts saying "let me see" rather
+    # than a beat after she's finished. She opens the camera — never the shutter.
+    if session and getattr(controller.state, "camera_invoked", False):
+        logger.info(f"[{session_id}] Eura invoked the camera")
+        await session.send({"type": "camera_invoke"})
 
     words = response_text.split(" ")
     for i, word in enumerate(words):

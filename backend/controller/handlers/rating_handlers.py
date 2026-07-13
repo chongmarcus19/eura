@@ -600,14 +600,33 @@ class RatingHandlersMixin:
                 "question instead of guessing."
             )
         else:
-            user_msg = (
-                f'The user just said: "{user_input[:2000]}"\n\n'
-                "You are in Voice Mode — no camera. The user wants feedback on their outfit "
-                "but you can't see it and they haven't described it. Ask them to tell you "
-                "what they're wearing. Be brief "
-                f"{'(1 sentence)' if analysis_mode else '(1-2 sentences; no fake score)'}. "
-                "Do not mention the camera or apologize for not seeing — just pivot to asking."
+            # They want a read, she can't see, and they haven't described it. This is the clearest
+            # case in the product for LOOKING — so unless the phone has told us the camera can't be
+            # opened, or they've already turned a look down, she asks to see it rather than making
+            # them narrate their own outfit at her.
+            can_look = bool(getattr(self.state, "camera_available", True)) and not bool(
+                getattr(self.state, "camera_declined", False)
             )
+            if can_look:
+                user_msg = (
+                    f'The user just said: "{user_input[:2000]}"\n\n'
+                    "They want feedback on what they're wearing, you can't see it, and they haven't "
+                    "described it. LOOK: ask to see it, and end your reply with the marker [LOOK] — "
+                    "that opens the camera on their phone so they can show you. Ask like a friend "
+                    "('let me see it', 'show me what you've got on'), never like a kiosk. "
+                    f"Keep it to {'1 sentence' if analysis_mode else '1-2 sentences'}, no fake score. "
+                    "Don't apologize for not seeing, and don't also ask them to describe it — "
+                    "you're about to look at it."
+                )
+            else:
+                user_msg = (
+                    f'The user just said: "{user_input[:2000]}"\n\n'
+                    "You are in Voice Mode — no camera. The user wants feedback on their outfit "
+                    "but you can't see it and they haven't described it. Ask them to tell you "
+                    "what they're wearing. Be brief "
+                    f"{'(1 sentence)' if analysis_mode else '(1-2 sentences; no fake score)'}. "
+                    "Do not mention the camera or apologize for not seeing — just pivot to asking."
+                )
         try:
             result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,

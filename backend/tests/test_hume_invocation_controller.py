@@ -96,3 +96,66 @@ def test_invocation_frame_without_a_user_id_creates_nothing():
     session = _RecordingSession(user_id=None)
     asyncio.run(handle_binary(session, bytes([BINARY_ADD_TO_CONTEXT]) + b"jpegbytes"))
     assert hume_mod._controllers == {}, "no user to attribute the frame to — don't invent one"
+
+
+# ---------------------------------------------------------------------------
+# camera_feedback — the two things the PHONE knows and Eura can't: whether the camera can be
+# opened at all, and whether the user turned down a look (including the silent no: opening the
+# camera and closing it without showing her).
+# ---------------------------------------------------------------------------
+from api.routes.hume import handle_inbound  # noqa: E402
+
+
+class _CamState:
+    camera_available = True
+    camera_declined = False
+
+
+class _CamController:
+    def __init__(self):
+        self.state = _CamState()
+
+    def init_fsm(self):
+        pass
+
+
+def test_camera_feedback_marks_the_camera_unavailable(monkeypatch):
+    ctrl = _CamController()
+    monkeypatch.setattr(hume_mod, "_controllers", {"u1": ctrl})
+    session = _RecordingSession(user_id="u1")
+
+    asyncio.run(handle_inbound(session, {"type": "camera_feedback", "available": False}))
+
+    assert ctrl.state.camera_available is False, "she must stop offering a look that can't happen"
+
+
+def test_camera_feedback_reverses_when_permission_is_granted_later():
+    # A user who changes their mind in Settings shouldn't be permanently silenced.
+    ctrl = _CamController()
+    ctrl.state.camera_available = False
+    hume_mod._controllers["u2"] = ctrl
+    try:
+        session = _RecordingSession(user_id="u2")
+        asyncio.run(handle_inbound(session, {"type": "camera_feedback", "available": True}))
+        assert ctrl.state.camera_available is True
+    finally:
+        hume_mod._controllers.pop("u2", None)
+
+
+def test_camera_feedback_records_the_silent_no(monkeypatch):
+    # They opened the camera and closed it without showing her. That's a decline, and without this
+    # she'd never know — she'd cheerfully ask again two turns later.
+    ctrl = _CamController()
+    monkeypatch.setattr(hume_mod, "_controllers", {"u1": ctrl})
+    session = _RecordingSession(user_id="u1")
+
+    asyncio.run(handle_inbound(session, {"type": "camera_feedback", "declined": True}))
+
+    assert ctrl.state.camera_declined is True
+
+
+def test_camera_feedback_without_a_user_is_a_noop(monkeypatch):
+    monkeypatch.setattr(hume_mod, "_controllers", {})
+    session = _RecordingSession(user_id=None)
+    asyncio.run(handle_inbound(session, {"type": "camera_feedback", "declined": True}))
+    assert hume_mod._controllers == {}

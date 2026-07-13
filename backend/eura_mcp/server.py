@@ -483,7 +483,12 @@ async def send_message(
         # and the live A9 capability-leak check — so a propose->gap->substitute turn is
         # scorable without re-reading the transcript. `in_play` echoed for context.
         "build_loop": {
-            **build_loop.grade(response if isinstance(response, str) else ""),
+            **build_loop.grade(
+                response if isinstance(response, str) else "",
+                # Eura's OWN decision to look, straight off the controller — the same flag prod
+                # turns into an open-the-camera signal. Sim and prod cannot disagree.
+                camera_invoked=bool(getattr(controller.state, "camera_invoked", False)),
+            ),
             "in_play": scenario.get("in_play"),
             "occasion_applied": scenario.get("occasion"),
             # weather MOCK as rendered into the coaching prompt this turn (None if unseeded)

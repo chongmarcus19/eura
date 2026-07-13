@@ -431,13 +431,16 @@ def defuse_premature_closure(response: str, prior_eura_turns=None, *, camera_act
 # match objects are the offending phrase only — the leak class is offering a
 # capability voice cannot fulfill (reaching for the camera).
 
-_CAMERA_REACH_PATTERNS = [
-    # Eura reaching for the camera ("show me what you wore", "take a photo from the side").
-    # "let me see" is deliberately NOT here — it collides with the legitimate camera-on
-    # acknowledgment ("Oh okay, let me see...") that the prompt keeps, and with thinking-aloud.
-    re.compile(r"\bshow me\b", re.I),
-    re.compile(r"\b(take|snap|send)\s+(me\s+)?(a|an|another|the)?\s*(photo|pic|picture|selfie|shot)\b", re.I),
-]
+# RETIRED 2026-07-13 (Eura-invokes-camera). This flagged "show me" / "take a photo" as a capability
+# leak because Eura genuinely COULDN'T open the camera — offering it dead-ended and made her look
+# broken on her own suggestion. She can now: she emits [LOOK], the camera opens on the phone, and
+# the user shoots. So these are supported behaviour, not leaks, and flagging them would spam the
+# warning log and poison the build-loop's capability_leak metric with her intended behaviour.
+#
+# Kept as an empty list rather than deleted: detect_capability_leaks is the shared A3/A9 detector
+# (the MCP build loop reuses it rather than reimplementing), so the seam stays for the NEXT
+# genuinely-unsupported reach we need to catch — e.g. a closet surface, which still doesn't exist.
+_CAMERA_REACH_PATTERNS: list = []
 
 
 def detect_capability_leaks(response: str) -> list[dict]:

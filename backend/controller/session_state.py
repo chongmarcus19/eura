@@ -375,6 +375,24 @@ class SessionState:
     last_outcome: str | None = None
     """Most recent outfit outcome: 'wore', 'saved', 'rejected', 'tweaked'. Set by outcome handler."""
 
+    # --- Camera invocation (Eura asking to LOOK) ---
+    camera_invoked: bool = False
+    """Did Eura ask to open the camera on THIS turn? Set by the controller when it strips her
+    [LOOK] marker; read by the transport (hume.py) to push the open-camera signal to the phone.
+    Per-turn — cleared at the start of every turn, never sticky."""
+
+    camera_available: bool = True
+    """Can the phone open the camera at all? False once it reports the permission was denied.
+    Eura has no other way to know, and offering a look that can't happen makes her look broken —
+    so her prompt drops the capability entirely while this is False. Reset if permission is later
+    granted: a user who changes their mind shouldn't be permanently silenced."""
+
+    camera_declined: bool = False
+    """Has the user turned down a look this session — said no, or opened the camera and closed it
+    without showing her? The SILENT no matters as much as the spoken one: without this she'd have
+    no idea the camera was dismissed and would cheerfully ask again. Her prompt reads it and backs
+    off."""
+
     # ============================================
     # METHODS
     # ============================================
