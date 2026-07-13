@@ -39,6 +39,13 @@ interface UseHumeEVIReturn {
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
 
+  /**
+   * Inject a user turn into the live EVI session. Hume routes it to our CLM exactly like a spoken
+   * turn, so this is what makes Eura react out loud after the camera hands her a photo.
+   * Returns false when the socket isn't open (caller decides whether to retry/ignore).
+   */
+  sendUserInput: (text: string) => boolean;
+
   // Emotion data from user's voice (bonus feature from Hume)
   userEmotions: Record<string, number> | null;
 
@@ -233,6 +240,13 @@ export function useHumeEVI(): UseHumeEVIReturn {
     setChatGroupId(null);
   }, []);
 
+  const sendUserInput = useCallback((text: string): boolean => {
+    const ws = wsRef.current;
+    if (ws?.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify({ type: "user_input", text }));
+    return true;
+  }, []);
+
   const toggleAudio = useCallback(() => {
     const newState = !isAudioEnabled;
     setIsAudioEnabled(newState);
@@ -278,6 +292,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
     toggleAudio,
     connect,
     disconnect,
+    sendUserInput,
     userEmotions,
     chatId,
     chatGroupId,
