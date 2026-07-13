@@ -151,6 +151,12 @@ def spawn_invocation_frame(session, controller, frame_bytes: bytes) -> None:
          controller (``state.latest_cv_context``) so the NEXT coaching turn is aware of the outfit,
          plus the normal closet persist. This half rides ``CLOSET_INGEST_ENABLED`` + the CV deps and
          is a graceful no-op (cv_context stays None) when off — same ship-safety as passive ingest.
+      3. acks the phone (``invocation_frame_ready``) once the read has landed. The frame arrives on
+         the sidecar socket but the turn that makes Eura *speak* about it arrives on the Hume socket
+         — two sockets, no ordering between them. Without this ack the phone would prompt her while
+         the CV read is still in flight and she'd answer about a photo she hasn't finished looking
+         at. Always acked, including when the CV half is off/skipped, so the phone is never left
+         waiting on a message that will never come.
 
     Never blocks the voice path, never raises into the caller. `controller` may be None (no cached
     controller yet) — then only the flag-gated CV read is attempted (against the session's user_id).
@@ -164,29 +170,66 @@ def spawn_invocation_frame(session, controller, frame_bytes: bytes) -> None:
         except Exception:
             logger.exception("invocation frame: set_frame failed (rate-me photo not set)")
 
-    if not _ingest_enabled():
-        return
     user_id = getattr(session, "user_id", None)
-    if not user_id:
-        logger.debug("invocation frame skipped CV read — no user_id on session")
+    if not _ingest_enabled() or not user_id:
+        # No CV read will run — the photo is still set for rate-me, so ack immediately rather than
+        # making the phone burn its ack timeout before Eura says anything.
+        if not user_id:
+            logger.debug("invocation frame skipped CV read — no user_id on session")
+        _spawn_ack(session, cv_items=0)
         return
-    task = asyncio.create_task(_run_invocation_cv(user_id, controller, frame_bytes))
+    task = asyncio.create_task(_run_invocation_cv(session, user_id, controller, frame_bytes))
     _ingest_tasks.add(task)
     task.add_done_callback(_ingest_tasks.discard)
 
 
-async def _run_invocation_cv(user_id: str, controller, frame_bytes: bytes) -> None:
+async def _send_ack(session, cv_items: int) -> None:
+    """Tell the phone the invocation frame has been read, so it can stop holding Eura's turn.
+
+    Never raises: a missing ack costs her the CV detail (the phone times out and lets her speak from
+    the photo anyway), but an exception here would cost the user the whole interaction. A session
+    that can't send (tests, torn-down socket) is a silent skip.
+    """
+    send = getattr(session, "send", None)
+    if send is None:
+        return
+    try:
+        await send({"type": "invocation_frame_ready", "cv_items": cv_items})
+    except Exception:
+        logger.debug("invocation ack send failed", exc_info=True)
+
+
+def _spawn_ack(session, cv_items: int) -> None:
+    """Schedule the ack without blocking the caller. No running loop (sync callers, tests) means
+    there's nothing to schedule on and nobody waiting — skip rather than raise into the frame path."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(_send_ack(session, cv_items))
+    _ingest_tasks.add(task)
+    task.add_done_callback(_ingest_tasks.discard)
+
+
+async def _run_invocation_cv(session, user_id: str, controller, frame_bytes: bytes) -> None:
     """Run the ingest CV read off the event loop and stash its cv_context on the controller for the
-    next coaching turn (also persists to the closet — it's the same ingest). Fire-and-forget."""
+    next coaching turn (also persists to the closet — it's the same ingest). Acks the phone when the
+    read lands — including on failure, so a broken CV read degrades to "Eura speaks from the photo
+    alone" instead of silence. Fire-and-forget."""
+    cv_items = 0
     try:
         deps = _build_ingest_deps(user_id)
         summary = await asyncio.to_thread(ingest_frame, frame_bytes, user_id=user_id, **deps)
         cv = summary.get("cv_context")
         if controller is not None and cv is not None:
             controller.state.set_cv_context(cv)  # stamps the time so coaching can age it out
-        logger.info("invocation cv read done: user=%s cv_items=%d", user_id, len((cv or {}).get("items", [])))
+        cv_items = len((cv or {}).get("items", []))
+        logger.info("invocation cv read done: user=%s cv_items=%d", user_id, cv_items)
     except Exception:
         logger.exception("invocation cv read failed for user=%s (frame dropped)", user_id)
+    finally:
+        # Ack even on failure — the phone is holding Eura's turn until it hears back.
+        await _send_ack(session, cv_items)
 
 
 def _get_segmenter():

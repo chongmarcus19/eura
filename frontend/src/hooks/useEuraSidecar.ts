@@ -2,7 +2,7 @@
  * useEuraSidecar — Data channel hook (replaces LiveKit data channel)
  *
  * Connects to the WebSocket sidecar on our backend for all non-voice data:
- * outfit cards, auto-capture signals, visualization results, etc.
+ * outfit cards, camera invocation frames, visualization results, etc.
  *
  * Voice flows through Hume EVI (useHumeEVI).
  * Data flows through this WebSocket (useEuraSidecar).
@@ -30,15 +30,14 @@ export interface OutfitGroup {
   isComplete: boolean;
 }
 
-export interface AutoCaptureItem {
-  item_id: string;
-  image: string; // base64 JPEG
-}
-
-interface UseEuraSidecarOptions {
-  /** Called when backend requests a snapshot (auto_snap_request). Return base64 JPEG. */
-  onAutoSnapRequest?: (captureId: string) => Promise<string | null>;
-}
+/**
+ * Outcome of handing Eura an invocation frame.
+ * - "ready"        — backend finished its camera read; the next coaching turn will see the outfit.
+ * - "timeout"      — no ack in time; caller should speak anyway rather than leave the user hanging.
+ * - "superseded"   — a newer invocation replaced this one.
+ * - "not_connected"— sidecar socket wasn't open; the frame never left the phone.
+ */
+export type InvocationAck = "ready" | "timeout" | "superseded" | "not_connected";
 
 interface UseEuraSidecarReturn {
   // Connection
@@ -59,22 +58,20 @@ interface UseEuraSidecarReturn {
   setActiveOutfitIndex: (index: number) => void;
   isMultiOutfit: boolean;
 
-  // Auto-capture (Laundry Mode)
-  isAutoMode: boolean;
-  toggleAutoMode: () => "not_connected" | "not_ready" | "toggled";
-  autoCapturedItems: AutoCaptureItem[];
-  isAutoStable: boolean;
-  autoStableCount: number;
-
   // Visualization
   visualizationResult: { success: boolean; image?: string; error?: string } | null;
 
   // Frontend → backend commands
   sendMicMuted: (muted: boolean) => void;
   sendVisualizeOutfit: (itemIds: string[], gender: string) => void;
-  sendCameraFrame: (jpegBytes: Uint8Array) => void;
   sendAddToCloset: (imageBytes: Uint8Array) => void;
-  sendAddToContext: (imageBytes: Uint8Array) => void;
+  /**
+   * Explicit camera invocation: hand Eura a photo she was invited to look at.
+   * Sends the frame (0x03) and resolves once the backend acks that its camera read landed, so the
+   * caller can wait before prompting her to speak — otherwise she'd answer about a photo she hasn't
+   * finished looking at. Always resolves (see InvocationAck); never rejects.
+   */
+  sendInvocationFrame: (imageBytes: Uint8Array) => Promise<InvocationAck>;
 }
 
 // Derive sidecar WebSocket URL from API base URL.
@@ -87,16 +84,16 @@ async function getSidecarUrl(sessionId: string): Promise<string> {
   return token ? `${url}?token=${encodeURIComponent(token)}` : url;
 }
 
-const BINARY_CAMERA_FRAME = 0x01;
 const BINARY_ADD_TO_CLOSET = 0x02;
 const BINARY_ADD_TO_CONTEXT = 0x03;
 
 const OUTFIT_LOADING_TIMEOUT = 60_000; // 60s — outfit generation can take a while
 
-export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSidecarReturn {
-  const onAutoSnapRequestRef = useRef(options.onAutoSnapRequest);
-  onAutoSnapRequestRef.current = options.onAutoSnapRequest;
+// The backend's invocation read is a vision round-trip (a few seconds). Past this we stop waiting
+// and let Eura speak from the photo alone rather than stranding the user in silence.
+const INVOCATION_ACK_TIMEOUT = 8_000;
 
+export function useEuraSidecar(): UseEuraSidecarReturn {
   const wsRef = useRef<WebSocket | null>(null);
   const currentSessionIdRef = useRef<string | null>(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -115,11 +112,17 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   const expectedItemCountRef = useRef(0);
   const pendingGroupsRef = useRef<Map<number, { header: any; items: OutfitItem[] }>>(new Map());
 
-  // Auto-capture state
-  const [isAutoMode, setIsAutoMode] = useState(false);
-  const [autoCapturedItems, setAutoCapturedItems] = useState<AutoCaptureItem[]>([]);
-  const [isAutoStable, setIsAutoStable] = useState(false);
-  const [autoStableCount, setAutoStableCount] = useState(0);
+  // In-flight invocation waiting on the backend's camera-read ack
+  const invocationWaiterRef = useRef<{
+    resolve: (ack: InvocationAck) => void;
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+
+  // Acks we've stopped waiting for but that are still coming (the read outlived our timeout, or a
+  // newer photo replaced it). The ack carries no id, so a late one would otherwise resolve the NEXT
+  // invocation's wait and prompt Eura about a photo she hasn't finished reading. Count them and
+  // drop exactly that many.
+  const staleAcksRef = useRef(0);
 
   // Visualization
   const [visualizationResult, setVisualizationResult] = useState<{
@@ -127,6 +130,16 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     image?: string;
     error?: string;
   } | null>(null);
+
+  /** Resolve the in-flight invocation wait, if any. Returns whether there was one to settle. */
+  const settleInvocation = useCallback((ack: InvocationAck): boolean => {
+    const waiter = invocationWaiterRef.current;
+    if (!waiter) return false;
+    invocationWaiterRef.current = null;
+    clearTimeout(waiter.timer);
+    waiter.resolve(ack);
+    return true;
+  }, []);
 
   const sendJSON = useCallback((data: Record<string, unknown>) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -143,154 +156,127 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     }
   }, []);
 
-  const handleMessage = useCallback((event: MessageEvent) => {
-    if (typeof event.data !== "string") return;
+  const handleMessage = useCallback(
+    (event: MessageEvent) => {
+      if (typeof event.data !== "string") return;
 
-    let msg: any;
-    try {
-      msg = JSON.parse(event.data);
-    } catch {
-      console.warn("[Sidecar] Invalid JSON received");
-      return;
-    }
-
-    switch (msg.type) {
-      case "agent_ready":
-        setIsAgentReady(true);
-        console.log("[Sidecar] Agent ready");
-        break;
-
-      case "outfit_header": {
-        const outfitIdx = msg.outfit_index ?? 0;
-        const totalOutfits = msg.total_outfits ?? 1;
-
-        if (totalOutfits > 1) {
-          // Multi-outfit: accumulate into groups
-          pendingGroupsRef.current.set(outfitIdx, {
-            header: msg,
-            items: [],
-          });
-        } else {
-          // Single outfit
-          expectedItemCountRef.current = msg.total_items;
-          pendingItemsRef.current = [];
-          setIsOutfitLoading(true);
-          setOutfitLoadingTimedOut(false);
-
-          if (outfitLoadingTimer.current) clearTimeout(outfitLoadingTimer.current);
-          outfitLoadingTimer.current = setTimeout(() => {
-            setOutfitLoadingTimedOut(true);
-          }, OUTFIT_LOADING_TIMEOUT);
-        }
-        break;
+      let msg: any;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        console.warn("[Sidecar] Invalid JSON received");
+        return;
       }
 
-      case "outfit_item": {
-        const item: OutfitItem = {
-          item_id: msg.item_id,
-          category: msg.category,
-          color: msg.color,
-          display_name: msg.display_name,
-          description: msg.description || msg.display_name,
-          image: msg.image,
-        };
+      switch (msg.type) {
+        case "agent_ready":
+          setIsAgentReady(true);
+          console.log("[Sidecar] Agent ready");
+          break;
 
-        const outfitIdx = msg.outfit_index ?? 0;
-        const totalOutfits = (msg as any).total_outfits ?? 1;
+        case "invocation_frame_ready":
+          // Backend finished looking at the frame we handed it (cv_items = garments it read).
+          if (staleAcksRef.current > 0) {
+            staleAcksRef.current -= 1;
+            console.log("[Sidecar] Dropping stale invocation ack (belongs to an abandoned photo)");
+            break;
+          }
+          console.log("[Sidecar] Invocation frame ready — cv_items:", msg.cv_items ?? 0);
+          settleInvocation("ready");
+          break;
 
-        if (totalOutfits > 1 || pendingGroupsRef.current.has(outfitIdx)) {
-          // Multi-outfit
-          const group = pendingGroupsRef.current.get(outfitIdx);
-          if (group) {
-            group.items.push(item);
-            // Check if this group is complete
-            if (group.items.length >= group.header.total_items) {
-              // Check if ALL groups are complete
-              const allGroups = Array.from(pendingGroupsRef.current.values());
-              const allComplete = allGroups.every((g) => g.items.length >= g.header.total_items);
-              if (allComplete && allGroups.length >= (allGroups[0]?.header.total_outfits ?? 1)) {
-                const groups: OutfitGroup[] = allGroups.map((g) => ({
-                  label: g.header.label || `Option ${g.header.outfit_index + 1}`,
-                  items: g.items,
-                  score: g.header.score,
-                  reasoning: g.header.reasoning || "",
-                  isComplete: true,
-                }));
-                setOutfitGroups(groups);
-                setCurrentOutfit(groups[0]?.items ?? null);
-                setActiveOutfitIndex(0);
-                setIsOutfitLoading(false);
-                if (outfitLoadingTimer.current) clearTimeout(outfitLoadingTimer.current);
-                pendingGroupsRef.current.clear();
+        case "outfit_header": {
+          const outfitIdx = msg.outfit_index ?? 0;
+          const totalOutfits = msg.total_outfits ?? 1;
+
+          if (totalOutfits > 1) {
+            // Multi-outfit: accumulate into groups
+            pendingGroupsRef.current.set(outfitIdx, {
+              header: msg,
+              items: [],
+            });
+          } else {
+            // Single outfit
+            expectedItemCountRef.current = msg.total_items;
+            pendingItemsRef.current = [];
+            setIsOutfitLoading(true);
+            setOutfitLoadingTimedOut(false);
+
+            if (outfitLoadingTimer.current) clearTimeout(outfitLoadingTimer.current);
+            outfitLoadingTimer.current = setTimeout(() => {
+              setOutfitLoadingTimedOut(true);
+            }, OUTFIT_LOADING_TIMEOUT);
+          }
+          break;
+        }
+
+        case "outfit_item": {
+          const item: OutfitItem = {
+            item_id: msg.item_id,
+            category: msg.category,
+            color: msg.color,
+            display_name: msg.display_name,
+            description: msg.description || msg.display_name,
+            image: msg.image,
+          };
+
+          const outfitIdx = msg.outfit_index ?? 0;
+          const totalOutfits = (msg as any).total_outfits ?? 1;
+
+          if (totalOutfits > 1 || pendingGroupsRef.current.has(outfitIdx)) {
+            // Multi-outfit
+            const group = pendingGroupsRef.current.get(outfitIdx);
+            if (group) {
+              group.items.push(item);
+              // Check if this group is complete
+              if (group.items.length >= group.header.total_items) {
+                // Check if ALL groups are complete
+                const allGroups = Array.from(pendingGroupsRef.current.values());
+                const allComplete = allGroups.every((g) => g.items.length >= g.header.total_items);
+                if (allComplete && allGroups.length >= (allGroups[0]?.header.total_outfits ?? 1)) {
+                  const groups: OutfitGroup[] = allGroups.map((g) => ({
+                    label: g.header.label || `Option ${g.header.outfit_index + 1}`,
+                    items: g.items,
+                    score: g.header.score,
+                    reasoning: g.header.reasoning || "",
+                    isComplete: true,
+                  }));
+                  setOutfitGroups(groups);
+                  setCurrentOutfit(groups[0]?.items ?? null);
+                  setActiveOutfitIndex(0);
+                  setIsOutfitLoading(false);
+                  if (outfitLoadingTimer.current) clearTimeout(outfitLoadingTimer.current);
+                  pendingGroupsRef.current.clear();
+                }
               }
             }
+          } else {
+            // Single outfit
+            pendingItemsRef.current.push(item);
+            if (pendingItemsRef.current.length >= expectedItemCountRef.current) {
+              setCurrentOutfit([...pendingItemsRef.current]);
+              setIsOutfitLoading(false);
+              if (outfitLoadingTimer.current) clearTimeout(outfitLoadingTimer.current);
+              pendingItemsRef.current = [];
+            }
           }
-        } else {
-          // Single outfit
-          pendingItemsRef.current.push(item);
-          if (pendingItemsRef.current.length >= expectedItemCountRef.current) {
-            setCurrentOutfit([...pendingItemsRef.current]);
-            setIsOutfitLoading(false);
-            if (outfitLoadingTimer.current) clearTimeout(outfitLoadingTimer.current);
-            pendingItemsRef.current = [];
-          }
+          break;
         }
-        break;
+
+        case "visualization_result":
+          setVisualizationResult({
+            success: msg.success,
+            image: msg.image,
+            error: msg.error,
+          });
+          break;
+
+        default:
+          console.log("[Sidecar] Unknown message type:", msg.type);
       }
-
-      case "visualization_result":
-        setVisualizationResult({
-          success: msg.success,
-          image: msg.image,
-          error: msg.error,
-        });
-        break;
-
-      case "auto_snap_request": {
-        const captureId = msg.capture_id;
-        console.log("[Sidecar] Auto-snap request:", captureId);
-        const handler = onAutoSnapRequestRef.current;
-        if (handler) {
-          handler(captureId)
-            .then((base64) => {
-              if (base64) {
-                // Send captured frame back to backend
-                const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-                sendBinary(BINARY_CAMERA_FRAME, bytes);
-              }
-            })
-            .catch((err) => {
-              console.warn("[Sidecar] Auto-snap capture failed:", err);
-            });
-        }
-        break;
-      }
-
-      case "auto_snap_confirmed":
-        setAutoCapturedItems((prev) => {
-          const existing = prev.find((i) => i.item_id === msg.capture_id);
-          if (existing) return prev;
-          return [...prev, { item_id: msg.capture_id, image: "" }];
-        });
-        break;
-
-      case "auto_snap_rejected":
-        setAutoCapturedItems((prev) => prev.filter((i) => i.item_id !== msg.capture_id));
-        break;
-
-      case "auto_capture_stable":
-        setIsAutoStable(true);
-        setAutoStableCount(msg.item_count);
-        break;
-
-      case "auto_capture_summary":
-        console.log("[Sidecar] Auto-capture summary:", msg.total_added, "items");
-        break;
-
-      default:
-        console.log("[Sidecar] Unknown message type:", msg.type);
-    }
-  }, []);
+    },
+    [settleInvocation],
+  );
 
   const connectSidecar = useCallback(
     async (sessionId: string) => {
@@ -327,6 +313,9 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
         console.log("[Sidecar] Disconnected");
         setIsConnected(false);
         setIsAgentReady(false);
+        // Don't strand a caller awaiting an ack that can no longer arrive.
+        settleInvocation("not_connected");
+        staleAcksRef.current = 0; // nothing can arrive on a dead socket
         if (wsRef.current === ws) {
           currentSessionIdRef.current = null;
         }
@@ -334,7 +323,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
 
       wsRef.current = ws;
     },
-    [handleMessage],
+    [handleMessage, settleInvocation],
   );
 
   const disconnectSidecar = useCallback(() => {
@@ -345,7 +334,9 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     currentSessionIdRef.current = null;
     setIsConnected(false);
     setIsAgentReady(false);
-  }, []);
+    settleInvocation("not_connected");
+    staleAcksRef.current = 0;
+  }, [settleInvocation]);
 
   const dismissOutfit = useCallback(() => {
     setCurrentOutfit(null);
@@ -357,21 +348,6 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     pendingItemsRef.current = [];
     pendingGroupsRef.current.clear();
   }, []);
-
-  const toggleAutoMode = useCallback((): "not_connected" | "not_ready" | "toggled" => {
-    if (!isConnected) return "not_connected";
-    if (!isAgentReady) return "not_ready";
-
-    const newState = !isAutoMode;
-    setIsAutoMode(newState);
-    if (!newState) {
-      setAutoCapturedItems([]);
-      setIsAutoStable(false);
-      setAutoStableCount(0);
-    }
-    sendJSON({ type: "auto_mode", enabled: newState });
-    return "toggled";
-  }, [isConnected, isAgentReady, isAutoMode, sendJSON]);
 
   // Frontend → backend commands
   const sendMicMuted = useCallback(
@@ -388,13 +364,6 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     [sendJSON],
   );
 
-  const sendCameraFrame = useCallback(
-    (jpegBytes: Uint8Array) => {
-      sendBinary(BINARY_CAMERA_FRAME, jpegBytes);
-    },
-    [sendBinary],
-  );
-
   const sendAddToCloset = useCallback(
     (imageBytes: Uint8Array) => {
       sendBinary(BINARY_ADD_TO_CLOSET, imageBytes);
@@ -402,11 +371,32 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     [sendBinary],
   );
 
-  const sendAddToContext = useCallback(
-    (imageBytes: Uint8Array) => {
+  const sendInvocationFrame = useCallback(
+    (imageBytes: Uint8Array): Promise<InvocationAck> => {
+      if (wsRef.current?.readyState !== WebSocket.OPEN) {
+        return Promise.resolve<InvocationAck>("not_connected");
+      }
+
+      // A second invocation while one is in flight: the newer photo is the one she should answer
+      // about, so retire the older wait rather than letting two turns race. Its ack is still coming.
+      if (settleInvocation("superseded")) {
+        staleAcksRef.current += 1;
+      }
+
       sendBinary(BINARY_ADD_TO_CONTEXT, imageBytes);
+
+      return new Promise<InvocationAck>((resolve) => {
+        const timer = setTimeout(() => {
+          invocationWaiterRef.current = null;
+          // The read is slower than we're willing to wait, but it will still land and still ack.
+          staleAcksRef.current += 1;
+          console.warn("[Sidecar] Invocation ack timed out — speaking from the photo alone");
+          resolve("timeout");
+        }, INVOCATION_ACK_TIMEOUT);
+        invocationWaiterRef.current = { resolve, timer };
+      });
     },
-    [sendBinary],
+    [sendBinary, settleInvocation],
   );
 
   // Cleanup on unmount
@@ -418,6 +408,12 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
       }
       if (outfitLoadingTimer.current) {
         clearTimeout(outfitLoadingTimer.current);
+      }
+      const waiter = invocationWaiterRef.current;
+      if (waiter) {
+        invocationWaiterRef.current = null;
+        clearTimeout(waiter.timer);
+        waiter.resolve("not_connected");
       }
     };
   }, []);
@@ -435,16 +431,10 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     activeOutfitIndex,
     setActiveOutfitIndex,
     isMultiOutfit: (outfitGroups?.length ?? 0) > 1,
-    isAutoMode,
-    toggleAutoMode,
-    autoCapturedItems,
-    isAutoStable,
-    autoStableCount,
     visualizationResult,
     sendMicMuted,
     sendVisualizeOutfit,
-    sendCameraFrame,
     sendAddToCloset,
-    sendAddToContext,
+    sendInvocationFrame,
   };
 }

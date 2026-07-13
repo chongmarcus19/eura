@@ -21,6 +21,8 @@ from controller.closet_ingest import (
     _get_segmenter,
     _ingest_enabled,
     _row_to_seen_item,
+    _run_invocation_cv,
+    _send_ack,
     ingest_frame,
     spawn_closet_ingest,
     spawn_invocation_frame,
@@ -483,3 +485,86 @@ def test_classify_fn_survives_across_loops(monkeypatch):
     assert classify_fn(b"frame1")["ok"] is True
     assert classify_fn(b"frame2")["ok"] is True  # would raise (pre-fix) if the client were reused
     assert len(_LoopBoundClient.instances) == 2  # a fresh client per loop
+
+
+# ---------------------------------------------------------------------------
+# Camera-into-voice Phase 3: the invocation ack. The frame arrives on the sidecar socket but the
+# turn that makes Eura speak arrives on the Hume socket — the phone holds her turn until this ack
+# says the read has landed, so an ack that never fires (or raises) costs the user the interaction.
+# ---------------------------------------------------------------------------
+class _RecordingSession:
+    def __init__(self, user_id="u1"):
+        self.user_id = user_id
+        self.sent = []
+
+    async def send(self, message):
+        self.sent.append(message)
+        return True
+
+
+def test_invocation_ack_reports_what_eura_read(monkeypatch):
+    monkeypatch.setattr(ingest_mod, "_build_ingest_deps", lambda uid: {})
+    monkeypatch.setattr(
+        ingest_mod,
+        "ingest_frame",
+        lambda frame, user_id, **deps: {"cv_context": {"items": ["navy blazer", "grey trousers"]}},
+    )
+    session = _RecordingSession()
+
+    class _State:
+        def set_cv_context(self, cv):
+            self.cv = cv
+
+    class _Ctrl:
+        state = _State()
+
+    asyncio.run(_run_invocation_cv(session, "u1", _Ctrl(), b"jpegbytes"))
+
+    assert session.sent == [{"type": "invocation_frame_ready", "cv_items": 2}]
+
+
+def test_invocation_ack_still_fires_when_the_cv_read_blows_up(monkeypatch):
+    # A broken read must degrade to "Eura speaks from the photo alone", never to silence.
+    monkeypatch.setattr(ingest_mod, "_build_ingest_deps", lambda uid: {})
+
+    def _boom(frame, user_id, **deps):
+        raise RuntimeError("vision died")
+
+    monkeypatch.setattr(ingest_mod, "ingest_frame", _boom)
+    session = _RecordingSession()
+
+    asyncio.run(_run_invocation_cv(session, "u1", None, b"jpegbytes"))
+
+    assert session.sent == [{"type": "invocation_frame_ready", "cv_items": 0}]
+
+
+def test_send_ack_never_raises_into_the_frame_path():
+    class _Mute:  # a session with no send at all (torn-down socket)
+        user_id = "u1"
+
+    class _Broken:
+        user_id = "u1"
+
+        async def send(self, message):
+            raise ConnectionResetError("socket went away")
+
+    asyncio.run(_send_ack(_Mute(), 0))  # must not raise
+    asyncio.run(_send_ack(_Broken(), 2))  # must not raise
+
+
+def test_invocation_acks_immediately_when_ingest_is_disabled(monkeypatch):
+    # No CV read will run, so the phone must be released now rather than burning its ack timeout.
+    monkeypatch.delenv("CLOSET_INGEST_ENABLED", raising=False)
+    session = _RecordingSession()
+
+    class _Ctrl:
+        def set_frame(self, b):
+            pass
+
+    async def _drive():
+        spawn_invocation_frame(session, _Ctrl(), b"jpegbytes")
+        await asyncio.sleep(0)  # let the fire-and-forget ack task run
+
+    asyncio.run(_drive())
+
+    assert session.sent == [{"type": "invocation_frame_ready", "cv_items": 0}]
