@@ -6,7 +6,6 @@ Covers photo-based and item-based outfit scoring.
 import asyncio
 import hashlib
 import logging
-import re
 from datetime import datetime
 
 from controller.constants import RATING_COMPARISON_KEYWORDS
@@ -555,30 +554,23 @@ class RatingHandlersMixin:
             return base_response
 
     async def _coach_rating_blind(self, user_input: str, analysis_mode: bool) -> dict:
-        """Voice Mode fallback: user asked for a read/rating but we have no frame.
+        """The user asked for a read and we have no photo yet.
 
-        Two paths depending on whether the user already described their outfit:
-          (a) If the user named garments in the same turn ("blue Tommy Hilfiger
-              jacket, grey shirt, brown Nike sweats, rate this"), coach on
-              that verbal outfit through the coaching prompt — never echo it
-              back as "Okay, I heard you say you're in a…".
-          (b) If the user asked for a read without describing anything, ask
-              them what they have on.
+        ONE path. This used to fork on a garment-noun regex over the user's sentence: name a
+        garment and she was told "no camera — coach on what they said"; name none and she asked to
+        see. That gate was a keyword scan standing in for judgement, and it was wrong in both
+        directions. "Black boots, black shirt, black pants" tripped it, so she coached blind on a
+        description that carries none of what decides an all-black fit (finish, texture, tone-match,
+        proportion) — and she'd reach for exactly those words and guess at them. Worse, "does THIS
+        jacket work with THESE jeans" also tripped it, so she'd say "show me" while the path she was
+        on had just told her she had no camera: an ask into a void.
+
+        So the handler no longer tells her what she can see. It states the situation — they want a
+        read, there's no photo, here's what they said — and the SYSTEM PROMPT owns the camera
+        decision (see eura_coaching_system: WHERE WORDS RUN OUT). One owner, no contradiction. She
+        may coach from their words AND ask to look; those were never mutually exclusive.
         """
         from controller.eura_persona import get_system_prompt
-
-        # Loose heuristic — same ownership pattern used by
-        # conversational_entry_service but broadened to cover standalone
-        # description turns ("I'm in X", "wearing X", bare noun lists).
-        _GARMENT_RE = re.compile(
-            r"\b(shirt|blazer|jacket|pants|jeans|shoes|sneakers|boots|dress|skirt|"
-            r"sweater|hoodie|coat|belt|watch|bag|hat|scarf|tie|suit|shorts|top|"
-            r"cardigan|vest|polo|chinos|trousers|loafers|sandals|heels|oxford|"
-            r"bomber|parka|henley|flannel|denim|khakis|joggers|slides|sweats|"
-            r"tee|t-shirt|tshirt|button-?down|button-?up|tank)\b",
-            re.IGNORECASE,
-        )
-        described_outfit = bool(_GARMENT_RE.search(user_input or ""))
 
         coaching_ctx = await self._build_coaching_context(user_input)
         system_msg = get_system_prompt(
@@ -588,45 +580,28 @@ class RatingHandlersMixin:
             coaching_context=coaching_ctx,
         )
 
-        if described_outfit:
-            user_msg = (
-                f'The user just described what they\'re wearing and asked for a read: "{user_input[:2000]}"\n\n'
-                "You are in Voice Mode — no camera, but they TOLD YOU the outfit. "
-                "Coach on it directly. Do NOT echo the description back "
-                "('Okay, I heard you say you\'re in a…'). Pick ONE thing that works, "
-                "ONE thing you'd tighten, and name a specific fix. "
-                f"Keep it {'to 1-2 sentences, no numeric score' if analysis_mode else 'to 2 sentences; no numeric score — you have no visual'}. "
-                "If something is ambiguous (fit, color tone, occasion), ask ONE short "
-                "question instead of guessing."
+        # The camera facts, stated — never the camera DECISION, which is hers (system prompt).
+        can_look = bool(getattr(self.state, "camera_available", True)) and not bool(
+            getattr(self.state, "camera_declined", False)
+        )
+        length = "1-2 sentences" if analysis_mode else "2 sentences"
+        user_msg = (
+            f'The user just said: "{user_input[:2000]}"\n\n'
+            "They want a read on what they're wearing and you have no photo of it.\n\n"
+            + (
+                "You CAN see it — asking to look opens the camera on their phone. Judge whether "
+                "their words are actually enough (WHERE WORDS RUN OUT). If the answer turns on fit, "
+                "proportion, finish/texture, tone-match or styling detail, you are guessing — ask to "
+                "see it and end your reply with the marker [LOOK]. You can do BOTH: give the read "
+                "their words support, then ask to look. If they've told you enough to coach, just "
+                "coach — don't ask for a photo you don't need.\n\n"
+                if can_look
+                else "You CANNOT see it this session — never offer to look, never emit [LOOK]. Coach "
+                "on whatever they've told you, and if you need more, ask ONE short question.\n\n"
             )
-        else:
-            # They want a read, she can't see, and they haven't described it. This is the clearest
-            # case in the product for LOOKING — so unless the phone has told us the camera can't be
-            # opened, or they've already turned a look down, she asks to see it rather than making
-            # them narrate their own outfit at her.
-            can_look = bool(getattr(self.state, "camera_available", True)) and not bool(
-                getattr(self.state, "camera_declined", False)
-            )
-            if can_look:
-                user_msg = (
-                    f'The user just said: "{user_input[:2000]}"\n\n'
-                    "They want feedback on what they're wearing, you can't see it, and they haven't "
-                    "described it. LOOK: ask to see it, and end your reply with the marker [LOOK] — "
-                    "that opens the camera on their phone so they can show you. Ask like a friend "
-                    "('let me see it', 'show me what you've got on'), never like a kiosk. "
-                    f"Keep it to {'1 sentence' if analysis_mode else '1-2 sentences'}, no fake score. "
-                    "Don't apologize for not seeing, and don't also ask them to describe it — "
-                    "you're about to look at it."
-                )
-            else:
-                user_msg = (
-                    f'The user just said: "{user_input[:2000]}"\n\n'
-                    "You are in Voice Mode — no camera. The user wants feedback on their outfit "
-                    "but you can't see it and they haven't described it. Ask them to tell you "
-                    "what they're wearing. Be brief "
-                    f"{'(1 sentence)' if analysis_mode else '(1-2 sentences; no fake score)'}. "
-                    "Do not mention the camera or apologize for not seeing — just pivot to asking."
-                )
+            + "Never echo their description back ('Okay, I heard you say you're in a…'). No fake "
+            f"score — you have no visual. Keep it to {length}."
+        )
         try:
             result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,
