@@ -200,7 +200,10 @@ async def handle_binary(session: Session, data: bytes) -> None:
         logger.info(f"[{session.session_id}] Invocation frame (add to context): {len(payload)} bytes")
         from controller.closet_ingest import spawn_invocation_frame
 
-        controller = _controllers.get(session.user_id) if session.user_id else None
+        # get-or-CREATE: the user may show Eura a photo before they've said a word, and the
+        # controller is otherwise only born on a spoken turn. A plain .get() returns None there and
+        # the frame is dropped on the floor — she'd then answer about a photo she never got.
+        controller = _get_or_create_controller(session.user_id) if session.user_id else None
         spawn_invocation_frame(session, controller, payload)
     else:
         logger.warning(f"[{session.session_id}] Unknown binary type: {msg_type:#x}")
@@ -370,6 +373,35 @@ def _get_mira_controller_class():
     return _MiraController
 
 
+def _get_or_create_controller(user_id: str, session_id: str | None = None):
+    """The per-user controller, created on first use.
+
+    Cached by USER_ID, not session_id — Hume mints a fresh chatId on every reconnect, and keying on
+    that would spawn a new controller each time and lose all in-session state.
+
+    Both doors into a session call this: a spoken turn (the CLM path) and an EXPLICIT-INVOCATION
+    camera frame (``handle_binary``/``0x03``). The camera door matters — a user can show Eura a
+    photo before ever speaking, and a plain ``_controllers.get()`` would hand back None there and
+    silently drop the frame, leaving her to answer about a photo she never received.
+
+    ``session_id`` is only consulted when creating; a server-minted UUID is the norm (see
+    `_finalize_session_end`), so callers with nothing meaningful to pass can omit it.
+    """
+    cached = _controllers.get(user_id)
+    if cached is not None:
+        return cached
+
+    MiraController = _get_mira_controller_class()
+    controller = MiraController(
+        user_id=user_id,
+        session_id=session_id or str(uuid.uuid4()),
+        modality="voice",
+    )
+    controller.init_fsm()
+    _controllers[user_id] = controller
+    return controller
+
+
 def _strip_hume_emotions(text: str) -> str:
     """Strip Hume's prosody/emotion annotations from user text.
 
@@ -403,8 +435,6 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     location is a "lat,lon" string parsed from the CLM query params (or None),
     used to resolve weather/season ambient context for the coaching rules.
     """
-    MiraController = _get_mira_controller_class()
-
     user_text = ""
     for msg in reversed(messages):
         if msg.get("role") == "user":
@@ -468,11 +498,7 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     # chatId on every reconnect, which would create a new controller and
     # lose all in-session state (FSM, conversation history, coaching context).
     controller_status = "reused" if cached is not None else "new"
-    if cached is None:
-        controller = MiraController(user_id=user_id, session_id=session_id, modality="voice")
-        controller.init_fsm()
-        _controllers[user_id] = controller
-    controller = _controllers[user_id]
+    controller = _get_or_create_controller(user_id, session_id)
 
     # Proactive ambient context (board #319 item 6 / audit Cluster A). Resolves
     # weather + calendar_season into state.context so the coaching rules that READ
