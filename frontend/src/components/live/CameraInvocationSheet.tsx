@@ -86,19 +86,15 @@ export function CameraInvocationSheet({
     }
   }, [isCapturing]);
 
-  const handleShowEura = useCallback(async () => {
+  const handleShowEura = useCallback(() => {
     if (!photo || isSending) return;
     setIsSending(true);
-    setError(null);
-    try {
-      await onShowEura(photo.base64);
-      // She has the photo and has been prompted — get out of the way so the user can hear her.
-      onClose();
-    } catch (err) {
-      console.warn("[CameraInvocation] Show Eura failed:", err);
-      setError("Couldn't reach Eura. Try again.");
-      setIsSending(false);
-    }
+    // Hand off and get out of the way IMMEDIATELY. The send, the backend's camera read and the
+    // turn that prompts her all happen in the background — making the user watch a spinner while
+    // that round-trips is the thing that made this feel slow. LiveScreen owns any error surfacing,
+    // since by then this sheet is gone.
+    void onShowEura(photo.base64);
+    onClose();
   }, [photo, isSending, onShowEura, onClose]);
 
   const handleRetake = useCallback(() => {

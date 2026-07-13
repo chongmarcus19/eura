@@ -165,6 +165,9 @@ export function LiveScreen() {
   // Camera invocation. Voice mode is blind — the camera exists only while this sheet is open, which
   // is what makes "camera on screen = camera on" a signal the user can actually trust.
   const [isCameraOpen, setIsCameraOpen] = useState(false);
+  // The photo is in flight (sending → backend camera read → her turn). The sheet is already gone,
+  // so the voice screen has to be the one that says "she's looking at it".
+  const [isShowingEura, setIsShowingEura] = useState(false);
   const audioLevel = 0; // TODO: derive from Hume emotion data or audio module
   const [fitPreferencePrompt] = useState<{
     options: { value: string; label: string; description: string }[];
@@ -207,18 +210,29 @@ export function LiveScreen() {
   // camera read landed before prompting her; otherwise she'd answer about a photo she hasn't
   // finished looking at. The ack self-resolves on a timeout, so a slow or broken read costs her the
   // detail of the read, never her voice.
+  // Runs in the BACKGROUND — the camera sheet closes the moment the user taps "Show Eura", so this
+  // must never throw at a component that's already gone. It owns its own failure surfacing.
   const handleShowEuraPhoto = useCallback(
     async (base64: string) => {
-      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      setIsShowingEura(true);
+      try {
+        const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
-      const ack = await sendInvocationFrame(bytes);
-      if (ack === "not_connected") {
-        throw new Error("Sidecar not connected — photo never left the phone");
-      }
-      if (ack === "superseded") return; // a newer photo owns the turn now
+        const ack = await sendInvocationFrame(bytes);
+        if (ack === "superseded") return; // a newer photo owns the turn now
+        if (ack === "not_connected") {
+          Alert.alert("Couldn't reach Eura", "The photo didn't send. Try showing her again.");
+          return;
+        }
 
-      if (!sendUserInput(SHOW_EURA_PROMPT)) {
-        throw new Error("Voice not connected — Eura can't respond");
+        if (!sendUserInput(SHOW_EURA_PROMPT)) {
+          Alert.alert("Eura isn't listening", "Reconnect to Eura and show her again.");
+        }
+      } catch (err) {
+        console.warn("[LiveScreen] Show Eura failed:", err);
+        Alert.alert("Couldn't reach Eura", "The photo didn't send. Try showing her again.");
+      } finally {
+        setIsShowingEura(false);
       }
     },
     [sendInvocationFrame, sendUserInput],
@@ -1067,7 +1081,18 @@ export function LiveScreen() {
                     Tap the orb to connect with Eura
                   </Text>
                 )}
-                {connectionStatus === "connected" && (
+                {isShowingEura && (
+                  <Animated.View entering={FadeIn} exiting={FadeOut} className="items-center mb-4">
+                    <View
+                      className="flex-row items-center gap-2 px-4 py-2 rounded-full"
+                      style={{ backgroundColor: withAlpha(colors.primary, 0.25) }}
+                    >
+                      <ActivityIndicator color="#A2A7F2" size="small" />
+                      <Text className="text-[#F7F6F3] text-sm">Eura's looking...</Text>
+                    </View>
+                  </Animated.View>
+                )}
+                {connectionStatus === "connected" && !isShowingEura && (
                   <Text className="text-center text-[#E6E5E1]/50 mb-4 px-6">
                     {agentState === "listening"
                       ? "I'm listening..."
