@@ -118,6 +118,12 @@ export function useEuraSidecar(): UseEuraSidecarReturn {
     timer: ReturnType<typeof setTimeout>;
   } | null>(null);
 
+  // Acks we've stopped waiting for but that are still coming (the read outlived our timeout, or a
+  // newer photo replaced it). The ack carries no id, so a late one would otherwise resolve the NEXT
+  // invocation's wait and prompt Eura about a photo she hasn't finished reading. Count them and
+  // drop exactly that many.
+  const staleAcksRef = useRef(0);
+
   // Visualization
   const [visualizationResult, setVisualizationResult] = useState<{
     success: boolean;
@@ -125,12 +131,14 @@ export function useEuraSidecar(): UseEuraSidecarReturn {
     error?: string;
   } | null>(null);
 
-  const settleInvocation = useCallback((ack: InvocationAck) => {
+  /** Resolve the in-flight invocation wait, if any. Returns whether there was one to settle. */
+  const settleInvocation = useCallback((ack: InvocationAck): boolean => {
     const waiter = invocationWaiterRef.current;
-    if (!waiter) return;
+    if (!waiter) return false;
     invocationWaiterRef.current = null;
     clearTimeout(waiter.timer);
     waiter.resolve(ack);
+    return true;
   }, []);
 
   const sendJSON = useCallback((data: Record<string, unknown>) => {
@@ -168,6 +176,11 @@ export function useEuraSidecar(): UseEuraSidecarReturn {
 
         case "invocation_frame_ready":
           // Backend finished looking at the frame we handed it (cv_items = garments it read).
+          if (staleAcksRef.current > 0) {
+            staleAcksRef.current -= 1;
+            console.log("[Sidecar] Dropping stale invocation ack (belongs to an abandoned photo)");
+            break;
+          }
           console.log("[Sidecar] Invocation frame ready — cv_items:", msg.cv_items ?? 0);
           settleInvocation("ready");
           break;
@@ -302,6 +315,7 @@ export function useEuraSidecar(): UseEuraSidecarReturn {
         setIsAgentReady(false);
         // Don't strand a caller awaiting an ack that can no longer arrive.
         settleInvocation("not_connected");
+        staleAcksRef.current = 0; // nothing can arrive on a dead socket
         if (wsRef.current === ws) {
           currentSessionIdRef.current = null;
         }
@@ -321,6 +335,7 @@ export function useEuraSidecar(): UseEuraSidecarReturn {
     setIsConnected(false);
     setIsAgentReady(false);
     settleInvocation("not_connected");
+    staleAcksRef.current = 0;
   }, [settleInvocation]);
 
   const dismissOutfit = useCallback(() => {
@@ -363,14 +378,18 @@ export function useEuraSidecar(): UseEuraSidecarReturn {
       }
 
       // A second invocation while one is in flight: the newer photo is the one she should answer
-      // about, so retire the older wait rather than letting two turns race.
-      settleInvocation("superseded");
+      // about, so retire the older wait rather than letting two turns race. Its ack is still coming.
+      if (settleInvocation("superseded")) {
+        staleAcksRef.current += 1;
+      }
 
       sendBinary(BINARY_ADD_TO_CONTEXT, imageBytes);
 
       return new Promise<InvocationAck>((resolve) => {
         const timer = setTimeout(() => {
           invocationWaiterRef.current = null;
+          // The read is slower than we're willing to wait, but it will still land and still ack.
+          staleAcksRef.current += 1;
           console.warn("[Sidecar] Invocation ack timed out — speaking from the photo alone");
           resolve("timeout");
         }, INVOCATION_ACK_TIMEOUT);

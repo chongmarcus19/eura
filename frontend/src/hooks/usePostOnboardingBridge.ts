@@ -675,7 +675,9 @@ export function usePostOnboardingBridge(
   const enterAddMode = useCallback(() => {
     ttsStop();
     setPhase("adding");
-    const msg = "Point your camera at your clothes and tap to capture — I'll take it from there.";
+    // Voice mode is blind until invited: the camera is behind the camera button now, not a live
+    // preview with a shutter. Copy has to match the affordance that actually exists.
+    const msg = "Tap the camera and show me your clothes — I'll take it from there.";
     setLatestItemComment(msg);
     // Auto-clear after 5 seconds so it doesn't persist indefinitely
     setTimeout(() => {

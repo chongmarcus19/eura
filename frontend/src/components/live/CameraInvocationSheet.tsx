@@ -15,13 +15,18 @@ import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet } from "rea
 import { Image } from "expo-image";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CameraView } from "expo-camera";
+import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { X, SwitchCamera, Mic, MicOff } from "lucide-react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { MiraOrb } from "../MiraOrb";
 import type { AgentState } from "../../hooks/useHumeEVI";
 
-/** JPEG quality for the invocation photo. Higher than the old passive frames — this is the one
- *  image Eura reasons about, so it feeds both the camera read and the rate-me scorer. */
+/**
+ * The photo travels to Eura over the sidecar WebSocket, so its size is latency the user feels while
+ * waiting for her to speak. A raw iPhone frame is ~12MP / several MB; 1280px is well past what the
+ * vision read and the rate-me scorer need. Downscale before it ever hits the wire.
+ */
+const INVOCATION_PHOTO_MAX_WIDTH = 1280;
 const INVOCATION_PHOTO_QUALITY = 0.7;
 
 interface CameraInvocationSheetProps {
@@ -58,16 +63,21 @@ export function CameraInvocationSheet({
     setIsCapturing(true);
     setError(null);
     try {
-      const result = await cameraRef.current.takePictureAsync({
-        quality: INVOCATION_PHOTO_QUALITY,
-        base64: true,
-        skipProcessing: true,
-      });
-      if (!result?.base64) {
+      const shot = await cameraRef.current.takePictureAsync({ skipProcessing: true });
+      if (!shot?.uri) {
         setError("That photo didn't come through. Try again.");
         return;
       }
-      setPhoto({ uri: result.uri, base64: result.base64 });
+      const sized = await manipulateAsync(
+        shot.uri,
+        [{ resize: { width: INVOCATION_PHOTO_MAX_WIDTH } }],
+        { compress: INVOCATION_PHOTO_QUALITY, format: SaveFormat.JPEG, base64: true },
+      );
+      if (!sized.base64) {
+        setError("That photo didn't come through. Try again.");
+        return;
+      }
+      setPhoto({ uri: sized.uri, base64: sized.base64 });
     } catch (err) {
       console.warn("[CameraInvocation] Capture failed:", err);
       setError("That photo didn't come through. Try again.");
