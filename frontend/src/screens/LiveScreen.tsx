@@ -184,24 +184,17 @@ export function LiveScreen() {
     disconnectSidecar();
   }, [disconnectVoice, disconnectSidecar]);
 
-  // Connect sidecar — use Hume chatId when available. Only fall back to a
-  // local ID when Hume is fully disconnected (not "connecting") to avoid
-  // the noisy connect→disconnect→reconnect cycle in the logs.
-  const localSessionIdRef = useRef<string | null>(null);
+  // The sidecar carries camera frames and outfit cards for a LIVE coaching session, so Hume's
+  // chatId is the only session it ever needs. It used to ALSO connect under a locally-minted id so
+  // auto-capture could stream frames with the voice off — auto-capture is gone, and that fallback
+  // had become pure cost: every session opened a local-id socket and then immediately threw it away
+  // for the chatId one. Each throwaway disconnect can trip the backend's session-end teardown, which
+  // evicts the per-user controller — and takes the pending camera frame down with it.
   useEffect(() => {
     if (chatId && connectionStatus === "connected") {
-      // Hume connected + chat started → sidecar uses Hume's session ID
       connectSidecar(chatId);
-    } else if (connectionStatus === "disconnected" && interactionMode === "voice") {
-      // Hume fully disconnected — connect sidecar independently for data-only
-      // (e.g. auto-capture without voice). Skip during "connecting" state to
-      // avoid a premature local-ID connection that gets immediately replaced.
-      if (!localSessionIdRef.current) {
-        localSessionIdRef.current = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      }
-      connectSidecar(localSessionIdRef.current);
     }
-  }, [chatId, connectionStatus, connectSidecar, interactionMode]);
+  }, [chatId, connectionStatus, connectSidecar]);
 
   // Hand a photo to Eura and prompt her to react to it.
   //
