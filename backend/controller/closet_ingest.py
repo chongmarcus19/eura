@@ -170,52 +170,64 @@ def spawn_invocation_frame(session, controller, frame_bytes: bytes) -> None:
         except Exception:
             logger.exception("invocation frame: set_frame failed (rate-me photo not set)")
 
+    # Ack NOW, not after the CV read. The phone is holding Eura's turn until it hears this, and the
+    # ONLY thing it's really waiting on is "the photo is on the controller" — which set_frame just
+    # did, synchronously. Her reply doesn't need the ingest read: the analyze/rate path runs its own
+    # vision call on this same frame. The ingest read is a much heavier pipeline (segment → classify
+    # → embed → persist) that runs for tens of seconds; the first device test sat through 8s of dead
+    # air waiting on it and then timed out anyway. It lands as cv_context for the NEXT turn (fresh
+    # for 120s), which is what it was always actually for.
+    _spawn_ack(session, frame_set=controller is not None and bool(frame_bytes))
+
     user_id = getattr(session, "user_id", None)
     if not _ingest_enabled() or not user_id:
-        # No CV read will run — the photo is still set for rate-me, so ack immediately rather than
-        # making the phone burn its ack timeout before Eura says anything.
         if not user_id:
             logger.debug("invocation frame skipped CV read — no user_id on session")
-        _spawn_ack(session, cv_items=0)
         return
     task = asyncio.create_task(_run_invocation_cv(session, user_id, controller, frame_bytes))
     _ingest_tasks.add(task)
     task.add_done_callback(_ingest_tasks.discard)
 
 
-async def _send_ack(session, cv_items: int) -> None:
-    """Tell the phone the invocation frame has been read, so it can stop holding Eura's turn.
-
-    Never raises: a missing ack costs her the CV detail (the phone times out and lets her speak from
-    the photo anyway), but an exception here would cost the user the whole interaction. A session
-    that can't send (tests, torn-down socket) is a silent skip.
+async def _send(session, message: dict) -> None:
+    """Push a message to the phone. Never raises — a dropped message costs Eura some detail, but an
+    exception here would cost the user the whole interaction. A session that can't send (tests, a
+    torn-down socket) is a silent skip.
     """
     send = getattr(session, "send", None)
     if send is None:
         return
     try:
-        await send({"type": "invocation_frame_ready", "cv_items": cv_items})
+        await send(message)
     except Exception:
-        logger.debug("invocation ack send failed", exc_info=True)
+        logger.debug("invocation message send failed: %s", message.get("type"), exc_info=True)
 
 
-def _spawn_ack(session, cv_items: int) -> None:
-    """Schedule the ack without blocking the caller. No running loop (sync callers, tests) means
-    there's nothing to schedule on and nobody waiting — skip rather than raise into the frame path."""
+def _spawn_ack(session, *, frame_set: bool) -> None:
+    """Release the phone: the photo is on the controller, so Eura's turn can go.
+
+    Deliberately does NOT wait for the ingest CV read — see spawn_invocation_frame. No running loop
+    (sync callers, tests) means there's nothing to schedule on and nobody waiting, so skip rather
+    than raise into the frame path.
+    """
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    task = loop.create_task(_send_ack(session, cv_items))
+    task = loop.create_task(_send(session, {"type": "invocation_frame_ready", "frame_set": frame_set}))
     _ingest_tasks.add(task)
     task.add_done_callback(_ingest_tasks.discard)
 
 
 async def _run_invocation_cv(session, user_id: str, controller, frame_bytes: bytes) -> None:
     """Run the ingest CV read off the event loop and stash its cv_context on the controller for the
-    next coaching turn (also persists to the closet — it's the same ingest). Acks the phone when the
-    read lands — including on failure, so a broken CV read degrades to "Eura speaks from the photo
-    alone" instead of silence. Fire-and-forget."""
+    NEXT coaching turn (also persists to the closet — it's the same ingest).
+
+    Nothing is waiting on this: the phone was released the moment the frame was set, and Eura has
+    already spoken from her own vision read of the same photo. This is the slow enrichment pass —
+    it tells the next turn what's on the body. Fire-and-forget; the phone is only notified so the
+    latency is visible in the logs.
+    """
     cv_items = 0
     try:
         deps = _build_ingest_deps(user_id)
@@ -228,8 +240,8 @@ async def _run_invocation_cv(session, user_id: str, controller, frame_bytes: byt
     except Exception:
         logger.exception("invocation cv read failed for user=%s (frame dropped)", user_id)
     finally:
-        # Ack even on failure — the phone is holding Eura's turn until it hears back.
-        await _send_ack(session, cv_items)
+        # Informational only — the phone is NOT holding her turn on this one.
+        await _send(session, {"type": "invocation_cv_ready", "cv_items": cv_items})
 
 
 def _get_segmenter():

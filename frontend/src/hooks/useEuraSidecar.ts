@@ -89,9 +89,12 @@ const BINARY_ADD_TO_CONTEXT = 0x03;
 
 const OUTFIT_LOADING_TIMEOUT = 60_000; // 60s — outfit generation can take a while
 
-// The backend's invocation read is a vision round-trip (a few seconds). Past this we stop waiting
-// and let Eura speak from the photo alone rather than stranding the user in silence.
-const INVOCATION_ACK_TIMEOUT = 8_000;
+// We're only waiting for the backend to confirm the photo is on the controller — a synchronous
+// set_frame, so this is a network round-trip and nothing more. (It used to wait on the ingest CV
+// read as well, which runs for tens of seconds: the phone sat through 8s of dead air on the first
+// device test and timed out anyway. Eura never needed it — the analyze path runs its own vision
+// call on the same photo, and the ingest read lands as cv_context for the NEXT turn.)
+const INVOCATION_ACK_TIMEOUT = 3_000;
 
 export function useEuraSidecar(): UseEuraSidecarReturn {
   const wsRef = useRef<WebSocket | null>(null);
@@ -175,14 +178,20 @@ export function useEuraSidecar(): UseEuraSidecarReturn {
           break;
 
         case "invocation_frame_ready":
-          // Backend finished looking at the frame we handed it (cv_items = garments it read).
+          // The photo is on the controller — Eura's turn can go.
           if (staleAcksRef.current > 0) {
             staleAcksRef.current -= 1;
             console.log("[Sidecar] Dropping stale invocation ack (belongs to an abandoned photo)");
             break;
           }
-          console.log("[Sidecar] Invocation frame ready — cv_items:", msg.cv_items ?? 0);
+          console.log("[Sidecar] Invocation frame ready — frame_set:", msg.frame_set ?? false);
           settleInvocation("ready");
+          break;
+
+        case "invocation_cv_ready":
+          // The slow ingest read finished. Nothing waits on it — it lands as cv_context to make the
+          // NEXT coaching turn outfit-aware. Logged so its latency stays visible.
+          console.log("[Sidecar] Camera read landed — cv_items:", msg.cv_items ?? 0);
           break;
 
         case "outfit_header": {
