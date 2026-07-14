@@ -106,14 +106,14 @@ def test_invocation_frame_without_a_user_id_creates_nothing():
 from api.routes.hume import handle_inbound  # noqa: E402
 
 
-class _CamState:
-    camera_available = True
-    camera_declined = False
-
-
 class _CamController:
+    """Uses the REAL SessionState. A hand-rolled stub drifts the moment production grows a field or
+    a method (it did: record_camera_event), and then the tests pass against a fiction."""
+
     def __init__(self):
-        self.state = _CamState()
+        from controller.session_state import SessionState
+
+        self.state = SessionState(user_id="u1", session_id="s1")
 
     def init_fsm(self):
         pass
@@ -207,3 +207,16 @@ def test_a_socketless_session_drops_the_message_which_is_why_routing_matters():
     clm_session = Session(session_id="controller-uuid", user_id="u1")
     assert clm_session.is_connected is False
     assert asyncio.run(clm_session.send({"type": "camera_invoke"})) is False
+
+
+def test_camera_feedback_records_that_the_camera_is_open(monkeypatch):
+    ctrl = _CamController()
+    ctrl.state.camera_open = False
+    monkeypatch.setattr(hume_mod, "_controllers", {"u1": ctrl})
+    session = _RecordingSession(user_id="u1")
+
+    asyncio.run(handle_inbound(session, {"type": "camera_feedback", "open": True}))
+    assert ctrl.state.camera_open is True
+
+    asyncio.run(handle_inbound(session, {"type": "camera_feedback", "open": False}))
+    assert ctrl.state.camera_open is False, "closing the sheet must clear it, or she never asks again"

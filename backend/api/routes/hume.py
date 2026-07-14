@@ -201,10 +201,19 @@ async def handle_inbound(session: Session, message: dict) -> None:
         if "available" in message:
             available = bool(message["available"])
             controller.state.camera_available = available
+            controller.state.record_camera_event("available" if available else "unavailable")
             # Granting permission later should un-silence her — a reversed no is not a no.
             logger.info(f"[{session.session_id}] Camera {'available' if available else 'UNAVAILABLE'}")
+        if "open" in message:
+            # Only the phone knows whether a camera is actually on screen. Without this the backend
+            # is blind to its own effect: it pushes an invoke, never learns whether one appeared,
+            # and pushes another into an already-open camera.
+            controller.state.camera_open = bool(message["open"])
+            controller.state.record_camera_event("opened" if message["open"] else "closed")
+            logger.info(f"[{session.session_id}] Camera {'OPEN' if message['open'] else 'closed'}")
         if message.get("declined"):
             controller.state.camera_declined = True
+            controller.state.record_camera_event("declined")
             logger.info(f"[{session.session_id}] User declined the camera — Eura will stop offering")
 
     else:
@@ -587,14 +596,21 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     # UUID and has no websocket — sending on it drops the message on the floor, which is exactly
     # what shipped: she said "let me see" and the camera never opened.
     if getattr(controller.state, "camera_invoked", False):
-        live = sessions.live_for_user(user_id)
-        if live is not None:
+        if getattr(controller.state, "camera_open", False):
+            # Already on screen — she asked twice. Hume splits one utterance into two turns and she
+            # can invoke on both, which is exactly what the first device test showed. Don't pop a
+            # second camera on top of the first.
+            logger.info(f"[{session_id}] Eura invoked the camera but it's ALREADY OPEN — skipping")
+            controller.state.record_camera_event("invoke_skipped")
+        elif (live := sessions.live_for_user(user_id)) is not None:
             logger.info(f"[{session_id}] Eura invoked the camera -> pushing to sidecar {live.session_id}")
             await live.send({"type": "camera_invoke"})
+            controller.state.record_camera_event("invoke_pushed")
         else:
             # She asked to see and there's no phone listening. Not fatal — she still said the words —
             # but it means the camera won't open, so make it loud rather than silent.
             logger.warning(f"[{session_id}] Eura invoked the camera but NO live sidecar for user={user_id}")
+            controller.state.record_camera_event("invoke_undelivered")
 
     words = response_text.split(" ")
     for i, word in enumerate(words):

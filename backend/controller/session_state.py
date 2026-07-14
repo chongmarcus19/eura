@@ -393,6 +393,41 @@ class SessionState:
     no idea the camera was dismissed and would cheerfully ask again. Her prompt reads it and backs
     off."""
 
+    camera_open: bool = False
+    """Is the camera on screen RIGHT NOW? Only the phone knows, so only the phone can say.
+
+    Without this the backend is blind to its own effect: it pushes an invoke, has no idea whether a
+    camera appeared, and will happily push another into an already-open camera. That is exactly what
+    shipped — Hume split one utterance into two turns, she asked twice, and two invokes went out.
+
+    It is also what made the camera_invoke routing bug invisible: `camera_invoked` said True while
+    the screen stayed black, and nothing in the system compared the two."""
+
+    camera_events: list = field(default_factory=list)
+    """Append-only trail of what actually HAPPENED to the camera: {t, kind}.
+
+    The flags above are what Eura REASONS over, and they're the right primitive for that — simple,
+    idempotent, no ordering to get wrong. But a boolean carries no time and no causality, so the
+    system cannot ask the one question that has bitten us twice:
+
+        "I invoked. Did a camera ever actually appear?"
+
+    That's a TEMPORAL question. `camera_invoked=True` + a black screen is exactly what the routing
+    bug looked like (#385), and nothing in the system compared the two because there was nothing to
+    compare — no record that the invoke went out, and none that it failed to land.
+
+    So the trail sits BESIDE the flags rather than replacing them. Kinds:
+      invoked            — she emitted [LOOK]
+      invoke_pushed      — the transport actually sent it to a live phone
+      invoke_undelivered — she asked and no phone was listening (always a bug)
+      invoke_skipped     — a camera was already open; we didn't pop a second
+      opened / closed    — the phone reports what's on screen
+      shown              — a photo arrived (the 0x03 frame reached the controller)
+      declined           — they turned the look down, spoken or silent
+      unavailable / available — permission
+
+    Bounded: this is a session-lifetime list on an in-memory object, not an audit log."""
+
     # ============================================
     # METHODS
     # ============================================
@@ -444,6 +479,53 @@ class SessionState:
         """Store what the camera just saw on the body (+ stamp the time so coaching can age it out)."""
         self.latest_cv_context = cv_context
         self.cv_context_timestamp = datetime.now()
+
+    # ---- camera trail ----
+    _CAMERA_EVENTS_MAX = 60
+
+    def record_camera_event(self, kind: str) -> None:
+        """Append to the camera trail. Never raises — observability must not break the feature."""
+        try:
+            self.camera_events.append({"t": datetime.now().isoformat(), "kind": kind})
+            if len(self.camera_events) > self._CAMERA_EVENTS_MAX:
+                del self.camera_events[: -self._CAMERA_EVENTS_MAX]
+        except Exception:  # pragma: no cover — a broken trail must never cost the user the camera
+            pass
+
+    def last_invoke_landed(self) -> bool | None:
+        """Did the camera ACTUALLY appear the last time Eura asked for it?
+
+        Returns None if she has never asked. Otherwise: did anything happen to the camera after her
+        most recent `invoked`?
+
+        This is the question a boolean cannot answer, and the one that would have caught the routing
+        bug on the day it shipped: she invoked, the message went to a socketless session, the screen
+        stayed black, and `camera_invoked=True` sat there looking perfectly healthy.
+
+        NOTE this is deliberately weak-but-honest: "the user saw a camera OR told us why not". An
+        `invoke_undelivered` (nobody listening) or a bare `invoked` with nothing after it means the
+        ask went nowhere. A `declined`/`unavailable` counts as landed — she asked, and the system
+        got a real answer back.
+
+        NEVER RAISES. This runs on EVERY coaching turn (see process_user_request), so a malformed
+        trail must cost us the diagnostic, not the user's turn. The writer was already guarded; the
+        reader has to be too.
+        """
+        try:
+            events = self.camera_events or []
+            last_invoke = None
+            for i in range(len(events) - 1, -1, -1):
+                if events[i].get("kind") == "invoked":
+                    last_invoke = i
+                    break
+            if last_invoke is None:
+                return None
+            after = {e.get("kind") for e in events[last_invoke + 1 :]}
+            if "invoke_undelivered" in after:
+                return False
+            return bool(after & {"opened", "declined", "unavailable", "invoke_skipped", "shown"})
+        except Exception:  # pragma: no cover — a broken trail must never cost the user a turn
+            return None
         self.touch()
 
     def get_fresh_cv_context(self, max_age_seconds: int = CV_CONTEXT_MAX_AGE_SECONDS) -> dict | None:

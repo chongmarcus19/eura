@@ -42,7 +42,12 @@ import { useTheme } from "../theme/ThemeContext";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useHumeEVI } from "../hooks/useHumeEVI";
-import { useEuraSidecar, type OutfitItem, type OutfitGroup } from "../hooks/useEuraSidecar";
+import {
+  useEuraSidecar,
+  type OutfitItem,
+  type OutfitGroup,
+  type CameraFeedback,
+} from "../hooks/useEuraSidecar";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { outfitService } from "../services/api/outfit.service";
 import { trackOutfitDismissed, trackOutfitRegenerated } from "../services/api/tracking.service";
@@ -139,11 +144,12 @@ export function LiveScreen() {
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [invitedByEura, setInvitedByEura] = useState(false);
   const photoSentRef = useRef(false);
+  // Mirrors isCameraOpen for the invoke guard, which is memoised with no deps (it's an option to
+  // useEuraSidecar, so it must be stable) and would otherwise read a stale `false` forever.
+  const isCameraOpenRef = useRef(false);
   // The invoke handler is defined before useEuraSidecar (it's an option to it), so it reaches the
   // sender through a ref rather than a use-before-declare.
-  const sendCameraFeedbackRef = useRef<
-    ((fb: { available?: boolean; declined?: boolean }) => void) | null
-  >(null);
+  const sendCameraFeedbackRef = useRef<((fb: CameraFeedback) => void) | null>(null);
 
   // Hume EVI (voice) + Eura Sidecar (data channel)
   const {
@@ -164,6 +170,10 @@ export function LiveScreen() {
   // the user a reason, which beats a cold permission prompt at launch. If it's denied, tell her so
   // she stops offering something that can't happen.
   const handleEuraInvokedCamera = useCallback(async () => {
+    // She asked twice — Hume splits an utterance into two turns and she can invoke on both. The
+    // backend also guards this, but the phone is the one that actually knows, so guard here too.
+    if (isCameraOpenRef.current) return;
+
     const current = await Camera.getCameraPermissionsAsync();
     let granted = current.status === "granted";
     if (!granted && current.canAskAgain) {
@@ -176,6 +186,7 @@ export function LiveScreen() {
     photoSentRef.current = false;
     setInvitedByEura(true);
     setIsCameraOpen(true);
+    sendCameraFeedbackRef.current?.({ open: true });
   }, []);
 
   const sidecarOptions = useMemo(
@@ -403,15 +414,18 @@ export function LiveScreen() {
     photoSentRef.current = false;
     setInvitedByEura(false);
     setIsCameraOpen(true);
-  }, []);
+    sendCameraFeedback({ open: true });
+  }, [sendCameraFeedback]);
 
   // Closing the camera. If SHE asked to see and they closed it without showing her, that's the
   // silent no — she needs to hear it, or she'll cheerfully ask again two turns later.
   const handleCloseCamera = useCallback(() => {
     setIsCameraOpen(false);
-    if (invitedByEura && !photoSentRef.current) {
-      sendCameraFeedback({ declined: true });
-    }
+    // The camera is down, and if SHE asked and they showed her nothing, that's the silent no.
+    sendCameraFeedback({
+      open: false,
+      ...(invitedByEura && !photoSentRef.current ? { declined: true } : {}),
+    });
     setInvitedByEura(false);
   }, [invitedByEura, sendCameraFeedback]);
 

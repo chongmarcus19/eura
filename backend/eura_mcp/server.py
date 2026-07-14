@@ -498,6 +498,20 @@ async def send_message(
             # ([] when no read) — lets the grader confirm coaching actually "saw" the outfit.
             "cv_context_seen": (_cv_context or {}).get("items", []),
         },
+        # The camera registers AFTER this turn — the same ones prod reads. `invoked_last_turn` is
+        # HER decision (she emitted [LOOK]); the rest are what the phone reported (set them with
+        # set_camera to play the phone). Surfaced per-turn so the invite -> open -> decline -> back
+        # off loop is checkable without a second call.
+        "camera": {
+            "invoked_last_turn": bool(getattr(controller.state, "camera_invoked", False)),
+            "available": bool(getattr(controller.state, "camera_available", True)),
+            "declined": bool(getattr(controller.state, "camera_declined", False)),
+            "open": bool(getattr(controller.state, "camera_open", False)),
+            "events": [e.get("kind") for e in getattr(controller.state, "camera_events", [])],
+            "last_invoke_landed": (
+                controller.state.last_invoke_landed() if hasattr(controller.state, "last_invoke_landed") else None
+            ),
+        },
         "state_diff": {
             "fsm": {"from": before_fsm, "to": after_fsm},
             "known_facts_changed": diagnostics.known_facts_diff(before_mem, after_mem),
@@ -535,6 +549,76 @@ async def inspect_state(user_id: str) -> dict:
         return await inspect_profile_async(_db, _db_pool(), user_id)
     except ProfileError as e:
         return {"error": str(e)}
+
+
+@mcp.tool()
+def inspect_camera(user_id: str) -> dict:
+    """The camera registers on the LIVE controller — the same ones prod reads.
+
+    Returns {invoked_last_turn, available, declined, open}:
+      - invoked_last_turn: SHE asked to look on the last turn (she emitted [LOOK]). Her decision.
+      - available: can the camera be opened at all (False = permission denied).
+      - declined: they turned a look down — including the SILENT no (opened the camera, closed it
+        without showing her).
+      - open: the camera is on screen right now.
+
+    The last three are things only the PHONE knows; set_camera() lets you play the phone. Together
+    they make the whole loop scriptable with no hardware: she invokes -> user silently closes it ->
+    does she back off?
+    """
+    user_uuid = slug_to_uuid(user_id)
+    st = _send_pool().get(user_uuid, "voice").state
+    return {
+        "invoked_last_turn": bool(getattr(st, "camera_invoked", False)),
+        "available": bool(getattr(st, "camera_available", True)),
+        "declined": bool(getattr(st, "camera_declined", False)),
+        "open": bool(getattr(st, "camera_open", False)),
+        # The TRAIL: what actually happened, in order. The flags say what is true now; this says
+        # whether her ask ever produced a camera — a temporal question a boolean cannot answer.
+        "events": [e.get("kind") for e in getattr(st, "camera_events", [])],
+        # None = she never asked. False = she asked and NO camera ever appeared (the #385 signature:
+        # camera_invoked=True, screen black, nothing comparing the two).
+        "last_invoke_landed": st.last_invoke_landed() if hasattr(st, "last_invoke_landed") else None,
+    }
+
+
+@mcp.tool()
+def set_camera(
+    user_id: str,
+    available: bool | None = None,
+    declined: bool | None = None,
+    open: bool | None = None,
+) -> dict:
+    """PLAY THE PHONE. Set the camera facts Eura can't see for herself, then send the next turn.
+
+    In prod these arrive from the handset over the sidecar (`camera_feedback`). Here you set them
+    directly on the same registers, so the multi-turn loop is deterministic and needs no device:
+
+      declined=True   -> they turned the look down (spoken, or the silent no: opened and closed it
+                         without showing her). She must stop offering.
+      available=False -> permission denied. She must drop the capability entirely rather than
+                         asking into a void.
+      open=True       -> the camera is on screen. She must not ask again or emit [LOOK] — she'd be
+                         talking over them, and a second camera can't open on top of the first.
+
+    Only the args you pass are changed. Returns the registers after the write.
+    """
+    user_uuid = slug_to_uuid(user_id)
+    st = _send_pool().get(user_uuid, "voice").state
+    # Write the flags AND the trail — exactly what the transport does when the handset reports in.
+    # A sim that only set the flags would be a sim that can't be caught lying about ordering.
+    if available is not None:
+        st.camera_available = bool(available)
+        st.record_camera_event("available" if available else "unavailable")
+    if open is not None:
+        st.camera_open = bool(open)
+        st.record_camera_event("opened" if open else "closed")
+    if declined is not None and declined:
+        st.camera_declined = True
+        st.record_camera_event("declined")
+    elif declined is not None:
+        st.camera_declined = False
+    return inspect_camera(user_id)
 
 
 @mcp.tool()

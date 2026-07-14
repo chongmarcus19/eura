@@ -45,6 +45,13 @@ export interface CameraFeedback {
   available?: boolean;
   /** The user turned down a look. Includes the SILENT no: opening the camera and closing it. */
   declined?: boolean;
+  /**
+   * Is the camera on screen RIGHT NOW? Only the phone knows, so only the phone can say — and
+   * without it the backend is blind to its own effect: it pushes an invoke, never learns whether a
+   * camera appeared, and pushes another into an already-open one. (Hume splits one utterance into
+   * two turns, so she really does ask twice.)
+   */
+  open?: boolean;
 }
 
 interface UseEuraSidecarOptions {

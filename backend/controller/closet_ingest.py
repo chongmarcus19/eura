@@ -169,6 +169,15 @@ def spawn_invocation_frame(session, controller, frame_bytes: bytes) -> None:
             controller.set_frame(frame_bytes)
         except Exception:
             logger.exception("invocation frame: set_frame failed (rate-me photo not set)")
+        else:
+            # They actually showed her something — the event that closes the loop: she asked, a
+            # camera opened, a photo came back. Recorded SEPARATELY from set_frame: folded into the
+            # try above, a broken trail would log "set_frame failed (rate-me photo not set)" and send
+            # someone hunting a photo bug that doesn't exist.
+            try:
+                controller.state.record_camera_event("shown")
+            except Exception:
+                logger.debug("invocation frame: could not record 'shown' on the trail", exc_info=True)
 
     # Ack NOW, not after the CV read. The phone is holding Eura's turn until it hears this, and the
     # ONLY thing it's really waiting on is "the photo is on the controller" — which set_frame just

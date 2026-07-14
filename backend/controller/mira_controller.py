@@ -618,6 +618,7 @@ class MiraController(
         cleaned, invoked = strip_camera_invocation(text)
         if invoked:
             self.state.camera_invoked = True
+            self.state.record_camera_event("invoked")
             logger.info("[CAMERA] Eura invoked the camera this turn")
         elif asked_to_look_without_marker(cleaned, invoked):
             # She asked to see and no camera will open — an ask into a void. Logged, NOT rescued:
@@ -653,6 +654,16 @@ class MiraController(
         # Per-turn, never sticky: "did Eura ask to look on THIS turn". Cleared here so a previous
         # turn's invocation can't re-open the camera on a turn she said nothing about it.
         self.state.camera_invoked = False
+
+        # Did her LAST ask actually produce a camera? A boolean can't answer that — it's a temporal
+        # question — so we ask the trail. This is the check that would have caught the routing bug on
+        # day one: she invoked, the message went to a socketless session, the screen stayed black,
+        # and camera_invoked=True sat there looking perfectly healthy.
+        if self.state.last_invoke_landed() is False:
+            logger.warning(
+                "[CAMERA_UNLANDED] Eura asked to look and no camera ever appeared — trail=%s",
+                [e.get("kind") for e in self.state.camera_events[-6:]],
+            )
 
         # 2026-05-26: [PIPELINE] per-turn metrics. Populated across stages (intent
         # here; knowledge_entries/enrichment_injected by the coaching-prompt
@@ -1897,6 +1908,7 @@ class MiraController(
             # happen (or isn't wanted) is exactly how she stops feeling like a friend.
             "camera_available": getattr(self.state, "camera_available", True),
             "camera_declined": getattr(self.state, "camera_declined", False),
+            "camera_open": getattr(self.state, "camera_open", False),
             # Pass 5C — full (untruncated) this-session Eura-turn count for the
             # 5C.1/5C.2 injection depth cap. recent_conversation is windowed to 5
             # exchanges so it can't measure "6+ turns"; this additive key can.
