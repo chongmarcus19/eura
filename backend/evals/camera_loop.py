@@ -54,16 +54,35 @@ class Phone:
         return resp, invoked
 
     # --- what the phone reports back over the sidecar (camera_feedback) ---
+    # Each of these writes the FLAG (what Eura reasons over) and appends to the TRAIL (what actually
+    # happened, in order) — exactly what the transport does when the handset reports in. A sim that
+    # only set the flags couldn't be caught lying about ordering.
     def camera_opened(self):
         self.c.state.camera_open = True
+        self.c.state.record_camera_event("opened")
 
     def closed_without_showing(self):
         """The SILENT no: they opened the camera, looked at it, and closed it."""
         self.c.state.camera_open = False
+        self.c.state.record_camera_event("closed")
         self.c.state.camera_declined = True
+        self.c.state.record_camera_event("declined")
 
     def permission_denied(self):
         self.c.state.camera_available = False
+        self.c.state.record_camera_event("unavailable")
+
+    def invoke_was_delivered(self):
+        """The transport pushed her ask to a live phone."""
+        self.c.state.record_camera_event("invoke_pushed")
+
+    def nobody_was_listening(self):
+        """THE #385 BUG: she asked, and the message went to a session with no websocket."""
+        self.c.state.record_camera_event("invoke_undelivered")
+
+    @property
+    def trail(self):
+        return [e["kind"] for e in self.c.state.camera_events]
 
 
 async def scenario_silent_no():
@@ -73,8 +92,15 @@ async def scenario_silent_no():
     _, invoked = await p.say("I'm heading out, not sure about this fit.")
     check("she asks to look", invoked)
 
+    p.invoke_was_delivered()
     p.camera_opened()
     p.closed_without_showing()  # they said nothing and shut it
+    check(
+        "the trail records what actually happened, in order",
+        p.trail == ["invoked", "invoke_pushed", "opened", "closed", "declined"],
+        str(p.trail),
+    )
+    check("her ask LANDED (a camera really did appear)", p.c.state.last_invoke_landed() is True)
 
     _, invoked = await p.say("So what do you think?")
     check("she does NOT re-ask after the silent no", not invoked)
@@ -137,11 +163,35 @@ async def scenario_they_show_her():
         camera_sim.disable()
 
 
+async def scenario_invoke_never_lands():
+    """THE #385 SIGNATURE. She asked, the message went nowhere, the screen stayed black — and
+    camera_invoked=True sat there looking perfectly healthy because nothing compared the two.
+    A boolean cannot express this. The trail can."""
+    print("\n=== 5. SHE ASKS AND NO CAMERA EVER APPEARS -> IS IT DETECTABLE? ===")
+    p = Phone("test_sim_loop_unlanded")
+
+    _, invoked = await p.say("I'm heading out, not sure about this fit.")
+    check("she asks to look", invoked)
+    check("flags alone look HEALTHY (this is the trap)", p.c.state.camera_invoked is True)
+
+    p.nobody_was_listening()  # socketless session — the exact bug that shipped
+
+    check("the trail says her ask went NOWHERE", p.c.state.last_invoke_landed() is False)
+    check("trail is legible", p.trail == ["invoked", "invoke_undelivered"], str(p.trail))
+
+    # And a bare invoke with nothing after it is the SILENT version of the same failure.
+    q = Phone("test_sim_loop_unlanded2")
+    await q.say("I'm heading out, not sure about this fit.")
+    q.invoke_was_delivered()  # pushed... and no camera ever opened
+    check("pushed-but-never-opened is also caught", q.c.state.last_invoke_landed() is False)
+
+
 async def main() -> int:
     await scenario_silent_no()
     await scenario_already_open()
     await scenario_no_permission()
     await scenario_they_show_her()
+    await scenario_invoke_never_lands()
 
     print("\n" + "-" * 90)
     if FAILURES:

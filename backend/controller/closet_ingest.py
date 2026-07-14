@@ -167,6 +167,9 @@ def spawn_invocation_frame(session, controller, frame_bytes: bytes) -> None:
             # "rate me" feature on for the phone. camera_active is owned by the FSM (transcript), so
             # we don't touch it here.
             controller.set_frame(frame_bytes)
+            # They actually showed her something. This is the event that closes the loop: she asked,
+            # a camera opened, and a photo came back.
+            controller.state.record_camera_event("shown")
         except Exception:
             logger.exception("invocation frame: set_frame failed (rate-me photo not set)")
 

@@ -507,6 +507,10 @@ async def send_message(
             "available": bool(getattr(controller.state, "camera_available", True)),
             "declined": bool(getattr(controller.state, "camera_declined", False)),
             "open": bool(getattr(controller.state, "camera_open", False)),
+            "events": [e.get("kind") for e in getattr(controller.state, "camera_events", [])],
+            "last_invoke_landed": (
+                controller.state.last_invoke_landed() if hasattr(controller.state, "last_invoke_landed") else None
+            ),
         },
         "state_diff": {
             "fsm": {"from": before_fsm, "to": after_fsm},
@@ -569,6 +573,12 @@ def inspect_camera(user_id: str) -> dict:
         "available": bool(getattr(st, "camera_available", True)),
         "declined": bool(getattr(st, "camera_declined", False)),
         "open": bool(getattr(st, "camera_open", False)),
+        # The TRAIL: what actually happened, in order. The flags say what is true now; this says
+        # whether her ask ever produced a camera — a temporal question a boolean cannot answer.
+        "events": [e.get("kind") for e in getattr(st, "camera_events", [])],
+        # None = she never asked. False = she asked and NO camera ever appeared (the #385 signature:
+        # camera_invoked=True, screen black, nothing comparing the two).
+        "last_invoke_landed": st.last_invoke_landed() if hasattr(st, "last_invoke_landed") else None,
     }
 
 
@@ -595,12 +605,19 @@ def set_camera(
     """
     user_uuid = slug_to_uuid(user_id)
     st = _send_pool().get(user_uuid, "voice").state
+    # Write the flags AND the trail — exactly what the transport does when the handset reports in.
+    # A sim that only set the flags would be a sim that can't be caught lying about ordering.
     if available is not None:
         st.camera_available = bool(available)
-    if declined is not None:
-        st.camera_declined = bool(declined)
+        st.record_camera_event("available" if available else "unavailable")
     if open is not None:
         st.camera_open = bool(open)
+        st.record_camera_event("opened" if open else "closed")
+    if declined is not None and declined:
+        st.camera_declined = True
+        st.record_camera_event("declined")
+    elif declined is not None:
+        st.camera_declined = False
     return inspect_camera(user_id)
 
 

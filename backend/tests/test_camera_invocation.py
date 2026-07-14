@@ -123,12 +123,10 @@ def test_declined_section_yields_to_unavailable():
 def test_take_camera_marker_strips_and_records_on_any_exit():
     from controller.mira_controller import MiraController
 
+    from controller.session_state import SessionState
+
     ctrl = MiraController.__new__(MiraController)  # no DB/LLM — we're testing the choke point only
-
-    class _S:
-        camera_invoked = False
-
-    ctrl.state = _S()
+    ctrl.state = SessionState(user_id="u1", session_id="s1")
 
     cleaned = ctrl._take_camera_marker("Let me see it. [LOOK]")
     assert cleaned == "Let me see it.", "the marker must never reach TTS"
@@ -138,12 +136,10 @@ def test_take_camera_marker_strips_and_records_on_any_exit():
 def test_take_camera_marker_leaves_a_normal_reply_alone():
     from controller.mira_controller import MiraController
 
+    from controller.session_state import SessionState
+
     ctrl = MiraController.__new__(MiraController)
-
-    class _S:
-        camera_invoked = False
-
-    ctrl.state = _S()
+    ctrl.state = SessionState(user_id="u1", session_id="s1")
 
     cleaned = ctrl._take_camera_marker("Still fine — the silhouette is classic.")
     assert cleaned == "Still fine — the silhouette is classic."
@@ -198,3 +194,72 @@ def test_session_state_defaults_are_the_safe_ones():
     assert st.camera_declined is False
     assert st.camera_open is False
     assert st.camera_invoked is False
+
+
+# ---------------------------------------------------------------------------
+# THE TRAIL. Flags say what is true NOW; they carry no time and no causality, so they cannot answer
+# "I invoked — did a camera ever actually appear?". That is exactly the shape of the routing bug
+# (#385): camera_invoked=True, screen black, and nothing in the system comparing the two.
+# ---------------------------------------------------------------------------
+def _state():
+    from controller.session_state import SessionState
+
+    return SessionState(user_id="u1", session_id="s1")
+
+
+def test_no_invoke_means_nothing_to_judge():
+    assert _state().last_invoke_landed() is None
+
+
+def test_an_invoke_that_produced_a_camera_landed():
+    st = _state()
+    st.record_camera_event("invoked")
+    st.record_camera_event("invoke_pushed")
+    st.record_camera_event("opened")
+    assert st.last_invoke_landed() is True
+
+
+def test_an_undelivered_invoke_did_not_land():
+    # THE #385 SIGNATURE: she asked, the message went to a socketless session, nothing happened.
+    st = _state()
+    st.record_camera_event("invoked")
+    st.record_camera_event("invoke_undelivered")
+    assert st.last_invoke_landed() is False
+
+
+def test_pushed_but_never_opened_did_not_land():
+    # The silent version: the transport sent it, and no camera ever came up.
+    st = _state()
+    st.record_camera_event("invoked")
+    st.record_camera_event("invoke_pushed")
+    assert st.last_invoke_landed() is False
+
+
+def test_a_refusal_counts_as_landed():
+    # She asked and the system got a real answer back. That's not a broken invoke — it's a no.
+    st = _state()
+    st.record_camera_event("invoked")
+    st.record_camera_event("declined")
+    assert st.last_invoke_landed() is True
+
+
+def test_only_the_MOST_RECENT_invoke_is_judged():
+    st = _state()
+    st.record_camera_event("invoked")
+    st.record_camera_event("opened")  # first ask landed
+    st.record_camera_event("invoked")  # ...second one didn't
+    st.record_camera_event("invoke_undelivered")
+    assert st.last_invoke_landed() is False, "a stale success must not mask a fresh failure"
+
+
+def test_the_trail_is_bounded():
+    st = _state()
+    for _ in range(200):
+        st.record_camera_event("opened")
+    assert len(st.camera_events) <= 60, "in-memory session state, not an audit log"
+
+
+def test_recording_never_raises_into_the_camera_path():
+    st = _state()
+    st.camera_events = None  # something has gone very wrong upstream
+    st.record_camera_event("invoked")  # must not explode — observability can't cost the feature

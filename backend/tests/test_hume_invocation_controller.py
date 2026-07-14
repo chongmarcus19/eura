@@ -106,15 +106,14 @@ def test_invocation_frame_without_a_user_id_creates_nothing():
 from api.routes.hume import handle_inbound  # noqa: E402
 
 
-class _CamState:
-    camera_available = True
-    camera_declined = False
-    camera_open = False
-
-
 class _CamController:
+    """Uses the REAL SessionState. A hand-rolled stub drifts the moment production grows a field or
+    a method (it did: record_camera_event), and then the tests pass against a fiction."""
+
     def __init__(self):
-        self.state = _CamState()
+        from controller.session_state import SessionState
+
+        self.state = SessionState(user_id="u1", session_id="s1")
 
     def init_fsm(self):
         pass
