@@ -701,3 +701,48 @@ def test_reserves_honor_the_no_repeat_window():
     )
     assert [f["title"] for f in res["feed"]] == ["Leather Belt"]
     assert [r["title"] for r in res["reserves"]] == ["Woven Belt"]  # Suede Belt is windowed out
+
+
+def test_feed_report_falls_back_to_taste_key_for_inline_profiles():
+    """R2 Pass E: the feed report header renders an inline profile's plain ``taste`` field
+    when ``taste_identity`` is absent, rather than an empty Taste: line."""
+    from mart_mcp.server import _feed_report_html
+
+    result = {
+        "who": {"source": "inline"},
+        "profile": {"taste": "quiet-luxury minimalist", "owns": ["loafers"]},
+        "size": 0,
+        "origins": {},
+        "needs_covered": 0,
+        "needs_total": 0,
+        "feed": [],
+    }
+    html = _feed_report_html([result])
+    assert "quiet-luxury minimalist" in html
+
+
+def test_carhartt_mainline_gated_to_workwear_taste_only():
+    """R2 Pass E behavioral guard: the mainline ``carhartt`` entry (workwear-only) must lose
+    to streetwear ``carhartt_wip`` for a streetwear persona and surface only for genuine
+    workwear taste. Runs against the REAL brand graph — this behavior is the whole reason the
+    split exists, and it holds under both lane_purity settings."""
+    from services.fashion.brand_graph import BrandGraph
+    from services.mart.harness.brand_gate import select_brands
+
+    g = BrandGraph()  # real services/fashion/data/brand_graph.jsonl
+
+    def trousers(taste):
+        return ProductSpec(
+            spec_id="s",
+            query="mens trousers",
+            category="trousers",
+            intent="vouched",
+            constraints={"budget_max": 300, "currency": "USD"},
+            user_context={"taste_identity": taste, "gender": "men"},
+        )
+
+    street, _ = select_brands(trousers("streetwear casual"), g)
+    assert "carhartt_wip" in street and "carhartt" not in street  # WIP wins for streetwear
+
+    work, _ = select_brands(trousers("workwear rugged utilitarian"), g)
+    assert "carhartt" in work  # mainline surfaces only for genuine workwear taste

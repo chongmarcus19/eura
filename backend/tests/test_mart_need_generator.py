@@ -436,3 +436,13 @@ def test_rejections_do_not_open_the_jewelry_gate():
     in `rejections`, which must never be read as interest — that would invert the gate."""
     p = {**_PROFILE, "rejections": ["no jewelry", "chains", "signet rings"]}
     assert "jewelry" not in _category_pool(p)
+
+
+def test_inline_profile_taste_key_reaches_generation_prompt():
+    """R2 Pass E: an inline profile carrying a plain ``taste`` key (no ``taste_identity``)
+    must still thread its taste into the generation prompt. Without the fallback, need-gen
+    builds an untasted feed under a correct-looking header — a false-green validation."""
+    inline = {k: v for k, v in _PROFILE.items() if k != "taste_identity"}
+    inline["taste"] = "quiet-luxury minimalist"
+    prompt = build_generation_prompt(inline, n=7)
+    assert "quiet-luxury minimalist" in prompt

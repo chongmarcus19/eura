@@ -347,7 +347,7 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
     source, rather than relying on the search-side filter to clean up after it."""
     gender = _gender_of(profile)
     pool = _category_pool(profile)
-    taste = profile.get("taste_identity", "")
+    taste = profile.get("taste_identity") or profile.get("taste") or ""
     owns = profile.get("owns", []) or []
     prefs = profile.get("preferences", []) or []
     rejections = profile.get("rejections", []) or []
@@ -478,7 +478,7 @@ async def generate_needs(
 
     g = graph if graph is not None else _safe_graph()
     gender = _gender_of(profile)
-    taste = profile.get("taste_identity", "")
+    taste = profile.get("taste_identity") or profile.get("taste") or ""
     owned_brands = _owned_brands_from_owns(profile.get("owns", []), g)
     mart_signals = profile.get("mart_signals")  # CD #207 P0-C — set by Mart.effective_profile()
     allowed = frozenset(_category_pool(profile))  # CD Pass C: the same pool the prompt offered

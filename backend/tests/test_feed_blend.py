@@ -997,3 +997,15 @@ def test_blended_feed_survives_a_degraded_need_generator():
     )
     assert blend["size"] == 0 and blend["items"] == [] and blend["thin"] is True
     assert blend["standalone_meta"]["backfilled"] == {}
+
+
+def test_blend_report_falls_back_to_taste_key_for_inline_profiles():
+    """R2 Pass E: inline profiles carry a plain ``taste`` field (not ``taste_identity``).
+    The blend report header must show it instead of an empty Taste: line."""
+    from mart_mcp.server import _blend_report_html
+
+    r = _report_result()
+    r["who"] = {"source": "inline"}
+    r["profile"] = {"taste": "quiet-luxury minimalist", "owns": ["loafers"]}
+    html = _blend_report_html([r])
+    assert "quiet-luxury minimalist" in html
