@@ -432,7 +432,9 @@ def _feed_report_html(results: list[dict[str, Any]]) -> str:
         parts.append(
             f"<div class='persona'><h2>{_html.escape(str(label))} <small>{_html.escape(str(who.get('tier', '')))}</small></h2>"
         )
-        parts.append(f"<div class='prof'><b>Taste:</b> {_html.escape(prof.get('taste_identity', ''))}</div>")
+        parts.append(
+            f"<div class='prof'><b>Taste:</b> {_html.escape(prof.get('taste_identity') or prof.get('taste') or '')}</div>"
+        )
         parts.append(f"<div class='prof'><b>Owns:</b> {_html.escape(', '.join(prof.get('owns', []) or []))}</div>")
         parts.append(
             f"<div class='prof'><b>Prefers:</b> {_html.escape(', '.join(prof.get('preferences', []) or []))} "
@@ -667,7 +669,7 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
             t["PERSONA"].substitute(
                 name=_html.escape(str(who.get("name") or who.get("persona_id") or "inline profile")),
                 tier=_html.escape(str(who.get("tier") or "")),
-                taste=_html.escape(prof.get("taste_identity", "")),
+                taste=_html.escape(prof.get("taste_identity") or prof.get("taste") or ""),
                 owns=_html.escape(", ".join(prof.get("owns", []) or [])),
                 # Phase 2: the chat panel above the feed (the MART surface = chat + feed).
                 # Empty for the plain blended_feed tool, filled by mart_surface.

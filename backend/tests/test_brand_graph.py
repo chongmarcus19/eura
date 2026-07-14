@@ -269,3 +269,18 @@ def test_singleton_returns_same_instance(monkeypatch):
     g1 = bg_mod.get_brand_graph()
     g2 = bg_mod.get_brand_graph()
     assert g1 is g2
+
+
+def test_carhartt_split_resolves_wip_and_mainline_distinctly():
+    """R2 Pass E regression guard: the mainline ``carhartt`` entry must not steal
+    ``Carhartt WIP`` titles. Longest-alias-first, word-boundary matching routes a WIP
+    title to ``carhartt_wip`` and a bare Carhartt title to mainline ``carhartt``. This
+    breaks silently if someone adds ``"carhartt"`` to WIP's aliases or the longest-first
+    sort regresses — hence the guard runs against the real data file."""
+    g = BrandGraph()  # the real services/fashion/data/brand_graph.jsonl
+    wip = g.detect_brands_in_text("Carhartt WIP Detroit Jacket")
+    assert wip and wip[0]["brand"] == "carhartt_wip"
+    mainline = g.detect_brands_in_text("Carhartt Duck Bib Overall")
+    assert mainline and mainline[0]["brand"] == "carhartt"
+    # Mainline is workwear-only, so it loses to WIP for streetwear/fashion personas.
+    assert g.get_brand("carhartt")["taste_directions"] == ["workwear"]

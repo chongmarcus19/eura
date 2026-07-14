@@ -48,15 +48,34 @@ async def run_spec(
     with_taste: bool = True,
     check_links: bool = False,
     judge_fn: Any = None,
+    resolve_brands: bool = False,
 ) -> dict[str, Any]:
     """Run one spec through one engine config and grade all axes. `judge_fn` (optional)
-    injects a frozen taste judge for a deterministic taste axis."""
+    injects a frozen taste judge for a deterministic taste axis.
+
+    `resolve_brands` (CD R2 Pass D2, default OFF) rewrites each `Product.brand` from the
+    retailer-as-brand value to the real brand (`brands.resolve_brand`) right after search and
+    BEFORE grading, so max_per_brand + dedup downstream cap on the true brand (a Taylor Stitch
+    listing via Huckberry no longer counts as "Huckberry"). Only the FEED path opts in
+    (build_feed); the A/B harness (run_spec_set/compare_engines) leaves it OFF so the frozen
+    taste fixtures — whose cache key is the taste prompt, which embeds `p.brand` — stay
+    byte-identical. The grader's allowlist/legitimacy axes already resolve brand independently
+    via their own detect_brands_in_text fallback, so pre-resolving here changes their scores by
+    nothing (see grader.grade_allowlist / _legitimacy_for)."""
     cfg = resolve_config(config)
     fn = search_fn or default_search_fn()
     counters: dict[str, Any] = {}
 
     # The search call is sync (requests); keep the event loop free.
     products = await asyncio.to_thread(run_spec_through_engine, spec, cfg, fn, counters=counters)
+
+    if resolve_brands:
+        # Mirrors recommend.py's per-product brand fix; Product is a non-frozen dataclass, so
+        # brand is enriched in place before any downstream stage (grading, dedup, max_per_brand).
+        from services.mart.harness.brands import resolve_brand
+
+        for p in products:
+            p.brand = resolve_brand(p)
 
     axes = [
         grader.grade_retrieval(products, spec),
