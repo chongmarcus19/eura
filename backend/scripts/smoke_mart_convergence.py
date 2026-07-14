@@ -76,7 +76,7 @@ async def main() -> None:
         "image_url",
         "product_url",
         "source",
-        "gap_id",
+        "origin",
         "mode",
     }
     ok = all(not (required - set(it)) for it in data["items"])

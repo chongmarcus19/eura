@@ -21,8 +21,10 @@ from controller.closet_ingest import (
     _get_segmenter,
     _ingest_enabled,
     _row_to_seen_item,
+    _run_invocation_cv,
     ingest_frame,
     spawn_closet_ingest,
+    spawn_invocation_frame,
 )
 from services.closet.seen_item import SeenItem
 
@@ -154,6 +156,92 @@ def test_spawn_closet_ingest_is_noop_when_flag_unset(monkeypatch):
 
     # Must not raise and must not require an event loop (returns before create_task).
     assert spawn_closet_ingest(_Sess(), b"frame") is None
+
+
+# ---------------------------------------------------------------------------
+# Camera-into-voice Phase 2: ingest_frame surfaces cv_context (the SAME extract that persists to
+# the closet also tells the coaching turn what's on the body), and spawn_invocation_frame fans an
+# invocation frame to the rate-me photo slot.
+# ---------------------------------------------------------------------------
+def _ext(category, cutout, description):
+    e = _FakeExt(category, cutout)
+    e.semantics = {"description": description}  # extract maps semantics.description -> SeenItem.name
+    return e
+
+
+def test_ingest_frame_builds_cv_context_items_and_cold():
+    seg = _FakeSegmenter([_ext("top", [1.0, 0.0], "navy blazer"), _ext("bottom", [0.0, 1.0], "grey trousers")])
+    insert_fn, _ = _recording_db()
+    summary = ingest_frame(
+        "frame",
+        user_id="u1",
+        segmenter=seg,
+        embed_fn=_embed_from_sentinel,
+        existing_fetch=lambda uid: [],
+        insert_fn=insert_fn,
+    )
+    cv = summary["cv_context"]
+    assert set(cv["items"]) == {"navy blazer", "grey trousers"}  # what's worn, from the extract
+    assert cv["closet_matches"] == []  # nothing in the closet yet
+    assert cv["cold_identified"] is True  # both are new
+
+
+def test_ingest_frame_cv_context_names_closet_matches():
+    # A garment already owned -> merges -> rides cv_context.closet_matches (Eura can name it).
+    existing = [
+        SeenItem(
+            item_id="e1",
+            user_id="u1",
+            category="top",
+            name="navy blazer",
+            image_embedding=_embed_from_sentinel([1.0, 0.0]),
+        )
+    ]
+    seg = _FakeSegmenter([_ext("top", [1.0, 0.0], "navy blazer")])
+    insert_fn, _ = _recording_db()
+    summary = ingest_frame(
+        "frame",
+        user_id="u1",
+        segmenter=seg,
+        embed_fn=_embed_from_sentinel,
+        existing_fetch=lambda uid: existing,
+        insert_fn=insert_fn,
+    )
+    cv = summary["cv_context"]
+    assert cv["closet_matches"] == ["navy blazer"]
+    assert cv["cold_identified"] is False  # matched an owned item, nothing new
+
+
+def test_spawn_invocation_frame_sets_rate_me_photo_even_when_ingest_disabled(monkeypatch):
+    # The rate-me half is cheap + always runs (the FSM owns camera_active; the frame was the gap).
+    # The CV half is skipped when the flag is off -> ship-safe, no event loop needed.
+    monkeypatch.delenv("CLOSET_INGEST_ENABLED", raising=False)
+    frames = []
+
+    class _State:
+        latest_cv_context = None
+
+    class _Ctrl:
+        state = _State()
+
+        def set_frame(self, b):
+            frames.append(b)
+
+    class _Sess:
+        user_id = "u1"
+
+    assert spawn_invocation_frame(_Sess(), _Ctrl(), b"jpegbytes") is None
+    assert frames == [b"jpegbytes"], "rate-me frame must be set even with ingest disabled"
+
+
+def test_spawn_invocation_frame_handles_missing_controller(monkeypatch):
+    # No cached controller yet -> the rate-me set is skipped, and with the flag off it's a total no-op.
+    monkeypatch.delenv("CLOSET_INGEST_ENABLED", raising=False)
+
+    class _Sess:
+        user_id = "u1"
+
+    assert spawn_invocation_frame(_Sess(), None, b"jpegbytes") is None
 
 
 def test_spawn_closet_ingest_noop_without_user_id(monkeypatch):
@@ -396,3 +484,119 @@ def test_classify_fn_survives_across_loops(monkeypatch):
     assert classify_fn(b"frame1")["ok"] is True
     assert classify_fn(b"frame2")["ok"] is True  # would raise (pre-fix) if the client were reused
     assert len(_LoopBoundClient.instances) == 2  # a fresh client per loop
+
+
+# ---------------------------------------------------------------------------
+# Camera-into-voice Phase 3: the invocation ack. The frame arrives on the sidecar socket but the
+# turn that makes Eura speak arrives on the Hume socket — the phone holds her turn until this ack
+# says the read has landed, so an ack that never fires (or raises) costs the user the interaction.
+# ---------------------------------------------------------------------------
+class _RecordingSession:
+    def __init__(self, user_id="u1"):
+        self.user_id = user_id
+        self.sent = []
+
+    async def send(self, message):
+        self.sent.append(message)
+        return True
+
+
+def test_invocation_cv_read_reports_what_it_saw(monkeypatch):
+    monkeypatch.setattr(ingest_mod, "_build_ingest_deps", lambda uid: {})
+    monkeypatch.setattr(
+        ingest_mod,
+        "ingest_frame",
+        lambda frame, user_id, **deps: {"cv_context": {"items": ["navy blazer", "grey trousers"]}},
+    )
+    session = _RecordingSession()
+
+    class _State:
+        def set_cv_context(self, cv):
+            self.cv = cv
+
+    class _Ctrl:
+        state = _State()
+
+    asyncio.run(_run_invocation_cv(session, "u1", _Ctrl(), b"jpegbytes"))
+
+    # NOT invocation_frame_ready — nothing is holding Eura's turn on the slow read.
+    assert session.sent == [{"type": "invocation_cv_ready", "cv_items": 2}]
+
+
+def test_cv_read_still_reports_when_it_blows_up(monkeypatch):
+    monkeypatch.setattr(ingest_mod, "_build_ingest_deps", lambda uid: {})
+
+    def _boom(frame, user_id, **deps):
+        raise RuntimeError("vision died")
+
+    monkeypatch.setattr(ingest_mod, "ingest_frame", _boom)
+    session = _RecordingSession()
+
+    asyncio.run(_run_invocation_cv(session, "u1", None, b"jpegbytes"))
+
+    assert session.sent == [{"type": "invocation_cv_ready", "cv_items": 0}]
+
+
+def test_send_never_raises_into_the_frame_path():
+    class _Mute:  # a session with no send at all (torn-down socket)
+        user_id = "u1"
+
+    class _Broken:
+        user_id = "u1"
+
+        async def send(self, message):
+            raise ConnectionResetError("socket went away")
+
+    asyncio.run(ingest_mod._send(_Mute(), {"type": "invocation_frame_ready"}))  # must not raise
+    asyncio.run(ingest_mod._send(_Broken(), {"type": "invocation_frame_ready"}))  # must not raise
+
+
+def test_phone_is_released_as_soon_as_the_photo_is_set_not_after_the_cv_read(monkeypatch):
+    """THE LATENCY FIX. The ack must fire off set_frame — synchronous, instant — and NOT wait on the
+    ingest read (segment -> classify -> embed -> persist), which runs for tens of seconds. The first
+    device test sat through 8s of dead air waiting on it and timed out anyway."""
+    monkeypatch.setenv("CLOSET_INGEST_ENABLED", "1")
+    monkeypatch.setattr(ingest_mod, "_build_ingest_deps", lambda uid: {})
+
+    cv_started = asyncio.Event()
+    release_cv = asyncio.Event()
+
+    async def _never_finishing_cv(session, user_id, controller, frame_bytes):
+        cv_started.set()
+        await release_cv.wait()  # the slow read, still going
+
+    monkeypatch.setattr(ingest_mod, "_run_invocation_cv", _never_finishing_cv)
+    session = _RecordingSession()
+
+    class _Ctrl:
+        def set_frame(self, b):
+            pass
+
+    async def _drive():
+        spawn_invocation_frame(session, _Ctrl(), b"jpegbytes")
+        await asyncio.sleep(0)  # let the ack task and the cv task both get scheduled
+        await asyncio.sleep(0)
+        assert cv_started.is_set(), "the cv read should have started"
+        # ...and the phone is ALREADY free, with the read still in flight.
+        assert session.sent == [{"type": "invocation_frame_ready", "frame_set": True}]
+        release_cv.set()
+
+    asyncio.run(_drive())
+
+
+def test_invocation_acks_immediately_when_ingest_is_disabled(monkeypatch):
+    # No CV read will run, so the phone must be released now rather than burning its ack timeout.
+    monkeypatch.delenv("CLOSET_INGEST_ENABLED", raising=False)
+    session = _RecordingSession()
+
+    class _Ctrl:
+        def set_frame(self, b):
+            pass
+
+    async def _drive():
+        spawn_invocation_frame(session, _Ctrl(), b"jpegbytes")
+        await asyncio.sleep(0)  # let the fire-and-forget ack task run
+
+    asyncio.run(_drive())
+
+    assert session.sent == [{"type": "invocation_frame_ready", "frame_set": True}]

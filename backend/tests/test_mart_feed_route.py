@@ -306,7 +306,7 @@ def test_response_envelope_and_never_remove_fields(client):
     assert data["mode"] == "starter"  # safe union member — no retired /feed/item scoring fetch
     assert data["items"]
     for it in data["items"]:
-        for f in ("product_id", "title", "brand", "price", "currency", "image_url", "product_url", "gap_id", "mode"):
+        for f in ("product_id", "title", "brand", "price", "currency", "image_url", "product_url", "origin", "mode"):
             assert f in it, f"never-remove item field {f!r} missing"
 
 

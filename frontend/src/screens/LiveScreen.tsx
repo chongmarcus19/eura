@@ -6,9 +6,7 @@ import {
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
-  StyleSheet,
   Alert,
-  Animated as RNAnimated,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -18,21 +16,14 @@ import {
 } from "react-native";
 import { Image } from "expo-image";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { Camera, CameraView } from "expo-camera";
+import { Camera } from "expo-camera";
 import {
   Menu,
   Mic,
   MicOff,
-  Video,
-  VideoOff,
-  X,
-  Phone,
-  SwitchCamera,
   RotateCcw,
-  Calendar,
   MessageCircle,
-  ImagePlus,
-  Zap,
+  Camera as CameraIcon,
 } from "lucide-react-native";
 import Animated, {
   FadeIn,
@@ -55,8 +46,7 @@ import { useEuraSidecar, type OutfitItem, type OutfitGroup } from "../hooks/useE
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { outfitService } from "../services/api/outfit.service";
 import { trackOutfitDismissed, trackOutfitRegenerated } from "../services/api/tracking.service";
-import { useCameraCapture } from "../hooks/useCameraCapture";
-import { PhotoFilmstrip } from "../components/PhotoFilmstrip";
+import { CameraInvocationSheet } from "../components/live/CameraInvocationSheet";
 import { withAlpha } from "../utils/withAlpha";
 import { useConversation } from "../hooks/useConversation";
 import { MessageBubble } from "../components/chat/MessageBubble";
@@ -79,6 +69,12 @@ interface Message {
   text: string;
 }
 
+/**
+ * The turn we inject when the user hands Eura a photo. Hume treats it as a user turn, so it shows
+ * in the transcript as the user's line — which is honest, since they did just show her something.
+ */
+const SHOW_EURA_PROMPT = "Here — take a look at this.";
+
 export function LiveScreen() {
   const { colors, colorScheme } = useTheme();
   const { width: screenWidth } = useWindowDimensions();
@@ -86,15 +82,10 @@ export function LiveScreen() {
   const sidebarContext = useSidebar();
   const { setSidebarVisible, setActiveScreen } = sidebarContext;
   const [showGreeting, setShowGreeting] = useState(false);
-  const [showAutoModeInfo, setShowAutoModeInfo] = useState(false);
 
   // Bridge: extract nav params
   const route = useRoute();
   const bridgeParams = (route.params as BridgeParams | undefined) ?? {};
-  const [hasPermission, setHasPermission] = useState<boolean | null>(null);
-  const [videoError, setVideoError] = useState<string | null>(null);
-  const [viewScale, setViewScale] = useState(1.0);
-  const viewScaleBaseRef = useRef(1.0);
   const [isVisualizingOutfit, setIsVisualizingOutfit] = useState(false);
   const [isSavingOutfit, setIsSavingOutfit] = useState(false);
   const [savedMessageIds, setSavedMessageIds] = useState<Set<string>>(new Set());
@@ -142,12 +133,17 @@ export function LiveScreen() {
   );
   const isBridgeInProgress = !["inactive", "complete"].includes(bridge.phase);
 
-  // Camera capture (capture buffer + grading — no closet-add)
-  const capture = useCameraCapture();
-  const cameraRef = useRef<CameraView>(null);
-  const flashOpacity = useRef(new RNAnimated.Value(0)).current;
-  const isCapturingRef = useRef(false);
-  const wasVoiceLiveVisibleRef = useRef(false);
+  // Camera invocation state. `invitedByEura` matters for the SILENT no: if SHE asked and the user
+  // closes the camera without showing her, that's a decline she needs to hear about. A user who
+  // opened the camera themselves and thought better of it has declined nothing.
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [invitedByEura, setInvitedByEura] = useState(false);
+  const photoSentRef = useRef(false);
+  // The invoke handler is defined before useEuraSidecar (it's an option to it), so it reaches the
+  // sender through a ref rather than a use-before-declare.
+  const sendCameraFeedbackRef = useRef<
+    ((fb: { available?: boolean; declined?: boolean }) => void) | null
+  >(null);
 
   // Hume EVI (voice) + Eura Sidecar (data channel)
   const {
@@ -160,37 +156,38 @@ export function LiveScreen() {
     toggleAudio,
     connect: connectVoice,
     disconnect: disconnectVoice,
+    sendUserInput,
     chatId,
   } = useHumeEVI();
 
-  // Capture a frame from the camera, return base64 JPEG
-  const captureFrame = useCallback(async (_captureId: string): Promise<string | null> => {
-    if (!cameraRef.current) return null;
-    try {
-      const photo = await cameraRef.current.takePictureAsync({
-        quality: 0.5,
-        base64: true,
-        skipProcessing: true,
-      });
-      if (!photo?.base64) return null;
-      return photo.base64;
-    } catch (err) {
-      console.warn("[LiveScreen] Frame capture failed:", err);
-      return null;
+  // Eura asked to look. Ask for the camera at THIS moment if we've never asked — she's just given
+  // the user a reason, which beats a cold permission prompt at launch. If it's denied, tell her so
+  // she stops offering something that can't happen.
+  const handleEuraInvokedCamera = useCallback(async () => {
+    const current = await Camera.getCameraPermissionsAsync();
+    let granted = current.status === "granted";
+    if (!granted && current.canAskAgain) {
+      granted = (await Camera.requestCameraPermissionsAsync()).status === "granted";
     }
+    if (!granted) {
+      sendCameraFeedbackRef.current?.({ available: false });
+      return;
+    }
+    photoSentRef.current = false;
+    setInvitedByEura(true);
+    setIsCameraOpen(true);
   }, []);
 
   const sidecarOptions = useMemo(
-    () => ({
-      onAutoSnapRequest: captureFrame,
-    }),
-    [captureFrame],
+    () => ({ onCameraInvoke: handleEuraInvokedCamera }),
+    [handleEuraInvokedCamera],
   );
 
   const {
-    isAgentReady,
+    isConnected: isSidecarConnected,
     connectSidecar,
     disconnectSidecar,
+    sendCameraFeedback,
     currentOutfit,
     isOutfitLoading,
     outfitLoadingTimedOut,
@@ -199,17 +196,12 @@ export function LiveScreen() {
     activeOutfitIndex,
     setActiveOutfitIndex,
     isMultiOutfit,
-    isAutoMode,
-    toggleAutoMode,
-    autoCapturedItems,
-    isAutoStable,
-    autoStableCount,
-    sendCameraFrame,
+    sendInvocationFrame,
   } = useEuraSidecar(sidecarOptions);
 
-  // Camera state (now managed locally via expo-camera, not LiveKit)
-  const [isVideoEnabled, setIsVideoEnabled] = useState(true);
-  const [isFrontCamera, setIsFrontCamera] = useState(true);
+  // The photo is in flight (sending → backend camera read → her turn). The sheet is already gone,
+  // so the voice screen has to be the one that says "she's looking at it".
+  const [isShowingEura, setIsShowingEura] = useState(false);
   const audioLevel = 0; // TODO: derive from Hume emotion data or audio module
   const [fitPreferencePrompt] = useState<{
     options: { value: string; label: string; description: string }[];
@@ -226,74 +218,53 @@ export function LiveScreen() {
     disconnectSidecar();
   }, [disconnectVoice, disconnectSidecar]);
 
-  // Connect sidecar — use Hume chatId when available. Only fall back to a
-  // local ID when Hume is fully disconnected (not "connecting") to avoid
-  // the noisy connect→disconnect→reconnect cycle in the logs.
-  const localSessionIdRef = useRef<string | null>(null);
+  // The sidecar carries camera frames and outfit cards for a LIVE coaching session, so Hume's
+  // chatId is the only session it ever needs. It used to ALSO connect under a locally-minted id so
+  // auto-capture could stream frames with the voice off — auto-capture is gone, and that fallback
+  // had become pure cost: every session opened a local-id socket and then immediately threw it away
+  // for the chatId one. Each throwaway disconnect can trip the backend's session-end teardown, which
+  // evicts the per-user controller — and takes the pending camera frame down with it.
   useEffect(() => {
     if (chatId && connectionStatus === "connected") {
-      // Hume connected + chat started → sidecar uses Hume's session ID
       connectSidecar(chatId);
-    } else if (connectionStatus === "disconnected" && interactionMode === "voice") {
-      // Hume fully disconnected — connect sidecar independently for data-only
-      // (e.g. auto-capture without voice). Skip during "connecting" state to
-      // avoid a premature local-ID connection that gets immediately replaced.
-      if (!localSessionIdRef.current) {
-        localSessionIdRef.current = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      }
-      connectSidecar(localSessionIdRef.current);
     }
-  }, [chatId, connectionStatus, connectSidecar, interactionMode]);
+  }, [chatId, connectionStatus, connectSidecar]);
 
-  // Stream camera frames to backend when auto-mode is on (every 3s)
-  const autoFrameIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  useEffect(() => {
-    if (isAutoMode && isVideoEnabled) {
-      console.log("[AutoFrame] Starting periodic capture (every 3s)");
-      autoFrameIntervalRef.current = setInterval(async () => {
-        console.log("[AutoFrame] Tick — cameraRef:", !!cameraRef.current);
-        const base64 = await captureFrame("auto-frame");
-        console.log("[AutoFrame] Capture result:", base64 ? `${base64.length} chars` : "null");
-        if (base64) {
-          const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-          console.log("[AutoFrame] Sending", bytes.length, "bytes");
-          sendCameraFrame(bytes);
+  // Hand a photo to Eura and prompt her to react to it.
+  //
+  // The photo goes over the sidecar socket and the turn that makes her speak goes over the Hume
+  // socket — two sockets with no ordering between them. So we wait for the backend to ack that its
+  // camera read landed before prompting her; otherwise she'd answer about a photo she hasn't
+  // finished looking at. The ack self-resolves on a timeout, so a slow or broken read costs her the
+  // detail of the read, never her voice.
+  // Runs in the BACKGROUND — the camera sheet closes the moment the user taps "Show Eura", so this
+  // must never throw at a component that's already gone. It owns its own failure surfacing.
+  const handleShowEuraPhoto = useCallback(
+    async (base64: string) => {
+      setIsShowingEura(true);
+      photoSentRef.current = true; // they showed her — closing the sheet now is not a decline
+      try {
+        const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+
+        const ack = await sendInvocationFrame(bytes);
+        if (ack === "superseded") return; // a newer photo owns the turn now
+        if (ack === "not_connected") {
+          Alert.alert("Couldn't reach Eura", "The photo didn't send. Try showing her again.");
+          return;
         }
-      }, 3000);
-    }
-    return () => {
-      if (autoFrameIntervalRef.current) {
-        clearInterval(autoFrameIntervalRef.current);
-        autoFrameIntervalRef.current = null;
+
+        if (!sendUserInput(SHOW_EURA_PROMPT)) {
+          Alert.alert("Eura isn't listening", "Reconnect to Eura and show her again.");
+        }
+      } catch (err) {
+        console.warn("[LiveScreen] Show Eura failed:", err);
+        Alert.alert("Couldn't reach Eura", "The photo didn't send. Try showing her again.");
+      } finally {
+        setIsShowingEura(false);
       }
-    };
-  }, [isAutoMode, isVideoEnabled, captureFrame, sendCameraFrame]);
-
-  const toggleVideo = useCallback(async () => {
-    setIsVideoEnabled((prev) => !prev);
-  }, []);
-
-  const flipCamera = useCallback(async () => {
-    setIsFrontCamera((prev) => !prev);
-  }, []);
-
-  // Bridge VP8 frames from agent into the filmstrip
-  const autoBridgedIdsRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    for (const item of autoCapturedItems) {
-      if (!item.image || autoBridgedIdsRef.current.has(item.item_id)) continue;
-      autoBridgedIdsRef.current.add(item.item_id);
-      console.log(`[AutoCapture] Adding to filmstrip: ${item.item_id}`);
-      capture.addPhotoFromBase64(item.image, undefined, item.item_id);
-    }
-  }, [autoCapturedItems, capture.addPhotoFromBase64]);
-
-  // Clear tracking when auto mode resets
-  useEffect(() => {
-    if (isAutoMode && autoCapturedItems.length === 0) {
-      autoBridgedIdsRef.current.clear();
-    }
-  }, [isAutoMode, autoCapturedItems.length]);
+    },
+    [sendInvocationFrame, sendUserInput],
+  );
 
   // Derived state
   const getOrbState = (): "idle" | "listening" | "thinking" => {
@@ -386,10 +357,9 @@ export function LiveScreen() {
         }
       })();
     }
-    (async () => {
-      const { status } = await Camera.requestCameraPermissionsAsync();
-      setHasPermission(status === "granted");
-    })();
+    // Camera permission is deliberately NOT requested here. Eura is voice-first and blind by
+    // default — a user who never grants the camera should still get the whole coaching product.
+    // We ask at the moment she's actually invited to look (handleOpenCamera).
   }, []);
 
   // Pre-connect Hume when the Live screen mounts so the voice connection
@@ -400,28 +370,51 @@ export function LiveScreen() {
     if (interactionMode === "voice" && connectionStatus === "disconnected") {
       connect();
     }
-  }, []);  // eslint-disable-line react-hooks/exhaustive-deps — mount-only
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps — mount-only
 
-  // Camera visibility is now purely local state
-  // Camera stays on in voice mode regardless of voice connection (needed for frame capture)
+  // Eura goes blind whenever the user leaves the Live screen, switches to text, or drops the voice
+  // session — the camera must never outlive the invocation that opened it.
   useEffect(() => {
-    const isOnLiveScreen = sidebarContext.activeScreen === "Live";
-    const shouldHaveCamera = isOnLiveScreen && interactionMode === "voice";
-    if (!shouldHaveCamera && isVideoEnabled) {
-      setIsVideoEnabled(false);
-    } else if (shouldHaveCamera && !isVideoEnabled) {
-      setIsVideoEnabled(true);
+    const canInvoke =
+      sidebarContext.activeScreen === "Live" &&
+      interactionMode === "voice" &&
+      connectionStatus === "connected";
+    if (!canInvoke && isCameraOpen) {
+      setIsCameraOpen(false);
     }
-    wasVoiceLiveVisibleRef.current = shouldHaveCamera;
-  }, [sidebarContext.activeScreen, interactionMode]);
-
-  useEffect(() => {
-    const isOnLiveScreen = sidebarContext.activeScreen === "Live";
-    const shouldHaveCamera = isOnLiveScreen && interactionMode === "voice" && isVideoEnabled;
-    wasVoiceLiveVisibleRef.current = shouldHaveCamera;
-  }, [sidebarContext.activeScreen, interactionMode, isVideoEnabled]);
+  }, [sidebarContext.activeScreen, interactionMode, connectionStatus, isCameraOpen]);
 
   // --- Handlers ---
+  // Ask for the camera only when Eura is actually being invited to look. Declining costs the user
+  // this one photo, never the conversation.
+  const handleOpenCamera = useCallback(async () => {
+    const { status } = await Camera.requestCameraPermissionsAsync();
+    if (status !== "granted") {
+      Alert.alert(
+        "Camera access needed",
+        "Eura needs the camera to see what you're showing her. She'll keep working without it — you just won't be able to show her things.",
+        [
+          { text: "Not now", style: "cancel" },
+          { text: "Open Settings", onPress: () => Linking.openSettings() },
+        ],
+      );
+      return;
+    }
+    photoSentRef.current = false;
+    setInvitedByEura(false);
+    setIsCameraOpen(true);
+  }, []);
+
+  // Closing the camera. If SHE asked to see and they closed it without showing her, that's the
+  // silent no — she needs to hear it, or she'll cheerfully ask again two turns later.
+  const handleCloseCamera = useCallback(() => {
+    setIsCameraOpen(false);
+    if (invitedByEura && !photoSentRef.current) {
+      sendCameraFeedback({ declined: true });
+    }
+    setInvitedByEura(false);
+  }, [invitedByEura, sendCameraFeedback]);
+
   const handleConnect = async () => {
     if (connectionStatus === "connected") {
       await disconnect();
@@ -486,70 +479,6 @@ export function LiveScreen() {
     }
   };
 
-  const handleCapture = useCallback(async () => {
-    if (!capture.canCapture || !cameraRef.current || isCapturingRef.current) return;
-    isCapturingRef.current = true;
-    let needsResume = false;
-    try {
-      await new Promise<void>((resolve) => {
-        RNAnimated.timing(flashOpacity, {
-          toValue: 0.8,
-          duration: 75,
-          useNativeDriver: true,
-        }).start(() => resolve());
-      });
-      const result = await cameraRef.current!.takePictureAsync({ quality: 0.85 });
-      if (result) capture.addPhoto(result.uri);
-    } catch (err) {
-      console.error("Capture failed:", err);
-    } finally {
-      RNAnimated.timing(flashOpacity, { toValue: 0, duration: 200, useNativeDriver: true }).start(
-        () => {
-          isCapturingRef.current = false;
-        },
-      );
-    }
-  }, [capture.canCapture, connectionStatus, flashOpacity]);
-
-  const handleShowEura = useCallback(async () => {
-    const { photos: photosData, skipped } = await capture.getPhotosBase64();
-    if (photosData.length === 0) {
-      if (skipped > 0)
-        setChatError(
-          `${skipped} photo${skipped > 1 ? "s" : ""} couldn't be attached (too large or unreadable)`,
-        );
-      return;
-    }
-    if (skipped > 0)
-      setChatError(`${skipped} photo${skipped > 1 ? "s" : ""} skipped (too large or unreadable)`);
-    if (interactionMode !== "text") {
-      setInteractionMode("text");
-    }
-    if (!hasStartedConversation.current) {
-      try {
-        await startNewConversation();
-        hasStartedConversation.current = true;
-      } catch (err) {
-        throw err;
-      }
-    }
-    const attachments = photosData.map((photo) => ({ type: "image" as const, data: photo.base64 }));
-    await sendChatMessage(
-      photosData.length === 1
-        ? "What do you think of this?"
-        : `What do you think of these ${photosData.length} items?`,
-      attachments,
-    );
-  }, [
-    capture.getPhotosBase64,
-    interactionMode,
-    connectionStatus,
-    isVideoEnabled,
-    startNewConversation,
-    sendChatMessage,
-    setChatError,
-  ]);
-
   // --- Mode switching ---
   const switchToTextMode = useCallback(async () => {
     setInteractionMode("text");
@@ -594,27 +523,6 @@ export function LiveScreen() {
     setChatAttachment(null);
     await sendChatMessage(text || "What do you think of this?", attachments);
   }, [chatInputText, chatAttachment, sendChatMessage]);
-
-  const handlePickFromGallery = useCallback(async () => {
-    if (!capture.canCapture) return;
-    try {
-      const remaining = capture.remainingSlots;
-      if (remaining <= 0) return;
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
-        quality: 0.8,
-        allowsMultipleSelection: true,
-        selectionLimit: remaining,
-      });
-      if (result.canceled) return;
-      const assets = result.assets ?? [];
-      for (const asset of assets) {
-        if (asset?.uri) capture.addPhoto(asset.uri, { skipGrading: true });
-      }
-    } catch {
-      setChatError("Could not open photo library — check permissions");
-    }
-  }, [capture.canCapture, capture.remainingSlots, capture.addPhoto, setChatError]);
 
   const handleChatAttach = useCallback(async () => {
     try {
@@ -760,76 +668,7 @@ export function LiveScreen() {
     }
   }, [chatMessages]);
 
-  // Camera is now via expo-camera CameraView, not LiveKit video track
-
-  // Camera gestures
-  const doubleTap = Gesture.Tap()
-    .numberOfTaps(2)
-    .maxDuration(300)
-    .maxDelay(200)
-    .maxDeltaX(20)
-    .maxDeltaY(20)
-    .onStart(() => {})
-    .onEnd(() => {
-      if (!(displayedOutfit && displayedOutfit.length > 0)) {
-        if (connectionStatus === "connected" && isVideoEnabled) runOnJS(flipCamera)();
-      }
-    })
-    .onFinalize(() => {});
-
-  const pinchToZoom = Gesture.Pinch()
-    .onStart(() => {
-      viewScaleBaseRef.current = viewScale;
-    })
-    .onUpdate((event) => {
-      if (!event || typeof event.scale !== "number" || !isFinite(event.scale)) return;
-      const newScale = Math.min(2.0, Math.max(0.5, viewScaleBaseRef.current * event.scale));
-      if (isFinite(newScale)) runOnJS(setViewScale)(newScale);
-    })
-    .onFinalize(() => {
-      viewScaleBaseRef.current = viewScale;
-    });
-
-  const cameraGestures = Gesture.Simultaneous(doubleTap, pinchToZoom);
-
-  // Permission checks
-  if (hasPermission === null) {
-    return (
-      <View className="flex-1 bg-[#1C1C20] items-center justify-center">
-        <ActivityIndicator color="#A2A7F2" size="large" />
-        <Text className="text-[#E6E5E1] mt-4">Requesting camera permission...</Text>
-      </View>
-    );
-  }
-
-  if (hasPermission === false) {
-    return (
-      <View className="flex-1 bg-[#1C1C20] items-center justify-center px-6">
-        <Text className="text-[#E6E5E1] text-center mb-4">
-          Camera access is required for Eura to see your outfits
-        </Text>
-        <TouchableOpacity
-          onPress={async () => {
-            const { status } = await Camera.requestCameraPermissionsAsync();
-            setHasPermission(status === "granted");
-          }}
-          className="bg-[#A2A7F2] px-6 py-3 rounded-full"
-          accessibilityRole="button"
-          accessibilityLabel="Grant camera permission"
-        >
-          <Text className="text-[#F7F6F3] font-semibold">Grant Permission</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => Linking.openSettings()}
-          className="mt-3 px-6 py-2"
-          accessibilityRole="button"
-          accessibilityLabel="Open device settings"
-        >
-          <Text className="text-[#A2A7F2] text-sm">Open Settings</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  }
+  // No camera-permission gate here on purpose — voice must work whether or not she can ever see.
 
   return (
     <View style={{ flex: 1 }}>
@@ -839,36 +678,7 @@ export function LiveScreen() {
           backgroundColor: interactionMode === "text" ? colors.background : "#1C1C20",
         }}
       >
-        {/* Camera Background - only shown in voice mode */}
-        {interactionMode === "voice" && (
-          <GestureDetector gesture={cameraGestures}>
-            <View
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                height: "100%",
-              }}
-            >
-              {(isVideoEnabled || capture.canCapture) && (
-                <CameraView
-                  ref={cameraRef}
-                  style={[StyleSheet.absoluteFill, { transform: [{ scale: viewScale }] }]}
-                  facing={isFrontCamera ? "front" : "back"}
-                />
-              )}
-              <RNAnimated.View
-                style={{
-                  ...StyleSheet.absoluteFillObject,
-                  backgroundColor: "#FFFFFF",
-                  opacity: flashOpacity,
-                }}
-                pointerEvents="none"
-              />
-            </View>
-          </GestureDetector>
-        )}
+        {/* Voice mode has no camera preview — Eura is blind until she's invited to look. */}
 
         <GestureDetector gesture={modeSwipeGesture}>
           <SafeAreaView
@@ -1004,69 +814,6 @@ export function LiveScreen() {
                       color={interactionMode === "text" ? colors.foreground : "#F7F6F3"}
                     />
                   </TouchableOpacity>
-                  {/* Auto Mode lightning — inside capsule, shown when connected */}
-                  {interactionMode === "voice" &&
-                    (connectionStatus === "connected" || isAgentReady) && (
-                      <>
-                        <View
-                          style={{
-                            width: 1,
-                            height: 20,
-                            backgroundColor: "rgba(255, 255, 255, 0.15)",
-                            marginHorizontal: 2,
-                          }}
-                        />
-                        <TouchableOpacity
-                          onPress={async () => {
-                            // If turning OFF, just toggle immediately
-                            if (isAutoMode) {
-                              toggleAutoMode();
-                              return;
-                            }
-                            // If turning ON, check if user has seen the info modal
-                            try {
-                              const hasSeen = await AsyncStorage.getItem("eura_auto_mode_info_v1");
-                              if (!hasSeen) {
-                                setShowAutoModeInfo(true);
-                                return;
-                              }
-                            } catch {}
-                            const result = toggleAutoMode();
-                            console.log(
-                              "[AutoMode] toggle result:",
-                              result,
-                              "isVideoEnabled:",
-                              isVideoEnabled,
-                            );
-                            if (result === "not_connected") {
-                              Alert.alert(
-                                "Not Connected",
-                                "Connect to Eura first before enabling auto mode.",
-                              );
-                            } else if (result === "not_ready") {
-                              Alert.alert(
-                                "Hold On",
-                                "Eura is still loading. Try again in a moment.",
-                              );
-                            }
-                          }}
-                          style={{
-                            paddingHorizontal: 10,
-                            paddingVertical: 8,
-                            borderRadius: 18,
-                            backgroundColor: isAutoMode
-                              ? "rgba(162, 167, 242, 0.35)"
-                              : "transparent",
-                          }}
-                        >
-                          <Zap
-                            size={16}
-                            color={isAutoMode ? "#A2A7F2" : "#F7F6F3"}
-                            fill={isAutoMode ? "#A2A7F2" : "none"}
-                          />
-                        </TouchableOpacity>
-                      </>
-                    )}
                 </View>
               </View>
             )}
@@ -1315,96 +1062,6 @@ export function LiveScreen() {
                 </Animated.View>
               )}
 
-            {/* Auto Mode Info Overlay — shown once before first activation */}
-            {showAutoModeInfo && (
-              <Animated.View
-                entering={FadeIn}
-                exiting={FadeOut}
-                className="absolute inset-0 z-50 items-center justify-center px-6 bg-charcoal/60"
-              >
-                <Pressable
-                  className="absolute inset-0"
-                  onPress={() => setShowAutoModeInfo(false)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Dismiss auto mode info"
-                />
-                <Animated.View
-                  entering={SlideInDown.springify()}
-                  className="rounded-3xl p-8 shadow-2xl mx-6"
-                  style={{
-                    backgroundColor: colors.background,
-                    borderWidth: 1,
-                    borderColor: colors.border,
-                  }}
-                >
-                  <View className="flex-row items-center gap-2 mb-3 justify-center">
-                    <Zap size={20} color={colors.primary} />
-                    <Text style={{ color: colors.foreground }} className="text-xl font-semibold">
-                      Auto Mode
-                    </Text>
-                  </View>
-                  <Text style={{ color: colors.foreground }} className="mb-5 text-center leading-5">
-                    When auto mode is on, Eura uses your camera to detect and photograph clothing
-                    items you hold up. Photos are only saved when you choose to add them to your
-                    closet.
-                  </Text>
-                  <View className="gap-3 mb-6">
-                    <View className="flex-row items-start gap-3">
-                      <Text style={{ color: colors.primary }} className="text-base">
-                        {"•"}
-                      </Text>
-                      <Text style={{ color: colors.foreground }} className="flex-1 text-sm">
-                        Your camera feed is analyzed to detect new items
-                      </Text>
-                    </View>
-                    <View className="flex-row items-start gap-3">
-                      <Text style={{ color: colors.primary }} className="text-base">
-                        {"•"}
-                      </Text>
-                      <Text style={{ color: colors.foreground }} className="flex-1 text-sm">
-                        Nothing is stored unless you add it to your closet
-                      </Text>
-                    </View>
-                    <View className="flex-row items-start gap-3">
-                      <Text style={{ color: colors.primary }} className="text-base">
-                        {"•"}
-                      </Text>
-                      <Text style={{ color: colors.foreground }} className="flex-1 text-sm">
-                        Tap the lightning bolt again to stop at any time
-                      </Text>
-                    </View>
-                  </View>
-                  <View className="items-center">
-                    <TouchableOpacity
-                      onPress={async () => {
-                        try {
-                          await AsyncStorage.setItem("eura_auto_mode_info_v1", "true");
-                        } catch {}
-                        setShowAutoModeInfo(false);
-                        const result = toggleAutoMode();
-                        if (result === "not_connected") {
-                          Alert.alert(
-                            "Not Connected",
-                            "Connect to Eura first before enabling auto mode.",
-                          );
-                        } else if (result === "not_ready") {
-                          Alert.alert("Hold On", "Eura is still loading. Try again in a moment.");
-                        }
-                      }}
-                      className="w-full rounded-full h-12 items-center justify-center shadow-lg"
-                      style={{ backgroundColor: colors.primary }}
-                      accessibilityRole="button"
-                      accessibilityLabel="Got it, enable auto mode"
-                    >
-                      <Text style={{ color: colors.primaryForeground }} className="font-semibold">
-                        Got It
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </Animated.View>
-              </Animated.View>
-            )}
-
             {/* Conversation Bubbles (voice mode transcript) */}
             {interactionMode === "voice" && conversation.length > 0 && (
               <ScrollView
@@ -1446,22 +1103,6 @@ export function LiveScreen() {
                 </View>
               </Animated.View>
             )}
-            {interactionMode === "voice" && videoError && (
-              <Animated.View entering={FadeIn} className="absolute top-36 left-6 right-6 z-10">
-                <View className="bg-orange-500/90 rounded-xl p-4">
-                  <Text className="text-white text-center">Video: {videoError}</Text>
-                  <TouchableOpacity
-                    onPress={() => setVideoError(null)}
-                    className="mt-2 bg-white/20 rounded px-3 py-1"
-                    accessibilityRole="button"
-                    accessibilityLabel="Retry video"
-                  >
-                    <Text className="text-white text-center text-sm">Retry</Text>
-                  </TouchableOpacity>
-                </View>
-              </Animated.View>
-            )}
-
             {/* Bottom Controls — voice mode only */}
             {interactionMode === "voice" && (
               <View className="absolute bottom-0 left-0 right-0 pb-12 pt-24 z-10">
@@ -1480,7 +1121,18 @@ export function LiveScreen() {
                     Tap the orb to connect with Eura
                   </Text>
                 )}
-                {connectionStatus === "connected" && (
+                {isShowingEura && (
+                  <Animated.View entering={FadeIn} exiting={FadeOut} className="items-center mb-4">
+                    <View
+                      className="flex-row items-center gap-2 px-4 py-2 rounded-full"
+                      style={{ backgroundColor: withAlpha(colors.primary, 0.25) }}
+                    >
+                      <ActivityIndicator color="#A2A7F2" size="small" />
+                      <Text className="text-[#F7F6F3] text-sm">Eura's looking...</Text>
+                    </View>
+                  </Animated.View>
+                )}
+                {connectionStatus === "connected" && !isShowingEura && (
                   <Text className="text-center text-[#E6E5E1]/50 mb-4 px-6">
                     {agentState === "listening"
                       ? "I'm listening..."
@@ -1531,120 +1183,30 @@ export function LiveScreen() {
                     onPress={handleConnect}
                     audioLevel={audioLevel}
                   />
-                  {hasLiveStarted ? (
+                  {/* Both sockets, not just voice: the photo rides the sidecar, so offering a
+                      camera before the sidecar is up would hand her a photo with nowhere to go. */}
+                  {connectionStatus === "connected" && isSidecarConnected ? (
                     <TouchableOpacity
-                      onPress={toggleVideo}
+                      onPress={handleOpenCamera}
                       style={{
                         width: 48,
                         height: 48,
                         borderRadius: 24,
-                        backgroundColor: isVideoEnabled
-                          ? "rgba(255, 255, 255, 0.15)"
-                          : "rgba(239, 68, 68, 0.25)",
+                        backgroundColor: "rgba(255, 255, 255, 0.15)",
                         alignItems: "center",
                         justifyContent: "center",
                       }}
                       accessibilityRole="button"
-                      accessibilityLabel={isVideoEnabled ? "Turn off camera" : "Turn on camera"}
+                      accessibilityLabel="Show Eura something"
+                      accessibilityHint="Opens the camera so you can take a photo for Eura"
                     >
-                      {isVideoEnabled ? (
-                        <Video color="#F7F6F3" size={22} />
-                      ) : (
-                        <VideoOff color="#EF4444" size={22} />
-                      )}
+                      <CameraIcon color="#F7F6F3" size={22} />
                     </TouchableOpacity>
                   ) : (
                     <View style={{ width: 48, height: 48 }} />
                   )}
                 </View>
-                {/* Capture row */}
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    marginTop: 24,
-                    paddingHorizontal: 40,
-                  }}
-                >
-                  <TouchableOpacity
-                    onPress={handlePickFromGallery}
-                    disabled={!capture.canCapture || !isVideoEnabled}
-                    style={{
-                      width: 48,
-                      height: 48,
-                      borderRadius: 12,
-                      backgroundColor: "rgba(255, 255, 255, 0.12)",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      opacity: capture.canCapture && isVideoEnabled ? 1 : 0.4,
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Pick photo from gallery"
-                  >
-                    <ImagePlus color="#F7F6F3" size={22} />
-                  </TouchableOpacity>
-                  <View style={{ flex: 1 }} />
-                  <TouchableOpacity
-                    onPress={handleCapture}
-                    disabled={!capture.canCapture || !isVideoEnabled}
-                    style={{
-                      width: 72,
-                      height: 72,
-                      borderRadius: 36,
-                      backgroundColor: "#F7F6F3",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderWidth: 3,
-                      borderColor: "rgba(255, 255, 255, 0.3)",
-                      opacity: capture.canCapture && isVideoEnabled ? 1 : 0.4,
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Capture photo"
-                    accessibilityHint="Take a photo to add to your closet"
-                  >
-                    <View
-                      style={{
-                        width: 60,
-                        height: 60,
-                        borderRadius: 30,
-                        backgroundColor: "#F7F6F3",
-                        borderWidth: 2,
-                        borderColor: "rgba(13, 13, 15, 0.15)",
-                      }}
-                    />
-                  </TouchableOpacity>
-                  <View style={{ flex: 1 }} />
-                  <TouchableOpacity
-                    onPress={() => flipCamera()}
-                    disabled={!isVideoEnabled}
-                    style={{
-                      width: 48,
-                      height: 48,
-                      borderRadius: 24,
-                      backgroundColor: "rgba(255, 255, 255, 0.12)",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      opacity: isVideoEnabled ? 1 : 0.4,
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Flip camera"
-                  >
-                    <SwitchCamera color="#F7F6F3" size={22} />
-                  </TouchableOpacity>
-                </View>
               </View>
-            )}
-
-            {/* Photo Filmstrip - shows captured thumbnails (both modes, including auto-capture) */}
-            {capture.photos.length > 0 && (
-              <PhotoFilmstrip
-                photos={capture.photos}
-                onRemovePhoto={capture.removePhoto}
-                onShowEura={handleShowEura}
-                onClear={capture.clearPhotos}
-                isAutoStable={isAutoStable}
-              />
             )}
 
             {/* Outfit Carousel (loading + preview + save/schedule) */}
@@ -1750,6 +1312,18 @@ export function LiveScreen() {
               )}
           </SafeAreaView>
         </GestureDetector>
+
+        {/* The camera — the only time it exists. On screen means on. */}
+        {interactionMode === "voice" && isCameraOpen && (
+          <CameraInvocationSheet
+            onShowEura={handleShowEuraPhoto}
+            onClose={handleCloseCamera}
+            invitedByEura={invitedByEura}
+            agentState={agentState}
+            isAudioEnabled={isAudioEnabled}
+            onToggleAudio={toggleAudio}
+          />
+        )}
       </View>
     </View>
   );

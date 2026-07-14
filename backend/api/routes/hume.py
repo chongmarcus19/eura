@@ -105,6 +105,27 @@ class SessionManager:
     def get(self, session_id: str) -> Optional[Session]:
         return self._sessions.get(session_id)
 
+    def live_for_user(self, user_id: str) -> Optional[Session]:
+        """The session that actually holds the phone's WebSocket.
+
+        There are TWO Session objects per user and only one of them can talk to the phone:
+
+          - the SIDECAR's, keyed by Hume's chatId — this is the one the phone connected to, and the
+            only one with `websocket` set;
+          - the CLM's, keyed by the controller's server-minted UUID — created by get_or_create on
+            the coaching path, and it has NO socket.
+
+        So anything the coaching path wants to PUSH to the phone (e.g. camera_invoke) must be routed
+        through here. Sending on the CLM's own `session` silently drops the message — Session.send
+        logs "No WebSocket connected" and returns False, and the feature just quietly doesn't work.
+        """
+        if not user_id:
+            return None
+        for s in self._sessions.values():
+            if s.is_connected and s.user_id == user_id:
+                return s
+        return None
+
     def remove(self, session_id: str) -> None:
         if session_id in self._sessions:
             del self._sessions[session_id]
@@ -169,6 +190,23 @@ async def handle_inbound(session: Session, message: dict) -> None:
     elif msg_type == "visualize_outfit":
         logger.info(f"[{session.session_id}] Visualize request: {len(message.get('item_ids', []))} items")
 
+    elif msg_type == "camera_feedback":
+        # What the phone knows about the camera and Eura can't: whether it can be opened at all
+        # (permission), and whether the user turned down a look. The SILENT no matters as much as
+        # the spoken one — a user who opens the camera and closes it without showing her has
+        # declined, and without this she'd never know and would happily ask again.
+        controller = _get_or_create_controller(session.user_id) if session.user_id else None
+        if controller is None:
+            return
+        if "available" in message:
+            available = bool(message["available"])
+            controller.state.camera_available = available
+            # Granting permission later should un-silence her — a reversed no is not a no.
+            logger.info(f"[{session.session_id}] Camera {'available' if available else 'UNAVAILABLE'}")
+        if message.get("declined"):
+            controller.state.camera_declined = True
+            logger.info(f"[{session.session_id}] User declined the camera — Eura will stop offering")
+
     else:
         logger.warning(f"[{session.session_id}] Unknown message type: {msg_type}")
 
@@ -193,7 +231,18 @@ async def handle_binary(session: Session, data: bytes) -> None:
 
         spawn_closet_ingest(session, payload)
     elif msg_type == BINARY_ADD_TO_CONTEXT:
-        logger.info(f"[{session.session_id}] Add to context: {len(payload)} bytes")
+        # Explicit-invocation frame ("rate me" / "look at this"): fan the one frame out — set it on
+        # the controller so the rate-me scorer has a photo, and run the CV read to populate
+        # cv_context for the next coaching turn (+ ingest). No-op on the CV half unless
+        # CLOSET_INGEST_ENABLED. See controller/closet_ingest.spawn_invocation_frame.
+        logger.info(f"[{session.session_id}] Invocation frame (add to context): {len(payload)} bytes")
+        from controller.closet_ingest import spawn_invocation_frame
+
+        # get-or-CREATE: the user may show Eura a photo before they've said a word, and the
+        # controller is otherwise only born on a spoken turn. A plain .get() returns None there and
+        # the frame is dropped on the floor — she'd then answer about a photo she never got.
+        controller = _get_or_create_controller(session.user_id) if session.user_id else None
+        spawn_invocation_frame(session, controller, payload)
     else:
         logger.warning(f"[{session.session_id}] Unknown binary type: {msg_type:#x}")
 
@@ -362,6 +411,35 @@ def _get_mira_controller_class():
     return _MiraController
 
 
+def _get_or_create_controller(user_id: str, session_id: str | None = None):
+    """The per-user controller, created on first use.
+
+    Cached by USER_ID, not session_id — Hume mints a fresh chatId on every reconnect, and keying on
+    that would spawn a new controller each time and lose all in-session state.
+
+    Both doors into a session call this: a spoken turn (the CLM path) and an EXPLICIT-INVOCATION
+    camera frame (``handle_binary``/``0x03``). The camera door matters — a user can show Eura a
+    photo before ever speaking, and a plain ``_controllers.get()`` would hand back None there and
+    silently drop the frame, leaving her to answer about a photo she never received.
+
+    ``session_id`` is only consulted when creating; a server-minted UUID is the norm (see
+    `_finalize_session_end`), so callers with nothing meaningful to pass can omit it.
+    """
+    cached = _controllers.get(user_id)
+    if cached is not None:
+        return cached
+
+    MiraController = _get_mira_controller_class()
+    controller = MiraController(
+        user_id=user_id,
+        session_id=session_id or str(uuid.uuid4()),
+        modality="voice",
+    )
+    controller.init_fsm()
+    _controllers[user_id] = controller
+    return controller
+
+
 def _strip_hume_emotions(text: str) -> str:
     """Strip Hume's prosody/emotion annotations from user text.
 
@@ -395,8 +473,6 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     location is a "lat,lon" string parsed from the CLM query params (or None),
     used to resolve weather/season ambient context for the coaching rules.
     """
-    MiraController = _get_mira_controller_class()
-
     user_text = ""
     for msg in reversed(messages):
         if msg.get("role") == "user":
@@ -440,7 +516,7 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         logger.warning(f"No authenticated user_id — using fallback '{user_id}'")
 
     # Resolve session_id. Reuse the cached controller's session_id when we
-    # have one so memory writes (raw_session_logs, conversational_entries,
+    # have one so memory writes (raw_session_logs, closet_items heard rows,
     # distilled_sessions) all key off a single UUID across Hume reconnects —
     # Hume mints a fresh chatId on each reconnect which otherwise fragments
     # the memory pipeline into single-turn sessions.
@@ -460,11 +536,7 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     # chatId on every reconnect, which would create a new controller and
     # lose all in-session state (FSM, conversation history, coaching context).
     controller_status = "reused" if cached is not None else "new"
-    if cached is None:
-        controller = MiraController(user_id=user_id, session_id=session_id, modality="voice")
-        controller.init_fsm()
-        _controllers[user_id] = controller
-    controller = _controllers[user_id]
+    controller = _get_or_create_controller(user_id, session_id)
 
     # Proactive ambient context (board #319 item 6 / audit Cluster A). Resolves
     # weather + calendar_season into state.context so the coaching rules that READ
@@ -480,7 +552,12 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         f"[PIPELINE] stage=session_init | session={session_id} | user={user_id} | "
         f"controller={controller_status} | modality=voice"
     )
-    cv_context = session.latest_cv_context if hasattr(session, "latest_cv_context") else None
+    # What the camera last saw on the body, stashed on the shared controller by an invocation
+    # frame's ingest read (controller/closet_ingest). The controller is cached by user_id, so it
+    # survives Hume reconnects — unlike the transient WS Session. get_fresh_cv_context ages it out
+    # after CV_CONTEXT_MAX_AGE_SECONDS so a look seen early isn't styled against a whole session
+    # later; None (Voice Mode / stale / no camera read) -> the coaching prompt renders "nothing".
+    cv_context = controller.state.get_fresh_cv_context()
 
     # Await the full response — no filler. Hume concatenates all SSE chunks
     # into one TTS utterance, so streaming filler + response produces garbled
@@ -500,6 +577,24 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         response_text = result.get("response", "")
     else:
         response_text = result or ""
+
+    # Eura asked to LOOK. The controller already stripped her marker out of the text (so it can
+    # never reach TTS) and left the decision on state. Push it to the phone BEFORE streaming her
+    # words: TTS lags the wire, so the camera rises just as she starts saying "let me see" rather
+    # than a beat after she's finished. She opens the camera — never the shutter.
+    #
+    # Route via live_for_user, NOT this function's `session`. That one is keyed by the controller's
+    # UUID and has no websocket — sending on it drops the message on the floor, which is exactly
+    # what shipped: she said "let me see" and the camera never opened.
+    if getattr(controller.state, "camera_invoked", False):
+        live = sessions.live_for_user(user_id)
+        if live is not None:
+            logger.info(f"[{session_id}] Eura invoked the camera -> pushing to sidecar {live.session_id}")
+            await live.send({"type": "camera_invoke"})
+        else:
+            # She asked to see and there's no phone listening. Not fatal — she still said the words —
+            # but it means the camera won't open, so make it loud rather than silent.
+            logger.warning(f"[{session_id}] Eura invoked the camera but NO live sidecar for user={user_id}")
 
     words = response_text.split(" ")
     for i, word in enumerate(words):

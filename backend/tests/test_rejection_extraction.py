@@ -7,7 +7,6 @@ Tests cover:
 - _validate_extraction normalizes/clamps fields
 - _deep_merge_taste appends to lists, merges dicts
 - Voice flow wiring (_log_voice_outcome fires extraction)
-- REST flow wiring (record_outfit_outcome fires extraction)
 - Confidence threshold gating (>= 0.6 writes taste, < 0.5 audit-only)
 - _check_outcome_signal return type unchanged (regression)
 - Fire-and-forget failure doesn't block outcome logging

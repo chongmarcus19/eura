@@ -180,9 +180,14 @@ def build_live_sandbox(
     from eura_mcp.profiles import slug_to_uuid
     from services.closet.profile import DbProfileReader
     from services.sim.harness.sandbox import Sandbox
-    from services.sim.harness.state_store import DEFAULT_STORE_DIR, JsonStateStore
+    from services.sim.harness.state_store import DEFAULT_STORE_DIR, DbStateStore, JsonStateStore
 
     frozen = FrozenReplay(frozen_dir or (Path(DEFAULT_STORE_DIR).parent / "sandbox_frozen"), replay=replay)
+
+    # CD #294 "DB later" is now: persist the sandbox ledger to the DB by DEFAULT so it survives a
+    # Railway redeploy (the local fixtures dir is ephemeral there). An explicit `store_dir` still
+    # opts into local JSON for a fully-offline run; the sandbox driver is identical either way.
+    state_store = JsonStateStore(store_dir) if store_dir is not None else DbStateStore()
 
     # The real ingest seams (segmenter/embed/fetch/insert) are USER-AGNOSTIC — the closures take
     # uid/item as args and never close over the constructor's user_id — so one deps dict serves
@@ -191,7 +196,7 @@ def build_live_sandbox(
     # first use — does NOT pay the ~100s FASHN/FashionCLIP load. Only `show` (or `prewarm`) triggers
     # it; the MCP server background-prewarms it so no tool call blocks on the model load.
     sandbox = Sandbox(
-        state_store=JsonStateStore(store_dir or DEFAULT_STORE_DIR),
+        state_store=state_store,
         reset_fn=mcp_server.reset,
         seed_fn=mcp_server.set_profile,
         send_fn=mcp_server.send_message,

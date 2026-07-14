@@ -2183,44 +2183,6 @@ class ClosetDatabase:
             cursor.execute("SELECT product_id FROM mart_bookmarks WHERE user_id = %s", (user_id,))
             return [row["product_id"] for row in cursor.fetchall()]
 
-    # ==================== MART ANALYTICS ====================
-
-    def insert_mart_events(self, user_id: str, events: list) -> int:
-        """
-        Batch-insert mart analytics events.
-
-        Args:
-            user_id: UUID of the user (from auth, trusted)
-            events: List of dicts with event_type, product_id, gap_id, metadata, timestamp
-
-        Returns:
-            Number of rows inserted.
-        """
-        if not events:
-            return 0
-        with self.get_connection() as conn:
-            cursor = conn.cursor()
-            values = []
-            params = []
-            for e in events:
-                values.append("(%s, %s, %s, %s, %s, COALESCE(%s::timestamptz, NOW()))")
-                params.extend(
-                    [
-                        user_id,
-                        e["event_type"],
-                        e["product_id"],
-                        e.get("gap_id"),
-                        Json(e.get("metadata", {})),
-                        e.get("timestamp"),
-                    ]
-                )
-            query = (
-                "INSERT INTO mart_events (user_id, event_type, product_id, gap_id, metadata, created_at) "
-                "VALUES " + ", ".join(values)
-            )
-            cursor.execute(query, params)
-            return cursor.rowcount
-
     # ==================== WARDROBE INTEGRATION ====================
 
     def get_item_outfit_counts(self, user_id: str) -> list[dict]:

@@ -1,0 +1,11 @@
+-- Drop the retired `conversational_entries` table (Wave 3 convergence item ②).
+--
+-- History: created in migration 027 as a wardrobe-OWNERSHIP store, then superseded by
+-- `closet_items source='heard'` (PR #308 moved the heard writer there). Its last reader —
+-- taste-identity synthesis (controller/taste_context.py::_fetch_recent_conversational_for_identity)
+-- — was repointed to `closet_items source='heard'` in this same change, so the table now has
+-- ZERO readers and ZERO production writers. Drop it.
+--
+-- Idempotent (IF EXISTS) so this is safe to re-run. `linked_closet_item_id` referenced
+-- closet_items but nothing references conversational_entries, so no dependent FKs block the drop.
+DROP TABLE IF EXISTS conversational_entries;

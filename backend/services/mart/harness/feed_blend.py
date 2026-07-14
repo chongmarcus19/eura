@@ -522,6 +522,10 @@ async def build_blended_feed(
             link_resolver=link_resolver,
             use_vision=use_vision,
             vision_fn=vision_fn,
+            # CD #207 P0-C for looks: the same reaction signals that rotate WHICH looks appear
+            # (assemble_blend toward/away below) now also shape each look's PIECES — a rejected
+            # brand is dropped from the role candidates instead of surviving into the set.
+            mart_signals=profile.get("mart_signals") or {},
         )
         grade = None
         if grade_looks:

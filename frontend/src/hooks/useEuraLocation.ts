@@ -54,6 +54,18 @@ async function loadCachedLocation(): Promise<EuraLocation | null> {
   }
 }
 
+/**
+ * Imperative one-shot read of the cached location, bypassing the hook's async
+ * state hydration. Pure AsyncStorage read — NEVER prompts and never fetches new
+ * coords. For call sites (voice connect, conversation start) that fire before a
+ * component-level `useEuraLocation()` would have hydrated, so they can't rely on
+ * the hook's `location` state being populated yet. Returns null when there's no
+ * fresh cached fix (absent, stale >30d, or permission never granted).
+ */
+export async function readCachedLocation(): Promise<EuraLocation | null> {
+  return loadCachedLocation();
+}
+
 async function saveCachedLocation(loc: EuraLocation): Promise<void> {
   try {
     await AsyncStorage.setItem(STORAGE_KEY_LOCATION, JSON.stringify(loc));

@@ -236,3 +236,66 @@ def has_suggestion_language(text: str) -> bool:
     """True if `text` (Eura's prior turn) contained recommendation language (Pass 22).
     The safety net for the opinion-hold gate: no prior suggestion → no opinion to hold."""
     return bool(text) and bool(_SUGGESTION_RE.search(text))
+
+
+# ---------------------------------------------------------------------------
+# CAMERA INVOCATION — Eura asking to LOOK.
+#
+# This is NOT a keyword scan, and that's the whole point. Whether to look is a
+# JUDGEMENT about the conversation — do I actually need eyes here, have they
+# already told me no, is this a hypothetical outfit that doesn't exist yet — and
+# judgement is the model's job, not a regex's. So Eura *emits* the marker as part
+# of her reply and we read her decision, rather than pattern-matching her prose
+# and guessing at her intent.
+#
+# The controller strips the marker before the text is ever spoken or displayed
+# (see mira_controller.process_user_request), so it can never reach TTS.
+#
+# One source of truth: prod turns the flag into an open-the-camera signal, and the
+# MCP build loop reads the SAME flag. Sim and prod agree by construction — not
+# because they share a heuristic, but because they both read the model's decision.
+#
+# DELIBERATELY no regex fallback. A fallback would catch the turns where she asks
+# to look but forgets the marker — and in doing so would MASK the miss rate, which
+# is the exact number the build loop exists to drive down. A silent safety net here
+# would make the sim look healthy while her judgement stayed bad.
+# ---------------------------------------------------------------------------
+CAMERA_INVOCATION_MARKER = "[LOOK]"
+
+_CAMERA_MARKER_RE = re.compile(r"\s*\[\s*LOOK\s*\]\s*", re.I)
+
+
+def strip_camera_invocation(text: str) -> tuple[str, bool]:
+    """Pull Eura's camera-invocation marker out of her reply.
+
+    Returns ``(clean_text, invoked)``. The marker must NEVER survive into what the user hears or
+    reads, so this runs on the FINAL response text for both doors (voice CLM + text chat).
+    """
+    if not text or not isinstance(text, str):
+        return text, False
+    if not _CAMERA_MARKER_RE.search(text):
+        return text, False
+    cleaned = _CAMERA_MARKER_RE.sub(" ", text)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned, True
+
+
+# Detection-only (never opens the camera): did she ASK to look but emit no marker? That's a MISS —
+# she asks to see and nothing happens, the "ask into a void" this feature exists to kill. It can
+# happen if she forgets the marker, or if a token limit truncates it off the end of her reply.
+#
+# This does NOT rescue the turn — deliberately. A fallback that opened the camera anyway would mask
+# the miss rate, which is the exact number the build loop exists to drive down. It only makes the
+# miss VISIBLE, the same way detect_capability_leaks logs without rewriting.
+_ASKED_TO_LOOK_RE = re.compile(
+    r"(let me (see|look|have a look)|show me|see how it|turn the camera|can i see (it|this|that)"
+    r"|need to see (it|this|that))",
+    re.I,
+)
+
+
+def asked_to_look_without_marker(text: str, invoked: bool) -> bool:
+    """True when her words asked to see but no [LOOK] marker came with them."""
+    if invoked or not text:
+        return False
+    return bool(_ASKED_TO_LOOK_RE.search(text))

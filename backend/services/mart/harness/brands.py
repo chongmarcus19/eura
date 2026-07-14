@@ -195,8 +195,18 @@ def _brand_from_retailer_title(title: str) -> str:
     return guess
 
 
+def _brand_field(p: Any, name: str) -> str:
+    """Read `name` off a harness engine `Product` (attributes) OR a feed entry dict — so
+    `resolve_brand` works on both the shop/feed object path AND a feed post-select product dict.
+    A bare `getattr` on a dict returns the default and silently blanks the brand, so the
+    isinstance branch is load-bearing."""
+    v = p.get(name) if isinstance(p, dict) else getattr(p, name, "")
+    return v or ""
+
+
 def resolve_brand(p: Any) -> str:
-    """Replace the retailer-as-brand with the real brand.
+    """Replace the retailer-as-brand with the real brand. Accepts a `Product` object OR a feed
+    product dict (see `_brand_field`).
 
     (a) brand-graph match on the title -> canonical full_name; (b) else, when the raw source is
     a KNOWN RETAILER (R3 P4) or a bare DOMAIN (FIX 3), a title proper-noun guess (display-only);
@@ -205,7 +215,7 @@ def resolve_brand(p: Any) -> str:
     Pure + side-effect free given `p` (reads `.title`/`.source`). Callers assign the result back
     onto `p.brand` (Product is a non-frozen dataclass) BEFORE dedup / max_per_brand read it.
     """
-    title = (getattr(p, "title", "") or "").strip()
+    title = _brand_field(p, "title").strip()
     if title:
         try:
             from services.fashion.brand_graph import get_brand_graph
@@ -217,7 +227,7 @@ def resolve_brand(p: Any) -> str:
                     return name
         except Exception:
             pass  # brand graph is best-effort enrichment, never fatal
-    source = (getattr(p, "source", "") or "").strip()
+    source = _brand_field(p, "source").strip()
     # Recover the real brand from the title when the fallback would otherwise be a retailer:
     # R3 P4 known-retailer display-name FIRST (its own single-token-aware extractor), then the
     # narrower P8 FIX 3 bare-domain path (unchanged). Either miss -> raw source (no worse today).

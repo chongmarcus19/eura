@@ -16,6 +16,7 @@ import { AppState, AppStateStatus } from "react-native";
 import NativeAudio, { type AudioEventPayload } from "../../modules/audio";
 import { ensureValidToken } from "../services/api/auth.service";
 import { API_BASE_URL } from "../services/api/config";
+import { readCachedLocation } from "./useEuraLocation";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 export type AgentState = "idle" | "listening" | "thinking" | "speaking";
@@ -37,6 +38,13 @@ interface UseHumeEVIReturn {
 
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
+
+  /**
+   * Inject a user turn into the live EVI session. Hume routes it to our CLM exactly like a spoken
+   * turn, so this is what makes Eura react out loud after the camera hands her a photo.
+   * Returns false when the socket isn't open (caller decides whether to retry/ignore).
+   */
+  sendUserInput: (text: string) => boolean;
 
   // Emotion data from user's voice (bonus feature from Hume)
   userEmotions: Record<string, number> | null;
@@ -130,8 +138,17 @@ export function useHumeEVI(): UseHumeEVIReturn {
         throw new Error("Microphone permission denied");
       }
 
-      // Build WebSocket URL with API key and config
-      const wsUrl = `${HUME_EVI_WS_URL}?api_key=${HUME_API_KEY}&config_id=${HUME_CONFIG_ID}`;
+      // Build WebSocket URL with API key and config. Hume forwards socket query
+      // params through to our custom language model endpoint, so append the cached
+      // lat/lon — the backend CLM reads them (parse_location) to resolve weather.
+      // Read imperatively (not via hook state) so the mount-time pre-connect doesn't
+      // race the location cache's async hydration. Omitted when there's no fresh
+      // cached fix (permission denied / not yet asked / stale).
+      let wsUrl = `${HUME_EVI_WS_URL}?api_key=${HUME_API_KEY}&config_id=${HUME_CONFIG_ID}`;
+      const loc = await readCachedLocation();
+      if (loc) {
+        wsUrl += `&lat=${loc.latitude.toFixed(4)}&lon=${loc.longitude.toFixed(4)}`;
+      }
       const ws = new WebSocket(wsUrl);
 
       ws.onopen = async () => {
@@ -223,6 +240,13 @@ export function useHumeEVI(): UseHumeEVIReturn {
     setChatGroupId(null);
   }, []);
 
+  const sendUserInput = useCallback((text: string): boolean => {
+    const ws = wsRef.current;
+    if (ws?.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify({ type: "user_input", text }));
+    return true;
+  }, []);
+
   const toggleAudio = useCallback(() => {
     const newState = !isAudioEnabled;
     setIsAudioEnabled(newState);
@@ -268,6 +292,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
     toggleAudio,
     connect,
     disconnect,
+    sendUserInput,
     userEmotions,
     chatId,
     chatGroupId,

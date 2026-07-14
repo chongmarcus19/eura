@@ -9,10 +9,19 @@ import asyncio
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from services.closet.confidence import HEARD_DEFAULT
 from services.memory import conversational_entry_service as ces
+
+
+@pytest.fixture(autouse=True)
+def _stub_text_embedder(monkeypatch):
+    """Keep these offline: never load FashionCLIP. Default to a deterministic fake 512-d vector so
+    the heard-embedding path is exercised without the model."""
+    monkeypatch.setattr(ces, "safe_text_embedding", lambda text: [0.01] * 512)
 
 
 class _FakeCursor:
@@ -92,6 +101,20 @@ def test_owned_mention_writes_heard_closet_row():
     assert row["last_referenced_at"] is not None
     assert row["semantic_data"]["heard"] is True
     assert row["semantic_data"]["normalized_text"] == "navy blazer"
+    # heard items are now vector-searchable — a real FashionCLIP text_embedding is written
+    assert row["text_embedding"] is not None and len(row["text_embedding"]) == 512
+
+
+def test_heard_embedding_degrades_to_null_without_model(monkeypatch):
+    """When CV weights are absent the embedder returns None; the heard row is still written, with
+    a NULL text_embedding (mig 042 permits it) — extraction must never fail for lack of a model."""
+    monkeypatch.setattr(ces, "safe_text_embedding", lambda text: None)
+    db, _ = _run(
+        "I picked up a navy blazer last week",
+        [{"text": "navy blazer", "item_type": "blazer", "confidence": 0.9}],
+    )
+    assert len(db.added) == 1
+    assert db.added[0]["text_embedding"] is None
 
 
 def test_missing_item_type_still_writes_non_null_category():

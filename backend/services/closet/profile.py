@@ -40,6 +40,11 @@ from services.closet.persist import persist_seen_item
 # that table, see `DbProfileReader.read_preferences` — so this is now a plain constant.)
 STYLE_PREFERENCES_CAP = 20
 
+# Recency window for the conversation-derived signal pipe (Wave 3 item ③): `read_preferences` and
+# `read_rejections` read the most-recent N `distilled_sessions` rows' `preference_facts` +
+# `taste_signals`. A WINDOW, not a ranking — pipe only, no weighting/decay (#327 owns any scoring).
+DISTILLED_SESSION_WINDOW = 10
+
 
 # --------------------------------------------------------------------------- #
 # Pure projection helpers (unit-tested directly)                              #
@@ -75,6 +80,23 @@ def _dedup_ci(terms: Any) -> list[str]:
         seen.add(key)
         out.append(s)
     return out
+
+
+def _as_json_list(value: Any) -> list:
+    """JSONB columns normally arrive already parsed (psycopg2's default typecaster). Be defensive:
+    return a list unchanged, parse a JSON-string into a list, treat anything else as empty. Never
+    raises."""
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        import json
+
+        try:
+            parsed = json.loads(value)
+        except (ValueError, TypeError):
+            return []
+        return parsed if isinstance(parsed, list) else []
+    return []
 
 
 def _iter_str_leaves(value: Any) -> list[str]:
@@ -283,9 +305,9 @@ def update_profile_from_images(
     read_dna = getattr(reader, "read_style_dna", None)
     dna = (read_dna(user_id) if callable(read_dna) else None) or {}
     # Conversation-sourced preferences first, style_dna STYLE terms after, bounded by
-    # STYLE_PREFERENCES_CAP so a large style_preferences blob can't flood the prompt. The live
-    # reader (`DbProfileReader`) supplies NO conversation preferences today — that lane is not yet
-    # wired (PR B); fakes/other readers may still supply them via the Protocol, so the call stays.
+    # STYLE_PREFERENCES_CAP so a large style_preferences blob can't flood the prompt. As of Wave 3
+    # item ③ the live reader (`DbProfileReader`) DOES supply conversation preferences — from
+    # `distilled_sessions.preference_facts` + positive `taste_signals` (pipe only, no weighting).
     preferences = list(reader.read_preferences(user_id) or [])
     preferences += collect_style_preferences(dna.get("style"))[:STYLE_PREFERENCES_CAP]
 
@@ -340,19 +362,66 @@ class DbProfileReader:
             "taste_identity": user.get("taste_identity"),
         }
 
+    def _read_recent_distilled_signals(self, user_id: str) -> tuple[list[str], list[str], list[str]]:
+        """The conversation-derived signal store the feed used to ignore (Wave 3 item ③). Reads the
+        most-recent `DISTILLED_SESSION_WINDOW` `distilled_sessions` rows and returns three flat,
+        most-recent-first string lists:
+          - preference_facts : durable stated preferences (bare strings; mixed polarity by nature)
+          - positive signals : `taste_signals` with direction != 'negative' -> preferences lane
+          - negative signals : `taste_signals` with direction == 'negative' -> rejections lane
+
+        PIPE ONLY: routing is by `taste_signals`' EXPLICIT `direction` field — never scored, ranked,
+        or decayed (that refinement is parked, #327). `preference_facts` are bare strings with no
+        polarity metadata, so they pass through wholesale into the preferences lane; splitting a
+        negated fact ("I hate skinny jeans") out is a #327 concern, not a pipe concern. Degrades to
+        ([],[],[]) on any read/parse error so the feed never fails for a bad signal read."""
+        facts: list[str] = []
+        positive: list[str] = []
+        negative: list[str] = []
+        try:
+            db = self._database()
+            with db.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    """
+                    SELECT preference_facts, taste_signals
+                    FROM distilled_sessions
+                    WHERE user_id = %s
+                    ORDER BY distilled_at DESC
+                    LIMIT %s
+                    """,
+                    (user_id, DISTILLED_SESSION_WINDOW),
+                )
+                rows = cursor.fetchall() or []
+        except Exception:
+            return ([], [], [])
+        for r in rows:
+            for fact in _as_json_list(r.get("preference_facts")):
+                if isinstance(fact, str) and fact.strip():
+                    facts.append(fact.strip())
+            for sig in _as_json_list(r.get("taste_signals")):
+                if not isinstance(sig, dict):
+                    continue
+                text = (sig.get("signal") or "").strip()
+                if not text:
+                    continue
+                if str(sig.get("direction") or "").strip().lower() == "negative":
+                    negative.append(text)
+                else:
+                    positive.append(text)
+        return (facts, positive, negative)
+
     def read_preferences(self, user_id: str) -> list[str]:
-        # The conversation->preferences lane is NOT wired yet, so this returns []. It used to
-        # SELECT from `conversational_entries`, but that table was contracted (migration 027) for
-        # OWNED wardrobe items the user *mentioned* — an ownership store, not a preferences source —
-        # and was superseded by `closet_items source='heard'` (PR #308) with zero production
-        # writers. Reading it into the mart feed's `preferences` lane was a category error. Live
-        # preferences now come solely from `user_style_dna.style_preferences` (folded in by the
-        # caller via `read_style_dna` + `collect_style_preferences`). PR B will wire a faithful
-        # conversation->preferences lane (`distilled_sessions.preference_facts` is the live
-        # conversation-derived preference store the feed currently ignores). Kept on the class so
-        # the `ProfileReader` Protocol contract holds and `update_profile_from_images`' unguarded
-        # `reader.read_preferences(...)` call stays valid for the live path.
-        return []
+        # Wave 3 item ③: the conversation->preferences lane is now WIRED to `distilled_sessions` —
+        # `preference_facts` + POSITIVE `taste_signals` feed the feed's positive `preferences` lane
+        # (need_generator renders it as "Stated preferences"). NEGATIVE `taste_signals` route to
+        # `read_rejections` instead, so a stated dislike never lands in the lean-into lane. This
+        # NEVER touches `conversational_entries` (that ownership-contracted table was dropped in
+        # PR A / migration 049 — it was superseded by `closet_items source='heard'`, PR #308).
+        # Style-DNA STYLE terms are folded in separately by the caller
+        # (`read_style_dna` + `collect_style_preferences`). PIPE ONLY — no weighting/decay (#327).
+        facts, positive, _ = self._read_recent_distilled_signals(user_id)
+        return _dedup_ci(facts + positive)
 
     def read_color_palette(self, user_id: str) -> dict[str, Any] | None:
         db = self._database()
@@ -376,6 +445,11 @@ class DbProfileReader:
             rejections += [*(dislikes.get("items") or []), *(dislikes.get("attributes") or [])]
         if isinstance(colors, dict):
             rejections += [*(colors.get("avoids") or [])]
+        # Wave 3 item ③: NEGATIVE `taste_signals` (distilled_sessions) are dislikes too — route them
+        # to the rejections lane so `taste_signals` has a consumer without a negative ever reaching
+        # the positive preferences lane. Pipe only; degrades to [] on read error.
+        _, _, negative = self._read_recent_distilled_signals(user_id)
+        rejections += negative
         return rejections
 
     def read_style_dna(self, user_id: str) -> dict[str, Any]:

@@ -219,13 +219,14 @@ class TestCapabilityLeakDetector:
     """A3 detection-only backstop — flags camera-reach framings; must NOT flag
     A3-compliant phrasing."""
 
-    def test_show_me_flagged_as_camera_reach(self):
-        leaks = detect_capability_leaks("Show me what you wore today.")
-        assert any(leak["category"] == "camera_reach" for leak in leaks)
+    def test_show_me_is_no_longer_a_leak_she_can_open_the_camera_now(self):
+        # RETIRED with Eura-invokes-camera: "show me" dead-ended when she couldn't open the camera.
+        # She can now (she emits [LOOK] and it opens on the phone), so this is intended behaviour —
+        # flagging it would poison the build-loop's capability_leak metric with her own feature.
+        assert detect_capability_leaks("Show me what you've got on.") == []
 
-    def test_take_a_photo_flagged_as_camera_reach(self):
-        leaks = detect_capability_leaks("Take a photo from the side so I can see the drape.")
-        assert any(leak["category"] == "camera_reach" for leak in leaks)
+    def test_take_a_photo_is_no_longer_a_leak(self):
+        assert detect_capability_leaks("Take a photo from the side so I can see the drape.") == []
 
     def test_compliant_verbal_elicitation_not_flagged(self):
         # A3-compliant: elicits by question, no camera reach.

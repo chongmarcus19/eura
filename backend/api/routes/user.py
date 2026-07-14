@@ -6,11 +6,22 @@ Handles user profile operations and style preferences.
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
+from pydantic import BaseModel
 
 from api.auth import get_current_user
 from api.models import UserModel
 from api.schemas import ApiResponse, UpdateProfileRequest, UpdateStyleProfileRequest
+
+
+class CompleteOnboardingRequest(BaseModel):
+    """Optional body for PUT /user/onboarding-status. `gender` is the onboarding presentation
+    pick ("womenswear"/"menswear"/"both-fluid"); when present it's persisted to the two backend
+    gender reads (convergence Cluster A). Absent/None keeps the endpoint's original no-body
+    behavior — shipped clients that PUT with no body still just mark onboarding complete."""
+
+    gender: str | None = None
+
 
 logger = logging.getLogger(__name__)
 
@@ -299,12 +310,17 @@ async def get_onboarding_status(current_user: dict = Depends(get_current_user)) 
 
 
 @router.put("/onboarding-status", response_model=ApiResponse)
-async def complete_onboarding(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
+async def complete_onboarding(
+    current_user: dict = Depends(get_current_user),
+    body: CompleteOnboardingRequest | None = Body(default=None),
+) -> dict[str, Any]:
     """
     Mark onboarding as complete. Idempotent.
 
     Called when the user finishes or skips through the onboarding flow.
-    Sets onboarding_completed_at = NOW() if not already set.
+    Sets onboarding_completed_at = NOW() if not already set. If the (optional) body carries a
+    `gender`, persist it to the two backend gender reads (convergence Cluster A) — best-effort,
+    so a gender-write hiccup never fails onboarding completion.
     """
     try:
         user_id = current_user["user_id"]
@@ -316,6 +332,13 @@ async def complete_onboarding(current_user: dict = Depends(get_current_user)) ->
                 detail="User not found",
                 headers={"X-Error-Code": "USER_NOT_FOUND"},
             )
+
+        # Persist the onboarding gender pick (additive; absent on shipped no-body clients).
+        if body is not None and body.gender:
+            try:
+                user_model.set_onboarding_gender(user_id, body.gender)
+            except Exception as e:  # non-fatal: completion already succeeded
+                logger.warning(f"set_onboarding_gender failed for {user_id[:8]} (non-critical): {e}")
 
         # Return updated status
         updated_status = user_model.get_onboarding_status(user_id)

@@ -700,7 +700,11 @@ def _apply_source_quality(products: list[Any], *, min_results: int = 3, allow_ba
 def _apply_taste_sourcing(products: list[Product], spec: Any, graph: Any) -> list[Product]:
     """Reorder graph-first, then on-taste, then clean-retailer-first; drop explicit
     rejections. Stable otherwise (equal items keep their original order), so the underlying
-    engine ranking is preserved where nothing distinguishes two results."""
+    engine ranking is preserved where nothing distinguishes two results.
+
+    Accepts `Product` objects (the in-engine feed path) OR result dicts (the look resolver,
+    which runs this pass explicitly on the per-role candidate dicts) — brand/title/source are
+    read via the dict-or-object helpers, so both callers share this one signal implementation."""
     signals = (getattr(spec, "user_context", None) or {}).get("mart_signals") or {}
     toward = signals.get("toward") or []
     away = signals.get("away") or []
@@ -712,7 +716,9 @@ def _apply_taste_sourcing(products: list[Product], spec: Any, graph: Any) -> lis
     if drop:
         drop_norms = [n for d in drop if (n := normalize_tokens(d))]
         kept = [
-            p for p in products if not any(n in normalize_tokens(f"{p.brand} {p.title} {p.source}") for n in drop_norms)
+            p
+            for p in products
+            if not any(n in normalize_tokens(f"{_brand_of(p)} {_title_of(p)} {_src_of(p)}") for n in drop_norms)
         ]
         products = kept or products
 
@@ -722,7 +728,7 @@ def _apply_taste_sourcing(products: list[Product], spec: Any, graph: Any) -> lis
 
     def _key(i: int) -> tuple[bool, int, int, int]:
         p = products[i]
-        hay = normalize_tokens(f"{p.brand} {p.title} {p.source}")
+        hay = normalize_tokens(f"{_brand_of(p)} {_title_of(p)} {_src_of(p)}")
         in_graph = False
         dirs: set[str] = set()
         for strings, td in idx:

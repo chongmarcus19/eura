@@ -25,8 +25,8 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-# The standalone origins the engine emits (gap/affinity/enhancement). Used only for the
-# default `gap_id` fallback; the field's closet-gap meaning is retired (see the doc).
+# The standalone origins the engine emits (gap/affinity/enhancement). Used as the non-null
+# fallback for `origin` when an entry omits it, so the field is always a stable key.
 _DEFAULT_ORIGIN = "affinity"
 
 
@@ -78,32 +78,24 @@ def serialize_item(entry: dict[str, Any]) -> dict[str, Any]:
         "source": entry.get("source"),
         "rating": entry.get("rating"),
         "reviews": entry.get("reviews"),
-        # --- harness-native additive fields (1d renders these) ------------------
-        "origin": entry.get("origin"),
+        # --- harness-native fields (1d renders these) ---------------------------
+        # `origin` is the non-null taste-first replacement for the retired `gap_id`: it keys
+        # the frontend keyExtractor + /mart/events and drives the badge copy (ORIGIN_LABEL).
+        # Falls back to `_DEFAULT_ORIGIN` so it's never null (a null key orphans bookmarks).
+        "origin": entry.get("origin") or _DEFAULT_ORIGIN,
         "rationale": entry.get("rationale"),
         "category": entry.get("category"),
         "need": entry.get("need"),
         "score": entry.get("score"),
         "retailer_url": entry.get("retailer_url"),
-        # --- retired closet-gap fields, KEPT per never-remove (semantics dead) ---
-        # gap_id stays non-null for the frontend keyExtractor + /mart/events; its old
-        # closet-gap-type meaning is retired (1d reads `origin`/`category` instead).
-        "gap_id": entry.get("origin") or _DEFAULT_ORIGIN,
-        "gap_title": entry.get("rationale") or "",
         "gap_category": entry.get("category") or "",
         # Pinned to "starter", NOT "gap": shipped clients fire the retired /mart/feed/item
         # scoring fetch ONLY on mode==="gap" (MartScreen.handleItemPress) — which on a
         # zero-closet user renders a fabricated 0% "Closet Integration" block, and once that
         # endpoint is retired shows a permanent error. "starter" is the safe member of the
-        # frozen "starter"|"gap" union (benign "Wardrobe Essential" copy). 1d reworks the
-        # detail modal to read origin/rationale and drops the mode branch entirely.
+        # frozen "starter"|"gap" union (benign "Wardrobe Essential" copy). The 1d detail modal
+        # reads origin/rationale, so the mode-gated branch is gone (the field stays present).
         "mode": "starter",
-        "integration_score": None,
-        "outfit_unlock_count": None,
-        "best_pairings": [],
-        # `is_favorite_brand` is deliberately omitted (optional in MartProduct, never rendered):
-        # hand-curated favorite brands are a manual-curation surface the product rejects. Brand
-        # affinity is learned implicitly from positive signals — see mart_factory.
     }
 
 

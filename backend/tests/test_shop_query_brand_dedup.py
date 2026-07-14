@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from controller.handlers.chat_handlers import _clean_shop_query
 from services.mart import recommend as rc
 
-
 # --- Part A: query construction ------------------------------------------------------
 
 
@@ -66,6 +65,22 @@ def test_resolve_brand_from_graph():
     # Uniqlo is in the brand graph -> canonical full_name, not the retailer.
     p = FakeProduct(title="Uniqlo Men's Supima Cotton Crew Neck T-Shirt", source="Walmart")
     assert rc._resolve_brand(p) == "Uniqlo"
+
+
+def test_resolve_brand_accepts_a_feed_dict():
+    # The feed passes product DICTS (not Product objects). _resolve_brand must read title/source
+    # off a dict too — a bare getattr would return the default and silently blank the brand.
+    # Same resolution as the object paths above.
+    assert rc._resolve_brand({"title": "Uniqlo Men's Supima Cotton Crew Neck T-Shirt", "source": "Walmart"}) == "Uniqlo"
+    # known-retailer title recovery works on a dict
+    assert rc._resolve_brand({"title": "YETI Camino 20 Carryall", "source": "DICKS Sporting Goods"}) == "YETI"
+    # graph miss + a NON-recovery source -> source preserved (no worse than today). (Huckberry
+    # moved INTO the retailer recovery set in R2 Pass D2, so a Huckberry source now attempts a
+    # title-brand guess instead of being kept as the brand — see the test_d2_*_huckberry_* cases.)
+    assert (
+        rc._resolve_brand({"title": "Some Unknown Maker Waxed Trucker Jacket", "source": "Roamers Supply"})
+        == "Roamers Supply"
+    )
 
 
 def test_resolve_brand_falls_back_to_source_on_graph_miss():

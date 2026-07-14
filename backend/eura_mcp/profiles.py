@@ -5,25 +5,39 @@ coaching prompt render) — see EURA_MCP_IMPLEMENTATION_PLAN.md §2 Gap D:
 
   spec field      -> storage                              -> renders as
   identity.*      -> users.known_facts (flat)             -> "Known facts"
-  preferences[]   -> conversational_entries.text          -> taste-identity synthesis ONLY
   life_context[]  -> distilled_sessions.life_facts        -> "Life context mentioned"
   rejections[]    -> user_style_dna.dislikes_constraints  -> "Explicit dislikes/avoids" (non-negotiable)
   taste_identity  -> users.taste_identity (clean write)   -> TASTE IDENTITY block
+  owns[]          -> closet_items source='heard'          -> "heard" wardrobe + taste-identity synthesis
 
 NB: distilled_sessions.taste_signals is NOT read by the coaching prompt — never
 route a rejection there. lifecycle_state has no DB column; it is stored as an
 INERT sidecar (not read by coaching) pending Marcus's migration.
 
-NB (PR A, 2026-07): `conversational_entries` is now read ONLY by taste-identity
-synthesis (`controller/taste_context.py::_fetch_recent_conversational_for_identity`),
-which consumes it as "the user's own phrasing". It is NO LONGER a mart-feed
-`preferences` source — `services/closet/profile.DbProfileReader.read_preferences`
-stopped reading it (an ownership-contracted table, superseded by
-`closet_items source='heard'`, PR #308). CONSEQUENCE: seeded `preferences[]` reach
-taste-identity synthesis but NOT the shopping feed. The faithful production route
-for "user states a preference" is coaching extraction -> `user_style_dna`
-(silhouette_preferences / color_preferences.gravitates_toward / material_preferences);
-re-homing the seeder to emit that shape is deferred to PR B.
+NB (Wave 3 item ②, 2026-07): `preferences[]` no longer has a seed destination. It
+formerly wrote to `conversational_entries.text` for taste-identity synthesis, but that
+table was dropped (migration 049) after PR #308 superseded it with `closet_items
+source='heard'` and its last reader (taste-identity synthesis) was repointed there. A
+general style-preference phrase ("I love earth tones") is NOT a garment mention, so it
+does not belong in a heard closet_items row — folding it there would misclassify it as
+wardrobe. The faithful production route for "user states a preference" is coaching
+extraction -> `user_style_dna` (silhouette_preferences / color_preferences.gravitates_toward /
+material_preferences); re-homing the seeder to emit that shape is still deferred (PR B).
+Until then a persona's stated taste rides `taste_identity` + `sessions_summary[].preference_facts`
++ `owns[]` (which reaches taste-identity synthesis via the repointed heard reader).
+
+SEEDING FIDELITY (Wave 3 item ①): a seeded persona is now built the same way a real user is,
+so downstream work (feed wiring, refinements) is verifiable on it:
+  - heard items (`owns[]`) carry a REAL FashionCLIP `text_embedding` (512-dim, the joint space
+    prod camera crops embed into) and a tier-anchored `confidence` from `assign_confidence`,
+    not a flat placeholder — see `_write_owned`.
+  - a REAL `source='seen'` track can be built from a folder of persona garment photos via
+    `seed_closet_from_photos`, which drives the exact production camera-ingest pipeline
+    (`controller.closet_ingest.ingest_frame`) — genuine image embeddings + dedup.
+Embeddings degrade to NULL (heard) / a skipped photo (seen) when CV weights / OpenAI are absent
+on the seeding host, so seeding never hard-fails for lack of a model. `distilled_sessions.
+session_embedding` (OpenAI text-embedding-3-small, 1536-dim) stays NULL here — that one is gated
+on the prod OpenAI quota and is the only embedding this seeder does not populate.
 """
 
 from __future__ import annotations
@@ -34,7 +48,10 @@ from pathlib import Path
 
 from psycopg2.extras import Json
 
-from services.clothing_taxonomy import classify_clothing_item
+from services.closet.confidence import assign_confidence
+from services.closet.text_embed import safe_text_embedding as _text_embed  # shared w/ prod heard writer
+from services.clothing_taxonomy import classify_clothing_item, derive_layer_position
+from services.memory.conversational_entry_service import _normalize_heard_name  # prod heard normalizer
 from services.memory.session_memory import load_tier1_memory
 
 from .diagnostics import jsonable
@@ -46,8 +63,18 @@ _NAMESPACE = uuid.UUID("6f1d2e7a-3b9c-5d4e-8a1f-0c2b3d4e5f60")
 _STATE_DIR = Path(__file__).parent / "_profile_state"
 
 # Tables this MCP writes to / clears. Used by reset for a robust wipe that does
-# not depend on FK cascade configuration.
-_SEEDED_TABLES = ("user_style_dna", "conversational_entries", "distilled_sessions")
+# not depend on FK cascade configuration. `closet_items` is included because the seeder
+# now writes both heard (`_write_owned`) and seen (`seed_closet_from_photos`) rows there.
+_SEEDED_TABLES = ("user_style_dna", "distilled_sessions", "closet_items")
+
+
+def _vector_literal(vec: list[float] | None) -> str | None:
+    """Format a vector as the pgvector text literal the `%s::vector` cast consumes
+    ('[0.1,0.2,...]'); None -> NULL. The explicit-cast write mirrors the `::vector` read
+    convention in closet_db and needs no psycopg2 vector adapter registered on the pool."""
+    if not vec:
+        return None
+    return "[" + ",".join(repr(float(x)) for x in vec) + "]"
 
 
 class ProfileError(ValueError):
@@ -186,56 +213,75 @@ def _write_known_facts(cursor, user_uuid: str, identity: dict | None) -> None:
     )
 
 
-def _write_preferences(cursor, user_uuid: str, preferences: list[str] | None) -> None:
-    """spec known_facts.preferences[] -> conversational_entries.text (one row each).
-    The loader reads only the `text` column, so plain strings are enough.
-
-    SCOPE (PR A): `conversational_entries` is now read ONLY by taste-identity synthesis
-    (`controller/taste_context.py::_fetch_recent_conversational_for_identity`), which treats each
-    row as "the user's own phrasing". So seeded preferences reach TASTE-IDENTITY synthesis but NO
-    LONGER the mart feed's `preferences` lane — `services/closet/profile.DbProfileReader.read_preferences`
-    stopped reading this table (it was an ownership-contracted store, superseded by
-    `closet_items source='heard'`, PR #308). This write is intentionally left here: the table is
-    now internally consistent as a persona taste-phrasing channel. Emitting the mart-feed shape
-    (coaching-extraction vocabulary in `user_style_dna`: silhouette_preferences /
-    color_preferences.gravitates_toward / material_preferences) is deferred to PR B."""
-    for text in preferences or []:
-        if not text:
-            continue
-        cursor.execute(
-            """
-            INSERT INTO conversational_entries (user_id, text, item_type, confidence)
-            VALUES (%s, %s, 'seeded_preference', 1.0)
-            """,
-            (user_uuid, str(text)),
-        )
-
-
 def _write_owned(cursor, user_uuid: str, owns: list[str] | None) -> None:
     """spec owns[] -> closet_items `source='heard'` rows (one each). Owned items are the
     "heard" wardrobe track now (single wardrobe table), so declared items render in the
     heard/mentioned bucket with confidence — not hedged-unknown — which is what makes the
-    build-loop substitute path reproducible ("owns a tee, does NOT own a henley"). Seeded at
-    the heard anchor with a fresh last_referenced_at so they read as recent (surfaced, hedged)."""
+    build-loop substitute path reproducible ("owns a tee, does NOT own a henley").
+
+    Wave 3 item ① fidelity: each row now carries a REAL FashionCLIP `text_embedding` (512-dim,
+    same joint space as prod camera crops — so the seeded closet is vector-searchable exactly
+    like a real user's) and a tier-anchored `confidence` from `assign_confidence(source='heard')`
+    rather than a hardcoded 0.6. Seeded at the heard anchor with a fresh last_referenced_at so
+    they read as recent (surfaced, hedged). The embedding is NULL when CV weights are absent.
+
+    Convergence cleanup (re-audit rows #28/#32): the write is now shaped like prod's heard
+    writer (services/memory/conversational_entry_service). It stamps the same `layer_position`
+    (via `derive_layer_position`, so a seeded "navy blazer" occupies the layer slot a real one
+    would — closet coaching keys off it), and dedups on the same normalized name: a repeat
+    mention refreshes recency (bump `last_referenced_at`) instead of inflating the wardrobe with
+    a duplicate row, both within one seed and across re-seeds without a reset."""
+    if not any(owns or []):  # None / [] / all-empty → nothing to write, skip the preload SELECT
+        return
+    heard_confidence = assign_confidence(source="heard")
+    # Cross-session dedup, mirroring prod's _touch_existing_heard: pre-load the normalized names
+    # of the persona's existing ACTIVE heard rows, then touch-or-insert per declared item.
+    cursor.execute(
+        """
+        SELECT semantic_data->>'normalized_text' AS n
+        FROM closet_items
+        WHERE user_id = %s AND source = 'heard' AND lifecycle_state = 'ACTIVE'
+        """,
+        (user_uuid,),
+    )
+    existing = {row["n"] for row in cursor.fetchall() if row.get("n")}
     for text in owns or []:
         if not text:
             continue
+        normalized = _normalize_heard_name(str(text))
+        if normalized in existing:
+            # Repeat mention → refresh recency instead of duplicating (decay resets).
+            cursor.execute(
+                """
+                UPDATE closet_items SET last_referenced_at = NOW()
+                WHERE user_id = %s AND source = 'heard' AND lifecycle_state = 'ACTIVE'
+                  AND semantic_data->>'normalized_text' = %s
+                """,
+                (user_uuid, normalized),
+            )
+            continue
+        existing.add(normalized)
         # closet_items.category is NOT NULL — classify the declared item up to its canonical
-        # category/subcategory (never None) rather than omitting it (which would crash the seed txn).
+        # category/subcategory (never None) rather than omitting it (which would crash the seed txn),
+        # then derive the layer slot the same way prod's heard + seen writers do.
         category, subcategory = classify_clothing_item(str(text))
+        layer_position = derive_layer_position(category, subcategory)
         cursor.execute(
             """
             INSERT INTO closet_items
-                (user_id, name, category, subcategory, source, confidence,
-                 lifecycle_state, last_referenced_at, semantic_data)
-            VALUES (%s, %s, %s, %s, 'heard', 0.6, 'ACTIVE', NOW(), %s)
+                (user_id, name, category, subcategory, layer_position, source, confidence,
+                 lifecycle_state, last_referenced_at, semantic_data, text_embedding)
+            VALUES (%s, %s, %s, %s, %s, 'heard', %s, 'ACTIVE', NOW(), %s, %s::vector)
             """,
             (
                 user_uuid,
                 str(text),
                 category,
                 subcategory,
-                Json({"heard": True, "item_type": "seeded_owned", "normalized_text": str(text).lower().strip()}),
+                layer_position,
+                heard_confidence,
+                Json({"heard": True, "item_type": "seeded_owned", "normalized_text": normalized}),
+                _vector_literal(_text_embed(text)),
             ),
         )
 
@@ -338,7 +384,9 @@ def seed_profile(
 
     `known_facts` is the spec's NESTED shape:
         {identity:{}, preferences:[], life_context:[], rejections:[]}
-    routed per the verified Gap D destination table.
+    routed per the verified Gap D destination table. NB: `preferences` is now INERT —
+    its former store (conversational_entries) was dropped in migration 049; see the module
+    docstring for why folding it into the heard track would misclassify it as wardrobe.
 
     Build-loop fixture fields (all optional, TEST-only — see build-loop spec A.0):
       owns:     declared wardrobe -> closet_items source='heard' (renders in the heard bucket),
@@ -352,7 +400,9 @@ def seed_profile(
 
     kf = known_facts or {}
     identity = kf.get("identity")
-    preferences = kf.get("preferences")
+    # NB: kf["preferences"] no longer has a seed destination — the conversational_entries
+    # table it wrote to was dropped (migration 049); see module docstring. A persona's stated
+    # taste rides taste_identity + sessions_summary[].preference_facts + owns[] instead.
     life_context = kf.get("life_context")
     rejections = kf.get("rejections")
 
@@ -361,7 +411,6 @@ def seed_profile(
         _upsert_user_row(cursor, user_uuid, slug)
         _write_taste_identity(cursor, user_uuid, taste_identity)
         _write_known_facts(cursor, user_uuid, identity)
-        _write_preferences(cursor, user_uuid, preferences)
         _write_owned(cursor, user_uuid, owns)
         _write_rejections(cursor, user_uuid, rejections)
 
@@ -429,6 +478,84 @@ def seed_scenario(
         "resolved_uuid": user_uuid,
         "scenario": read_scenario(user_uuid),
         "status": "scenario_set",
+    }
+
+
+def seed_closet_from_photos(
+    db, pool, slug: str, folder: str, max_items: int = 5, *, _build_deps=None, _ingest_frame=None
+) -> dict:
+    """Build a REAL `source='seen'` closet track for a test persona from a folder of garment
+    photos — the seen-track counterpart to seed_profile's heard track (Wave 3 item ①).
+
+    Each image is run through the EXACT production camera-ingest pipeline
+    (`controller.closet_ingest._build_ingest_deps` -> `ingest_frame` -> `extract_seen_items` ->
+    `persist_seen_item` -> `closet_db.add_seen_item`): real FASHN/SegFormer segmentation, real
+    FashionCLIP IMAGE embeddings, and real dedup-on-add — byte-identical to a live camera invoke.
+    The deps are built ONCE and reused across photos so in-run dedup sees prior sightings.
+
+    Needs, on the seeding host: FashionCLIP + segmentation weights and an OpenAI key for the
+    GPT-4V classify step. Per-image failures (missing weights, OpenAI 429, unreadable file) are
+    caught and reported per photo, never raised — a partial/degraded run still returns a summary.
+    The users row is created if absent, so this runs standalone (photos-only) or after seed_profile.
+
+    `_build_deps` / `_ingest_frame` are TEST seams (same injection idiom as extract_seen_items):
+    default None -> the real `controller.closet_ingest` functions, imported lazily so the CV stack
+    is only pulled in when a photo is actually ingested. Tests inject fakes to exercise the
+    aggregation / per-photo isolation without the heavy pipeline."""
+    require_test_slug(slug)
+    user_uuid = slug_to_uuid(slug)
+
+    exts = {".jpg", ".jpeg", ".png", ".webp"}
+    dir_path = Path(folder)
+    if not dir_path.is_dir():
+        raise ProfileError(f"photos folder not found or not a directory: {folder!r}")
+    images = sorted(p for p in dir_path.iterdir() if p.is_file() and p.suffix.lower() in exts)
+
+    # Ensure the users row exists (photos-only path — no prior seed_profile required).
+    with db.get_connection() as conn:
+        _upsert_user_row(conn.cursor(), user_uuid, slug)
+
+    per_photo: list[dict] = []
+    total_inserted = total_merged = 0
+    if images:
+        # Resolve the ingest seams. Imported HERE (not at module top, and only when there's a
+        # photo to ingest) so the eura_mcp import graph — and the guard/empty-folder paths — stay
+        # free of the heavy CV stack (which spawns a background prewarm thread on import).
+        build_deps = _build_deps
+        ingest_frame = _ingest_frame
+        if build_deps is None or ingest_frame is None:
+            from controller.closet_ingest import _build_ingest_deps as _bd
+            from controller.closet_ingest import ingest_frame as _if
+
+            build_deps = build_deps or _bd
+            ingest_frame = ingest_frame or _if
+
+        deps = build_deps(user_uuid)  # built once, reused so in-run dedup sees prior sightings
+        for img in images:
+            try:
+                summary = ingest_frame(img.read_bytes(), user_id=user_uuid, max_items=max_items, **deps)
+                total_inserted += summary.get("inserted", 0)
+                total_merged += summary.get("merged", 0)
+                per_photo.append(
+                    {
+                        "photo": img.name,
+                        "extracted": summary.get("extracted"),
+                        "inserted": summary.get("inserted"),
+                        "merged": summary.get("merged"),
+                    }
+                )
+            except Exception as e:  # per-photo isolation — a bad frame must not abort the whole run
+                per_photo.append({"photo": img.name, "error": f"{type(e).__name__}: {e}"})
+
+    pool.invalidate(user_uuid)  # next send_message reloads the enriched closet from DB
+    return {
+        "user_id": slug,
+        "resolved_uuid": user_uuid,
+        "photos_found": len(images),
+        "inserted": total_inserted,
+        "merged": total_merged,
+        "per_photo": per_photo,
+        "status": "closet_seeded_from_photos",
     }
 
 

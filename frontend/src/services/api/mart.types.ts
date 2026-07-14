@@ -7,21 +7,6 @@
 // Product Types
 // ============================================
 
-export interface MartPairingItem {
-  id?: string;
-  category: string;
-  color?: string;
-  name?: string;
-  imageUrl?: string;
-  formality?: number;
-}
-
-export interface MartOutfitPairing {
-  score: number;
-  coherence?: number;
-  items: MartPairingItem[];
-}
-
 export interface MartProduct {
   product_id: string;
   title: string;
@@ -33,21 +18,12 @@ export interface MartProduct {
   source: string;
   rating: number | null;
   reviews: number | null;
-  gap_id: string;
-  gap_title: string;
   gap_category?: string;
-  gap_severity?: string;
   mode: "starter" | "gap";
-  integration_score: number | null;
-  viable_outfits?: number;
-  verdict?: string;
-  confidence?: string;
-  outfit_unlock_count: number | null;
-  best_pairings: MartOutfitPairing[];
-  is_favorite_brand?: boolean;
   // Harness-native fields (converged feed). `origin`/`rationale`/`category` are the
   // taste-first replacements for the retired gap_* semantics — read these for copy.
-  origin?: "gap" | "affinity" | "enhancement";
+  // `origin` is required + non-null: it replaced `gap_id` as the keyExtractor / analytics key.
+  origin: "gap" | "affinity" | "enhancement";
   rationale?: string;
   category?: string;
   need?: string;
