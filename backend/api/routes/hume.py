@@ -611,8 +611,10 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         live = sessions.live_for_user(user_id)
         if live is None:
             return False
-        await live.send({"type": "camera_invoke"})
-        return True
+        # Session.send returns False when the socket is gone or the write throws. Honour it —
+        # returning a bare True would record "invoke_pushed" for a message that never left, which
+        # is the #385 shape wearing a green badge.
+        return await live.send({"type": "camera_invoke"})
 
     await settle_camera_invoke(controller, _deliver_to_phone, log_tag=session_id)
 

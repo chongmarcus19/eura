@@ -244,9 +244,27 @@ export function useHumeEVI(): UseHumeEVIReturn {
       };
 
       ws.onclose = () => {
-        console.log("[HumeEVI] Disconnected");
+        // Only reachable when the socket dropped on its OWN — every intentional teardown detaches
+        // this handler first (see teardownSocket). Hume force-closes after 120s of silence (E0714),
+        // so this fires in ordinary use: sit quietly for two minutes with the mic live.
+        //
+        // So END THE CALL. Leaving isSessionActive on would suppress "tap the orb to connect" AND
+        // make the orb hang up instead of reconnect — stranding that user in a phantom call whose
+        // only affordance does the wrong thing. Deliberately NOT auto-resuming: Hume would just
+        // drop us again 120s later, quietly burning minutes on a loop.
+        console.log("[HumeEVI] Disconnected (socket dropped)");
+        audioListenerRef.current?.remove();
+        audioListenerRef.current = null;
+        errorListenerRef.current?.remove();
+        errorListenerRef.current = null;
+        // The socket is gone but the mic is still open — release it, or iOS keeps showing the
+        // recording indicator for a call that no longer exists.
+        NativeAudio.stopRecording().catch(() => {});
+        wsRef.current = null;
         setConnectionStatus("disconnected");
         setAgentState("idle");
+        setIsSessionActive(false);
+        setIsSuspended(false);
       };
 
       wsRef.current = ws;
@@ -293,8 +311,17 @@ export function useHumeEVI(): UseHumeEVIReturn {
     errorListenerRef.current?.remove();
     errorListenerRef.current = null;
 
-    if (wsRef.current) {
-      wsRef.current.close();
+    const ws = wsRef.current;
+    if (ws) {
+      // Detach BEFORE closing, for two reasons. (1) A closing socket's onclose fires a tick later —
+      // possibly after a resume has already opened the NEXT socket — and would stomp "connecting"
+      // back to "disconnected". (2) It makes onclose mean exactly one thing: the call dropped on
+      // its own. Everything intentional is handled right here.
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      ws.close();
       wsRef.current = null;
     }
     await NativeAudio.stopRecording().catch(() => {});
