@@ -7,6 +7,75 @@ on:
     branches: [main]
 
 jobs:
+  # Backstop for .githooks/pre-commit, which only protects people who ran
+  # `git config core.hooksPath .githooks`. See that hook for the full story: on
+  # 2026-07-06, f9a9192 — a commit about the sandbox, on branch fix/sourcer-footwear —
+  # swept the locally-pulled data PRs in alongside nine other files. 74 unvouched brands
+  # and 2 un-vetted fit rules went live for eight days, and the sweep wiped the accessory
+  # curation on the way in (belts hit ZERO brands graph-wide; Eura stopped believing
+  # anyone made a belt).
+  #
+  # The rule: curated fashion data travels ALONE, or on a data-PR branch. Never as a
+  # passenger in a code change.
+  data-guard:
+    name: Curated Data Guard
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Curated data must not ride along with code
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          GUARDED_RE='^backend/services/fashion/data/(brand_graph|entries)\.jsonl$'
+          changed=$(git diff --name-only "$BASE" "$HEAD")
+
+          touched=$(printf '%s\n' "$changed" | grep -E "$GUARDED_RE" || true)
+          if [ -z "$touched" ]; then
+            echo "No curated data touched. OK."
+            exit 0
+          fi
+
+          case "$BRANCH" in
+            brand-graph-update-*|knowledge-rules-update-*)
+              echo "Data-PR branch '$BRANCH' — curated data is the point here. OK."
+              exit 0
+              ;;
+          esac
+
+          # Data changed on a normal branch: allowed only if NOTHING else changed,
+          # so it stays a deliberate, reviewable, data-only diff.
+          others=$(printf '%s\n' "$changed" | grep -vE "$GUARDED_RE" || true)
+          if [ -z "$others" ]; then
+            echo "Curated data changed alone on '$BRANCH' — deliberate and reviewable. OK."
+            exit 0
+          fi
+
+          echo "::error::Curated fashion data is riding along with a code change."
+          {
+            echo ""
+            echo "Curated data touched:"
+            printf '%s\n' "$touched" | sed 's/^/  /'
+            echo ""
+            echo "Alongside these non-data files:"
+            printf '%s\n' "$others" | sed 's/^/  /'
+            echo ""
+            echo "These files are human-vouched (PRs #215 / #246). They must travel ALONE, or on"
+            echo "a brand-graph-update-* / knowledge-rules-update-* branch."
+            echo ""
+            echo "This is almost certainly a local pull of an open data PR swept into an unrelated"
+            echo "commit — exactly how f9a9192 put 74 unvouched brands into production on"
+            echo "2026-07-06 and wiped the accessory curation on the way in."
+          } >&2
+          exit 1
+
   backend-lint:
     name: Backend Lint & Format
     runs-on: ubuntu-latest

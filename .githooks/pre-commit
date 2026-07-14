@@ -1,0 +1,59 @@
+#!/bin/sh
+# Curated fashion data may only be committed on a data-PR branch.
+#
+# WHY THIS EXISTS (2026-07-14):
+# The brand graph and the knowledge rules are human-vouched. The gate is supposed to be
+# "the data PR stays open until we've vouched it" (#215, #246) — and Wahab and Marcus pull
+# those branches locally to work with the data without merging.
+#
+# But brand_edge_merge writes into the TRACKED brand_graph.jsonl in place, so the vouched
+# file and the working file are the same file. On 2026-07-06, f9a9192 — a commit about the
+# sandbox, on branch fix/sourcer-footwear — swept both data files in alongside nine other
+# files. 74 unvouched brands and 2 un-vetted fit rules went live, and the sweep also
+# clobbered the accessory curation from e9bafbf on the way in (belts went to ZERO brands
+# graph-wide; Eura literally stopped believing anyone made a belt).
+#
+# Nobody was careless. The gun was on the table: a `commit -a` on any branch leaks the data.
+# So: the data files are committable ONLY from a branch whose name says that's the point.
+#
+# Install (once, per clone):   git config core.hooksPath .githooks
+# Bypass, if you truly mean it: git commit --no-verify
+
+GUARDED='backend/services/fashion/data/brand_graph.jsonl backend/services/fashion/data/entries.jsonl'
+
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+case "$branch" in
+  brand-graph-update-*|knowledge-rules-update-*) exit 0 ;;
+esac
+
+staged=$(git diff --cached --name-only)
+hit=''
+for f in $GUARDED; do
+  echo "$staged" | grep -qx "$f" && hit="$hit  $f
+"
+done
+[ -z "$hit" ] && exit 0
+
+cat >&2 <<EOF
+
+  BLOCKED: curated fashion data staged on a non-data branch.
+
+$hit
+  You are on '$branch'. These files are human-vouched, and they may only be
+  committed from a branch the tooling creates for exactly that purpose:
+
+      brand-graph-update-*        (open_brand_pr)
+      knowledge-rules-update-*    (open_knowledge_pr)
+
+  This is almost certainly a local pull of the open data PR (#215 / #246) being
+  swept into an unrelated commit. That is how the 2026-07-06 leak happened, and it
+  put 74 unvouched brands into production for eight days.
+
+  To un-stage and carry on:
+
+      git restore --staged $(echo $GUARDED | tr ' ' '\n' | head -1)
+
+  If you genuinely mean to commit vouched data here: git commit --no-verify
+
+EOF
+exit 1

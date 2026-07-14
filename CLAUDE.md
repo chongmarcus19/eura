@@ -91,6 +91,9 @@ Resolved decisions that should shape suggestions and design:
 
 ## Development Commands
 ```bash
+# One-time per clone — enables the curated-data guard (see "Curated data" below)
+git config core.hooksPath .githooks
+
 # Backend
 cd backend && uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
 
@@ -142,6 +145,25 @@ with db.get_connection() as conn:
 Two parallel Eura instances share this EC2 and PostgreSQL:
 - `/home/ubuntu/<founder>/Mira` — Marcus's instance
 - `/home/ubuntu/<founder>/Mira` — cofounder's instance
+
+## Curated data — travels alone, never as a passenger
+`backend/services/fashion/data/brand_graph.jsonl` and `entries.jsonl` are **human-vouched**.
+The vouching gate is that their PRs (`#215`, `#246`) stay open until a human has vetted the
+additions — and both of us pull those branches locally to work with the data without merging.
+
+The trap: `brand_edge_merge` writes into the **tracked** file in place, so the vouched file
+and the working file are the same file. On 2026-07-06, `f9a9192` — a commit about the sandbox,
+on `fix/sourcer-footwear` — swept both data files in alongside nine other files. 74 unvouched
+brands and 2 un-vetted fit rules went live for eight days, and it wiped the accessory curation
+from `e9bafbf` on the way in: `belts` went to **zero brands graph-wide**, so Eura stopped
+believing anyone made a belt.
+
+Two guards now enforce **data travels alone**:
+- `.githooks/pre-commit` — refuses to commit either file unless you're on a
+  `brand-graph-update-*` / `knowledge-rules-update-*` branch. Needs the one-time
+  `git config core.hooksPath .githooks` above.
+- CI job **Curated Data Guard** — backstop for un-installed hooks. Fails any PR where these
+  files change *alongside* non-data files. A data-only diff on any branch is fine.
 
 ## Database Migrations
 SQL files in `backend/migrations/`. Auto-run on startup via `api/main.py` lifespan.
