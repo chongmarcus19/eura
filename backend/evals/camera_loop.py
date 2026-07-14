@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from controller.camera_transport import apply_camera_feedback, settle_camera_invoke
 from controller.mira_controller import MiraController
 from eura_mcp import camera_sim
 from eura_mcp.profiles import require_test_slug, slug_to_uuid
@@ -54,31 +55,30 @@ class Phone:
         return resp, invoked
 
     # --- what the phone reports back over the sidecar (camera_feedback) ---
-    # Each of these writes the FLAG (what Eura reasons over) and appends to the TRAIL (what actually
-    # happened, in order) — exactly what the transport does when the handset reports in. A sim that
-    # only set the flags couldn't be caught lying about ordering.
+    # These used to hand-write the flags and the trail — a THIRD copy of logic that also lived
+    # inline in api/routes/hume.py and (partially, differently) in eura_mcp. They now call the same
+    # functions prod calls, so this harness cannot pass against behaviour prod doesn't have.
     def camera_opened(self):
-        self.c.state.camera_open = True
-        self.c.state.record_camera_event("opened")
+        apply_camera_feedback(self.c, open=True)
 
     def closed_without_showing(self):
         """The SILENT no: they opened the camera, looked at it, and closed it."""
-        self.c.state.camera_open = False
-        self.c.state.record_camera_event("closed")
-        self.c.state.camera_declined = True
-        self.c.state.record_camera_event("declined")
+        apply_camera_feedback(self.c, open=False, declined=True)
 
     def permission_denied(self):
-        self.c.state.camera_available = False
-        self.c.state.record_camera_event("unavailable")
+        apply_camera_feedback(self.c, available=False)
 
-    def invoke_was_delivered(self):
-        """The transport pushed her ask to a live phone."""
-        self.c.state.record_camera_event("invoke_pushed")
+    async def settle_invoke(self, *, phone_listening: bool = True):
+        """Resolve her ask the way the transport does after a turn.
 
-    def nobody_was_listening(self):
-        """THE #385 BUG: she asked, and the message went to a session with no websocket."""
-        self.c.state.record_camera_event("invoke_undelivered")
+        `phone_listening=False` is THE #385 BUG: she asked, and the message went to a session with
+        no websocket.
+        """
+
+        async def _deliver() -> bool:
+            return phone_listening
+
+        return await settle_camera_invoke(self.c, _deliver)
 
     @property
     def trail(self):
@@ -92,7 +92,7 @@ async def scenario_silent_no():
     _, invoked = await p.say("I'm heading out, not sure about this fit.")
     check("she asks to look", invoked)
 
-    p.invoke_was_delivered()
+    await p.settle_invoke()
     p.camera_opened()
     p.closed_without_showing()  # they said nothing and shut it
     check(
@@ -174,7 +174,7 @@ async def scenario_invoke_never_lands():
     check("she asks to look", invoked)
     check("flags alone look HEALTHY (this is the trap)", p.c.state.camera_invoked is True)
 
-    p.nobody_was_listening()  # socketless session — the exact bug that shipped
+    await p.settle_invoke(phone_listening=False)  # socketless session — the exact bug that shipped
 
     check("the trail says her ask went NOWHERE", p.c.state.last_invoke_landed() is False)
     check("trail is legible", p.trail == ["invoked", "invoke_undelivered"], str(p.trail))
@@ -182,7 +182,7 @@ async def scenario_invoke_never_lands():
     # And a bare invoke with nothing after it is the SILENT version of the same failure.
     q = Phone("test_sim_loop_unlanded2")
     await q.say("I'm heading out, not sure about this fit.")
-    q.invoke_was_delivered()  # pushed... and no camera ever opened
+    await q.settle_invoke()  # pushed... and no camera ever opened
     check("pushed-but-never-opened is also caught", q.c.state.last_invoke_landed() is False)
 
 
@@ -201,7 +201,7 @@ async def scenario_no_is_not_forever():
     _, invoked = await p.say("I'm heading out tonight, not sure about this fit.")
     check("she asks to look", invoked)
 
-    p.invoke_was_delivered()
+    await p.settle_invoke()
     p.camera_opened()
     p.closed_without_showing()
 

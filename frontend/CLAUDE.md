@@ -51,8 +51,12 @@ frontend/
 ## Eura Live screen (the flagship)
 - Camera + voice + Eura orb. Connection states (`useHumeEVI.ts`): `disconnected` / `connecting` / `connected` / `error`. Agent states: `idle` / `listening` / `thinking` / `speaking`.
 - **Voice always on** for Eura's response — it's her identity. Subtitles always visible regardless of audio state.
-- Mic mute is manual only (`isAudioEnabled`, defaults `true`) — there is no headphone-detection or automatic audio/subtitle default.
-- Camera defaults **on** (`isVideoEnabled` defaults `true` in `LiveScreen.tsx`) — there is no "DJ mode" (camera-off-by-default) concept in the codebase.
+- **Eura starts OFF.** No connection, no mic, no permission prompt until the user taps the orb — "button-activated voice, not wake word" is structural, not a claim. She used to pre-connect on mount; that was deleted. Don't reintroduce a mount-time `connect()` to save the 2-3s; the orb's `thinking` state covers it.
+- **The mic follows her to the screen.** A live session survives leaving the Live screen (she suggests a jacket, you browse Mart, you come back and she remembers) but *capture* does not — `setMicPaused` mutes on blur and on the swipe to text mode. Her voice still plays while you're away.
+- Mic state is **derived** from two independent off-switches — the user's own mute (`isAudioEnabled`) and the on-screen pause (`micPaused`) — and re-derived via `applyMicState()`, never set directly. Set it directly and the auto-unmute on return silently undoes a mute the user chose. `startRecording()` opens a fresh, unmuted microphone, so `applyMicState()` must run after it.
+- **An idle mic suspends the Hume socket** (`MIC_IDLE_SUSPEND_MS`, 45s). An open EVI socket bills whether or not anyone speaks, so a muted/away user pays for nothing; Hume also force-closes on 120s of silence (`E0714`), so that session was dying anyway — just by surprise. Suspend drops **only the Hume socket**. It must NEVER drop the sidecar: the backend ends a session (distil + evict the per-user controller) when the *sidecar* closes, not when Hume does. Leave the sidecar up and the controller — the whole conversation — survives, so resume is just `connect()` again. Tearing the sidecar down too would fire a distillation LLM call on every idle-out and fragment one conversation into many.
+- **`isSessionActive` is the call; `connectionStatus` is the transport.** They diverge while suspended. Render the call, or a parked user gets told to "tap the orb to connect" mid-conversation. The orb hangs up on `isSessionActive`, not on the socket.
+- Camera is **blind by default** — it exists only while the invocation sheet is open (see `CameraInvocationSheet`). There is no preview and no passive capture.
 
 ## Conventions
 - Functional components only, TypeScript strict mode

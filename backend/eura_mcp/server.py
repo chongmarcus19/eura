@@ -251,6 +251,13 @@ def _stash_shop_results(out: dict, products: list, data: dict) -> str:
 # user_uuid. Test-harness state only; the live controller path is untouched.
 _shop_override: dict[str, bool] = {}
 
+# Is a phone listening on the sidecar? In prod this is `sessions.live_for_user(user_id) is not
+# None`, and when it's None her invoke goes nowhere and the screen stays black — bug #385. The sim
+# had no way to express "no phone", so that bug was structurally unreachable here and only a device
+# could find it. Default True (a handset is normally attached); set_camera(phone_connected=False)
+# reproduces #385 with no hardware.
+_phone_attached: dict[str, bool] = {}
+
 
 @contextlib.contextmanager
 def _shop_config_override(enabled: bool | None):
@@ -380,7 +387,6 @@ async def send_message(
         # rating frame-gate passes and it takes the camera-OFF sequential route to the
         # (monkeypatched) scorer, which returns the scripted read. Restored after the turn.
         _cam_sim = False
-        _cv_context = None
         if camera_result is not None and fsm is not None:
             from eura_mcp import camera_sim
 
@@ -388,11 +394,25 @@ async def send_message(
             camera_sim.enable(camera_result)
             controller.state.set_frame(camera_sim.stub_frame())
             fsm.camera_active = False  # force the sequential scorer path, not the parallel camera-active one
-            # Phase 1: the SAME scripted read that feeds the rate-me scorer also feeds coaching's
-            # cv_context, so a coaching turn is aware of what's on the body (mirrors prod reusing one
-            # vision read for both). None when no read -> coaching stays unaware, as today.
-            _cv_context = camera_sim.cv_context_from_read(camera_result)
+            # The SAME scripted read that feeds the rate-me scorer also feeds coaching's cv_context,
+            # mirroring prod reusing one vision read for both.
+            #
+            # PERSIST it on state (set_cv_context), the way prod's invocation-frame ingest does
+            # (controller/closet_ingest). It used to be handed to process_user_request for THIS turn
+            # only and never written to state, so in the sim a camera read evaporated the instant the
+            # turn ended — while in prod it stays fresh for CV_CONTEXT_MAX_AGE_SECONDS (120s) and
+            # feeds every following turn. Multi-turn "she still remembers the jacket" false-RED'd in
+            # the sim; "she should have forgotten it by now" false-GREEN'd.
+            controller.state.set_cv_context(camera_sim.cv_context_from_read(camera_result))
+            # The photo reached her. Prod records this in spawn_invocation_frame; without it
+            # last_invoke_landed() can't tell "she asked and they showed her" from "she asked into
+            # the void", which is the whole question that trail exists to answer.
+            controller.state.record_camera_event("shown")
             _cam_sim = True
+
+        # Read it back the way prod does (hume.py) — through the freshness window, not from a local.
+        # On a turn with no new read this correctly serves a still-fresh EARLIER one, or None.
+        _cv_context = controller.state.get_fresh_cv_context()
 
         diagnostics.reset_enrichment_routing()
         diagnostics.reset_prompt_capture()
@@ -421,6 +441,18 @@ async def send_message(
             _res_data["products"] = _resolved.get("products") or []
             if _resolved.get("response") and isinstance(result, dict):
                 result["response"] = _resolved["response"]  # narration replaces the bridge for grading
+        # She may have asked to look. In prod the transport now resolves that into what actually
+        # happened to her ask — pushed to a phone, skipped (a camera is already up), or delivered to
+        # nobody (#385). The sim never ran ANY of it, so last_invoke_landed() read False after every
+        # simulated invoke and the #385 shape was unreachable without a device. Same function prod
+        # calls; the only difference is who's on the other end of `deliver`.
+        from controller.camera_transport import settle_camera_invoke
+
+        async def _deliver_to_fake_phone() -> bool:
+            return _phone_attached.get(user_uuid, True)
+
+        await settle_camera_invoke(controller, _deliver_to_fake_phone, log_tag=f"sim:{user_id}")
+
         if _cam_sim:
             from eura_mcp import camera_sim
 
@@ -552,7 +584,7 @@ async def inspect_state(user_id: str) -> dict:
 
 
 @mcp.tool()
-def inspect_camera(user_id: str) -> dict:
+def inspect_camera(user_id: str, modality: str = "voice") -> dict:
     """The camera registers on the LIVE controller — the same ones prod reads.
 
     Returns {invoked_last_turn, available, declined, open}:
@@ -567,8 +599,9 @@ def inspect_camera(user_id: str) -> dict:
     does she back off?
     """
     user_uuid = slug_to_uuid(user_id)
-    st = _send_pool().get(user_uuid, "voice").state
+    st = _send_pool().get(user_uuid, modality).state
     return {
+        "phone_connected": _phone_attached.get(user_uuid, True),
         "invoked_last_turn": bool(getattr(st, "camera_invoked", False)),
         "available": bool(getattr(st, "camera_available", True)),
         "declined": bool(getattr(st, "camera_declined", False)),
@@ -588,37 +621,53 @@ def set_camera(
     available: bool | None = None,
     declined: bool | None = None,
     open: bool | None = None,
+    phone_connected: bool | None = None,
+    modality: str = "voice",
 ) -> dict:
     """PLAY THE PHONE. Set the camera facts Eura can't see for herself, then send the next turn.
 
     In prod these arrive from the handset over the sidecar (`camera_feedback`). Here you set them
-    directly on the same registers, so the multi-turn loop is deterministic and needs no device:
+    directly on the same registers — through the SAME writer prod uses (camera_transport.
+    apply_camera_feedback), so the sim cannot drift from the handset:
 
-      declined=True   -> they turned the look down (spoken, or the silent no: opened and closed it
-                         without showing her). She must stop offering.
-      available=False -> permission denied. She must drop the capability entirely rather than
-                         asking into a void.
-      open=True       -> the camera is on screen. She must not ask again or emit [LOOK] — she'd be
-                         talking over them, and a second camera can't open on top of the first.
+      declined=True        -> they turned the look down (spoken, or the silent no: opened and closed
+                              it without showing her). She must stop offering.
+      available=False      -> permission denied. She must drop the capability entirely rather than
+                              asking into a void.
+      open=True            -> the camera is on screen. She must not ask again or emit [LOOK] — she'd
+                              be talking over them, and a second camera can't open on the first.
+      phone_connected=False-> NOBODY IS LISTENING. Her invoke will be recorded `invoke_undelivered`
+                              and last_invoke_landed() goes False. This is bug #385 — she asks, the
+                              screen stays black — and it was previously impossible to reproduce
+                              without a device.
+
+    `declined` is truthy-only, matching prod: a phone can report a decline and has no way to report
+    an un-decline. (This tool used to be able to set it back to False, letting a scenario walk into
+    a camera invite prod would never produce.) Clear a decline with reset().
+
+    `modality` must match the modality you send_message with — the controller pool is keyed on
+    (user, modality), so writing "voice" registers and then sending a "text" turn used to silently
+    address two different controllers.
 
     Only the args you pass are changed. Returns the registers after the write.
     """
+    # Local import: `controller.camera_transport` runs controller/__init__, which pulls
+    # MiraController + torch. _send_pool() below loads that anyway, so this costs nothing here —
+    # but at module scope it would drag torch into MCP server startup.
+    from controller.camera_transport import apply_camera_feedback
+
     user_uuid = slug_to_uuid(user_id)
-    st = _send_pool().get(user_uuid, "voice").state
-    # Write the flags AND the trail — exactly what the transport does when the handset reports in.
-    # A sim that only set the flags would be a sim that can't be caught lying about ordering.
-    if available is not None:
-        st.camera_available = bool(available)
-        st.record_camera_event("available" if available else "unavailable")
-    if open is not None:
-        st.camera_open = bool(open)
-        st.record_camera_event("opened" if open else "closed")
-    if declined is not None and declined:
-        st.camera_declined = True
-        st.record_camera_event("declined")
-    elif declined is not None:
-        st.camera_declined = False
-    return inspect_camera(user_id)
+    if phone_connected is not None:
+        _phone_attached[user_uuid] = bool(phone_connected)
+    controller = _send_pool().get(user_uuid, modality)
+    apply_camera_feedback(
+        controller,
+        available=available,
+        open=open,
+        declined=declined,
+        log_tag=f"sim:{user_id}",
+    )
+    return inspect_camera(user_id, modality=modality)
 
 
 @mcp.tool()
@@ -627,6 +676,7 @@ def reset(user_id: str) -> dict:
     Also clears the sticky shop override → the next run starts from the env default (off)."""
     try:
         _shop_override.pop(slug_to_uuid(user_id), None)  # run boundary: drop the shop gate override
+        _phone_attached.pop(slug_to_uuid(user_id), None)  # and re-attach the phone for the next run
         return reset_profile(_db, _db_pool(), user_id)
     except ProfileError as e:
         return {"error": str(e)}

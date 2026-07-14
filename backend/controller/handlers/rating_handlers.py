@@ -89,6 +89,18 @@ def _camera_stance(can_look: bool, declined: bool, modality: str = "voice") -> s
             "need more, ask a question. The ONE exception: if THIS turn is about a genuinely "
             "different outfit — they've changed clothes, or they raise another fit — you may ask "
             "once, normally, as if it were the first time. Otherwise do not emit [LOOK].\n\n"
+            # She was SPEAKING this rule aloud — 6/6 on the changed-into-a-suit turn:
+            #   "This is a genuinely different outfit — so I can ask. Let me see it."
+            #   "This IS a different outfit — they've changed into a suit. One ask is fair."
+            # She narrates the decision because the rule above asks her to evaluate a condition, and
+            # she reports the evaluation. She even copied its third person ("they've") and referred
+            # to the user as "they", to their face. camera_loop passed the whole time — it only
+            # checks whether she invoked, not what she said. So: state the criterion, then take her
+            # speech back off it.
+            "That rule is YOURS, not theirs. Never say any of it out loud — not that the outfit is "
+            "'different', not that you 'can ask now', not that it's 'fair'. They cannot hear your "
+            "rules and it is bizarre to narrate them. Just react to what they're wearing and ask to "
+            "see it, in your own voice, exactly as you would have the first time.\n\n"
         )
     # Keep this SPECIFIC. Trimming it to "apply your own rules" halved her recall (6/6 -> 3/6 on
     # camera_judgement): the criteria are what she actually reasons from, and a vague pointer at the
