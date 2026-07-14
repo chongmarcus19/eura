@@ -278,3 +278,24 @@ def strip_camera_invocation(text: str) -> tuple[str, bool]:
     cleaned = _CAMERA_MARKER_RE.sub(" ", text)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned, True
+
+
+# Detection-only (never opens the camera): did she ASK to look but emit no marker? That's a MISS —
+# she asks to see and nothing happens, the "ask into a void" this feature exists to kill. It can
+# happen if she forgets the marker, or if a token limit truncates it off the end of her reply.
+#
+# This does NOT rescue the turn — deliberately. A fallback that opened the camera anyway would mask
+# the miss rate, which is the exact number the build loop exists to drive down. It only makes the
+# miss VISIBLE, the same way detect_capability_leaks logs without rewriting.
+_ASKED_TO_LOOK_RE = re.compile(
+    r"(let me (see|look|have a look)|show me|see how it|turn the camera|can i see (it|this|that)"
+    r"|need to see (it|this|that))",
+    re.I,
+)
+
+
+def asked_to_look_without_marker(text: str, invoked: bool) -> bool:
+    """True when her words asked to see but no [LOOK] marker came with them."""
+    if invoked or not text:
+        return False
+    return bool(_ASKED_TO_LOOK_RE.search(text))

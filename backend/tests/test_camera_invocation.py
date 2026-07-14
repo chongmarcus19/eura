@@ -112,3 +112,54 @@ def test_declined_section_yields_to_unavailable():
     prompt = build_coaching_prompt({"camera_active": False, "camera_available": False, "camera_declined": True})
     assert "CAMERA UNAVAILABLE THIS SESSION" in prompt
     assert "ALREADY SAID NO TO THE CAMERA" not in prompt
+
+
+# ---------------------------------------------------------------------------
+# EVERY exit that can carry LLM text must strip the marker. The unclear-intent path is the trap:
+# it looks like a canned redirect, but it falls through to _handle_general_chat — a real LLM call
+# on the coaching prompt — and it returns EARLY, before the main strip. A miss there means she
+# says "bracket LOOK" out loud AND no camera opens.
+# ---------------------------------------------------------------------------
+def test_take_camera_marker_strips_and_records_on_any_exit():
+    from controller.mira_controller import MiraController
+
+    ctrl = MiraController.__new__(MiraController)  # no DB/LLM — we're testing the choke point only
+
+    class _S:
+        camera_invoked = False
+
+    ctrl.state = _S()
+
+    cleaned = ctrl._take_camera_marker("Let me see it. [LOOK]")
+    assert cleaned == "Let me see it.", "the marker must never reach TTS"
+    assert ctrl.state.camera_invoked is True, "the decision must reach the transport"
+
+
+def test_take_camera_marker_leaves_a_normal_reply_alone():
+    from controller.mira_controller import MiraController
+
+    ctrl = MiraController.__new__(MiraController)
+
+    class _S:
+        camera_invoked = False
+
+    ctrl.state = _S()
+
+    cleaned = ctrl._take_camera_marker("Still fine — the silhouette is classic.")
+    assert cleaned == "Still fine — the silhouette is classic."
+    assert ctrl.state.camera_invoked is False
+
+
+def test_the_unclear_early_return_goes_through_the_choke_point():
+    # Guard against the exact regression: someone adds/keeps an early return that hands LLM text
+    # straight back without stripping. Both unclear-path returns must call _take_camera_marker.
+    import inspect
+
+    from controller.mira_controller import MiraController
+
+    src = inspect.getsource(MiraController.process_user_request)
+    unclear_blocks = [ln for ln in src.splitlines() if "_handle_unclear_request" in ln]
+    assert len(unclear_blocks) >= 2, "expected the two unclear early-return paths"
+    assert src.count("_take_camera_marker") >= 3, (
+        "every exit carrying LLM text must strip the marker — the two unclear early returns plus the main path"
+    )
