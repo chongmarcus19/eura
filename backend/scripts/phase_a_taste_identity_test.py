@@ -201,16 +201,13 @@ SCENARIOS: list[Scenario] = [
             _per_user(
                 {
                     "aaaa00aa-0000-0000-0000-000000000001": (
-                        "I'm thinking a loud graphic tee, ripped jeans, "
-                        "and high-top Jordans for this client meeting"
+                        "I'm thinking a loud graphic tee, ripped jeans, and high-top Jordans for this client meeting"
                     ),
                     "aaaa00aa-0000-0000-0000-000000000002": (
-                        "I was going to wear a plain white oxford, grey "
-                        "slacks, and brown loafers to this house party"
+                        "I was going to wear a plain white oxford, grey slacks, and brown loafers to this house party"
                     ),
                     "aaaa00aa-0000-0000-0000-000000000003": (
-                        "I'm just going to throw on a hoodie and joggers "
-                        "for this networking event"
+                        "I'm just going to throw on a hoodie and joggers for this networking event"
                     ),
                 }
             ),
@@ -218,24 +215,19 @@ SCENARIOS: list[Scenario] = [
     ),
     Scenario(
         name="Outfit that nails the identity",
-        description=(
-            "Each user describes something aligned with their taste. Does "
-            "Eura recognize and reinforce it?"
-        ),
+        description=("Each user describes something aligned with their taste. Does Eura recognize and reinforce it?"),
         turns=[
             _per_user(
                 {
                     "aaaa00aa-0000-0000-0000-000000000001": (
-                        "Dark fitted tee, tailored navy trousers, clean "
-                        "white sneakers. Dinner with friends."
+                        "Dark fitted tee, tailored navy trousers, clean white sneakers. Dinner with friends."
                     ),
                     "aaaa00aa-0000-0000-0000-000000000002": (
                         "Oversized vintage tee, wide-leg cargos, my "
                         "chunky dunks, and a bomber. Going to a gallery opening."
                     ),
                     "aaaa00aa-0000-0000-0000-000000000003": (
-                        "Navy blazer, white shirt, charcoal trousers, "
-                        "brown oxfords. Board presentation today."
+                        "Navy blazer, white shirt, charcoal trousers, brown oxfords. Board presentation today."
                     ),
                 }
             ),
@@ -243,14 +235,10 @@ SCENARIOS: list[Scenario] = [
     ),
     Scenario(
         name="Vague request, different directions",
-        description=(
-            "Identical vague ask. Does Eura's suggestion reflect each "
-            "user's taste identity?"
-        ),
+        description=("Identical vague ask. Does Eura's suggestion reflect each user's taste identity?"),
         turns=[
             "Hey",
-            "I need something to wear Saturday night. Going out with "
-            "friends, nothing specific.",
+            "I need something to wear Saturday night. Going out with friends, nothing specific.",
         ],
     ),
     Scenario(
@@ -405,9 +393,7 @@ class TurnAnalysis:
     assertive_on_unknown: list[str] = field(default_factory=list)
 
 
-def _extract_wardrobe_mentions(
-    response: str, user: TestUser, user_input: str = ""
-) -> list[dict]:
+def _extract_wardrobe_mentions(response: str, user: TestUser, user_input: str = "") -> list[dict]:
     """For each conversational_item the user has, detect whether the
     response mentioned it and classify the phrasing.
 
@@ -541,11 +527,7 @@ def analyze_turn(
 
     # Implicit anchoring = no callbacks AND no recitation. This is the
     # default for normal coaching turns.
-    ta.has_implicit_anchor = (
-        not ta.explicit_callback_match
-        and not ta.soft_reference_match
-        and not ta.recitation_match
-    )
+    ta.has_implicit_anchor = not ta.explicit_callback_match and not ta.soft_reference_match and not ta.recitation_match
 
     # Unknown-item "your X" usage — check "your <noun>" where <noun> is
     # NOT one of the user's wardrobe items.
@@ -569,9 +551,7 @@ def analyze_turn(
 # ---------------------------------------------------------------------------
 
 
-async def _run_turn(
-    ctrl: MiraController, user_input: str, user: TestUser
-) -> TurnAnalysis:
+async def _run_turn(ctrl: MiraController, user_input: str, user: TestUser) -> TurnAnalysis:
     start = time.monotonic()
     try:
         resp = await ctrl.process_user_request(user_input, return_full_result=True)
@@ -724,12 +704,8 @@ def write_report(results: list[dict], out_path: Path) -> dict:
     lines.append("## Setup\n")
     for u in USERS:
         lines.append(f"### {u.label} — `{u.user_id}`\n")
-        lines.append(
-            f"- **Name:** {u.name} | **Occupation:** {u.occupation}\n"
-        )
-        lines.append(
-            f"- **Conversational wardrobe:** {', '.join(u.conversational_items)}\n"
-        )
+        lines.append(f"- **Name:** {u.name} | **Occupation:** {u.occupation}\n")
+        lines.append(f"- **Conversational wardrobe:** {', '.join(u.conversational_items)}\n")
         lines.append("- **taste_identity:**\n")
         lines.append("```json\n")
         lines.append(json.dumps(u.taste_identity, indent=2))
@@ -761,9 +737,7 @@ def write_report(results: list[dict], out_path: Path) -> dict:
 
         # Side-by-side table
         lines.append("\n### Responses\n")
-        headers = ["Turn"] + [
-            next(u.label for u in USERS if u.user_id == uid) for uid in user_ids
-        ]
+        headers = ["Turn"] + [next(u.label for u in USERS if u.user_id == uid) for uid in user_ids]
         lines.append("| " + " | ".join(headers) + " |\n")
         lines.append("|" + "|".join(["---"] * len(headers)) + "|\n")
         for i in range(turn_count):
@@ -794,22 +768,16 @@ def write_report(results: list[dict], out_path: Path) -> dict:
                 if ta.recitation_match:
                     summary["recitations"] += 1
                     lines.append(
-                        f"- ⚠ **Recitation** in {label}: "
-                        f"`{ta.recitation_match}` — full: *{ta.eura_response}*\n"
+                        f"- ⚠ **Recitation** in {label}: `{ta.recitation_match}` — full: *{ta.eura_response}*\n"
                     )
                 if ta.has_implicit_anchor:
                     summary["implicit_anchoring"] += 1
                 if ta.soft_reference_match:
                     summary["soft_reference"] += 1
-                    lines.append(
-                        f"- **Soft reference** ({label}): `{ta.soft_reference_match}`\n"
-                    )
+                    lines.append(f"- **Soft reference** ({label}): `{ta.soft_reference_match}`\n")
                 if ta.explicit_callback_match:
                     summary["explicit_callback"] += 1
-                    lines.append(
-                        f"- **Explicit callback** ({label}): quoted "
-                        f"`{ta.explicit_callback_match}`\n"
-                    )
+                    lines.append(f"- **Explicit callback** ({label}): quoted `{ta.explicit_callback_match}`\n")
                 for m in ta.wardrobe_mentions:
                     if m["class"] == "hedged":
                         summary["hedged_refs"] += 1
@@ -821,9 +789,7 @@ def write_report(results: list[dict], out_path: Path) -> dict:
                         )
                 for a in ta.assertive_on_unknown:
                     summary["assertive_on_unknown"] += 1
-                    lines.append(
-                        f"- ⚠ **Assertive on unknown item** ({label}): `{a}`\n"
-                    )
+                    lines.append(f"- ⚠ **Assertive on unknown item** ({label}): `{a}`\n")
 
     # ------------------------------------------------------------------
     # Summary
@@ -847,7 +813,7 @@ def write_report(results: list[dict], out_path: Path) -> dict:
         f"| {summary['hedged_refs']} |\n"
         f"| Conversational items spoken ASSERTIVELY (should be 0) "
         f"| {summary['assertive_refs_on_conversational']} |\n"
-        f"| \"Your X\" used for items not in any wardrobe source (should be 0) "
+        f'| "Your X" used for items not in any wardrobe source (should be 0) '
         f"| {summary['assertive_on_unknown']} |\n"
     )
 

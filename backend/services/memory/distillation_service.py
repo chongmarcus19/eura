@@ -165,9 +165,7 @@ async def distill_session_async(session_id: str, user_id: str):
             )
             return
 
-        transcript = "\n".join(
-            [f"User: {t['user_turn']}\nEura: {t['eura_response']}" for t in turns]
-        )
+        transcript = "\n".join([f"User: {t['user_turn']}\nEura: {t['eura_response']}" for t in turns])
 
         summary = await llm.analyze_with_text_async(
             prompt=transcript,

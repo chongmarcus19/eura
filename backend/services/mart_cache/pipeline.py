@@ -197,7 +197,9 @@ def _cutout_passes_quality(png_bytes: bytes, product_id: str) -> bool:
             return False
 
         if coverage > _MAX_ALPHA_COVERAGE:
-            logger.debug(f"cutout {product_id[:8]}: alpha coverage too high ({coverage:.1%}, bg removal may have failed) — rejected")
+            logger.debug(
+                f"cutout {product_id[:8]}: alpha coverage too high ({coverage:.1%}, bg removal may have failed) — rejected"
+            )
             return False
 
         return True
@@ -333,15 +335,11 @@ async def cache_mart_results(
                 attrs = await _tag_product(image_url, result.get("title", ""))
                 if attrs.get("single_garment") is False:
                     rejected_multi += 1
-                    logger.info(
-                        f"rejected multi-garment photo: {result.get('title', '')[:60]}"
-                    )
+                    logger.info(f"rejected multi-garment photo: {result.get('title', '')[:60]}")
                     continue
                 if attrs.get("inappropriate_content") is True:
                     skipped += 1
-                    logger.info(
-                        f"rejected inappropriate content: {result.get('title', '')[:60]}"
-                    )
+                    logger.info(f"rejected inappropriate content: {result.get('title', '')[:60]}")
                     continue
 
             # New product — embed + insert

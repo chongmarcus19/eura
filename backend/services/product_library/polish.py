@@ -144,8 +144,12 @@ _FASHN_CATEGORY_TO_CLASSES: dict[str, list[int]] = {
 
 # If category unknown or not mapped, extract all clothing classes.
 _FASHN_ALL_CLOTHING = [
-    _FASHN_CLASS_TOP, _FASHN_CLASS_DRESS, _FASHN_CLASS_SKIRT,
-    _FASHN_CLASS_PANTS, _FASHN_CLASS_LEFT_SHOE, _FASHN_CLASS_RIGHT_SHOE,
+    _FASHN_CLASS_TOP,
+    _FASHN_CLASS_DRESS,
+    _FASHN_CLASS_SKIRT,
+    _FASHN_CLASS_PANTS,
+    _FASHN_CLASS_LEFT_SHOE,
+    _FASHN_CLASS_RIGHT_SHOE,
 ]
 
 _fashn_model = None
@@ -203,9 +207,7 @@ def polish_image_bytes_fashn(image_bytes: bytes, category: str | None = None) ->
 
         seg_map = model.predict(img_np)
 
-        target_classes = _FASHN_CATEGORY_TO_CLASSES.get(
-            (category or "").lower(), _FASHN_ALL_CLOTHING
-        )
+        target_classes = _FASHN_CATEGORY_TO_CLASSES.get((category or "").lower(), _FASHN_ALL_CLOTHING)
         mask = np.zeros(seg_map.shape[:2], dtype=np.uint8)
         for cls_id in target_classes:
             mask = np.maximum(mask, (seg_map == cls_id).astype(np.uint8) * 255)

@@ -88,10 +88,12 @@ async def run_cv_pipeline(frame_data: bytes, user_id: str) -> dict:
                     embedding = generate_image_embedding(cutout_pil)
                     emb_list = embedding.tolist() if hasattr(embedding, "tolist") else list(embedding)
 
-                    results.append({
-                        "category": item.category,
-                        "embedding": emb_list,
-                    })
+                    results.append(
+                        {
+                            "category": item.category,
+                            "embedding": emb_list,
+                        }
+                    )
                 except Exception as e:
                     logger.warning(f"Failed to embed segment {item.category}: {e}")
                     results.append({"category": item.category, "embedding": None})
@@ -130,9 +132,7 @@ async def run_cv_pipeline(frame_data: bytes, user_id: str) -> dict:
                         (emb, user_id, emb),
                     )
                     matches = cursor.fetchall()
-                    all_matches.extend(
-                        [dict(m) for m in matches if m.get("similarity", 0) > 0.7]
-                    )
+                    all_matches.extend([dict(m) for m in matches if m.get("similarity", 0) > 0.7])
             return all_matches
 
         closet_matches = await asyncio.to_thread(_sync_match_closet)

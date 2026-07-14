@@ -154,8 +154,7 @@ async def cleanup_and_retag(dry_run: bool = False):
             aesthetic = attrs.get("aesthetic", "?")
             formality = attrs.get("formality", "?")
             logger.info(
-                f"  [{item['category']:10s}] aesthetic={aesthetic:12s} "
-                f"formality={formality} {item['name'][:40]}"
+                f"  [{item['category']:10s}] aesthetic={aesthetic:12s} formality={formality} {item['name'][:40]}"
             )
             tagged += 1
 
@@ -190,7 +189,6 @@ SEED_QUERIES: list[tuple[str, str]] = [
     ("shoes", "mens nike dunk low sneakers"),
     ("outerwear", "mens varsity bomber jacket"),
     ("outerwear", "mens oversized denim jacket"),
-
     # === MINIMALIST ===
     ("top", "mens plain white fitted t shirt"),
     ("top", "mens gray merino wool crew neck sweater"),
@@ -203,7 +201,6 @@ SEED_QUERIES: list[tuple[str, str]] = [
     ("shoes", "mens suede desert boots sand"),
     ("outerwear", "mens black minimal overcoat wool"),
     ("outerwear", "mens navy bomber jacket minimal"),
-
     # === CLASSIC ===
     ("top", "mens light blue oxford button down shirt"),
     ("top", "mens navy polo shirt ralph lauren"),
@@ -216,7 +213,6 @@ SEED_QUERIES: list[tuple[str, str]] = [
     ("shoes", "mens oxford dress shoes brown"),
     ("outerwear", "mens navy blazer classic fit"),
     ("outerwear", "mens cable knit cardigan cotton"),
-
     # === EDGY ===
     ("top", "mens black motorcycle tee graphic"),
     ("top", "mens distressed band tee vintage"),
@@ -228,7 +224,6 @@ SEED_QUERIES: list[tuple[str, str]] = [
     ("shoes", "mens black chelsea boots pointed"),
     ("outerwear", "mens black leather biker jacket"),
     ("outerwear", "mens black denim jacket distressed"),
-
     # === PREPPY ===
     ("top", "mens pastel pink polo shirt"),
     ("top", "mens striped rugby shirt"),
@@ -239,7 +234,6 @@ SEED_QUERIES: list[tuple[str, str]] = [
     ("shoes", "mens white tennis sneakers leather"),
     ("outerwear", "mens navy quilted vest"),
     ("outerwear", "mens cotton crewneck sweater cable knit"),
-
     # === ATHLEISURE ===
     ("top", "mens performance tee dri-fit black"),
     ("top", "mens zip up hoodie athletic"),
@@ -249,7 +243,6 @@ SEED_QUERIES: list[tuple[str, str]] = [
     ("shoes", "mens running shoes nike black"),
     ("shoes", "mens adidas ultraboost sneakers"),
     ("outerwear", "mens windbreaker jacket lightweight"),
-
     # === RUGGED ===
     ("top", "mens flannel shirt plaid red"),
     ("top", "mens henley shirt waffle knit"),
@@ -259,7 +252,6 @@ SEED_QUERIES: list[tuple[str, str]] = [
     ("shoes", "mens hiking boots waterproof"),
     ("outerwear", "mens waxed cotton jacket field"),
     ("outerwear", "mens sherpa lined denim jacket"),
-
     # === BOHEMIAN ===
     ("top", "mens linen shirt relaxed fit white"),
     ("top", "mens embroidered peasant shirt"),
@@ -268,7 +260,6 @@ SEED_QUERIES: list[tuple[str, str]] = [
     ("shoes", "mens leather sandals brown"),
     ("shoes", "mens suede ankle boots tan"),
     ("outerwear", "mens open knit cardigan"),
-
     # === SMART-CASUAL ===
     ("top", "mens unstructured button down linen"),
     ("top", "mens merino polo slim fit"),
@@ -295,12 +286,12 @@ async def seed_catalog(dry_run: bool = False) -> int:
     rejected = 0
     total_queries = len(SEED_QUERIES)
 
-    logger.info(f"\n{'='*60}")
+    logger.info(f"\n{'=' * 60}")
     logger.info(f"SEEDING CATALOG: {total_queries} queries across 9 aesthetics")
-    logger.info(f"{'='*60}")
+    logger.info(f"{'=' * 60}")
 
     for i, (cat, query) in enumerate(SEED_QUERIES):
-        logger.info(f"\n[{i+1}/{total_queries}] [{cat}] {query}")
+        logger.info(f"\n[{i + 1}/{total_queries}] [{cat}] {query}")
 
         try:
             results = svc.search_products(query=query, max_results=3)
@@ -330,9 +321,7 @@ async def seed_catalog(dry_run: bool = False) -> int:
                 inserted += len(picked)
                 continue
 
-            summary = await cache_mart_results(
-                picked, db, category_hint=cat, embed=True, tag=True, polish=True
-            )
+            summary = await cache_mart_results(picked, db, category_hint=cat, embed=True, tag=True, polish=True)
             inserted += summary["inserted"]
             rejected += summary.get("rejected_multi", 0)
 
@@ -346,12 +335,9 @@ async def seed_catalog(dry_run: bool = False) -> int:
         # Rate limit SerpAPI (free tier: 100/month)
         await asyncio.sleep(1.0)
 
-    logger.info(f"\n{'='*60}")
-    logger.info(
-        f"SEED COMPLETE: {inserted} inserted, {rejected} rejected (multi-garment), "
-        f"{skipped} skipped"
-    )
-    logger.info(f"{'='*60}")
+    logger.info(f"\n{'=' * 60}")
+    logger.info(f"SEED COMPLETE: {inserted} inserted, {rejected} rejected (multi-garment), {skipped} skipped")
+    logger.info(f"{'=' * 60}")
     return inserted
 
 
@@ -406,7 +392,7 @@ async def main():
     dist = cur.fetchall()
     conn.close()
 
-    logger.info(f"\n{'='*60}")
+    logger.info(f"\n{'=' * 60}")
     logger.info("FINAL CATALOG STATE")
     logger.info(f"  Total active: {r['total']}")
     logger.info(f"  With aesthetic tag: {r['tagged']}")

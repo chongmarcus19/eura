@@ -154,7 +154,9 @@ async def main():
         score_delta = abs(float(gpt.get("score", 0)) - float(gem.get("score", 0)))
         latency_delta = float(gpt.get("latency_ms", 0)) - float(gem.get("latency_ms", 0))
         print(f"  Score: gpt-4o={gpt.get('score')}  gemini={gem.get('score')}  delta={score_delta:.1f}")
-        print(f"  Latency: gpt-4o={gpt.get('latency_ms', 0):.0f}ms  gemini={gem.get('latency_ms', 0):.0f}ms  (gpt is {latency_delta:.0f}ms {'slower' if latency_delta > 0 else 'faster'})")
+        print(
+            f"  Latency: gpt-4o={gpt.get('latency_ms', 0):.0f}ms  gemini={gem.get('latency_ms', 0):.0f}ms  (gpt is {latency_delta:.0f}ms {'slower' if latency_delta > 0 else 'faster'})"
+        )
         if score_delta <= 1:
             print(f"  ✓ Scores within ±1 threshold")
         else:

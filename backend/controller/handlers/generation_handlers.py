@@ -29,14 +29,8 @@ def _cold_start_fallback_line(occasion: str | None) -> str:
     apologize softly and keep the conversation moving so we don't pretend the
     user didn't already tell us what they're doing."""
     if not occasion or occasion.strip().lower() == "casual":
-        return (
-            "Tell me the occasion and I'll build from there — "
-            "wedding, dinner, office is a different read each time."
-        )
-    return (
-        f"Let me try that {occasion} read again — "
-        "any colors or pieces you're drawn to?"
-    )
+        return "Tell me the occasion and I'll build from there — wedding, dinner, office is a different read each time."
+    return f"Let me try that {occasion} read again — any colors or pieces you're drawn to?"
 
 
 class GenerationHandlersMixin:
@@ -69,20 +63,54 @@ class GenerationHandlersMixin:
         # on word boundaries is important so "chinos" doesn't match "chi",
         # etc. — use split-and-check to keep the regex surface simple.
         categories = {
-            "blazer", "suit", "jacket", "coat", "cardigan", "vest",
-            "shirt", "button-down", "oxford", "polo", "tee", "t-shirt",
-            "top", "crewneck", "sweatshirt", "hoodie", "sweater", "knit",
-            "pants", "trousers", "slacks", "chinos", "jeans", "shorts",
-            "cargos", "joggers", "sweatpants",
-            "shoes", "sneakers", "loafers", "boots", "oxfords", "dunks",
-            "heels", "flats", "sandals",
-            "dress", "skirt", "jumpsuit", "romper",
-            "hat", "cap", "belt", "tie", "scarf", "watch",
+            "blazer",
+            "suit",
+            "jacket",
+            "coat",
+            "cardigan",
+            "vest",
+            "shirt",
+            "button-down",
+            "oxford",
+            "polo",
+            "tee",
+            "t-shirt",
+            "top",
+            "crewneck",
+            "sweatshirt",
+            "hoodie",
+            "sweater",
+            "knit",
+            "pants",
+            "trousers",
+            "slacks",
+            "chinos",
+            "jeans",
+            "shorts",
+            "cargos",
+            "joggers",
+            "sweatpants",
+            "shoes",
+            "sneakers",
+            "loafers",
+            "boots",
+            "oxfords",
+            "dunks",
+            "heels",
+            "flats",
+            "sandals",
+            "dress",
+            "skirt",
+            "jumpsuit",
+            "romper",
+            "hat",
+            "cap",
+            "belt",
+            "tie",
+            "scarf",
+            "watch",
         }
-        tokens = {
-            w.strip(".,;:!?\"'()[]").lower()
-            for w in lower.replace("/", " ").split()
-        }
+        tokens = {w.strip(".,;:!?\"'()[]").lower() for w in lower.replace("/", " ").split()}
         return len(tokens & categories) >= 2
 
     async def _handle_outfit_generation(self, params: dict, user_input: str, context: dict) -> dict:
@@ -115,10 +143,7 @@ class GenerationHandlersMixin:
             # or style, or a prior vibe signal captured this session.
             in_session = self.fsm.in_session_state if self.fsm is not None else {}
             has_vibe = bool(
-                params.get("formality")
-                or params.get("style")
-                or in_session.get("formality")
-                or in_session.get("style")
+                params.get("formality") or params.get("style") or in_session.get("formality") or in_session.get("style")
             )
             # Skip the vibe gate when the user's message already describes
             # a specific outfit — they're asking for a read on what they've
@@ -420,9 +445,8 @@ class GenerationHandlersMixin:
             # user mentioned this session. Without those, the coaching prompt
             # will invent ownership ("those dark-wash jeans you like") because
             # it's trying to sound warm. Force generic phrasing instead.
-            known_items_count = (
-                len(coaching_ctx.get("wardrobe_knowledge") or [])
-                + len(coaching_ctx.get("items_mentioned_this_session") or [])
+            known_items_count = len(coaching_ctx.get("wardrobe_knowledge") or []) + len(
+                coaching_ctx.get("items_mentioned_this_session") or []
             )
             ownership_rule = (
                 "You MAY reference items they've told you they own, but only "
@@ -455,9 +479,7 @@ class GenerationHandlersMixin:
                 temperature=0.7,
                 system_message=system_msg,
             )
-            response = (
-                result.get("response", "") if isinstance(result, dict) else str(result)
-            ).strip().strip('"')
+            response = (result.get("response", "") if isinstance(result, dict) else str(result)).strip().strip('"')
             if not response or len(response) < 10:
                 # Phase A §1.6: no more hardcoded prescriptive fallback outfit.
                 # If the LLM returned nothing usable, pick a fallback that
@@ -554,16 +576,12 @@ class GenerationHandlersMixin:
                 temperature=0.7,
                 system_message=system_msg,
             )
-            narrated = (
-                result.get("response", "") if isinstance(result, dict) else str(result)
-            ).strip().strip('"')
+            narrated = (result.get("response", "") if isinstance(result, dict) else str(result)).strip().strip('"')
             # Guard: if the LLM returns empty or something obviously broken, fall back.
             if not narrated or len(narrated) < 15:
                 return base_response
             # Log both side-by-side at debug — useful while iterating on the prompt.
-            logger.debug(
-                "Coaching narration:\n  BEFORE: %s\n  AFTER:  %s", base_response[:150], narrated[:150]
-            )
+            logger.debug("Coaching narration:\n  BEFORE: %s\n  AFTER:  %s", base_response[:150], narrated[:150])
             # Preserve score metadata (optional outcome prompts etc.) by suffixing the
             # narrated version rather than fully replacing — but only if base had
             # trailing hint material ("Would you rock this?") that belongs on the end.

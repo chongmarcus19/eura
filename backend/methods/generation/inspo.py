@@ -53,14 +53,38 @@ _CATEGORY_TO_LAYER: dict[str, str] = {
 }
 
 # Rough color→tone mapping for items that don't have explicit tone
-_WARM_COLORS = frozenset({
-    "red", "orange", "yellow", "gold", "coral", "salmon", "peach",
-    "rust", "burgundy", "maroon", "tan", "camel", "brown", "terracotta",
-})
-_COOL_COLORS = frozenset({
-    "blue", "navy", "teal", "cyan", "mint", "lavender", "purple",
-    "violet", "indigo", "slate",
-})
+_WARM_COLORS = frozenset(
+    {
+        "red",
+        "orange",
+        "yellow",
+        "gold",
+        "coral",
+        "salmon",
+        "peach",
+        "rust",
+        "burgundy",
+        "maroon",
+        "tan",
+        "camel",
+        "brown",
+        "terracotta",
+    }
+)
+_COOL_COLORS = frozenset(
+    {
+        "blue",
+        "navy",
+        "teal",
+        "cyan",
+        "mint",
+        "lavender",
+        "purple",
+        "violet",
+        "indigo",
+        "slate",
+    }
+)
 
 
 def _infer_tone(color: str) -> str:
@@ -181,7 +205,12 @@ _GENERIC_ROTATION_PROMPTS = [
 # Aesthetic → rotation variants. When a user's style_dna says "streetwear",
 # we rotate through streetwear-flavored prompts instead of generic ones.
 _AESTHETIC_ROTATIONS: dict[str, list[str]] = {
-    "minimalist": ["clean minimalist casual", "minimalist smart casual", "minimalist elevated everyday", "minimalist monochrome"],
+    "minimalist": [
+        "clean minimalist casual",
+        "minimalist smart casual",
+        "minimalist elevated everyday",
+        "minimalist monochrome",
+    ],
     "streetwear": ["relaxed streetwear", "elevated street style", "sporty street casual", "streetwear layered look"],
     "classic": ["classic casual", "classic smart casual", "classic date night", "classic preppy weekend"],
     "bohemian": ["bohemian casual", "boho relaxed weekend", "bohemian layered look", "boho elevated everyday"],
@@ -305,9 +334,7 @@ _CONTEXT_FORMALITY_ADJUSTMENTS: list[tuple[str, int]] = [
 # Inverted index: rotation prompt → aesthetic. O(1) lookup instead of
 # iterating every (aesthetic, variants) pair per prompt.
 _PROMPT_TO_AESTHETIC: dict[str, str] = {
-    prompt: aesthetic
-    for aesthetic, variants in _AESTHETIC_ROTATIONS.items()
-    for prompt in variants
+    prompt: aesthetic for aesthetic, variants in _AESTHETIC_ROTATIONS.items() for prompt in variants
 }
 
 
@@ -326,7 +353,7 @@ def _identify_aesthetic_from_prompt(
         return exact
 
     prompt_lower = prompt.lower()
-    for a in (user_aesthetics or []):
+    for a in user_aesthetics or []:
         if a.lower() in prompt_lower:
             return a.lower()
 
@@ -456,7 +483,7 @@ def _load_swipe_feedback(db, user_id: str, lookback: int = 30) -> dict:
                     liked_aesthetics.append(attrs["aesthetic"])
                 else:
                     disliked_aesthetics.append(attrs["aesthetic"])
-            for c in (attrs.get("colors") or []):
+            for c in attrs.get("colors") or []:
                 if direction == "like":
                     liked_colors.append(c)
                 else:
@@ -473,13 +500,9 @@ def _load_swipe_feedback(db, user_id: str, lookback: int = 30) -> dict:
         "disliked_aesthetics": disliked_aesthetics,
         "liked_colors": liked_colors,
         "disliked_colors": disliked_colors,
-        "liked_formality_avg": (
-            sum(liked_formalities) / len(liked_formalities)
-            if liked_formalities else None
-        ),
+        "liked_formality_avg": (sum(liked_formalities) / len(liked_formalities) if liked_formalities else None),
         "disliked_formality_avg": (
-            sum(disliked_formalities) / len(disliked_formalities)
-            if disliked_formalities else None
+            sum(disliked_formalities) / len(disliked_formalities) if disliked_formalities else None
         ),
         "total_likes": sum(1 for r in rows if r["direction"] == "like"),
         "total_dislikes": sum(1 for r in rows if r["direction"] == "dislike"),
@@ -502,6 +525,7 @@ def _apply_swipe_feedback(
 
     # Count aesthetics to find strong signals
     from collections import Counter
+
     liked_aes = Counter(feedback["liked_aesthetics"])
     disliked_aes = Counter(feedback["disliked_aesthetics"])
     liked_cols = set(feedback["liked_colors"][:20])
@@ -574,10 +598,7 @@ def _score_pool(
                 item["_aesthetic_boost"] = 0.20
             elif item_aesthetic:
                 # Check if this item's aesthetic is adjacent to any target
-                adjacent = any(
-                    item_aesthetic in AESTHETIC_ADJACENCY.get(ta, set())
-                    for ta in target_aesthetics
-                )
+                adjacent = any(item_aesthetic in AESTHETIC_ADJACENCY.get(ta, set()) for ta in target_aesthetics)
                 if adjacent:
                     item["composite_score"] += 0.05
                     item["_aesthetic_boost"] = 0.05
@@ -630,10 +651,7 @@ def _pick_anchor(
     # A classic user should anchor on a polo or oxford, not a graphic tee.
     target_aesthetics = set(a.lower() for a in (user_aesthetics or []))
     if target_aesthetics:
-        aesthetic_matches = [
-            c for c in candidates
-            if (c.get("style") or "").lower() in target_aesthetics
-        ]
+        aesthetic_matches = [c for c in candidates if (c.get("style") or "").lower() in target_aesthetics]
         if aesthetic_matches:
             candidates = aesthetic_matches
 
@@ -649,10 +667,7 @@ def _pick_best_for_layer(
     anchor_tone: str,
 ) -> dict | None:
     """Find the best-scoring unused item in a given layer slot."""
-    candidates = [
-        i for i in pool
-        if i["layer_position"] == layer and i["item_id"] not in used
-    ]
+    candidates = [i for i in pool if i["layer_position"] == layer and i["item_id"] not in used]
     if not candidates:
         return None
 
@@ -773,11 +788,7 @@ _CORE_LAYERS = frozenset({"base", "bottom", "feet"})
 
 def _get_core_item_ids(outfit_items: list[dict]) -> set[str]:
     """Extract item IDs for core layers (top, bottom, shoes)."""
-    return {
-        item["item_id"]
-        for item in outfit_items
-        if item.get("layer_position") in _CORE_LAYERS
-    }
+    return {item["item_id"] for item in outfit_items if item.get("layer_position") in _CORE_LAYERS}
 
 
 def _outfit_too_similar(
@@ -960,14 +971,16 @@ def create_inspo_outfits(
             src = item.get("source", "unknown")
             source_mix[src] = source_mix.get(src, 0) + 1
 
-        outfits.append({
-            "items": outfit_items,
-            "score": outfit_score.get("composite_score", 0.0),
-            "outfit_score_detail": outfit_score,
-            "targets": targets,
-            "source_mix": source_mix,
-            "anchor_id": anchor["item_id"],
-        })
+        outfits.append(
+            {
+                "items": outfit_items,
+                "score": outfit_score.get("composite_score", 0.0),
+                "outfit_score_detail": outfit_score,
+                "targets": targets,
+                "source_mix": source_mix,
+                "anchor_id": anchor["item_id"],
+            }
+        )
 
     # Sort so similar outfits aren't adjacent in the feed. Two outfits
     # that share 2 of 3 core items are fine if separated by other outfits.

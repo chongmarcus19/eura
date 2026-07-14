@@ -195,10 +195,16 @@ async def _run_scenario_capturing(
         except Exception as e:
             elapsed = (time.monotonic() - t0) * 1000
             buf.write(f"ERROR: {type(e).__name__}: {e}\n")
-            turn_records.append({
-                "scenario": name, "turn": i, "user": user_text,
-                "eura": f"[ERROR: {e}]", "elapsed_ms": elapsed, "error": True,
-            })
+            turn_records.append(
+                {
+                    "scenario": name,
+                    "turn": i,
+                    "user": user_text,
+                    "eura": f"[ERROR: {e}]",
+                    "elapsed_ms": elapsed,
+                    "error": True,
+                }
+            )
             continue
         elapsed = (time.monotonic() - t0) * 1000
         state_after = controller.get_fsm_state()
@@ -206,10 +212,17 @@ async def _run_scenario_capturing(
         transition = f"{state_before} → {state_after}" if state_before != state_after else state_before
         buf.write(f"EURA:  {resp}\n  [fsm: {transition}  |  {elapsed:.0f}ms]\n")
 
-        turn_records.append({
-            "scenario": name, "turn": i, "user": user_text, "eura": resp,
-            "elapsed_ms": elapsed, "error": False, "fsm": transition,
-        })
+        turn_records.append(
+            {
+                "scenario": name,
+                "turn": i,
+                "user": user_text,
+                "eura": resp,
+                "elapsed_ms": elapsed,
+                "error": False,
+                "fsm": transition,
+            }
+        )
 
     return buf.getvalue(), turn_records
 
@@ -231,8 +244,12 @@ async def run_one_model(model_key: str, user_id: str, camera: bool) -> dict:
 
     total_ms = (time.monotonic() - overall_start) * 1000
     return {
-        "model_key": model_key, "display_name": display, "api_model": api_model,
-        "base_url": base_url, "total_ms": total_ms, "turns": all_records,
+        "model_key": model_key,
+        "display_name": display,
+        "api_model": api_model,
+        "base_url": base_url,
+        "total_ms": total_ms,
+        "turns": all_records,
         "report_body": "\n".join(captured_sections),
     }
 
@@ -263,7 +280,9 @@ def _write_summary(results: list[dict], reports_dir: Path) -> Path:
 
     # Aggregate totals per model
     out.append("## Aggregate mechanical scores\n\n")
-    out.append("| Model | Turns | Avg words/turn | Total questions | Banned-phrase hits | Listing hits | Emoji hits | Avg ms/turn |\n")
+    out.append(
+        "| Model | Turns | Avg words/turn | Total questions | Banned-phrase hits | Listing hits | Emoji hits | Avg ms/turn |\n"
+    )
     out.append("|---|---|---|---|---|---|---|---|\n")
     for r in results:
         turns = [t for t in r["turns"] if not t.get("error")]
@@ -278,8 +297,8 @@ def _write_summary(results: list[dict], reports_dir: Path) -> Path:
             total_ms += t["elapsed_ms"]
         n = len(turns)
         out.append(
-            f"| {r['display_name']} | {n} | {agg['word_count']/n:.1f} | {agg['questions']} | "
-            f"{agg['banned_hits']} | {agg['listing_hits']} | {agg['emoji_hits']} | {total_ms/n:.0f} |\n"
+            f"| {r['display_name']} | {n} | {agg['word_count'] / n:.1f} | {agg['questions']} | "
+            f"{agg['banned_hits']} | {agg['listing_hits']} | {agg['emoji_hits']} | {total_ms / n:.0f} |\n"
         )
     out.append("\n")
 
@@ -299,7 +318,7 @@ def _write_summary(results: list[dict], reports_dir: Path) -> Path:
         if scenario != current_scenario:
             out.append(f"\n## Scenario: `{scenario}`\n\n")
             current_scenario = scenario
-        out.append(f"### Turn {turn_no} — USER: \"{user_text}\"\n\n")
+        out.append(f'### Turn {turn_no} — USER: "{user_text}"\n\n')
         out.append("| Model | Response | Words | Questions | Banned | Listing | Time |\n")
         out.append("|---|---|---|---|---|---|---|\n")
         for r in results:
@@ -355,6 +374,7 @@ async def main() -> int:
         except Exception as e:
             print(f"\n❌ {m} failed: {type(e).__name__}: {e}")
             import traceback
+
             traceback.print_exc()
 
     if len(results) >= 2:

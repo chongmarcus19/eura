@@ -105,6 +105,7 @@ def run_variant(client: genai.Client, label: str, prompt: str, image_bytes: byte
                 data = inline.data
                 if isinstance(data, str):
                     import base64
+
                     data = base64.b64decode(data)
                 out_path = _project_root / f"gemini_polish_{label}.png"
                 out_path.write_bytes(data)

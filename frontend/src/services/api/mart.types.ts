@@ -139,4 +139,3 @@ export interface MartFilters {
 export interface MartClosetCountResponse {
   count: number;
 }
-

@@ -76,10 +76,7 @@ class SelectionHandlersMixin:
                 score = structured.get("score", 0)
                 reasons = structured.get("reasons", [])
                 reason_text = ". ".join(reasons[:1]) or ""
-                data_line = (
-                    f"Item A: {item_a}. Item B: {item_b}. Score: {score:.2f}. "
-                    f"Top reason: {reason_text}"
-                )
+                data_line = f"Item A: {item_a}. Item B: {item_b}. Score: {score:.2f}. Top reason: {reason_text}"
                 length_hint = (
                     "1 sentence, under 25 words. Give a verdict and stop. "
                     "Do NOT restate both item names back — the user said them."
@@ -100,9 +97,7 @@ class SelectionHandlersMixin:
                 temperature=0.7,
                 system_message=system_msg,
             )
-            narrated = (
-                result.get("response", "") if isinstance(result, dict) else str(result)
-            ).strip().strip('"')
+            narrated = (result.get("response", "") if isinstance(result, dict) else str(result)).strip().strip('"')
             if not narrated or len(narrated) < 8:
                 return base_response
             return narrated
