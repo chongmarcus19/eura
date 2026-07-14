@@ -28,6 +28,11 @@ from fastapi.responses import StreamingResponse
 # behave identically. Board #319 item 6 + both-paths follow-up.
 from controller.ambient_context import parse_location, refresh_ambient_if_stale
 
+# The camera flag/trail writes and the "did her invoke reach a phone?" resolution. Shared with the
+# MCP sim so the two cannot drift — they used to be inline here, where no simulator could reach
+# them. See controller/camera_transport.py.
+from controller.camera_transport import apply_camera_feedback, settle_camera_invoke  # isort: skip
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Hume EVI"])
@@ -191,30 +196,19 @@ async def handle_inbound(session: Session, message: dict) -> None:
         logger.info(f"[{session.session_id}] Visualize request: {len(message.get('item_ids', []))} items")
 
     elif msg_type == "camera_feedback":
-        # What the phone knows about the camera and Eura can't: whether it can be opened at all
-        # (permission), and whether the user turned down a look. The SILENT no matters as much as
-        # the spoken one — a user who opens the camera and closes it without showing her has
-        # declined, and without this she'd never know and would happily ask again.
+        # The flag+trail writes live in controller/camera_transport so the sim writes them too —
+        # they used to be inline here, i.e. below the layer the sim enters at, so every simulator
+        # had to re-implement them and they drifted. See that module's docstring.
         controller = _get_or_create_controller(session.user_id) if session.user_id else None
         if controller is None:
             return
-        if "available" in message:
-            available = bool(message["available"])
-            controller.state.camera_available = available
-            controller.state.record_camera_event("available" if available else "unavailable")
-            # Granting permission later should un-silence her — a reversed no is not a no.
-            logger.info(f"[{session.session_id}] Camera {'available' if available else 'UNAVAILABLE'}")
-        if "open" in message:
-            # Only the phone knows whether a camera is actually on screen. Without this the backend
-            # is blind to its own effect: it pushes an invoke, never learns whether one appeared,
-            # and pushes another into an already-open camera.
-            controller.state.camera_open = bool(message["open"])
-            controller.state.record_camera_event("opened" if message["open"] else "closed")
-            logger.info(f"[{session.session_id}] Camera {'OPEN' if message['open'] else 'closed'}")
-        if message.get("declined"):
-            controller.state.camera_declined = True
-            controller.state.record_camera_event("declined")
-            logger.info(f"[{session.session_id}] User declined the camera — Eura will stop offering")
+        apply_camera_feedback(
+            controller,
+            available=bool(message["available"]) if "available" in message else None,
+            open=bool(message["open"]) if "open" in message else None,
+            declined=bool(message.get("declined")),
+            log_tag=session.session_id,
+        )
 
     else:
         logger.warning(f"[{session.session_id}] Unknown message type: {msg_type}")
@@ -463,12 +457,30 @@ def _strip_hume_emotions(text: str) -> str:
     return re.sub(r"\s*\{[^}]*\}\s*$", "", text).strip()
 
 
+# Hume injects an INSTRUCTION to the assistant when a chat opens ("Speak your greeting to the
+# user"). It's a machine phrase, and it arrives as the ENTIRE message — so it's matched as one,
+# anchored at the front.
+#
+# It used to be an unanchored substring test, and one of the patterns was the bare phrase "say
+# hello". So any real sentence containing it — "should I say hello to my ex in this?" — skipped the
+# ENTIRE controller and got the canned greeting back. She didn't answer badly; she never ran. That
+# is a substring taking a judgement away from the model and getting it wrong, which is the same
+# shape as the garment-noun regex we deleted in #383.
+#
+# Bias is deliberately toward MISSING: a miss costs ~1.5s and she greets the user properly anyway,
+# whereas a false hit throws their actual sentence on the floor.
 _HUME_GREETING_PATTERNS = (
     "speak your greeting",
     "greet the user",
     "introduce yourself",
-    "say hello",
+    "say hello to the user",
 )
+
+
+def _is_hume_greeting_instruction(text: str) -> bool:
+    """Is this Hume's own chat-start instruction, rather than something a human said?"""
+    normalized = text.lower().strip().lstrip("\"'")
+    return any(normalized.startswith(p) for p in _HUME_GREETING_PATTERNS)
 
 
 async def generate_live_response(messages: list[dict], custom_session_id: str | None, location: str | None = None):
@@ -499,7 +511,7 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     # Fast path: intercept Hume's greeting instruction. Hume sends
     # "Speak your greeting to the user" on chat start — skip the full
     # classification pipeline (~1.5s) and return a greeting directly.
-    if any(p in user_text.lower() for p in _HUME_GREETING_PATTERNS):
+    if _is_hume_greeting_instruction(user_text):
         greeting = "Hey! What are we working on today?"
         for word in greeting.split(" "):
             yield make_chunk(f" {word}" if word != "Hey!" else word)
@@ -595,22 +607,14 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     # Route via live_for_user, NOT this function's `session`. That one is keyed by the controller's
     # UUID and has no websocket — sending on it drops the message on the floor, which is exactly
     # what shipped: she said "let me see" and the camera never opened.
-    if getattr(controller.state, "camera_invoked", False):
-        if getattr(controller.state, "camera_open", False):
-            # Already on screen — she asked twice. Hume splits one utterance into two turns and she
-            # can invoke on both, which is exactly what the first device test showed. Don't pop a
-            # second camera on top of the first.
-            logger.info(f"[{session_id}] Eura invoked the camera but it's ALREADY OPEN — skipping")
-            controller.state.record_camera_event("invoke_skipped")
-        elif (live := sessions.live_for_user(user_id)) is not None:
-            logger.info(f"[{session_id}] Eura invoked the camera -> pushing to sidecar {live.session_id}")
-            await live.send({"type": "camera_invoke"})
-            controller.state.record_camera_event("invoke_pushed")
-        else:
-            # She asked to see and there's no phone listening. Not fatal — she still said the words —
-            # but it means the camera won't open, so make it loud rather than silent.
-            logger.warning(f"[{session_id}] Eura invoked the camera but NO live sidecar for user={user_id}")
-            controller.state.record_camera_event("invoke_undelivered")
+    async def _deliver_to_phone() -> bool:
+        live = sessions.live_for_user(user_id)
+        if live is None:
+            return False
+        await live.send({"type": "camera_invoke"})
+        return True
+
+    await settle_camera_invoke(controller, _deliver_to_phone, log_tag=session_id)
 
     words = response_text.split(" ")
     for i, word in enumerate(words):
