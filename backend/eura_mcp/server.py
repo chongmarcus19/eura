@@ -388,12 +388,23 @@ async def send_message(
         # (monkeypatched) scorer, which returns the scripted read. Restored after the turn.
         _cam_sim = False
         if camera_result is not None and fsm is not None:
+            from controller.camera_transport import receive_invocation_frame
             from eura_mcp import camera_sim
 
             camera_sim.install()
             camera_sim.enable(camera_result)
-            controller.state.set_frame(camera_sim.stub_frame())
-            fsm.camera_active = False  # force the sequential scorer path, not the parallel camera-active one
+            # THE SAME WRITER PROD USES (camera_transport.receive_invocation_frame), so the sim
+            # cannot drift from the handset — the settle_camera_invoke rule, applied to the other
+            # half of the loop.
+            #
+            # This used to be `controller.state.set_frame(...)` plus `fsm.camera_active = False`.
+            # Both were wrong, in opposite directions. SessionState.set_frame is not
+            # MiraController.set_frame — the controller's also fires _pre_score_frame() — so the sim
+            # could never exercise speculative scoring. And forcing camera_active False pinned the
+            # sim to the sequential path... which, it turns out, is the ONLY path prod ever took,
+            # because nothing in prod ever set camera_active True. The sim was accidentally right
+            # about prod and wrong about the design. Both doors now enter Camera Mode on the photo.
+            receive_invocation_frame(controller, camera_sim.stub_frame(), log_tag="sim")
             # The SAME scripted read that feeds the rate-me scorer also feeds coaching's cv_context,
             # mirroring prod reusing one vision read for both.
             #
@@ -404,10 +415,6 @@ async def send_message(
             # feeds every following turn. Multi-turn "she still remembers the jacket" false-RED'd in
             # the sim; "she should have forgotten it by now" false-GREEN'd.
             controller.state.set_cv_context(camera_sim.cv_context_from_read(camera_result))
-            # The photo reached her. Prod records this in spawn_invocation_frame; without it
-            # last_invoke_landed() can't tell "she asked and they showed her" from "she asked into
-            # the void", which is the whole question that trail exists to answer.
-            controller.state.record_camera_event("shown")
             _cam_sim = True
 
         # Read it back the way prod does (hume.py) — through the freshness window, not from a local.

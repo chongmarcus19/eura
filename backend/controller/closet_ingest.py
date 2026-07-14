@@ -21,6 +21,7 @@ import logging
 import os
 from datetime import datetime, timezone
 
+from controller.camera_transport import receive_invocation_frame
 from services.closet import (
     SeenItem,
     extract_seen_items,
@@ -144,9 +145,12 @@ def spawn_invocation_frame(session, controller, frame_bytes: bytes) -> None:
     said "rate me" / "look at this", so this frame is meant to be reacted to, not just archived).
     Fans the one frame out to the paths a passive frame doesn't reach:
 
-      1. sets it on the controller so the rate-me scorer has a photo — the FSM already flips
-         camera_active from the transcript, the Hume path just never supplied the frame. Cheap,
-         synchronous, no CV — works regardless of the ingest flag.
+      1. hands the frame to camera_transport.receive_invocation_frame, which sets it on the
+         controller (so the rate-me scorer has a photo) AND enters Camera Mode. Cheap, synchronous,
+         no CV — works regardless of the ingest flag. NOTE: this comment used to claim "the FSM
+         already flips camera_active from the transcript." It does not, and never did — nothing in
+         prod set camera_active True until this call. Entering Camera Mode on frame-arrival is what
+         finally turns on the speculative-scoring path the flag was built to gate.
       2. runs the closet-ingest CV read ONCE and stashes the result as cv_context on the shared
          controller (``state.latest_cv_context``) so the NEXT coaching turn is aware of the outfit,
          plus the normal closet persist. This half rides ``CLOSET_INGEST_ENABLED`` + the CV deps and
@@ -162,22 +166,11 @@ def spawn_invocation_frame(session, controller, frame_bytes: bytes) -> None:
     controller yet) — then only the flag-gated CV read is attempted (against the session's user_id).
     """
     if controller is not None and frame_bytes:
-        try:
-            # The rate-me frame-gate reads state.current_frame; supplying it is what turns the live
-            # "rate me" feature on for the phone. camera_active is owned by the FSM (transcript), so
-            # we don't touch it here.
-            controller.set_frame(frame_bytes)
-        except Exception:
-            logger.exception("invocation frame: set_frame failed (rate-me photo not set)")
-        else:
-            # They actually showed her something — the event that closes the loop: she asked, a
-            # camera opened, a photo came back. Recorded SEPARATELY from set_frame: folded into the
-            # try above, a broken trail would log "set_frame failed (rate-me photo not set)" and send
-            # someone hunting a photo bug that doesn't exist.
-            try:
-                controller.state.record_camera_event("shown")
-            except Exception:
-                logger.debug("invocation frame: could not record 'shown' on the trail", exc_info=True)
+        # One function, both doors — the same reason settle_camera_invoke exists. This used to be
+        # inlined here AND (differently) in eura_mcp, which is how the sim ended up calling
+        # SessionState.set_frame instead of MiraController.set_frame and silently losing speculative
+        # scoring. It also enters Camera Mode, which nothing in prod had ever actually done.
+        receive_invocation_frame(controller, frame_bytes, log_tag=getattr(session, "user_id", "") or "")
 
     # Ack NOW, not after the CV read. The phone is holding Eura's turn until it hears this, and the
     # ONLY thing it's really waiting on is "the photo is on the controller" — which set_frame just

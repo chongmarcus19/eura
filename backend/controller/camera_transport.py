@@ -73,6 +73,72 @@ async def settle_camera_invoke(controller, deliver: DeliverFn, *, log_tag: str =
     return "invoke_undelivered"
 
 
+def receive_invocation_frame(controller, frame_bytes: bytes, *, log_tag: str = "") -> bool:
+    """A photo from an invocation just landed. The frame-arrival half of the transport.
+
+    `settle_camera_invoke` extracted the "did her ask reach a phone?" half. This is its mirror —
+    what happens when the phone answers with an actual photo — and it was still inlined in two
+    places that had drifted apart: `closet_ingest.spawn_invocation_frame` called
+    `MiraController.set_frame`, while `eura_mcp` called `SessionState.set_frame`. Those are NOT the
+    same method. The controller's one additionally fires `_pre_score_frame()`; the state's does not.
+    So the sim could never exercise speculative scoring, and nobody noticed, because the sim looked
+    green.
+
+    ENTERING CAMERA MODE IS THE POINT. `camera_active` is described in fsm_session as "the SINGLE
+    SOURCE OF TRUTH for Voice Mode vs Camera Mode" — and until now NOTHING in production ever set it
+    True. Not hume.py, not the sidecar, not the FSM. `MiraController.set_camera()` was called only by
+    tests and two dev scripts. So every branch behind it had never run for a real user: the parallel
+    scoring architecture, the Case-A occasion gate, and `_pre_score_frame` — speculative scoring that
+    starts the moment the photo lands, before she is even asked, and whose whole reason to exist is
+    to make the rate-me turn fast. Built, shipped, never fired. closet_ingest's own comment said "the
+    FSM already flips camera_active from the transcript"; it does not, and never did.
+
+    Order matters: Camera Mode must be on BEFORE set_frame, because set_frame is what fires the
+    speculative read. Both are synchronous with no await between them, so no turn can slip into the
+    window where the mode is on and the photo is not yet in hand (which would send the rating path
+    down its `no_frame` error arm instead of coaching blind).
+
+    Returns True when the frame was set. Never raises — a broken photo must not cost the turn.
+    """
+    if not frame_bytes:
+        return False
+    prefix = f"[{log_tag}] " if log_tag else ""
+
+    # Camera Mode ON first — set_frame reads it to decide whether to pre-score. But it is a SEPARATE
+    # try on purpose: entering Camera Mode is an optimisation, landing the photo is the product. If
+    # this throws, we lose speculative scoring and nothing else. Folding the two together cost the
+    # photo the first time I wrote it, and test_spawn_invocation_frame_sets_rate_me_photo_even_when_
+    # ingest_disabled caught it — the frame must land no matter what else fails.
+    try:
+        controller.set_camera(True)
+    except Exception:
+        logger.debug(f"{prefix}could not enter Camera Mode (no speculative scoring)", exc_info=True)
+
+    try:
+        controller.set_frame(frame_bytes)
+    except Exception:
+        logger.exception(f"{prefix}invocation frame: set_frame failed (rate-me photo not set)")
+        # Back out of Camera Mode. Camera Mode with no photo is the one combination the rating path
+        # cannot survive: `if not current_frame: if not camera_active -> coach blind, else -> return
+        # the "no_frame" ERROR`. Leaving the flag on after the photo failed to land would turn a
+        # graceful blind coach into an error message, which is a worse turn than the one we started
+        # with.
+        try:
+            controller.set_camera(False)
+        except Exception:
+            logger.debug(f"{prefix}could not leave Camera Mode after a failed set_frame", exc_info=True)
+        return False
+
+    # They actually showed her something — the event that closes the loop: she asked, a camera
+    # opened, a photo came back. Recorded SEPARATELY from set_frame: folded into the try above, a
+    # broken trail would log "set_frame failed" and send someone hunting a photo bug that isn't there.
+    try:
+        controller.state.record_camera_event("shown")
+    except Exception:
+        logger.debug(f"{prefix}invocation frame: could not record 'shown' on the trail", exc_info=True)
+    return True
+
+
 def apply_camera_feedback(
     controller,
     *,
@@ -114,6 +180,21 @@ def apply_camera_feedback(
         state.record_camera_event(kind)
         recorded.append(kind)
         logger.info(f"{prefix}Camera {'OPEN' if open else 'closed'}")
+
+        if not open:
+            # The sheet came down — back to Voice Mode. Camera Mode is entered by a photo ARRIVING
+            # (receive_invocation_frame), not by the camera opening, so there is nothing to turn on
+            # here; there is only something to turn off.
+            #
+            # It has to be turned off, and this is the only honest place to do it. While
+            # camera_active is True the rating path SKIPS its stale-frame guard
+            # (`if not camera_active and is_frame_stale()`), on the assumption that a live camera
+            # means a live photo. Leave the flag stuck on after the camera is gone and a "how do I
+            # look?" an hour later would be answered from an hour-old photo, confidently.
+            try:
+                controller.set_camera(False)
+            except Exception:
+                logger.debug(f"{prefix}could not leave Camera Mode on close", exc_info=True)
 
     if declined:
         state.camera_declined = True

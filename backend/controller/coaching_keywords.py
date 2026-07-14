@@ -287,15 +287,42 @@ def strip_camera_invocation(text: str) -> tuple[str, bool]:
 # This does NOT rescue the turn — deliberately. A fallback that opened the camera anyway would mask
 # the miss rate, which is the exact number the build loop exists to drive down. It only makes the
 # miss VISIBLE, the same way detect_capability_leaks logs without rewriting.
+#
+# THE ONE PLACE that answers "did her words ask to see?". evals/camera_judgement.py used to carry
+# its OWN copy of this, and the two disagreed in both directions: the eval counted "let me get eyes
+# on that" and a bare "can I see?" as asks, prod did not. Same question, two answers — so the
+# incoherence number the eval reported was computed by a different detector than the one prod logs
+# a miss with. That is the two-fork bug we already killed once in build_loop's camera-invite regex
+# (#387); this was its twin, hiding in the grader.
+#
+# The eval's vocabulary was the fuller one and it wins outright — prod's was a strict subset. Prod
+# was therefore UNDER-REPORTING: she could ask to look in words prod didn't recognise, emit no
+# marker, and no [CAMERA_MISS] was ever logged. Widening is free — this predicate only ever writes a
+# log line, so it cannot change a single thing Eura does.
+#
+# It is a HEURISTIC, not a spec: she phrases the ask freely. Expect the odd false positive, and
+# widen it when one shows up rather than "fixing" Eura to match a regex — her judgement is hers.
 _ASKED_TO_LOOK_RE = re.compile(
-    r"(let me (see|look|have a look)|show me|see how it|turn the camera|can i see (it|this|that)"
-    r"|need to see (it|this|that))",
+    r"(let me (see|look|have a look)|show me|show it|see how|see it|see that|see them"
+    r"|seeing (it|them|this)|turn the camera|look at (it|this|that|them)|have a look"
+    r"|eyes on|send it|flash me|can i see|need to see|want to show)",
     re.I,
 )
+
+
+def asked_to_look_in_words(text: str) -> bool:
+    """Did her words ask to see? Marker-agnostic — the bare predicate.
+
+    Prod pairs it with "and no marker fired" (a MISS). The eval pairs it with the opposite arm,
+    "the camera opened and her words never asked" (INCOHERENT — a camera popping open on someone
+    mid-sentence). Same question, opposite error directions, so it must be ONE implementation or
+    the two drift apart and each measures its own private notion of an ask.
+    """
+    return bool(text) and bool(_ASKED_TO_LOOK_RE.search(text))
 
 
 def asked_to_look_without_marker(text: str, invoked: bool) -> bool:
     """True when her words asked to see but no [LOOK] marker came with them."""
     if invoked or not text:
         return False
-    return bool(_ASKED_TO_LOOK_RE.search(text))
+    return asked_to_look_in_words(text)

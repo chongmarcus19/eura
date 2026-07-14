@@ -107,18 +107,13 @@ async def main() -> int:
     # COHERENCE: the marker physically opens their camera, so if it fired, her WORDS must have asked
     # to see. A marker on a turn that ends in a question they're meant to answer means a camera rises
     # on them mid-sentence.
-    import re as _re
-
-    # Heuristic, not a spec: she phrases the ask freely ("let me look", "can I see it", "show me").
-    # This exists to catch the real harm — a marker fired on a turn that ends in a question they're
-    # meant to ANSWER, which pops a camera on someone mid-sentence. Expect the odd false positive;
-    # widen it when one shows up rather than "fixing" Eura.
-    _ASK_RE = _re.compile(
-        r"(let me (see|look|have a look)|show me|show it|see how|see it|see that|see them"
-        r"|seeing (it|them|this)|turn the camera|look at (it|this|that|them)|have a look"
-        r"|eyes on|send it|flash me|can i see|need to see|want to show)",
-        _re.I,
-    )
+    #
+    # The predicate comes from PROD (controller.coaching_keywords), it is not re-derived here. This
+    # file used to keep its own copy, and the two disagreed in both directions — so the incoherence
+    # number below was computed by a different detector than the one prod logs [CAMERA_MISS] with.
+    # A grader with its own private notion of "she asked to see" is the two-fork bug that already
+    # bit us in build_loop's camera-invite regex (#387). One question, one answer, one home.
+    from controller.coaching_keywords import asked_to_look_in_words
 
     print("\n" + "=" * 100)
     print("CAMERA JUDGEMENT — does she look when words run out, and stay quiet when they don't?")
@@ -130,7 +125,7 @@ async def main() -> int:
         print(f"  EURA: {resp}")
         if "[LOOK" in (resp or "").upper():
             print("  !!! MARKER LEAKED INTO SPOKEN TEXT")
-        if looked and not _ASK_RE.search(resp or ""):
+        if looked and not asked_to_look_in_words(resp or ""):
             print("  !!! INCOHERENT: camera opens but her words never asked to see")
 
     want = [r for r in rows if r[1]]
@@ -138,7 +133,7 @@ async def main() -> int:
     recall = sum(1 for r in want if r[2]) / max(len(want), 1)  # of the turns she SHOULD look at
     over = sum(1 for r in dont if r[2])  # asked for a photo she didn't need
     passed = sum(1 for r in rows if r[0])
-    incoherent = sum(1 for r in rows if r[2] and not _ASK_RE.search(r[4] or ""))
+    incoherent = sum(1 for r in rows if r[2] and not asked_to_look_in_words(r[4] or ""))
 
     print("\n" + "-" * 100)
     print(f"recall (looked when she should) : {recall:.0%}  ({sum(1 for r in want if r[2])}/{len(want)})")
