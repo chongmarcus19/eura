@@ -116,6 +116,11 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   onCameraInvokeRef.current = options.onCameraInvoke;
 
   const wsRef = useRef<WebSocket | null>(null);
+  // A socket we've replaced but not yet closed (we hold it open until the replacement is live — see
+  // connectSidecar). Tracked on a ref so teardown can close it: a phantom open sidecar would keep
+  // the backend's "user still has a live session" guard true forever, and session-end distillation
+  // would never run for that user.
+  const supersededRef = useRef<WebSocket | null>(null);
   const currentSessionIdRef = useRef<string | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [isAgentReady, setIsAgentReady] = useState(false);
@@ -340,10 +345,27 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
       // device" can share one controller. We simply never gave it the overlap. Now the old socket
       // closes only once the new one is OPEN, so the guard always sees a live session and the
       // session survives the reconnect.
-      const previous = wsRef.current;
-
       currentSessionIdRef.current = sessionId;
       const url = await getSidecarUrl(sessionId);
+
+      // A NEWER connect superseded us while we were fetching the token. Hume mints a fresh chatId
+      // per reconnect and they can arrive in a burst, so this genuinely races. Bail before creating
+      // a socket — installing a stale one over a newer one orphans the newer one, open, forever.
+      if (currentSessionIdRef.current !== sessionId) {
+        console.log("[Sidecar] Superseded while connecting — abandoning");
+        return;
+      }
+
+      // Capture what we're replacing AFTER the await: whatever is current at INSTALL time is what
+      // we must retire. Capturing before the await would miss a socket installed during it.
+      const previous = wsRef.current;
+      supersededRef.current = previous;
+
+      const retirePrevious = () => {
+        if (previous && previous !== wsRef.current) previous.close();
+        if (supersededRef.current === previous) supersededRef.current = null;
+      };
+
       console.log(`[Sidecar] Connecting to ${url.split("?")[0]}`);
 
       const ws = new WebSocket(url);
@@ -352,17 +374,13 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
         setIsConnected(true);
         // The new socket is live — NOW retire the old one. The backend sees a live session for this
         // user and leaves the controller (and the session) alone.
-        if (previous && previous !== ws) {
-          previous.close();
-        }
+        retirePrevious();
       };
       ws.onmessage = handleMessage;
       ws.onerror = (e) => {
         console.error("[Sidecar] WebSocket error:", e);
         // The replacement never came up — don't strand the old socket open forever.
-        if (previous && previous !== ws) {
-          previous.close();
-        }
+        retirePrevious();
       };
       ws.onclose = () => {
         console.log("[Sidecar] Disconnected");
@@ -383,6 +401,10 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   );
 
   const disconnectSidecar = useCallback(() => {
+    if (supersededRef.current) {
+      supersededRef.current.close();
+      supersededRef.current = null;
+    }
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
@@ -465,6 +487,10 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      if (supersededRef.current) {
+        supersededRef.current.close();
+        supersededRef.current = null;
+      }
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
