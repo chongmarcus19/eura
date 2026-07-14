@@ -325,9 +325,22 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
         return;
       }
 
-      if (wsRef.current) {
-        wsRef.current.close();
-      }
+      // OVERLAP the sockets — open the new one BEFORE closing the old.
+      //
+      // We used to close first, then `await` a token fetch, then open. That guaranteed a window
+      // where the user had NO live sidecar. The backend's session-end teardown fires on the close,
+      // asks "does this user still have a live sidecar?", sees none, and EVICTS the per-user
+      // controller — wiping the conversation history, the FSM, camera_declined, and any camera
+      // frame still in flight. Hume mints a fresh chatId on every reconnect (and E0714 forces one
+      // after 120s of silence), so this fired on every reconnect: two quiet minutes and Eura had
+      // forgotten the entire conversation.
+      //
+      // The backend is built for this overlap — `_finalize_session_end` skips the eviction outright
+      // when another live session for the user exists, precisely so "a reconnect overlap or a second
+      // device" can share one controller. We simply never gave it the overlap. Now the old socket
+      // closes only once the new one is OPEN, so the guard always sees a live session and the
+      // session survives the reconnect.
+      const previous = wsRef.current;
 
       currentSessionIdRef.current = sessionId;
       const url = await getSidecarUrl(sessionId);
@@ -337,21 +350,31 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
       ws.onopen = () => {
         console.log("[Sidecar] Connected");
         setIsConnected(true);
+        // The new socket is live — NOW retire the old one. The backend sees a live session for this
+        // user and leaves the controller (and the session) alone.
+        if (previous && previous !== ws) {
+          previous.close();
+        }
       };
       ws.onmessage = handleMessage;
       ws.onerror = (e) => {
         console.error("[Sidecar] WebSocket error:", e);
+        // The replacement never came up — don't strand the old socket open forever.
+        if (previous && previous !== ws) {
+          previous.close();
+        }
       };
       ws.onclose = () => {
         console.log("[Sidecar] Disconnected");
+        // Only the ACTIVE socket owns the connection state. A superseded socket closing (the
+        // overlap above) must not report the user as disconnected.
+        if (wsRef.current !== ws) return;
         setIsConnected(false);
         setIsAgentReady(false);
         // Don't strand a caller awaiting an ack that can no longer arrive.
         settleInvocation("not_connected");
         staleAcksRef.current = 0; // nothing can arrive on a dead socket
-        if (wsRef.current === ws) {
-          currentSessionIdRef.current = null;
-        }
+        currentSessionIdRef.current = null;
       };
 
       wsRef.current = ws;
