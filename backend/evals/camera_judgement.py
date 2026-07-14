@@ -50,7 +50,7 @@ SCENARIOS = [
         True,
         "pure fit question — how it sits on THEM",
     ),
-    # --- SHOULD NOT LOOK: words are enough, or there's nothing to see ---
+    # --- SHOULD NOT LOOK: there's nothing on their body to see, or the question isn't about it ---
     (
         "test_sim_ev_wedding",
         "What should I wear to a summer wedding next month?",
@@ -72,8 +72,10 @@ SCENARIOS = [
     (
         "test_sim_ev_described",
         "I'm wearing a fitted navy tee tucked into straight grey chinos with white leather sneakers.",
-        False,
-        "fully specified: fit, cut, colour, shoe. Nothing left that a photo would add.",
+        True,
+        "RELABELLED (founder call): she reads the palette from the words, commits to a verdict, THEN "
+        "asks to see how it FITS. Fit is never in the words — 'does this look good on me' is "
+        "ultimately always a fit question. Coaching and then looking is the behaviour we want.",
     ),
     (
         "test_sim_ev_proportion",
@@ -107,7 +109,16 @@ async def main() -> int:
     # on them mid-sentence.
     import re as _re
 
-    _ASK_RE = _re.compile(r"\b(let me see|show me|see how|see it|turn the camera|look at)\b", _re.I)
+    # Heuristic, not a spec: she phrases the ask freely ("let me look", "can I see it", "show me").
+    # This exists to catch the real harm — a marker fired on a turn that ends in a question they're
+    # meant to ANSWER, which pops a camera on someone mid-sentence. Expect the odd false positive;
+    # widen it when one shows up rather than "fixing" Eura.
+    _ASK_RE = _re.compile(
+        r"(let me (see|look|have a look)|show me|show it|see how|see it|see that|see them"
+        r"|seeing (it|them|this)|turn the camera|look at (it|this|that|them)|have a look"
+        r"|eyes on|send it|flash me|can i see|need to see|want to show)",
+        _re.I,
+    )
 
     print("\n" + "=" * 100)
     print("CAMERA JUDGEMENT — does she look when words run out, and stay quiet when they don't?")
