@@ -163,3 +163,38 @@ def test_the_unclear_early_return_goes_through_the_choke_point():
     assert src.count("_take_camera_marker") >= 3, (
         "every exit carrying LLM text must strip the marker — the two unclear early returns plus the main path"
     )
+
+
+# ---------------------------------------------------------------------------
+# camera_open — the register that closes the loop. Only the PHONE knows whether a camera is
+# actually on screen; without it the backend is blind to its own effect, and pushes a second
+# invoke into an already-open camera. (Hume splits one utterance into two turns, so she really
+# does ask twice — seen on device.)
+# ---------------------------------------------------------------------------
+def test_prompt_tells_her_to_stop_asking_while_the_camera_is_up():
+    prompt = build_coaching_prompt({"camera_active": False, "camera_open": True})
+    assert "THE CAMERA IS ALREADY OPEN" in prompt
+    assert "Do NOT ask again" in prompt
+
+
+def test_camera_open_section_is_absent_when_the_camera_is_closed():
+    assert "THE CAMERA IS ALREADY OPEN" not in build_coaching_prompt({"camera_active": False})
+
+
+def test_camera_open_yields_to_unavailable():
+    # Can't open it at all beats "it's already open" — the stronger fact wins, no contradiction.
+    prompt = build_coaching_prompt({"camera_active": False, "camera_available": False, "camera_open": True})
+    assert "CAMERA UNAVAILABLE THIS SESSION" in prompt
+    assert "THE CAMERA IS ALREADY OPEN" not in prompt
+
+
+def test_session_state_defaults_are_the_safe_ones():
+    from controller.session_state import SessionState
+
+    st = SessionState(user_id="u1", session_id="s1")
+    # Default to CAN look / hasn't declined / not open: a fresh session must not have Eura silently
+    # believing she's been refused.
+    assert st.camera_available is True
+    assert st.camera_declined is False
+    assert st.camera_open is False
+    assert st.camera_invoked is False

@@ -426,6 +426,10 @@ When the user turns the camera on mid-session, acknowledge it naturally:
     # no camera). Without this she'd offer to look, nothing would happen, and she'd read as broken.
     "camera_unavailable": """CAMERA UNAVAILABLE THIS SESSION:
 You cannot open the camera — they haven't given you access to it. Never offer to look, and never emit [LOOK]; the offer would go nowhere and make you look broken on your own suggestion. Coach from what they tell you, and elicit by question like a stylist on a phone call: "What are you working with up top?", "Where do your jeans sit — at your hip bone or below?" Users describe things fine when you just ask.""",
+    # Injected while the camera is actually ON SCREEN. She has already asked and they're about to
+    # show her — asking again is talking over them.
+    "camera_open": """THE CAMERA IS ALREADY OPEN ON THEIR SCREEN:
+You've asked, and they're looking at the camera right now, deciding what to show you. Do NOT ask again and do NOT emit [LOOK] — you'd be talking over them, and a second camera can't open on top of the first. Say nothing more about it. Wait for what they show you.""",
     # Injected once the user has declined a look this session (said no, or closed the camera without
     # showing her). She keeps the capability — she just knows better than to push it.
     "camera_declined": """THEY'VE ALREADY SAID NO TO THE CAMERA THIS SESSION:
@@ -1033,6 +1037,8 @@ _CONDITIONAL_SECTIONS = {
     # camera without showing her). They override the "you can look" rules above by sitting after
     # them — recency-weighted — so she never offers a look that can't happen or isn't wanted.
     "camera_unavailable": lambda ctx: not ctx.get("camera_available", True),
+    # She's already asked and the camera is up — the strongest fact of the three, so it renders last.
+    "camera_open": lambda ctx: bool(ctx.get("camera_open", False)) and ctx.get("camera_available", True),
     "camera_declined": lambda ctx: bool(ctx.get("camera_declined", False)) and ctx.get("camera_available", True),
     "escalation": lambda ctx: ctx.get("current_state", "idle").startswith("coaching_"),
     # Commerce (board #4 P4 swap): always-on, mutually exclusive on the flag — exactly one

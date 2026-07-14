@@ -393,6 +393,16 @@ class SessionState:
     no idea the camera was dismissed and would cheerfully ask again. Her prompt reads it and backs
     off."""
 
+    camera_open: bool = False
+    """Is the camera on screen RIGHT NOW? Only the phone knows, so only the phone can say.
+
+    Without this the backend is blind to its own effect: it pushes an invoke, has no idea whether a
+    camera appeared, and will happily push another into an already-open camera. That is exactly what
+    shipped — Hume split one utterance into two turns, she asked twice, and two invokes went out.
+
+    It is also what made the camera_invoke routing bug invisible: `camera_invoked` said True while
+    the screen stayed black, and nothing in the system compared the two."""
+
     # ============================================
     # METHODS
     # ============================================

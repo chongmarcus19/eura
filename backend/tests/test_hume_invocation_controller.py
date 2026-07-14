@@ -109,6 +109,7 @@ from api.routes.hume import handle_inbound  # noqa: E402
 class _CamState:
     camera_available = True
     camera_declined = False
+    camera_open = False
 
 
 class _CamController:
@@ -207,3 +208,16 @@ def test_a_socketless_session_drops_the_message_which_is_why_routing_matters():
     clm_session = Session(session_id="controller-uuid", user_id="u1")
     assert clm_session.is_connected is False
     assert asyncio.run(clm_session.send({"type": "camera_invoke"})) is False
+
+
+def test_camera_feedback_records_that_the_camera_is_open(monkeypatch):
+    ctrl = _CamController()
+    ctrl.state.camera_open = False
+    monkeypatch.setattr(hume_mod, "_controllers", {"u1": ctrl})
+    session = _RecordingSession(user_id="u1")
+
+    asyncio.run(handle_inbound(session, {"type": "camera_feedback", "open": True}))
+    assert ctrl.state.camera_open is True
+
+    asyncio.run(handle_inbound(session, {"type": "camera_feedback", "open": False}))
+    assert ctrl.state.camera_open is False, "closing the sheet must clear it, or she never asks again"

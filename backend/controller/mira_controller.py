@@ -1897,6 +1897,7 @@ class MiraController(
             # happen (or isn't wanted) is exactly how she stops feeling like a friend.
             "camera_available": getattr(self.state, "camera_available", True),
             "camera_declined": getattr(self.state, "camera_declined", False),
+            "camera_open": getattr(self.state, "camera_open", False),
             # Pass 5C — full (untruncated) this-session Eura-turn count for the
             # 5C.1/5C.2 injection depth cap. recent_conversation is windowed to 5
             # exchanges so it can't measure "6+ turns"; this additive key can.
