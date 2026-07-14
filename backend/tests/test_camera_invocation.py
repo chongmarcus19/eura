@@ -266,3 +266,91 @@ def test_recording_never_raises_into_the_camera_path():
     st = _state()
     st.camera_events = None  # something has gone very wrong upstream
     st.record_camera_event("invoked")  # must not explode — observability can't cost the feature
+
+
+def test_the_reader_never_raises_into_the_coaching_turn():
+    # last_invoke_landed() runs on EVERY coaching turn. I guarded the WRITER ("observability must
+    # not break the feature") and forgot the READER — a malformed trail would have thrown TypeError
+    # and killed the turn. Observability must cost us the diagnostic, never the user's turn.
+    st = _state()
+    st.camera_events = None
+    assert st.last_invoke_landed() is None
+    st.camera_events = "not a list at all"
+    assert st.last_invoke_landed() is None
+
+
+# ---------------------------------------------------------------------------
+# The model wraps its reply in quotes AND puts the marker AFTER the closing quote:
+#     "Show me what you've got on." [LOOK]
+# A naive .strip('"') runs before the marker is removed, takes the LEADING quote, and the trailing
+# one survives — so she says:  Show me what you've got on."   (seen in prod output)
+# The same strip also ate the opening quote of a legitimately quoted word:  "Baggy" -> Baggy"
+# ---------------------------------------------------------------------------
+def test_unwrap_quotes_does_not_leave_a_dangling_quote_when_the_marker_follows_it():
+    from controller.handlers.rating_handlers import _unwrap_quotes
+
+    out = _unwrap_quotes('"Show me what you\'ve got on." [LOOK]')
+    assert out == "Show me what you've got on. [LOOK]"
+    assert '"' not in out, "a stray quote here is a quote she SAYS"
+
+
+def test_unwrap_quotes_keeps_quotes_that_belong_to_her():
+    from controller.handlers.rating_handlers import _unwrap_quotes
+
+    # Only unwrap when BOTH ends are quoted. A quoted first word is hers, not a wrapper.
+    out = _unwrap_quotes('"Baggy" is a fit question — show me. [LOOK]')
+    assert out == '"Baggy" is a fit question — show me. [LOOK]'
+
+
+def test_unwrap_quotes_preserves_the_marker_for_the_choke_point():
+    from controller.coaching_keywords import strip_camera_invocation
+    from controller.handlers.rating_handlers import _unwrap_quotes
+
+    # The handler must NOT consume the marker — the controller's choke point is the only thing
+    # allowed to, and it's what sets camera_invoked. Eat it here and the camera never opens.
+    out = _unwrap_quotes('"Let me see it." [LOOK]')
+    _, invoked = strip_camera_invocation(out)
+    assert invoked is True
+
+
+def test_unwrap_quotes_handles_plain_and_fully_quoted_replies():
+    from controller.handlers.rating_handlers import _unwrap_quotes
+
+    assert _unwrap_quotes('"Let me see it."') == "Let me see it."
+    assert _unwrap_quotes("Still fine — the silhouette is classic.") == "Still fine — the silhouette is classic."
+    assert _unwrap_quotes("") == ""
+
+
+# ---------------------------------------------------------------------------
+# TEXT MODE HAS NO CAMERA. [LOOK] rides the VOICE transport (hume.py -> sidecar -> the camera sheet
+# in LiveScreen). The text door never reads camera_invoked and there is no sheet to open — so she
+# was cheerfully saying "Show me what you've got on" into a chat window where nothing would happen.
+# The same ask-into-a-void this whole feature exists to kill. Text isn't blind, though: they can
+# attach a photo. So she asks for one, and never emits the marker.
+# ---------------------------------------------------------------------------
+def test_text_mode_never_emits_the_marker():
+    from controller.handlers.rating_handlers import _camera_stance
+
+    stance = _camera_stance(can_look=True, declined=False, modality="text")
+    assert "never emit" in stance and "[LOOK]" in stance
+    assert "attach a photo" in stance, "text isn't blind — they can send one"
+
+
+def test_voice_mode_keeps_the_camera():
+    from controller.handlers.rating_handlers import _camera_stance
+
+    stance = _camera_stance(can_look=True, declined=False, modality="voice")
+    assert "You CAN see it" in stance
+    assert "end your reply with the marker [LOOK]" in stance
+
+
+def test_capability_and_decline_still_hold_in_voice():
+    from controller.handlers.rating_handlers import _camera_stance
+
+    # UNAVAILABLE = capability block. DECLINED = judgement input (a new outfit reopens the door).
+    denied = _camera_stance(can_look=False, declined=False, modality="voice")
+    assert "CANNOT see it" in denied and "never emit [LOOK]" in denied
+
+    declined = _camera_stance(can_look=True, declined=True, modality="voice")
+    assert "already turned down a look" in declined
+    assert "genuinely" in declined and "different outfit" in declined

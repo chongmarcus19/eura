@@ -8,6 +8,7 @@ import hashlib
 import logging
 from datetime import datetime
 
+from controller.coaching_keywords import CAMERA_INVOCATION_MARKER, strip_camera_invocation
 from controller.constants import RATING_COMPARISON_KEYWORDS
 from controller.response_formatter import (
     format_error_response,
@@ -22,7 +23,34 @@ logger = logging.getLogger(__name__)
 _WHY_KEYWORDS = ("why", "explain", "teach", "how come", "tell me more")
 
 
-def _camera_stance(can_look: bool, declined: bool) -> str:
+def _unwrap_quotes(text: str) -> str:
+    """Unwrap a reply the model wrapped in quotes — WITHOUT mangling quotes that belong to it.
+
+    The old `.strip('"')` was wrong in both directions, and the camera marker made one of them
+    user-visible:
+
+      1. The model writes  "Show me what you've got on." [LOOK]  — quotes around the reply, marker
+         AFTER the closing quote. `.strip('"')` runs before the marker is removed, so it takes the
+         LEADING quote, the trailing one is now interior, and it survives the marker strip. She ends
+         up saying:  Show me what you've got on."
+
+      2. The model writes  "Baggy" is a fit question — show me.  — a legitimately quoted first word.
+         `.strip('"')` eats the opening quote and leaves:  Baggy" is a fit question…
+
+    So: only unwrap when the text (ignoring a trailing [LOOK]) is quoted at BOTH ends. The marker is
+    put back untouched — the controller's choke point is the only thing allowed to consume it, or
+    the camera would never open.
+    """
+    if not text:
+        return text
+    core, invoked = strip_camera_invocation(text.strip())
+    core = core.strip()
+    if len(core) >= 2 and core[0] == '"' and core[-1] == '"':
+        core = core[1:-1].strip()
+    return f"{core} {CAMERA_INVOCATION_MARKER}" if invoked else core
+
+
+def _camera_stance(can_look: bool, declined: bool, modality: str = "voice") -> str:
     """What she may do about the camera on THIS turn — stated where it will actually be heard.
 
     This belongs in the user message, not just the system prompt. The system prompt carries the
@@ -36,7 +64,19 @@ def _camera_stance(can_look: bool, declined: bool) -> str:
       - DECLINED is a JUDGEMENT input. She keeps the capability; she just knows better than to push.
         A no about THAT fit is not a no forever — a genuinely new outfit reopens the door, or she'd
         refuse to look at a suit they'd just changed into, which is sulking, not respect.
+
+    TEXT MODE has no camera at all. [LOOK] rides the voice transport (hume.py -> sidecar ->
+    LiveScreen's camera sheet); the text door never reads camera_invoked, and there is no sheet to
+    open. She was cheerfully saying "Show me what you've got on" into a chat window where nothing
+    would happen — the same ask-into-a-void this feature exists to kill. But text isn't blind: they
+    CAN attach a photo. So she asks for one, and never emits the marker.
     """
+    if modality != "voice":
+        return (
+            "You are in TEXT chat, not voice — you CANNOT open their camera here, so never emit "
+            "[LOOK]. But they CAN attach a photo to a message. If seeing it would genuinely help "
+            "(fit, proportion, finish, tone-match), ask them to send one. Otherwise just coach.\n\n"
+        )
     if not can_look:
         return (
             "You CANNOT see it this session — never offer to look, never emit [LOOK]. Coach on "
@@ -642,7 +682,11 @@ class RatingHandlersMixin:
         user_msg = (
             f'The user just said: "{user_input[:2000]}"\n\n'
             "They want a read on what they're wearing and you have no photo of it.\n\n"
-            + _camera_stance(can_look, bool(getattr(self.state, "camera_declined", False)))
+            + _camera_stance(
+                can_look,
+                bool(getattr(self.state, "camera_declined", False)),
+                getattr(self, "modality", "voice"),
+            )
             + "Never echo their description back ('Okay, I heard you say you're in a…'). No fake "
             f"score — you have no visual. Keep it to {length}."
         )
@@ -657,7 +701,7 @@ class RatingHandlersMixin:
                 response_text = result.get("response", str(result))
             else:
                 response_text = str(result)
-            response_text = response_text.strip().strip('"')
+            response_text = _unwrap_quotes(response_text)
             # Set conversation flow so follow-ups route correctly
             self.state.set_flow(ConversationFlow.RATING)
             return {"response": response_text, "data": None}

@@ -506,18 +506,26 @@ class SessionState:
         `invoke_undelivered` (nobody listening) or a bare `invoked` with nothing after it means the
         ask went nowhere. A `declined`/`unavailable` counts as landed — she asked, and the system
         got a real answer back.
+
+        NEVER RAISES. This runs on EVERY coaching turn (see process_user_request), so a malformed
+        trail must cost us the diagnostic, not the user's turn. The writer was already guarded; the
+        reader has to be too.
         """
-        last_invoke = None
-        for i in range(len(self.camera_events) - 1, -1, -1):
-            if self.camera_events[i].get("kind") == "invoked":
-                last_invoke = i
-                break
-        if last_invoke is None:
+        try:
+            events = self.camera_events or []
+            last_invoke = None
+            for i in range(len(events) - 1, -1, -1):
+                if events[i].get("kind") == "invoked":
+                    last_invoke = i
+                    break
+            if last_invoke is None:
+                return None
+            after = {e.get("kind") for e in events[last_invoke + 1 :]}
+            if "invoke_undelivered" in after:
+                return False
+            return bool(after & {"opened", "declined", "unavailable", "invoke_skipped", "shown"})
+        except Exception:  # pragma: no cover — a broken trail must never cost the user a turn
             return None
-        after = {e.get("kind") for e in self.camera_events[last_invoke + 1 :]}
-        if "invoke_undelivered" in after:
-            return False
-        return bool(after & {"opened", "declined", "unavailable", "invoke_skipped", "shown"})
         self.touch()
 
     def get_fresh_cv_context(self, max_age_seconds: int = CV_CONTEXT_MAX_AGE_SECONDS) -> dict | None:
