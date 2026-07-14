@@ -105,6 +105,27 @@ class SessionManager:
     def get(self, session_id: str) -> Optional[Session]:
         return self._sessions.get(session_id)
 
+    def live_for_user(self, user_id: str) -> Optional[Session]:
+        """The session that actually holds the phone's WebSocket.
+
+        There are TWO Session objects per user and only one of them can talk to the phone:
+
+          - the SIDECAR's, keyed by Hume's chatId — this is the one the phone connected to, and the
+            only one with `websocket` set;
+          - the CLM's, keyed by the controller's server-minted UUID — created by get_or_create on
+            the coaching path, and it has NO socket.
+
+        So anything the coaching path wants to PUSH to the phone (e.g. camera_invoke) must be routed
+        through here. Sending on the CLM's own `session` silently drops the message — Session.send
+        logs "No WebSocket connected" and returns False, and the feature just quietly doesn't work.
+        """
+        if not user_id:
+            return None
+        for s in self._sessions.values():
+            if s.is_connected and s.user_id == user_id:
+                return s
+        return None
+
     def remove(self, session_id: str) -> None:
         if session_id in self._sessions:
             del self._sessions[session_id]
@@ -561,9 +582,19 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     # never reach TTS) and left the decision on state. Push it to the phone BEFORE streaming her
     # words: TTS lags the wire, so the camera rises just as she starts saying "let me see" rather
     # than a beat after she's finished. She opens the camera — never the shutter.
-    if session and getattr(controller.state, "camera_invoked", False):
-        logger.info(f"[{session_id}] Eura invoked the camera")
-        await session.send({"type": "camera_invoke"})
+    #
+    # Route via live_for_user, NOT this function's `session`. That one is keyed by the controller's
+    # UUID and has no websocket — sending on it drops the message on the floor, which is exactly
+    # what shipped: she said "let me see" and the camera never opened.
+    if getattr(controller.state, "camera_invoked", False):
+        live = sessions.live_for_user(user_id)
+        if live is not None:
+            logger.info(f"[{session_id}] Eura invoked the camera -> pushing to sidecar {live.session_id}")
+            await live.send({"type": "camera_invoke"})
+        else:
+            # She asked to see and there's no phone listening. Not fatal — she still said the words —
+            # but it means the camera won't open, so make it loud rather than silent.
+            logger.warning(f"[{session_id}] Eura invoked the camera but NO live sidecar for user={user_id}")
 
     words = response_text.split(" ")
     for i, word in enumerate(words):
