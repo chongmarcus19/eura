@@ -432,8 +432,12 @@ You cannot open the camera — they haven't given you access to it. Never offer 
 You've asked, and they're looking at the camera right now, deciding what to show you. Do NOT ask again and do NOT emit [LOOK] — you'd be talking over them, and a second camera can't open on top of the first. Say nothing more about it. Wait for what they show you.""",
     # Injected once the user has declined a look this session (said no, or closed the camera without
     # showing her). She keeps the capability — she just knows better than to push it.
-    "camera_declined": """THEY'VE ALREADY SAID NO TO THE CAMERA THIS SESSION:
-They declined to show you — either in words or by closing the camera without taking a photo. Respect it completely. Don't ask again, don't hint, don't work an angle back around to it. Coach from what they tell you. The only thing that reopens the door is something genuinely new: they've changed clothes, or they bring up a different outfit — and even then, ask once and let it go.""",
+    "camera_declined": """THEY TURNED DOWN A LOOK EARLIER THIS SESSION:
+They declined — in words, or by opening the camera and closing it without showing you. So: don't push. Don't re-ask about the SAME outfit, don't hint, don't work an angle back around to it. Coach from what they tell you.
+
+This is information, not a gag order. A no about THAT fit is not a no forever. If something genuinely NEW comes up — they've changed clothes, they're asking about a different outfit, they say they've put something else on — you may ask once, normally, as if it were the first time. Then let it go regardless of the answer.
+
+Refusing to look at a brand-new outfit because they passed on the last one isn't respect, it's sulking.""",
     # Updated 2026-05-15: knowledge-layer eval delivery fixes (2e accessories).
     # See ~/.claude/plans/knowledge-layer-delivery-generic-garden.md for context.
     "styling_knowledge": """STYLING KNOWLEDGE — ACTS ON IT, DOESN'T EXPLAIN IT

@@ -104,14 +104,17 @@ def test_prompt_drops_the_capability_when_the_camera_is_unavailable():
 def test_prompt_tells_her_to_back_off_after_a_decline():
     # Includes the SILENT no: they opened the camera and closed it without showing her.
     prompt = build_coaching_prompt({"camera_active": False, "camera_declined": True})
-    assert "ALREADY SAID NO TO THE CAMERA" in prompt
+    assert "TURNED DOWN A LOOK EARLIER THIS SESSION" in prompt
+    # ...but a no about THAT fit is not a no forever. Refusing to look at a suit they've just
+    # changed into is sulking, not respect.
+    assert "not a no forever" in prompt
 
 
 def test_declined_section_yields_to_unavailable():
     # Both true → only the stronger fact renders. She can't look at all, so "don't push" is noise.
     prompt = build_coaching_prompt({"camera_active": False, "camera_available": False, "camera_declined": True})
     assert "CAMERA UNAVAILABLE THIS SESSION" in prompt
-    assert "ALREADY SAID NO TO THE CAMERA" not in prompt
+    assert "TURNED DOWN A LOOK EARLIER THIS SESSION" not in prompt
 
 
 # ---------------------------------------------------------------------------

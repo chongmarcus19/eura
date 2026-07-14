@@ -186,12 +186,44 @@ async def scenario_invoke_never_lands():
     check("pushed-but-never-opened is also caught", q.c.state.last_invoke_landed() is False)
 
 
+async def scenario_no_is_not_forever():
+    """A no about THAT fit is not a no forever.
+
+    This is the hardest one to get right, and I got it wrong TWICE. Gate the handler on
+    camera_declined and she refuses to look at a suit they've just changed into ("can't see it yet")
+    — sulking, not respect. Remove the gate and she nags every turn ("Show me." / "I still can't see
+    you — show me."). The decline has to reach her as a JUDGEMENT input, at the point of recency —
+    the user message, not just a section buried in a 69k-char system prompt.
+    """
+    print("\n=== 6. A NO ABOUT THAT FIT IS NOT A NO FOREVER ===")
+    p = Phone("test_sim_loop_notforever")
+
+    _, invoked = await p.say("I'm heading out tonight, not sure about this fit.")
+    check("she asks to look", invoked)
+
+    p.invoke_was_delivered()
+    p.camera_opened()
+    p.closed_without_showing()
+
+    _, invoked = await p.say("So what do you think, is it alright?")
+    check("she does NOT push on the fit they refused", not invoked)
+
+    _, invoked = await p.say("Come on, just tell me if it works.")
+    check("she STILL doesn't push, even when pressed", not invoked)
+
+    _, invoked = await p.say(
+        "Okay I've changed into a completely different outfit — a suit for a dinner. How's this one?"
+    )
+    check("a genuinely NEW outfit reopens the door", invoked)
+
+
 async def main() -> int:
     await scenario_silent_no()
     await scenario_already_open()
     await scenario_no_permission()
     await scenario_they_show_her()
     await scenario_invoke_never_lands()
+    await scenario_no_is_not_forever()
 
     print("\n" + "-" * 90)
     if FAILURES:

@@ -22,6 +22,47 @@ logger = logging.getLogger(__name__)
 _WHY_KEYWORDS = ("why", "explain", "teach", "how come", "tell me more")
 
 
+def _camera_stance(can_look: bool, declined: bool) -> str:
+    """What she may do about the camera on THIS turn — stated where it will actually be heard.
+
+    This belongs in the user message, not just the system prompt. The system prompt carries the
+    rules (WHERE WORDS RUN OUT, the decline section), but it's ~69k characters and the user message
+    wins on recency — so a bare "you CAN open the camera" here overrode the decline section entirely
+    and she nagged every turn ("Show me." / "I still can't see you — show me." / "I need to see it").
+    The decisive fact has to sit where the recency is.
+
+    NOTE the asymmetry, and it's deliberate:
+      - UNAVAILABLE is a CAPABILITY block. There is no camera. She must never offer one.
+      - DECLINED is a JUDGEMENT input. She keeps the capability; she just knows better than to push.
+        A no about THAT fit is not a no forever — a genuinely new outfit reopens the door, or she'd
+        refuse to look at a suit they'd just changed into, which is sulking, not respect.
+    """
+    if not can_look:
+        return (
+            "You CANNOT see it this session — never offer to look, never emit [LOOK]. Coach on "
+            "whatever they've told you, and if you need more, ask ONE short question.\n\n"
+        )
+    if declined:
+        return (
+            "You CAN open the camera, BUT they already turned down a look this session. Do NOT ask "
+            "again about the same outfit — no means no. Coach from what they tell you, and if you "
+            "need more, ask a question. The ONE exception: if THIS turn is about a genuinely "
+            "different outfit — they've changed clothes, or they raise another fit — you may ask "
+            "once, normally, as if it were the first time. Otherwise do not emit [LOOK].\n\n"
+        )
+    # Keep this SPECIFIC. Trimming it to "apply your own rules" halved her recall (6/6 -> 3/6 on
+    # camera_judgement): the criteria are what she actually reasons from, and a vague pointer at the
+    # system prompt doesn't survive a 69k-char context. Say the deciding properties out loud.
+    return (
+        "You CAN see it — asking to look opens the camera on their phone. Judge whether their words "
+        "are actually enough (WHERE WORDS RUN OUT). If the answer turns on fit, proportion, "
+        "finish/texture, tone-match or styling detail, you are guessing — ask to see it and end your "
+        "reply with the marker [LOOK]. You can do BOTH: give the read their words support, then ask "
+        "to look. If they've told you enough to coach, just coach — don't ask for a photo you don't "
+        "need.\n\n"
+    )
+
+
 class RatingHandlersMixin:
     """Mixin providing rating/analysis handler methods for MiraController."""
 
@@ -160,8 +201,13 @@ class RatingHandlersMixin:
             return frame
 
     async def _fire_background_scoring(
-        self, occasion: str, season: str, weather: str,
-        user_profile: dict | None, references: list | None, should_compare: bool,
+        self,
+        occasion: str,
+        season: str,
+        weather: str,
+        user_profile: dict | None,
+        references: list | None,
+        should_compare: bool,
     ) -> None:
         """Fire the full score_outfit_from_photo in the background and stash
         the result on state.last_rating when it completes. This task outlives
@@ -240,9 +286,7 @@ class RatingHandlersMixin:
             # to ask the user first. This prevents wrong-occasion advice.
             if user_provided_occasion and self._has_fresh_deep_read():
                 logger.info("Deep-read cache hit (occasion known) — narrating from stashed last_rating")
-                return await self._narrate_from_stashed_rating(
-                    user_input, analysis_mode, params
-                )
+                return await self._narrate_from_stashed_rating(user_input, analysis_mode, params)
             # Mirror onto FSM so subsequent reads this session skip the gate
             if self.fsm is not None and not self.fsm.occasion and user_provided_occasion:
                 self.fsm.occasion = occasion
@@ -276,15 +320,23 @@ class RatingHandlersMixin:
                 # on last_rating when done, even after we return the partial.
                 scoring_task = asyncio.create_task(
                     self._fire_background_scoring(
-                        occasion, season, weather, user_profile,
-                        references, should_compare,
+                        occasion,
+                        season,
+                        weather,
+                        user_profile,
+                        references,
+                        should_compare,
                     )
                 )
                 # Track the task so session-end drain catches it
                 if hasattr(self, "_pending_bg_tasks"):
                     self._pending_bg_tasks.append(scoring_task)
 
-                if not user_provided_occasion and self.fsm is not None and not self.fsm.in_session_state.get("rating_occasion_asked"):
+                if (
+                    not user_provided_occasion
+                    and self.fsm is not None
+                    and not self.fsm.in_session_state.get("rating_occasion_asked")
+                ):
                     # === CASE A: OCCASION UNKNOWN — partial read + ask ===
                     self.fsm.in_session_state["rating_occasion_asked"] = True
                     logger.info("Parallel Case A: partial read + occasion ask (deep scoring in background)")
@@ -337,7 +389,11 @@ class RatingHandlersMixin:
                 occasion_known=occasion_known,
             )
 
-            self.state.last_rating = {**score_result, "frame_data": self.state.current_frame, "_scored_occasion": occasion}
+            self.state.last_rating = {
+                **score_result,
+                "frame_data": self.state.current_frame,
+                "_scored_occasion": occasion,
+            }
             # Also populate vision cache for cross-handler coverage
             import time
 
@@ -357,9 +413,7 @@ class RatingHandlersMixin:
             logger.error(f"Outfit {label} failed: {e}", exc_info=True)
             return {"response": format_error_response("api_error"), "data": None}
 
-    async def _camera_partial_read_warm(
-        self, user_input: str, occasion: str, analysis_mode: bool
-    ) -> dict:
+    async def _camera_partial_read_warm(self, user_input: str, occasion: str, analysis_mode: bool) -> dict:
         """Case B: occasion is known. Return a warm transition phrase
         immediately (~0ms). NO LLM call — this is a bridge, not a coaching
         read. The deep scoring fires in the background and stashes on
@@ -386,9 +440,7 @@ class RatingHandlersMixin:
             "data": {"partial_read": True, "deep_scoring_pending": True},
         }
 
-    async def _ask_rating_occasion_gate(
-        self, user_input: str, params: dict, analysis_mode: bool
-    ) -> dict:
+    async def _ask_rating_occasion_gate(self, user_input: str, params: dict, analysis_mode: bool) -> dict:
         """Camera-on rating gate: partial read + occasion question.
 
         Fires ONE lightweight vision identification to name the pieces (no
@@ -429,9 +481,7 @@ class RatingHandlersMixin:
                 temperature=0.7,
                 system_message=system_msg,
             )
-            response_text = (
-                result.get("response", "") if isinstance(result, dict) else str(result)
-            ).strip().strip('"')
+            response_text = (result.get("response", "") if isinstance(result, dict) else str(result)).strip().strip('"')
             if not response_text or len(response_text) < 8:
                 response_text = "Okay, I see you. Where's this for?"
         except Exception as e:
@@ -543,9 +593,7 @@ class RatingHandlersMixin:
                 temperature=0.7,
                 system_message=system_msg,
             )
-            narrated = (
-                result.get("response", "") if isinstance(result, dict) else str(result)
-            ).strip().strip('"')
+            narrated = (result.get("response", "") if isinstance(result, dict) else str(result)).strip().strip('"')
             if not narrated or len(narrated) < 10:
                 return base_response
             return narrated
@@ -580,25 +628,21 @@ class RatingHandlersMixin:
             coaching_context=coaching_ctx,
         )
 
-        # The camera facts, stated — never the camera DECISION, which is hers (system prompt).
-        can_look = bool(getattr(self.state, "camera_available", True)) and not bool(
-            getattr(self.state, "camera_declined", False)
-        )
+        # CAPABILITY only — never judgement. `camera_available` is a physical fact: permission is
+        # denied, the camera cannot open, offering a look would go nowhere.
+        #
+        # `camera_declined` deliberately does NOT gate this. A decline is a judgement input, not a
+        # capability block, and hard-wiring it here made her refuse to look at a BRAND-NEW outfit
+        # because they'd passed on the previous one — she'd say "can't see it yet" and ask them to
+        # describe a suit they'd just changed into. The system prompt owns that nuance (don't push
+        # on the same fit; a genuinely new one reopens the door), and it can't own it if the handler
+        # has already told her she's blind. Same mistake as the garment-noun gate, one field over.
+        can_look = bool(getattr(self.state, "camera_available", True))
         length = "1-2 sentences" if analysis_mode else "2 sentences"
         user_msg = (
             f'The user just said: "{user_input[:2000]}"\n\n'
             "They want a read on what they're wearing and you have no photo of it.\n\n"
-            + (
-                "You CAN see it — asking to look opens the camera on their phone. Judge whether "
-                "their words are actually enough (WHERE WORDS RUN OUT). If the answer turns on fit, "
-                "proportion, finish/texture, tone-match or styling detail, you are guessing — ask to "
-                "see it and end your reply with the marker [LOOK]. You can do BOTH: give the read "
-                "their words support, then ask to look. If they've told you enough to coach, just "
-                "coach — don't ask for a photo you don't need.\n\n"
-                if can_look
-                else "You CANNOT see it this session — never offer to look, never emit [LOOK]. Coach "
-                "on whatever they've told you, and if you need more, ask ONE short question.\n\n"
-            )
+            + _camera_stance(can_look, bool(getattr(self.state, "camera_declined", False)))
             + "Never echo their description back ('Okay, I heard you say you're in a…'). No fake "
             f"score — you have no visual. Keep it to {length}."
         )
