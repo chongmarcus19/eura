@@ -487,7 +487,11 @@ async def build_blended_feed(
     from services.mart.harness.looks_resolver import resolve_look as _resolve_look
     from services.mart.harness.need_generator import generate_needs
 
-    taste_identity = profile.get("taste_identity", "")
+    # Inline profiles carry a plain `taste` key instead of `taste_identity` (same gap fixed in
+    # need_generator + the report renderer, R2 Pass E). Without this fallback the look-selection
+    # taste string is empty for inline profiles, so select_looks_for_taste falls back to ALL looks
+    # and a techwear user leads with an Old-Money Weekend look.
+    taste_identity = profile.get("taste_identity") or profile.get("taste") or ""
     gender = profile.get("gender", "men")
     look_cfg = look_config or SHIP_CONFIG
 
