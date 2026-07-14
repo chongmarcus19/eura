@@ -159,3 +159,51 @@ def test_camera_feedback_without_a_user_is_a_noop(monkeypatch):
     session = _RecordingSession(user_id=None)
     asyncio.run(handle_inbound(session, {"type": "camera_feedback", "declined": True}))
     assert hume_mod._controllers == {}
+
+
+# ---------------------------------------------------------------------------
+# THE ROUTING TRAP. There are TWO Session objects per user and only ONE can talk to the phone:
+#   - the SIDECAR's, keyed by Hume's chatId -> has the websocket
+#   - the CLM's, keyed by the controller's server-minted UUID -> has NO websocket
+# camera_invoke shipped sent on the CLM's own session, so Session.send logged "No WebSocket
+# connected" and dropped it. Eura said "let me see" and the camera never opened. Route by USER.
+# ---------------------------------------------------------------------------
+from api.routes.hume import Session, SessionManager  # noqa: E402
+
+
+def test_live_for_user_finds_the_session_holding_the_phone():
+    mgr = SessionManager()
+
+    clm = mgr.get_or_create("controller-uuid")  # the CLM's session — no socket, ever
+    clm.user_id = "u1"
+
+    sidecar = mgr.get_or_create("hume-chat-id")  # the one the phone actually connected to
+    sidecar.user_id = "u1"
+    sidecar.websocket = object()  # truthy stand-in
+
+    found = mgr.live_for_user("u1")
+    assert found is sidecar, "must return the session with the socket, not the CLM's socketless one"
+    assert found is not clm
+
+
+def test_live_for_user_ignores_other_users_and_dead_sockets():
+    mgr = SessionManager()
+
+    other = mgr.get_or_create("someone-else")
+    other.user_id = "u2"
+    other.websocket = object()
+
+    disconnected = mgr.get_or_create("mine-but-dead")
+    disconnected.user_id = "u1"
+    disconnected.websocket = None
+
+    assert mgr.live_for_user("u1") is None, "never push to another user's phone"
+    assert mgr.live_for_user("") is None
+    assert mgr.live_for_user(None) is None
+
+
+def test_a_socketless_session_drops_the_message_which_is_why_routing_matters():
+    # The failure mode this bug had: no exception, no crash — just a warning and silence.
+    clm_session = Session(session_id="controller-uuid", user_id="u1")
+    assert clm_session.is_connected is False
+    assert asyncio.run(clm_session.send({"type": "camera_invoke"})) is False
