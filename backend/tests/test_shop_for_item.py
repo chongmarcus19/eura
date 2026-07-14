@@ -300,13 +300,16 @@ def _fake_self():
         get_taste_identity=lambda uid: {"synthesized_anchor": "rugged heritage", "confidence": 0.7}
     )
 
-    async def _narrate(prompt, max_tokens, temperature, system_message):
+    async def _narrate(prompt, max_tokens, temperature, system_message, **kwargs):
         return {"response": "I'd point you at the Filson."}
 
     s.persona_llm = types.SimpleNamespace(analyze_with_text_async=_narrate)
 
     async def _bcc(user_input):
-        return ""
+        # A DICT, like the real _build_coaching_context (mira_controller). It used to return "",
+        # and when the narrator started doing `coaching_ctx["modality"] = ...` this stub began
+        # raising TypeError on 30 tests — a stale stub, silently red for weeks.
+        return {}
 
     s._build_coaching_context = _bcc
     s._get_taste_context_block = lambda: ""
@@ -873,7 +876,7 @@ def _narration_capture_self(monkeypatch):
     """A minimal self for _narrate_shop_products that records the persona-LLM call."""
     captured = {}
 
-    async def _narrate(prompt, max_tokens, temperature, system_message):
+    async def _narrate(prompt, max_tokens, temperature, system_message, **kwargs):
         captured["prompt"] = prompt
         captured["max_tokens"] = max_tokens
         return {"response": "ok"}
@@ -883,7 +886,10 @@ def _narration_capture_self(monkeypatch):
     s.persona_llm = types.SimpleNamespace(analyze_with_text_async=_narrate)
 
     async def _bcc(user_input):
-        return ""
+        # A DICT, like the real _build_coaching_context (mira_controller). It used to return "",
+        # and when the narrator started doing `coaching_ctx["modality"] = ...` this stub began
+        # raising TypeError on 30 tests — a stale stub, silently red for weeks.
+        return {}
 
     s._build_coaching_context = _bcc
     s._get_taste_context_block = lambda: ""
@@ -986,7 +992,7 @@ def _capture_narration_self():
     me = _fake_self()
     cap = {}
 
-    async def _cap_narrate(prompt, max_tokens, temperature, system_message):
+    async def _cap_narrate(prompt, max_tokens, temperature, system_message, **kwargs):
         cap["prompt"] = prompt
         cap["max_tokens"] = max_tokens
         return {"response": "ok"}

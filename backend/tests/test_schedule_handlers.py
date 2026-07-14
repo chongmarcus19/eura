@@ -188,7 +188,7 @@ def _make_controller_with_state(**overrides):
 def test_schedule_outfit_no_outfit():
     """No active outfit returns prompt to create one."""
     ctrl = _make_controller_with_state(outfit=None)
-    result = asyncio.get_event_loop().run_until_complete(ctrl._handle_schedule_outfit({}, "save this for Saturday", {}))
+    result = asyncio.run(ctrl._handle_schedule_outfit({}, "save this for Saturday", {}))
     assert result["data"] is None
     assert "don't have an outfit" in result["response"]
 
@@ -196,7 +196,7 @@ def test_schedule_outfit_no_outfit():
 def test_schedule_outfit_no_outfit_id():
     """Outfit without outfit_id returns prompt to save first."""
     ctrl = _make_controller_with_state(outfit={"items": []})
-    result = asyncio.get_event_loop().run_until_complete(ctrl._handle_schedule_outfit({}, "save this for Saturday", {}))
+    result = asyncio.run(ctrl._handle_schedule_outfit({}, "save this for Saturday", {}))
     assert result["data"] is None
     assert "saved yet" in result["response"]
 
@@ -204,7 +204,7 @@ def test_schedule_outfit_no_outfit_id():
 def test_schedule_outfit_no_date():
     """No parseable date returns prompt asking for date."""
     ctrl = _make_controller_with_state(outfit={"outfit_id": "abc", "items": []})
-    result = asyncio.get_event_loop().run_until_complete(ctrl._handle_schedule_outfit({}, "save this", {}))
+    result = asyncio.run(ctrl._handle_schedule_outfit({}, "save this", {}))
     assert result["data"] == {"awaiting": "schedule_date"}
     assert "What date" in result["response"]
 
@@ -217,9 +217,7 @@ def test_schedule_outfit_success(mock_model_cls):
     mock_model_cls.return_value = mock_instance
 
     ctrl = _make_controller_with_state(outfit={"outfit_id": "abc-123", "items": []})
-    result = asyncio.get_event_loop().run_until_complete(
-        ctrl._handle_schedule_outfit({"schedule_date": "Saturday"}, "save this for Saturday", {})
-    )
+    result = asyncio.run(ctrl._handle_schedule_outfit({"schedule_date": "Saturday"}, "save this for Saturday", {}))
     assert result["data"] is not None
     assert "scheduled" in result["data"] or "date" in result["data"]
     assert "Done" in result["response"] or "saved" in result["response"]
@@ -234,9 +232,7 @@ def test_schedule_outfit_model_failure(mock_model_cls):
     mock_model_cls.return_value = mock_instance
 
     ctrl = _make_controller_with_state(outfit={"outfit_id": "abc-123", "items": []})
-    result = asyncio.get_event_loop().run_until_complete(
-        ctrl._handle_schedule_outfit({"schedule_date": "Saturday"}, "save this for Saturday", {})
-    )
+    result = asyncio.run(ctrl._handle_schedule_outfit({"schedule_date": "Saturday"}, "save this for Saturday", {}))
     assert result["data"] is None
     assert "couldn't" in result["response"].lower() or "try again" in result["response"].lower()
 
@@ -256,9 +252,7 @@ def test_check_schedule_single_day_found(mock_model_cls):
     mock_model_cls.return_value = mock_instance
 
     ctrl = _make_controller_with_state()
-    result = asyncio.get_event_loop().run_until_complete(
-        ctrl._handle_check_schedule({"schedule_date": "Tuesday"}, "what am I wearing Tuesday?", {})
-    )
+    result = asyncio.run(ctrl._handle_check_schedule({"schedule_date": "Tuesday"}, "what am I wearing Tuesday?", {}))
     assert result["data"] is not None
     assert "scheduled_outfits" in result["data"]
     assert len(result["data"]["scheduled_outfits"]) == 1
@@ -272,9 +266,7 @@ def test_check_schedule_single_day_empty(mock_model_cls):
     mock_model_cls.return_value = mock_instance
 
     ctrl = _make_controller_with_state()
-    result = asyncio.get_event_loop().run_until_complete(
-        ctrl._handle_check_schedule({"schedule_date": "Friday"}, "what am I wearing Friday?", {})
-    )
+    result = asyncio.run(ctrl._handle_check_schedule({"schedule_date": "Friday"}, "what am I wearing Friday?", {}))
     assert result["data"] is None
     assert "Nothing scheduled" in result["response"] or "nothing" in result["response"].lower()
 
@@ -290,7 +282,7 @@ def test_check_schedule_week_view(mock_model_cls):
     mock_model_cls.return_value = mock_instance
 
     ctrl = _make_controller_with_state()
-    result = asyncio.get_event_loop().run_until_complete(ctrl._handle_check_schedule({}, "show me my week", {}))
+    result = asyncio.run(ctrl._handle_check_schedule({}, "show me my week", {}))
     assert result["data"] is not None
     assert "scheduled_outfits" in result["data"]
     assert "2" in result["response"]

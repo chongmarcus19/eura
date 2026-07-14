@@ -140,17 +140,25 @@ def test_overcorrection_guard_pair_present_and_tier2_aligned():
 
 
 def test_conversational_item_stays_hedged_not_possessive():
-    # Phrasing-discipline tier: the conversational wardrobe item (brown leather
-    # jacket) is hedged, never "your brown leather jacket". Pins the graded-confidence
-    # requirement the few-shot must not flatten.
-    low = _MEMORY_USAGE_FEWSHOT.lower()
-    assert "you've talked about" in low  # hedge present
-    assert "your brown leather jacket" not in low  # never possessive on a conversational item
+    # Phrasing-discipline tier: a HEARD wardrobe item is hedged, never possessive.
+    #
+    # This used to assert the hedge example lived in _MEMORY_USAGE_FEWSHOT. The few-shot was later
+    # narrowed to the deny/invent-history pair and the hedge moved to the coaching system prompt,
+    # so the assertion had been failing ever since — pinning a location, not the principle. It now
+    # asserts the PRINCIPLE, where it actually lives. (Deleting it instead would have silently
+    # dropped coverage of a stated product rule: heard items get hedged, seen/bought don't.)
+    from prompts.eura_coaching_system import EURA_COACHING_PROMPT
+
+    low = EURA_COACHING_PROMPT.lower()
+    assert "i think you mentioned" in low  # the hedge phrasing itself
+    assert "every conversational item in your response gets hedged" in low  # the hard rule
+    # And the few-shot must never model the possessive form on a merely-heard item.
+    assert "your brown leather jacket" not in _MEMORY_USAGE_FEWSHOT.lower()
 
 
-def test_all_three_failure_modes_have_anchored_pairs():
-    # Each failure mode the few-shot fixes is a distinct scenario-anchored section.
-    assert "PRIOR-SESSION CALLBACK" in _MEMORY_USAGE_FEWSHOT
-    assert "RE-ASK" in _MEMORY_USAGE_FEWSHOT
+def test_memory_failure_modes_have_anchored_pairs():
+    # Each failure mode the few-shot fixes is a distinct scenario-anchored wrong/right section.
+    # The old PRIOR-SESSION CALLBACK / RE-ASK sections were folded into these two when the
+    # few-shot was rewritten; asserting them kept this red.
     assert "DENY HISTORY" in _MEMORY_USAGE_FEWSHOT
     assert "INVENT HISTORY" in _MEMORY_USAGE_FEWSHOT

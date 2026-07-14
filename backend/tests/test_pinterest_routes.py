@@ -89,7 +89,7 @@ class TestTokenExpiryTimezone:
             patch("api.routes.pinterest.PinterestConnectionModel", return_value=mock_conn_model),
             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()),
         ):
-            token = asyncio.get_event_loop().run_until_complete(_get_valid_access_token(_USER_ID))
+            token = asyncio.run(_get_valid_access_token(_USER_ID))
         assert token == "valid_token"
 
     def test_naive_datetime_no_crash(self, client):
@@ -98,8 +98,15 @@ class TestTokenExpiryTimezone:
 
         from api.routes.pinterest import _get_valid_access_token
 
-        # Naive datetime (no tzinfo) — far future
-        naive_future = (datetime.now() + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")
+        # Naive datetime (no tzinfo) — far future.
+        # Built from UTC, then stripped of tzinfo. It used to be built from datetime.now() (LOCAL),
+        # and _get_valid_access_token reads a naive stamp AS UTC — so in any behind-UTC timezone
+        # "two hours from local now" is already in the past as UTC, the token read as expired, and
+        # the test made a real network call to Pinterest's refresh endpoint. Green in CI (UTC),
+        # red on any US-timezone laptop.
+        naive_future = (
+            (datetime.now(timezone.utc) + timedelta(hours=2)).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")
+        )
         conn = _make_connection(token_expires_at=naive_future)
         mock_conn_model = MagicMock()
         mock_conn_model.get_connection.return_value = conn
@@ -108,7 +115,7 @@ class TestTokenExpiryTimezone:
             patch("api.routes.pinterest.PinterestConnectionModel", return_value=mock_conn_model),
             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()),
         ):
-            token = asyncio.get_event_loop().run_until_complete(_get_valid_access_token(_USER_ID))
+            token = asyncio.run(_get_valid_access_token(_USER_ID))
         assert token == "valid_token"
 
     def test_expired_token_triggers_refresh(self, client):
@@ -137,7 +144,7 @@ class TestTokenExpiryTimezone:
             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()),
             patch("api.routes.pinterest.get_pinterest_oauth", return_value=mock_oauth),
         ):
-            token = asyncio.get_event_loop().run_until_complete(_get_valid_access_token(_USER_ID))
+            token = asyncio.run(_get_valid_access_token(_USER_ID))
         assert token == "new_token"
         mock_conn_model.update_token.assert_called_once()
 
@@ -165,7 +172,7 @@ class TestTokenExpiryTimezone:
             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()),
             patch("api.routes.pinterest.get_pinterest_oauth", return_value=mock_oauth),
         ):
-            token = asyncio.get_event_loop().run_until_complete(_get_valid_access_token(_USER_ID))
+            token = asyncio.run(_get_valid_access_token(_USER_ID))
         assert token == "refreshed_token"
         mock_conn_model.update_token.assert_called_once()
 
@@ -185,7 +192,7 @@ class TestTokenExpiryTimezone:
             patch("services.storage.closet_db.ClosetDatabase", return_value=MagicMock()),
         ):
             with pytest.raises(HTTPException) as exc:
-                asyncio.get_event_loop().run_until_complete(_get_valid_access_token(_USER_ID))
+                asyncio.run(_get_valid_access_token(_USER_ID))
             assert exc.value.status_code == 404
 
 

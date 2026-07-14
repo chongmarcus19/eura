@@ -376,7 +376,7 @@ def test_extraction_skips_short_conversation():
 
     ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
-    asyncio.get_event_loop().run_until_complete(
+    asyncio.run(
         ctrl._extract_signals_and_memories(
             user_input="hi",
             response="hey",
@@ -405,7 +405,7 @@ def test_extraction_skips_non_style_intents():
 
     ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
-    asyncio.get_event_loop().run_until_complete(
+    asyncio.run(
         ctrl._extract_signals_and_memories(
             user_input="thanks",
             response="sure",
@@ -441,7 +441,7 @@ def test_extraction_runs_for_style_intent():
 
     ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
-    asyncio.get_event_loop().run_until_complete(
+    asyncio.run(
         ctrl._extract_signals_and_memories(
             user_input="hate pastels too",
             response="noted",
@@ -474,7 +474,7 @@ def test_extraction_handles_llm_failure_gracefully():
     ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
     # Should NOT raise
-    asyncio.get_event_loop().run_until_complete(
+    asyncio.run(
         ctrl._extract_signals_and_memories(
             user_input="and olive",
             response="great",
@@ -972,9 +972,7 @@ def test_extraction_drops_malformed_dict_fields():
 
     ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
-    asyncio.get_event_loop().run_until_complete(
-        ctrl._extract_signals_and_memories("test input", "test response", ["fashion_question"])
-    )
+    asyncio.run(ctrl._extract_signals_and_memories("test input", "test response", ["fashion_question"]))
 
     # upsert should be called, but without color_preferences (it was malformed)
     ctrl.db.upsert_taste_extraction.assert_called_once()
@@ -1061,7 +1059,7 @@ def test_process_user_request_voice_outcome_full_path():
     assert outcome == "saved", f"Expected 'saved', got {outcome}"
 
     ctrl.state.awaiting_outcome = False
-    asyncio.get_event_loop().run_until_complete(ctrl._log_voice_outcome(outfit_id, outcome))
+    asyncio.run(ctrl._log_voice_outcome(outfit_id, outcome))
     response = ctrl._format_outcome_acknowledgement(outcome)
     ctrl.state.add_to_history(user_input, response, ["outcome_signal"])
 
@@ -1102,7 +1100,7 @@ def test_process_user_request_voice_outcome_rejected_path():
     assert outcome == "rejected"
 
     ctrl.state.awaiting_outcome = False
-    asyncio.get_event_loop().run_until_complete(ctrl._log_voice_outcome(outfit_id, outcome))
+    asyncio.run(ctrl._log_voice_outcome(outfit_id, outcome))
     response = ctrl._format_outcome_acknowledgement(outcome)
 
     ctrl.db.insert_outcome.assert_called_once_with("test-user", outfit_id, "rejected")
@@ -1168,7 +1166,7 @@ def test_process_user_request_voice_outcome_generated_id_skips_db():
     assert outcome == "saved"
 
     ctrl.state.awaiting_outcome = False
-    asyncio.get_event_loop().run_until_complete(ctrl._log_voice_outcome(generated_id, outcome))
+    asyncio.run(ctrl._log_voice_outcome(generated_id, outcome))
 
     # DB should NOT be called for generated_* IDs
     ctrl.db.insert_outcome.assert_not_called()
@@ -1212,7 +1210,7 @@ def test_extraction_fires_first_three_then_every_third():
     ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
 
     def run(text):
-        asyncio.get_event_loop().run_until_complete(ctrl._extract_signals_and_memories(text, "r", ["fashion_question"]))
+        asyncio.run(ctrl._extract_signals_and_memories(text, "r", ["fashion_question"]))
 
     # Turns 1,2,3 all fire (counter 1,2,3 -> 1<3, 2<3, 3%3==0)
     for i in range(1, 4):
