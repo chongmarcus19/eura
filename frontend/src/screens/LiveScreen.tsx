@@ -160,6 +160,8 @@ export function LiveScreen() {
     userTranscript,
     isAudioEnabled,
     toggleAudio,
+    setMicPaused,
+    isSessionActive,
     connect: connectVoice,
     disconnect: disconnectVoice,
     sendUserInput,
@@ -279,6 +281,9 @@ export function LiveScreen() {
 
   // Derived state
   const getOrbState = (): "idle" | "listening" | "thinking" => {
+    // The connect costs 2-3s now that she no longer pre-connects. The orb carries it: "thinking"
+    // is her waking up. An idle orb for three seconds after a tap just reads as a dropped tap.
+    if (connectionStatus === "connecting") return "thinking";
     switch (agentState) {
       case "listening":
         return "listening";
@@ -290,7 +295,11 @@ export function LiveScreen() {
         return "idle";
     }
   };
-  const hasLiveStarted = connectionStatus !== "disconnected";
+  // The call, not the socket. A suspended session has no socket but is still a call, and the mute
+  // button has to stay on screen — it's the control the user needs to bring her back.
+  const hasLiveStarted = isSessionActive || connectionStatus !== "disconnected";
+  // Parked to save Hume minutes. She's still in the call; the mic is just cold.
+  const isVoiceSuspended = isSessionActive && connectionStatus === "disconnected";
   const displayedOutfit = interactionMode === "voice" ? currentOutfit : textModeOutfit;
   const activeDisplayedOutfit =
     isMultiOutfit && outfitGroups
@@ -373,27 +382,30 @@ export function LiveScreen() {
     // We ask at the moment she's actually invited to look (handleOpenCamera).
   }, []);
 
-  // Pre-connect Hume when the Live screen mounts so the voice connection
-  // is ready by the time the user taps the orb. This burns a small amount
-  // of Hume EVI minutes (~idle connection cost) but eliminates the 2-3s
-  // connection delay on orb tap.
+  // Eura starts OFF. She used to pre-connect here on mount, which bought 2-3s on the orb tap and
+  // cost the thing the product actually claims: "button-activated voice, no always-on mic". It also
+  // fired the iOS mic-permission prompt at launch (NativeAudio.getPermissions() *asks*), before
+  // she'd given anyone a reason to say yes — the same cold gate we deleted for the camera in #381 —
+  // and it opened a billed Hume session on every app open, including through the whole onboarding
+  // bridge, where a live mic sat listening to her own pre-rendered voice. The orb is the button.
+
+  // The mic follows her to the screen. A live session survives a trip to Mart (she suggests a
+  // jacket, you go look at it, you come back and she still remembers) — but capture does not, so
+  // "not on screen" is never "still listening". Her voice still plays: you asked, you're owed the
+  // answer. The user's own mute is honoured underneath this (see setMicPaused).
+  const isEuraOnScreen = sidebarContext.activeScreen === "Live" && interactionMode === "voice";
   useEffect(() => {
-    if (interactionMode === "voice" && connectionStatus === "disconnected") {
-      connect();
-    }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps — mount-only
+    setMicPaused(!isEuraOnScreen);
+  }, [isEuraOnScreen, setMicPaused]);
 
   // Eura goes blind whenever the user leaves the Live screen, switches to text, or drops the voice
   // session — the camera must never outlive the invocation that opened it.
   useEffect(() => {
-    const canInvoke =
-      sidebarContext.activeScreen === "Live" &&
-      interactionMode === "voice" &&
-      connectionStatus === "connected";
+    const canInvoke = isEuraOnScreen && connectionStatus === "connected";
     if (!canInvoke && isCameraOpen) {
       setIsCameraOpen(false);
     }
-  }, [sidebarContext.activeScreen, interactionMode, connectionStatus, isCameraOpen]);
+  }, [isEuraOnScreen, connectionStatus, isCameraOpen]);
 
   // --- Handlers ---
   // Ask for the camera only when Eura is actually being invited to look. Declining costs the user
@@ -430,7 +442,9 @@ export function LiveScreen() {
   }, [invitedByEura, sendCameraFeedback]);
 
   const handleConnect = async () => {
-    if (connectionStatus === "connected") {
+    // Keyed on the CALL, not the socket: while suspended there's no socket, but the user is still
+    // in a conversation, so the orb must hang up — not cheerfully start a second one on top.
+    if (isSessionActive) {
       await disconnect();
     } else if (connectionStatus === "connecting") {
       // Don't toggle during connection — just wait
@@ -1130,9 +1144,19 @@ export function LiveScreen() {
                     <Text className="text-[#E6E5E1]/70 mt-2">Connecting to Eura...</Text>
                   </View>
                 )}
-                {connectionStatus === "disconnected" && !showGreeting && (
+                {connectionStatus === "disconnected" && !isSessionActive && !showGreeting && (
                   <Text className="text-center text-[#E6E5E1]/70 mb-6 px-6">
                     Tap the orb to connect with Eura
+                  </Text>
+                )}
+                {/* Parked, not hung up. Says what's true — she isn't listening — and what brings
+                    her back, without implying the conversation is gone. It isn't.
+                    Gated on the MUTE specifically: that's the only suspended state the user has to
+                    act on. Suspended-because-away resumes itself the moment they're back, and
+                    would otherwise flash this copy for a frame on the way in. */}
+                {isVoiceSuspended && !isAudioEnabled && !showGreeting && (
+                  <Text className="text-center text-[#E6E5E1]/50 mb-6 px-6">
+                    Mic off — unmute and she picks up where you left off
                   </Text>
                 )}
                 {isShowingEura && (

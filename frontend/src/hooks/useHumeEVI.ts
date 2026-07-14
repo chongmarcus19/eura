@@ -25,6 +25,20 @@ const HUME_API_KEY = process.env.EXPO_PUBLIC_HUME_API_KEY || "";
 const HUME_CONFIG_ID = process.env.EXPO_PUBLIC_HUME_CONFIG_ID || "";
 const HUME_EVI_WS_URL = "wss://api.hume.ai/v0/evi/chat";
 
+/**
+ * How long the mic can sit off — muted, or Eura off-screen — before we drop the Hume socket.
+ *
+ * An open EVI socket bills whether or not anyone is talking into it, so a muted user is paying
+ * for nothing. Hume itself force-closes on 120s of silence (error E0714), which means today that
+ * user ALREADY loses the session at two minutes — they just lose it by surprise, and come back to
+ * a dead orb. Suspending at 45s makes the teardown deliberate and resumable instead, and stops
+ * the meter 75s earlier.
+ *
+ * Only the Hume socket goes. The sidecar stays up, which is what keeps the backend's per-user
+ * controller — and with it the whole conversation — alive across the gap. See suspend().
+ */
+const MIC_IDLE_SUSPEND_MS = 45_000;
+
 interface UseHumeEVIReturn {
   connectionStatus: ConnectionStatus;
   error: string | null;
@@ -35,6 +49,21 @@ interface UseHumeEVIReturn {
 
   isAudioEnabled: boolean;
   toggleAudio: () => void;
+
+  /**
+   * Pause capture without tearing down the session — for when Eura is still in a call but isn't
+   * on screen (the user swiped to text, or navigated to another tab). Independent of the user's
+   * own mute: whichever of the two says "off" wins.
+   */
+  setMicPaused: (paused: boolean) => void;
+
+  /**
+   * The user is in a call — they tapped the orb and haven't tapped it again to hang up. TRUE even
+   * while the socket is suspended, which is the point: "in a call" is the user's intent, and
+   * `connectionStatus` is merely where the transport happens to be. The UI must render the intent,
+   * or a suspended-but-muted user gets told to "tap the orb to connect" mid-conversation.
+   */
+  isSessionActive: boolean;
 
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
@@ -69,6 +98,29 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const isConnectingRef = useRef(false);
   const audioListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
   const errorListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
+
+  // The mic is off for either of two independent reasons: the user muted it, or Eura isn't on
+  // screen. So it is always DERIVED from both and never set directly — set it directly and the
+  // auto-unmute on returning to the screen silently undoes a mute the user chose.
+  //
+  // Both are held as state (the idle timer below reacts to them) AND as refs (ws.onopen fires from
+  // a closure that would otherwise read a stale value).
+  const [isMicPaused, setIsMicPaused] = useState(false);
+  const isAudioEnabledRef = useRef(true);
+  const micPausedRef = useRef(false);
+
+  // The call itself, as distinct from the socket. See isSessionActive in the return type.
+  const [isSessionActive, setIsSessionActive] = useState(false);
+  const [isSuspended, setIsSuspended] = useState(false);
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const applyMicState = useCallback(() => {
+    if (isAudioEnabledRef.current && !micPausedRef.current) {
+      NativeAudio.unmute();
+    } else {
+      NativeAudio.mute();
+    }
+  }, []);
 
   const handleIncomingMessage = useCallback(async (data: string) => {
     let message: any;
@@ -129,6 +181,10 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const connect = useCallback(async () => {
     if (isConnectingRef.current || connectionStatus === "connected") return;
     isConnectingRef.current = true;
+    // Doubles as resume: the backend controller is keyed by user_id and outlives the socket, so a
+    // fresh Hume chat picks the conversation straight back up. Nothing to restore here.
+    setIsSessionActive(true);
+    setIsSuspended(false);
     setConnectionStatus("connecting");
     setError(null);
 
@@ -156,6 +212,9 @@ export function useHumeEVI(): UseHumeEVIReturn {
         setConnectionStatus("connected");
 
         await NativeAudio.startRecording();
+        // startRecording opens the mic wide. Re-derive from the user's mute and the on-screen
+        // pause so a session never comes up hot against either of them.
+        applyMicState();
 
         // Configure audio format
         if (NativeAudio.isLinear16PCM) {
@@ -217,12 +276,18 @@ export function useHumeEVI(): UseHumeEVIReturn {
       console.error("[HumeEVI] Connect failed:", err);
       setError(err.message || "Failed to connect");
       setConnectionStatus("error");
+      // The call never started (or the resume didn't land) — don't leave the UI claiming she's in
+      // one. Nothing is lost by dropping it: the sidecar is untouched, so the backend controller
+      // still holds the conversation and the next orb tap picks it straight back up.
+      setIsSessionActive(false);
     } finally {
       isConnectingRef.current = false;
     }
-  }, [connectionStatus, handleIncomingMessage]);
+  }, [connectionStatus, handleIncomingMessage, applyMicState]);
 
-  const disconnect = useCallback(async () => {
+  // Drop the Hume socket and release the mic. Shared by disconnect (the user hung up) and suspend
+  // (the meter ran out) — they differ only in what survives afterwards, below.
+  const teardownSocket = useCallback(async () => {
     audioListenerRef.current?.remove();
     audioListenerRef.current = null;
     errorListenerRef.current?.remove();
@@ -236,9 +301,37 @@ export function useHumeEVI(): UseHumeEVIReturn {
     await NativeAudio.stopPlayback().catch(() => {});
     setConnectionStatus("disconnected");
     setAgentState("idle");
+  }, []);
+
+  const disconnect = useCallback(async () => {
+    if (idleTimerRef.current) {
+      clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+    setIsSessionActive(false);
+    setIsSuspended(false);
+    await teardownSocket();
     setChatId(null);
     setChatGroupId(null);
-  }, []);
+  }, [teardownSocket]);
+
+  /**
+   * The mic has been off long enough that the socket is pure cost — park it.
+   *
+   * ONLY the Hume socket goes. The sidecar is deliberately left up, and that is the whole trick:
+   * the backend ends a session (distil + evict the per-user controller) when the SIDECAR drops,
+   * not when Hume does. Leave the sidecar alone and the controller — and with it the entire
+   * conversation — survives the gap, so resuming is just `connect()` again. Tearing down the
+   * sidecar too would fire a distillation LLM call on every idle-out and fragment one conversation
+   * into several sessions: more expensive than the Hume minutes we came here to save.
+   *
+   * The call stays "active" so the UI keeps rendering a conversation, not a cold start.
+   */
+  const suspend = useCallback(async () => {
+    setIsSuspended(true);
+    await teardownSocket();
+    console.log("[HumeEVI] Suspended — mic idle. Sidecar left up; she keeps the conversation.");
+  }, [teardownSocket]);
 
   const sendUserInput = useCallback((text: string): boolean => {
     const ws = wsRef.current;
@@ -250,27 +343,74 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const toggleAudio = useCallback(() => {
     const newState = !isAudioEnabled;
     setIsAudioEnabled(newState);
-    if (newState) {
-      NativeAudio.unmute();
-    } else {
-      NativeAudio.mute();
-    }
-  }, [isAudioEnabled]);
+    isAudioEnabledRef.current = newState;
+    applyMicState();
+  }, [isAudioEnabled, applyMicState]);
 
-  // Handle app going to background
+  const setMicPaused = useCallback(
+    (paused: boolean) => {
+      if (micPausedRef.current === paused) return;
+      micPausedRef.current = paused;
+      setIsMicPaused(paused);
+      applyMicState();
+    },
+    [applyMicState],
+  );
+
+  // Is the mic actually carrying the user's voice right now? Both switches must say yes.
+  const isMicLive = isAudioEnabled && !isMicPaused;
+
+  // The meter. It runs only while the user is in a call with the mic off — that is the exact state
+  // where an open socket bills for nothing. Any return to a live mic cancels it.
+  useEffect(() => {
+    if (!isSessionActive || isSuspended || isMicLive) {
+      if (idleTimerRef.current) {
+        clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      return;
+    }
+    idleTimerRef.current = setTimeout(() => {
+      idleTimerRef.current = null;
+      suspend();
+    }, MIC_IDLE_SUSPEND_MS);
+    return () => {
+      if (idleTimerRef.current) {
+        clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+    };
+  }, [isSessionActive, isSuspended, isMicLive, suspend]);
+
+  // Resume: they unmuted, or came back to her screen. Gated on isSuspended — NOT on a bare
+  // "disconnected" — because a failed connect also lands on disconnected (onerror sets "error",
+  // then onclose overwrites it), and resuming off that would spin a reconnect loop against a
+  // socket that is refusing us. Only a suspend we chose earns an automatic reconnect.
+  useEffect(() => {
+    if (isSessionActive && isSuspended && isMicLive) {
+      connect();
+    }
+  }, [isSessionActive, isSuspended, isMicLive, connect]);
+
+  // Handle app going to background. Keyed on the CALL, not the socket — a suspended session is
+  // still a call, and leaving it half-alive would strand isSessionActive on across a relaunch.
   useEffect(() => {
     const handleAppState = (nextState: AppStateStatus) => {
-      if (nextState === "background" && connectionStatus === "connected") {
+      if (nextState === "background" && isSessionActive) {
         disconnect();
       }
     };
     const sub = AppState.addEventListener("change", handleAppState);
     return () => sub.remove();
-  }, [connectionStatus, disconnect]);
+  }, [isSessionActive, disconnect]);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      if (idleTimerRef.current) {
+        clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
       audioListenerRef.current?.remove();
       errorListenerRef.current?.remove();
       if (wsRef.current) {
@@ -290,6 +430,8 @@ export function useHumeEVI(): UseHumeEVIReturn {
     userTranscript,
     isAudioEnabled,
     toggleAudio,
+    setMicPaused,
+    isSessionActive,
     connect,
     disconnect,
     sendUserInput,
