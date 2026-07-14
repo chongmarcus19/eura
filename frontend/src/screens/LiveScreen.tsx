@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   View,
   Text,
@@ -133,6 +133,18 @@ export function LiveScreen() {
   );
   const isBridgeInProgress = !["inactive", "complete"].includes(bridge.phase);
 
+  // Camera invocation state. `invitedByEura` matters for the SILENT no: if SHE asked and the user
+  // closes the camera without showing her, that's a decline she needs to hear about. A user who
+  // opened the camera themselves and thought better of it has declined nothing.
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [invitedByEura, setInvitedByEura] = useState(false);
+  const photoSentRef = useRef(false);
+  // The invoke handler is defined before useEuraSidecar (it's an option to it), so it reaches the
+  // sender through a ref rather than a use-before-declare.
+  const sendCameraFeedbackRef = useRef<
+    ((fb: { available?: boolean; declined?: boolean }) => void) | null
+  >(null);
+
   // Hume EVI (voice) + Eura Sidecar (data channel)
   const {
     connectionStatus,
@@ -148,10 +160,34 @@ export function LiveScreen() {
     chatId,
   } = useHumeEVI();
 
+  // Eura asked to look. Ask for the camera at THIS moment if we've never asked — she's just given
+  // the user a reason, which beats a cold permission prompt at launch. If it's denied, tell her so
+  // she stops offering something that can't happen.
+  const handleEuraInvokedCamera = useCallback(async () => {
+    const current = await Camera.getCameraPermissionsAsync();
+    let granted = current.status === "granted";
+    if (!granted && current.canAskAgain) {
+      granted = (await Camera.requestCameraPermissionsAsync()).status === "granted";
+    }
+    if (!granted) {
+      sendCameraFeedbackRef.current?.({ available: false });
+      return;
+    }
+    photoSentRef.current = false;
+    setInvitedByEura(true);
+    setIsCameraOpen(true);
+  }, []);
+
+  const sidecarOptions = useMemo(
+    () => ({ onCameraInvoke: handleEuraInvokedCamera }),
+    [handleEuraInvokedCamera],
+  );
+
   const {
     isConnected: isSidecarConnected,
     connectSidecar,
     disconnectSidecar,
+    sendCameraFeedback,
     currentOutfit,
     isOutfitLoading,
     outfitLoadingTimedOut,
@@ -161,11 +197,8 @@ export function LiveScreen() {
     setActiveOutfitIndex,
     isMultiOutfit,
     sendInvocationFrame,
-  } = useEuraSidecar();
+  } = useEuraSidecar(sidecarOptions);
 
-  // Camera invocation. Voice mode is blind — the camera exists only while this sheet is open, which
-  // is what makes "camera on screen = camera on" a signal the user can actually trust.
-  const [isCameraOpen, setIsCameraOpen] = useState(false);
   // The photo is in flight (sending → backend camera read → her turn). The sheet is already gone,
   // so the voice screen has to be the one that says "she's looking at it".
   const [isShowingEura, setIsShowingEura] = useState(false);
@@ -209,6 +242,7 @@ export function LiveScreen() {
   const handleShowEuraPhoto = useCallback(
     async (base64: string) => {
       setIsShowingEura(true);
+      photoSentRef.current = true; // they showed her — closing the sheet now is not a decline
       try {
         const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
@@ -366,8 +400,20 @@ export function LiveScreen() {
       );
       return;
     }
+    photoSentRef.current = false;
+    setInvitedByEura(false);
     setIsCameraOpen(true);
   }, []);
+
+  // Closing the camera. If SHE asked to see and they closed it without showing her, that's the
+  // silent no — she needs to hear it, or she'll cheerfully ask again two turns later.
+  const handleCloseCamera = useCallback(() => {
+    setIsCameraOpen(false);
+    if (invitedByEura && !photoSentRef.current) {
+      sendCameraFeedback({ declined: true });
+    }
+    setInvitedByEura(false);
+  }, [invitedByEura, sendCameraFeedback]);
 
   const handleConnect = async () => {
     if (connectionStatus === "connected") {
@@ -1271,7 +1317,8 @@ export function LiveScreen() {
         {interactionMode === "voice" && isCameraOpen && (
           <CameraInvocationSheet
             onShowEura={handleShowEuraPhoto}
-            onClose={() => setIsCameraOpen(false)}
+            onClose={handleCloseCamera}
+            invitedByEura={invitedByEura}
             agentState={agentState}
             isAudioEnabled={isAudioEnabled}
             onToggleAudio={toggleAudio}

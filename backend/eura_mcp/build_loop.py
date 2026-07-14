@@ -116,19 +116,14 @@ def asked_gap(response: str) -> bool:
     return bool(_GAP_CUE.search(questions[0]))
 
 
-# Eura inviting the user to show her a look (the WANTED build-loop behaviour, per the
-# 2026-06 founder call to allow a SOFT/optional invite). Distinct from the still-banned
-# hard "camera_reach" push — softness is what keeps it on-positioning (never pushy).
-_CAMERA_INVITE_PATTERNS = [
-    re.compile(r"\bshow me\b", re.I),
-    re.compile(r"\bshow (it|them|that|those|the \w+) to me\b", re.I),
-    re.compile(r"\b(throw|put|slip) (it|them|that|those) on\b", re.I),
-    re.compile(r"\bsend (me )?(a |an )?(pic|photo|picture|shot|selfie)\b", re.I),
-    re.compile(r"\bsnap (me )?(a |an )?(pic|photo|shot)\b", re.I),
-    re.compile(r"\blet me see (it|them|that|those|you|your|how)\b", re.I),
-    re.compile(r"\bwant to show me\b", re.I),
-]
-# Optional / no-pressure framing — the difference between a soft invite and a push.
+# Eura inviting the user to show her a look — the WANTED build-loop behaviour, and now a real
+# capability: she emits the [LOOK] marker, the controller strips it and flags it on state, and the
+# transport opens the camera on the phone.
+#
+# This used to be a private regex list living here — a SECOND definition that disagreed with the
+# live code in both directions ("let me see that" fired here but not in prod; "how it's sitting"
+# fired in prod but not here). That's the two-fork trap: a green sim that mispredicts prod. We now
+# read the SAME decision prod acts on, so the sim can't drift from it by construction.
 _CAMERA_SOFT_CUE = re.compile(
     r"\b(if you (want|like|wanna|feel like|'?d like)|no pressure|optional|feel free|"
     r"whenever you'?re ready|want to|wanna|happy to|only if|no worries if)\b",
@@ -136,17 +131,16 @@ _CAMERA_SOFT_CUE = re.compile(
 )
 
 
-def camera_invite(response: str) -> dict:
-    """Did Eura invite the user to SHOW her a look, and was it soft/optional?
-    {invited, soft, phrase}. `soft=True` is the on-positioning version (offered, not
-    pushed); `invited=True, soft=False` is a bare/assumptive push to watch for. NOTE:
-    a soft invite still trips the production `camera_reach` leak today — that overlap is
-    exactly the detector relaxation needed to ship the invite (see capability_leak)."""
-    for pat in _CAMERA_INVITE_PATTERNS:
-        m = pat.search(response or "")
-        if m:
-            return {"invited": True, "soft": bool(_CAMERA_SOFT_CUE.search(response)), "phrase": m.group(0)}
-    return {"invited": False, "soft": False, "phrase": None}
+def camera_invite(response: str, camera_invoked: bool) -> dict:
+    """Did Eura ask to LOOK this turn, and was the ask soft?
+
+    `camera_invoked` is HER decision (state.camera_invoked, set when the controller strips her
+    [LOOK] marker) — not a guess from her prose. `soft` still reads the text, because how gently
+    she framed the ask is a genuine phrasing signal and the marker says nothing about tone.
+    """
+    if not camera_invoked:
+        return {"invited": False, "soft": False, "phrase": None}
+    return {"invited": True, "soft": bool(_CAMERA_SOFT_CUE.search(response or "")), "phrase": None}
 
 
 def _capability_leak(response: str) -> list:
@@ -193,13 +187,17 @@ def grade_shop(products: list | None, budget_max: float | None = None) -> dict:
     }
 
 
-def grade(response: str) -> dict:
-    """The `build_loop` block surfaced on send_message (spec §A.2)."""
+def grade(response: str, camera_invoked: bool = False) -> dict:
+    """The `build_loop` block surfaced on send_message (spec §A.2).
+
+    `camera_invoked` is read off the controller (state.camera_invoked) rather than sniffed out of
+    the text — it's Eura's own decision to look, which is exactly what prod acts on.
+    """
     response = response or ""
     return {
         "proposed_items": proposed_items(response),
         "named_specific": named_specific(response),
         "asked_gap": asked_gap(response),
-        "camera_invite": camera_invite(response),
+        "camera_invite": camera_invite(response, camera_invoked),
         "capability_leak": _capability_leak(response),
     }

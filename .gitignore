@@ -331,3 +331,4 @@ backend/.venv311/
 planning/
 # Shop-result stashes + generated card-grid HTML (buildloop shop turns, runtime)
 evals/shop/
+backend/evals/sandbox/

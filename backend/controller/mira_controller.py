@@ -37,6 +37,7 @@ from controller.intent_classifier import classify_chat_type, classify_intents
 # F401 silenced explicitly rather than removed (per task constraint: "Don't
 # delete response_combiner.py — just sever the call path").
 from controller.response_combiner import combine_responses  # noqa: F401
+from controller.coaching_keywords import asked_to_look_without_marker, strip_camera_invocation
 from controller.response_rewriter import (
     _SUBSTANTIVE_INTENTS,
     defuse_premature_closure,
@@ -602,6 +603,28 @@ class MiraController(
         except RuntimeError:
             pass  # No event loop (sync context)
 
+    def _take_camera_marker(self, text: str) -> str:
+        """Pull Eura's [LOOK] marker out of a reply and record the decision on state.
+
+        EVERY exit from process_user_request that can carry LLM-written text must go through here.
+        The marker must never survive into what the user hears — a missed strip has her literally
+        saying "bracket LOOK" out loud — and the flag it sets is what the transport turns into an
+        open-the-camera signal, so a missed strip ALSO means she asks to see and no camera opens.
+
+        (The unclear-intent path is the one that catches people out: it looks like a canned redirect,
+        but it falls through to _handle_general_chat, which is a real LLM call on the coaching prompt
+        — and it returns early, before the main strip.)
+        """
+        cleaned, invoked = strip_camera_invocation(text)
+        if invoked:
+            self.state.camera_invoked = True
+            logger.info("[CAMERA] Eura invoked the camera this turn")
+        elif asked_to_look_without_marker(cleaned, invoked):
+            # She asked to see and no camera will open — an ask into a void. Logged, NOT rescued:
+            # opening the camera off a regex here would mask the miss rate we're trying to drive down.
+            logger.warning("[CAMERA_MISS] asked to look but emitted no marker: %s", cleaned[:120])
+        return cleaned
+
     async def process_user_request(
         self, user_input: str, return_full_result: bool = False, cv_context: dict | None = None
     ) -> str:
@@ -626,6 +649,10 @@ class MiraController(
         """
 
         logger.info(f"Processing request: {user_input[:100]}")
+
+        # Per-turn, never sticky: "did Eura ask to look on THIS turn". Cleared here so a previous
+        # turn's invocation can't re-open the camera on a turn she said nothing about it.
+        self.state.camera_invoked = False
 
         # 2026-05-26: [PIPELINE] per-turn metrics. Populated across stages (intent
         # here; knowledge_entries/enrichment_injected by the coaching-prompt
@@ -940,6 +967,7 @@ class MiraController(
                     # Log under "unclear" — the user-visible behavior is now an
                     # unclear/redirect response, and downstream signal extraction
                     # should not treat this as a clarification flow.
+                    response["response"] = self._take_camera_marker(response["response"])
                     self.state.add_to_history(user_input, response["response"], ["unclear"])
                     if return_full_result:
                         return response
@@ -949,6 +977,7 @@ class MiraController(
                 if not intents or intents[0]["intent"] == "unclear":
                     self._drop_enrichment_task()  # never awaited on this early-return path
                     response = await self._handle_unclear_request({}, user_input, {})
+                    response["response"] = self._take_camera_marker(response["response"])
                     self.state.add_to_history(user_input, response["response"], ["unclear"])
                     return response["response"]
 
@@ -1061,6 +1090,9 @@ class MiraController(
                 # production; we don't truncate (an intent-aware token ceiling cuts the
                 # rich knowledge turns mid-sentence — verified) or rephrase (risks
                 # amputating the probe/close). Enforcement waits on a safe rephrase.
+                # 3b-iv. Camera invocation — Eura asked to LOOK. See _take_camera_marker.
+                final_response = self._take_camera_marker(final_response)
+
                 detect_density_overage(final_response, _primary_intent)
 
                 # 4. Update conversation history
@@ -1860,6 +1892,11 @@ class MiraController(
         _prior_substantive_turn = _history_has_substantive_intent(getattr(self.state, "conversation_history", None))
         return {
             "camera_active": self.camera_active,
+            # Camera capability, as reported by the phone. She has no other way to know whether she
+            # CAN look, or whether they've already told her no — and offering a look that can't
+            # happen (or isn't wanted) is exactly how she stops feeling like a friend.
+            "camera_available": getattr(self.state, "camera_available", True),
+            "camera_declined": getattr(self.state, "camera_declined", False),
             # Pass 5C — full (untruncated) this-session Eura-turn count for the
             # 5C.1/5C.2 injection depth cap. recent_conversation is windowed to 5
             # exchanges so it can't measure "6+ turns"; this additive key can.

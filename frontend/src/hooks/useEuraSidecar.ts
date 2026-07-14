@@ -39,6 +39,19 @@ export interface OutfitGroup {
  */
 export type InvocationAck = "ready" | "timeout" | "superseded" | "not_connected";
 
+/** What the phone knows about the camera and Eura can't see for herself. */
+export interface CameraFeedback {
+  /** Can the camera be opened at all? False once permission is denied — she stops offering. */
+  available?: boolean;
+  /** The user turned down a look. Includes the SILENT no: opening the camera and closing it. */
+  declined?: boolean;
+}
+
+interface UseEuraSidecarOptions {
+  /** Eura asked to look. The camera should open — she opens it, the user still works the shutter. */
+  onCameraInvoke?: () => void;
+}
+
 interface UseEuraSidecarReturn {
   // Connection
   isConnected: boolean;
@@ -65,6 +78,8 @@ interface UseEuraSidecarReturn {
   sendMicMuted: (muted: boolean) => void;
   sendVisualizeOutfit: (itemIds: string[], gender: string) => void;
   sendAddToCloset: (imageBytes: Uint8Array) => void;
+  /** Report what only the phone knows: camera permission, and a declined look. */
+  sendCameraFeedback: (feedback: CameraFeedback) => void;
   /**
    * Explicit camera invocation: hand Eura a photo she was invited to look at.
    * Sends the frame (0x03) and resolves once the backend acks that its camera read landed, so the
@@ -96,7 +111,10 @@ const OUTFIT_LOADING_TIMEOUT = 60_000; // 60s — outfit generation can take a w
 // call on the same photo, and the ingest read lands as cv_context for the NEXT turn.)
 const INVOCATION_ACK_TIMEOUT = 3_000;
 
-export function useEuraSidecar(): UseEuraSidecarReturn {
+export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSidecarReturn {
+  const onCameraInvokeRef = useRef(options.onCameraInvoke);
+  onCameraInvokeRef.current = options.onCameraInvoke;
+
   const wsRef = useRef<WebSocket | null>(null);
   const currentSessionIdRef = useRef<string | null>(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -186,6 +204,12 @@ export function useEuraSidecar(): UseEuraSidecarReturn {
           }
           console.log("[Sidecar] Invocation frame ready — frame_set:", msg.frame_set ?? false);
           settleInvocation("ready");
+          break;
+
+        case "camera_invoke":
+          // Eura asked to see something. Open the camera — she never gets the shutter.
+          console.log("[Sidecar] Eura invoked the camera");
+          onCameraInvokeRef.current?.();
           break;
 
         case "invocation_cv_ready":
@@ -380,6 +404,13 @@ export function useEuraSidecar(): UseEuraSidecarReturn {
     [sendBinary],
   );
 
+  const sendCameraFeedback = useCallback(
+    (feedback: CameraFeedback) => {
+      sendJSON({ type: "camera_feedback", ...feedback });
+    },
+    [sendJSON],
+  );
+
   const sendInvocationFrame = useCallback(
     (imageBytes: Uint8Array): Promise<InvocationAck> => {
       if (wsRef.current?.readyState !== WebSocket.OPEN) {
@@ -444,6 +475,7 @@ export function useEuraSidecar(): UseEuraSidecarReturn {
     sendMicMuted,
     sendVisualizeOutfit,
     sendAddToCloset,
+    sendCameraFeedback,
     sendInvocationFrame,
   };
 }
