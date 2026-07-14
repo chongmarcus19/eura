@@ -189,9 +189,7 @@ SCENARIOS: dict[str, dict] = {
 # ---------------------------------------------------------------------------
 
 
-async def run_scenario(
-    name: str, scenario: dict, user_id: str, camera: bool, frame_bytes: bytes | None = None
-) -> dict:
+async def run_scenario(name: str, scenario: dict, user_id: str, camera: bool, frame_bytes: bytes | None = None) -> dict:
     """Run one scripted scenario turn-by-turn. Returns per-scenario metrics.
 
     If ``frame_bytes`` is provided and ``camera=True``, the frame is set on the
@@ -324,9 +322,7 @@ async def main() -> int:
             print(f"  {name:20s}  {scenario['description']}")
         return 0
 
-    scenarios_to_run = (
-        list(SCENARIOS.keys()) if args.scenario == "all" else [args.scenario]
-    )
+    scenarios_to_run = list(SCENARIOS.keys()) if args.scenario == "all" else [args.scenario]
     for name in scenarios_to_run:
         if name not in SCENARIOS:
             print(f"Unknown scenario: {name}. Run --list to see options.")
@@ -360,9 +356,7 @@ async def main() -> int:
         overall_start = time.monotonic()
         results = []
         for name in scenarios_to_run:
-            metrics = await run_scenario(
-                name, SCENARIOS[name], args.user_id, args.camera, frame_bytes
-            )
+            metrics = await run_scenario(name, SCENARIOS[name], args.user_id, args.camera, frame_bytes)
             results.append(metrics)
 
         # Summary
@@ -394,6 +388,7 @@ async def main() -> int:
             f"```\n"
         )
         capture.write(header)
+
         # Tee stdout: print to terminal AND capture
         class _Tee(io.StringIO):
             def write(self, s):

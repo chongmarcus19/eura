@@ -391,7 +391,9 @@ def sweep() -> int:
             canonicals_top3["a"] += 1
         if 1 <= rbv <= 3:
             canonicals_top3["b"] += 1
-    print(f"{'TOTAL in top-3':<46} {canonicals_top3['baseline']:>6}/4 {canonicals_top3['a']:>6}/4 {canonicals_top3['b']:>6}/4")
+    print(
+        f"{'TOTAL in top-3':<46} {canonicals_top3['baseline']:>6}/4 {canonicals_top3['a']:>6}/4 {canonicals_top3['b']:>6}/4"
+    )
 
     # ------------------------------------------------------------------
     # Axis 2 — control stability

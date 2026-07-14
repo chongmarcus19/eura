@@ -46,9 +46,7 @@ def test_build_mart_does_not_override_a_preset_season():
     # only fills an ABSENT key, so a fixed-season feed stays reproducible.
     from services.mart.mart_factory import build_mart
 
-    mart = build_mart(
-        {"gender": "men", "taste_identity": "streetwear", "calendar_season": "winter"}, looks=[]
-    )
+    mart = build_mart({"gender": "men", "taste_identity": "streetwear", "calendar_season": "winter"}, looks=[])
     assert mart.profile["calendar_season"] == "winter"
 
 
@@ -56,8 +54,6 @@ def test_preset_season_flows_through_effective_profile_to_the_prompt():
     # calendar_season must survive effective_profile()'s ledger projection and reach the prompt.
     from services.mart.mart_factory import build_mart
 
-    mart = build_mart(
-        {"gender": "men", "taste_identity": "streetwear", "calendar_season": "summer"}, looks=[]
-    )
+    mart = build_mart({"gender": "men", "taste_identity": "streetwear", "calendar_season": "summer"}, looks=[])
     prompt = build_generation_prompt(mart.effective_profile())
     assert "it is currently summer" in prompt

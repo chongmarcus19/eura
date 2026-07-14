@@ -263,9 +263,7 @@ class ClarificationMixin:
         enhanced_request = f'{original_request}. Occasion: {occasion_label}. The user specified: "{user_input}"'
 
         if resume_handler == "rating":
-            return await self._rate_or_analyze_outfit(
-                existing_params, enhanced_request, analysis_mode=analysis_mode
-            )
+            return await self._rate_or_analyze_outfit(existing_params, enhanced_request, analysis_mode=analysis_mode)
         return await self._handle_outfit_generation(existing_params, enhanced_request, context={})
 
     async def _handle_fit_preference_response(self, user_input: str) -> dict:

@@ -551,7 +551,7 @@ class ClosetDatabase:
             # user_phrasing: always accumulate, dedupe, cap 10 FIFO.
             merged_phrasing = list(existing.get("user_phrasing") or [])
             seen = {p.lower().strip() for p in merged_phrasing if isinstance(p, str)}
-            for phrase in (incoming.get("user_phrasing") or []):
+            for phrase in incoming.get("user_phrasing") or []:
                 if not isinstance(phrase, str):
                     continue
                 key = phrase.lower().strip()
@@ -572,13 +572,9 @@ class ClosetDatabase:
                     "practical": incoming.get("practical", existing.get("practical")),
                     "aspirational": incoming.get("aspirational", existing.get("aspirational")),
                     "emotional": incoming.get("emotional", existing.get("emotional")),
-                    "synthesized_anchor": incoming.get(
-                        "synthesized_anchor", existing.get("synthesized_anchor")
-                    ),
+                    "synthesized_anchor": incoming.get("synthesized_anchor", existing.get("synthesized_anchor")),
                     "confidence": incoming_conf,
-                    "set_at_session": incoming.get(
-                        "set_at_session", existing.get("set_at_session")
-                    ),
+                    "set_at_session": incoming.get("set_at_session", existing.get("set_at_session")),
                 }
             else:
                 merged = {
@@ -603,8 +599,7 @@ class ClosetDatabase:
             wrote = cursor.rowcount > 0
             if not wrote:
                 logger.warning(
-                    f"upsert_taste_identity: no users row for user_id={user_id[:8]} — "
-                    f"write skipped (rowcount=0)"
+                    f"upsert_taste_identity: no users row for user_id={user_id[:8]} — write skipped (rowcount=0)"
                 )
             return wrote
 

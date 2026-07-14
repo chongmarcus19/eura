@@ -171,12 +171,7 @@ class TestConsultationOpener:
         p = build_coaching_prompt({"consultation_active": True})
         assert "FIRST-SESSION CONSULTATION" in p
         # At least one of the natural questions must be present.
-        assert (
-            "feel really good" in p
-            or "walk in" in p
-            or "step it up" in p
-            or "admire" in p
-        )
+        assert "feel really good" in p or "walk in" in p or "step it up" in p or "admire" in p
         # Quiz phrasing banned.
         assert "three words" not in p
         assert "three-word" not in p
@@ -199,9 +194,7 @@ class TestUpsertMixedPolicy:
         captured = {}
 
         cursor = MagicMock()
-        cursor.fetchone.return_value = (
-            {"taste_identity": existing} if existing is not None else None
-        )
+        cursor.fetchone.return_value = {"taste_identity": existing} if existing is not None else None
         cursor.rowcount = 1
 
         def _execute(sql, params):
@@ -502,9 +495,9 @@ class TestExtractTasteIdentity:
     async def test_out_of_range_session_short_circuits(self):
         host = self._make_mixin_host()
         for bad_count in (-1, 0, 4, 99):
-            assert (
-                await host._extract_taste_identity("u1", bad_count) is None
-            ), f"bad_count={bad_count} should short-circuit"
+            assert await host._extract_taste_identity("u1", bad_count) is None, (
+                f"bad_count={bad_count} should short-circuit"
+            )
         host.llm_client.analyze_with_text_async.assert_not_called()
 
     @pytest.mark.asyncio
@@ -782,9 +775,11 @@ class TestConsultationGateAndCapture:
         - tier1_loaded=False → self._tier1_memory is {} (empty), so the gate
           falls through to DB. taste_identity is returned from db.get_taste_identity.
         """
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             ctrl = MiraController(user_id="test-user-id-deadbeef")
@@ -862,10 +857,7 @@ class TestConsultationGateAndCapture:
         ctrl = self._make_controller()
         ctrl.fsm.in_session_state["consultation_offered"] = True
         ctrl._capture_consultation_response_if_pending("effortless, pulled-together, versatile")
-        assert (
-            ctrl.fsm.in_session_state["consultation_response"]
-            == "effortless, pulled-together, versatile"
-        )
+        assert ctrl.fsm.in_session_state["consultation_response"] == "effortless, pulled-together, versatile"
         # Flag cleared so opener doesn't re-raise on this turn.
         assert ctrl.fsm.in_session_state.get("_consultation_active_this_turn") is False
 
@@ -901,16 +893,15 @@ class TestConsultationGateAndCapture:
         assert ctrl.fsm.in_session_state["consultation_response"] is None
         # Real reply on a later turn still captures.
         ctrl._capture_consultation_response_if_pending("effortless, pulled-together")
-        assert (
-            ctrl.fsm.in_session_state["consultation_response"]
-            == "effortless, pulled-together"
-        )
+        assert ctrl.fsm.in_session_state["consultation_response"] == "effortless, pulled-together"
 
     def test_capture_no_op_without_fsm(self):
         # Guards the early-return when init_fsm hasn't been called.
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             ctrl = MiraController(user_id="test-user-id")
@@ -931,9 +922,11 @@ class TestDistillationChainExtraction:
     is exercised."""
 
     def _make_controller(self, taste_identity=None):
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             ctrl = MiraController(user_id="test-user-id-chain")
@@ -973,9 +966,7 @@ class TestDistillationChainExtraction:
     async def test_extraction_skipped_when_identity_settled(self):
         """Settled identity (confidence >= 0.85) short-circuits before count
         query runs — no wasted work for returning users."""
-        ctrl = self._make_controller(
-            taste_identity={"practical": "x", "confidence": 0.85}
-        )
+        ctrl = self._make_controller(taste_identity={"practical": "x", "confidence": 0.85})
         ctrl.db.count_distilled_sessions = MagicMock()
         ctrl._extract_taste_identity = AsyncMock()
 
@@ -1030,11 +1021,7 @@ class TestSchemaSmoke:
         # taste_identity JSONB. No live DB — we just verify the text.
         from pathlib import Path
 
-        migration = (
-            Path(__file__).parent.parent
-            / "migrations"
-            / "032_taste_identity.sql"
-        ).read_text()
+        migration = (Path(__file__).parent.parent / "migrations" / "032_taste_identity.sql").read_text()
         assert "ALTER TABLE users" in migration
         assert "taste_identity" in migration
         assert "JSONB" in migration
@@ -1048,9 +1035,7 @@ class TestSchemaSmoke:
         from pathlib import Path
 
         main_py = (Path(__file__).parent.parent / "api" / "main.py").read_text()
-        assert '"032_taste_identity.sql"' in main_py, (
-            "migration must be registered in api/main.py migration_files list"
-        )
+        assert '"032_taste_identity.sql"' in main_py, "migration must be registered in api/main.py migration_files list"
 
     def test_extraction_tokens_exclusive_to_taste_identity_section(self):
         # Follow-up #10: {synthesized_anchor} and {user_phrasing} are
@@ -1068,8 +1053,7 @@ class TestSchemaSmoke:
                     token_owners[token].append(name)
         for token, owners in token_owners.items():
             assert owners == ["taste_identity"], (
-                f"{token} must appear only in the taste_identity section; "
-                f"found in: {owners}"
+                f"{token} must appear only in the taste_identity section; found in: {owners}"
             )
 
     def test_extractor_prompt_documents_all_five_fields(self):
@@ -1122,9 +1106,7 @@ class TestSchemaSmoke:
         # out.
         from pathlib import Path
 
-        prompt_src = (
-            Path(__file__).parent.parent / "prompts" / "eura_coaching_system.py"
-        ).read_text()
+        prompt_src = (Path(__file__).parent.parent / "prompts" / "eura_coaching_system.py").read_text()
         # Quiz framing — the consultation is conversational, not a word count.
         assert "three words" not in prompt_src
         assert "three-word" not in prompt_src
@@ -1238,9 +1220,7 @@ class TestHeardIdentityReader:
 
     def test_filters_rows_with_missing_name(self):
         # A null/absent name must not surface as an empty phrasing fragment.
-        host, _ = self._host_with_rows(
-            [{"name": "olive chinos"}, {"name": None}, {"name": ""}, {"other": "x"}]
-        )
+        host, _ = self._host_with_rows([{"name": "olive chinos"}, {"name": None}, {"name": ""}, {"other": "x"}])
         assert host._fetch_recent_conversational_for_identity("u-1") == ["olive chinos"]
 
     def test_db_error_degrades_to_empty_list(self):
@@ -1266,9 +1246,11 @@ class TestDuplicateTurnVsConsultation:
     """
 
     def _make_controller(self):
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             ctrl = MiraController(user_id="test-user-dup")
@@ -1308,13 +1290,8 @@ class TestDuplicateTurnVsConsultation:
         assert ctrl.fsm.in_session_state["consultation_response"] is None
 
         # Third turn: real reply, not a duplicate. Capture runs and stores it.
-        ctrl._capture_consultation_response_if_pending(
-            "effortless, pulled-together, versatile"
-        )
-        assert (
-            ctrl.fsm.in_session_state["consultation_response"]
-            == "effortless, pulled-together, versatile"
-        )
+        ctrl._capture_consultation_response_if_pending("effortless, pulled-together, versatile")
+        assert ctrl.fsm.in_session_state["consultation_response"] == "effortless, pulled-together, versatile"
 
     @pytest.mark.asyncio
     async def test_process_user_request_orders_dup_check_before_capture(self):
@@ -1325,9 +1302,7 @@ class TestDuplicateTurnVsConsultation:
         """
         from pathlib import Path
 
-        src = (
-            Path(__file__).parent.parent / "controller" / "mira_controller.py"
-        ).read_text()
+        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
         # Find the positions of the two markers. Both must exist; dup-check
         # index must come before capture-call index.
         dup_idx = src.find("is_duplicate_request(user_input, window_seconds=5)")
@@ -1369,9 +1344,7 @@ class TestWrappedLLMJSONResponse:
             '{"practical": "versatile pieces", "aspirational": "effortless", '
             '"emotional": "pulled-together", "user_phrasing": ["effortless"]}'
         )
-        result = _unwrap_llm_json_response(
-            {"response": inner, "_finish_reason": "stop"}
-        )
+        result = _unwrap_llm_json_response({"response": inner, "_finish_reason": "stop"})
         assert result["practical"] == "versatile pieces"
         assert result["user_phrasing"] == ["effortless"]
 
@@ -1380,9 +1353,7 @@ class TestWrappedLLMJSONResponse:
         from controller.taste_context import _unwrap_llm_json_response
 
         inner = '```json\n{"practical": "x", "aspirational": "y", "emotional": "z"}\n```'
-        result = _unwrap_llm_json_response(
-            {"response": inner, "_finish_reason": "stop"}
-        )
+        result = _unwrap_llm_json_response({"response": inner, "_finish_reason": "stop"})
         assert result.get("practical") == "x"
 
     def test_unwrap_passthrough_on_already_parsed(self):
@@ -1454,9 +1425,11 @@ class TestMalformedConfidenceInDistillation:
     """
 
     def _make_controller(self, confidence_value):
-        with patch("controller.mira_controller.ClosetDatabase"), patch(
-            "controller.mira_controller.OpenAIClient"
-        ), patch("controller.mira_controller.UserMemoryModel"):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
             from controller.mira_controller import MiraController
 
             ctrl = MiraController(user_id="test-user-malformed")
@@ -1562,8 +1535,4 @@ class TestColdStartFallbackLine:
         line = _cold_start_fallback_line("office")
         # Either asks for color/piece, or a "try again" hook — anything that
         # keeps the turn open.
-        assert (
-            "color" in line.lower()
-            or "piece" in line.lower()
-            or "try that" in line.lower()
-        )
+        assert "color" in line.lower() or "piece" in line.lower() or "try that" in line.lower()

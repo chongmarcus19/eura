@@ -126,9 +126,7 @@ async def main():
     logger.info(f"PHASE 4: {'DRY RUN' if args.dry_run else 'EXECUTE'}")
     logger.info("=" * 60)
 
-    summary = await execute_gap_fill(
-        db, plan, max_queries_total=args.max_queries, dry_run=args.dry_run
-    )
+    summary = await execute_gap_fill(db, plan, max_queries_total=args.max_queries, dry_run=args.dry_run)
 
     logger.info("")
     logger.info("=" * 60)

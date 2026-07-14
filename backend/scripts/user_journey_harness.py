@@ -229,9 +229,7 @@ async def _run_session(
     transcript = []
     for user_text in session_spec["turns"]:
         result = await controller.process_user_request(user_text, return_full_result=True)
-        response_text = (
-            result.get("response", "") if isinstance(result, dict) else str(result)
-        )
+        response_text = result.get("response", "") if isinstance(result, dict) else str(result)
         data_summary = None
         if isinstance(result, dict) and result.get("data"):
             d = result["data"]
@@ -240,12 +238,14 @@ async def _run_session(
                     data_summary = f"rating score={d.get('score')}"
                 elif "items" in d:
                     data_summary = f"outfit with {len(d.get('items') or [])} items"
-        transcript.append({
-            "user": user_text,
-            "eura": response_text,
-            "data": data_summary,
-            "fsm": controller.get_fsm_state(),
-        })
+        transcript.append(
+            {
+                "user": user_text,
+                "eura": response_text,
+                "data": data_summary,
+                "fsm": controller.get_fsm_state(),
+            }
+        )
 
     # End session → drain pending bg tasks, then distill synchronously so
     # the report captures a complete pipeline state. on_session_end_async

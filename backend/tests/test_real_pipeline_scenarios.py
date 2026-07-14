@@ -1392,10 +1392,21 @@ class TestE2E_MemoryAcrossConversation:
         print(f"    History length: {len(state.conversation_history)}")
 
         # Step 2: Simulate what GPT-4o-mini would extract
+        #
+        # The event date is RELATIVE, never a literal. get_memory_context_block prunes events whose
+        # date has already passed (api/models.py), so a hardcoded date is a time bomb with a fuse:
+        # this line read "2026-06-15", passed for three months, then started failing on 2026-06-16
+        # with no code change at all — and took CI down with it. The other event tests in this file
+        # (see TestMemoryContextBlock) already do it this way.
+        wedding = date.today() + timedelta(days=30)
         extracted = {
             "memories": [
                 {"type": "preference", "content": "Hates yellow, never suggest it"},
-                {"type": "event", "content": "Sister's wedding on June 15th", "metadata": {"event_date": "2026-06-15"}},
+                {
+                    "type": "event",
+                    "content": f"Sister's wedding on {wedding.strftime('%B %-d')}",
+                    "metadata": {"event_date": wedding.isoformat()},
+                },
                 {"type": "fact", "content": "Works in tech, casual dress code"},
             ]
         }

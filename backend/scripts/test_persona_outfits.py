@@ -62,7 +62,6 @@ CATALOG_QUERIES = [
     ("shoes", "mens jordan 1 sneakers"),
     ("shoes", "mens chunky sneakers white platform"),
     ("outerwear", "mens varsity bomber jacket"),
-
     # Minimalist items
     ("top", "mens plain white fitted t shirt"),
     ("top", "mens gray crew neck sweater minimal"),
@@ -71,7 +70,6 @@ CATALOG_QUERIES = [
     ("shoes", "mens white leather minimal sneakers"),
     ("shoes", "mens black chelsea boots"),
     ("outerwear", "mens black minimal overcoat"),
-
     # Classic/preppy items
     ("top", "mens light blue oxford shirt"),
     ("top", "mens navy polo shirt ralph lauren"),
@@ -131,9 +129,7 @@ async def seed_catalog() -> int:
             logger.warning(f"  SKIP: no Mart result for '{query}'")
             continue
 
-        summary = await cache_mart_results(
-            [product], db, category_hint=cat, embed=True, tag=True, polish=True
-        )
+        summary = await cache_mart_results([product], db, category_hint=cat, embed=True, tag=True, polish=True)
         if summary["inserted"] >= 1:
             inserted += 1
             logger.info(f"  [{cat}] {product.get('title', '')[:45]} -> cached")
@@ -176,7 +172,7 @@ async def generate_persona_outfits(persona: dict) -> list[dict]:
     candidates = [dict(r) for r in rows]
     pool = [product_to_generation_item(c) for c in candidates]
 
-    logger.info(f"\n{'='*60}")
+    logger.info(f"\n{'=' * 60}")
     logger.info(f"  {persona['label']} — aesthetics: {persona['aesthetics']}")
     logger.info(f"  pool: {len(pool)} items")
 
@@ -188,7 +184,7 @@ async def generate_persona_outfits(persona: dict) -> list[dict]:
 
     for i, outfit in enumerate(outfits):
         items_summary = [(it["category"], it.get("name", "?")[:30]) for it in outfit["items"]]
-        logger.info(f"  outfit {i+1}: score={outfit['score']:.3f} items={items_summary}")
+        logger.info(f"  outfit {i + 1}: score={outfit['score']:.3f} items={items_summary}")
 
     return outfits
 
@@ -209,6 +205,7 @@ async def render_flatlay(outfit: dict, label: str) -> Path | None:
 
     # Load cutouts from DB
     from services.storage.closet_db import ClosetDatabase
+
     db = ClosetDatabase()
 
     contents = []
@@ -231,10 +228,12 @@ async def render_flatlay(outfit: dict, label: str) -> Path | None:
         cat = (row["category"] or "item").upper()
         name = (row["name"] or "item")[:50]
         contents.append(f"IMAGE {item_count} — {cat} ({name}):")
-        contents.append(types.Part.from_bytes(
-            data=bytes(row["display_image_data"]),
-            mime_type="image/png",
-        ))
+        contents.append(
+            types.Part.from_bytes(
+                data=bytes(row["display_image_data"]),
+                mime_type="image/png",
+            )
+        )
 
     if item_count < 2:
         logger.warning(f"  {label}: only {item_count} cutouts, skipping flatlay")
@@ -276,6 +275,7 @@ async def render_flatlay(outfit: dict, label: str) -> Path | None:
                     data = inline.data
                     if isinstance(data, str):
                         import base64
+
                         data = base64.b64decode(data)
                     out_path = _project_root / f"persona_{label}.png"
                     out_path.write_bytes(data)
@@ -290,6 +290,7 @@ def cleanup():
     """Clean up test-generated inspo data. Does NOT delete product_library
     items — those are shared catalog data that should persist."""
     from utils.config import DATABASE_CONFIG
+
     conn = psycopg2.connect(**DATABASE_CONFIG, connect_timeout=10)
     try:
         cur = conn.cursor()
@@ -327,7 +328,7 @@ async def main():
     produced = []
     for persona, outfits in all_outfits:
         for i, outfit in enumerate(outfits):
-            label = f"{persona['name']}_{i+1}"
+            label = f"{persona['name']}_{i + 1}"
             path = await render_flatlay(outfit, label)
             if path:
                 produced.append((persona["label"], i + 1, path))

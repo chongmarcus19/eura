@@ -291,10 +291,12 @@ async def render_inspo_flatlay(
             cat = (item_data.get("category") or "item").upper()
             name = orig_item.get("name") or orig_item.get("category") or "item"
             contents.append(f"IMAGE {i + 1} — {cat} ({name[:50]}):")
-            contents.append(types.Part.from_bytes(
-                data=item_data["image_data"],
-                mime_type="image/png",
-            ))
+            contents.append(
+                types.Part.from_bytes(
+                    data=item_data["image_data"],
+                    mime_type="image/png",
+                )
+            )
 
         contents.append(_FLATLAY_PROMPT.format(n=len(collected)))
 
@@ -324,6 +326,7 @@ async def render_inspo_flatlay(
                     data = inline.data
                     if isinstance(data, str):
                         import base64
+
                         data = base64.b64decode(data)
                     logger.info(f"Gemini flatlay composed {len(collected)} items ({len(data):,} bytes)")
                     return data

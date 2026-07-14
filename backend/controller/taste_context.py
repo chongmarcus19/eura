@@ -581,12 +581,8 @@ class TasteContextMixin:
             # Gather behavioral signal: last 3 distilled sessions + last N
             # conversational entries.  We intentionally avoid raw_session_logs
             # (not indexed for runtime read per storage CLAUDE.md).
-            distilled = await asyncio.to_thread(
-                self._fetch_recent_distilled_for_identity, user_id
-            )
-            convo_entries = await asyncio.to_thread(
-                self._fetch_recent_conversational_for_identity, user_id
-            )
+            distilled = await asyncio.to_thread(self._fetch_recent_distilled_for_identity, user_id)
+            convo_entries = await asyncio.to_thread(self._fetch_recent_conversational_for_identity, user_id)
 
             prompt = _build_identity_extraction_prompt(
                 distilled_rows=distilled,
@@ -650,9 +646,9 @@ class TasteContextMixin:
 
             # Confidence rubric (plan §2.3)
             has_consultation = bool(consultation_response_transcript and phrasing)
-            strong_behavioral = len(distilled) >= 3 and sum(
-                len((r.get("preference_facts") or [])) for r in distilled
-            ) >= 3
+            strong_behavioral = (
+                len(distilled) >= 3 and sum(len((r.get("preference_facts") or [])) for r in distilled) >= 3
+            )
             if has_consultation:
                 confidence = 0.85
             elif strong_behavioral:
@@ -670,9 +666,7 @@ class TasteContextMixin:
                 "confidence": confidence,
             }
 
-            wrote = await asyncio.to_thread(
-                self.db.upsert_taste_identity, user_id, payload
-            )
+            wrote = await asyncio.to_thread(self.db.upsert_taste_identity, user_id, payload)
             if not wrote:
                 # upsert_taste_identity already logged the rowcount=0 warning;
                 # return None so callers don't treat this as a successful write.
@@ -778,7 +772,7 @@ def _unwrap_llm_json_response(result: dict) -> dict:
         return result
     cleaned = response_str.strip()
     if cleaned.startswith("```json"):
-        cleaned = cleaned[len("```json"):].rstrip("`").strip()
+        cleaned = cleaned[len("```json") :].rstrip("`").strip()
     elif cleaned.startswith("```"):
         cleaned = cleaned.strip("`").strip()
     try:
@@ -804,25 +798,32 @@ def _build_identity_extraction_prompt(
             return v
         return ""
 
-    distilled_summary = "\n".join(
-        f"- Session {i + 1}: occasion={r.get('occasion') or 'unknown'}, "
-        f"outcome={r.get('outcome') or 'unknown'}, "
-        f"preferences=[{_fmt_list(r.get('preference_facts'))}], "
-        f"life_context=[{_fmt_list(r.get('life_facts'))}], "
-        f"what_worked=[{_fmt_list(r.get('what_worked'))}]"
-        for i, r in enumerate(distilled_rows)
-    ) or "(no distilled sessions yet)"
+    distilled_summary = (
+        "\n".join(
+            f"- Session {i + 1}: occasion={r.get('occasion') or 'unknown'}, "
+            f"outcome={r.get('outcome') or 'unknown'}, "
+            f"preferences=[{_fmt_list(r.get('preference_facts'))}], "
+            f"life_context=[{_fmt_list(r.get('life_facts'))}], "
+            f"what_worked=[{_fmt_list(r.get('what_worked'))}]"
+            for i, r in enumerate(distilled_rows)
+        )
+        or "(no distilled sessions yet)"
+    )
 
-    convo_text = sanitize_for_prompt(
-        "\n".join(f"- {e}" for e in conversational_entries[:20]),
-        max_len=2000,
-    ) if conversational_entries else "(no conversational entries)"
+    convo_text = (
+        sanitize_for_prompt(
+            "\n".join(f"- {e}" for e in conversational_entries[:20]),
+            max_len=2000,
+        )
+        if conversational_entries
+        else "(no conversational entries)"
+    )
 
     consultation_block = ""
     if consultation_transcript:
         consultation_block = (
             "\n\nFIRST-SESSION CONSULTATION (primary source of user_phrasing):\n"
-            f'Eura had a short conversation with the user about how they like '
+            f"Eura had a short conversation with the user about how they like "
             f"to dress (not a quiz — natural questions about what they wear "
             f"when they feel good, how they want to step it up, etc). The "
             f"user's reply, verbatim:\n"
@@ -845,23 +846,23 @@ def _build_identity_extraction_prompt(
         "Return STRICT JSON:\n"
         "{\n"
         '  "user_phrasing":       ["<3-6 verbatim fragments the user actually '
-        'said about how they like to dress, how they want to feel, or what '
+        "said about how they like to dress, how they want to feel, or what "
         'they admire>"],\n'
         '  "synthesized_anchor":  "<one natural English sentence summarizing '
-        'the direction — e.g. \'intentional simplicity — taste without '
-        'announcement\' or \'effortless dressed-up, never overdone\'. This '
+        "the direction — e.g. 'intentional simplicity — taste without "
+        "announcement' or 'effortless dressed-up, never overdone'. This "
         'is what Eura references in coaching.>",\n'
         '  "practical":           "<6-10 words — internal label: what they '
         'actually wear day-to-day>",\n'
         '  "aspirational":        "<6-10 words — internal label: what '
-        'they\'re reaching for>",\n'
+        "they're reaching for>\",\n"
         '  "emotional":           "<6-10 words — internal label: how they '
         'want to feel in their clothes>"\n'
         "}\n\n"
         "EXTRACTION PRIORITIES (in order):\n"
         "1. user_phrasing is PRIMARY. Pull the user's actual sentences or "
-        "short phrases. If they said \"I want to look like I tried without "
-        "trying\", that exact phrase goes in — do not paraphrase, do not "
+        'short phrases. If they said "I want to look like I tried without '
+        'trying", that exact phrase goes in — do not paraphrase, do not '
         "compress. Capture rhythm and voice. Empty array beats invented "
         "phrases.\n"
         "2. synthesized_anchor is what Eura will actually surface in the "

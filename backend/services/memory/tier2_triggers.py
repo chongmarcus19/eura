@@ -60,9 +60,9 @@ _POSSESSIVE_OCCASION = re.compile(
     # Case-sensitive for the capital-letter branch — "this wedding" (lowercase
     # "this") is about a future event, not a past one, and must not match.
     r"\b("
-    r"[A-Z][\w-]{2,}'?s"          # Proper noun: "Sarahs", "Dans", "Sarah's"
+    r"[A-Z][\w-]{2,}'?s"  # Proper noun: "Sarahs", "Dans", "Sarah's"
     r"|"
-    r"\w+'s"                      # Any word with apostrophe-s: "sister's", "mom's"
+    r"\w+'s"  # Any word with apostrophe-s: "sister's", "mom's"
     r")\s+(" + _OCCASION_WORDS + r")\b",
 )
 

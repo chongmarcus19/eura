@@ -21,9 +21,7 @@ import services.fashion.knowledge_store as ks
 from prompts.eura_coaching_system import build_coaching_prompt
 from prompts.fashion_reasoning import format_for_text, format_for_voice
 
-_CORPUS_PATH = (
-    Path(__file__).parent.parent / "services" / "fashion" / "data" / "entries.jsonl"
-)
+_CORPUS_PATH = Path(__file__).parent.parent / "services" / "fashion" / "data" / "entries.jsonl"
 
 
 def _base_context(**overrides) -> dict:

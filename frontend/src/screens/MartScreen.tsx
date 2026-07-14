@@ -32,12 +32,7 @@ import { Dialog } from "../components/ui/Dialog";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useTheme } from "../theme/ThemeContext";
 import { martService } from "../services/api/mart.service";
-import {
-  MartProduct,
-  MartFeedResponse,
-  MartFilters,
-  MartLook,
-} from "../services/api/mart.types";
+import { MartProduct, MartFeedResponse, MartFilters, MartLook } from "../services/api/mart.types";
 import { getAccessToken } from "../services/api";
 import { API_BASE_URL } from "../services/api/config";
 import { trackEvent, startAnalytics, stopAnalytics } from "../services/api/mart-analytics.service";
@@ -161,7 +156,6 @@ export function MartScreen() {
   const [showFilterDialog, setShowFilterDialog] = useState(false);
   const [filters, setFilters] = useState<MartFilters>({ categories: [], brands: [] });
 
-
   // Detail modal
   const [selectedItem, setSelectedItem] = useState<MartProduct | null>(null);
 
@@ -240,7 +234,6 @@ export function MartScreen() {
       setIsRefreshing(false);
     }
   }, []);
-
 
   // Load next page (infinite scroll) — uses refs to avoid stale closures
   const loadNextPage = useCallback(async () => {
@@ -376,7 +369,6 @@ export function MartScreen() {
     if (filters.brands.length > 0) {
       filtered = filtered.filter((item) => filters.brands.includes(item.brand));
     }
-
 
     return filtered;
   };
@@ -720,7 +712,6 @@ export function MartScreen() {
               </Text>
             </TouchableOpacity>
           </View>
-
         </View>
 
         {/* Gap context banner — shown when navigating from OutfitLab gap hint */}
@@ -957,7 +948,6 @@ export function MartScreen() {
             showsVerticalScrollIndicator={false}
           />
         </Dialog>
-
 
         {/* Item Detail Modal */}
         <Modal

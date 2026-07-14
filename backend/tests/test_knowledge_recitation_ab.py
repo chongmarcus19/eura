@@ -93,6 +93,7 @@ INPUTS: list[tuple[str, str]] = [
 # Knowledge-block renderers — three conditions
 # ---------------------------------------------------------------------------
 
+
 # Replicates prompts/fashion_reasoning.format_for_voice as of 2026-05-29.
 # Verified against the function body; if production rendering changes,
 # update this replica or import directly when refactor allows.
@@ -125,10 +126,7 @@ def render_C_voice_as_tone(entry: dict) -> str:
     base = render_B_rule_only(entry)
     voice = (entry.get("eura_voice") or "").strip()
     if voice:
-        base += (
-            f"\n  # tone reference only — do NOT quote this line, "
-            f'match its register:\n  "{voice}"'
-        )
+        base += f'\n  # tone reference only — do NOT quote this line, match its register:\n  "{voice}"'
     return base
 
 
@@ -224,11 +222,7 @@ def intra_variation(responses: list[str]) -> float:
     """1 - mean pairwise trigram Jaccard. Higher = more diverse."""
     if len(responses) < 2:
         return 0.0
-    pairs = [
-        (responses[i], responses[j])
-        for i in range(len(responses))
-        for j in range(i + 1, len(responses))
-    ]
+    pairs = [(responses[i], responses[j]) for i in range(len(responses)) for j in range(i + 1, len(responses))]
     if not pairs:
         return 0.0
     overlaps = [trigram_jaccard(a, b) for a, b in pairs]
@@ -387,7 +381,7 @@ async def main() -> int:
             per_condition[code].append({"transcript": transcript, "rule": entry.get("rule"), **cell})
             print(
                 f"  [{code}] {label:<26}  lcs_mean={cell['lcs_mean']:.2f} lcs_max={cell['lcs_max']:.2f}  "
-                f"jacc_mean={cell['jaccard_mean']:.2f}  fidelity={cell['fidelity_yes_rate']*100:.0f}%  "
+                f"jacc_mean={cell['jaccard_mean']:.2f}  fidelity={cell['fidelity_yes_rate'] * 100:.0f}%  "
                 f"var={cell['variation']:.2f}"
             )
 
@@ -411,7 +405,7 @@ async def main() -> int:
         print(
             f"{code:<6} {mean(lcs_means):>8.2f} {max(lcs_maxs):>7.2f} "
             f"{mean(jacc_means):>7.2f} {max(jacc_maxs):>6.2f} "
-            f"{mean(fid)*100:>12.0f}% {mean(var):>10.2f}"
+            f"{mean(fid) * 100:>12.0f}% {mean(var):>10.2f}"
         )
 
     # ---- taste-identity side experiment ----
@@ -431,7 +425,7 @@ async def main() -> int:
         cell = await run_cell(haiku, openai, side_transcript, side_entry, renderer, taste_block=taste_block)
         print(
             f"  [{code}] {label:<26}  lcs_mean={cell['lcs_mean']:.2f} lcs_max={cell['lcs_max']:.2f}  "
-            f"jacc={cell['jaccard_mean']:.2f}  fidelity={cell['fidelity_yes_rate']*100:.0f}%  "
+            f"jacc={cell['jaccard_mean']:.2f}  fidelity={cell['fidelity_yes_rate'] * 100:.0f}%  "
             f"var={cell['variation']:.2f}"
         )
 

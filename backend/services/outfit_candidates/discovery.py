@@ -90,10 +90,7 @@ def _build_filter_sql(prefs: dict, category: str | None) -> tuple[str, list[Any]
         widened = set(prefs["aesthetics"])
         for a in prefs["aesthetics"]:
             widened |= AESTHETIC_ADJACENCY.get(a, set())
-        clauses.append(
-            "(attributes->>'aesthetic' = ANY(%s)"
-            " OR attributes->'compatible_aesthetics' ?| %s)"
-        )
+        clauses.append("(attributes->>'aesthetic' = ANY(%s) OR attributes->'compatible_aesthetics' ?| %s)")
         params.append(list(widened))
         params.append(prefs["aesthetics"])
 

@@ -35,9 +35,7 @@ class _Stub(ChatHandlersMixin):
         self.modality = "voice"
         self._tier1_memory = tier1
         self.persona_llm = MagicMock()
-        self.persona_llm.analyze_with_text_async = AsyncMock(
-            return_value={"response": persona_response}
-        )
+        self.persona_llm.analyze_with_text_async = AsyncMock(return_value={"response": persona_response})
 
     async def _ensure_tier1_loaded(self):
         # Tests preset _tier1_memory; no DB load needed.
@@ -59,9 +57,7 @@ class TestResolveWeatherLocation:
     @pytest.mark.asyncio
     async def test_params_location_used_first(self):
         stub = _Stub()
-        loc = await stub._resolve_weather_location(
-            {"location": "Brooklyn"}, "doesn't matter"
-        )
+        loc = await stub._resolve_weather_location({"location": "Brooklyn"}, "doesn't matter")
         assert loc == "Brooklyn"
 
     @pytest.mark.asyncio
@@ -69,18 +65,14 @@ class TestResolveWeatherLocation:
         # Phase 0 fix #2: weather descriptor ("rainy", "cold") must not be
         # treated as a location — would feed garbage to Tomorrow.io.
         stub = _Stub(tier1={"known_facts": {"city": "NYC"}})
-        loc = await stub._resolve_weather_location(
-            {"weather": "rainy"}, "is it raining"
-        )
+        loc = await stub._resolve_weather_location({"weather": "rainy"}, "is it raining")
         assert loc == "NYC"  # falls through to known_facts
 
     @pytest.mark.asyncio
     async def test_params_stopword_rejected(self):
         # Phase 0 fix #8: "outside" / "today" should not be treated as a location.
         stub = _Stub(tier1={"known_facts": {"city": "Brooklyn"}})
-        loc = await stub._resolve_weather_location(
-            {"location": "outside"}, "is it cold outside"
-        )
+        loc = await stub._resolve_weather_location({"location": "outside"}, "is it cold outside")
         assert loc == "Brooklyn"
 
     @pytest.mark.asyncio
@@ -140,9 +132,7 @@ class TestHandleWeatherCheck:
     @pytest.mark.asyncio
     async def test_no_location_asks_user(self):
         stub = _Stub(tier1={"known_facts": {}})
-        with patch(
-            "services.research.research_service.get_weather", new=AsyncMock()
-        ) as mock_get:
+        with patch("services.research.research_service.get_weather", new=AsyncMock()) as mock_get:
             result = await stub._handle_weather_check({}, "what's the weather", {})
         assert "where are you" in result["response"].lower()
         assert result["data"] is None
@@ -169,25 +159,19 @@ class TestHandleWeatherCheck:
             "services.research.research_service.get_weather",
             new=AsyncMock(return_value={"error": "API key missing"}),
         ):
-            result = await stub._handle_weather_check(
-                {"location": "Brooklyn"}, "what's the weather", {}
-            )
+            result = await stub._handle_weather_check({"location": "Brooklyn"}, "what's the weather", {})
         assert "weather isn't loading" in result["response"].lower()
         assert result["data"] is None
 
     @pytest.mark.asyncio
     async def test_llm_error_falls_back_to_canned_response(self):
         stub = _Stub()
-        stub.persona_llm.analyze_with_text_async = AsyncMock(
-            side_effect=RuntimeError("LLM down")
-        )
+        stub.persona_llm.analyze_with_text_async = AsyncMock(side_effect=RuntimeError("LLM down"))
         with patch(
             "services.research.research_service.get_weather",
             new=AsyncMock(return_value=_FAKE_WEATHER_OK),
         ):
-            result = await stub._handle_weather_check(
-                {"location": "Brooklyn"}, "what's the weather", {}
-            )
+            result = await stub._handle_weather_check({"location": "Brooklyn"}, "what's the weather", {})
         # Fallback path: should still produce a non-empty response, not raise.
         assert result["response"]
         assert "Brooklyn" in result["response"]
@@ -218,10 +202,9 @@ class TestUnclearRedirects:
         stub = _Stub()
         result = await stub._handle_unclear_request({}, phrase, {})
         # Either of the two outfit-creation redirect strings.
-        assert (
-            "not building full outfits yet" in result["response"]
-            or "Outfit-from-scratch" in result["response"]
-        ), f"Expected outfit redirect for {phrase!r}, got: {result['response']!r}"
+        assert "not building full outfits yet" in result["response"] or "Outfit-from-scratch" in result["response"], (
+            f"Expected outfit redirect for {phrase!r}, got: {result['response']!r}"
+        )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -241,8 +224,7 @@ class TestUnclearRedirects:
         stub = _Stub()
         result = await stub._handle_unclear_request({}, phrase, {})
         assert (
-            "Closet upload isn't a thing" in result["response"]
-            or "I don't keep an inventory" in result["response"]
+            "Closet upload isn't a thing" in result["response"] or "I don't keep an inventory" in result["response"]
         ), f"Expected closet redirect for {phrase!r}, got: {result['response']!r}"
 
     @pytest.mark.asyncio
@@ -296,10 +278,7 @@ class TestUnclearRedirects:
         result = await stub._handle_unclear_request({}, "the closet door is stuck", {})
         # Currently routes to closet redirect because of \bcloset\b alternative.
         # If we ever tighten further, this assertion changes.
-        assert (
-            "Closet upload isn't a thing" in result["response"]
-            or "I don't keep an inventory" in result["response"]
-        )
+        assert "Closet upload isn't a thing" in result["response"] or "I don't keep an inventory" in result["response"]
 
     @pytest.mark.asyncio
     async def test_overmatch_guard_add_to_my_list(self):
@@ -450,9 +429,7 @@ class TestClarificationSeverance:
     def test_clarification_branch_does_not_call_outfit_generation(self):
         from pathlib import Path
 
-        controller_src = (
-            Path(__file__).parent.parent / "controller" / "mira_controller.py"
-        ).read_text()
+        controller_src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
 
         # Find the clarification_response block and assert it doesn't invoke
         # outfit generation. We slice ~30 lines after the branch header to
@@ -462,8 +439,7 @@ class TestClarificationSeverance:
         assert idx > 0, "clarification_response branch missing from controller"
         block = controller_src[idx : idx + 1200]
         assert "_handle_outfit_generation" not in block, (
-            "clarification_response branch still calls _handle_outfit_generation — "
-            "Phase 0 severance regression"
+            "clarification_response branch still calls _handle_outfit_generation — Phase 0 severance regression"
         )
         assert "_handle_unclear_request" in block, (
             "clarification_response branch must fall through to _handle_unclear_request"
@@ -474,14 +450,12 @@ class TestClarificationSeverance:
         # ["clarification_response"], so analytics see the redirect correctly.
         from pathlib import Path
 
-        controller_src = (
-            Path(__file__).parent.parent / "controller" / "mira_controller.py"
-        ).read_text()
+        controller_src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
         marker = 'intents[0]["intent"] == "clarification_response"'
         idx = controller_src.find(marker)
         block = controller_src[idx : idx + 1500]
         # Find the add_to_history call within the block.
         # The fix changed the third arg from ["clarification_response"] to ["unclear"].
-        assert (
-            'add_to_history(user_input, response["response"], ["unclear"])' in block
-        ), "clarification severance must log under ['unclear']"
+        assert 'add_to_history(user_input, response["response"], ["unclear"])' in block, (
+            "clarification severance must log under ['unclear']"
+        )

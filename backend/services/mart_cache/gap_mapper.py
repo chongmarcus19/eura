@@ -53,6 +53,7 @@ GENDERS = ["mens", "womens"]
 @dataclass
 class CatalogGap:
     """A specific hole in the catalog that needs filling."""
+
     aesthetic: str
     category: str
     gender: str
@@ -393,9 +394,7 @@ async def execute_gap_fill(
             try:
                 loop = asyncio.get_event_loop()
                 # SerpAPI client is sync/blocking — hand to executor
-                results = await loop.run_in_executor(
-                    None, lambda: svc.search_products(query=query, max_results=2)
-                )
+                results = await loop.run_in_executor(None, lambda: svc.search_products(query=query, max_results=2))
                 if not results:
                     return {"skipped": 1}
 
@@ -410,9 +409,12 @@ async def execute_gap_fill(
                     return {"skipped": 1}
 
                 cache_result = await cache_mart_results(
-                    [picked], db,
+                    [picked],
+                    db,
                     category_hint=gap.category,
-                    embed=True, tag=True, polish=True,
+                    embed=True,
+                    tag=True,
+                    polish=True,
                 )
                 return {
                     "inserted": cache_result.get("inserted", 0),

@@ -139,9 +139,7 @@ async def seed_and_render(label: str, queries: list[tuple[str, str]], user_id: s
         candidates = _fetch_mart_candidates(cat, query)
         for product in candidates:
             product.pop("_category", None)
-            summary = await cache_mart_results(
-                [product], db, category_hint=cat, embed=True, tag=True, polish=True
-            )
+            summary = await cache_mart_results([product], db, category_hint=cat, embed=True, tag=True, polish=True)
             if summary["inserted"] >= 1:
                 logger.info(
                     f"  '{query}' -> '{product.get('title', '')[:50]}' ({cat}): "
@@ -150,9 +148,7 @@ async def seed_and_render(label: str, queries: list[tuple[str, str]], user_id: s
                 sample_affiliate_urls.append(product.get("product_url", ""))
                 break
             if summary["rejected_multi"]:
-                logger.info(
-                    f"  '{product.get('title', '')[:50]}' rejected (multi-garment), trying next"
-                )
+                logger.info(f"  '{product.get('title', '')[:50]}' rejected (multi-garment), trying next")
         else:
             logger.warning(f"  NO single-garment photo found for {cat} ('{query}')")
 

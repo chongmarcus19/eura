@@ -98,12 +98,14 @@ def _load_recent_outfit_cutouts(limit: int = 4) -> list[dict]:
 
     items = []
     for r in rows:
-        items.append({
-            "id": str(r["id"])[:8],
-            "name": r["name"],
-            "category": r["category"],
-            "image_data": bytes(r["display_image_data"]),
-        })
+        items.append(
+            {
+                "id": str(r["id"])[:8],
+                "name": r["name"],
+                "category": r["category"],
+                "image_data": bytes(r["display_image_data"]),
+            }
+        )
     return items
 
 
@@ -154,6 +156,7 @@ def run_variant(
                 data = inline.data
                 if isinstance(data, str):
                     import base64
+
                     data = base64.b64decode(data)
                 out_path = _project_root / f"gemini_flatlay_{label}.png"
                 out_path.write_bytes(data)
