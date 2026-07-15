@@ -1486,6 +1486,22 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
         "" if disable_knowledge_injection else render_sourced_context_block(context, selected_entries, brand_records)
     )
 
+    # cv_context ownership annotation (board #23). The invocation read tags which of the garments now
+    # on his body he ALREADY owns (closet_matched — nameable, per the "seen >=0.85" tier below) and
+    # whether anything NEW is in frame (cold_identified). Both rode into `context` from the camera
+    # read (controller/closet_ingest -> mira_controller) but were never rendered, so coaching saw the
+    # outfit with no idea which pieces it could name. Empty on a Voice-Mode turn (no CV output) so it
+    # costs nothing off-camera.
+    cv_ownership_str = ""
+    if context.get("cv_output"):
+        matched = context.get("closet_matched") or []
+        cv_ownership_str = (
+            '\n  Of these, already his (name naturally — "that navy blazer you showed me"): '
+            + f"{matched or 'none match his wardrobe — reference by type, not by name'}"
+            + "\n  Something new in frame (not previously seen/owned): "
+            + ("yes — treat as new" if context.get("cold_identified") else "no")
+        )
+
     return f"""{prompt_body}
 
 ---
@@ -1498,7 +1514,7 @@ Weather: {context.get("weather") or "unknown"}
 Current season: {context.get("current_season", "unknown")}
 User color season: {context.get("user_color_season") or "unknown"}
 
-What you see (CV output): {context.get("cv_output") or "nothing — Voice Mode or no detection"}
+What you see (CV output): {context.get("cv_output") or "nothing — Voice Mode or no detection"}{cv_ownership_str}
 
 Aesthetic fingerprint:
   Category: {fp.get("broad_category", "unknown")}

@@ -105,3 +105,51 @@ def test_scripted_read_renders_as_cv_output_in_the_prompt():
     # No read -> the existing default is untouched (byte-identical to today).
     unseen = build_coaching_prompt({})
     assert "nothing — Voice Mode" in unseen
+
+
+# --- board #23: the CV read's ownership signal (closet_matched / cold_identified) reaches coaching ---
+def test_owned_and_new_from_cv_read_render_in_the_prompt():
+    from prompts.eura_coaching_system import build_coaching_prompt
+
+    cv = cv_context_from_read("navy blazer, white tee", owned=["navy blazer"])
+    prompt = build_coaching_prompt(
+        {"cv_output": cv["items"], "closet_matched": cv["closet_matches"], "cold_identified": cv["cold_identified"]}
+    )
+    # The owned piece is offered as nameable, and the new piece is flagged as new — the data the
+    # confidence-tier phrasing needs to say "that navy blazer you showed me" vs. treat the tee as new.
+    assert "navy blazer" in prompt
+    assert "already his" in prompt.lower()
+    assert "Something new in frame (not previously seen/owned): yes" in prompt
+
+
+def test_ownership_annotation_absent_off_camera():
+    from prompts.eura_coaching_system import build_coaching_prompt
+
+    # Voice-Mode turn (no CV output) must not render the ownership lines at all — zero noise off-camera.
+    prompt = build_coaching_prompt({})
+    assert "already his" not in prompt.lower()
+    assert "Something new in frame" not in prompt
+
+
+def test_seen_but_unowned_reads_as_none_matched_not_cold_false():
+    from prompts.eura_coaching_system import build_coaching_prompt
+
+    # Camera saw garments, none owned -> "none match his wardrobe" + something new = yes.
+    cv = cv_context_from_read("charcoal topcoat", owned=[])
+    prompt = build_coaching_prompt(
+        {"cv_output": cv["items"], "closet_matched": cv["closet_matches"], "cold_identified": cv["cold_identified"]}
+    )
+    assert "none match his wardrobe" in prompt
+    assert "Something new in frame (not previously seen/owned): yes" in prompt
+
+
+def test_all_owned_renders_matched_and_nothing_new():
+    from prompts.eura_coaching_system import build_coaching_prompt
+
+    # Every seen garment is owned -> matched names render AND the ternary's FALSE arm fires ("no").
+    cv = cv_context_from_read("navy blazer, brown loafers", owned=["navy blazer", "brown loafers"])
+    prompt = build_coaching_prompt(
+        {"cv_output": cv["items"], "closet_matched": cv["closet_matches"], "cold_identified": cv["cold_identified"]}
+    )
+    assert "navy blazer" in prompt and "brown loafers" in prompt
+    assert "Something new in frame (not previously seen/owned): no" in prompt
