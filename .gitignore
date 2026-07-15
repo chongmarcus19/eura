@@ -332,3 +332,8 @@ planning/
 # Shop-result stashes + generated card-grid HTML (buildloop shop turns, runtime)
 evals/shop/
 backend/evals/sandbox/
+
+# Selector perf benchmark — REWRITTEN on every test run (test_selector.py's perf test
+# dumps fresh p50/p95/p99 timings here). Machine-specific jitter, so tracking it just
+# dirtied the tree after every full-suite run. Kept on disk for the report generator.
+backend/tests/knowledge_layer/raw_responses/selector_perf.json
