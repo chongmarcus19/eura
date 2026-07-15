@@ -258,6 +258,30 @@ _shop_override: dict[str, bool] = {}
 # reproduces #385 with no hardware.
 _phone_attached: dict[str, bool] = {}
 
+# cv_context TIMING model (sim→prod convergence). Prod's invocation-frame ingest runs the CV read as
+# a FIRE-AND-FORGET background task (controller/closet_ingest._run_invocation_cv, "tens of seconds")
+# that calls set_cv_context a turn LATER — so on the turn she's SHOWN the outfit, prod coaching reads
+# get_fresh_cv_context() == None (BLIND), and only a SUBSEQUENT turn sees the read (fresh within
+# CV_CONTEXT_MAX_AGE_SECONDS, then aged out). The sim used to write set_cv_context SYNCHRONOUSLY in
+# send_message, making coaching AWARE that same turn — the exact fork. We model prod's one-turn
+# latency: STASH the read here on the camera turn, PROMOTE it to state at the top of the NEXT
+# send_message. Keyed by user_uuid — the pooled controller/state persists across turns for a user
+# (eura_mcp/controller_pool.get), so the promotion reaches the same state the next turn reads.
+# Cleared by reset() at the run boundary. Sim-only — this timing model never lives on prod state.
+_PENDING_CV_CONTEXT: dict[str, dict] = {}
+
+
+def _owned_closet_names(user_uuid: str) -> list[str]:
+    """The user's closet item NAMES, for the camera sim's cv_context name-overlap (Phase 3). Reads
+    the SAME set prod reconciles a fresh sighting against — ACTIVE + ARCHIVED (still owned), never
+    OFFBOARDING/REMOVED (see closet_ingest._build_ingest_deps.existing_fetch). Never raises: a closet
+    read failing must cost the match signal, not the whole turn."""
+    try:
+        rows = _db.get_user_items(user_uuid, lifecycle_states=["ACTIVE", "ARCHIVED"])
+        return [r["name"] for r in rows if r.get("name")]
+    except Exception:
+        return []
+
 
 @contextlib.contextmanager
 def _shop_config_override(enabled: bool | None):
@@ -306,10 +330,12 @@ async def send_message(
     the scorer returns this read instead of running vision; restored after the turn. Pair
     with a "how's this look?"-style `text` so the turn routes to analyze_outfit. Use it to
     run Eura's invite -> see -> verdict loop. Independent of the `camera_invite` signal.
-    The SAME read ALSO fills coaching's `cv_context` this turn (Phase 1), so a COACHING turn
-    (e.g. "what should I wear with this?") is aware of what's on the body — the sim mirror of
-    prod reusing one vision read for both the rate-me verdict and cv_context. The items it fed
-    are echoed at `build_loop.cv_context_seen`.
+    The SAME read ALSO becomes coaching's `cv_context`, but DEFERRED one turn to mirror prod's
+    fire-and-forget CV read: it lands on the NEXT coaching turn, not the turn she's shown. So a
+    COACHING turn (e.g. "what should I wear with this?") is aware of what's on the body starting
+    the turn AFTER the show — BLIND on the show turn itself, exactly as prod (whose CV read runs
+    as a background task and only reaches state a turn later). The items are echoed at
+    `build_loop.cv_context_seen` on the turn they become live.
 
     Return (reconstructed read-only; no controller edits). Includes, IN ADDITION to
     response / latency_ms / intent / knowledge_count / knowledge_fired / state_diff:
@@ -382,6 +408,14 @@ async def send_message(
         if scenario.get("weather") is not None:
             controller.state.context["weather"] = format_weather(scenario["weather"])
 
+        # cv_context TIMING (see _PENDING_CV_CONTEXT): promote any read STASHED on the PREVIOUS
+        # camera turn into state NOW — before the camera block below stashes THIS turn's read, and
+        # before the get_fresh_cv_context() read further down. This is prod's fire-and-forget CV read
+        # landing between turns: first available on the turn AFTER she was shown, then aging via the
+        # freshness window. Doing it here keeps this turn BLIND to a read taken this turn, like prod.
+        if user_uuid in _PENDING_CV_CONTEXT:
+            controller.state.set_cv_context(_PENDING_CV_CONTEXT.pop(user_uuid))
+
         # Build-loop camera SIMULATION (test-only): feed a SCRIPTED on-body read into the
         # real analyze/rate path for THIS turn — no camera, no CV. Stub a fresh frame so the
         # rating frame-gate passes and it takes the camera-OFF sequential route to the
@@ -408,13 +442,21 @@ async def send_message(
             # The SAME scripted read that feeds the rate-me scorer also feeds coaching's cv_context,
             # mirroring prod reusing one vision read for both.
             #
-            # PERSIST it on state (set_cv_context), the way prod's invocation-frame ingest does
-            # (controller/closet_ingest). It used to be handed to process_user_request for THIS turn
-            # only and never written to state, so in the sim a camera read evaporated the instant the
-            # turn ended — while in prod it stays fresh for CV_CONTEXT_MAX_AGE_SECONDS (120s) and
-            # feeds every following turn. Multi-turn "she still remembers the jacket" false-RED'd in
-            # the sim; "she should have forgotten it by now" false-GREEN'd.
-            controller.state.set_cv_context(camera_sim.cv_context_from_read(camera_result))
+            # But DEFER it one turn, the way prod does. Prod's invocation-frame ingest runs the CV
+            # read as a FIRE-AND-FORGET background task (controller/closet_ingest._run_invocation_cv)
+            # that calls set_cv_context a turn LATER — so on THIS turn prod coaching reads None (blind)
+            # and only a SUBSEQUENT turn sees the read (fresh for CV_CONTEXT_MAX_AGE_SECONDS, then aged
+            # out). STASH it here; the promotion at the top of the next send_message writes it to state,
+            # from where it persists/ages normally — keeping the multi-turn "she still remembers the
+            # jacket" behaviour while adding prod's one-turn delay. Writing set_cv_context synchronously
+            # here (the old behaviour) made the sim AWARE same-turn — the timing fork we're closing.
+            #
+            # Feed the seeded closet so closet_matches / cold_identified are REAL (Phase 3): prod
+            # reconciles each seen garment against his closet by embedding; the sim does it by
+            # normalized name-overlap against these names.
+            _pending_cv = camera_sim.cv_context_from_read(camera_result, owned=_owned_closet_names(user_uuid))
+            if _pending_cv is not None:
+                _PENDING_CV_CONTEXT[user_uuid] = _pending_cv
             _cam_sim = True
 
         # Read it back the way prod does (hume.py) — through the freshness window, not from a local.
@@ -684,6 +726,7 @@ def reset(user_id: str) -> dict:
     try:
         _shop_override.pop(slug_to_uuid(user_id), None)  # run boundary: drop the shop gate override
         _phone_attached.pop(slug_to_uuid(user_id), None)  # and re-attach the phone for the next run
+        _PENDING_CV_CONTEXT.pop(slug_to_uuid(user_id), None)  # drop a deferred cv_context read too
         return reset_profile(_db, _db_pool(), user_id)
     except ProfileError as e:
         return {"error": str(e)}

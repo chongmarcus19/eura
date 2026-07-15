@@ -17,9 +17,60 @@ from eura_mcp.camera_sim import cv_context_from_read
 
 
 # --- derivation: one scripted read -> the {items, closet_matches, cold_identified} shape ---
-def test_free_text_read_becomes_the_worn_items():
+def test_free_text_read_becomes_per_garment_items():
+    # Phase 2: prod emits a PER-GARMENT list, not one blob. A comma-separated free-text read
+    # comma-splits into individual garments (heuristic bridge), converging on prod's shape.
     cv = cv_context_from_read("navy blazer, white tee, dark jeans")
-    assert cv == {"items": ["navy blazer, white tee, dark jeans"], "closet_matches": [], "cold_identified": False}
+    assert cv == {
+        "items": ["navy blazer", "white tee", "dark jeans"],
+        "closet_matches": [],
+        "cold_identified": False,
+    }
+
+
+def test_free_text_single_garment_stays_one_item():
+    # No comma -> one garment -> one item (not an empty list, not a re-split).
+    cv = cv_context_from_read("olive overshirt over an ecru tee")
+    assert cv["items"] == ["olive overshirt over an ecru tee"]
+
+
+# --- Phase 3: closet_matches / cold_identified from name-overlap against the owned closet ---
+def test_owned_garment_populates_closet_matches_and_new_garment_is_cold():
+    cv = cv_context_from_read("navy blazer, white tee", owned=["navy blazer"])
+    assert cv["closet_matches"] == ["navy blazer"]  # owned -> nameable
+    assert cv["cold_identified"] is True  # white tee is new
+
+
+def test_all_owned_is_not_cold():
+    cv = cv_context_from_read("navy blazer, white tee", owned=["navy blazer", "white tee"])
+    assert set(cv["closet_matches"]) == {"navy blazer", "white tee"}
+    assert cv["cold_identified"] is False
+
+
+def test_match_is_article_and_plural_tolerant_and_returns_owned_name():
+    # owned "a pair of loafers" -> normalizes to "loafers"; shown "brown loafers" contains it.
+    cv = cv_context_from_read("brown loafers", owned=["a pair of loafers"])
+    assert cv["closet_matches"] == ["a pair of loafers"]  # prod appends the OWNED item's name
+    assert cv["cold_identified"] is False
+
+
+def test_no_closet_wired_preserves_old_defaults():
+    cv = cv_context_from_read("navy blazer")  # owned=None
+    assert cv["closet_matches"] == [] and cv["cold_identified"] is False
+
+
+def test_empty_closet_makes_everything_cold():
+    cv = cv_context_from_read("navy blazer", owned=[])
+    assert cv["closet_matches"] == [] and cv["cold_identified"] is True
+
+
+def test_dict_explicit_matches_override_owned_computation():
+    cv = cv_context_from_read(
+        {"items": ["navy blazer"], "closet_matches": ["scripted match"], "cold_identified": False},
+        owned=[],  # would otherwise force cold_identified True
+    )
+    assert cv["closet_matches"] == ["scripted match"]
+    assert cv["cold_identified"] is False
 
 
 def test_dict_read_honors_explicit_items_and_matches():

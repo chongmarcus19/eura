@@ -141,24 +141,41 @@ async def scenario_they_show_her():
 
     p.camera_opened()
 
-    # THEY SHOW HER. In prod the 0x03 frame does TWO things — sets the photo bytes on the controller
-    # (state.current_frame, which is what the rate/analyze gate checks) AND lands cv_context. Setting
-    # only cv_context is not "being shown a photo": the frame-gate still sees nothing, she falls back
-    # to coaching blind, and asks to look at the picture you just handed her. Use the Phase-1 camera
-    # sim, which stubs the frame so the gate passes and returns a canned read instead of running
-    # vision on fake bytes.
+    # THEY SHOW HER. In prod the 0x03 frame sets the photo bytes on the controller
+    # (state.current_frame, what the rate/analyze gate checks) SYNCHRONOUSLY, but the CV read that
+    # becomes cv_context is FIRE-AND-FORGET — it lands on the controller a turn LATER
+    # (closet_ingest._run_invocation_cv). So on the turn she's shown, prod coaching is BLIND to the
+    # structured read; it only becomes available on a SUBSEQUENT turn (fresh within
+    # CV_CONTEXT_MAX_AGE_SECONDS). This is a TWO-turn scenario that asserts prod's real ordering, not
+    # the same-turn awareness the old sim fork gave her. Use the Phase-1 camera sim, which stubs the
+    # frame so the gate passes and returns a canned read instead of running vision on fake bytes.
     read = "black leather jacket over a grey hoodie, black jeans"
+    garments = ("jacket", "hoodie", "jean", "leather", "grey", "black")
     camera_sim.enable(read)
     camera_sim.install()
     try:
+        # TURN 1 — the show. Frame lands (gate passes) but DO NOT set cv_context yet: coaching is
+        # blind to the structured read on the very turn she's shown, mirroring prod's deferral. We
+        # assert only that she doesn't ask to see a photo she was just handed (the frame gate passed);
+        # she MAY still surface the outfit off the frame itself via the rate path, so we don't require
+        # silence here.
         p.c.state.camera_open = False
         p.c.state.set_frame(camera_sim.stub_frame())
+
+        _, invoked = await p.say("Here — take a look at this.")
+        check("she does NOT ask to see a photo she was just given", not invoked)
+
+        # BETWEEN TURNS — prod's fire-and-forget CV read lands set_cv_context, so it's live for the
+        # NEXT coaching turn. Clear the consumed frame so turn 2 is a PURE coaching turn — any
+        # reference to the outfit must come from the landed cv_context, not from re-rating a stale
+        # frame. This is what makes the assertion prove cv_context awareness.
+        p.c.state.current_frame = None
         p.c.state.set_cv_context(camera_sim.cv_context_from_read(read))
 
-        resp, invoked = await p.say("Here — take a look at this.")
-        saw_it = any(w in (resp or "").lower() for w in ("jacket", "hoodie", "jean", "leather", "grey", "black"))
-        check("she coaches the outfit she was actually shown", saw_it, (resp or "")[:70])
-        check("she does NOT ask to see a photo she was just given", not invoked)
+        # TURN 2 — a follow-up. NOW she's aware of what she was shown and coaches it.
+        resp, _ = await p.say("So what do you think — does this work?")
+        saw_it = any(w in (resp or "").lower() for w in garments)
+        check("she references the outfit on the FOLLOWING turn (prod's ordering)", saw_it, (resp or "")[:70])
     finally:
         camera_sim.disable()
 
