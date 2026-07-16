@@ -24,7 +24,7 @@ iOS-only — no Android or web targets in production.
 index.js → App.tsx → ThemeProvider → AuthProvider → RootNavigator
                                                       ├── SidebarContext (custom nav, NOT tab bar)
                                                       ├── Screens (Live, Closet, OutfitLab, Mart, Profile, Onboarding...)
-                                                      └── Hooks (useHumeEVI, useEuraSidecar, useAddMode, useConversation)
+                                                      └── Hooks (useHumeEVI, useEuraSidecar, useConversation)
 ```
 - **Navigation**: React Navigation 7 (NativeStack + BottomTabs with `tabBarStyle: { display: 'none' }`). Navigation happens via custom Sidebar — edge-swipe (<30px from left) or hamburger icon, not the tab bar.
 - **State**: React Context API (Auth, Theme, Sidebar) — no Redux/Zustand. Local component state with `useState`/`useCallback`/`useRef`.
@@ -38,9 +38,9 @@ frontend/
 ├── App.tsx, app.config.js, eas.json, package.json (name: "ios")
 ├── babel.config.js (reanimated plugin MUST be last), metro.config.js, tailwind.config.js
 └── src/
-    ├── screens/        (LiveScreen — largest, ~1000+ lines; ClosetScreen ~1000; OnboardingScreen, etc.)
-    ├── components/     (MiraOrb, Sidebar, AddModeOverlay/AddModePill, Bridge* (bridge flow), CalendarGrid, CaptureShutter, GradeBadge, onboarding/, ui/, chat/, figma/, live/)
-    ├── hooks/          (useHumeEVI, useEuraSidecar, useAddMode, useConversation, useVoiceActivation, useBridgeTTS, useEuraLocation, usePostOnboardingBridge)
+    ├── screens/        (LiveScreen — largest, ~1000+ lines; OnboardingScreen, etc.)
+    ├── components/     (MiraOrb, Sidebar, Bridge* (bridge flow), onboarding/, ui/, chat/, live/)
+    ├── hooks/          (useHumeEVI, useEuraSidecar, useConversation, useBridgeTTS, useEuraLocation, usePostOnboardingBridge)
     ├── services/api/   (client.ts, config.ts, types.ts, *.service.ts per domain)
     ├── contexts/       (AuthContext)
     ├── theme/          (ThemeContext, colors.ts)
@@ -76,7 +76,6 @@ frontend/
 ## Key Files
 - `src/hooks/useHumeEVI.ts` — Hume EVI voice connection (STT/TTS) — **replaces former `useLiveKit`**
 - `src/hooks/useEuraSidecar.ts` — WebSocket sidecar for outfit cards, auto-capture signals (replaces LiveKit data channel)
-- `src/hooks/useAddMode.ts` — Multi-photo capture pipeline: capture → grade quality → background upload via `closetService.analyzeAndAddItems`
 - `src/contexts/AuthContext.tsx` — JWT auth, login/register/logout, onboarding flow gating
 - `src/services/api/client.ts` — Axios instance, token management, 401 auto-refresh + retry
 - `src/services/api/config.ts` — API base URL, storage keys, timeouts
@@ -96,4 +95,4 @@ frontend/
 - No automated tests — manual testing on iOS Simulator only
 - `metro.config.js` sets `resetCache = false` (changed 2026-05-28) — `true` was wiping Metro's transform cache on every start, forcing a full rebundle each launch
 - Auth tokens are in `expo-secure-store` (Keychain), not AsyncStorage — migrated via `secureStorage.ts`
-- LiveScreen and ClosetScreen each ~1000+ lines — read carefully before refactoring; many subtle state interactions
+- LiveScreen is ~1000+ lines — read carefully before refactoring; many subtle state interactions

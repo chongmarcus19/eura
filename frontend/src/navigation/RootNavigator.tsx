@@ -3,7 +3,7 @@ import { SidebarContext } from "../contexts/SidebarContext";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { useNavigation } from "@react-navigation/native";
-import { View, Text, ActivityIndicator } from "react-native";
+import { View, ActivityIndicator } from "react-native";
 import { GestureDetector, Gesture } from "react-native-gesture-handler";
 import { runOnJS } from "react-native-reanimated";
 import { Sparkles, ShoppingBag, User } from "lucide-react-native";
@@ -208,23 +208,6 @@ export function RootNavigator() {
       <Stack.Screen name="Main" component={MainNavigator} />
       <Stack.Screen name="TasteProfile" component={TasteProfileScreen} />
       <Stack.Screen name="ColorPalette" component={ColorPaletteScreen} />
-      <Stack.Group screenOptions={{ presentation: "modal" }}>
-        <Stack.Screen name="AddItemDialog" component={PlaceholderScreen} />
-        <Stack.Screen name="FilterDialog" component={PlaceholderScreen} />
-      </Stack.Group>
     </Stack.Navigator>
-  );
-}
-
-// Placeholder component for modals we haven't built yet
-function PlaceholderScreen() {
-  const { colors } = useTheme();
-  return (
-    <View
-      className="flex-1 items-center justify-center"
-      style={{ backgroundColor: colors.background }}
-    >
-      <Text style={{ color: colors.foreground }}>Coming Soon</Text>
-    </View>
   );
 }

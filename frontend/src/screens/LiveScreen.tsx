@@ -42,14 +42,8 @@ import { useTheme } from "../theme/ThemeContext";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useHumeEVI } from "../hooks/useHumeEVI";
-import {
-  useEuraSidecar,
-  type OutfitItem,
-  type OutfitGroup,
-  type CameraFeedback,
-} from "../hooks/useEuraSidecar";
+import { useEuraSidecar, type OutfitGroup, type CameraFeedback } from "../hooks/useEuraSidecar";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { outfitService } from "../services/api/outfit.service";
 import { trackOutfitDismissed, trackOutfitRegenerated } from "../services/api/tracking.service";
 import { CameraInvocationSheet } from "../components/live/CameraInvocationSheet";
 import { withAlpha } from "../utils/withAlpha";
@@ -57,17 +51,15 @@ import { useConversation } from "../hooks/useConversation";
 import { MessageBubble } from "../components/chat/MessageBubble";
 import { MessageInput } from "../components/chat/MessageInput";
 import { TypingIndicator } from "../components/chat/TypingIndicator";
-import type { Message as ChatMessage, MessageAttachment } from "../services/api/types";
+import type { Message as ChatMessage } from "../services/api/types";
 import type { BridgeParams } from "../types/navigation";
 import { usePostOnboardingBridge } from "../hooks/usePostOnboardingBridge";
 import { BridgeStyleRead } from "../components/BridgeStyleRead";
 import { BridgeOutfitCard } from "../components/BridgeOutfitCard";
 import { BridgeHandoff } from "../components/BridgeHandoff";
 import { BridgeItemComment } from "../components/BridgeItemComment";
-import { BridgeOutcomePrompt } from "../components/BridgeOutcomePrompt";
 import { BridgeCollage } from "../components/BridgeCollage";
 import { OutfitCarousel } from "../components/live/OutfitCarousel";
-import { useScheduleState } from "../components/live/SchedulePanel";
 
 interface Message {
   role: "user" | "mira";
@@ -91,11 +83,6 @@ export function LiveScreen() {
   // Bridge: extract nav params
   const route = useRoute();
   const bridgeParams = (route.params as BridgeParams | undefined) ?? {};
-  const [isVisualizingOutfit, setIsVisualizingOutfit] = useState(false);
-  const [isSavingOutfit, setIsSavingOutfit] = useState(false);
-  const [savedMessageIds, setSavedMessageIds] = useState<Set<string>>(new Set());
-  const [savingMessageId, setSavingMessageId] = useState<string | null>(null);
-  const [visualizedImage, setVisualizedImage] = useState<string | null>(null);
 
   // Interaction mode: voice (camera + Hume EVI) or text (chat)
   const [interactionMode, setInteractionMode] = useState<"voice" | "text">("voice");
@@ -118,7 +105,6 @@ export function LiveScreen() {
   const chatListRef = useRef<FlatList>(null);
   const hasStartedConversation = useRef(false);
   const prevMessageCount = useRef(0);
-  const [textModeOutfit, setTextModeOutfit] = useState<OutfitItem[] | null>(null);
   const scrollChatToBottom = useCallback((animated = true) => {
     requestAnimationFrame(() => {
       chatListRef.current?.scrollToEnd({ animated });
@@ -300,7 +286,7 @@ export function LiveScreen() {
   const hasLiveStarted = isSessionActive || connectionStatus !== "disconnected";
   // Parked to save Hume minutes. She's still in the call; the mic is just cold.
   const isVoiceSuspended = isSessionActive && connectionStatus === "disconnected";
-  const displayedOutfit = interactionMode === "voice" ? currentOutfit : textModeOutfit;
+  const displayedOutfit = interactionMode === "voice" ? currentOutfit : null;
   const activeDisplayedOutfit =
     isMultiOutfit && outfitGroups
       ? (outfitGroups[activeOutfitIndex]?.items ?? null)
@@ -334,35 +320,11 @@ export function LiveScreen() {
       trackOutfitDismissed(outfitToTrack.map((i) => i.item_id).filter(Boolean));
     }
     dismissOutfit();
-    setTextModeOutfit(null);
-    setVisualizedImage(null);
   }, [dismissOutfit, activeDisplayedOutfit, displayedOutfit]);
-
-  const schedule = useScheduleState({
-    isMultiOutfit,
-    activeOutfitIndex,
-    dismissDisplayedOutfit: dismissOutfitCore,
-  });
 
   const dismissDisplayedOutfit = useCallback(() => {
     dismissOutfitCore();
-    schedule.setPerOutfitState(new Map());
-    schedule.resetSaveState();
-  }, [dismissOutfitCore, schedule]);
-
-  // Visualization state: merge per-outfit and shared
-  const effectiveVisualizedImage = isMultiOutfit
-    ? schedule.effectiveVisualizedImage
-    : visualizedImage;
-
-  // Clean up auto-dismiss timer on unmount
-  useEffect(() => {
-    return () => {
-      if (schedule.autoDismissTimer.current) {
-        clearTimeout(schedule.autoDismissTimer.current);
-      }
-    };
-  }, []);
+  }, [dismissOutfitCore]);
 
   // --- Effects ---
   useEffect(() => {
@@ -458,55 +420,6 @@ export function LiveScreen() {
     }
   };
 
-  const handleVisualizeOutfit = async () => {
-    const items = activeDisplayedOutfit;
-    if (!items || items.length === 0) return;
-    setIsVisualizingOutfit(true);
-    try {
-      const itemIds = items.map((item) => item.item_id);
-      const result = await outfitService.visualizeOutfit({ itemIds });
-      if (result.success && result.image) {
-        if (isMultiOutfit) {
-          schedule.updatePerOutfitState(activeOutfitIndex, { visualizedImage: result.image });
-        } else {
-          setVisualizedImage(result.image);
-        }
-      } else {
-        Alert.alert("Error", result.error || "Failed to visualize outfit");
-      }
-    } catch (error: any) {
-      Alert.alert("Error", error.message || "Failed to visualize outfit");
-    } finally {
-      setIsVisualizingOutfit(false);
-    }
-  };
-
-  const handleSaveOutfit = async () => {
-    const items = activeDisplayedOutfit;
-    if (!items || items.length === 0) return;
-    setIsSavingOutfit(true);
-    try {
-      const itemIds = items.map((item) => item.item_id);
-      const outfit = await outfitService.createOutfit({
-        name: `Eura's ${items[0]?.display_name || "Outfit"}`,
-        itemIds,
-      });
-      if (isMultiOutfit) {
-        schedule.updatePerOutfitState(activeOutfitIndex, {
-          saveState: "saved",
-          savedOutfitId: outfit.id,
-        });
-      } else {
-        schedule.setSavedOutfitId(outfit.id);
-        schedule.setSaveState("saved");
-      }
-    } catch (error: any) {
-      Alert.alert("Error", "Failed to save outfit");
-    } finally {
-      setIsSavingOutfit(false);
-    }
-  };
-
   // --- Mode switching ---
   const switchToTextMode = useCallback(async () => {
     setInteractionMode("text");
@@ -588,78 +501,17 @@ export function LiveScreen() {
     [sendChatMessage, isChatSending],
   );
 
-  const handleOutfitAction = useCallback(
-    async (action: "save" | "visualize", items: any[], messageId?: string) => {
-      if (!items || items.length === 0) return;
-      if (action === "save") {
-        setIsSavingOutfit(true);
-        if (messageId) setSavingMessageId(messageId);
-        try {
-          const itemIds = items.map((item: any) => item.item_id);
-          const outfit = await outfitService.createOutfit({
-            name: `Eura's ${items[0]?.display_name || "Outfit"}`,
-            itemIds,
-          });
-          schedule.setSavedOutfitId(outfit.id);
-          schedule.setSaveState("saved");
-          if (messageId) {
-            setSavedMessageIds((prev) => new Set(prev).add(messageId));
-          }
-        } catch {
-          Alert.alert("Error", "Failed to save outfit");
-        } finally {
-          setIsSavingOutfit(false);
-          setSavingMessageId(null);
-        }
-      } else if (action === "visualize") {
-        setIsVisualizingOutfit(true);
-        try {
-          const itemIds = items.map((item: any) => item.item_id);
-          const result = await outfitService.visualizeOutfit({ itemIds });
-          if (result.success && result.image) {
-            setVisualizedImage(result.image);
-            setTextModeOutfit(items as OutfitItem[]);
-          } else {
-            Alert.alert("Error", result.error || "Failed to visualize outfit");
-          }
-        } catch (error: any) {
-          Alert.alert("Error", error.message || "Failed to visualize outfit");
-        } finally {
-          setIsVisualizingOutfit(false);
-        }
-      }
-    },
-    [],
-  );
-
   const renderChatMessage = useCallback(
     ({ item }: { item: ChatMessage }) => {
-      const isSaved = savedMessageIds.has(item.id);
-      const isSaving = savingMessageId === item.id;
-      const saveState: "idle" | "saving" | "saved" = isSaved
-        ? "saved"
-        : isSaving
-          ? "saving"
-          : "idle";
       return (
         <MessageBubble
           message={item}
           onSuggestionPress={handleSuggestionPress}
           onActionPress={handleActionPress}
-          onOutfitAction={handleOutfitAction}
-          outfitSaveState={saveState}
-          isVisualizingOutfit={isVisualizingOutfit}
         />
       );
     },
-    [
-      handleSuggestionPress,
-      handleActionPress,
-      handleOutfitAction,
-      savedMessageIds,
-      savingMessageId,
-      isVisualizingOutfit,
-    ],
+    [handleSuggestionPress, handleActionPress],
   );
 
   const chatKeyExtractor = useCallback((item: ChatMessage) => item.id, []);
@@ -678,23 +530,6 @@ export function LiveScreen() {
     });
     return () => showSub.remove();
   }, [interactionMode, scrollChatToBottom]);
-
-  // Clear stale text-mode outfit
-  useEffect(() => {
-    if (chatMessages.length === 0) return;
-    for (let i = chatMessages.length - 1; i >= 0; i--) {
-      const msg = chatMessages[i];
-      if (msg.role !== "assistant") continue;
-      const hasOutfit = msg.attachments?.some(
-        (a: MessageAttachment) => a.type === "outfit" && typeof a.data === "string",
-      );
-      if (!hasOutfit) {
-        setTextModeOutfit(null);
-        schedule.resetSaveState();
-      }
-      return;
-    }
-  }, [chatMessages]);
 
   // No camera-permission gate here on purpose — voice must work whether or not she can ever see.
 
@@ -773,9 +608,6 @@ export function LiveScreen() {
                             style: "destructive",
                             onPress: () => {
                               hasStartedConversation.current = true;
-                              setTextModeOutfit(null);
-                              setVisualizedImage(null);
-                              schedule.resetSaveState();
                               startNewConversation();
                             },
                           },
@@ -970,46 +802,6 @@ export function LiveScreen() {
                     )}
                   {bridge.phase === "handoff" && (
                     <BridgeHandoff onAddClothes={bridge.enterAddMode} onSkip={bridge.skipToLater} />
-                  )}
-                  {bridge.phase === "real_outfit" && bridge.realOutfit && (
-                    <View className="flex-1 justify-center px-6">
-                      <Text
-                        className="text-lg text-center mb-4"
-                        style={{ color: colors.foreground }}
-                      >
-                        Here's your first outfit from your own closet
-                      </Text>
-                      {bridge.realOutfitScore !== null && bridge.realOutfitScore >= 60 && (
-                        <BridgeOutcomePrompt
-                          matchScore={bridge.realOutfitScore}
-                          onOutcome={bridge.recordOutfitOutcome}
-                        />
-                      )}
-                    </View>
-                  )}
-                  {bridge.phase === "outfit_outcome" && (
-                    <View className="flex-1 items-center justify-center px-6">
-                      <Text
-                        className="text-xl text-center mb-4"
-                        style={{ color: colors.foreground }}
-                      >
-                        This is what I do — anytime you need to get dressed, just ask.
-                      </Text>
-                      <TouchableOpacity
-                        onPress={bridge.advance}
-                        className="rounded-full px-6 py-3 mt-4"
-                        style={{ backgroundColor: colors.primary }}
-                        accessibilityRole="button"
-                        accessibilityLabel="Got it"
-                      >
-                        <Text
-                          className="text-base font-semibold"
-                          style={{ color: colors.primaryForeground }}
-                        >
-                          Got it
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
                   )}
                   <View className="items-center pb-6 pt-2">
                     <MiraOrb state={bridge.isTTSSpeaking ? "listening" : "idle"} size="sm" />
@@ -1259,18 +1051,6 @@ export function LiveScreen() {
               outfitGroups={outfitGroups}
               activeOutfitIndex={activeOutfitIndex}
               setActiveOutfitIndex={setActiveOutfitIndex}
-              effectiveSaveState={schedule.effectiveSaveState}
-              effectiveSavedOutfitId={schedule.effectiveSavedOutfitId}
-              effectiveVisualizedImage={effectiveVisualizedImage}
-              effectiveScheduledDate={schedule.effectiveScheduledDate}
-              effectiveOutcomeRecorded={schedule.effectiveOutcomeRecorded}
-              isSavingOutfit={isSavingOutfit}
-              isScheduling={schedule.isScheduling}
-              isVisualizingOutfit={isVisualizingOutfit}
-              onSaveOutfit={handleSaveOutfit}
-              onScheduleToday={schedule.handleScheduleToday}
-              onScheduleDate={schedule.handleScheduleDate}
-              onOutcome={schedule.handleOutcome}
               onDismiss={dismissDisplayedOutfit}
               onRetryGeneration={() => {
                 // Track regeneration as implicit rejection of current outfit
@@ -1280,11 +1060,6 @@ export function LiveScreen() {
                 }
                 sendChatMessage("Generate another outfit");
               }}
-              showDatePicker={schedule.showDatePicker}
-              setShowDatePicker={schedule.setShowDatePicker}
-              datePickerMonth={schedule.datePickerMonth}
-              setDatePickerMonth={schedule.setDatePickerMonth}
-              clearAutoDismissTimer={schedule.clearAutoDismissTimer}
             />
 
             {/* Fit Preference Prompt Cards */}

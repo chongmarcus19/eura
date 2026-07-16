@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { View, Text, TouchableOpacity, ScrollView } from "react-native";
 import { Image } from "expo-image";
-import { Bookmark, Sparkles } from "lucide-react-native";
+import { Sparkles } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";
 import type { Message } from "../../services/api/types";
 
@@ -24,23 +24,9 @@ interface MessageBubbleProps {
   message: Message;
   onSuggestionPress?: (label: string) => void;
   onActionPress?: (action: { type: string; label: string; payload: any }) => void;
-  onOutfitAction?: (
-    action: "save" | "visualize",
-    items: OutfitItemData[],
-    messageId?: string,
-  ) => void;
-  outfitSaveState?: "idle" | "saving" | "saved";
-  isVisualizingOutfit?: boolean;
 }
 
-export function MessageBubble({
-  message,
-  onSuggestionPress,
-  onActionPress,
-  onOutfitAction,
-  outfitSaveState = "idle",
-  isVisualizingOutfit = false,
-}: MessageBubbleProps) {
+export function MessageBubble({ message, onSuggestionPress, onActionPress }: MessageBubbleProps) {
   const { colors } = useTheme();
   const isUser = message.role === "user";
 
@@ -241,45 +227,6 @@ export function MessageBubble({
                       </Text>
                     </View>
                   ))}
-                </View>
-
-                {/* Inline action buttons */}
-                <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
-                  <TouchableOpacity
-                    onPress={() => onOutfitAction?.("save", displayItems, message.id)}
-                    disabled={outfitSaveState !== "idle"}
-                    style={{
-                      flex: 1,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 4,
-                      backgroundColor: outfitSaveState === "saved" ? colors.muted : colors.card,
-                      borderRadius: 12,
-                      paddingVertical: 8,
-                      borderWidth: outfitSaveState === "saved" ? 0 : 1,
-                      borderColor: colors.border,
-                      opacity: outfitSaveState === "saving" ? 0.6 : 1,
-                    }}
-                  >
-                    <Bookmark
-                      size={14}
-                      color={outfitSaveState === "saved" ? colors.primary : colors.foreground}
-                    />
-                    <Text
-                      style={{
-                        color: outfitSaveState === "saved" ? colors.primary : colors.foreground,
-                        fontSize: 12,
-                        fontWeight: "600",
-                      }}
-                    >
-                      {outfitSaveState === "saving"
-                        ? "Saving..."
-                        : outfitSaveState === "saved"
-                          ? "Saved"
-                          : "Save"}
-                    </Text>
-                  </TouchableOpacity>
                 </View>
               </View>
             );

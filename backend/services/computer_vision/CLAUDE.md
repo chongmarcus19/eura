@@ -13,7 +13,6 @@ computer_vision/
 ├── clothing_segmentor_fashn.py (1502)  — 🔴 FASHN API segmentation (primary production segmentor); also defines the `SegFormerB2Segmentor` class (there is no separate `clothing_segmentor.py` file)
 ├── clipseg_segmentor.py         (293)  — Alternative CLIPSeg (handheld items)
 ├── person_detector.py           (440)  — Detectron2 person detection (optional, gated)
-├── cv_gate.py                          — ⚫ DEAD — its own docstring says "superseded by the pure `extract_seen_items` in `services/closet/extract.py`. Slated for deletion." Nothing imports it except a stale comment in `services/closet/seen_item.py`.
 ├── prompts/                              — CV-specific prompts (e.g. for FASHN routing)
 └── __init__.py                   (54)  — Public API exports
 ```

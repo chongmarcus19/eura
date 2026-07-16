@@ -72,7 +72,6 @@ class SmokeTest:
         self.access_token = None
         self.refresh_token = None
         self.user_id = None
-        self.item_id = None
         self.outfit_id = None
         self.conversation_id = None
         self.passed = 0
@@ -187,65 +186,6 @@ class SmokeTest:
         resp = self._request("GET", f"{self.base_url}/user/onboarding-status", headers=self._headers())
         self._check("GET /user/onboarding-status", resp)
 
-    def test_upload_item(self):
-        print("\n[7] Upload closet item")
-        headers = {"Authorization": f"Bearer {self.access_token}"}
-        files = {"file": ("test_item.png", TINY_PNG, "image/png")}
-        data = {"name": "Smoke Test Shirt", "category": "tops"}
-        resp = self._request(
-            "POST",
-            f"{self.base_url}/closet/items/upload",
-            headers=headers,
-            files=files,
-            data=data,
-        )
-        if resp.status_code == 201:
-            self.passed += 1
-            print(f"  ✓ POST /closet/items/upload ({resp.status_code})")
-            item_data = safe_json(resp).get("data", {})
-            self.item_id = item_data.get("item_id") or item_data.get("id")
-        elif resp.status_code == 500:
-            self._warn("POST /closet/items/upload", resp, "AI analysis failed on test image")
-        else:
-            self._check("POST /closet/items/upload", resp, 201)
-
-    def test_list_items(self):
-        print("\n[8] List closet items")
-        resp = self._request("GET", f"{self.base_url}/closet/items", headers=self._headers())
-        if self._check("GET /closet/items", resp):
-            data = safe_json(resp).get("data", [])
-            items = data if isinstance(data, list) else data.get("items", [])
-            print(f"       → {len(items)} item(s) in closet")
-
-    def test_generate_outfit(self):
-        print("\n[9] Generate outfit")
-        resp = self._request(
-            "POST",
-            f"{self.base_url}/outfits/generate",
-            headers=self._headers(),
-            json={"occasion": "casual", "count": 1},
-        )
-        if resp.status_code == 200:
-            self.passed += 1
-            print(f"  ✓ POST /outfits/generate ({resp.status_code})")
-        elif resp.status_code == 400:
-            # 400 = not enough items — expected with empty/tiny closet, always pass
-            self.passed += 1
-            print("  ✓ POST /outfits/generate (400 — not enough items, expected)")
-        elif resp.status_code in (500, 502):
-            # AI availability issue — only degraded if flag set
-            self._warn("POST /outfits/generate", resp, "AI unavailable")
-        else:
-            self._check("POST /outfits/generate", resp)
-
-    def test_list_outfits(self):
-        print("\n[10] List outfits")
-        resp = self._request("GET", f"{self.base_url}/outfits", headers=self._headers())
-        if self._check("GET /outfits", resp):
-            data = safe_json(resp).get("data", [])
-            outfits = data if isinstance(data, list) else data.get("outfits", [])
-            print(f"       → {len(outfits)} outfit(s)")
-
     def test_start_conversation(self):
         print("\n[11] Start conversation")
         resp = self._request(
@@ -309,10 +249,6 @@ class SmokeTest:
         self.test_refresh_token()
         self.test_profile()
         self.test_onboarding_status()
-        self.test_upload_item()
-        self.test_list_items()
-        self.test_generate_outfit()
-        self.test_list_outfits()
         self.test_start_conversation()
         self.test_send_message()
         self.test_delete_user()

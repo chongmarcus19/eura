@@ -5,8 +5,6 @@ export type RootStackParamList = {
   Onboarding: undefined;
   TasteProfile: { autoConnect?: boolean } | undefined;
   ColorPalette: undefined;
-  AddItemDialog: undefined;
-  FilterDialog: undefined;
 };
 
 export interface BridgeParams {

@@ -2039,21 +2039,6 @@ class ClosetDatabase:
                 cursor.execute("DELETE FROM outfits WHERE outfit_id = %s", (outfit_id,))
             return cursor.rowcount > 0
 
-    def get_outfit_preview_image(self, outfit_id: str, user_id: str = None) -> bytes | None:
-        """Get outfit preview image. When user_id is provided, also scope to that user."""
-        with self.get_connection() as conn:
-            cursor = conn.cursor()
-            if user_id:
-                cursor.execute(
-                    "SELECT preview_image FROM outfits WHERE outfit_id = %s AND user_id = %s", (outfit_id, user_id)
-                )
-            else:
-                cursor.execute("SELECT preview_image FROM outfits WHERE outfit_id = %s", (outfit_id,))
-            result = cursor.fetchone()
-            if result and result["preview_image"]:
-                return bytes(result["preview_image"])
-            return None
-
     def get_outfit_detail_image(self, outfit_id: str, user_id: str = None) -> bytes | None:
         """Get outfit high-res detail image."""
         with self.get_connection() as conn:
@@ -2068,26 +2053,6 @@ class ClosetDatabase:
             if result and result["detail_image"]:
                 return bytes(result["detail_image"])
             return None
-
-    def update_outfit_preview_image(self, outfit_id: str, preview_image: bytes, user_id: str = None) -> bool:
-        """Update outfit preview image. When user_id is provided, also scope to that user."""
-        with self.get_connection() as conn:
-            cursor = conn.cursor()
-            if user_id:
-                cursor.execute(
-                    """
-                    UPDATE outfits SET preview_image = %s WHERE outfit_id = %s AND user_id = %s
-                """,
-                    (preview_image, outfit_id, user_id),
-                )
-            else:
-                cursor.execute(
-                    """
-                    UPDATE outfits SET preview_image = %s WHERE outfit_id = %s
-                """,
-                    (preview_image, outfit_id),
-                )
-            return cursor.rowcount > 0
 
     # ==================== WARDROBE INTEGRATION ====================
 

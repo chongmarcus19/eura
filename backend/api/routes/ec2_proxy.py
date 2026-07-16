@@ -25,18 +25,10 @@ EC2_PROXY_TIMEOUT = int(os.getenv("EC2_PROXY_TIMEOUT", "180"))  # 3 minutes defa
 
 # Exact paths to proxy
 _EXACT_ROUTES = {
-    "/closet/items/analyze",
-    "/closet/items/analyze-multiple",
-    "/closet/analyze-image",
-    "/outfits/generate",
-    "/outfits/visualize",
-    "/outfits/visualize-items",
     "/color-analysis/analyze",
     "/api/v1/photo-grading/grade",
     "/pinterest/onboard",
     "/style/signals",
-    "/bridge/generate-outfit",
-    "/bridge/swap-item",
 }
 
 

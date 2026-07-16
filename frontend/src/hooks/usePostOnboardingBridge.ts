@@ -22,9 +22,7 @@ import {
   type BridgeOutfitResponse,
   type BridgeSwapResponse,
 } from "../services/api/bridge.service";
-import { generateOutfit, recordOutcome } from "../services/api/outfit.service";
 import { trackItemSwap } from "../services/api/tracking.service";
-import type { ClothingItem } from "../services/api/types";
 import { useBridgeTTS } from "./useBridgeTTS";
 
 // --- Phase types ---
@@ -36,8 +34,6 @@ export type BridgePhase =
   | "iterating"
   | "handoff"
   | "adding"
-  | "real_outfit"
-  | "outfit_outcome"
   | "complete"
   | "dormant"
   | "inactive";
@@ -61,9 +57,6 @@ export interface UsePostOnboardingBridgeReturn {
   interactionCount: number;
   shouldTransition: boolean;
   latestItemComment: string | null;
-  closetCount: number;
-  realOutfit: any | null;
-  realOutfitScore: number | null;
   currentOccasion: string;
   showCollage: boolean;
   isTTSSpeaking: boolean;
@@ -73,11 +66,8 @@ export interface UsePostOnboardingBridgeReturn {
   handleChangeScenario: (occasion: string) => Promise<void>;
   handleCommitLook: () => void;
   dismissCollage: () => void;
-  advance: () => void;
   enterAddMode: () => void;
   skipToLater: () => void;
-  onItemsAdded: (items: ClothingItem[]) => void;
-  recordOutfitOutcome: (outcome: "wore" | "saved" | "rejected" | "tweaked") => Promise<void>;
 }
 
 // --- Style read templates ---
@@ -170,34 +160,6 @@ function buildStyleRead(palette: ColorPalette, aesthetics: string[], gender: str
   };
 }
 
-// --- Item comment templates (during add phase) ---
-
-function buildItemComment(item: ClothingItem, palette: ColorPalette): string {
-  const color = item.color || "";
-  const category = item.category || "";
-  const bestColors = palette.best_colors || [];
-
-  const isInPalette = bestColors.some((bc) => bc.toLowerCase() === color.toLowerCase());
-
-  if (isInPalette) {
-    const templates = [
-      `${color} ${category} — right in your wheelhouse.`,
-      `This is a core piece. ${color} is one of your power colors.`,
-      `Nice. ${color} ${category} is exactly what your closet needs.`,
-    ];
-    return templates[Math.floor(Math.random() * templates.length)];
-  }
-
-  const neutrals = ["black", "white", "gray", "grey", "navy", "cream", "beige", "khaki"];
-  const isNeutral = neutrals.some((n) => color.toLowerCase().includes(n));
-
-  if (isNeutral) {
-    return `Good foundation piece. Every closet needs solid ${color} ${category}.`;
-  }
-
-  return `Got it — ${color} ${category}. I'll factor this into your outfits.`;
-}
-
 // --- Eura opening lines ---
 
 const OPENING_LINES = [
@@ -281,18 +243,10 @@ export function usePostOnboardingBridge(
 
   // Add phase
   const [latestItemComment, setLatestItemComment] = useState<string | null>(null);
-  const [addedItemCount, setAddedItemCount] = useState(0);
-
-  // Real outfit (after adding items)
-  const [realOutfit, setRealOutfit] = useState<any>(null);
-  const [realOutfitScore, setRealOutfitScore] = useState<number | null>(null);
 
   // Collage
   const [showCollage, setShowCollage] = useState(false);
   const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Return visit
-  const [closetCount, setClosetCount] = useState(0);
 
   // TTS — Eura's voice during bridge.
   // `speak` hits backend proxy (Hume Octave) for dynamic text.
@@ -622,26 +576,6 @@ export function usePostOnboardingBridge(
     [isRegenerating, swappingItemId, palette, gender, aestheticPicks, phase],
   );
 
-  const advance = useCallback(() => {
-    switch (phase) {
-      case "first_outfit":
-      case "iterating":
-        setPhase("handoff");
-        break;
-      case "handoff":
-        setPhase("adding");
-        break;
-      case "real_outfit":
-        setPhase("outfit_outcome");
-        break;
-      case "outfit_outcome":
-        setPhase("complete");
-        break;
-      default:
-        break;
-    }
-  }, [phase]);
-
   const handleCommitLook = useCallback(() => {
     ttsStop();
     setShowCollage(true);
@@ -690,74 +624,6 @@ export function usePostOnboardingBridge(
     setPhase("complete");
   }, []);
 
-  const generateRealOutfit = useCallback(async () => {
-    try {
-      const result = await generateOutfit({
-        occasion: "casual",
-        preferences: {
-          style: aestheticPicks[0],
-        },
-      });
-
-      if (result.suggestions && result.suggestions.length > 0) {
-        const topSuggestion = result.suggestions[0];
-        setRealOutfit(topSuggestion);
-        setRealOutfitScore(topSuggestion.matchScore ?? null);
-        setPhase("real_outfit");
-      } else {
-        setPhase("complete");
-      }
-    } catch (err) {
-      console.warn("Real outfit generation failed:", err);
-      setPhase("complete");
-    }
-  }, [aestheticPicks]);
-
-  // Ref to always hold the latest generateRealOutfit — avoids stale closure
-  // in onItemsAdded (kept on the bridge return; doesn't re-init on every render)
-  const generateRealOutfitRef = useRef(generateRealOutfit);
-  generateRealOutfitRef.current = generateRealOutfit;
-
-  const onItemsAdded = useCallback(
-    (items: ClothingItem[]) => {
-      if (!palette) return;
-
-      // Show comment for most recent item
-      if (items.length > 0) {
-        const latestItem = items[items.length - 1];
-        setLatestItemComment(buildItemComment(latestItem, palette));
-      }
-
-      setAddedItemCount((prev) => {
-        const newCount = prev + items.length;
-        setClosetCount((c) => c + items.length);
-
-        // Auto-generate real outfit at 5+ items (phase-independent — count is source of truth)
-        // Only trigger if we haven't already generated one
-        if (newCount >= 5 && !realOutfit) {
-          generateRealOutfitRef.current();
-        }
-
-        return newCount;
-      });
-    },
-    [palette, realOutfit],
-  );
-
-  const handleRecordOutcome = useCallback(
-    async (outcome: "wore" | "saved" | "rejected" | "tweaked") => {
-      if (!realOutfit?.outfit?.id) return;
-
-      try {
-        await recordOutcome(realOutfit.outfit.id, outcome);
-      } catch (err) {
-        console.warn("Failed to record outcome:", err);
-      }
-      setPhase("complete");
-    },
-    [realOutfit],
-  );
-
   return {
     phase,
     styleRead,
@@ -770,9 +636,6 @@ export function usePostOnboardingBridge(
     interactionCount,
     shouldTransition,
     latestItemComment,
-    closetCount,
-    realOutfit,
-    realOutfitScore,
     currentOccasion,
     showCollage,
     isTTSSpeaking,
@@ -781,10 +644,7 @@ export function usePostOnboardingBridge(
     handleChangeScenario,
     handleCommitLook,
     dismissCollage,
-    advance,
     enterAddMode,
     skipToLater,
-    onItemsAdded,
-    recordOutfitOutcome: handleRecordOutcome,
   };
 }

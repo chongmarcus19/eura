@@ -28,8 +28,6 @@ methods/
 ├── reverse_search_config.py    (121) — Reverse search config
 ├── rejection_extractor.py      (223) — Extract rejection signals from user feedback
 ├── visualization.py            (173) — Wraps services/visualization (Gemini mannequin)
-├── outfit_preview.py           (106) — Composite preview image
-├── utility.py                  (172) — Debug helpers
 └── prompts/                   — Prompt templates (.txt files)
 ```
 
