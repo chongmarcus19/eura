@@ -7,12 +7,6 @@ export const FeatureFlags = {
   /** Style Board section on Taste Profile screen */
   ENABLE_STYLE_BOARD: true,
 
-  /** LiveKit video rendering in Live screen */
-  USE_LIVEKIT_VIDEO: true,
-
-  /** "Hey Eura" voice activation toggle on Profile screen */
-  ENABLE_VOICE_ACTIVATION: __DEV__ || false,
-
   /** Notifications toggle on Profile screen */
   ENABLE_NOTIFICATIONS: __DEV__ || false,
 } as const;

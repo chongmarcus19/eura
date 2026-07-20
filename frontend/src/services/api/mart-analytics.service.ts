@@ -107,12 +107,3 @@ export function trackEvent(
     flush();
   }
 }
-
-export const martAnalyticsService = {
-  startAnalytics,
-  stopAnalytics,
-  trackEvent,
-  flush,
-};
-
-export default martAnalyticsService;

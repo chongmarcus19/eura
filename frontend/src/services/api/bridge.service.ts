@@ -157,15 +157,3 @@ export async function visualizeBridgeOutfit(params: {
 }): Promise<{ image: string }> {
   return http.post<{ image: string }>(`${BRIDGE_API}/visualize`, params);
 }
-
-export const bridgeService = {
-  generateBridgeOutfit,
-  swapBridgeItem,
-  getColorPalette,
-  synthesizeBridgeTTS,
-  visualizeBridgeOutfit,
-  setPreGeneratedOutfit,
-  consumePreGeneratedOutfit,
-};
-
-export default bridgeService;

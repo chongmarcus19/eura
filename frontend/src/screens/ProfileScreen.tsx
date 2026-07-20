@@ -17,7 +17,6 @@ import {
   ChevronRight,
   Sparkles,
   Archive,
-  Mic,
   AlertCircle,
   LogOut,
   Palette,
@@ -40,7 +39,6 @@ export function ProfileScreen() {
   const { setSidebarVisible, setActiveScreen } = useSidebar();
   const { user, isLoading: authLoading, logout, refreshUser } = useAuth();
   const navigation = useNavigation<any>();
-  const [voiceActivation, setVoiceActivation] = useState(true);
   const [notifications, setNotifications] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -534,39 +532,6 @@ export function ProfileScreen() {
                 )}
               </View>
             </View>
-
-            {FeatureFlags.ENABLE_VOICE_ACTIVATION && (
-              <View className="mb-6">
-                <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
-                  AI Features
-                </Text>
-                <View className="gap-2">
-                  <View
-                    style={{
-                      backgroundColor: withAlpha(colors.primary, 0.13),
-                      borderWidth: 1,
-                      borderColor: withAlpha(colors.primary, 0.25),
-                    }}
-                    className="p-4 rounded-xl"
-                  >
-                    <View className="flex-row items-center justify-between">
-                      <View className="flex-row items-center gap-3 flex-1">
-                        <Mic size={20} color={colors.primary} />
-                        <View className="flex-1">
-                          <Text style={{ color: colors.foreground }} className="font-medium">
-                            Voice Activation
-                          </Text>
-                          <Text style={{ color: colors.mutedForeground }} className="text-sm">
-                            Say "Hey Eura" to activate
-                          </Text>
-                        </View>
-                      </View>
-                      <Switch value={voiceActivation} onValueChange={setVoiceActivation} />
-                    </View>
-                  </View>
-                </View>
-              </View>
-            )}
 
             {/* Pinterest Integration */}
             <View className="mb-6">

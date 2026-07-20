@@ -204,9 +204,6 @@ export function handlePinterestCallback(url: string): {
 // Legacy (kept for backward compatibility)
 // =============================================================================
 
-/** @deprecated Use startPinterestAuth() instead */
-export const startPinterestSync = startPinterestAuth;
-
 /** Legacy style DNA (from /pinterest/style-dna) */
 export interface StyleDNA {
   userId: string;

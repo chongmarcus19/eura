@@ -127,13 +127,3 @@ export function trackItemSwap(
     })
     .catch(() => {});
 }
-
-export const outfitTrackingService = {
-  trackOutfitSaved,
-  trackOutfitWear,
-  trackOutfitDismissed,
-  trackOutfitRegenerated,
-  trackItemSwap,
-};
-
-export default outfitTrackingService;

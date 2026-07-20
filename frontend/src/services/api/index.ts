@@ -25,8 +25,7 @@ export { authService, default as auth } from "./auth.service";
 export * as pinterestService from "./pinterest.service";
 export { onboardingService } from "./onboarding.service";
 export { martService, default as mart } from "./mart.service";
-export { martAnalyticsService } from "./mart-analytics.service";
-export { outfitTrackingService, trackOutfitSaved, trackOutfitWear } from "./tracking.service";
+export { trackOutfitSaved, trackOutfitWear } from "./tracking.service";
 export { conversationService } from "./conversation.service";
 
 // Mart Types
