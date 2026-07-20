@@ -10,10 +10,9 @@ api/
 ├── auth.py        (372 lines)  — JWT issuance/validation, password hashing, rate limiter 🟡
 ├── schemas.py    (1345 lines)  — Pydantic request/response models 🟢
 ├── models.py     (2218 lines)  — DB models for auth/extended tables 🟡
-└── routes/       (15 files)
+└── routes/       (14 files)
     ├── auth.py            (581)  — register/login/refresh/reset 🟡
     ├── user.py            (350)  — profile, style preferences 🟢
-    ├── closet.py          (336)  — item read/thumbnail/wear/untag (CRUD retired, PR #358) 🟢
     ├── conversation.py    (691)  — text/voice chat, controller invocation 🟡
     ├── pinterest.py       (821)  — OAuth, board sync, Style DNA 🟡
     ├── hume.py            (620)  — Hume EVI tokens, sidecar handshake 🟡

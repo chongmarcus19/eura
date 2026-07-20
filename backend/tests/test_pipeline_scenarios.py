@@ -623,41 +623,6 @@ class TestGetItemColumnOptimisation:
         emb = ClosetDatabase._EMB_COLS
         assert "embedding" in emb.lower() or "clip" in emb.lower()
 
-    def test_item_to_response_needs_only_light_cols(self):
-        """Verify item_to_response works with metadata-only fields."""
-        # Simulate a "light" item (no image_data, no embedding)
-        light_item = {
-            "item_id": _ITEM_TOP_ID,
-            "user_id": _USER_ID,
-            "name": "Blue Oxford",
-            "category": "top",
-            "subcategory": "button-down",
-            "color": "blue",
-            "brand": "TestBrand",
-            "semantic_data": {"display_name": "Blue Oxford", "primary_color": "blue"},
-            "updated_at": datetime.now(timezone.utc),
-            "wear_count": 5,
-            "last_worn_date": None,
-            "is_favorite": False,
-            "lifecycle_state": "ACTIVE",
-            "size": "M",
-            "material": "cotton",
-            "notes": None,
-            "purchase_date": None,
-            "purchase_price": None,
-            "season": "spring",
-            "formality": 3,
-            "item_type": "owned",
-            # Notably MISSING: image_data, display_image_data, clip_embedding
-        }
-        from api.routes.closet import item_to_response
-
-        resp = item_to_response(light_item, base_url="https://api.eura.style")
-        assert resp["id"] == _ITEM_TOP_ID
-        assert resp["name"] == "Blue Oxford"
-        assert "imageUrl" in resp  # URL-based, not raw data
-        assert resp["category"] == "Tops"
-
 
 # ===================================================================
 # 9. RANDOMIZE OUTFIT — dress path regression

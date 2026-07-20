@@ -153,25 +153,6 @@ def _make_mock_db(items=None):
 
 
 @pytest.fixture()
-def closet_client():
-    """TestClient wired to closet routes with mocked DB."""
-    from api.auth import get_current_user
-    from api.routes.closet import router as closet_router
-
-    app = FastAPI()
-    app.include_router(closet_router)
-    app.dependency_overrides[get_current_user] = lambda: _FAKE_USER
-
-    mock_db, items = _make_mock_db()
-
-    with patch("api.routes.closet.db", mock_db), patch("api.routes.closet.bump_closet_version"):
-        with TestClient(app) as c:
-            yield c, mock_db, items
-
-    app.dependency_overrides.clear()
-
-
-@pytest.fixture()
 def mart_client():
     """TestClient wired to mart routes with mocked DB."""
     from api.auth import get_current_user
@@ -193,26 +174,6 @@ def mart_client():
             yield c, mock_db
 
     app.dependency_overrides.clear()
-
-
-# ===========================================================================
-# Scenario 1: Closet listing, filtering, pagination
-# ===========================================================================
-
-
-class TestTagLifecycle:
-    """User adds tags to items → filters by tags → removes tags."""
-
-    def test_remove_tag(self, closet_client):
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        updated_item = {**items[0], "tags": []}
-        db.get_item.return_value = updated_item
-
-        resp = c.delete(f"/closet/items/{item_id}/tags/travel")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["success"] is True
 
 
 # ===========================================================================
@@ -272,31 +233,6 @@ class TestOutcomeFeedback:
         # Invalid
         with pytest.raises(Exception):
             OutcomeRequest(outcome="loved_it")
-
-
-# ===========================================================================
-# Scenario 9: Cross-user isolation
-# ===========================================================================
-
-
-class TestCrossUserIsolation:
-    """Verify user_id scoping prevents cross-user data access."""
-
-    def test_get_item_checks_ownership(self, closet_client):
-        """get_item verifies user_id matches after fetching the item."""
-        c, db, items = closet_client
-        item_id = items[0]["item_id"]
-        # Item belongs to _USER_ID, request is from _USER_ID → 200
-        resp = c.get(f"/closet/items/{item_id}")
-        assert resp.status_code == 200
-
-    def test_get_item_rejects_other_users_item(self, closet_client):
-        """get_item returns 403 when item belongs to a different user."""
-        c, db, items = closet_client
-        other_item = _make_db_item(user_id=_OTHER_USER_ID)
-        db.get_item.return_value = other_item
-        resp = c.get(f"/closet/items/{other_item['item_id']}")
-        assert resp.status_code == 403
 
 
 # ===========================================================================
@@ -428,23 +364,6 @@ class TestColorPerceptualSimilarity:
             score = color_perceptual_similarity("white", color)
             assert isinstance(score, float)
             assert 0.0 <= score <= 1.0
-
-
-# ===========================================================================
-# Scenario 13: API response contract enforcement
-# ===========================================================================
-
-
-class TestApiResponseContract:
-    """Every endpoint must return {success, data} envelope."""
-
-    def test_404_response_has_detail(self, closet_client):
-        c, db, _ = closet_client
-        db.get_item.return_value = None
-        resp = c.get(f"/closet/items/{uuid.uuid4()}")
-        assert resp.status_code == 404
-        body = resp.json()
-        assert "detail" in body
 
 
 # ===========================================================================

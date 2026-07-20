@@ -71,7 +71,6 @@ if not os.getenv("DATABASE_URL", "") and not os.getenv("DB_HOST", ""):
 from api.routes import (
     auth_router,
     bridge_router,
-    closet_router,
     color_analysis_router,
     conversation_router,
     hume_router,
@@ -422,7 +421,6 @@ if is_proxy_enabled():
 # Include routers
 app.include_router(auth_router)
 app.include_router(bridge_router)
-app.include_router(closet_router)
 app.include_router(color_analysis_router)
 app.include_router(conversation_router)
 app.include_router(hume_router)

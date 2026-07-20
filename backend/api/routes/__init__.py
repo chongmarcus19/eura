@@ -4,7 +4,6 @@ API Routes for Mira Backend
 
 from .auth import router as auth_router
 from .bridge import router as bridge_router
-from .closet import router as closet_router
 from .color_analysis import router as color_analysis_router
 from .conversation import router as conversation_router
 from .hume import router as hume_router
@@ -20,7 +19,6 @@ from .waitlist import router as waitlist_router
 __all__ = [
     "auth_router",
     "bridge_router",
-    "closet_router",
     "color_analysis_router",
     "conversation_router",
     "hume_router",
