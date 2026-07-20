@@ -828,16 +828,15 @@ async def onboarding_scan_background(
     except Exception as e:
         logger.error(f"[ONBOARD] Could not create OpenAI client: {e}")
 
-    # Lazy-load FashionCLIP for pre-filtering (optional — skip if unavailable)
+    # Lazy-load FashionCLIP for pre-filtering (optional — skip if unavailable).
+    # Uses the process-wide async singleton: the first onboarding after a deploy
+    # loads the model (~2-3s) inside this fire-and-forget task, then every later
+    # task reuses the resident instance. Never blocks the voice path.
     fashionclip = None
     try:
-        # StyleProfileExtractor needs a fashionclip instance; we only need
-        # the _is_fashion_content helper. We'll try to get the model if
-        # it's already loaded, but won't block onboarding if it isn't.
-        from services.fashionclip.async_fashionclip import AsyncFashionCLIP
+        from services.computer_vision import get_async_fashionclip
 
-        fashionclip = AsyncFashionCLIP()
-        await fashionclip.load_model()
+        fashionclip = await get_async_fashionclip()
     except Exception:
         logger.info("[ONBOARD] FashionCLIP unavailable — skipping pre-filter")
         fashionclip = None
@@ -1220,13 +1219,13 @@ async def manual_sync_background(
     except Exception as e:
         logger.error(f"[SYNC] Could not create OpenAI client: {e}")
 
-    # Lazy-load FashionCLIP
+    # Lazy-load FashionCLIP — process-wide async singleton, shared with the
+    # onboarding scan (loads once per process, then reused).
     fashionclip = None
     try:
-        from services.fashionclip.async_fashionclip import AsyncFashionCLIP
+        from services.computer_vision import get_async_fashionclip
 
-        fashionclip = AsyncFashionCLIP()
-        await fashionclip.load_model()
+        fashionclip = await get_async_fashionclip()
     except Exception:
         logger.info("[SYNC] FashionCLIP unavailable — skipping pre-filter")
 
