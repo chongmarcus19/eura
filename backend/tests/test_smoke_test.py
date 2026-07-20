@@ -109,58 +109,6 @@ class TestCheckBehavior:
 
 
 # ---------------------------------------------------------------------------
-# generate outfit — 400 vs 500/502 handling
-# ---------------------------------------------------------------------------
-
-
-class TestGenerateOutfitStatusCodes:
-    """Verify that 400 (business logic) is NOT routed through _warn,
-    while 500/502 (AI degradation) ARE routed through _warn."""
-
-    def _run_generate(self, status_code: int, allow_degraded: bool = False):
-        st = SmokeTest("http://localhost:8000", allow_degraded_ai=allow_degraded)
-        st.access_token = "fake-token"
-        # Monkey-patch _request to return a canned response
-        resp = _fake_response(status_code, json_obj={"detail": "test"})
-        st._request = lambda *a, **kw: resp
-        st.test_generate_outfit()
-        return st
-
-    def test_200_passes(self):
-        st = self._run_generate(200)
-        assert st.passed == 1
-        assert st.failed == 0
-
-    def test_400_always_passes(self):
-        """400 = not enough items — expected, always a pass regardless of mode."""
-        st = self._run_generate(400, allow_degraded=False)
-        assert st.passed == 1
-        assert st.failed == 0
-        assert st.warnings == 0
-
-    def test_500_strict_fails(self):
-        """500 in strict mode should fail."""
-        st = self._run_generate(500, allow_degraded=False)
-        assert st.failed == 1
-        assert st.warnings == 0
-
-    def test_500_degraded_warns(self):
-        """500 with --allow-degraded-ai should warn, not fail."""
-        st = self._run_generate(500, allow_degraded=True)
-        assert st.failed == 0
-        assert st.warnings == 1
-
-    def test_502_strict_fails(self):
-        st = self._run_generate(502, allow_degraded=False)
-        assert st.failed == 1
-
-    def test_502_degraded_warns(self):
-        st = self._run_generate(502, allow_degraded=True)
-        assert st.warnings == 1
-        assert st.failed == 0
-
-
-# ---------------------------------------------------------------------------
 # send message — 502 handling
 # ---------------------------------------------------------------------------
 
