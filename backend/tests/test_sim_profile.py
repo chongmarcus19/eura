@@ -195,42 +195,77 @@ def test_style_preferences_land_in_preferences_after_conversational():
     assert "relaxed" in profile["preferences"] and "structured" in profile["preferences"]
 
 
-def test_color_preferences_land_in_best_colors_not_preferences():
+def test_color_preferences_land_in_preferred_colors_not_preferences():
+    # Preference colors go to the COLOR channel (`preferred_colors`), DISTINCT from the analysis
+    # channel (`color_palette.best_colors`) and NEVER the style lane (`preferences`). #173/#223.
     closet = FakeCloset()
     reader = FakeReader(closet)
     uid = "ucolor"
     reader.seed(uid, color_preferences={"gravitates_toward": ["olive", "rust"], "avoids": ["neon"]})
     profile = update_profile_from_images(uid, [], reader=reader)
-    assert profile["color_palette"]["best_colors"] == ["olive", "rust"]
+    assert profile["preferred_colors"] == ["olive", "rust"]  # PREFERENCE axis
     # color goes to the COLOR channel, NEVER the style lane; avoids excluded everywhere here.
     assert "olive" not in profile["preferences"] and "rust" not in profile["preferences"]
-    assert "neon" not in profile["color_palette"]["best_colors"]
+    assert "neon" not in profile["preferred_colors"]
+    # No users.color_palette seeded -> analysis axis stays absent, NOT synthesized from preference.
+    assert profile["color_palette"] is None
 
 
-def test_color_preferences_merge_preserves_season_undertone():
+def test_analysis_and_preference_axes_stay_separate_never_merged():
+    # The two axes are kept DISTINCT (eura-board #42->#43): best_colors is the ANALYSIS axis
+    # (what FLATTERS) and stays pure; preferred_colors is the PREFERENCE axis (what he LIKES).
+    # They are NOT merged even when both are present — need_generator reads both as separate lines.
     closet = FakeCloset()
     reader = FakeReader(closet)
     uid = "umerge"
     reader.seed(
         uid,
         color_palette={"season": "autumn", "undertone": "warm", "best_colors": ["olive"]},
-        color_preferences={"gravitates_toward": ["rust", "Olive"]},  # 'Olive' dedups with 'olive'
+        color_preferences={"gravitates_toward": ["rust", "Olive"]},
     )
     profile = update_profile_from_images(uid, [], reader=reader)
     cp = profile["color_palette"]
-    assert cp["season"] == "autumn" and cp["undertone"] == "warm"  # not clobbered
-    assert cp["best_colors"] == ["olive", "rust"]  # UNION, case-insensitive dedup, order preserved
+    assert cp["season"] == "autumn" and cp["undertone"] == "warm"  # analysis metadata intact
+    assert cp["best_colors"] == ["olive"]  # ANALYSIS axis PURE — no preference colors folded in
+    assert profile["preferred_colors"] == ["rust", "Olive"]  # PREFERENCE axis, separate
 
 
-def test_color_preferences_with_null_palette_builds_valid_palette():
+def test_preference_colors_exposed_distinctly_from_analysis():
+    # Divergent axes (a cool-season user who gravitates to warm colors): the preference colors
+    # must NOT contaminate the analysis best_colors, and vice versa.
+    closet = FakeCloset()
+    reader = FakeReader(closet)
+    uid = "usplit"
+    reader.seed(
+        uid,
+        color_palette={"season": "winter", "undertone": "cool", "best_colors": ["navy", "charcoal"]},
+        color_preferences={"gravitates_toward": ["rust", "camel"]},  # warm colors he LIKES
+    )
+    profile = update_profile_from_images(uid, [], reader=reader)
+    assert profile["preferred_colors"] == ["rust", "camel"]  # PREFERENCE axis alone
+    assert profile["color_palette"]["best_colors"] == ["navy", "charcoal"]  # ANALYSIS axis PURE
+    assert profile["color_palette"]["season"] == "winter"
+
+
+def test_preferred_colors_empty_when_no_preference_signal():
+    closet = FakeCloset()
+    reader = FakeReader(closet)
+    uid = "unopref"
+    reader.seed(uid, color_palette={"best_colors": ["navy"]})
+    profile = update_profile_from_images(uid, [], reader=reader)
+    assert profile["preferred_colors"] == []
+
+
+def test_preference_colors_do_not_synthesize_an_analysis_palette():
+    # No users.color_palette seeded -> the analysis axis stays None; preference colors are carried
+    # on preferred_colors ALONE, never laundered into a synthesized best_colors palette.
     closet = FakeCloset()
     reader = FakeReader(closet)
     uid = "unull"
-    # No users.color_palette seeded -> read_color_palette returns None; color_preferences alone
-    # must still yield a valid palette carrying just best_colors.
     reader.seed(uid, color_preferences={"gravitates_toward": ["camel", "cream"]})
     profile = update_profile_from_images(uid, [], reader=reader)
-    assert profile["color_palette"] == {"best_colors": ["camel", "cream"]}
+    assert profile["color_palette"] is None
+    assert profile["preferred_colors"] == ["camel", "cream"]
 
 
 def test_style_dna_reader_without_method_still_builds():

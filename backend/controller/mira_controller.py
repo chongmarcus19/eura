@@ -1951,6 +1951,13 @@ class MiraController(
             # specific references and avoids the user gave at onboarding.
             "style_preferences": profile.get("style_preferences") or {},
             "dislikes_constraints": profile.get("dislikes_constraints") or {},
+            # Color is TWO distinct signals kept apart on purpose (eura-board
+            # #42->#43): `color_palette` above is the selfie color ANALYSIS
+            # (undertone/season/best_colors — what flatters him), while
+            # `color_preferences` is stated PREFERENCE (gravitates_toward/avoids —
+            # what he likes, from Pinterest/quiz/conversation). The coaching prompt
+            # renders both as separate lines; the divergence is intended signal.
+            "color_preferences": profile.get("color_preferences") or {},
             "gender_preference": profile.get("gender_preference"),
             "items_mentioned_this_session": (self.fsm.in_session_state.get("items_mentioned", []) if self.fsm else []),
             "decisions_made": (self.fsm.in_session_state.get("decisions_made", []) if self.fsm else []),

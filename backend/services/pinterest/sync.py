@@ -518,6 +518,27 @@ class PinterestSyncService:
                 if normalized.style_passthrough:
                     self.db.update_style_preferences(user_id, normalized.style_passthrough)
 
+            # ── 1b. Seed taste_identity from onboarding (eura-board #42->#43) ──
+            # Deterministic (no LLM): Pinterest overall_style + the quiz's
+            # preferredStyles (now living in style_preferences.aesthetic_references
+            # after HALF 1) -> a 0.50-confidence anchor. Without this a
+            # Pinterest-onboarded, not-yet-coached user is taste-blank at the look
+            # picker / brand gate / coaching anchor. The confidence-monotonic
+            # upsert means a real coaching identity (0.65+) is never downgraded.
+            try:
+                from services.onboarding.quiz_taste import synthesize_onboarding_anchor
+
+                overall_style = preferences.get("overall_style") if preferences else None
+                current_style = (self.db.get_user_style_preferences(user_id) or {}).get("style_preferences") or {}
+                seed = synthesize_onboarding_anchor(
+                    overall_style=overall_style,
+                    preferred_styles=current_style.get("aesthetic_references"),
+                )
+                if seed:
+                    self.db.upsert_taste_identity(user_id, seed)
+            except Exception as e:
+                logger.warning(f"Onboarding taste-identity seed failed (non-fatal): {e}")
+
             # ── 2. Embedding + source/count bookkeeping (JSONB untouched) ────
             if existing and existing.get("embedding") and existing.get("source") in ["closet", "merged"]:
                 # Preserve the weighted-embedding merge for closet/merged users.

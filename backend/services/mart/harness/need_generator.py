@@ -49,22 +49,30 @@ _UNDERTONE_TONES: dict[str, str] = {
 }
 
 
-def _color_guidance(palette: dict[str, Any] | None) -> str:
-    """A SOFT color-preference line from the user's color_palette (season/undertone/
-    best_colors), or "" when absent — so a palette-less profile's prompt is byte-identical.
-    Per board #96: shapes the Need toward flattering colors, NOT a hard query constraint."""
-    if not isinstance(palette, dict) or not palette:
-        return ""
+def _color_guidance(palette: dict[str, Any] | None, preferred_colors: list[Any] | None = None) -> str:
+    """A SOFT color line from TWO distinct axes, or "" when both absent (so a
+    signal-less profile's prompt is byte-identical). Per board #96 this shapes the
+    Need toward color, NOT a hard query constraint. Per eura-board #42->#43 the two
+    axes are kept DISTINCT so the generator can weigh them separately:
+      - ANALYSIS  (palette.undertone/best_colors): what FLATTERS him.
+      - PREFERENCE (preferred_colors): what he LIKES / reaches for (Pinterest/quiz/
+        conversation). Can legitimately diverge from analysis (a cool-season user
+        who loves warm rust) — lean hardest where a color is BOTH, don't launder a
+        preference as an analysis result."""
+    palette = palette if isinstance(palette, dict) else {}
     undertone = str(palette.get("undertone", "")).strip().lower()
     best = [str(c).strip() for c in (palette.get("best_colors") or []) if str(c).strip()]
+    pref = [str(c).strip() for c in (preferred_colors or []) if str(c).strip()]
     tones = _UNDERTONE_TONES.get(undertone, "")
-    if not tones and not best:
+    if not tones and not best and not pref:
         return ""
     bits = []
     if tones:
         bits.append(tones)
     if best:
         bits.append(f"his analyzed best colors are {', '.join(best[:8])}")
+    if pref:
+        bits.append(f"colors he gravitates toward are {', '.join(pref[:8])}")
     return (
         "- COLOR (soft preference — lean here where color is a real choice, e.g. knitwear/"
         "outerwear/shirts; never force it, skip for items where color is incidental): " + "; ".join(bits) + "\n"
@@ -373,7 +381,7 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
     owns_str = "; ".join(owns) if owns else "nothing mentioned yet"
     prefs_str = "; ".join(prefs) if prefs else "none stated"
     avoid_str = "; ".join(rejections) if rejections else "none stated"
-    color_line = _color_guidance(profile.get("color_palette"))
+    color_line = _color_guidance(profile.get("color_palette"), profile.get("preferred_colors"))
     season_line = _season_guidance(profile)
     focus_line, mix_lead = _focus_directive(profile)  # L1/L2: '' + original mix when not narrowing
     # CD Pass B: at cold tier the closet is too thin to assert absence, so frame the diverse
