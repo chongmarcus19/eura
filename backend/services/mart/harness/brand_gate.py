@@ -378,6 +378,18 @@ def select_brands(
     taste = _parse_taste((spec.user_context or {}).get("taste_identity", ""))
     idf = _idf_weights(graph)
 
+    # Rejection gating (board #31 item 3a): a user who rejected "streetwear" must not see a
+    # streetwear brand in the pool AT ALL. Resolve mart_signals.away to graph tags with the
+    # same _parse_taste vocab used for `taste`, then hard-EXCLUDE any brand whose
+    # taste_directions overlap. This is a stronger action than engine._apply_taste_sourcing's
+    # downstream demote (which stays as a backstop). If exclusion empties the pool for a thin
+    # lane, we fall through to the open-web requery rather than forcing rejected brands back in
+    # (board #36 Q2). Threaded onto spec.user_context by the feed (need_generator) and looks
+    # (looks_resolver) paths; the shop path sets mart_signals after the engine call, so this
+    # no-ops there by design (shop-path gating is a separate task, board #36 Q3).
+    _away_terms = ((spec.user_context or {}).get("mart_signals") or {}).get("away") or []
+    away_tags = _parse_taste(" ".join(str(a) for a in _away_terms)) if _away_terms else set()
+
     debug: dict[str, Any] = {
         "category": spec.category,
         "graph_category": graph_cat,
@@ -394,6 +406,7 @@ def select_brands(
         # CD Pass D (D2), [] unless lane_purity is on.
         "lane_purity": lane_purity,
         "eliminated_by_zero_fit": [],  # no taste overlap, while on-lane brands existed
+        "eliminated_by_rejection": [],  # taste_directions overlap a rejected (away) term
     }
     if graph_cat is None:
         debug["reason"] = f"no graph-category mapping for {spec.category!r}"
@@ -420,6 +433,10 @@ def select_brands(
         # once the field is split into taste-avoid vs category-avoid, or validated against
         # canonical categories at intake. See the board post for Pass D.
         dirs = _lower_set(rec.get("taste_directions"))
+        if away_tags and (dirs & away_tags):
+            # Rejected-taste brand — never enters the pool (hard exclusion, board #31 item 3a).
+            debug["eliminated_by_rejection"].append(rec.get("brand"))
+            continue
         # IDF-weighted taste overlap — a distinctive match outweighs casual-default.
         fit = sum(idf.get(t, 0.0) for t in (dirs & taste))
         price_min = rec.get("price_min")
@@ -466,6 +483,8 @@ def select_brands(
                 if ceiling is not None and isinstance(pm, (int, float)) and pm > ceiling:
                     continue  # the value cousin is itself over budget -> not a substitute
                 dirs = _lower_set(rec.get("taste_directions"))
+                if away_tags and (dirs & away_tags):
+                    continue  # never substitute in a rejected-taste brand (board #31 item 3a)
                 own_distinct = sum(idf.get(t, 0.0) for t in dirs)
                 if val_slug in pool_idx:  # already a candidate -> PROMOTE to the casualty's fit
                     i = pool_idx[val_slug]
