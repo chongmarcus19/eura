@@ -57,17 +57,32 @@ async def test_shop_drops_resale_when_cleaner_exists(monkeypatch):
     assert cards, "expected a non-empty result"
 
 
-async def test_shop_floor_keeps_resale_when_only_source(monkeypatch):
-    # Every result is resale -> the floor keeps them rather than returning an empty feed.
+async def test_shop_junk_only_returns_empty(monkeypatch):
+    # Board #36 Plan C: the standalone shop path now HARD-DROPS junk resale (allow_backfill=False)
+    # — a random-P2P-only result returns EMPTY rather than floor-backfilling junk. "No pick beats
+    # a junk pick," matching the look path; the caller's "loosen it up" branch handles the empty.
     products = [
-        _prod("Kapital Ring Coat", "Kapital", source="grailed.com"),
-        _prod("Kapital Boro Vest", "Kapital", source="poshmark.com"),
+        _prod("Kapital Ring Coat", "Kapital", source="poshmark.com"),
+        _prod("Kapital Boro Vest", "Kapital", source="ebay.com"),
     ]
     monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", lambda *a, **k: list(products))
     monkeypatch.setattr(cfg, "EURA_SHOP_SOURCE_QUALITY", True)
 
     cards = await rec.recommend_products("boro vest", taste_identity="workwear", resolve_links=False)
-    assert len(cards) >= 1  # never emptied when resale is all that exists
+    assert cards == []  # junk-only -> empty, not backfilled with a stranger's secondhand listing
+
+
+async def test_shop_curated_resale_survives_as_only_source(monkeypatch):
+    # Curated resale (Grailed/The RealReal — authenticated) is NOT junk: kept even as the only
+    # source (just retailer-rank demoted). Only random P2P is dropped. Unchanged by Plan C.
+    products = [
+        _prod("Kapital Ring Coat", "Kapital", source="grailed.com"),
+    ]
+    monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", lambda *a, **k: list(products))
+    monkeypatch.setattr(cfg, "EURA_SHOP_SOURCE_QUALITY", True)
+
+    cards = await rec.recommend_products("ring coat", taste_identity="workwear", resolve_links=False)
+    assert len(cards) >= 1  # curated resale is not junk
 
 
 async def test_shop_flag_off_keeps_resale(monkeypatch):

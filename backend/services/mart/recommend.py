@@ -565,16 +565,19 @@ async def recommend_products(
     # source-quality stage. Guarded so it never empties the result.
     if _cfg.EURA_SHOP_AGE_FILTER:
         products = _drop_age(products)
-    # CD #233 item 1: source quality — floor-backed DROP of pure-P2P resale (Poshmark/eBay/
-    # Grailed listings of a real brand — wrong provenance, no affiliate attribution) plus a
-    # retailer-rank demote of factory/outlet + mixed marketplaces. Applied UNCONDITIONALLY of
-    # the taste-reorder flag (build req 2): source quality is a legitimacy concern, not a taste
-    # one. Floor-backed so a slot is never emptied when resale is the only source. Runs before
-    # the taste reorder / graph partition below (which re-sorts stably on top).
+    # CD #233 item 1: source quality — DROP of pure-P2P resale (Poshmark/eBay/Grailed listings
+    # of a real brand — wrong provenance, no affiliate attribution) plus a retailer-rank demote
+    # of factory/outlet + mixed marketplaces. Applied UNCONDITIONALLY of the taste-reorder flag
+    # (build req 2): source quality is a legitimacy concern, not a taste one. HARD DROP, no junk
+    # backfill (board #36 Plan C): a junk-resale-only result returns empty rather than refilling
+    # with resale — the caller's "loosen it up" branch handles the empty case ("no pick beats a
+    # junk pick", matching the look path, which already ships allow_backfill=False). This also
+    # covers unmapped watch/jewelry queries (board #31 item 3b / Plan B — folded in here). Runs
+    # before the taste reorder / graph partition below (which re-sorts stably on top).
     if _cfg.EURA_SHOP_SOURCE_QUALITY:
         from services.mart.harness.engine import _apply_source_quality
 
-        products = _apply_source_quality(products)
+        products = _apply_source_quality(products, allow_backfill=False)
     # Problem 7: taste-order the surviving products, not just graph-first. The brand gate
     # only ranks WHICH brands to search; an off-taste in-budget product from an on-graph
     # brand (a dressy Bonobos trouser for a streetwear "pants" ask) can still lead. Port the
