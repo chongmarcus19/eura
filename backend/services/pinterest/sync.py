@@ -241,21 +241,6 @@ class PinterestSyncService:
                             preferences=profile.style_preferences,
                         )
 
-                        # Recompute style_fit edges now that the style DNA embedding
-                        # has changed.  Non-blocking: failures must not abort the sync.
-                        if profile.style_dna_embedding:
-                            try:
-                                from services.compatibility import recompute_style_fit
-
-                                recompute_style_fit(
-                                    user_id=user_id,
-                                    style_dna_embedding=profile.style_dna_embedding,
-                                    db=self.db,
-                                )
-                                logger.info(f"[Pinterest Sync] style_fit edges recomputed for user {user_id[:8]}")
-                            except Exception as _sf_err:
-                                logger.warning(f"[Pinterest Sync] recompute_style_fit failed (non-blocking): {_sf_err}")
-
                     result["style_dna_updated"] = True
                     result["embedding_count"] = profile.pin_count
                     result["confidence"] = profile.confidence

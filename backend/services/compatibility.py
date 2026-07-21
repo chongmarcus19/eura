@@ -10,7 +10,6 @@ Public API:
     compute_edges_for_item(new_item, existing_items, style_dna) -> List[Dict]
     compute_composite(edge) -> float
     store_edges(edges, db) -> None
-    recompute_style_fit(user_id, style_dna_embedding, db) -> int
     update_co_occurrence(outfit_id, action, db) -> int
     get_top_partners(item_id, user_id, layer, k, db) -> List[Dict]
     get_compatible_items(item_ids, user_id, target_layer, k, db) -> List[Dict]
@@ -383,87 +382,6 @@ def store_edges(edges: list[dict], db) -> None:
             ),
         )
     logger.debug(f"Stored {len(edges)} compatibility edges")
-
-
-# ---------------------------------------------------------------------------
-# Style-fit recomputation (triggered on Pinterest sync / reference upload)
-# ---------------------------------------------------------------------------
-
-
-def recompute_style_fit(
-    user_id: str,
-    style_dna_embedding: list[float],
-    db,
-) -> int:
-    """
-    Recompute style_fit + composite for all non-overridden edges of a user.
-    Uses a single batch UPDATE — 1 read + 1 write round-trip regardless of
-    closet size.
-
-    Returns number of edges updated.
-    """
-    items = db.get_user_items(user_id, lifecycle_states=["ACTIVE"], include_embeddings=True)
-
-    style_vec = np.array(style_dna_embedding, dtype=np.float32)
-    style_norm = np.linalg.norm(style_vec)
-    if style_norm > 0:
-        style_vec = style_vec / style_norm
-
-    item_alignments: dict[str, float] = {}
-    for item in items:
-        emb = _parse_emb(item.get("image_embedding"))
-        if emb:
-            emb_vec = np.array(emb, dtype=np.float32)
-            emb_norm = np.linalg.norm(emb_vec)
-            cosine_sim = float(np.dot(emb_vec / emb_norm, style_vec)) if emb_norm > 0 else 0.5
-            item_alignments[str(item["item_id"])] = float(np.clip(cosine_sim, 0.0, 1.0))
-        else:
-            item_alignments[str(item["item_id"])] = 0.5
-
-    with db.get_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT item_a_id, item_b_id,
-                   tone_compat, formality_compat, pattern_compat,
-                   boldness_compat, visual_similarity,
-                   occasion_overlap, co_occurrence
-            FROM item_compatibility
-            WHERE user_id = %s AND user_override = FALSE
-        """,
-            (user_id,),
-        )
-        rows = cursor.fetchall()
-
-        if not rows:
-            return 0
-
-        updates = []
-        for row in rows:
-            a_id, b_id = str(row["item_a_id"]), str(row["item_b_id"])
-            new_fit = float(np.clip(min(item_alignments.get(a_id, 0.5), item_alignments.get(b_id, 0.5)), 0.0, 1.0))
-            edge = dict(row)
-            edge["style_fit"] = new_fit
-            new_composite = compute_composite(edge)
-            updates.append((new_fit, new_composite, a_id, b_id))
-
-        execute_values(
-            cursor,
-            """
-            UPDATE item_compatibility AS ic
-            SET style_fit       = v.new_fit,
-                composite_score = v.new_composite,
-                updated_at      = NOW()
-            FROM (VALUES %s) AS v(new_fit, new_composite, a_id, b_id)
-            WHERE ic.item_a_id = v.a_id::uuid
-              AND ic.item_b_id = v.b_id::uuid
-        """,
-            updates,
-            template="(%s::real, %s::real, %s, %s)",
-        )
-
-    logger.info(f"Recomputed style_fit for {len(updates)} edges (user {user_id[:8]})")
-    return len(updates)
 
 
 # ---------------------------------------------------------------------------

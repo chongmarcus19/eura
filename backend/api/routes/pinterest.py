@@ -31,7 +31,6 @@ from api.auth import get_current_user
 from api.models import (
     PinterestBoardScanModel,
     PinterestConnectionModel,
-    StyleDNAModel,
     StyleSignalModel,
 )
 from services.pinterest import BoardFilter, PinterestClient, PinterestOAuth
@@ -643,47 +642,6 @@ async def disconnect_pinterest(
             "message": "Pinterest disconnected",
             "signals_deleted": signals_deleted,
             "scans_deleted": scans_deleted,
-        },
-        "error": None,
-    }
-
-
-# =============================================================================
-# Legacy / compatibility endpoints
-# =============================================================================
-
-
-@router.get("/style-dna")
-async def get_style_dna(
-    current_user: dict = Depends(get_current_user),
-) -> dict[str, Any]:
-    """
-    Get user's current style DNA (legacy endpoint, kept for compatibility).
-    """
-    user_id = current_user["user_id"]
-    style_dna_model = StyleDNAModel()
-    style_dna = style_dna_model.get_style_dna(user_id)
-
-    if not style_dna:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Style DNA not found.",
-        )
-
-    return {
-        "success": True,
-        "data": {
-            "userId": style_dna["userId"],
-            "hasEmbedding": style_dna.get("embedding") is not None,
-            "stylePreferences": style_dna["stylePreferences"],
-            "colorPreferences": style_dna["colorPreferences"],
-            "source": style_dna["source"],
-            "itemCount": style_dna["itemCount"],
-            "clusterCount": style_dna["clusterCount"],
-            "confidence": style_dna["confidence"],
-            "lastSyncedAt": style_dna["lastSyncedAt"],
-            "createdAt": style_dna["createdAt"],
-            "updatedAt": style_dna["updatedAt"],
         },
         "error": None,
     }

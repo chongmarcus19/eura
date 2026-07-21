@@ -315,7 +315,7 @@ async def test_pinterest_sync_writes_embedding_and_source(patched_sync):
     )
 
     row = db.rows[uid]
-    assert row["embedding"] == [0.4, 0.5, 0.6]  # recompute_style_fit consumers depend on this
+    assert row["embedding"] == [0.4, 0.5, 0.6]  # embedding column retained; write path still exercised
     assert row["source"] == "pinterest"
     assert row["item_count"] == 80  # pin-based bookkeeping wins over the transient signal count
 

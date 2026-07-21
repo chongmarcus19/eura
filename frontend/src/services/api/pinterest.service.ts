@@ -199,27 +199,3 @@ export function handlePinterestCallback(url: string): {
   }
   return { success: false, message: "Invalid callback URL" };
 }
-
-// =============================================================================
-// Legacy (kept for backward compatibility)
-// =============================================================================
-
-/** Legacy style DNA (from /pinterest/style-dna) */
-export interface StyleDNA {
-  userId: string;
-  hasEmbedding: boolean;
-  stylePreferences: Record<string, any>;
-  colorPreferences: Record<string, any>;
-  source: string;
-  itemCount: number;
-  clusterCount: number | null;
-  confidence: number;
-  lastSyncedAt: string | null;
-  createdAt: string | null;
-  updatedAt: string | null;
-}
-
-/** @deprecated Use getTasteProfile() instead */
-export async function getStyleDNA(): Promise<StyleDNA> {
-  return await http.get<StyleDNA>("/pinterest/style-dna");
-}

@@ -1544,64 +1544,6 @@ class StyleDNAModel:
             )
             return cursor.rowcount > 0
 
-    def get_similar_users(self, user_id: str, limit: int = 10, min_confidence: float = 0.5) -> list[dict]:
-        """
-        Find users with similar style DNA using vector similarity.
-
-        Args:
-            user_id: User ID to find similar users for
-            limit: Maximum number of similar users to return
-            min_confidence: Minimum confidence threshold for both users
-
-        Returns:
-            List of similar users with similarity scores
-        """
-        with self.db.get_connection() as conn:
-            cursor = conn.cursor()
-
-            # Get current user's embedding
-            cursor.execute(
-                """
-                SELECT embedding FROM user_style_dna 
-                WHERE user_id = %s AND embedding IS NOT NULL
-            """,
-                (user_id,),
-            )
-
-            row = cursor.fetchone()
-            if not row or not row["embedding"]:
-                return []
-
-            # Find similar users using cosine similarity
-            cursor.execute(
-                """
-                SELECT 
-                    sd.user_id,
-                    sd.source,
-                    sd.item_count,
-                    sd.confidence,
-                    1 - (sd.embedding <=> %s::vector) as similarity
-                FROM user_style_dna sd
-                WHERE sd.user_id != %s
-                  AND sd.embedding IS NOT NULL
-                  AND sd.confidence >= %s
-                ORDER BY sd.embedding <=> %s::vector
-                LIMIT %s
-            """,
-                (row["embedding"], user_id, min_confidence, row["embedding"], limit),
-            )
-
-            return [
-                {
-                    "userId": str(row["user_id"]),
-                    "source": row["source"],
-                    "itemCount": row["item_count"],
-                    "confidence": row["confidence"],
-                    "similarity": float(row["similarity"]),
-                }
-                for row in cursor.fetchall()
-            ]
-
 
 # =============================================================================
 # Pinterest Connection Model
