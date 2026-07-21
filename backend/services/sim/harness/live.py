@@ -200,6 +200,7 @@ def build_live_sandbox(
         reset_fn=mcp_server.reset,
         seed_fn=mcp_server.set_profile,
         send_fn=mcp_server.send_message,
+        end_fn=mcp_server.end_session,
         capture_deps={},
         capture_deps_factory=lambda: build_capture_deps(""),
         profile_reader=DbProfileReader(),

@@ -102,6 +102,9 @@ class Sandbox:
     reset_fn: Callable[[str], Any] = None  # type: ignore[assignment]
     seed_fn: Callable[..., Any] = None  # type: ignore[assignment]
     send_fn: Callable[..., Awaitable[dict]] = None  # type: ignore[assignment]
+    # session-end seam (board #27 divergence #3): distills + evicts the coaching controller at a
+    # drop boundary so distilled_sessions accumulates across the arc. None -> skipped (offline).
+    end_fn: Callable[..., Awaitable[dict]] | None = None
 
     # capture (uuid-scoped closet write path) + feed projection reader. `capture_deps` may be
     # injected directly (offline tests) OR left empty with `capture_deps_factory` set — the factory
@@ -341,6 +344,13 @@ class Sandbox:
         mart, payload = self._load_mart(slug)
         first = mart.feed is None
         delta: dict[str, Any] | None = None
+        # A drop ends the coaching session (arc_report.py: "a session ends when a drop fires").
+        # Distill + evict the just-finished coaching controller BEFORE building the drop, so the
+        # session lands in distilled_sessions (state_diff.sessions_added accumulates) and the drop
+        # rebuilds from the freshly-distilled profile — mirroring prod, where a feed reflects prior
+        # sessions' taste. Skipped on regen=False (no boundary) and when end_fn is unwired (offline).
+        if (first or regen) and self.end_fn is not None:
+            await self.end_fn(slug)
         if first:
             await mart.ensure_feed()
             regenerated = True

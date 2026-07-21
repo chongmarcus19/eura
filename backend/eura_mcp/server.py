@@ -732,6 +732,31 @@ def reset(user_id: str) -> dict:
         return {"error": str(e)}
 
 
+@mcp.tool()
+async def end_session(user_id: str) -> dict:
+    """End a sim user's coaching session — PROD PARITY with hume.py's _finalize_session_end
+    (board #27 divergence #3 / #31 item 9). Distills the just-finished session via
+    on_session_end_async (drains the per-turn bg extraction tasks, forces a taste sweep, writes
+    one distilled_sessions row + merges identity_facts into users.known_facts), then EVICTS the
+    pooled controller.
+
+    The eviction is load-bearing: the pooled controller holds ONE fixed session_id, and
+    distill_session's `INSERT ... ON CONFLICT (session_id) DO NOTHING` would persist only the
+    first session forever. Evicting means the next send_message builds a fresh controller with a
+    new session_id, so each arc session distills its own row and state_diff.sessions_added
+    ACCUMULATES — which is what makes multi-session taste-evolution reports real. No-op (does not
+    create a controller) if no session is live for this user."""
+    uuid = slug_to_uuid(user_id)
+    controller = _send_pool().peek(uuid)
+    if controller is None:
+        return {"distilled": False, "reason": "no active controller"}
+    try:
+        await controller.on_session_end_async()
+    finally:
+        _send_pool().invalidate(uuid)  # fresh session_id next turn — see docstring
+    return {"distilled": True}
+
+
 def main() -> None:
     mcp.run()
 
