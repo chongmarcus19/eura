@@ -21,6 +21,7 @@ is logged, not propagated.
 import asyncio
 import json
 import logging
+import re
 import time
 
 from services.llm.model_router import get_model_for_task
@@ -75,17 +76,22 @@ Return JSON with this exact shape:
 
   "identity_facts": {                     // accumulating facts about WHO the user is. These
                                           // merge into users.known_facts across sessions.
-                                          // Only include what was directly stated.
-    "name": "Marcus",
-    "pronouns": "he/him",
-    "occupation": "software engineer",
+                                          // Only include what was directly stated; null/omit
+                                          // every field the transcript does NOT state.
+    "name": null,                         // e.g. "Marcus" — ONLY if the user gave their name
+    "pronouns": null,                     // e.g. "he/him" — ONLY if stated or unambiguous
+    "occupation": null,                   // e.g. "software engineer" — ONLY if the user said it
     "relationship_status": null,
-    "body_notes": "prefers relaxed fit through the chest",
+    "body_notes": null,                   // e.g. "prefers relaxed fit through the chest" — ONLY if stated
     "location": null
   }
 }
 
 Rules:
+- The values in the shape above are FORMAT examples, NOT defaults. Never copy them. Emit only
+  what THIS transcript actually states — if the user never gave their name, name is null, even
+  though the example shows a name. Copying an example value is a fabrication that gets stored as
+  permanent memory.
 - Quote the user's own phrasing when possible — "I hate skinny jeans" beats "dislikes slim cuts."
 - For identity_facts, only include fields the user stated directly. Unknown → null or omit.
 - Empty arrays ([]) are fine when nothing applies. Never invent.
@@ -103,6 +109,44 @@ current session — they're recall content from a different session's memory.
 - When in doubt, EXCLUDE. Empty items_worn is correct when the session was
   about planning, discussing, or recalling rather than wearing something specific.
 """
+
+
+def _ground_identity_name(identity_facts: dict, transcript: str) -> dict:
+    """Drop a `name` the transcript never literally contains.
+
+    Structural backstop for the few-shot leak (board #52): the prompt's identity
+    example used to carry a realistic name, and gpt-4o-mini copied it into
+    sessions with no stated identity at a measured 66% rate. The prompt fix
+    removes the vector; this removes the CLASS — identity_facts is the only
+    writer of users.known_facts, the write is PERMANENT, and coaching actively
+    uses the name ("if you know their name, use it occasionally"), so a
+    fabricated one gets spoken back at a real user.
+
+    Scoped to `name` DELIBERATELY. A genuinely-stated name is always a literal
+    token in the transcript, so false-negative risk is ~zero. `occupation` and
+    `body_notes` are legitimately PARAPHRASED by the extractor ("I write code"
+    -> "software engineer") and must NOT be grounded this way — doing so would
+    drop real facts. Those stay covered by the prompt fix alone.
+
+    Matched on WORD BOUNDARIES, not as a bare substring: a short fabricated name
+    ("Al", "Bo") is a substring of ordinary words ("also", "both") and would
+    otherwise slip through. Boundary matching still accepts a genuinely-stated
+    name in any casing or possessive form ("Daniel's").
+    """
+    if not isinstance(identity_facts, dict):
+        return {}
+    name = identity_facts.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return identity_facts
+    if re.search(rf"\b{re.escape(name.strip())}\b", transcript or "", re.IGNORECASE):
+        return identity_facts
+    logger.warning(
+        f"[PIPELINE] stage=distillation | ungrounded_name_dropped={name!r} — "
+        f"not present in transcript; refusing to write it to known_facts"
+    )
+    cleaned = dict(identity_facts)
+    cleaned.pop("name", None)
+    return cleaned
 
 
 def _merge_identity_facts(existing: dict, new: dict) -> dict:
@@ -191,6 +235,8 @@ async def distill_session_async(session_id: str, user_id: str):
         identity_facts = summary.get("identity_facts") or {}
         if not isinstance(identity_facts, dict):
             identity_facts = {}
+        # Backstop: never persist a name the transcript doesn't actually contain.
+        identity_facts = _ground_identity_name(identity_facts, transcript)
 
         # Write distilled session + merge identity facts into users.known_facts
         def _sync_write():
