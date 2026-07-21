@@ -141,7 +141,9 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-mcp.txt
 
       - name: Install system dependencies
         run: |
@@ -152,7 +154,21 @@ jobs:
         working-directory: backend
         run: |
           pip install --upgrade pip
+          # Install CPU-only torch FIRST. requirements.txt asks for bare
+          # `torch`/`torchvision`, so pip would otherwise pull the default CUDA
+          # wheels plus their nvidia-* deps (several GB) and exhaust the runner
+          # disk — this is the `No space left on device` that has failed every
+          # backend-tests run. GitHub runners have no GPU, so the CUDA build
+          # would execute on CPU anyway; the CPU wheels are functionally
+          # identical here and a fraction of the size. Installing them up front
+          # satisfies the >= constraints below, so requirements.txt won't refetch.
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements.txt
+          # requirements-mcp.txt is dev-only (not shipped to prod), but four test
+          # modules import `mcp` transitively via eura_mcp / sandbox_mcp. Without it
+          # pytest dies at COLLECTION with ModuleNotFoundError, so the whole suite
+          # reports failure and no test runs at all — not just the MCP ones.
+          pip install -r requirements-mcp.txt
 
       - name: Syntax check
         working-directory: backend
