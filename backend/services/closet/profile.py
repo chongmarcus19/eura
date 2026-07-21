@@ -311,14 +311,11 @@ def update_profile_from_images(
     preferences = list(reader.read_preferences(user_id) or [])
     preferences += collect_style_preferences(dna.get("style"))[:STYLE_PREFERENCES_CAP]
 
+    # The two color axes are kept DISTINCT (eura-board #42->#43): `color_palette.best_colors`
+    # is the ANALYSIS axis (what FLATTERS him — undertone/season) and stays pure; `preferred_colors`
+    # (below) is the PREFERENCE axis (what he LIKES). They can legitimately diverge, so they are
+    # NOT merged — `need_generator._color_guidance` reads both and renders them as separate lines.
     color_terms = collect_color_preferences(dna.get("colors"))
-    if color_terms:
-        # UNION into the analyzed palette's best_colors without clobbering season/undertone;
-        # build a palette from just best_colors when users.color_palette is NULL. _color_guidance
-        # already slices best_colors[:8] at prompt time, so no extra cap is needed here.
-        palette = dict(color_palette or {})
-        palette["best_colors"] = _dedup_ci(list(palette.get("best_colors") or []) + color_terms)
-        color_palette = palette
 
     profile: dict[str, Any] = {
         "gender": identity.get("gender") or "men",
@@ -327,6 +324,12 @@ def update_profile_from_images(
         "rejections": list(reader.read_rejections(user_id) or []),
         "owns": owns,
         "color_palette": color_palette,
+        # The PREFERENCE color axis kept DISTINCT from the ANALYSIS axis in
+        # `color_palette.best_colors` (eura-board #42->#43): what he LIKES
+        # (gravitates_toward + favorite_combos), separate from what FLATTERS him.
+        # Ready for `need_generator._color_guidance` to render as its own "leans
+        # toward" line; ignored by need-gen today (engine change is Marcus's lane).
+        "preferred_colors": color_terms,
         "_projection": {
             "owns_provenance": owns_prov,
             "owns_rows": len(owns_rows),

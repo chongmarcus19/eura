@@ -102,40 +102,10 @@ export interface MartFeedResponse {
 }
 
 // ============================================
-// Gap Types
-// ============================================
-
-export interface MartGap {
-  type: string;
-  description: string;
-  category: string;
-  recommendations: string[];
-  severity: string;
-  outfitUnlockCount: number;
-}
-
-export interface MartGapsResponse {
-  gaps: MartGap[];
-  stats: {
-    totalItems: number;
-    gender: string;
-  };
-  overallScore: number;
-}
-
-// ============================================
 // Filter State
 // ============================================
 
 export interface MartFilters {
   categories: string[];
   brands: string[];
-}
-
-// ============================================
-// Closet Count
-// ============================================
-
-export interface MartClosetCountResponse {
-  count: number;
 }

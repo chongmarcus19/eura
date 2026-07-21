@@ -432,6 +432,13 @@ class ClosetDatabase:
                 "fit_preference",
                 "pattern_preferences",
                 "material_preferences",
+                # aesthetic_references (cultural/era/style anchors: "old money",
+                # "90s hip-hop") is a term-list lane BOTH the mart feed
+                # (STYLE_TERM_LANES) and the coaching prompt render. Onboarding
+                # is its only writer (Pinterest passthrough + the style quiz);
+                # deep-merging here lets a quiz re-submit APPEND rather than
+                # clobber accumulated onboarding taste.
+                "aesthetic_references",
             ):
                 if key in extraction:
                     style_updates[key] = extraction[key]

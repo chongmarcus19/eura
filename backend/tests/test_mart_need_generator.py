@@ -256,6 +256,30 @@ def test_palette_cool_undertone_injects_jewel_tones():
     assert "jewel tones" in prompt and "emerald" in prompt
 
 
+def test_preferred_colors_render_as_distinct_line_from_analysis():
+    # eura-board #42->#43: preference colors surface as their OWN labeled line, kept DISTINCT from
+    # the analyzed best colors (the two axes can legitimately diverge and must not be merged).
+    p = {
+        **_PROFILE,
+        "color_palette": {"undertone": "cool", "best_colors": ["navy", "charcoal"]},
+        "preferred_colors": ["rust", "camel"],  # warm PREFERENCE, divergent from the cool analysis
+    }
+    prompt = build_generation_prompt(p, n=7)
+    assert "his analyzed best colors are navy, charcoal" in prompt  # ANALYSIS axis
+    assert "colors he gravitates toward are rust, camel" in prompt  # PREFERENCE axis, distinct
+    # rust/camel appear ONLY on the preference line, never laundered into the analysis line.
+    assert "analyzed best colors are navy, charcoal, rust" not in prompt
+
+
+def test_preferred_colors_alone_still_emit_color_line():
+    # No analysis palette at all, but preference colors present -> the COLOR line still fires.
+    p = {k: v for k, v in _PROFILE.items() if k != "color_palette"}
+    p["preferred_colors"] = ["forest green"]
+    prompt = build_generation_prompt(p, n=7)
+    assert "COLOR (soft preference" in prompt
+    assert "colors he gravitates toward are forest green" in prompt
+
+
 def test_palette_empty_or_unknown_undertone_no_line():
     # empty dict, or an undertone we don't map + no best_colors -> no line (still graceful).
     assert "COLOR (soft preference" not in build_generation_prompt({**_PROFILE, "color_palette": {}}, n=7)

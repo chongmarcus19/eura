@@ -1462,6 +1462,31 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
         dislikes_lines.append(f"Attributes to avoid: {', '.join(str(a) for a in avoid_attributes[:5])}")
     dislikes_str = "\n  ".join(dislikes_lines) if dislikes_lines else "none recorded"
 
+    # Color is TWO distinct signals kept apart on purpose (eura-board #42->#43):
+    #   (A) ANALYSIS   — context["color_palette"] = users.color_palette
+    #       (undertone / season / best_colors): what FLATTERS him, from the selfie
+    #       color analysis.
+    #   (B) PREFERENCE — context["color_preferences"].gravitates_toward: what he
+    #       LIKES, from Pinterest / the style quiz / conversation.
+    # They can legitimately diverge (a cool-season user who loves warm rust), so
+    # Eura sees both, LABELED, and never collapses one into the other.
+    _cp = context.get("color_palette") if isinstance(context.get("color_palette"), dict) else {}
+    _analysis_bits = []
+    _season = _cp.get("season") or _cp.get("season_type")
+    _undertone = _cp.get("undertone")
+    _best = _as_list(_cp.get("best_colors"))
+    if _season:
+        _analysis_bits.append(f"{_season} season")
+    if _undertone:
+        _analysis_bits.append(f"{_undertone} undertone")
+    if _best:
+        _analysis_bits.append("best colors " + ", ".join(str(c) for c in _best[:8]))
+    color_analysis_str = "; ".join(_analysis_bits) if _analysis_bits else "unknown"
+
+    _color_prefs = context.get("color_preferences") if isinstance(context.get("color_preferences"), dict) else {}
+    _gravitates = _as_list(_color_prefs.get("gravitates_toward"))
+    color_preference_str = ", ".join(str(c) for c in _gravitates[:8]) if _gravitates else "not stated yet"
+
     # Fashion knowledge block — wrapped in the section template only when the
     # selector returned entries. Empty string drops out of the f-string cleanly.
     if fashion_knowledge_body:
@@ -1529,7 +1554,8 @@ From onboarding (Pinterest / style survey):
 Explicit dislikes / avoids:
   {dislikes_str}
 
-Color palette: {context.get("color_palette") or "unknown"}
+Colors that flatter him (color analysis): {color_analysis_str}
+Colors he gravitates toward (stated preference): {color_preference_str}
 Gender preference: {context.get("gender_preference") or "not set"}
 
 Items mentioned this session: {context.get("items_mentioned_this_session", [])}

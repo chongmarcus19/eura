@@ -12,6 +12,8 @@ from pydantic import BaseModel
 from api.auth import get_current_user
 from api.models import UserModel
 from api.schemas import ApiResponse, UpdateProfileRequest, UpdateStyleProfileRequest
+from services.onboarding.quiz_taste import normalize_quiz_preferences, synthesize_onboarding_anchor
+from services.storage.closet_db import ClosetDatabase
 
 
 class CompleteOnboardingRequest(BaseModel):
@@ -29,6 +31,7 @@ router = APIRouter(prefix="/user", tags=["User Management"])
 
 # Initialize models
 user_model = UserModel()
+db = ClosetDatabase()
 
 
 @router.get("/stats", response_model=ApiResponse)
@@ -117,10 +120,43 @@ async def update_style_profile(
     request: UpdateStyleProfileRequest, current_user: dict = Depends(get_current_user)
 ) -> dict[str, Any]:
     """
-    Update or create the user's style profile.
+    Update or create the user's style profile from the onboarding style quiz.
 
-    Replaces the entire style profile with the provided data.
+    The quiz answers are NORMALIZED into the canonical coaching taste vocabulary
+    (`services/onboarding/quiz_taste`) and folded in via the non-destructive
+    deep-merge (`upsert_taste_extraction`) — the SAME path Pinterest uses. This
+    replaces the old wholesale `user_style_dna.style_preferences` replace, which
+    wrote camelCase keys no reader knew AND clobbered accumulated Pinterest/
+    coaching taste on any re-submit (eura-board #42->#43).
     """
+    user_id = current_user["user_id"]
+
+    # Normalize quiz answers -> coaching lanes (preferredStyles ->
+    # aesthetic_references, favoriteColors -> gravitates_toward, avoidColors ->
+    # avoids + dislikes_constraints.attributes). bodyType/lifestyle are not
+    # plumbed (low-signal; coaching learns them into known_facts from talk).
+    extraction = normalize_quiz_preferences(
+        preferred_styles=request.preferred_styles,
+        favorite_colors=request.favorite_colors,
+        avoid_colors=request.avoid_colors,
+    )
+    if extraction:
+        db.upsert_taste_extraction(user_id, extraction)
+
+    # Seed a taste_identity from onboarding so a not-yet-coached user isn't
+    # taste-blank at the look picker / brand gate / coaching anchor. Deterministic
+    # (no LLM): Pinterest overall_style (if already synced) + the quiz's
+    # preferredStyles -> a 0.50-confidence anchor that real coaching supersedes.
+    existing_style = db.get_user_style_preferences(user_id) or {}
+    overall_style = (existing_style.get("style_preferences") or {}).get("overall_style")
+    seed = synthesize_onboarding_anchor(overall_style=overall_style, preferred_styles=request.preferred_styles)
+    if seed:
+        db.upsert_taste_identity(user_id, seed)
+
+    logger.info(f"Style profile updated for user: {current_user['email']}")
+
+    # Echo the submitted profile back. The iOS client ignores this body (it
+    # re-fetches via GET /user/profile), so shape stability is all that matters.
     style_profile = {
         "favoriteColors": request.favorite_colors,
         "preferredStyles": request.preferred_styles,
@@ -128,17 +164,7 @@ async def update_style_profile(
         "bodyType": request.body_type,
         "lifestyle": request.lifestyle,
     }
-
-    updated_user = user_model.update_user(user_id=current_user["user_id"], style_profile=style_profile)
-
-    if not updated_user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="User not found", headers={"X-Error-Code": "USER_NOT_FOUND"}
-        )
-
-    logger.info(f"Style profile updated for user: {current_user['email']}")
-
-    return {"success": True, "data": updated_user.get("styleProfile", style_profile)}
+    return {"success": True, "data": style_profile}
 
 
 @router.get("/style-summary", response_model=ApiResponse)
