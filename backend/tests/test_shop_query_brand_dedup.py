@@ -346,11 +346,30 @@ def test_infer_category_ambiguous_and_unknown_stay_unmapped():
 
 
 def test_coverage_guard_excludes_thin_cells():
-    # Thin graph cells (boots: only our_legacy; suits) must NOT be steerable, or a
-    # 1-brand steer starves the voice path (engine requery off). Well-covered cells steer.
+    # Thin graph cells must NOT be steerable, or a 1-brand steer starves the voice path
+    # (engine requery off). Well-covered cells steer.
+    #
+    # 2026-07-21: this asserted "boots"/"suits" are thin — true at ~30 brands (boots was
+    # our_legacy alone), false at 105 (boots 24, suits 21). Curation, not a regression. The
+    # named-cell check is replaced by the invariant it was standing in for, computed from the
+    # graph, so growth can't silently turn the guard into a no-op again. `sweatpants` is
+    # today's thin cell (joggers: 1 brand) and pins that SOME cell is still excluded — without
+    # it, a guard that returned every cell would satisfy the invariant vacuously.
+    from services.fashion.brand_graph import get_brand_graph
+    from services.fashion.brand_graph_schema import canonical_categories
+    from services.mart.harness.brand_gate import _CATEGORY_TO_GRAPH
+
+    counts: dict[str, int] = {}
+    for rec_ in get_brand_graph().brands.values():
+        for gcat in canonical_categories(rec_.get("best_categories")):
+            counts[gcat] = counts.get(gcat, 0) + 1
+
     steer = rc._steerable_cells()
-    assert "boots" not in steer
-    assert "suits" not in steer
+    thin = {cell for cell, gcat in _CATEGORY_TO_GRAPH.items() if counts.get(gcat, 0) < rc.MIN_STEER_BRANDS}
+
+    assert thin, "no thin cell left in the graph — this guard is now untested, pick a new probe"
+    assert not (thin & steer), f"thin cells leaked into the steerable set: {sorted(thin & steer)}"
+    assert "sweatpants" in thin and "sweatpants" not in steer
     assert {"knitwear", "shirts", "outerwear", "sneakers"} <= steer
 
 

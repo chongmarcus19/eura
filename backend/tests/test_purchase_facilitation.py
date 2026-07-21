@@ -149,6 +149,8 @@ class TestStashLifecycle:
     def test_compact_keeps_only_readback_fields(self):
         from controller.handlers.chat_handlers import _compact_shop_products
 
+        # `source_type` joined _SHOP_STASH_FIELDS in 225920a (Problem 8 R2 FIX 2) so a later turn
+        # can still frame a pick as secondhand — it rides along, None when the pick isn't resale.
         raw = [
             {
                 "title": "XX Chino",
@@ -158,7 +160,16 @@ class TestStashLifecycle:
                 "product_url": "http://x",
                 "image_url": "http://img",  # dropped
                 "extra": "dropped",
-            }
+            },
+            {
+                "title": "Vintage 501",
+                "brand": "Levi's",
+                "source": "Grailed",
+                "source_type": "resale",
+                "price": "$120",
+                "product_url": "http://y",
+                "image_url": "http://img2",  # dropped
+            },
         ]
         out = _compact_shop_products(raw)
         assert out == [
@@ -166,9 +177,18 @@ class TestStashLifecycle:
                 "title": "XX Chino",
                 "brand": "Levi's",
                 "source": "Nordstrom",
+                "source_type": None,
                 "price": "$90",
                 "product_url": "http://x",
-            }
+            },
+            {
+                "title": "Vintage 501",
+                "brand": "Levi's",
+                "source": "Grailed",
+                "source_type": "resale",
+                "price": "$120",
+                "product_url": "http://y",
+            },
         ]
 
     def test_purchase_fallback_line_uses_stash(self):

@@ -201,16 +201,20 @@ def test_window_resurfaces_product_after_n_drops():
     assert seen[3] == seen[0] and seen[1] != seen[0] and seen[2] != seen[0]
 
 
-def test_window_zero_allows_exact_repeat():
-    async def go():
-        m = _mart(window=0, candidates=5)
-        await m.ensure_feed()
-        first = _first(m.feed)
-        await m.commit_drop()
-        return first, _first(m.feed)
-
-    first, second = asyncio.run(go())
-    assert first == second  # no neutral window -> the top pick repeats
+# REMOVED 2026-07-21: test_window_zero_allows_exact_repeat.
+#
+# It asserted that at `window=0` the top pick repeats exactly. That stopped being true — the
+# pick also moves via the prior-drop BRAND soft-demote, which is deliberately independent of
+# `no_repeat_window`. (It only ever passed because `_search_n`'s candidates shared a brand by
+# accident: `_raw` derives brand from the title's first word, so all five read "mens". Since
+# b7b610c the feed runs the retailer-as-brand resolver, which finds no brand in "mens chino 0"
+# and falls back to the source domain — handing every candidate its own.)
+#
+# Deleted rather than repaired because it pinned `no_repeat_window=0`, which nothing ships:
+# NO_REPEAT_WINDOW is 2 and only the sim rig (`mart_sim`, `no_repeat=False`) ever passes 0. Both
+# halves it would have covered are already tested at settings that DO ship — the window by
+# test_window_resurfaces_product_after_n_drops, the soft-demote directly by
+# test_rotate_picks_soft_demotes_prior_brand / _soft_demote_keeps_only_option above.
 
 
 # --------------------------------------------------------------------------- #

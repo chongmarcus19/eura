@@ -111,14 +111,33 @@ def _record_engine(returns_by_gate, calls):
     return _fake
 
 
+# Mass-market / tactical brands that are NOT in the curated graph (distinct sources so _dedup
+# keeps them apart — _resolve_brand falls back to the source for off-graph items). These are the
+# soft-rank DECOYS: the point of every test below is that they sit off-graph, so each one must
+# stay uncurated. 2026-07-21: the graph grew ~30 -> 105 entries and Wrangler landed in it, which
+# silently turned the decoy into a graph brand and broke test_vouched_brand_surfaces_first (the
+# partition had nothing to promote past). Eddie Bauer replaced it; the guard test below fails
+# loudly with the real reason if the graph swallows another one.
+_OFF_GRAPH = [
+    ("Eddie Bauer Guide Pro Cargo Pant", "eddie bauer", "eddiebauer.com"),
+    ("Duluth Fire Hose Cargo Pant", "duluth", "duluthtrading.com"),
+    ("5.11 Tactical Ripstop Cargo Pant", "5.11", "511tactical.com"),
+]
+
+
+def test_off_graph_decoys_are_actually_off_graph():
+    # Precondition for the soft-rank tests: a decoy that drifts INTO the graph makes
+    # "surfaced first" unfalsifiable, since everything in the list is then vouched.
+    from services.fashion.brand_graph import get_brand_graph
+
+    graph = get_brand_graph()
+    for title, _brand, _source in _OFF_GRAPH:
+        hits = [b["brand"] for b in graph.detect_brands_in_text(title)]
+        assert not hits, f"decoy {title!r} is now curated as {hits} — pick another off-graph brand"
+
+
 def _off_brand_products():
-    # Mass-market / tactical brands that are NOT in the curated graph (distinct sources so
-    # _dedup keeps them apart — _resolve_brand falls back to the source for off-graph items).
-    return [
-        _prod("Wrangler ATG Relaxed Cargo Pant", "wrangler", source="wrangler.com"),
-        _prod("Duluth Fire Hose Cargo Pant", "duluth", source="duluthtrading.com"),
-        _prod("5.11 Tactical Ripstop Cargo Pant", "5.11", source="511tactical.com"),
-    ]
+    return [_prod(title, brand, source=source) for title, brand, source in _OFF_GRAPH]
 
 
 async def test_primary_keeps_off_allowlist_results(monkeypatch):
@@ -143,10 +162,11 @@ async def test_vouched_brand_surfaces_first(monkeypatch):
     # Soft-rank ORDER: a vouched/graph brand mixed into off-graph open-web results is surfaced
     # FIRST by the shared graph-partition, without dropping the off-graph items.
     calls: list[dict] = []
+    off_first, off_last = _off_brand_products()[0], _off_brand_products()[1]
     mixed = [
-        _prod("Wrangler ATG Relaxed Cargo Pant", "wrangler", source="wrangler.com"),
+        off_first,  # off-graph, and FIRST in engine order — so a pass means a real promotion
         _prod("Carhartt WIP Regular Cargo Pant", "carhartt", source="shop.com"),
-        _prod("Duluth Fire Hose Cargo Pant", "duluth", source="duluthtrading.com"),
+        off_last,
     ]
     returns = {False: mixed, True: _on_brand_products()}
     monkeypatch.setattr("services.mart.harness.engine.run_spec_through_engine", _record_engine(returns, calls))

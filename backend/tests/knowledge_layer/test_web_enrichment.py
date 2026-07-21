@@ -102,18 +102,33 @@ def test_detect_never_raises_on_garbage():
 # lowercase ("samuel zelig") never triggered. _AMBIGUOUS_ENTITY_PATTERNS also
 # only covered `what do you think about/of X` — `what about X` / `tell me about X`
 # missed even when uppercase.
+#
+# INVARIANT for this table: every entity here must stay OUT of brand_graph — the
+# fallback's whole job is the UNCOVERED case, and a curated brand is meant to
+# short-circuit to the graph's eura_take with no Tavily call. 2026-07-21: the graph
+# grew ~30 -> 105 entries and swallowed "fear of god", so the multi-word slot moved
+# to another off-graph label. The precondition assert below names that cause if it
+# happens again, instead of failing as a bare "fallback should fire".
 FALLBACK_FIRES = [
     # Lowercase STT — the original bug.
     ("what do you think about samuel zelig?", "brand", "samuel zelig"),
     ("what do you think of bode", "brand", "bode"),
     # Phrase prefixes the original AMBIGUOUS patterns missed.
     ("What about Bode?", "brand", "Bode"),
-    ("have you heard of fear of god?", "brand", "fear of god"),
+    # Multi-word lowercase entity behind a `heard of` prefix (was "fear of god").
+    ("have you heard of de bonne facture?", "brand", "de bonne facture"),
 ]
 
 
 @pytest.mark.parametrize("transcript,qtype,entity_sub", FALLBACK_FIRES)
 def test_fashion_fallback_fires_on_uncovered_lowercase_brand(transcript, qtype, entity_sub):
+    from services.fashion.brand_graph import get_brand_graph
+
+    assert not get_brand_graph().detect_brands_in_text(entity_sub), (
+        f"{entity_sub!r} is now CURATED in brand_graph, so the uncovered-brand fallback "
+        f"correctly stays silent — pick a still-uncovered brand for this row"
+    )
+
     trig = detect_enrichment_trigger(transcript)
     assert trig is not None, f"fallback should fire on {transcript!r}"
     got_type, got_entity = trig
