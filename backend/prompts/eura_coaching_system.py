@@ -26,6 +26,7 @@ from services.fashion.knowledge_selector import (
     apply_celebrity_framework_floor,
     select_knowledge,
 )
+from services.taste.confidence import rank_terms
 
 logger = logging.getLogger(__name__)
 
@@ -1453,14 +1454,68 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
         pinterest_lines.append(f"Colors they like: {', '.join(str(c) for c in pinterest_colors[:5])}")
     pinterest_str = "\n  ".join(pinterest_lines) if pinterest_lines else "not provided"
 
-    avoid_items = _as_list(dislikes.get("items"))
-    avoid_attributes = _as_list(dislikes.get("attributes"))
+    # Avoids are RANKED by conviction, then split by tier (eura-board #59 -> #67).
+    #
+    # Two problems this fixes. First, the cap: the list has always been truncated at 5, but
+    # the 5 were chosen by INSERTION ORDER, so a passing session-1 remark could crowd out
+    # something the user has repeated three times. Second, the absolutism: every avoid was
+    # rendered as non-negotiable forever, so one casual "not feeling green today" became a
+    # permanent constraint indistinguishable from "I hate green".
+    #
+    # Conviction is computed at WRITE time and stored in `term_meta` — a term earns its way
+    # up by being re-stated in separate sessions. Nothing is recomputed here and nothing
+    # decays; this just reads a number and picks a band. A term with no meta — which is
+    # every term written before this feature — reads as high-confidence, so existing
+    # profiles render exactly as they do today. Nothing softens on a guess.
+    _term_meta = dislikes.get("term_meta") if isinstance(dislikes.get("term_meta"), dict) else {}
+
+    def _split_by_tier(terms: list) -> tuple[list, list]:
+        ranked = rank_terms(terms, _term_meta, limit=5)
+        return (
+            [t for t, tier in ranked if tier == "high"],
+            [t for t, tier in ranked if tier == "medium"],
+        )
+
+    hard_items, soft_items = _split_by_tier(_as_list(dislikes.get("items")))
+    hard_attributes, soft_attributes = _split_by_tier(_as_list(dislikes.get("attributes")))
+
     dislikes_lines = []
-    if avoid_items:
-        dislikes_lines.append(f"Specific items to avoid: {', '.join(str(i) for i in avoid_items[:5])}")
-    if avoid_attributes:
-        dislikes_lines.append(f"Attributes to avoid: {', '.join(str(a) for a in avoid_attributes[:5])}")
+    if hard_items:
+        dislikes_lines.append(f"Specific items to avoid: {', '.join(str(i) for i in hard_items)}")
+    if hard_attributes:
+        dislikes_lines.append(f"Attributes to avoid: {', '.join(str(a) for a in hard_attributes)}")
+    # The held-lightly tier renders on its own line so the instruction block can address it
+    # separately — she leans away from these, she does not refuse them.
+    _soft = soft_items + soft_attributes
+    if _soft:
+        dislikes_lines.append(
+            "Mentioned once or twice (hold lightly — lean away, don't hard-block): " + ", ".join(str(s) for s in _soft)
+        )
     dislikes_str = "\n  ".join(dislikes_lines) if dislikes_lines else "none recorded"
+
+    # The instruction is conditional on a soft line actually being present, which keeps the
+    # change scoped to the users it's for: anyone whose avoids are all high-conviction —
+    # which is every user in prod today, since legacy terms carry no meta — gets the
+    # original sentence, byte for byte. It also keeps ~90 words of prompt off turns that
+    # have nothing to apply them to (#59 measured build_coaching_prompt at ~59k chars).
+    if _soft:
+        dislikes_instruction = (
+            '- The "Specific items to avoid" and "Attributes to avoid" lines are non-negotiable — they are things '
+            "the user has told you more than once. Never suggest an item or attribute on those lines, even if it's "
+            "trendy or on camera. If the user is wearing something on their own avoid list, flag it gently "
+            "(\"didn't you say you weren't feeling skinny jeans? — want to swap those?\").\n"
+            '- The "Mentioned once or twice" line is NOT a hard block. They said it once and haven\'t come back to '
+            "it, so treat it as a lean, not a rule: prefer something else when the choice is free, but if it's "
+            "genuinely the right call, make it and say why. Don't quote the old objection back at them (\"you said "
+            'you hated linen") — reciting a passing remark as if it were a rule is worse than not remembering it. '
+            "If they push back, that's them telling you it's real."
+        )
+    else:
+        dislikes_instruction = (
+            '- The "Explicit dislikes / avoids" block is non-negotiable. Never suggest an item or attribute on this '
+            "list, even if it's trendy or on camera. If the user is wearing something on their own avoid list, flag "
+            "it gently (\"didn't you say you weren't feeling skinny jeans? — want to swap those?\")."
+        )
 
     # Color is TWO distinct signals kept apart on purpose (eura-board #42->#43):
     #   (A) ANALYSIS   — context["color_palette"] = users.color_palette
@@ -1579,7 +1634,7 @@ USING MEMORY NATURALLY:
 USING ONBOARDING SIGNALS:
 - The "From onboarding" block is what they picked on the Pinterest / style survey. Treat it as strong aesthetic intent — if they're quiet-luxury-referenced, don't suggest streetwear moves; if they picked cropped/relaxed fits, don't push tailored slim.
 - Aesthetic references (e.g. "quiet luxury", "80s casual", "workwear") should anchor your register when you coach.
-- The "Explicit dislikes / avoids" block is non-negotiable. Never suggest an item or attribute on this list, even if it's trendy or on camera. If the user is wearing something on their own avoid list, flag it gently ("didn't you say you weren't feeling skinny jeans? — want to swap those?").
+{dislikes_instruction}
 - Don't announce the profile. "You said you like minimal earth tones" = bad. "Those earth tones are working" = right. Use the onboarding signals silently to inform advice, not to recite.
 - Naming a conflict IS coaching, not reciting. If their onboarding said "effortless" and the outfit they're building is trying too hard, say it: "you said 'effortless' — this is trying too hard, lose the layered chains." The rule against "reciting the profile" means don't narrate it unprompted. Calling out a direct conflict the user is actively walking into is the opposite of reciting: it's the whole point.
 
