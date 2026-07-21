@@ -282,7 +282,17 @@ class TasteContextMixin:
                 "('I like relaxed fits', 'into wide-leg'). Examples:\n"
                 '       - "i never wear slim or skinny" -> dislikes_constraints.attributes: ["slim", "skinny"]\n'
                 '       - "slim cuts just aren\'t my thing" -> dislikes_constraints.attributes: ["slim"]\n'
-                '       - "i like relaxed fits" -> silhouette_preferences: ["relaxed"] (stays positive)\n\n'
+                '       - "i like relaxed fits" -> silhouette_preferences: ["relaxed"] (stays positive)\n'
+                "   - REVERSALS UN-LEARN AN AVOID: stored dislikes are permanent unless you say "
+                "otherwise, so when the user explicitly takes back a previous dislike ('actually I "
+                "love slim now', \"I've changed my mind on skinny\", 'I'm into oversized again'), put "
+                "the fit/colour/item word in `dislikes_removed`. This is the ONLY way an avoid gets "
+                "un-learned — omitting it means Eura keeps refusing something they now want. Put the "
+                "positive side in silhouette_preferences/color_preferences AS WELL. Only for an "
+                "explicit reversal, not mere softening ('slim is fine sometimes').\n"
+                '       - "actually I love slim jeans now" -> dislikes_removed: ["slim"], '
+                'silhouette_preferences: ["slim"]\n'
+                '       - "I\'ve changed my mind on olive" -> dislikes_removed: ["olive"]\n\n'
                 "2. **memories**: Persistent facts worth remembering across sessions.\n"
                 "   Types:\n"
                 '   - "preference": Style preferences ("I love oversized fits")\n'
@@ -297,6 +307,7 @@ class TasteContextMixin:
                 '    "color_preferences": {"gravitates_toward": [...], "avoids": [...]},\n'
                 '    "silhouette_preferences": [...],\n'
                 '    "dislikes_constraints": {"items": [...], "attributes": [...], "stated_reasons": {}},\n'
+                '    "dislikes_removed": [...],\n'
                 '    "formality_range": {"low": "...", "high": "..."},\n'
                 '    "style_notes": "one-sentence summary"\n'
                 "  },\n"
@@ -347,6 +358,13 @@ class TasteContextMixin:
                     if field in taste and not isinstance(taste[field], dict):
                         logger.warning(f"Dropping malformed extraction field {field}: expected dict")
                         del taste[field]
+
+                # dislikes_removed is a LIST of terms (an instruction to prune, not stored state).
+                # A malformed value must be dropped rather than passed to the upsert — a bare string
+                # would iterate per-character and prune nonsense.
+                if "dislikes_removed" in taste and not isinstance(taste["dislikes_removed"], list):
+                    logger.warning("Dropping malformed extraction field dislikes_removed: expected list")
+                    del taste["dislikes_removed"]
 
                 if taste:
                     self.db.upsert_taste_extraction(self.user_id, taste)

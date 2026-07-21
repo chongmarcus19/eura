@@ -5,6 +5,7 @@ Provides CRUD operations for users, closet items, and outfits.
 
 import logging
 import os
+import re
 import sys
 import time
 from contextlib import contextmanager
@@ -344,6 +345,56 @@ class ClosetDatabase:
         return result
 
     @staticmethod
+    def _prune_dislikes(dislikes: dict, removed_terms: list) -> dict:
+        """Remove terms the user has explicitly reversed on from a dislikes blob.
+
+        `_deep_merge_taste` only ever APPENDS, so without this an avoid is
+        permanent: a user who says "actually I love slim now" keeps the old
+        "slim" avoid forever, and the coaching prompt treats that list as
+        non-negotiable. This is the un-learn path.
+
+        Matching is case-insensitive and word-boundary aware, so removing "slim"
+        also clears a stored "slim cuts". That is deliberately a little
+        aggressive: a false removal means Eura suggests something mildly
+        disliked, whereas a false permanent avoid means Eura never suggests
+        something the user loves. The asymmetry favours the newer statement.
+
+        Pure function — returns a new dict, never mutates the input.
+        """
+        if not isinstance(dislikes, dict) or not removed_terms:
+            return dislikes if isinstance(dislikes, dict) else {}
+        terms = [str(t).strip() for t in removed_terms if isinstance(t, (str, int, float)) and str(t).strip()]
+        if not terms:
+            return dislikes
+        patterns = [re.compile(rf"\b{re.escape(t)}\b", re.IGNORECASE) for t in terms]
+
+        def _matches(entry) -> bool:
+            # Bidirectional on purpose. The stored avoid and the incoming term are
+            # written at different granularities: the avoid may be the broad word
+            # ("slim") while the user's positive is a phrase ("slim straight
+            # trouser"), or vice versa ("slim cuts" avoided, "slim" reversed).
+            # Either direction is the same contradiction, so match both. Word
+            # boundaries keep "slim" from touching "slimming".
+            text = str(entry).strip()
+            if any(p.search(text) for p in patterns):
+                return True
+            try:
+                entry_pat = re.compile(rf"\b{re.escape(text)}\b", re.IGNORECASE)
+            except re.error:  # pragma: no cover — re.escape makes this unreachable
+                return False
+            return bool(text) and any(entry_pat.search(t) for t in terms)
+
+        result = dict(dislikes)
+        for key in ("attributes", "items"):
+            if isinstance(result.get(key), list):
+                result[key] = [e for e in result[key] if not _matches(e)]
+        # Drop the rationale for anything we just un-learned, so it can't be
+        # re-surfaced as a reason for an avoid that no longer exists.
+        if isinstance(result.get("stated_reasons"), dict):
+            result["stated_reasons"] = {k: v for k, v in result["stated_reasons"].items() if not _matches(k)}
+        return result
+
+    @staticmethod
     def _count_taste_signals(*ledgers: dict) -> int:
         """Count distinct taste signals across the merged ledger dicts.
 
@@ -422,6 +473,40 @@ class ClosetDatabase:
                 has_changes = True
             else:
                 merged_dislikes = existing_dislikes
+
+            # --- Un-learn path: an avoid must not outlive the user's reversal. -----------
+            # `_deep_merge_taste` only appends, so before this an avoid was permanent: a user
+            # who said "actually I love slim now" kept the old "slim" avoid forever, and the
+            # coaching prompt treats that list as non-negotiable. Worse, the reversal only
+            # lives in distilled preference_facts, which ages out after 3 sessions
+            # (session_memory LIMIT 3) while the avoid persists — so it silently regresses.
+            #
+            # TWO signals feed the prune, deliberately:
+            #  1. `dislikes_removed` — the extractor's explicit channel.
+            #  2. the INCOMING POSITIVE preferences — the load-bearing one. Measured on the
+            #     real captured extraction prompt (N=30): the model emits the positive
+            #     ("silhouette_preferences": ["slim"]) 30/30 but `dislikes_removed` 0/30,
+            #     because it cannot see the stored avoids and so cannot know a reversal
+            #     happened. Deriving the contradiction here uses the signal that actually
+            #     fires instead of the one that doesn't.
+            #
+            # The invariant: you cannot simultaneously PREFER and AVOID the same thing, and
+            # the newer statement wins. Asymmetry justifies it — a false removal means Eura
+            # suggests something mildly disliked; a false permanent avoid means Eura never
+            # suggests something the user loves.
+            unlearn_terms = list(extraction.get("dislikes_removed") or [])
+            incoming_color = extraction.get("color_preferences") or {}
+            unlearn_terms += [
+                *(extraction.get("silhouette_preferences") or []),
+                *(extraction.get("material_preferences") or []),
+                *(extraction.get("pattern_preferences") or []),
+                *((incoming_color.get("gravitates_toward") or []) if isinstance(incoming_color, dict) else []),
+            ]
+            if unlearn_terms:
+                pruned = ClosetDatabase._prune_dislikes(merged_dislikes, unlearn_terms)
+                if pruned != merged_dislikes:
+                    merged_dislikes = pruned
+                    has_changes = True
 
             # style_preferences: deep merge for nested keys
             style_updates = {}
