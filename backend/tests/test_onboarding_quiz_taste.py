@@ -259,11 +259,15 @@ class _FakeQuizDB:
 
     def __init__(self, existing_style_preferences=None):
         self.extraction_calls: list[tuple] = []
+        self.extraction_sources: list[str | None] = []
         self.identity_calls: list[tuple] = []
         self._existing = {"style_preferences": existing_style_preferences or {}}
 
-    def upsert_taste_extraction(self, user_id, extraction):
+    def upsert_taste_extraction(self, user_id, extraction, source=None, session=None):
+        # `source` = taste-lifecycle provenance tier; the quiz route declares
+        # "onboarding_quiz". Recorded so the route's declaration stays assertable.
         self.extraction_calls.append((user_id, extraction))
+        self.extraction_sources.append(source)
         return True
 
     def get_user_style_preferences(self, user_id):

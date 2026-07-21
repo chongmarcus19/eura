@@ -50,7 +50,12 @@ class FakeDB:
         self.rows: dict[str, dict] = {}
 
     # Mirrors ClosetDatabase.upsert_taste_extraction (deep-merge, append to lists).
-    def upsert_taste_extraction(self, user_id: str, extraction: dict) -> bool:
+    # `source` is the taste-lifecycle provenance tier (services/taste/confidence.py).
+    # Accepted and ignored here: these tests assert TERM merging, and the term_meta
+    # sidecar it drives has its own coverage in test_taste_term_meta.py.
+    def upsert_taste_extraction(
+        self, user_id: str, extraction: dict, source: str | None = None, session: str | None = None
+    ) -> bool:
         existed = user_id in self.rows
         row = self.rows.setdefault(user_id, _blank_row(source="conversation"))
         existing_style = dict(row["style_preferences"] or {})

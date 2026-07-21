@@ -11,6 +11,7 @@ from datetime import datetime
 
 # Import shared bare-rejection set from canonical source
 from methods.rejection_extractor import BARE_REJECTIONS as _BARE_REJECTIONS
+from services.taste.confidence import SOURCE_CONVERSATION, SOURCE_REJECTION
 from utils.prompt_guard import sanitize_for_prompt
 
 logger = logging.getLogger(__name__)
@@ -367,7 +368,29 @@ class TasteContextMixin:
                     del taste["dislikes_removed"]
 
                 if taste:
-                    self.db.upsert_taste_extraction(self.user_id, taste)
+                    # source="conversation": this extractor's own prompt says "ONLY extract
+                    # preferences the user directly expressed," so everything it emits is an
+                    # explicit statement in the user's own words. The session id is what
+                    # keeps conviction honest — this extractor fires several times per
+                    # session and re-emits an in-window term on ~40% of later turns (#63),
+                    # and those repeats must not read as the user insisting.
+                    # A term only earns conviction if the USER re-stated it THIS turn,
+                    # which needs BOTH the term and an actual preference statement. Without
+                    # this the loop closes on itself: Eura surfaces a soft avoid, the
+                    # distiller logs her wording as the user's, the extractor feeds it back,
+                    # and it climbs to non-negotiable on its own (measured 3/5 sessions).
+                    # Gating on the term alone made it WORSE (5/5) — "thinking about a linen
+                    # shirt, does that work?" contains the term while asking FOR it. So the
+                    # utterance only attests anything when it carries a preference signal;
+                    # "" means "we have their words and they stated no preference".
+                    _attesting_text = user_input if _DISLIKE_SIGNAL_PATTERN.search(user_input or "") else ""
+                    self.db.upsert_taste_extraction(
+                        self.user_id,
+                        taste,
+                        source=SOURCE_CONVERSATION,
+                        session=self.state.session_id,
+                        user_text=_attesting_text,
+                    )
                     self._taste_context_cache = None
                     logger.info(f"Extracted taste signals for user {self.user_id[:8]}: {list(taste.keys())}")
 
@@ -546,7 +569,28 @@ class TasteContextMixin:
 
             # Upsert taste signals only above confidence threshold
             if confidence >= CONFIDENCE_TASTE_WRITE_THRESHOLD and rejection_data.get("taste_signals"):
-                self.db.upsert_taste_extraction(self.user_id, rejection_data["taste_signals"])
+                # source="rejection" — SAME base as plain conversation, decided explicitly
+                # rather than defaulted (board #61 asked for the call to be written down).
+                # The signal is the user's own rejection utterance, and it has already
+                # cleared CONFIDENCE_TASTE_WRITE_THRESHOLD before reaching here — a gate the
+                # plain conversation path doesn't have. Not weaker provenance, so not a
+                # weaker base. Same session id as the coaching extractor, so rejecting two
+                # outfits in one sitting counts as one mention, not two.
+                # getattr, not self.state.session_id: this method is the only thing on the
+                # rejection path that touches session state, and the whole body sits inside
+                # a broad `except ... non-fatal`. A hard attribute access would turn any
+                # missing state into a SILENTLY DROPPED taste write — the same shape of
+                # failure as #409's signal that fired 0/30 times. Degrading to session=None
+                # costs one uncounted mention; the alternative costs the whole write.
+                self.db.upsert_taste_extraction(
+                    self.user_id,
+                    rejection_data["taste_signals"],
+                    source=SOURCE_REJECTION,
+                    session=getattr(getattr(self, "state", None), "session_id", None),
+                    # A rejection utterance IS the preference statement, so it attests
+                    # directly — no signal gate needed on this path.
+                    user_text=user_input,
+                )
                 # Invalidate again after new data lands
                 self._taste_context_cache = None
 

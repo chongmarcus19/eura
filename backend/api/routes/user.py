@@ -14,6 +14,7 @@ from api.models import UserModel
 from api.schemas import ApiResponse, UpdateProfileRequest, UpdateStyleProfileRequest
 from services.onboarding.quiz_taste import normalize_quiz_preferences, synthesize_onboarding_anchor
 from services.storage.closet_db import ClosetDatabase
+from services.taste.confidence import ONBOARDING_SESSION, SOURCE_ONBOARDING_QUIZ
 
 
 class CompleteOnboardingRequest(BaseModel):
@@ -141,7 +142,11 @@ async def update_style_profile(
         avoid_colors=request.avoid_colors,
     )
     if extraction:
-        db.upsert_taste_extraction(user_id, extraction)
+        # source="onboarding_quiz" — the same base as speech (#67): picking an avoid off the
+        # quiz IS an explicit statement, the user actively chose it. The session marker is a
+        # FIXED string rather than a session id, so re-submitting the quiz can't manufacture
+        # conviction — that's the same answer given twice, not the user insisting.
+        db.upsert_taste_extraction(user_id, extraction, source=SOURCE_ONBOARDING_QUIZ, session=ONBOARDING_SESSION)
 
     # Seed a taste_identity from onboarding so a not-yet-coached user isn't
     # taste-blank at the look picker / brand gate / coaching anchor. Deterministic

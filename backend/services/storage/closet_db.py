@@ -9,7 +9,7 @@ import re
 import sys
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import psycopg2
@@ -309,6 +309,89 @@ class ClosetDatabase:
 
     # ==================== TASTE LEDGER OPERATIONS ====================
 
+    # --- Taste-term lifecycle sidecar (eura-board #59 -> #62) -------------------------
+    # A taste term is a bare STRING in a JSONB blob ({"attributes": ["slim", "neon"]}),
+    # so there is nothing to add a column to. `term_meta` is an additive map keyed by the
+    # term, stored INSIDE the same blob beside the lists it describes:
+    #     {"attributes": ["slim"], "term_meta": {"slim": {confidence, source,
+    #                                                     last_referenced_at}}}
+    # The term lists stay plain strings, so every existing reader is untouched and no
+    # backfill is needed — a term with no meta is simply legacy and reads as the default.
+    _TERM_META_KEY = "term_meta"
+
+    # Lanes whose entries are user-stated taste TERMS. Named explicitly rather than
+    # "every list in the blob" so a future structural field can't accidentally acquire
+    # per-term confidence.
+    _DISLIKE_TERM_LANES = ("items", "attributes")
+    _STYLE_TERM_LANES = (
+        "silhouette_preferences",
+        "pattern_preferences",
+        "material_preferences",
+        "aesthetic_references",
+    )
+    _COLOR_TERM_LANES = ("gravitates_toward", "avoids")
+
+    @staticmethod
+    def _apply_term_meta(
+        merged: dict,
+        incoming: dict,
+        lanes: tuple,
+        source: str | None,
+        now,
+        session: str | None = None,
+        user_text: str | None = None,
+    ) -> dict:
+        """Attach/reinforce conviction meta for the terms THIS write actually carried.
+
+        Only terms present in `incoming` are touched, and only if they survived into
+        `merged` (a term the un-learn path just pruned must not be handed a fresh
+        timestamp on its way out). Pre-existing terms are deliberately NOT backfilled:
+        we don't know how convinced the user was or how often they said it, and inventing
+        that is exactly the unverified write into a permanent store that #408 cost us.
+
+        `session` is what makes conviction mean something. It increments `mentions` only
+        when a term is re-stated in a DIFFERENT session, so the ~40% within-session
+        re-emission measured in #63 provably cannot inflate confidence. Reaching this code
+        at all requires a user utterance or an onboarding submission — Eura rendering an
+        avoid does not write.
+
+        Pure function — returns a new dict, never mutates the input.
+        """
+        from services.taste.confidence import reinforce_term_meta, term_is_attested
+
+        if not isinstance(merged, dict) or not isinstance(incoming, dict):
+            return merged if isinstance(merged, dict) else {}
+
+        incoming_terms: list[str] = []
+        for lane in lanes:
+            value = incoming.get(lane)
+            if isinstance(value, list):
+                incoming_terms.extend(str(t).strip() for t in value if isinstance(t, (str, int, float)))
+        incoming_terms = [t for t in incoming_terms if t]
+        if not incoming_terms:
+            return merged
+
+        # A term only earns meta if it's actually in the stored ledger after the merge.
+        surviving = set()
+        for lane in lanes:
+            value = merged.get(lane)
+            if isinstance(value, list):
+                surviving.update(str(t).strip() for t in value if isinstance(t, (str, int, float)))
+
+        result = dict(merged)
+        meta = dict(result.get(ClosetDatabase._TERM_META_KEY) or {})
+        changed = False
+        for term in incoming_terms:
+            if term not in surviving:
+                continue
+            meta[term] = reinforce_term_meta(
+                meta.get(term), source, now, session, attested=term_is_attested(term, user_text)
+            )
+            changed = True
+        if changed:
+            result[ClosetDatabase._TERM_META_KEY] = meta
+        return result
+
     @staticmethod
     def _deep_merge_taste(existing: dict, incoming: dict) -> dict:
         """Deep-merge taste data: append to lists (deduplicated), merge dicts.
@@ -392,6 +475,14 @@ class ClosetDatabase:
         # re-surfaced as a reason for an avoid that no longer exists.
         if isinstance(result.get("stated_reasons"), dict):
             result["stated_reasons"] = {k: v for k, v in result["stated_reasons"].items() if not _matches(k)}
+        # Same for the lifecycle sidecar: an un-learned term must not leave a confidence
+        # record behind. Orphaned meta would resurrect the avoid's ranking weight the
+        # moment anything re-added the bare string, and it would keep a "the user said
+        # this" provenance for a statement they have since taken back.
+        if isinstance(result.get(ClosetDatabase._TERM_META_KEY), dict):
+            result[ClosetDatabase._TERM_META_KEY] = {
+                k: v for k, v in result[ClosetDatabase._TERM_META_KEY].items() if not _matches(k)
+            }
         return result
 
     @staticmethod
@@ -410,6 +501,13 @@ class ClosetDatabase:
         deduplicated by _deep_merge_taste), re-writing an unchanged payload yields
         the same count — item_count is therefore idempotent under reconnect churn,
         and grows by exactly one when one new distinct signal is appended.
+
+        `term_meta` is EXCLUDED. It is a sidecar describing terms that are already
+        counted, not new signal — and the exclusion is load-bearing, not cosmetic:
+        get_taste_context gates the entire "MY NOTES ON THIS USER" block on
+        item_count >= 3, so counting the sidecar would flip that gate on for users
+        sitting just below it and change what Eura says. A storage-only change must
+        not be able to do that.
         """
 
         def count_leaves(value) -> int:
@@ -422,11 +520,20 @@ class ClosetDatabase:
         total = 0
         for ledger in ledgers:
             if isinstance(ledger, dict):
-                for v in ledger.values():
+                for k, v in ledger.items():
+                    if k == ClosetDatabase._TERM_META_KEY:
+                        continue
                     total += count_leaves(v)
         return total
 
-    def upsert_taste_extraction(self, user_id: str, extraction: dict) -> bool:
+    def upsert_taste_extraction(
+        self,
+        user_id: str,
+        extraction: dict,
+        source: str | None = None,
+        session: str | None = None,
+        user_text: str | None = None,
+    ) -> bool:
         """Merge LLM-extracted preferences into user_style_dna.
 
         Uses read-merge-write with _deep_merge_taste to correctly APPEND
@@ -435,6 +542,26 @@ class ClosetDatabase:
         silent data loss on accumulated taste signals.
 
         Bumps item_count and confidence on each successful upsert.
+
+        `source` declares the PROVENANCE of this write ("conversation", "rejection",
+        "onboarding_quiz", "pinterest" — see services/taste/confidence.py). The caller
+        declares it because the caller is the only thing that reliably knows: the model
+        can't self-report where it was invoked from. It sets the starting confidence in
+        the `term_meta` sidecar. Omitting it starts terms at the inferred base rather than
+        the stated one — an unattributed write should not read as something they said.
+
+        `session` identifies WHICH session this write belongs to, and is what lets
+        conviction grow honestly: a term's `mentions` only increments when it is re-stated
+        in a different session. Conversation callers pass the live session id; onboarding
+        and Pinterest pass fixed markers, because re-submitting a quiz or re-syncing pins
+        is the same act repeated, not the user telling Eura again.
+
+        `user_text` is the user's own utterance for this turn. A term only earns a mention
+        if the USER said it — measured necessity, not caution: driven end-to-end, a dislike
+        stated once climbed 0.60 -> 0.95 over five sessions in which the user never repeated
+        it, because Eura surfaced the avoid, the distiller logged her phrasing as the user's
+        preference, and the extractor fed it back. Terms she inferred are still stored; they
+        just don't earn conviction.
         """
         with self.get_connection() as conn:
             cursor = conn.cursor()
@@ -535,6 +662,33 @@ class ClosetDatabase:
 
             if not has_changes:
                 return False
+
+            # --- Conviction sidecar: stamp/reinforce confidence on this write's terms.
+            # Applied AFTER the merge and AFTER the un-learn prune, so it can only describe
+            # terms that actually ended up stored. Layered on top rather than folded into
+            # _deep_merge_taste, which stays untouched per #409 discipline.
+            now = datetime.now(timezone.utc)
+            merged_dislikes = ClosetDatabase._apply_term_meta(
+                merged_dislikes,
+                extraction.get("dislikes_constraints") or {},
+                ClosetDatabase._DISLIKE_TERM_LANES,
+                source,
+                now,
+                session,
+                user_text,
+            )
+            merged_style = ClosetDatabase._apply_term_meta(
+                merged_style, style_updates, ClosetDatabase._STYLE_TERM_LANES, source, now, session, user_text
+            )
+            merged_color = ClosetDatabase._apply_term_meta(
+                merged_color,
+                extraction.get("color_preferences") or {},
+                ClosetDatabase._COLOR_TERM_LANES,
+                source,
+                now,
+                session,
+                user_text,
+            )
 
             # item_count reflects the count of DISTINCT signals present in the
             # merged ledger — derived from deduped content, not bumped per write.

@@ -488,6 +488,7 @@ class PinterestSyncService:
             # ── 1. Non-destructive taste-term merge (BUG 1 + BUG 2) ──────────
             if preferences:
                 from services.pinterest.vocabulary import normalize_pinterest_preferences
+                from services.taste.confidence import PINTEREST_SESSION, SOURCE_PINTEREST
 
                 normalized = normalize_pinterest_preferences(preferences)
 
@@ -495,7 +496,14 @@ class PinterestSyncService:
                 # dicts) under FOR UPDATE — silhouette/pattern/formality_range +
                 # color_preferences.gravitates_toward + dislikes_constraints.attributes.
                 if normalized.taste_extraction:
-                    self.db.upsert_taste_extraction(user_id, normalized.taste_extraction)
+                    # source="pinterest" (lowest base): two inference hops from a stated
+                    # preference — pin image -> vocabulary term -> avoid. Real signal, but
+                    # not something the user ever said, so it has to earn its way up like
+                    # everything else. Fixed session marker: a re-sync is the same pins read
+                    # again, not the user reinforcing anything.
+                    self.db.upsert_taste_extraction(
+                        user_id, normalized.taste_extraction, source=SOURCE_PINTEREST, session=PINTEREST_SESSION
+                    )
 
                 # Original Pinterest keys (overall_style, color_palette,
                 # style_keywords, preferred_fits, aesthetic_references, …):
