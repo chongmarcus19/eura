@@ -445,10 +445,14 @@ class Mart:
 
         prof["preferences"] = _dedup(prefs)
         prof["rejections"] = _dedup(rej)
-        if color_prefs:  # surface via the existing _color_guidance soft color line, not the lane
-            palette = dict(prof.get("color_palette") or {})
-            palette["best_colors"] = _dedup(list(palette.get("best_colors") or []) + color_prefs)
-            prof["color_palette"] = palette
+        if color_prefs:
+            # Colors the user LIKED in-mart (toward/interest) are a PREFERENCE signal — route them
+            # to the distinct `preferred_colors` axis, NOT `color_palette.best_colors` (which is the
+            # selfie color ANALYSIS: what FLATTERS him). `need_generator._color_guidance` reads both
+            # and renders them as separate labeled lines (eura-board #42->#43), so behavioral color
+            # preferences no longer get laundered as an analysis result. Union with any onboarding
+            # preferred_colors already on the base profile.
+            prof["preferred_colors"] = _dedup(list(prof.get("preferred_colors") or []) + color_prefs)
         # CD #207 P0-C: structured signals for the SEARCH-side taste rerank (distinct from
         # the prompt projection above). `away` always DEMOTES (a dial-down, even once
         # promoted in the prompt — never a hard block here); only explicit rejections DROP;

@@ -102,16 +102,20 @@ def test_effective_profile_routes_color_out_of_style_preferences():
     m.away["streetwear"] = 1
     ep = m.effective_profile()
     assert "earth tones" not in ep["preferences"]  # color out of the style bucket
-    assert "earth tones" in (ep.get("color_palette") or {}).get("best_colors", [])  # into the color channel
+    # In-mart liked colors are a PREFERENCE signal -> the distinct preferred_colors axis, NEVER the
+    # analysis palette (color_palette.best_colors = what flatters). eura-board #42->#43.
+    assert "earth tones" in ep.get("preferred_colors", [])  # into the PREFERENCE color channel
+    assert "earth tones" not in (ep.get("color_palette") or {}).get("best_colors", [])  # NOT analysis
     assert "old-money" in ep["preferences"]  # style stays the lane
     assert "earth tones" in ep["mart_signals"]["toward"]  # but still a search-side signal
 
 
-def test_effective_profile_no_color_leaves_palette_untouched():
+def test_effective_profile_no_color_leaves_palette_and_preferred_untouched():
     m = Mart({"gender": "men", "taste_identity": "x", "preferences": [], "rejections": [], "owns": []})
     m.toward["old-money"] = 1
     ep = m.effective_profile()
     assert "color_palette" not in ep or not (ep.get("color_palette") or {}).get("best_colors")
+    assert not ep.get("preferred_colors")  # no liked color -> preference axis stays empty
 
 
 def test_verbose_color_phrase_routes_to_color_not_style():
@@ -127,5 +131,28 @@ def test_verbose_color_phrase_routes_to_color_not_style():
     m.toward[phrase] = 1  # the verbose color phrase
     ep = m.effective_profile()
     assert phrase not in ep["preferences"]  # did NOT leak into the style bucket
-    assert phrase in (ep.get("color_palette") or {}).get("best_colors", [])  # routed to color
+    assert phrase in ep.get("preferred_colors", [])  # routed to the PREFERENCE color axis
     assert "old-money" in ep["preferences"]  # style lane intact
+
+
+def test_liked_color_renders_on_gravitates_line_not_analysis():
+    # End-to-end: a color the user liked in-mart, when it diverges from the analysis palette, must
+    # render on the PREFERENCE line ("gravitates toward"), never be laundered as an analysed best
+    # color. eura-board #42->#43.
+    from services.mart.harness.need_generator import build_generation_prompt
+
+    m = Mart(
+        {
+            "gender": "men",
+            "taste_identity": "old-money",
+            "preferences": [],
+            "rejections": [],
+            "owns": [],
+            "color_palette": {"undertone": "cool", "best_colors": ["navy", "charcoal"]},
+        }
+    )
+    m.toward["rust"] = 1  # a WARM color he likes, divergent from the cool analysis
+    prompt = build_generation_prompt(m.effective_profile(), n=7)
+    assert "colors he gravitates toward are rust" in prompt  # PREFERENCE line
+    assert "his analyzed best colors are navy, charcoal" in prompt  # ANALYSIS line intact
+    assert "analyzed best colors are navy, charcoal, rust" not in prompt  # not laundered into analysis
