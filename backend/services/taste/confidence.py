@@ -273,3 +273,47 @@ def rank_terms(terms, term_meta: dict | None, limit: int | None = None) -> list[
     if limit is not None:
         scored = scored[:limit]
     return [(text, tier) for text, _, tier in scored]
+
+
+# Onboarding-sourced POSITIVE preferences floor at core (eura-board #74 -> #76). A colour or
+# aesthetic the user deliberately picked at onboarding is a COMMITMENT Eura builds around
+# from session 1, not a hypothesis she hedges — "a stylist who asks what you're into and
+# then treats the answer as not yet confirmed isn't building a relationship." The asymmetry
+# with dislikes is the whole point: a casual avoid stays a lean until reconfirmed, but a
+# deliberate positive pick is core immediately. Applies to the POSITIVE lanes only; the
+# avoid renderer keeps using rank_terms, so an onboarding dislike is unaffected.
+POSITIVE_FLOOR_SOURCES = frozenset({SOURCE_ONBOARDING_QUIZ, SOURCE_PINTEREST})
+
+
+def positive_confidence(meta: dict | None) -> float:
+    """Confidence for a POSITIVE term, flooring onboarding/Pinterest picks at core.
+
+    A conversation-stated positive still follows the normal conviction curve (once a lean,
+    growing to core on re-statement); only the deliberately-picked onboarding/Pinterest
+    signal is floored. A term with no meta is legacy -> already high, so unaffected.
+    """
+    base = stored_confidence(meta)
+    if isinstance(meta, dict) and meta.get("source") in POSITIVE_FLOOR_SOURCES:
+        return max(TIER_HIGH_MIN, base)
+    return base
+
+
+def rank_positive_terms(terms, term_meta: dict | None, limit: int | None = None) -> list[tuple[str, str]]:
+    """rank_terms for POSITIVE preferences: onboarding/Pinterest picks floor at core (#76).
+
+    Identical to rank_terms otherwise — same ranking, same low-tier drop, same stable ties,
+    so a legacy (no-meta) profile is byte-identical to before.
+    """
+    meta = term_meta if isinstance(term_meta, dict) else {}
+    scored = []
+    for term in terms or []:
+        text = str(term)
+        c = positive_confidence(meta.get(text))
+        tier = tier_for(c)
+        if tier == "low":
+            continue
+        scored.append((text, c, tier))
+    scored.sort(key=lambda row: row[1], reverse=True)
+    if limit is not None:
+        scored = scored[:limit]
+    return [(text, tier) for text, _, tier in scored]

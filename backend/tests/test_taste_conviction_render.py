@@ -176,3 +176,115 @@ def test_nothing_is_dropped_from_the_prompt_at_the_bases_we_actually_write():
     assert tier_for(stored_confidence(meta(1, SOURCE_PINTEREST, 0.50))) == "medium"
     block = _dislikes_block(_prompt({"attributes": ["logos"], "term_meta": {"logos": meta(1, SOURCE_PINTEREST, 0.50)}}))
     assert "logos" in block
+
+
+# --------------------------------------------------------------------------- #
+# Positive preferences + aesthetics (board #71 decision 2)                     #
+# Same conviction tiers, flipped language: core = builds around it, considering #
+# = aware of it, low = not rendered. Legacy (no meta) reads as core.            #
+# --------------------------------------------------------------------------- #
+
+
+def _lines(prompt: str, *prefixes: str) -> list[str]:
+    return [ln.strip() for ln in prompt.splitlines() if ln.strip().startswith(prefixes)]
+
+
+def _positive_prompt(style_prefs: dict, color_prefs: dict) -> str:
+    return build_coaching_prompt(
+        {
+            "style_preferences": style_prefs,
+            "color_preferences": color_prefs,
+            "transcript": "what should I wear tonight",
+        }
+    )
+
+
+def test_a_legacy_positive_profile_renders_exactly_as_before():
+    """No meta on the positives — every user in prod today — must render the original
+    single 'Aesthetic references' / 'gravitates toward' lines, no 'lighter' framing."""
+    prompt = _positive_prompt(
+        {"aesthetic_references": ["quiet luxury", "workwear"]},
+        {"gravitates_toward": ["navy", "olive", "rust"]},
+    )
+    assert "Aesthetic references: quiet luxury, workwear" in prompt
+    assert "Colors he gravitates toward (stated preference): navy, olive, rust" in prompt
+    assert "Also drawn to" not in prompt
+    assert "lighter interest in" not in prompt
+    assert "not yet confirmed" not in prompt
+
+
+def test_onboarding_positives_floor_at_core_a_single_spoken_one_stays_considering():
+    """Board #76 (option b): a deliberately-picked onboarding/Pinterest positive is a
+    commitment Eura builds around from session 1 — core. Only a positive stated ONCE in
+    conversation sits at 'considering', because the floor is for the deliberate pick, and
+    conversation grows on repetition."""
+    prompt = _positive_prompt(
+        {
+            "aesthetic_references": ["quiet luxury", "80s casual"],
+            "term_meta": {"quiet luxury": meta(1, "onboarding_quiz"), "80s casual": meta(1, SOURCE_CONVERSATION)},
+        },
+        {
+            "gravitates_toward": ["navy", "camel"],
+            "term_meta": {"navy": meta(1, "onboarding_quiz"), "camel": meta(1, SOURCE_PINTEREST, 0.50)},
+        },
+    )
+    aesthetic = _lines(prompt, "Aesthetic references:", "Also drawn to")
+    assert "Aesthetic references: quiet luxury" in aesthetic  # onboarding -> core
+    assert any("80s casual" in ln and "lighter" in ln for ln in aesthetic)  # spoken once -> considering
+    # onboarding + Pinterest colours both floor to core -> both on the main line, none lighter
+    colors = _lines(prompt, "Colors he gravitates toward")[0]
+    assert "navy" in colors and "camel" in colors
+    assert "lighter" not in colors
+
+
+def test_an_onboarding_only_user_gets_core_treatment_from_session_1():
+    """The load-bearing case: a user who only onboarded. Their picks render CORE on the main
+    line, no 'not yet confirmed' hedge — Eura runs with what they chose (#76)."""
+    prompt = _positive_prompt(
+        {"aesthetic_references": ["quiet luxury"], "term_meta": {"quiet luxury": meta(1, "onboarding_quiz")}},
+        {
+            "gravitates_toward": ["navy", "olive"],
+            "term_meta": {"navy": meta(1, "onboarding_quiz"), "olive": meta(1, "onboarding_quiz")},
+        },
+    )
+    assert "Aesthetic references: quiet luxury" in prompt
+    colors = _lines(prompt, "Colors he gravitates toward")[0]
+    assert "navy" in colors and "olive" in colors
+    assert "not yet confirmed" not in prompt
+    assert "Also drawn to" not in prompt
+
+
+def test_core_colours_carry_a_considering_one_as_an_inline_aside():
+    """A repeated colour (core) plus a once-said colour (considering): the core colour
+    holds the main line and the lighter one rides along as an inline aside, not a hedge."""
+    prompt = _positive_prompt(
+        {},
+        {"gravitates_toward": ["navy", "rust"], "term_meta": {"navy": meta(2), "rust": meta(1)}},
+    )
+    colors = _lines(prompt, "Colors he gravitates toward")[0]
+    assert colors == "Colors he gravitates toward (stated preference): navy (lighter interest in rust)"
+
+
+def test_a_colour_stated_once_in_conversation_is_considering_and_not_mislabelled():
+    """The only way to reach the considering-only colour branch post-#76: a colour said
+    ONCE in conversation (0.75). It must NOT be labelled 'from onboarding' — that would
+    fabricate provenance into the prompt (the onboarding pick floors to core)."""
+    prompt = _positive_prompt(
+        {},
+        {"gravitates_toward": ["navy"], "term_meta": {"navy": meta(1, SOURCE_CONVERSATION)}},
+    )
+    colors = _lines(prompt, "Colors he gravitates toward")[0]
+    assert "navy" in colors
+    assert "not yet confirmed" in colors
+    assert "onboarding" not in colors  # it was stated in conversation, not picked at onboarding
+
+
+def test_the_floor_is_positive_only_an_onboarding_dislike_stays_a_lean():
+    """The asymmetry, at the ranking layer. Same onboarding term, same 0.75: as a POSITIVE
+    it floors to core; as a DISLIKE it stays a lean until reconfirmed. The avoid renderer
+    keeps rank_terms; only the positive renderer uses rank_positive_terms."""
+    from services.taste.confidence import rank_positive_terms
+
+    m = {"logos": meta(1, "onboarding_quiz")}  # 0.75
+    assert rank_positive_terms(["logos"], m) == [("logos", "high")]
+    assert rank_terms(["logos"], m) == [("logos", "medium")]

@@ -26,7 +26,7 @@ from services.fashion.knowledge_selector import (
     apply_celebrity_framework_floor,
     select_knowledge,
 )
-from services.taste.confidence import rank_terms
+from services.taste.confidence import rank_positive_terms, rank_terms
 
 logger = logging.getLogger(__name__)
 
@@ -1435,6 +1435,24 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
             return [val]
         return []
 
+    def _split_positive(terms: list, term_meta, limit: int = 8) -> tuple[list, list]:
+        """Rank positive-preference terms by conviction and split (core, considering).
+
+        core = high-tier (0.85+, she builds around it); considering = medium (0.50-0.85,
+        she's aware of it); low-tier is dropped (available for matching, not rendered).
+        A term with no meta reads as high, so a legacy profile comes back as (all-terms,
+        []) in stored order — identical to the pre-#71 rendering.
+
+        Uses rank_positive_terms, so an onboarding / Pinterest pick floors at CORE (#76):
+        a deliberately-chosen positive is a commitment Eura builds around from session 1,
+        not a hypothesis. (Dislikes keep rank_terms below — the asymmetry is deliberate.)
+        """
+        ranked = rank_positive_terms(terms, term_meta if isinstance(term_meta, dict) else {}, limit=limit)
+        return (
+            [t for t, tier in ranked if tier == "high"],
+            [t for t, tier in ranked if tier == "medium"],
+        )
+
     overall_style = style_prefs.get("overall_style") or style_prefs.get("preferred_style")
     aesthetic_refs = _as_list(style_prefs.get("aesthetic_references"))
     style_vibes = _as_list(style_prefs.get("style_keywords") or style_prefs.get("vibes"))
@@ -1448,8 +1466,17 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
         pinterest_lines.append(f"Vibes they picked: {', '.join(str(v) for v in style_vibes[:5])}")
     if preferred_fits:
         pinterest_lines.append(f"Preferred fits: {', '.join(str(f) for f in preferred_fits[:3])}")
-    if aesthetic_refs:
-        pinterest_lines.append(f"Aesthetic references: {', '.join(str(r) for r in aesthetic_refs[:3])}")
+    # Aesthetic references get the same conviction split as colours (#71). style_prefs is
+    # where stage 1 stamps aesthetic_references meta. Legacy (no meta) -> all core -> the
+    # existing line, byte-identical.
+    _style_term_meta = style_prefs.get("term_meta") if isinstance(style_prefs.get("term_meta"), dict) else {}
+    _core_aesthetics, _considering_aesthetics = _split_positive(aesthetic_refs, _style_term_meta, limit=3)
+    if _core_aesthetics:
+        pinterest_lines.append(f"Aesthetic references: {', '.join(str(r) for r in _core_aesthetics[:3])}")
+    if _considering_aesthetics:
+        pinterest_lines.append(
+            f"Also drawn to (lighter touch, not yet confirmed): {', '.join(str(r) for r in _considering_aesthetics[:3])}"
+        )
     if pinterest_colors:
         pinterest_lines.append(f"Colors they like: {', '.join(str(c) for c in pinterest_colors[:5])}")
     pinterest_str = "\n  ".join(pinterest_lines) if pinterest_lines else "not provided"
@@ -1540,7 +1567,27 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
 
     _color_prefs = context.get("color_preferences") if isinstance(context.get("color_preferences"), dict) else {}
     _gravitates = _as_list(_color_prefs.get("gravitates_toward"))
-    color_preference_str = ", ".join(str(c) for c in _gravitates[:8]) if _gravitates else "not stated yet"
+
+    # Positive-preference conviction (eura-board #71 decision 2). Same sidecar as the
+    # avoids, flipped language: a colour the user keeps returning to becomes a CORE
+    # direction Eura builds around; one picked lightly (onboarding) she stays AWARE of
+    # until conversation confirms it. Legacy terms carry no meta and read as core, so this
+    # is byte-identical to before until a term actually has conviction data.
+    _color_term_meta = _color_prefs.get("term_meta") if isinstance(_color_prefs.get("term_meta"), dict) else {}
+    _core_colors, _considering_colors = _split_positive(_gravitates, _color_term_meta, limit=8)
+    if _core_colors:
+        color_preference_str = ", ".join(str(c) for c in _core_colors[:8])
+        if _considering_colors:
+            color_preference_str += f" (lighter interest in {', '.join(str(c) for c in _considering_colors[:4])})"
+    elif _considering_colors:
+        # Only medium-tier colours to show. Post-#76 this is a colour stated ONCE in
+        # conversation (onboarding/Pinterest picks floor to core, so they'd be in
+        # _core_colors) — so the framing must stay source-neutral, NOT claim "onboarding".
+        color_preference_str = (
+            ", ".join(str(c) for c in _considering_colors[:8]) + " (mentioned once, not yet confirmed)"
+        )
+    else:
+        color_preference_str = "not stated yet"
 
     # Fashion knowledge block — wrapped in the section template only when the
     # selector returned entries. Empty string drops out of the f-string cleanly.
