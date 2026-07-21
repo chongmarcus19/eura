@@ -129,6 +129,7 @@ def set_profile(
     owns: list[str] | None = None,
     in_play: str | None = None,
     occasion: str | None = None,
+    colors: dict | None = None,
 ) -> dict:
     """Seed a synthetic test user, then return the seeded state for confirmation.
 
@@ -138,6 +139,12 @@ def set_profile(
                  Routed per the verified destination table (rejections -> dislikes_constraints, etc.).
     sessions_summary: optional list of prior-session summaries (distilled_sessions rows).
     lifecycle_state: optional INERT placeholder (no DB column yet; not read by coaching).
+    colors: seed the TWO DISTINCT color axes coaching renders separately (it never collapses one
+            into the other): {"analysis": {"season": "cool summer", "undertone": "cool",
+            "best_colors": ["navy","charcoal"]}, "gravitates_toward": ["rust","olive"]}.
+            `analysis` -> users.color_palette ("Colors that flatter him (color analysis)");
+            `gravitates_toward` -> user_style_dna.color_preferences.gravitates_toward
+            ("Colors he gravitates toward (stated preference)"). They can diverge on purpose.
 
     Build-loop fixture fields (all optional, TEST-only):
     owns: declared wardrobe, plain language (["black tee","burgundy pants"]) — rendered as
@@ -157,6 +164,7 @@ def set_profile(
             owns=owns,
             in_play=in_play,
             occasion=occasion,
+            colors=colors,
         )
     except ProfileError as e:
         return {"error": str(e)}

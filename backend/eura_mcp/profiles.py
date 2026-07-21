@@ -9,6 +9,8 @@ coaching prompt render) — see EURA_MCP_IMPLEMENTATION_PLAN.md §2 Gap D:
   rejections[]    -> user_style_dna.dislikes_constraints  -> "Explicit dislikes/avoids" (non-negotiable)
   taste_identity  -> users.taste_identity (clean write)   -> TASTE IDENTITY block
   owns[]          -> closet_items source='heard'          -> "heard" wardrobe + taste-identity synthesis
+  colors.analysis -> users.color_palette (clean write)    -> "Colors that flatter him (color analysis)"
+  colors.gravitates_toward -> user_style_dna.color_preferences.gravitates_toward -> "Colors he gravitates toward (stated preference)"
 
 NB: distilled_sessions.taste_signals is NOT read by the coaching prompt — never
 route a rejection there. lifecycle_state has no DB column; it is stored as an
@@ -22,9 +24,14 @@ general style-preference phrase ("I love earth tones") is NOT a garment mention,
 does not belong in a heard closet_items row — folding it there would misclassify it as
 wardrobe. The faithful production route for "user states a preference" is coaching
 extraction -> `user_style_dna` (silhouette_preferences / color_preferences.gravitates_toward /
-material_preferences); re-homing the seeder to emit that shape is still deferred (PR B).
-Until then a persona's stated taste rides `taste_identity` + `sessions_summary[].preference_facts`
-+ `owns[]` (which reaches taste-identity synthesis via the repointed heard reader).
+material_preferences); re-homing the whole shape is still deferred (PR B). The COLOR slice
+of that re-homing has landed: `colors=` seeds both axes coaching renders —
+`colors.analysis -> users.color_palette` (axis A, what flatters him) and
+`colors.gravitates_toward -> user_style_dna.color_preferences.gravitates_toward` (axis B, what
+he likes) — so a persona can carry divergent analysis/preference colors without the CV route.
+A general non-color style-preference phrase ("I love earth tones") still rides `taste_identity`
++ `sessions_summary[].preference_facts` + `owns[]` (which reaches taste-identity synthesis via
+the repointed heard reader).
 
 SEEDING FIDELITY (Wave 3 item ①): a seeded persona is now built the same way a real user is,
 so downstream work (feed wiring, refinements) is verifiable on it:
@@ -308,6 +315,55 @@ def _write_rejections(cursor, user_uuid: str, rejections: list[str] | None) -> N
     )
 
 
+def _write_color_analysis(cursor, user_uuid: str, analysis: dict | None) -> None:
+    """spec colors.analysis -> users.color_palette (clean write) -> coaching's
+    "Colors that flatter him (color analysis)" line.
+
+    This is axis A: the selfie color-analysis result (season / undertone /
+    best_colors). Coaching reads `season`|`season_type`, `undertone`, and
+    `best_colors` (eura_coaching_system.py color block), so those are the only
+    keys that render — extra keys are stored but inert. Prod writes this via the
+    color_analysis vision route (api/routes/color_analysis.py); the seeder writes
+    the same column directly so a persona can carry an analysis result without CV.
+    """
+    if not analysis:
+        return
+    cursor.execute(
+        "UPDATE users SET color_palette = %s WHERE user_id = %s",
+        (Json(analysis), user_uuid),
+    )
+
+
+def _write_color_preferences(cursor, user_uuid: str, gravitates_toward: list[str] | None) -> None:
+    """spec colors.gravitates_toward -> user_style_dna.color_preferences.gravitates_toward
+    -> coaching's "Colors he gravitates toward (stated preference)" line.
+
+    This is axis B: colors the user LIKES (distinct from what flatters them —
+    the two legitimately diverge, which is why coaching renders both, labeled).
+    Prod fills this via coaching extraction into user_style_dna; the seeder
+    writes the same column directly. Column-scoped upsert, so it composes with
+    `_write_rejections` (which upserts dislikes_constraints on the same row)
+    regardless of write order.
+    """
+    if not gravitates_toward:
+        return
+    # A bare string is a plausible author slip ("rust" instead of ["rust"]); iterating it
+    # would silently persist ['r','u','s','t'], so coerce to a one-element list first.
+    if isinstance(gravitates_toward, str):
+        gravitates_toward = [gravitates_toward]
+    prefs = {"gravitates_toward": [str(c) for c in gravitates_toward if c]}
+    cursor.execute(
+        """
+        INSERT INTO user_style_dna (user_id, color_preferences, source)
+        VALUES (%s, %s, 'manual')
+        ON CONFLICT (user_id) DO UPDATE SET
+            color_preferences = EXCLUDED.color_preferences,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        (user_uuid, Json(prefs)),
+    )
+
+
 def _insert_distilled_session(
     cursor,
     user_uuid: str,
@@ -379,6 +435,7 @@ def seed_profile(
     owns: list[str] | None = None,
     in_play: str | None = None,
     occasion: str | None = None,
+    colors: dict | None = None,
 ) -> dict:
     """Seed a synthetic user, then return the seeded state for confirmation.
 
@@ -387,6 +444,13 @@ def seed_profile(
     routed per the verified Gap D destination table. NB: `preferences` is now INERT —
     its former store (conversational_entries) was dropped in migration 049; see the module
     docstring for why folding it into the heard track would misclassify it as wardrobe.
+
+    `colors` seeds the two DISTINCT color axes coaching renders separately (never
+    collapse one into the other):
+        {"analysis": {"season": ..., "undertone": ..., "best_colors": [...]},
+         "gravitates_toward": [...]}
+      analysis          -> users.color_palette                            (axis A: what flatters him)
+      gravitates_toward -> user_style_dna.color_preferences.gravitates_toward (axis B: what he likes)
 
     Build-loop fixture fields (all optional, TEST-only — see build-loop spec A.0):
       owns:     declared wardrobe -> closet_items source='heard' (renders in the heard bucket),
@@ -413,6 +477,10 @@ def seed_profile(
         _write_known_facts(cursor, user_uuid, identity)
         _write_owned(cursor, user_uuid, owns)
         _write_rejections(cursor, user_uuid, rejections)
+
+        _colors = colors or {}
+        _write_color_analysis(cursor, user_uuid, _colors.get("analysis"))
+        _write_color_preferences(cursor, user_uuid, _colors.get("gravitates_toward"))
 
         # life_context rides a synthetic, most-recent distilled session so it
         # renders as "Life context mentioned". age=0 keeps it newest.
@@ -565,6 +633,7 @@ async def inspect_profile_async(db, pool, slug: str) -> dict:
     user_uuid = slug_to_uuid(slug)
     tier1 = await load_tier1_memory(user_uuid, db)
     style = db.get_user_style_preferences(user_uuid) or {}
+    user = db.get_user(user_uuid)  # one read, used for both `exists` and the analysis color axis
 
     live = pool.peek(user_uuid)
     fsm = None
@@ -574,7 +643,7 @@ async def inspect_profile_async(db, pool, slug: str) -> dict:
     return {
         "user_id": slug,
         "resolved_uuid": user_uuid,
-        "exists": db.get_user(user_uuid) is not None,
+        "exists": user is not None,
         "taste_identity": jsonable(tier1.get("taste_identity")),
         "known_facts": jsonable(tier1.get("known_facts")),
         "wardrobe_knowledge": jsonable(tier1.get("wardrobe_knowledge")),
@@ -589,6 +658,10 @@ async def inspect_profile_async(db, pool, slug: str) -> dict:
         "silhouette_preferences": jsonable((style.get("style_preferences") or {}).get("silhouette_preferences")),
         "style_preferences": jsonable(style.get("style_preferences")),
         "style_dna_item_count": style.get("item_count"),
+        # Two DISTINCT color axes coaching renders separately (never collapsed):
+        # color_palette = analysis (what flatters), color_preferences = stated preference.
+        "color_palette": jsonable((user or {}).get("color_palette")),
+        "color_preferences": jsonable(style.get("color_preferences")),
         "fsm_state": fsm,
         "active_modalities": pool.active_modalities(user_uuid),
         "scenario": read_scenario(user_uuid),  # build-loop fixture: in_play + occasion
@@ -614,6 +687,10 @@ def inspect_profile(db, pool, slug: str) -> dict:
         "silhouette_preferences": jsonable((style.get("style_preferences") or {}).get("silhouette_preferences")),
         "style_preferences": jsonable(style.get("style_preferences")),
         "style_dna_item_count": style.get("item_count"),
+        # Two DISTINCT color axes coaching renders separately (never collapsed):
+        # color_palette = analysis (what flatters), color_preferences = stated preference.
+        "color_palette": jsonable((user or {}).get("color_palette")),
+        "color_preferences": jsonable(style.get("color_preferences")),
         "scenario": read_scenario(user_uuid),  # build-loop fixture: in_play + occasion
         "lifecycle_state (inert, not read by coaching)": _read_inert_state(user_uuid),
     }

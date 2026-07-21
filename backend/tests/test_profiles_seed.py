@@ -259,3 +259,138 @@ def test_seed_profile_writes_pgvector_text_embedding_end_to_end():
         assert row["layer_position"], "#28: heard rows must carry a derived layer_position"
     finally:
         reset_profile(db, pool, slug)  # always clean up the test_ user
+
+
+# --------------------------------------------------------------------------- #
+# Color-axis seeder (board #27 hole A / PR B color slice)                      #
+# --------------------------------------------------------------------------- #
+# Coaching renders TWO distinct color lines and must never collapse one into the
+# other: analysis (what flatters, users.color_palette) vs preference (what he
+# likes, user_style_dna.color_preferences.gravitates_toward). Before this, the
+# seeder could write NEITHER, so both lines rendered blank in the sim.
+from eura_mcp.profiles import _write_color_analysis, _write_color_preferences  # noqa: E402
+
+
+def _json_arg(params, idx):
+    """Extract the dict wrapped by psycopg2 Json in a captured param tuple."""
+    val = params[idx]
+    return getattr(val, "adapted", val)
+
+
+def test_write_color_analysis_writes_users_color_palette():
+    cur = _FakeCursor()
+    analysis = {"season": "cool summer", "undertone": "cool", "best_colors": ["navy", "charcoal"]}
+    _write_color_analysis(cur, "uuid-1", analysis)
+    updates = [(s, p) for (s, p) in cur.calls if "UPDATE users" in s and "color_palette" in s]
+    assert len(updates) == 1, "axis A must clean-write users.color_palette"
+    _sql, params = updates[0]
+    assert _json_arg(params, 0) == analysis
+    assert params[1] == "uuid-1"
+
+
+def test_write_color_preferences_writes_style_dna_gravitates():
+    cur = _FakeCursor()
+    _write_color_preferences(cur, "uuid-2", ["rust", "olive", "camel"])
+    ins = [(s, p) for (s, p) in cur.calls if "user_style_dna" in s and "color_preferences" in s]
+    assert len(ins) == 1, "axis B must upsert user_style_dna.color_preferences"
+    sql, params = ins[0]
+    # column-scoped upsert so it composes with _write_rejections on the same row
+    assert "ON CONFLICT (user_id) DO UPDATE SET" in sql
+    assert "color_preferences = EXCLUDED.color_preferences" in sql
+    assert _json_arg(params, 1) == {"gravitates_toward": ["rust", "olive", "camel"]}
+
+
+def test_write_color_helpers_noop_on_empty():
+    cur = _FakeCursor()
+    _write_color_analysis(cur, "u", None)
+    _write_color_analysis(cur, "u", {})
+    _write_color_preferences(cur, "u", None)
+    _write_color_preferences(cur, "u", [])
+    assert cur.calls == [], "no signal -> no write (mirrors _write_rejections/_write_taste_identity)"
+
+
+def test_write_color_preferences_filters_falsy_terms():
+    cur = _FakeCursor()
+    _write_color_preferences(cur, "u", ["rust", "", None, "olive"])
+    _, params = cur.calls[0]
+    assert _json_arg(params, 1) == {"gravitates_toward": ["rust", "olive"]}
+
+
+def test_coaching_renders_both_color_axes_distinctly():
+    """The payoff: a persona with DIVERGENT analysis vs preference colors makes
+    coaching render both, labeled, without collapsing them."""
+    from prompts.eura_coaching_system import build_coaching_prompt
+
+    ctx = {
+        "color_palette": {"season": "cool summer", "undertone": "cool", "best_colors": ["navy", "charcoal", "emerald"]},
+        "color_preferences": {"gravitates_toward": ["rust", "mustard", "olive"]},
+    }
+    prompt = build_coaching_prompt(ctx)
+    analysis_line = next(ln for ln in prompt.splitlines() if "flatter him (color analysis)" in ln)
+    pref_line = next(ln for ln in prompt.splitlines() if "gravitates toward (stated preference)" in ln)
+    # analysis carries the cool/flattering colors...
+    assert "cool summer season" in analysis_line and "navy" in analysis_line
+    assert "rust" not in analysis_line, "preference colors must NOT leak into the analysis line"
+    # ...and preference carries the warm/liked colors, kept separate.
+    assert "rust" in pref_line and "olive" in pref_line
+    assert "navy" not in pref_line, "analysis colors must NOT leak into the preference line"
+
+
+def test_seed_colors_e2e_both_axes_persist_and_compose():
+    """DB-backed: seed divergent colors + rejections together and confirm both
+    color columns persist AND the shared user_style_dna row keeps dislikes_constraints
+    (column-scoped upserts must not clobber each other)."""
+    try:
+        from services.storage.closet_db import ClosetDatabase
+
+        db = ClosetDatabase()
+    except Exception as e:  # no DB reachable
+        pytest.skip(f"DB unavailable: {e}")
+
+    from eura_mcp.profiles import reset_profile, seed_profile, slug_to_uuid
+
+    slug = "test_color_axes_e2e_guard"
+    pool = _FakePool()
+    reset_profile(db, pool, slug)
+    try:
+        seed_profile(
+            db,
+            pool,
+            slug,
+            taste_identity=None,
+            known_facts={"rejections": ["neon", "logos"]},
+            colors={
+                "analysis": {"season": "cool summer", "undertone": "cool", "best_colors": ["navy", "charcoal"]},
+                "gravitates_toward": ["rust", "olive"],
+            },
+        )
+        uid = slug_to_uuid(slug)
+        user = db.get_user(uid)
+        style = db.get_user_style_preferences(uid) or {}
+
+        # axis A: users.color_palette
+        assert (user or {}).get("color_palette", {}).get("season") == "cool summer"
+        assert "navy" in (user or {}).get("color_palette", {}).get("best_colors", [])
+        # axis B: user_style_dna.color_preferences.gravitates_toward
+        assert style.get("color_preferences", {}).get("gravitates_toward") == ["rust", "olive"]
+        # composition: rejections on the SAME row survived the color upsert
+        assert "neon" in (style.get("dislikes_constraints", {}) or {}).get("attributes", [])
+    finally:
+        reset_profile(db, pool, slug)
+
+
+def test_write_color_preferences_coerces_a_bare_string():
+    """Author slip: colors={"gravitates_toward": "rust"} must not persist per-character
+    entries (['r','u','s','t']) — the silent-garbage failure mode."""
+    cur = _FakeCursor()
+    _write_color_preferences(cur, "u", "rust")
+    _, params = cur.calls[0]
+    assert _json_arg(params, 1) == {"gravitates_toward": ["rust"]}
+
+
+def test_inspect_profile_reads_the_user_row_once():
+    """Guard the redundant-read regression: inspect_profile_async needs the users row for
+    BOTH `exists` and the analysis color axis — it must not query it twice."""
+    src = (Path(__file__).parent.parent / "eura_mcp" / "profiles.py").read_text()
+    body = src.split("async def inspect_profile_async")[1].split("def inspect_profile(")[0]
+    assert body.count("db.get_user(user_uuid)") == 1, "users row must be fetched once, not per-field"
