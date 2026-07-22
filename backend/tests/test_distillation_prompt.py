@@ -229,3 +229,85 @@ def test_distill_session_persists_a_genuinely_stated_name(monkeypatch):
 def test_ground_identity_name_tolerates_a_missing_transcript():
     """Defensive: the `or ""` guard — re.search(pattern, None) would raise."""
     assert "name" not in _ground_identity_name({"name": "Marcus"}, None)
+
+
+# --------------------------------------------------------------------------- #
+# Speaker attribution (board #108 item 5). Observed in the 10-session arc, two   #
+# sessions apart: in S2 the user reported only WHAT he wore and EURA said "navy  #
+# and charcoal is clean ... keeps it from going too stiff"; in S4 Eura said "YOU #
+# SAID the navy and charcoal combo felt clean, and the sneakers kept it from     #
+# going too stiff." Her own words, handed back as his memory.                    #
+#                                                                               #
+# Replaying that transcript through the REAL distiller showed the carrier is     #
+# what_worked (and sometimes taste_signals), not only preference_facts: gpt-4o-  #
+# mini returned `"user said the pairing of navy and charcoal is clean"` from a   #
+# transcript in which the user said no such thing. Coaching renders those under  #
+# "What worked:" / "Preferences expressed:" in the prior-session block, which is #
+# where the "you said" comes from. The rule covers all three user-voiced fields. #
+# --------------------------------------------------------------------------- #
+def test_prompt_bars_euras_own_voice_from_the_user_voiced_fields():
+    msg = _DISTILLATION_SYSTEM_MSG
+    low = msg.lower()
+    # The transcript is speaker-labelled; the rule must anchor on those labels.
+    assert '"user:"' in low and '"eura:"' in low, "the rule must name the speaker labels it relies on"
+    # All three user-voiced fields are covered, not just preference_facts.
+    rule_start = low.index("critical — preference_facts")
+    rule = low[rule_start:]
+    for field in ("preference_facts", "what_worked", "taste_signals"):
+        assert field in rule, f"{field} is not covered by the speaker-attribution rule"
+    # Agreement with Eura's suggestion is explicitly not a preference of the user's own.
+    assert "not even when the user agrees" in rule
+    # And the specific failure mode — writing "user said X" about something Eura said.
+    assert '"user said x"' in rule
+
+
+def test_what_worked_example_is_user_grounded():
+    """The example that licensed the leak ("the tonal grey read cleaner than expected" —
+    a stylist's line with no speaker) is gone; every example is now the user's report."""
+    assert '"the tonal grey read cleaner than expected"' not in _DISTILLATION_SYSTEM_MSG
+    assert "user said the tonal grey read cleaner" in _DISTILLATION_SYSTEM_MSG
+
+
+# --------------------------------------------------------------------------- #
+# WIRING: the rule above is inert unless it actually reaches the model TOGETHER  #
+# with a speaker-labelled transcript — it tells the extractor to attribute by    #
+# the "User:" / "Eura:" labels, so an unlabelled transcript would make it        #
+# unfollowable. This drives the real distill_session_async and inspects the      #
+# exact kwargs handed to the LLM. Fails if the rule is dropped from the prompt   #
+# or if the transcript stops carrying speaker labels.                            #
+# --------------------------------------------------------------------------- #
+def test_distill_session_sends_the_attribution_rule_with_a_labelled_transcript(monkeypatch):
+    captured = {}
+
+    class _CapturingLLM:
+        async def analyze_with_text_async(self, **kw):
+            captured.update(kw)
+            return {"occasion": None, "identity_facts": {}}
+
+    cur = _FakeCursor(
+        [
+            {
+                "user_turn": "I wore the navy blazer with the charcoal trousers.",
+                "eura_response": "Navy and charcoal is clean, and the sneakers keep it from going too stiff.",
+            }
+        ],
+        {},
+    )
+    monkeypatch.setattr("services.llm.OpenAIClient", lambda *a, **k: _CapturingLLM(), raising=False)
+    monkeypatch.setattr("services.storage.ClosetDatabase", lambda *a, **k: _FakeDb(cur), raising=False)
+
+    async def _fake_embed(text, llm):
+        return [0.0] * 1536
+
+    monkeypatch.setattr("services.memory.session_memory.embed_text_for_memory", _fake_embed, raising=False)
+
+    asyncio.run(_dsvc.distill_session_async("sess-1", "user-1"))
+
+    system_message = captured.get("system_message") or ""
+    transcript = captured.get("prompt") or ""
+    assert "CRITICAL — preference_facts" in system_message, "the attribution rule never reached the model"
+    # The labels the rule attributes by are really in the transcript it attributes over.
+    assert transcript.startswith("User: "), transcript
+    assert "\nEura: " in transcript
+    # Eura's judgment is present in the transcript — i.e. this is the shape the rule is for.
+    assert "too stiff" in transcript

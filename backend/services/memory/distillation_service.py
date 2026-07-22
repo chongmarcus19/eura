@@ -46,9 +46,9 @@ Return JSON with this exact shape:
     {"signal": "dislikes oversized tops", "direction": "negative"}
   ],
 
-  "preference_facts": [                   // stable, durable user preferences — the kind of
-                                          // things a friend remembers about you. Direct
-                                          // quotes when possible.
+  "preference_facts": [                   // stable, durable preferences THE USER stated about
+                                          // themselves — the kind of things a friend remembers
+                                          // about you. Direct quotes when possible. Never Eura's.
     "I hate skinny jeans",
     "I always feel overdressed at work",
     "I prefer loose fits"
@@ -66,12 +66,14 @@ Return JSON with this exact shape:
     "always feels anxious about interviews"
   ],
 
-  "what_worked": [                        // specific positive moments — what got complimented,
-                                          // what felt right, what landed. More specific than
-                                          // just "satisfied."
+  "what_worked": [                        // specific positive moments the USER reported — what
+                                          // got complimented, what felt right to THEM, what
+                                          // landed. More specific than just "satisfied."
+                                          // Eura's own verdict on the outfit is not evidence
+                                          // that anything worked.
     "got compliments on the blazer",
     "user said they felt confident",
-    "the tonal grey read cleaner than expected"
+    "user said the tonal grey read cleaner than they expected"
   ],
 
   "identity_facts": {                     // accumulating facts about WHO the user is. These
@@ -108,6 +110,27 @@ current session — they're recall content from a different session's memory.
   session's memory being recalled.
 - When in doubt, EXCLUDE. Empty items_worn is correct when the session was
   about planning, discussing, or recalling rather than wearing something specific.
+
+CRITICAL — preference_facts, what_worked and taste_signals are the USER'S, never Eura's:
+The transcript has two speakers, labelled "User:" and "Eura:". Eura is a stylist; she
+offers opinions, observations, rationales and framings constantly ("navy and charcoal is
+clean", "the sneakers keep it from going too stiff", "you look better in a low-contrast
+palette"). Those are HER judgments about an outfit. They are NOT facts about the user, no
+matter how confidently she stated them.
+- preference_facts, what_worked and taste_signals each require the USER to have said it, in
+  a "User:" turn. If you cannot point to the user turn it came from, leave it out.
+- Eura's suggestions, compliments, style calls and reasoning are NEVER any of the three —
+  not even when the user agrees. "yeah" / "okay" / "that works" is agreement with a
+  suggestion, not a preference, an outcome, or a taste signal of the user's own.
+- Never write "user said X" / "he said X" about something Eura said. If the only speaker
+  who said X is Eura, X does not go in these fields at all.
+- If Eura proposed something and the user went along with it, that is decisions_made.
+  decisions_made and items_worn are the right home for a session where the user was terse —
+  empty preference_facts / what_worked / taste_signals is the correct output for a session
+  where the user only reported what they wore.
+- When you are unsure which speaker a phrase came from, EXCLUDE it.
+Getting this wrong makes Eura quote her own words back at the user as "you said..." two
+sessions later — she invents a memory of something they never told her.
 """
 
 

@@ -287,6 +287,10 @@ class OpenAIClient:
 2. ITEMS_DETECTED: For EACH visible clothing item, extract:
    - base_type: Specific type (hoodie, jeans, t-shirt, dress, sneakers, etc.)
    - display_name: Natural conversational name (e.g., "grey hoodie", "blue jeans")
+   - brand: Brand name ONLY if a logo, wordmark or label is actually LEGIBLE in the image
+     (e.g. "Nike", "Uniqlo", "Carhartt"). If you cannot read one, return null. Never infer a
+     brand from the garment's style, cut, quality or colorway — an invented brand is worse
+     than none, because it gets spoken back to the user as a garment they own.
    - color: Dominant color
    - color_secondary: Secondary color if any (or "none")
    - style: casual, formal, sporty, streetwear, minimalist
@@ -310,6 +314,7 @@ Respond with ONLY valid JSON:
     {
       "base_type": "...",
       "display_name": "...",
+      "brand": "..." or null,
       "color": "...",
       "color_secondary": "...",
       "style": "...",

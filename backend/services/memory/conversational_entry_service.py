@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from services.closet.confidence import assign_confidence
 from services.closet.text_embed import safe_text_embedding
 from services.clothing_taxonomy import classify_clothing_item, derive_layer_position
+from services.fashion.brand_graph import get_brand_graph
 from services.llm.model_router import get_model_for_task
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,34 @@ def _normalize_heard_name(text: str) -> str:
             normalized = normalized[len("pair of ") :]
             changed = True
     return normalized.strip()
+
+
+def _detect_brand(*spans: str | None) -> str | None:
+    """The canonical brand name for a heard mention — ONLY when the user literally named one.
+
+    Grounded in the curated brand graph's own detector (`brand_graph.detect_brands_in_text`, the
+    same matcher coaching already runs on every turn), so a "brand" that isn't a brand we know
+    can't get onto the row. Returns the display `full_name` ("Taylor Stitch", "H&M") because
+    that's what the coaching prompt renders back to the user, not the slug.
+
+    Scoped to the EXTRACTED MENTION SPANS, never the whole turn. That scoping is the safety
+    property: "I wore my Uniqlo oxford with my old blazer" must not stamp Uniqlo on the blazer.
+    No match -> None, which is the correct and expected outcome for "my navy blazer" — inventing
+    a brand would have Eura say "your Uniqlo blazer" about a garment nobody identified.
+    """
+    text = " ".join(s for s in spans if isinstance(s, str) and s.strip())
+    if not text:
+        return None
+    try:
+        matches = get_brand_graph().detect_brands_in_text(text, max_brands=1)
+    except Exception as e:  # a brand-graph hiccup must not cost the whole turn's extraction
+        logger.debug(f"Heard brand detection failed: {e}")
+        return None
+    if not matches:
+        return None
+    record = matches[0]
+    name = record.get("full_name") or record.get("brand")
+    return name.strip() if isinstance(name, str) and name.strip() else None
 
 
 # Pre-filter: possessive/ownership/wear language + clothing nouns. Still a cheap
@@ -97,6 +126,9 @@ async def extract_and_save_entries(
             system_message=(
                 "Extract clothing items the user said they OWN. "
                 "Explicit mentions only. Never infer. "
+                "Keep the user's own wording in `text`, INCLUDING the brand when they named one "
+                '("my Uniqlo oxford", "the Taylor Stitch chore coat"). Never add a brand they '
+                "did not say. "
                 'Return JSON: {"items": [{"text": str, "item_type": str, "confidence": float}]}'
             ),
             model=get_model_for_task("memory_extraction"),
@@ -143,11 +175,19 @@ async def extract_and_save_entries(
                 # never blocks the write). Embedded from the LLM-normalized item_type when present
                 # (e.g. "navy blazer") else the raw mention — the same signal that drives category.
                 text_embedding = safe_text_embedding(item_type or text)
+
+                # Brand, only when the user actually named one in THIS mention. Until this
+                # landed, closet_items.brand was NULL for every real user and the bought/seen
+                # phrasing tier ("the Taylor Stitch blazer") was structurally unreachable — the
+                # read half (#423) rendered a column nothing ever wrote. None stays the norm.
+                brand = _detect_brand(text, item_type)
+
                 db.add_seen_item(
                     user_id=user_id,
                     name=text,
                     category=category,
                     subcategory=subcategory,
+                    brand=brand,
                     layer_position=layer_position,
                     source="heard",
                     confidence=assign_confidence(source="heard"),

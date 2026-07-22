@@ -261,3 +261,48 @@ def test_extract_empty_frame_returns_no_items():
     assert items == []
     assert meta["extract_items_out"] == 0
     assert meta["extract_item_failures"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Brand precedence + sanitation (board #108 item 3). `_clean_brand` is the only thing
+# standing between a vision placeholder and a brand Eura speaks aloud as something the
+# user owns, and the vision_fn arm is the seam a future founder-wire lands on.
+# ---------------------------------------------------------------------------
+def test_extract_vision_fn_brand_overrides_the_classify_brand():
+    # vision_fn is the closer read (it sees the crop, not the whole frame), so a brand it
+    # can read wins over the frame-level classify's.
+    ext = _FakeExt("upper_clothes", [1.0, 0.0], semantics={"brand": "Uniqlo"})
+    seg = _FakeSegmenter([ext])
+
+    def _vision(cutout):
+        return {"brand": "Taylor Stitch"}
+
+    items, _meta = extract_seen_items("frame", segmenter=seg, embed_fn=_embed_from_sentinel, vision_fn=_vision)
+    assert items[0].brand == "Taylor Stitch"
+
+
+def test_extract_vision_placeholder_does_not_clobber_a_real_classify_brand():
+    # The regression the `or` guards: vision_fn returning "unknown" (its usual answer) must
+    # not erase a brand the classify actually read. Losing it silently would look like the
+    # feature never worked.
+    ext = _FakeExt("upper_clothes", [1.0, 0.0], semantics={"brand": "Uniqlo"})
+    seg = _FakeSegmenter([ext])
+
+    def _vision(cutout):
+        return {"brand": "unknown", "color": "navy"}
+
+    items, _meta = extract_seen_items("frame", segmenter=seg, embed_fn=_embed_from_sentinel, vision_fn=_vision)
+    assert items[0].brand == "Uniqlo"
+
+
+def test_clean_brand_normalizes_whitespace_and_rejects_non_strings():
+    from services.closet.extract import _clean_brand
+
+    # Vision returns JSON — a number, list or dict in the brand slot must not become a brand.
+    for junk in (123, ["Nike"], {"name": "Nike"}, None, True):
+        assert _clean_brand(junk) is None
+    # A real name survives, with padding/inner whitespace collapsed so the row and the
+    # coaching render agree on one form.
+    assert _clean_brand("  Taylor   Stitch \n") == "Taylor Stitch"
+    # Case is preserved as read — the logo is the evidence, we don't re-case it.
+    assert _clean_brand("A.P.C.") == "A.P.C."

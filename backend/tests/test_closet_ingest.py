@@ -600,3 +600,51 @@ def test_invocation_acks_immediately_when_ingest_is_disabled(monkeypatch):
     asyncio.run(_drive())
 
     assert session.sent == [{"type": "invocation_frame_ready", "frame_set": True}]
+
+
+# ---------------------------------------------------------------------------
+# Brand on the seen row (board #108 item 3). The GPT-4V classify is the only place a photo
+# can yield a brand (a legible logo/wordmark); LocalSegmenter._attach_semantics threads its
+# per-item block onto the segmented item, and extract_seen_items must carry it all the way to
+# the kwargs closet_db.add_seen_item is called with. Asserted at the DB seam, not on the
+# extractor, because the whole defect in #423 was a column nothing wrote.
+# ---------------------------------------------------------------------------
+def _ingest_one_with_classify(detected: dict):
+    """Run ingest_frame over one crop whose classify block is `detected`, returning the kwargs
+    the DB insert would receive."""
+    from controller.local_segmenter import LocalSegmenter
+    from services.closet import to_add_seen_item_kwargs
+
+    exts = [_FakeExt("top", [1.0, 0.0])]
+    # Exactly how prod attaches the classify's per-item semantics to a segmented item.
+    LocalSegmenter._attach_semantics(exts, [detected])
+    insert_fn, inserted = _recording_db()
+    ingest_frame(
+        "frame",
+        user_id="u1",
+        segmenter=_FakeSegmenter(exts),
+        embed_fn=_embed_from_sentinel,
+        existing_fetch=lambda uid: [],
+        insert_fn=insert_fn,
+    )
+    assert len(inserted) == 1
+    return to_add_seen_item_kwargs(inserted[0])
+
+
+def test_seen_row_carries_a_brand_the_classify_read():
+    kwargs = _ingest_one_with_classify({"base_type": "hoodie", "color": "navy", "brand": "Uniqlo"})
+    assert kwargs["brand"] == "Uniqlo"
+    assert kwargs["source"] == "seen"
+
+
+@pytest.mark.parametrize("reported", [None, "", "   ", "none", "None", "unknown", "N/A", "no brand", "unbranded"])
+def test_seen_row_never_writes_a_placeholder_brand(reported):
+    # Vision says "unknown" constantly. A literal "unknown" on the row would be spoken back at
+    # the user as a brand — NULL is the only correct value for an unreadable garment.
+    kwargs = _ingest_one_with_classify({"base_type": "hoodie", "color": "navy", "brand": reported})
+    assert kwargs["brand"] is None
+
+
+def test_seen_row_brand_is_absent_when_classify_reports_no_brand_key():
+    kwargs = _ingest_one_with_classify({"base_type": "hoodie", "color": "navy"})
+    assert kwargs["brand"] is None

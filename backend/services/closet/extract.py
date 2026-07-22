@@ -18,7 +18,8 @@ coupling — segmentation and embedding are INJECTED:
     result as a plain `list[float]` on the SeenItem — no numpy leaks into the DB-shaped struct.
   - `vision_fn(cutout) -> dict | None` is OPTIONAL (kept per the rev-3 reconciliation): a
     text side-description (mirrors `vision_color.py` / `_extract_item_semantics`) that can
-    refine description/color and, if it returns one, supply a text_embedding. No-op when None.
+    refine description/color/brand and, if it returns one, supply a text_embedding. No-op when
+    None.
 """
 
 from __future__ import annotations
@@ -28,6 +29,35 @@ from typing import Any, Protocol
 from services.closet.confidence import assign_confidence
 from services.closet.mapping import seg_class_to_role
 from services.closet.seen_item import SeenItem
+
+# Placeholders the vision classify returns when it could NOT read a brand. They must never reach
+# closet_items.brand: the column drives the phrasing tiers (root CLAUDE.md — bought/seen items get
+# named, "your Taylor Stitch blazer"), so a literal "unknown" on the row would be spoken back at the
+# user as a brand. NULL is the correct and expected value for an unbranded/unreadable garment.
+_NON_BRANDS = frozenset(
+    {
+        "",
+        "none",
+        "null",
+        "n/a",
+        "na",
+        "unknown",
+        "unbranded",
+        "no brand",
+        "not visible",
+        "unclear",
+        "generic",
+        "unidentified",
+    }
+)
+
+
+def _clean_brand(value) -> str | None:
+    """Normalize a vision-reported brand to a real name or None. Never invents."""
+    if not isinstance(value, str):
+        return None
+    brand = " ".join(value.split())
+    return brand if brand and brand.lower() not in _NON_BRANDS else None
 
 
 class Segmenter(Protocol):
@@ -85,12 +115,17 @@ def extract_seen_items(
             subcategory = semantics.get("subcategory") or semantics.get("base_category")
             description = semantics.get("description")
             color = semantics.get("color")
+            # The classify already read the garment; if it could make out a logo/wordmark, that's
+            # the only brand evidence a photo ever carries. Anything unreadable stays None (see
+            # _clean_brand) — a guessed brand poisons the phrasing tiers.
+            brand = _clean_brand(semantics.get("brand"))
             text_embedding = None
 
             if vision_fn is not None:
                 vinfo = vision_fn(cutout) or {}
                 description = vinfo.get("description", description)
                 color = vinfo.get("color", color)
+                brand = _clean_brand(vinfo.get("brand")) or brand
                 text_embedding = vinfo.get("text_embedding")
                 if vinfo:
                     semantics["vision"] = vinfo
@@ -107,6 +142,7 @@ def extract_seen_items(
                     category=category,
                     subcategory=subcategory,
                     color=color,
+                    brand=brand,
                     layer_position=layer_position,
                     source="seen",
                     confidence=assign_confidence(source="seen"),

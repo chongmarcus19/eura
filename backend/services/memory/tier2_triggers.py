@@ -10,7 +10,7 @@ turns, which is the right shape: Tier 2 is supposed to be opportunistic.
 What we DO want to catch:
 - "that interview outfit", "my Sarah's wedding look"           — named occasion
 - "last time", "the fit I wore last week", "that thing before" — temporal anchor
-- "remember when", "you helped me with"                        — explicit recall
+- "remember when", "you helped me with", "remind me what"      — explicit recall
 
 What we DON'T want to catch (false positives to avoid):
 - "last" alone ("last chance"), "time" alone, "wore" without context
@@ -67,8 +67,15 @@ _POSSESSIVE_OCCASION = re.compile(
 )
 
 # Explicit recall verbs.
+#
+# "remind me" is here because it is the most natural way a person asks for recall
+# ("remind me which jacket we went with", "remind me, did I wear the navy one?") and its
+# absence meant the single most obvious callback phrasing never fired Tier 2 on its own.
+# The negative lookahead splits the two senses of the phrase: "remind me TO do X" is a
+# to-do for the future, not a request to look at a past session, so it must not fire.
 _EXPLICIT_RECALL = re.compile(
     r"\b("
+    r"remind me(?!\s+to\b)|"
     r"remember (that|when|the)|"
     r"you helped me (with|pick|choose)|"
     r"you suggested|"
