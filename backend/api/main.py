@@ -113,6 +113,21 @@ async def lifespan(app: FastAPI):
                 "001_add_style_profile.sql",
                 "002_add_ai_quality_tracking.sql",
                 "003_add_outfit_items_layer_role.sql",
+                # Two 003_* files exist and only the one above was ever registered, so
+                # the Pinterest schema below never ran through this runner. It is on
+                # prod because someone applied it by hand; a FRESH database got no
+                # pinterest_connections / pinterest_board_scans / style_signals at all,
+                # while api/routes/pinterest.py and api/models.py read and write all
+                # three. schema.sql does not create them either.
+                # Both are idempotent (CREATE TABLE / CREATE INDEX / ADD COLUMN
+                # IF NOT EXISTS), so listing them is a no-op on any database that
+                # already has them. 003 creates the tables and 004 alters one of
+                # them, so this order matters.
+                # tests/test_migration_registry.py now fails if a migration file on
+                # disk goes unregistered again — the number collision is what let this
+                # sit unnoticed, and it would have recurred.
+                "003_pinterest_taste_profile.sql",
+                "004_mira_board.sql",
                 "005_add_compatibility_graph.sql",
                 "006_compatibility_graph_constraints.sql",
                 "007_add_lifecycle_state.sql",
