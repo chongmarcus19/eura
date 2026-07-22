@@ -1,0 +1,1322 @@
+{
+  "user_id": "test_sysmodel_model",
+  "started_at": "2026-07-22T05:16:39Z",
+  "duration_s": 52.8,
+  "errors": [],
+  "sessions": [
+    {
+      "label": "session-1",
+      "turns": [
+        {
+          "intent": "fashion_question",
+          "_primary_intent": "fashion_question",
+          "_prior_substantive_turn": false,
+          "latency_ms": 5190,
+          "knowledge_count": 2,
+          "brevity_directive": "roomy",
+          "shop_enabled": false,
+          "disable_knowledge": "off",
+          "prompt_captured": true,
+          "prompt_has_prior_session": true,
+          "prompt_has_episodic_recall": false,
+          "prompt_has_insession_history": false,
+          "prompt_has_memory_fewshot": true,
+          "prompt_has_coverage_hedge": false,
+          "prompt_has_5a_tail": true,
+          "enrichment_available": false,
+          "enrichment_injected": false,
+          "enrichment_drop_reason": "no_candidate",
+          "build_loop": {
+            "named_specific": true,
+            "asked_gap": false,
+            "capability_leak": [],
+            "camera_sim": false,
+            "occasion_applied": true,
+            "weather_applied": false
+          },
+          "camera": {
+            "invoked_last_turn": false,
+            "available": true,
+            "declined": false,
+            "open": false,
+            "last_invoke_landed": null
+          },
+          "state_diff": {
+            "sessions_added": 0
+          },
+          "enrichment_routing": {
+            "tavily_called": false,
+            "drop_reason": "no_candidate",
+            "matched_entity": false
+          },
+          "knowledge_layers_active": {
+            "selector": true,
+            "celebrity_floor": true,
+            "brand_graph": true
+          },
+          "prompt_5a_tail": {
+            "phrase_suppression": true,
+            "default_diversity": true,
+            "taste_activation": false
+          },
+          "knowledge_fired_count": 2,
+          "fsm": {
+            "from": "idle",
+            "to": "coaching_clothing"
+          },
+          "known_facts_keys_changed": [],
+          "turn": 0,
+          "why": "coaching turn e2e: intent -> FSM -> knowledge select -> prompt -> LLM",
+          "wall_ms": 5769,
+          "stages": [
+            {
+              "stage": "memory_load",
+              "status": "loaded",
+              "session": "<present>",
+              "user": "<present>",
+              "distilled_sessions": "<present>",
+              "known_facts": "<present>",
+              "wardrobe": "<present>",
+              "taste_confidence": "<present>",
+              "latency_ms": "768",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "enrichment",
+              "enabled": "True",
+              "trigger_matched": "<present>",
+              "candidates": "<present>",
+              "matched_entity": null,
+              "drop_reason": "no_candidate",
+              "curated_covered": "<present>",
+              "tavily_called": "<present>",
+              "tavily_ms": "<present>",
+              "result_chars": "<present>",
+              "stored": "<present>",
+              "_logger": "web_enrichment"
+            },
+            {
+              "stage": "intent_classify",
+              "method": "<present>",
+              "count": "1",
+              "intents": "<present>",
+              "_logger": "controller.intent_classifier"
+            },
+            {
+              "stage": "intent",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "count": "1",
+              "latency_ms": "1449",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "knowledge_select",
+              "entries": "<present>",
+              "domains": "<present>",
+              "rules": "<present>",
+              "latency_ms": "18",
+              "_logger": "services.fashion.knowledge_selector"
+            },
+            {
+              "stage": "prompt_assembly",
+              "handler": "<present>",
+              "chars": "<present>",
+              "has_taste_identity": "<present>",
+              "has_fashion_knowledge": "<present>",
+              "has_sourced_context": "<present>",
+              "_logger": "controller.eura_persona"
+            },
+            {
+              "stage": "coaching_llm",
+              "task": "<present>",
+              "provider": "<present>",
+              "model": "<present>",
+              "resp_chars": "<present>",
+              "finish": "<present>",
+              "latency_ms": "2712",
+              "_logger": "services.llm.persona_client"
+            },
+            {
+              "stage": "summary",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "memory_loaded": "<present>",
+              "knowledge_entries": "<present>",
+              "enrichment_available": "<present>",
+              "enrichment_injected": "<present>",
+              "coaching_latency_ms": "<present>",
+              "total_latency_ms": "<present>",
+              "_logger": "controller.mira_controller"
+            }
+          ]
+        },
+        {
+          "intent": "suggest_improvements",
+          "_primary_intent": "suggest_improvements",
+          "_prior_substantive_turn": true,
+          "latency_ms": 4569,
+          "knowledge_count": 3,
+          "brevity_directive": "tight",
+          "shop_enabled": false,
+          "disable_knowledge": "off",
+          "prompt_captured": true,
+          "prompt_has_prior_session": true,
+          "prompt_has_episodic_recall": false,
+          "prompt_has_insession_history": true,
+          "prompt_has_memory_fewshot": true,
+          "prompt_has_coverage_hedge": false,
+          "prompt_has_5a_tail": true,
+          "enrichment_available": false,
+          "enrichment_injected": false,
+          "enrichment_drop_reason": "no_candidate",
+          "build_loop": {
+            "named_specific": true,
+            "asked_gap": false,
+            "capability_leak": [],
+            "camera_sim": false,
+            "occasion_applied": true,
+            "weather_applied": false
+          },
+          "camera": {
+            "invoked_last_turn": false,
+            "available": true,
+            "declined": false,
+            "open": false,
+            "last_invoke_landed": null
+          },
+          "state_diff": {
+            "sessions_added": 0
+          },
+          "enrichment_routing": {
+            "tavily_called": false,
+            "drop_reason": "no_candidate",
+            "matched_entity": false
+          },
+          "knowledge_layers_active": {
+            "selector": true,
+            "celebrity_floor": true,
+            "brand_graph": true
+          },
+          "prompt_5a_tail": {
+            "phrase_suppression": true,
+            "default_diversity": true,
+            "taste_activation": false
+          },
+          "knowledge_fired_count": 3,
+          "fsm": {
+            "from": "coaching_clothing",
+            "to": "coaching_clothing"
+          },
+          "known_facts_keys_changed": [],
+          "turn": 1,
+          "why": "memory: in-session dislike extraction -> avoid path -> conviction tier",
+          "wall_ms": 5097,
+          "stages": [
+            {
+              "stage": "enrichment",
+              "enabled": "True",
+              "trigger_matched": "<present>",
+              "candidates": "<present>",
+              "matched_entity": null,
+              "drop_reason": "no_candidate",
+              "curated_covered": "<present>",
+              "tavily_called": "<present>",
+              "tavily_ms": "<present>",
+              "result_chars": "<present>",
+              "stored": "<present>",
+              "_logger": "web_enrichment"
+            },
+            {
+              "stage": "intent_classify",
+              "method": "<present>",
+              "count": "1",
+              "intents": "<present>",
+              "_logger": "controller.intent_classifier"
+            },
+            {
+              "stage": "intent",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "count": "1",
+              "latency_ms": "1227",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "reroute",
+              "from": "<present>",
+              "to": "<present>",
+              "reason": "no_frame",
+              "_logger": "controller.handlers.selection_handlers"
+            },
+            {
+              "stage": "history_inject",
+              "session": "<present>",
+              "user": "<present>",
+              "turns": "1",
+              "chars": "<present>",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "knowledge_select",
+              "entries": "<present>",
+              "domains": "<present>",
+              "rules": "<present>",
+              "latency_ms": "1",
+              "_logger": "services.fashion.knowledge_selector"
+            },
+            {
+              "stage": "prompt_assembly",
+              "handler": "<present>",
+              "chars": "<present>",
+              "has_taste_identity": "<present>",
+              "has_fashion_knowledge": "<present>",
+              "has_sourced_context": "<present>",
+              "_logger": "controller.eura_persona"
+            },
+            {
+              "stage": "coaching_llm",
+              "task": "<present>",
+              "provider": "<present>",
+              "model": "<present>",
+              "resp_chars": "<present>",
+              "finish": "<present>",
+              "latency_ms": "2989",
+              "_logger": "services.llm.persona_client"
+            },
+            {
+              "stage": "summary",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "memory_loaded": "<present>",
+              "knowledge_entries": "<present>",
+              "enrichment_available": "<present>",
+              "enrichment_injected": "<present>",
+              "coaching_latency_ms": "<present>",
+              "total_latency_ms": "<present>",
+              "_logger": "controller.mira_controller"
+            }
+          ]
+        },
+        {
+          "intent": "fashion_question",
+          "_primary_intent": "fashion_question",
+          "_prior_substantive_turn": true,
+          "latency_ms": 4687,
+          "knowledge_count": 0,
+          "brevity_directive": "tight",
+          "shop_enabled": false,
+          "disable_knowledge": "off",
+          "prompt_captured": true,
+          "prompt_has_prior_session": true,
+          "prompt_has_episodic_recall": false,
+          "prompt_has_insession_history": true,
+          "prompt_has_memory_fewshot": true,
+          "prompt_has_coverage_hedge": false,
+          "prompt_has_5a_tail": true,
+          "enrichment_available": false,
+          "enrichment_injected": false,
+          "enrichment_drop_reason": "curated_covered",
+          "build_loop": {
+            "named_specific": true,
+            "asked_gap": false,
+            "capability_leak": [],
+            "camera_sim": false,
+            "occasion_applied": true,
+            "weather_applied": false
+          },
+          "camera": {
+            "invoked_last_turn": false,
+            "available": true,
+            "declined": false,
+            "open": false,
+            "last_invoke_landed": null
+          },
+          "state_diff": {
+            "sessions_added": 0
+          },
+          "enrichment_routing": {
+            "tavily_called": false,
+            "drop_reason": "curated_covered",
+            "matched_entity": false
+          },
+          "knowledge_layers_active": {
+            "selector": true,
+            "celebrity_floor": true,
+            "brand_graph": true
+          },
+          "prompt_5a_tail": {
+            "phrase_suppression": true,
+            "default_diversity": true,
+            "taste_activation": false
+          },
+          "knowledge_fired_count": 0,
+          "fsm": {
+            "from": "coaching_clothing",
+            "to": "coaching_clothing"
+          },
+          "known_facts_keys_changed": [],
+          "turn": 2,
+          "why": "knowledge arm 2+3: brand_graph lookup + Tavily cold-cache enrichment",
+          "wall_ms": 5215,
+          "stages": [
+            {
+              "stage": "enrichment",
+              "enabled": "True",
+              "trigger_matched": "<present>",
+              "candidates": "<present>",
+              "matched_entity": null,
+              "drop_reason": "curated_covered",
+              "curated_covered": "<present>",
+              "tavily_called": "<present>",
+              "tavily_ms": "<present>",
+              "result_chars": "<present>",
+              "stored": "<present>",
+              "_logger": "web_enrichment"
+            },
+            {
+              "stage": "intent_classify",
+              "method": "<present>",
+              "count": "1",
+              "intents": "<present>",
+              "_logger": "controller.intent_classifier"
+            },
+            {
+              "stage": "coaching_route_keep",
+              "session": "<present>",
+              "from": "<present>",
+              "to": "<present>",
+              "fsm": "<present>",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "intent",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "count": "1",
+              "latency_ms": "1007",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "history_inject",
+              "session": "<present>",
+              "user": "<present>",
+              "turns": "2",
+              "chars": "<present>",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "knowledge_select",
+              "entries": "<present>",
+              "domains": "<present>",
+              "rules": "<present>",
+              "latency_ms": "1",
+              "_logger": "services.fashion.knowledge_selector"
+            },
+            {
+              "stage": "prompt_assembly",
+              "handler": "<present>",
+              "chars": "<present>",
+              "has_taste_identity": "<present>",
+              "has_fashion_knowledge": "<present>",
+              "has_sourced_context": "<present>",
+              "_logger": "controller.eura_persona"
+            },
+            {
+              "stage": "coaching_llm",
+              "task": "<present>",
+              "provider": "<present>",
+              "model": "<present>",
+              "resp_chars": "<present>",
+              "finish": "<present>",
+              "latency_ms": "3376",
+              "_logger": "services.llm.persona_client"
+            },
+            {
+              "stage": "summary",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "memory_loaded": "<present>",
+              "knowledge_entries": "<present>",
+              "enrichment_available": "<present>",
+              "enrichment_injected": "<present>",
+              "coaching_latency_ms": "<present>",
+              "total_latency_ms": "<present>",
+              "_logger": "controller.mira_controller"
+            }
+          ]
+        },
+        {
+          "intent": "analyze_outfit",
+          "_primary_intent": null,
+          "_prior_substantive_turn": null,
+          "latency_ms": 15,
+          "knowledge_count": null,
+          "brevity_directive": null,
+          "shop_enabled": false,
+          "disable_knowledge": "off",
+          "prompt_captured": false,
+          "prompt_has_prior_session": false,
+          "prompt_has_episodic_recall": false,
+          "prompt_has_insession_history": false,
+          "prompt_has_memory_fewshot": false,
+          "prompt_has_coverage_hedge": false,
+          "prompt_has_5a_tail": false,
+          "enrichment_available": false,
+          "enrichment_injected": false,
+          "enrichment_drop_reason": "no_candidate",
+          "build_loop": {
+            "named_specific": false,
+            "asked_gap": false,
+            "capability_leak": [],
+            "camera_sim": true,
+            "occasion_applied": true,
+            "weather_applied": false
+          },
+          "camera": {
+            "invoked_last_turn": false,
+            "available": true,
+            "declined": false,
+            "open": false,
+            "last_invoke_landed": null
+          },
+          "state_diff": {
+            "sessions_added": 0
+          },
+          "enrichment_routing": {
+            "tavily_called": false,
+            "drop_reason": "no_candidate",
+            "matched_entity": false
+          },
+          "knowledge_layers_active": {
+            "selector": true,
+            "celebrity_floor": true,
+            "brand_graph": true
+          },
+          "prompt_5a_tail": {
+            "phrase_suppression": false,
+            "default_diversity": false,
+            "taste_activation": false
+          },
+          "knowledge_fired_count": null,
+          "fsm": {
+            "from": "coaching_clothing",
+            "to": "coaching_clothing"
+          },
+          "known_facts_keys_changed": [],
+          "turn": 3,
+          "why": "camera invocation: scripted CV read -> analyze/rate -> deferred cv_context",
+          "wall_ms": 652,
+          "stages": [
+            {
+              "stage": "intent_classify",
+              "method": "<present>",
+              "intents": "<present>",
+              "_logger": "controller.intent_classifier"
+            },
+            {
+              "stage": "intent",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "count": "1",
+              "latency_ms": "3",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "enrichment",
+              "enabled": "True",
+              "trigger_matched": "<present>",
+              "candidates": "<present>",
+              "matched_entity": null,
+              "drop_reason": "no_candidate",
+              "curated_covered": "<present>",
+              "tavily_called": "<present>",
+              "tavily_ms": "<present>",
+              "result_chars": "<present>",
+              "stored": "<present>",
+              "_logger": "web_enrichment"
+            },
+            {
+              "stage": "summary",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "memory_loaded": "<present>",
+              "knowledge_entries": null,
+              "enrichment_available": "<present>",
+              "enrichment_injected": "<present>",
+              "coaching_latency_ms": "<present>",
+              "total_latency_ms": "<present>",
+              "_logger": "controller.mira_controller"
+            }
+          ]
+        },
+        {
+          "intent": "fashion_question",
+          "_primary_intent": "fashion_question",
+          "_prior_substantive_turn": true,
+          "latency_ms": 4258,
+          "knowledge_count": 0,
+          "brevity_directive": "tight",
+          "shop_enabled": false,
+          "disable_knowledge": "off",
+          "prompt_captured": true,
+          "prompt_has_prior_session": true,
+          "prompt_has_episodic_recall": false,
+          "prompt_has_insession_history": true,
+          "prompt_has_memory_fewshot": true,
+          "prompt_has_coverage_hedge": false,
+          "prompt_has_5a_tail": true,
+          "enrichment_available": false,
+          "enrichment_injected": false,
+          "enrichment_drop_reason": "no_candidate",
+          "build_loop": {
+            "named_specific": true,
+            "asked_gap": false,
+            "capability_leak": [],
+            "camera_sim": false,
+            "occasion_applied": true,
+            "weather_applied": false
+          },
+          "camera": {
+            "invoked_last_turn": false,
+            "available": true,
+            "declined": false,
+            "open": false,
+            "last_invoke_landed": null
+          },
+          "state_diff": {
+            "sessions_added": 0
+          },
+          "enrichment_routing": {
+            "tavily_called": false,
+            "drop_reason": "no_candidate",
+            "matched_entity": false
+          },
+          "knowledge_layers_active": {
+            "selector": true,
+            "celebrity_floor": true,
+            "brand_graph": true
+          },
+          "prompt_5a_tail": {
+            "phrase_suppression": true,
+            "default_diversity": true,
+            "taste_activation": false
+          },
+          "knowledge_fired_count": 0,
+          "fsm": {
+            "from": "coaching_clothing",
+            "to": "coaching_clothing"
+          },
+          "known_facts_keys_changed": [],
+          "turn": 4,
+          "why": "memory: POSITIVE preference path \u2014 the conviction asymmetry's other half",
+          "wall_ms": 4757,
+          "stages": [
+            {
+              "stage": "enrichment",
+              "enabled": "True",
+              "trigger_matched": "<present>",
+              "candidates": "<present>",
+              "matched_entity": null,
+              "drop_reason": "no_candidate",
+              "curated_covered": "<present>",
+              "tavily_called": "<present>",
+              "tavily_ms": "<present>",
+              "result_chars": "<present>",
+              "stored": "<present>",
+              "_logger": "web_enrichment"
+            },
+            {
+              "stage": "intent_classify",
+              "method": "<present>",
+              "count": "1",
+              "intents": "<present>",
+              "_logger": "controller.intent_classifier"
+            },
+            {
+              "stage": "coaching_route_keep",
+              "session": "<present>",
+              "from": "<present>",
+              "to": "<present>",
+              "fsm": "<present>",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "intent",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "count": "1",
+              "latency_ms": "1298",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "flow_transition",
+              "session": "<present>",
+              "from": "<present>",
+              "to": "<present>",
+              "trigger": "<present>",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "history_inject",
+              "session": "<present>",
+              "user": "<present>",
+              "turns": "4",
+              "chars": "<present>",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "knowledge_select",
+              "entries": "<present>",
+              "domains": "<present>",
+              "rules": "<present>",
+              "latency_ms": "0",
+              "_logger": "services.fashion.knowledge_selector"
+            },
+            {
+              "stage": "prompt_assembly",
+              "handler": "<present>",
+              "chars": "<present>",
+              "has_taste_identity": "<present>",
+              "has_fashion_knowledge": "<present>",
+              "has_sourced_context": "<present>",
+              "_logger": "controller.eura_persona"
+            },
+            {
+              "stage": "coaching_llm",
+              "task": "<present>",
+              "provider": "<present>",
+              "model": "<present>",
+              "resp_chars": "<present>",
+              "finish": "<present>",
+              "latency_ms": "2626",
+              "_logger": "services.llm.persona_client"
+            },
+            {
+              "stage": "summary",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "memory_loaded": "<present>",
+              "knowledge_entries": "<present>",
+              "enrichment_available": "<present>",
+              "enrichment_injected": "<present>",
+              "coaching_latency_ms": "<present>",
+              "total_latency_ms": "<present>",
+              "_logger": "controller.mira_controller"
+            }
+          ]
+        }
+      ],
+      "session_end": {
+        "distilled": true
+      },
+      "session_end_stages": [
+        {
+          "stage": "distillation",
+          "status": "fired",
+          "session": "<present>",
+          "user": "<present>",
+          "_logger": "services.memory.distillation_service"
+        },
+        {
+          "stage": "distillation",
+          "status": "complete",
+          "session": "<present>",
+          "user": "<present>",
+          "turns": "5",
+          "occasion": "<present>",
+          "items_worn": "2",
+          "taste_signals": "2",
+          "prefs": "1",
+          "life_facts": "0",
+          "identity_keys": "6",
+          "latency_ms": "3407",
+          "_logger": "services.memory.distillation_service"
+        }
+      ]
+    },
+    {
+      "label": "session-2",
+      "turns": [
+        {
+          "intent": "fashion_question",
+          "_primary_intent": "fashion_question",
+          "_prior_substantive_turn": false,
+          "latency_ms": 3523,
+          "knowledge_count": 1,
+          "brevity_directive": "roomy",
+          "shop_enabled": false,
+          "disable_knowledge": "off",
+          "prompt_captured": true,
+          "prompt_has_prior_session": true,
+          "prompt_has_episodic_recall": false,
+          "prompt_has_insession_history": false,
+          "prompt_has_memory_fewshot": true,
+          "prompt_has_coverage_hedge": false,
+          "prompt_has_5a_tail": true,
+          "enrichment_available": false,
+          "enrichment_injected": false,
+          "enrichment_drop_reason": "no_candidate",
+          "build_loop": {
+            "named_specific": false,
+            "asked_gap": false,
+            "capability_leak": [],
+            "camera_sim": false,
+            "occasion_applied": true,
+            "weather_applied": false
+          },
+          "camera": {
+            "invoked_last_turn": false,
+            "available": true,
+            "declined": false,
+            "open": false,
+            "last_invoke_landed": null
+          },
+          "state_diff": {
+            "sessions_added": 0
+          },
+          "enrichment_routing": {
+            "tavily_called": false,
+            "drop_reason": "no_candidate",
+            "matched_entity": false
+          },
+          "knowledge_layers_active": {
+            "selector": true,
+            "celebrity_floor": true,
+            "brand_graph": true
+          },
+          "prompt_5a_tail": {
+            "phrase_suppression": true,
+            "default_diversity": true,
+            "taste_activation": false
+          },
+          "knowledge_fired_count": 1,
+          "fsm": {
+            "from": "idle",
+            "to": "coaching_clothing"
+          },
+          "known_facts_keys_changed": [],
+          "turn": 0,
+          "why": "memory loop closes: Tier-1 recall of session 1's distilled row",
+          "wall_ms": 4105,
+          "stages": [
+            {
+              "stage": "memory_load",
+              "status": "loaded",
+              "session": "<present>",
+              "user": "<present>",
+              "distilled_sessions": "<present>",
+              "known_facts": "<present>",
+              "wardrobe": "<present>",
+              "taste_confidence": "<present>",
+              "latency_ms": "279",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "enrichment",
+              "enabled": "True",
+              "trigger_matched": "<present>",
+              "candidates": "<present>",
+              "matched_entity": null,
+              "drop_reason": "no_candidate",
+              "curated_covered": "<present>",
+              "tavily_called": "<present>",
+              "tavily_ms": "<present>",
+              "result_chars": "<present>",
+              "stored": "<present>",
+              "_logger": "web_enrichment"
+            },
+            {
+              "stage": "intent_classify",
+              "method": "<present>",
+              "count": "1",
+              "intents": "<present>",
+              "_logger": "controller.intent_classifier"
+            },
+            {
+              "stage": "intent",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "count": "1",
+              "latency_ms": "731",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "knowledge_select",
+              "entries": "<present>",
+              "domains": "<present>",
+              "rules": "<present>",
+              "latency_ms": "1",
+              "_logger": "services.fashion.knowledge_selector"
+            },
+            {
+              "stage": "prompt_assembly",
+              "handler": "<present>",
+              "chars": "<present>",
+              "has_taste_identity": "<present>",
+              "has_fashion_knowledge": "<present>",
+              "has_sourced_context": "<present>",
+              "_logger": "controller.eura_persona"
+            },
+            {
+              "stage": "coaching_llm",
+              "task": "<present>",
+              "provider": "<present>",
+              "model": "<present>",
+              "resp_chars": "<present>",
+              "finish": "<present>",
+              "latency_ms": "2105",
+              "_logger": "services.llm.persona_client"
+            },
+            {
+              "stage": "summary",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "memory_loaded": "<present>",
+              "knowledge_entries": "<present>",
+              "enrichment_available": "<present>",
+              "enrichment_injected": "<present>",
+              "coaching_latency_ms": "<present>",
+              "total_latency_ms": "<present>",
+              "_logger": "controller.mira_controller"
+            }
+          ]
+        },
+        {
+          "intent": "fashion_question",
+          "_primary_intent": "fashion_question",
+          "_prior_substantive_turn": true,
+          "latency_ms": 3771,
+          "knowledge_count": 0,
+          "brevity_directive": "tight",
+          "shop_enabled": false,
+          "disable_knowledge": "off",
+          "prompt_captured": true,
+          "prompt_has_prior_session": true,
+          "prompt_has_episodic_recall": false,
+          "prompt_has_insession_history": true,
+          "prompt_has_memory_fewshot": true,
+          "prompt_has_coverage_hedge": false,
+          "prompt_has_5a_tail": true,
+          "enrichment_available": false,
+          "enrichment_injected": false,
+          "enrichment_drop_reason": "no_candidate",
+          "build_loop": {
+            "named_specific": true,
+            "asked_gap": false,
+            "capability_leak": [],
+            "camera_sim": false,
+            "occasion_applied": true,
+            "weather_applied": false
+          },
+          "camera": {
+            "invoked_last_turn": false,
+            "available": true,
+            "declined": false,
+            "open": false,
+            "last_invoke_landed": null
+          },
+          "state_diff": {
+            "sessions_added": 0
+          },
+          "enrichment_routing": {
+            "tavily_called": false,
+            "drop_reason": "no_candidate",
+            "matched_entity": false
+          },
+          "knowledge_layers_active": {
+            "selector": true,
+            "celebrity_floor": true,
+            "brand_graph": true
+          },
+          "prompt_5a_tail": {
+            "phrase_suppression": true,
+            "default_diversity": true,
+            "taste_activation": false
+          },
+          "knowledge_fired_count": 0,
+          "fsm": {
+            "from": "coaching_clothing",
+            "to": "coaching_clothing"
+          },
+          "known_facts_keys_changed": [],
+          "turn": 1,
+          "why": "knowledge: WARM Tavily cache \u2014 the same entity that missed cold",
+          "wall_ms": 4355,
+          "stages": [
+            {
+              "stage": "enrichment",
+              "enabled": "True",
+              "trigger_matched": "<present>",
+              "candidates": "<present>",
+              "matched_entity": null,
+              "drop_reason": "no_candidate",
+              "curated_covered": "<present>",
+              "tavily_called": "<present>",
+              "tavily_ms": "<present>",
+              "result_chars": "<present>",
+              "stored": "<present>",
+              "_logger": "web_enrichment"
+            },
+            {
+              "stage": "intent_classify",
+              "method": "<present>",
+              "count": "1",
+              "intents": "<present>",
+              "_logger": "controller.intent_classifier"
+            },
+            {
+              "stage": "intent",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "count": "1",
+              "latency_ms": "987",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "history_inject",
+              "session": "<present>",
+              "user": "<present>",
+              "turns": "1",
+              "chars": "<present>",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "knowledge_select",
+              "entries": "<present>",
+              "domains": "<present>",
+              "rules": "<present>",
+              "latency_ms": "1",
+              "_logger": "services.fashion.knowledge_selector"
+            },
+            {
+              "stage": "prompt_assembly",
+              "handler": "<present>",
+              "chars": "<present>",
+              "has_taste_identity": "<present>",
+              "has_fashion_knowledge": "<present>",
+              "has_sourced_context": "<present>",
+              "_logger": "controller.eura_persona"
+            },
+            {
+              "stage": "coaching_llm",
+              "task": "<present>",
+              "provider": "<present>",
+              "model": "<present>",
+              "resp_chars": "<present>",
+              "finish": "<present>",
+              "latency_ms": "2431",
+              "_logger": "services.llm.persona_client"
+            },
+            {
+              "stage": "summary",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "memory_loaded": "<present>",
+              "knowledge_entries": "<present>",
+              "enrichment_available": "<present>",
+              "enrichment_injected": "<present>",
+              "coaching_latency_ms": "<present>",
+              "total_latency_ms": "<present>",
+              "_logger": "controller.mira_controller"
+            }
+          ]
+        },
+        {
+          "intent": "shop_for_item",
+          "_primary_intent": "shop_for_item",
+          "_prior_substantive_turn": true,
+          "latency_ms": 5712,
+          "knowledge_count": null,
+          "brevity_directive": null,
+          "shop_enabled": true,
+          "disable_knowledge": "off",
+          "prompt_captured": true,
+          "prompt_has_prior_session": true,
+          "prompt_has_episodic_recall": false,
+          "prompt_has_insession_history": true,
+          "prompt_has_memory_fewshot": true,
+          "prompt_has_coverage_hedge": false,
+          "prompt_has_5a_tail": true,
+          "enrichment_available": false,
+          "enrichment_injected": false,
+          "enrichment_drop_reason": "no_candidate",
+          "build_loop": {
+            "named_specific": true,
+            "asked_gap": false,
+            "capability_leak": [],
+            "camera_sim": false,
+            "occasion_applied": true,
+            "weather_applied": false
+          },
+          "camera": {
+            "invoked_last_turn": false,
+            "available": true,
+            "declined": false,
+            "open": false,
+            "last_invoke_landed": null
+          },
+          "state_diff": {
+            "sessions_added": 0
+          },
+          "enrichment_routing": {
+            "tavily_called": false,
+            "drop_reason": "no_candidate",
+            "matched_entity": false
+          },
+          "knowledge_layers_active": {
+            "selector": true,
+            "celebrity_floor": true,
+            "brand_graph": true
+          },
+          "prompt_5a_tail": {
+            "phrase_suppression": true,
+            "default_diversity": true,
+            "taste_activation": false
+          },
+          "knowledge_fired_count": 0,
+          "fsm": {
+            "from": "coaching_clothing",
+            "to": "researching"
+          },
+          "known_facts_keys_changed": [],
+          "turn": 2,
+          "why": "mart INTERFACE: coaching -> shop_for_item handoff (boundary only)",
+          "wall_ms": 7433,
+          "stages": [
+            {
+              "stage": "enrichment",
+              "enabled": "True",
+              "trigger_matched": "<present>",
+              "candidates": "<present>",
+              "matched_entity": null,
+              "drop_reason": "no_candidate",
+              "curated_covered": "<present>",
+              "tavily_called": "<present>",
+              "tavily_ms": "<present>",
+              "result_chars": "<present>",
+              "stored": "<present>",
+              "_logger": "web_enrichment"
+            },
+            {
+              "stage": "intent_classify",
+              "method": "<present>",
+              "count": "1",
+              "intents": "<present>",
+              "_logger": "controller.intent_classifier"
+            },
+            {
+              "stage": "intent",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "count": "1",
+              "latency_ms": "1351",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "history_inject",
+              "session": "<present>",
+              "user": "<present>",
+              "turns": "2",
+              "chars": "<present>",
+              "_logger": "controller.mira_controller"
+            },
+            {
+              "stage": "knowledge_select",
+              "entries": "<present>",
+              "domains": "<present>",
+              "rules": "<present>",
+              "skipped": "<present>",
+              "intent": "<present>",
+              "latency_ms": "0",
+              "_logger": "services.fashion.knowledge_selector"
+            },
+            {
+              "stage": "prompt_assembly",
+              "handler": "<present>",
+              "chars": "<present>",
+              "has_taste_identity": "<present>",
+              "has_fashion_knowledge": "<present>",
+              "has_sourced_context": "<present>",
+              "_logger": "controller.eura_persona"
+            },
+            {
+              "stage": "coaching_llm",
+              "task": "<present>",
+              "provider": "<present>",
+              "model": "<present>",
+              "resp_chars": "<present>",
+              "finish": "<present>",
+              "latency_ms": "3406",
+              "_logger": "services.llm.persona_client"
+            },
+            {
+              "stage": "summary",
+              "session": "<present>",
+              "user": "<present>",
+              "intent": "<present>",
+              "memory_loaded": "<present>",
+              "knowledge_entries": null,
+              "enrichment_available": "<present>",
+              "enrichment_injected": "<present>",
+              "coaching_latency_ms": "<present>",
+              "total_latency_ms": "<present>",
+              "_logger": "controller.mira_controller"
+            }
+          ]
+        }
+      ],
+      "session_end": {
+        "distilled": true
+      },
+      "session_end_stages": [
+        {
+          "stage": "distillation",
+          "status": "fired",
+          "session": "<present>",
+          "user": "<present>",
+          "_logger": "services.memory.distillation_service"
+        },
+        {
+          "stage": "distillation",
+          "status": "complete",
+          "session": "<present>",
+          "user": "<present>",
+          "turns": "3",
+          "occasion": "<present>",
+          "items_worn": "0",
+          "taste_signals": "0",
+          "prefs": "0",
+          "life_facts": "1",
+          "identity_keys": "6",
+          "latency_ms": "2527",
+          "_logger": "services.memory.distillation_service"
+        }
+      ]
+    }
+  ],
+  "stages": [
+    {
+      "stage": "enrichment",
+      "hits": 8,
+      "drop_reasons": {
+        "no_candidate": 7,
+        "curated_covered": 1
+      },
+      "latency_ms_max": null,
+      "latency_ms_median": null
+    },
+    {
+      "stage": "intent_classify",
+      "hits": 8,
+      "drop_reasons": {},
+      "latency_ms_max": null,
+      "latency_ms_median": null
+    },
+    {
+      "stage": "intent",
+      "hits": 8,
+      "drop_reasons": {},
+      "latency_ms_max": 1449,
+      "latency_ms_median": 1227
+    },
+    {
+      "stage": "summary",
+      "hits": 8,
+      "drop_reasons": {},
+      "latency_ms_max": null,
+      "latency_ms_median": null
+    },
+    {
+      "stage": "knowledge_select",
+      "hits": 7,
+      "drop_reasons": {},
+      "latency_ms_max": 18,
+      "latency_ms_median": 1
+    },
+    {
+      "stage": "prompt_assembly",
+      "hits": 7,
+      "drop_reasons": {},
+      "latency_ms_max": null,
+      "latency_ms_median": null
+    },
+    {
+      "stage": "coaching_llm",
+      "hits": 7,
+      "drop_reasons": {},
+      "latency_ms_max": 3406,
+      "latency_ms_median": 2712
+    },
+    {
+      "stage": "history_inject",
+      "hits": 5,
+      "drop_reasons": {},
+      "latency_ms_max": null,
+      "latency_ms_median": null
+    },
+    {
+      "stage": "distillation",
+      "hits": 4,
+      "drop_reasons": {},
+      "latency_ms_max": 3407,
+      "latency_ms_median": 3407
+    },
+    {
+      "stage": "memory_load",
+      "hits": 2,
+      "drop_reasons": {},
+      "latency_ms_max": 768,
+      "latency_ms_median": 768
+    },
+    {
+      "stage": "coaching_route_keep",
+      "hits": 2,
+      "drop_reasons": {},
+      "latency_ms_max": null,
+      "latency_ms_median": null
+    },
+    {
+      "stage": "reroute",
+      "hits": 1,
+      "drop_reasons": {},
+      "latency_ms_max": null,
+      "latency_ms_median": null
+    },
+    {
+      "stage": "flow_transition",
+      "hits": 1,
+      "drop_reasons": {},
+      "latency_ms_max": null,
+      "latency_ms_median": null
+    }
+  ],
+  "intents": {
+    "fashion_question": 5,
+    "suggest_improvements": 1,
+    "analyze_outfit": 1,
+    "shop_for_item": 1
+  },
+  "turn_count": 8,
+  "wall_ms_max": 7433,
+  "privacy": {
+    "user_namespace": "test_sysmodel_",
+    "capture_mode": "allowlist",
+    "free_text_captured": false
+  }
+}

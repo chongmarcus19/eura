@@ -577,4 +577,9 @@ def write(payload: dict, out_dir: Path) -> Path:
         encoding="utf-8",
     )
     (out_dir / "findings.json").write_text(json.dumps(payload["findings"], indent=2), encoding="utf-8")
+    # The driven capture as a FIRST-CLASS FILE, not just an blob inside the HTML.
+    # It used to live only in index.html's embedded <script id="model">, which made
+    # it un-diffable and — worse — impossible to carry forward across a static-only
+    # regeneration without parsing the page back out. See generate.committed_driven.
+    (out_dir / "driven.json").write_text(json.dumps(payload["driven"], indent=2), encoding="utf-8")
     return index

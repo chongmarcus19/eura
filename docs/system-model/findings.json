@@ -4,46 +4,67 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "distilled_sessions.decisions_made is written and never read",
-      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/mira_controller.py:1963. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "services/memory/distillation_service.py:245"
+        "services/memory/distillation_service.py:245",
+        "possible arg-read: controller/mira_controller.py:1963"
       ],
       "subject": "distilled_sessions.decisions_made",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "controller/mira_controller.py:1963"
+      ]
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "distilled_sessions.items_worn is written and never read",
-      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at prompts/eura_coaching_system.py:1397. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "eura_mcp/profiles.py:383",
-        "services/memory/distillation_service.py:245"
+        "services/memory/distillation_service.py:245",
+        "possible arg-read: prompts/eura_coaching_system.py:1397"
       ],
       "subject": "distilled_sessions.items_worn",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "prompts/eura_coaching_system.py:1397"
+      ]
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "item_compatibility.updated_at is written and never read",
-      "detail": "Written by other; no production reader anywhere. It IS pulled into scope by a SELECT * in other + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by other; no production reader anywhere. It IS pulled into scope by a SELECT * in other + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/models.py:504. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "services/compatibility.py:856"
+        "services/compatibility.py:856",
+        "possible arg-read: api/models.py:504"
       ],
       "subject": "item_compatibility.updated_at",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "api/models.py:504"
+      ]
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "mart_events.created_at is written and never read",
-      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at methods/generation/core.py:449, methods/generation/profiles.py:343, methods/generation/profiles.py:400 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "api/routes/tracking.py:71"
+        "api/routes/tracking.py:71",
+        "possible arg-read: methods/generation/core.py:449",
+        "possible arg-read: methods/generation/profiles.py:343",
+        "possible arg-read: methods/generation/profiles.py:400"
       ],
       "subject": "mart_events.created_at",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "methods/generation/core.py:449",
+        "methods/generation/profiles.py:343",
+        "methods/generation/profiles.py:400",
+        "services/pinterest/client.py:477"
+      ]
     },
     {
       "class": "derived-static",
@@ -54,29 +75,50 @@
         "api/routes/tracking.py:71"
       ],
       "subject": "mart_events.event_type",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": []
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "mart_events.product_id is written and never read",
-      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at services/mart/harness/feed.py:65, services/mart/harness/looks_resolver.py:194, services/mart/search_service.py:249 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "api/routes/tracking.py:71"
+        "api/routes/tracking.py:71",
+        "possible arg-read: services/mart/harness/feed.py:65",
+        "possible arg-read: services/mart/harness/looks_resolver.py:194",
+        "possible arg-read: services/mart/search_service.py:249"
       ],
       "subject": "mart_events.product_id",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "services/mart/harness/feed.py:65",
+        "services/mart/harness/looks_resolver.py:194",
+        "services/mart/search_service.py:249",
+        "services/mart_cache/pipeline.py:361"
+      ]
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "mart_events.user_id is written and never read",
-      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/bridge.py:127, api/routes/color_analysis.py:89, api/routes/hume.py:685 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "api/routes/tracking.py:71"
+        "api/routes/tracking.py:71",
+        "possible arg-read: api/routes/bridge.py:127",
+        "possible arg-read: api/routes/color_analysis.py:89",
+        "possible arg-read: api/routes/hume.py:685"
       ],
       "subject": "mart_events.user_id",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "api/routes/bridge.py:127",
+        "api/routes/color_analysis.py:89",
+        "api/routes/hume.py:685",
+        "api/routes/mart.py:98",
+        "api/routes/mart.py:151",
+        "api/routes/mart.py:168"
+      ]
     },
     {
       "class": "derived-static",
@@ -87,7 +129,8 @@
         "services/storage/closet_db.py:905"
       ],
       "subject": "outfit_outcomes.notes",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": []
     },
     {
       "class": "derived-static",
@@ -98,7 +141,8 @@
         "services/storage/closet_db.py:933"
       ],
       "subject": "outfit_outcomes.rejection_reason",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": []
     },
     {
       "class": "derived-static",
@@ -109,43 +153,61 @@
         "services/storage/closet_db.py:2109"
       ],
       "subject": "outfits.preview_image",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": []
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "password_reset_tokens.created_at is written and never read",
-      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at methods/generation/core.py:449, methods/generation/profiles.py:343, methods/generation/profiles.py:400 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "api/models.py:964"
+        "api/models.py:964",
+        "possible arg-read: methods/generation/core.py:449",
+        "possible arg-read: methods/generation/profiles.py:343",
+        "possible arg-read: methods/generation/profiles.py:400"
       ],
       "subject": "password_reset_tokens.created_at",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "methods/generation/core.py:449",
+        "methods/generation/profiles.py:343",
+        "methods/generation/profiles.py:400",
+        "services/pinterest/client.py:477"
+      ]
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "pinterest_connections.token_expires_at is written and never read",
-      "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/pinterest.py:185. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "api/models.py:1574",
-        "api/models.py:1700"
+        "api/models.py:1700",
+        "possible arg-read: api/routes/pinterest.py:185"
       ],
       "subject": "pinterest_connections.token_expires_at",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "api/routes/pinterest.py:185"
+      ]
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "pinterest_connections.updated_at is written and never read",
-      "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/models.py:504. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "api/models.py:1574",
         "api/models.py:1679",
-        "api/models.py:1700"
+        "api/models.py:1700",
+        "possible arg-read: api/models.py:504"
       ],
       "subject": "pinterest_connections.updated_at",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "api/models.py:504"
+      ]
     },
     {
       "class": "derived-static",
@@ -156,7 +218,8 @@
         "services/product_library/products.py:102"
       ],
       "subject": "product_library.last_seen_at",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": []
     },
     {
       "class": "derived-static",
@@ -167,7 +230,8 @@
         "controller/mira_controller.py:1520"
       ],
       "subject": "raw_session_logs.camera_active",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": []
     },
     {
       "class": "derived-static",
@@ -178,29 +242,47 @@
         "controller/mira_controller.py:1520"
       ],
       "subject": "raw_session_logs.fsm_state",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": []
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "refresh_tokens.created_at is written and never read",
-      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at methods/generation/core.py:449, methods/generation/profiles.py:343, methods/generation/profiles.py:400 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "api/models.py:863"
+        "api/models.py:863",
+        "possible arg-read: methods/generation/core.py:449",
+        "possible arg-read: methods/generation/profiles.py:343",
+        "possible arg-read: methods/generation/profiles.py:400"
       ],
       "subject": "refresh_tokens.created_at",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "methods/generation/core.py:449",
+        "methods/generation/profiles.py:343",
+        "methods/generation/profiles.py:400",
+        "services/pinterest/client.py:477"
+      ]
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "style_signals.thumbnail is written and never read",
-      "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at methods/reverse_search.py:590, methods/reverse_search.py:649, services/mart/search_service.py:254. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "api/models.py:1848"
+        "api/models.py:1848",
+        "possible arg-read: methods/reverse_search.py:590",
+        "possible arg-read: methods/reverse_search.py:649",
+        "possible arg-read: services/mart/search_service.py:254"
       ],
       "subject": "style_signals.thumbnail",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "methods/reverse_search.py:590",
+        "methods/reverse_search.py:649",
+        "services/mart/search_service.py:254"
+      ]
     },
     {
       "class": "derived-static",
@@ -211,150 +293,29 @@
         "api/models.py:443"
       ],
       "subject": "users.dials_last_updated",
-      "candidate_only": true
+      "candidate_only": true,
+      "possible_arg_reads": []
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "waitlist_subscribers.email is written and never read",
-      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/auth.py:171, api/auth.py:208, api/models.py:337 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "api/routes/waitlist.py:70"
+        "api/routes/waitlist.py:70",
+        "possible arg-read: api/auth.py:171",
+        "possible arg-read: api/auth.py:208",
+        "possible arg-read: api/models.py:337"
       ],
       "subject": "waitlist_subscribers.email",
-      "candidate_only": true
-    },
-    {
-      "class": "derived-static",
-      "severity": "one-way",
-      "title": "closet_items.brand crosses a subsystem boundary and never comes back",
-      "detail": "Written by storage, read only by memory. storage does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
-      "evidence": [
-        "services/memory/session_memory.py:86"
-      ],
-      "subject": "closet_items.brand"
-    },
-    {
-      "class": "derived-static",
-      "severity": "one-way",
-      "title": "closet_items.confidence crosses a subsystem boundary and never comes back",
-      "detail": "Written by storage, read only by memory. storage does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
-      "evidence": [
-        "scripts/simulate_closet_ingest.py:186",
-        "services/memory/session_memory.py:86",
-        "tests/test_profiles_seed.py:248"
-      ],
-      "subject": "closet_items.confidence"
-    },
-    {
-      "class": "derived-static",
-      "severity": "one-way",
-      "title": "closet_items.display_image_url crosses a subsystem boundary and never comes back",
-      "detail": "Written by storage, read only by api + coaching. storage does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
-      "evidence": [
-        "api/routes/bridge.py:76",
-        "controller/handlers/__init__.py:30",
-        "controller/handlers/__init__.py:35"
-      ],
-      "subject": "closet_items.display_image_url"
-    },
-    {
-      "class": "derived-static",
-      "severity": "one-way",
-      "title": "closet_items.image_url crosses a subsystem boundary and never comes back",
-      "detail": "Written by storage, read only by api + coaching. storage does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
-      "evidence": [
-        "api/routes/bridge.py:74",
-        "api/routes/bridge.py:76",
-        "controller/handlers/__init__.py:30",
-        "controller/handlers/__init__.py:35"
-      ],
-      "subject": "closet_items.image_url"
-    },
-    {
-      "class": "derived-static",
-      "severity": "one-way",
-      "title": "closet_items.source crosses a subsystem boundary and never comes back",
-      "detail": "Written by storage, read only by memory. storage does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
-      "evidence": [
-        "controller/taste_context.py:789",
-        "eura_mcp/profiles.py:246",
-        "eura_mcp/profiles.py:261",
-        "scripts/phase_a_taste_identity_test.py:314"
-      ],
-      "subject": "closet_items.source"
-    },
-    {
-      "class": "derived-static",
-      "severity": "one-way",
-      "title": "distilled_sessions.taste_signals crosses a subsystem boundary and never comes back",
-      "detail": "Written by memory, read only by mart. memory does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
-      "evidence": [
-        "scripts/user_journey_harness.py:120",
-        "services/closet/profile.py:388"
-      ],
-      "subject": "distilled_sessions.taste_signals"
-    },
-    {
-      "class": "derived-static",
-      "severity": "one-way",
-      "title": "raw_session_logs.eura_response crosses a subsystem boundary and never comes back",
-      "detail": "Written by coaching, read only by memory.",
-      "evidence": [
-        "services/memory/distillation_service.py:194"
-      ],
-      "subject": "raw_session_logs.eura_response"
-    },
-    {
-      "class": "derived-static",
-      "severity": "one-way",
-      "title": "raw_session_logs.session_id crosses a subsystem boundary and never comes back",
-      "detail": "Written by coaching, read only by memory.",
-      "evidence": [
-        "services/memory/distillation_service.py:194"
-      ],
-      "subject": "raw_session_logs.session_id"
-    },
-    {
-      "class": "derived-static",
-      "severity": "one-way",
-      "title": "raw_session_logs.turn_number crosses a subsystem boundary and never comes back",
-      "detail": "Written by coaching, read only by memory.",
-      "evidence": [
-        "services/memory/distillation_service.py:194"
-      ],
-      "subject": "raw_session_logs.turn_number"
-    },
-    {
-      "class": "derived-static",
-      "severity": "one-way",
-      "title": "raw_session_logs.user_id crosses a subsystem boundary and never comes back",
-      "detail": "Written by coaching, read only by memory.",
-      "evidence": [
-        "services/memory/distillation_service.py:194"
-      ],
-      "subject": "raw_session_logs.user_id"
-    },
-    {
-      "class": "derived-static",
-      "severity": "one-way",
-      "title": "raw_session_logs.user_turn crosses a subsystem boundary and never comes back",
-      "detail": "Written by coaching, read only by memory.",
-      "evidence": [
-        "services/memory/distillation_service.py:194"
-      ],
-      "subject": "raw_session_logs.user_turn"
-    },
-    {
-      "class": "derived-static",
-      "severity": "one-way",
-      "title": "users.gender_preference crosses a subsystem boundary and never comes back",
-      "detail": "Written by api, read only by mart + memory.",
-      "evidence": [
-        "services/closet/profile.py:364",
-        "services/memory/session_memory.py:128"
-      ],
-      "subject": "users.gender_preference"
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "api/auth.py:171",
+        "api/auth.py:208",
+        "api/models.py:337",
+        "api/routes/auth.py:396",
+        "api/routes/auth.py:523"
+      ]
     },
     {
       "class": "derived-static",
@@ -481,6 +442,16 @@
       "dated": "2026-07-21",
       "why_not_derivable": "No component exists to analyse; this is a claim about what is missing.",
       "subject": "no-cross-session-synthesis"
+    },
+    {
+      "class": "asserted",
+      "severity": "design",
+      "title": "Coaching never reads the taste signals its own sessions produce",
+      "detail": "distilled_sessions.taste_signals is written by distillation at session end and read by exactly one consumer: Mart's feed profile (services/closet/profile.py::_read_recent_distilled_signals). The coaching path never reads it \u2014 it is SELECT *-ed into the Tier-1 snapshot and never keyed, so it reaches prompt assembly and is dropped. All of that IS derived; check_column('distilled_sessions.taste_signals') shows it. What is NOT derivable is whether that is wrong. Coaching may legitimately not need a structured signal list when it already receives preference_facts, life_facts and what_worked from the same rows. Whether the conversation loop should consume its own output is a product judgement about how Eura remembers, and it belongs here rather than in a machine-found list. This previously appeared as a DERIVED 'one-way' finding alongside ten non-findings; that category has been deleted and this is where the real one landed.",
+      "owner": "CD",
+      "dated": "2026-07-22",
+      "why_not_derivable": "The absence is derived and checkable. Whether closing it would improve coaching is a design call no analyser can make.",
+      "subject": "taste-signals-not-read-by-coaching"
     },
     {
       "class": "asserted",

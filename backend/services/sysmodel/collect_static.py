@@ -396,6 +396,10 @@ class _FileWalker(ast.NodeVisitor):
         self.col_star: list[tuple[str, Ref]] = []
         self.opaque_writes: dict[str, Ref] = {}
         self.unreachable_tables: dict[str, Ref] = {}
+        # Dict-key accesses on values we could NOT prove came from a cursor. Not
+        # reads — but the place a real read HIDES when it arrives through a
+        # function argument, which is the collector's known blind spot.
+        self.keyed_reads_untainted: dict[str, list[str]] = {}
         self.func_defs: list[tuple[str, int, list[str]]] = []
         # Every name MENTIONED anywhere, not just called. `Depends(get_current_user)`
         # and `sorted(key=_rank)` are real uses; a call-only counter reported 199
@@ -599,6 +603,8 @@ class _FileWalker(ast.NodeVisitor):
             if leaf in ("get", "pop") and isinstance(node.func, ast.Attribute):
                 base = self._taint_of(node.func.value)
                 key = _string_of(node.args[0]) if node.args else None
+                if not base and key:
+                    self._note_untainted_key(key, node)
                 return self._resolve_key(base, key, node)
             # A call to a repo function whose return value we know is tainted.
             known = self.returns_taint.get(leaf) or self.my_returns.get(leaf)
@@ -609,6 +615,9 @@ class _FileWalker(ast.NodeVisitor):
         if isinstance(node, ast.Subscript):
             base = self._taint_of(node.value)
             if not base:
+                k = _string_of(node.slice)
+                if k:
+                    self._note_untainted_key(k, node)
                 return Taint()
             key = _string_of(node.slice)
             if key is None:
@@ -662,6 +671,14 @@ class _FileWalker(ast.NodeVisitor):
 
         return Taint()
 
+    def _note_untainted_key(self, key: str, node: ast.AST) -> None:
+        if self.layer != "prod" or not key or key.startswith("_"):
+            return
+        site = f"{self.rel}:{getattr(node, 'lineno', 0)}"
+        sites = self.keyed_reads_untainted.setdefault(key, [])
+        if site not in sites and len(sites) < 8:
+            sites.append(site)
+
     def _resolve_key(self, base: Taint, key: str | None, node: ast.AST) -> Taint:
         if key is None:
             return base
@@ -674,6 +691,8 @@ class _FileWalker(ast.NodeVisitor):
             # The value of a column can itself be a JSONB blob; keep the row
             # tables so a nested access doesn't silently lose provenance.
             return Taint()
+        if not base:
+            self._note_untainted_key(key, node)
         return Taint()
 
 
@@ -778,6 +797,7 @@ def collect(backend: Path) -> dict:
 
     opaque: dict[str, dict] = {}
     unreachable: dict[str, dict] = {}
+    keyed_untainted: dict[str, list[str]] = {}
     for w in walkers:
         for table, ref in w.opaque_writes.items():
             opaque.setdefault(table, asdict(ref))
@@ -787,6 +807,11 @@ def collect(backend: Path) -> dict:
         if w.layer == "prod":
             for table, ref in w.unreachable_tables.items():
                 unreachable.setdefault(table, asdict(ref))
+            for key, sites in w.keyed_reads_untainted.items():
+                acc = keyed_untainted.setdefault(key, [])
+                for site in sites:
+                    if site not in acc and len(acc) < 8:
+                        acc.append(site)
 
     for w in walkers:
         for table, col, ref in w.col_writes:
@@ -826,6 +851,7 @@ def collect(backend: Path) -> dict:
         "unregistered_migrations": unregistered_migrations(backend),
         "opaque_write_tables": opaque,
         "unreachable_tables": unreachable,
+        "keyed_reads_untainted": keyed_untainted,
         "fresh_db_tables": sorted(fresh_db_tables),
         "counts": {
             "tables": len(catalog),

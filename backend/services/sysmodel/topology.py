@@ -381,6 +381,32 @@ ASSERTED: list[Asserted] = [
         why_not_derivable="No component exists to analyse; this is a claim about what is missing.",
     ),
     Asserted(
+        key="taste-signals-not-read-by-coaching",
+        title="Coaching never reads the taste signals its own sessions produce",
+        body=(
+            "distilled_sessions.taste_signals is written by distillation at session end "
+            "and read by exactly one consumer: Mart's feed profile "
+            "(services/closet/profile.py::_read_recent_distilled_signals). The coaching "
+            "path never reads it — it is SELECT *-ed into the Tier-1 snapshot and never "
+            "keyed, so it reaches prompt assembly and is dropped. All of that IS derived; "
+            "check_column('distilled_sessions.taste_signals') shows it. "
+            "What is NOT derivable is whether that is wrong. Coaching may legitimately "
+            "not need a structured signal list when it already receives preference_facts, "
+            "life_facts and what_worked from the same rows. Whether the conversation loop "
+            "should consume its own output is a product judgement about how Eura "
+            "remembers, and it belongs here rather than in a machine-found list. "
+            "This previously appeared as a DERIVED 'one-way' finding alongside ten "
+            "non-findings; that category has been deleted and this is where the real one "
+            "landed."
+        ),
+        owner="CD",
+        dated="2026-07-22",
+        why_not_derivable=(
+            "The absence is derived and checkable. Whether closing it would improve "
+            "coaching is a design call no analyser can make."
+        ),
+    ),
+    Asserted(
         key="taste-identity-freeze",
         title="taste_identity may stop evolving after early sessions — UNRESOLVED",
         body=(

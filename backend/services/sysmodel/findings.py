@@ -51,45 +51,59 @@ def derive_static(static: dict) -> list[dict]:
                 f" It IS pulled into scope by a SELECT * in {_fmt(star)} and then never keyed — reachable is not read."
             )
         detail += " " + _CANDIDATE_CAVEAT
+
+        # POINT AT THE BLIND SPOT THAT PRODUCES THE FALSE POSITIVES.
+        # `items_worn` was reported write-only while genuinely rendering in the
+        # coaching prompt, because the read arrives through a function ARGUMENT
+        # (`s.get("items_worn")` where `s` came from a dict parameter) and
+        # argument taint is not tracked. Saying "candidate, not proof" was not
+        # enough on its own — it told the reader to be careful without telling
+        # them where to look. Naming the exact site turns a caveat into a lead.
+        suspects = (static.get("keyed_reads_untainted") or {}).get(info["column"]) or []
+        evidence = [f"{w['file']}:{w['line']}" for w in info["writers"]][:4]
+        if suspects:
+            detail += (
+                f" ⚠️ The name is read as a dict key at {', '.join(suspects[:3])}"
+                f"{' and elsewhere' if len(suspects) > 3 else ''}. If any of those values "
+                "originate from this column via a function argument, the column IS read and "
+                "this finding is false — check there FIRST."
+            )
+            evidence += [f"possible arg-read: {s}" for s in suspects[:3]]
+
         out.append(
             {
                 "class": "derived-static",
                 "severity": "write-only",
                 "title": f"{key} is written and never read",
                 "detail": detail,
-                "evidence": [f"{w['file']}:{w['line']}" for w in info["writers"]][:4],
+                "evidence": evidence,
                 "subject": key,
                 "candidate_only": True,
+                "possible_arg_reads": suspects[:6],
             }
         )
 
-    # 2. Cross-subsystem consumption mismatch: the producer's own subsystem never
-    #    reads it back, but another subsystem does. This is how
-    #    distilled_sessions.taste_signals surfaces — a column that looks alive
-    #    globally while being dead to the loop that produced it.
-    for key, info in sorted(columns.items()):
-        written, read = info["written_by"], info["read_by"]
-        if not written or not read:
-            continue
-        if set(written) & set(read):
-            continue
-        star = set(info["star_only_in"]) & set(written)
-        note = ""
-        if star:
-            note = (
-                f" {_fmt(sorted(star))} does SELECT * it into scope and never keys it, "
-                "so it looks consumed at a glance and is not."
-            )
-        out.append(
-            {
-                "class": "derived-static",
-                "severity": "one-way",
-                "title": f"{key} crosses a subsystem boundary and never comes back",
-                "detail": (f"Written by {_fmt(written)}, read only by {_fmt(read)}.{note}"),
-                "evidence": [f"{r['file']}:{r['line']}" for r in info["readers"]][:4],
-                "subject": key,
-            }
-        )
+    # 2. REMOVED — "one-way": written by one subsystem, read only by another.
+    #
+    # It produced ELEVEN findings and exactly ONE was real
+    # (distilled_sessions.taste_signals). The other ten were `closet_items.source`
+    # written by storage and read by memory, or the five `raw_session_logs`
+    # columns written by coaching and read by memory — which is not a defect, it
+    # is a description of layered software. Writer != reader is the normal case.
+    #
+    # I tried to narrow it rather than delete it: "SELECT *-ed into one subsystem
+    # and never keyed there, while another subsystem reads it deliberately" — the
+    # exact shape of taste_signals. That rule produces SEVENTY findings, because
+    # `SELECT *` is used liberally here and a storage layer touches everything.
+    # Measured before shipping; worse than what it replaced.
+    #
+    # So there is no rule. taste_signals was found by looking, not by a heuristic
+    # that generalises, and dressing one lucky hit up as a category made ten
+    # non-findings look like analysis. A finding class that is 91% noise trains
+    # people to skim past the 9% — which is the failure this model exists to end.
+    # It survives as an ASSERTED finding in topology.py, owned and dated, because
+    # "coaching should arguably consume the taste signals its own sessions
+    # produce" is a design judgement and always was.
 
     # 3. Phantoms — read with no writer we can see.
     for key, info in sorted(columns.items()):

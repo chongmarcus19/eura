@@ -43,11 +43,60 @@ _EMPTY_DRIVEN = {
 }
 
 
-def generate(static_only: bool = False, out_dir: Path = OUT_DIR, user_id: str | None = None) -> Path:
+def committed_driven(out_dir: Path = OUT_DIR) -> dict | None:
+    """The driven capture already committed beside the page, if there is one.
+
+    WHY THIS EXISTS — A LANDMINE IN A DOCUMENTED PROCEDURE.
+    `--static-only` used to substitute an EMPTY driven payload, so running the
+    command every kickoff prompt tells you to run silently deleted the driven half
+    of the artifact: 3 findings to 0, cost and drop reasons gone. And `--check`
+    could not catch it, BY CONSTRUCTION — it deliberately compares only the static
+    half, because gating on live LLM output would be flaky. So the one guard we
+    have was blind to it and the change would have shipped green. Reported from a
+    real build (eura-board #105) after it happened.
+
+    A static-only run says "I did not measure the driven half", which is not the
+    same as "the driven half is empty" — the model insists on that distinction
+    everywhere else, and got it wrong about itself.
+
+    Falls back to the copy embedded in index.html so an artifact generated before
+    driven.json existed still round-trips.
+    """
+    sidecar = out_dir / "driven.json"
+    if sidecar.exists():
+        try:
+            return json.loads(sidecar.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            pass
+
+    page = out_dir / "index.html"
+    if page.exists():
+        text = page.read_text(encoding="utf-8", errors="replace")
+        marker = '<script id="model" type="application/json">'
+        start = text.find(marker)
+        if start != -1:
+            end = text.find("</script>", start)
+            if end != -1:
+                try:
+                    return json.loads(text[start + len(marker) : end]).get("driven")
+                except json.JSONDecodeError:
+                    pass
+    return None
+
+
+def generate(
+    static_only: bool = False,
+    out_dir: Path = OUT_DIR,
+    user_id: str | None = None,
+    drop_driven: bool = False,
+) -> Path:
     static = collect_static.collect(BACKEND)
 
     if static_only:
-        driven = dict(_EMPTY_DRIVEN)
+        # PRESERVE what was captured, rather than blanking it. Dropping the arc
+        # has to be asked for explicitly.
+        carried = None if drop_driven else committed_driven(out_dir)
+        driven = carried if carried else dict(_EMPTY_DRIVEN)
     else:
         from services.sysmodel import collect_driven
 
@@ -133,6 +182,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="fail if the committed model no longer matches the code (CI gate; writes nothing)",
     )
+    parser.add_argument(
+        "--drop-driven",
+        action="store_true",
+        help="with --static-only, DISCARD the committed driven arc instead of carrying it forward",
+    )
     parser.add_argument("--out", type=Path, default=OUT_DIR)
     parser.add_argument("--user-id", default=None, help="driven-run user; must start with test_sysmodel_")
     args = parser.parse_args(argv)
@@ -142,7 +196,12 @@ def main(argv: list[str] | None = None) -> int:
         print(report)
         return 0 if ok else 1
 
-    path = generate(static_only=args.static_only, out_dir=args.out, user_id=args.user_id)
+    path = generate(
+        static_only=args.static_only,
+        out_dir=args.out,
+        user_id=args.user_id,
+        drop_driven=args.drop_driven,
+    )
     model = json.loads((args.out / "findings.json").read_text())
     print(
         f"wrote {path}\n"

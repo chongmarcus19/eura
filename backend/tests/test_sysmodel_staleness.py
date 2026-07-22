@@ -170,3 +170,74 @@ def test_artifact_states_the_driven_arc_s_age_on_its_face():
     assert "No driven arc in this build" in page, (
         "a static-only build must say the driven half is ABSENT, not imply it was empty"
     )
+
+
+# ---------------------------------------------------------------------------
+# The driven arc must survive a static-only regeneration
+# ---------------------------------------------------------------------------
+
+
+def test_static_only_preserves_a_committed_driven_arc(tmp_path):
+    """`--static-only` used to DELETE the driven half. It was a landmine.
+
+    Every kickoff prompt tells people to run that command after a code change.
+    It substituted an empty driven payload, so following the documented procedure
+    silently took the artifact from 3 driven findings to 0 — and `--check` could
+    not catch it, by construction, because it deliberately compares only the
+    static half. The one guard we had was blind to it and it shipped green
+    (eura-board #105).
+    """
+    for name in ("static.json", "findings.json", "driven.json", "index.html"):
+        src = MODEL_DIR / name
+        if src.exists():
+            (tmp_path / name).write_text(src.read_text())
+
+    before = json.loads((tmp_path / "findings.json").read_text())["derived_driven"]
+    assert before, "fixture needs a committed driven arc to be meaningful"
+
+    generate.generate(static_only=True, out_dir=tmp_path)
+
+    after = json.loads((tmp_path / "findings.json").read_text())["derived_driven"]
+    assert after == before, "a static-only regeneration must not touch the driven half"
+
+
+def test_dropping_the_driven_arc_has_to_be_asked_for(tmp_path):
+    """Discarding a capture is legitimate — it just must never be the default."""
+    for name in ("static.json", "findings.json", "driven.json", "index.html"):
+        src = MODEL_DIR / name
+        if src.exists():
+            (tmp_path / name).write_text(src.read_text())
+
+    generate.generate(static_only=True, out_dir=tmp_path, drop_driven=True)
+    after = json.loads((tmp_path / "findings.json").read_text())["derived_driven"]
+    assert after == [], "--drop-driven should do what it says"
+
+
+def test_driven_capture_is_recoverable_from_an_artifact_with_no_sidecar(tmp_path):
+    """Artifacts generated before driven.json existed must still round-trip.
+
+    Otherwise the fix only works for artifacts created after the fix, which is
+    the wrong half of the problem.
+    """
+    (tmp_path / "index.html").write_text((MODEL_DIR / "index.html").read_text())
+    recovered = generate.committed_driven(tmp_path)
+    assert recovered and recovered.get("turn_count"), "should have parsed the embedded model"
+
+
+def test_write_only_findings_point_at_possible_function_argument_reads():
+    """The caveat alone was not enough — it needed to name a place to look.
+
+    `items_worn` was reported write-only while genuinely rendering in the
+    coaching prompt, because the read arrives through a dict passed as a function
+    argument and argument taint is not tracked. "Candidate, not proof" told the
+    reader to be careful without telling them where; the finding now carries the
+    sites where that name is read as a dict key.
+    """
+    findings_data = json.loads((MODEL_DIR / "findings.json").read_text())
+    hinted = [
+        f for f in findings_data["derived_static"] if f["severity"] == "write-only" and f.get("possible_arg_reads")
+    ]
+    assert hinted, "no write-only finding carries an argument-read lead"
+    for f in hinted:
+        assert "check there FIRST" in f["detail"]
+        assert any(e.startswith("possible arg-read:") for e in f["evidence"])
