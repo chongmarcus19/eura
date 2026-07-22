@@ -156,13 +156,24 @@ def reinforce_term_meta(
     if not isinstance(existing, dict):
         return build_term_meta(source, now, session)
 
+    if not attested:
+        # The user re-asserted NOTHING this turn — the extractor simply echoed a term that
+        # was already stored (usually because Eura said it herself). So NOTHING about the
+        # term's provenance may change: not the count, not the timestamps, and critically
+        # not the SOURCE. Letting `source` drift here was a live-caught bug: an onboarding
+        # positive ("navy") re-emitted after Eura mentioned it flipped source
+        # onboarding_quiz -> conversation, which stripped it of POSITIVE_FLOOR_SOURCES and
+        # silently demoted it from core (0.85) to considering (0.75) — eroding exactly the
+        # session-1 signal #76 exists to protect, using Eura's own words as the lever.
+        return dict(existing)
+
     prior_mentions = existing.get("mentions")
     mentions = int(prior_mentions) if isinstance(prior_mentions, int) and prior_mentions > 0 else 1
 
     prior_session = existing.get("last_session")
     new_session = str(session) if session else None
     # Unknown session on either side => treat as the same session and don't count it.
-    if attested and new_session and prior_session and new_session != prior_session:
+    if new_session and prior_session and new_session != prior_session:
         mentions += 1
 
     incoming_base = base_confidence(source)
@@ -185,11 +196,8 @@ def reinforce_term_meta(
         "source": winning_source,
         "base": base,
         "mentions": mentions,
-        # An unattested write must not move `last_stated`/`last_session` either. Advancing
-        # the session pointer on an echo would make the NEXT genuine re-statement in that
-        # same session look like a repeat and get skipped.
-        "last_stated": now.isoformat() if attested else existing.get("last_stated", now.isoformat()),
-        "last_session": (new_session or prior_session) if attested else prior_session,
+        "last_stated": now.isoformat(),
+        "last_session": new_session or prior_session,
     }
 
 

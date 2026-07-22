@@ -173,6 +173,32 @@ def test_an_unattested_reinforcement_does_not_count():
     assert echoed["confidence"] == 0.75
 
 
+def test_an_unattested_echo_cannot_rewrite_a_terms_source():
+    """Live-caught regression. Eura says "navy or olive"; the extractor re-emits them with
+    source=conversation; the tie-break handed the newer source the label, which stripped
+    the onboarding provenance. That silently demoted the user's own onboarding pick out of
+    the #76 core floor. An echo re-asserts nothing, so it changes nothing."""
+    onboarded = build_term_meta(SOURCE_ONBOARDING_QUIZ, NOW, ONBOARDING_SESSION)
+    echoed = reinforce_term_meta(
+        onboarded, SOURCE_CONVERSATION, NOW + timedelta(days=1), "live-session", attested=False
+    )
+    assert echoed["source"] == SOURCE_ONBOARDING_QUIZ
+    assert echoed["base"] == 0.75
+    assert echoed["mentions"] == 1
+
+
+def test_an_echo_cannot_demote_an_onboarding_positive_out_of_core():
+    """The same regression stated as the product invariant it protects: an onboarding
+    positive stays CORE no matter how often Eura mentions it back."""
+    from services.taste.confidence import positive_confidence, tier_for
+
+    meta = build_term_meta(SOURCE_ONBOARDING_QUIZ, NOW, ONBOARDING_SESSION)
+    assert tier_for(positive_confidence(meta)) == "high"
+    for i in range(4):  # Eura keeps bringing it up; the user never re-states it
+        meta = reinforce_term_meta(meta, SOURCE_CONVERSATION, NOW + timedelta(days=i), f"s{i}", attested=False)
+    assert tier_for(positive_confidence(meta)) == "high"
+
+
 def test_an_unattested_reinforcement_does_not_advance_the_session_pointer():
     """If the echo moved last_session, the user's NEXT genuine re-statement in that same
     session would look like a repeat and be skipped."""
