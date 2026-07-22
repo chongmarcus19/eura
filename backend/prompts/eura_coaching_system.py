@@ -1331,11 +1331,16 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
             recent = [legacy]
 
     def _fmt_list(raw):
+        # Blank entries are dropped, not rendered. Each caller below gates its label on this
+        # list being non-empty, so a present-but-blank value ("", "   ", [""], ["", None]) used
+        # to produce a dangling label with nothing after it — "Decided:" alone on its line.
+        # Only None was filtered, so an empty string survived and counted as content.
+        # Surviving strings pass through exactly as-is: this drops entries, it does not trim them.
         if isinstance(raw, str):
-            return [raw]
-        if isinstance(raw, list):
-            return [str(i) for i in raw if i is not None]
-        return []
+            raw = [raw]
+        if not isinstance(raw, list):
+            return []
+        return [str(i) for i in raw if i is not None and str(i).strip()]
 
     if recent:
         session_blocks = []

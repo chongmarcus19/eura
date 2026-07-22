@@ -99,17 +99,17 @@ def test_prior_decisions_are_not_the_in_session_fsm_key():
     assert _DECISION in out
 
 
-@pytest.mark.parametrize("raw", [None, [], {}])
+@pytest.mark.parametrize("raw", [None, [], {}, ""])
 def test_session_without_decisions_renders_no_empty_label(raw):
     """Additive only — a session with nothing decided must not gain a dangling label.
 
-    A bare empty STRING is deliberately not in this list. `_fmt_list("")` returns `[""]`,
-    which is truthy, so it renders a dangling "Decided:" — but that is pre-existing shared
-    behaviour, not something this change introduced: `what_worked=""` renders a dangling
-    "What worked:" on main today, as do the other two sibling fields. This field is wired
-    exactly like its three neighbours on purpose. Distillation always writes decisions_made
-    as a JSON list (json.dumps of a list, column default '[]'), so the case is unreachable
-    in production; fixing it would mean editing shared code adjacent to this change.
+    The bare empty STRING was originally excluded here: `_fmt_list("")` returned `[""]`,
+    which is truthy, so it rendered a dangling "Decided:". That was pre-existing shared
+    behaviour rather than something this wiring introduced — `what_worked=""` did the same
+    on main, as did the other two sibling fields — so this field was deliberately left
+    consistent with its neighbours instead of being fixed adjacent to an unrelated change.
+    `_fmt_list` now drops blank entries for all five fields, so the case is covered and the
+    parameter is back. The full matrix lives in test_prior_session_blank_entries.py.
     """
     out = _prompt([_session(decisions_made=raw)])
     assert "Decided:" not in out
