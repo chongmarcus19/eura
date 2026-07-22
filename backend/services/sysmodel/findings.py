@@ -1,0 +1,265 @@
+"""Findings — split by HOW THEY WERE FOUND, never merged.
+
+Board #81 is the whole reason this module is separate from the renderer. Static
+analysis reads code that exists. It can find "this pipe goes nowhere"; it cannot
+find "this building needs a second staircase." If the artifact rendered both
+identically, a reader would assume every finding was derived from live code —
+and this model exists to end exactly that failure.
+
+Three classes, and the renderer must keep them visually distinct:
+
+  DERIVED-STATIC  machine-found in the code. Regenerates. Trustworthy.
+  DERIVED-DRIVEN  observed in a real captured run. True of THAT run — an absence
+                  here is never evidence of a dead edge.
+  ASSERTED        human judgement, dated, owned. See topology.ASSERTED.
+"""
+
+from __future__ import annotations
+
+from services.sysmodel.topology import ASSERTED
+
+
+def _fmt(subsystems: list[str]) -> str:
+    return " + ".join(subsystems) if subsystems else "nothing"
+
+
+# Board #88/#89. The taint pass does not track reads that arrive through a
+# function ARGUMENT, so it under-reports reads by design — a missed read shows up
+# as write-only and gets checked, whereas an invented one would hide a dead
+# column forever. The direction is deliberate, but it means a write-only verdict
+# is a high-recall CANDIDATE, not a proof. The caveat rides on every such finding
+# rather than sitting in a methodology note nobody reads at the moment they are
+# about to delete a column on this artifact's authority.
+_CANDIDATE_CAVEAT = "CANDIDATE — verify before removal; reads arriving through a function argument are not tracked."
+
+
+def derive_static(static: dict) -> list[dict]:
+    """Every finding here is a fact about code that exists on this commit."""
+    out: list[dict] = []
+    columns = static["columns"]
+
+    # 1. Write-only columns — the highest-value cell, and the one no driven run
+    #    can ever produce.
+    write_only = [
+        (key, info) for key, info in columns.items() if info["verdict"] == "write_only" and info["written_by"]
+    ]
+    for key, info in sorted(write_only):
+        star = info["star_only_in"]
+        detail = f"Written by {_fmt(info['written_by'])}; no production reader anywhere."
+        if star:
+            detail += (
+                f" It IS pulled into scope by a SELECT * in {_fmt(star)} and then never keyed — reachable is not read."
+            )
+        detail += " " + _CANDIDATE_CAVEAT
+        out.append(
+            {
+                "class": "derived-static",
+                "severity": "write-only",
+                "title": f"{key} is written and never read",
+                "detail": detail,
+                "evidence": [f"{w['file']}:{w['line']}" for w in info["writers"]][:4],
+                "subject": key,
+                "candidate_only": True,
+            }
+        )
+
+    # 2. Cross-subsystem consumption mismatch: the producer's own subsystem never
+    #    reads it back, but another subsystem does. This is how
+    #    distilled_sessions.taste_signals surfaces — a column that looks alive
+    #    globally while being dead to the loop that produced it.
+    for key, info in sorted(columns.items()):
+        written, read = info["written_by"], info["read_by"]
+        if not written or not read:
+            continue
+        if set(written) & set(read):
+            continue
+        star = set(info["star_only_in"]) & set(written)
+        note = ""
+        if star:
+            note = (
+                f" {_fmt(sorted(star))} does SELECT * it into scope and never keys it, "
+                "so it looks consumed at a glance and is not."
+            )
+        out.append(
+            {
+                "class": "derived-static",
+                "severity": "one-way",
+                "title": f"{key} crosses a subsystem boundary and never comes back",
+                "detail": (f"Written by {_fmt(written)}, read only by {_fmt(read)}.{note}"),
+                "evidence": [f"{r['file']}:{r['line']}" for r in info["readers"]][:4],
+                "subject": key,
+            }
+        )
+
+    # 3. Phantoms — read with no writer we can see.
+    for key, info in sorted(columns.items()):
+        if info["verdict"] == "phantom":
+            out.append(
+                {
+                    "class": "derived-static",
+                    "severity": "phantom",
+                    "title": f"{key} is read but nothing writes it",
+                    "detail": (
+                        f"Read by {_fmt(info['read_by'])}; no production writer. Either it is "
+                        "always empty, or it is populated outside this codebase."
+                    ),
+                    "evidence": [f"{r['file']}:{r['line']}" for r in info["readers"]][:4],
+                    "subject": key,
+                }
+            )
+
+    # 4. Does any subsystem read NOTHING the user produced? Derives the
+    #    memory -> knowledge absence that board #80 filed as human judgement.
+    readers_by_subsystem: dict[str, int] = {}
+    for info in columns.values():
+        for sub in info["read_by"]:
+            readers_by_subsystem[sub] = readers_by_subsystem.get(sub, 0) + 1
+    if not readers_by_subsystem.get("knowledge"):
+        out.append(
+            {
+                "class": "derived-static",
+                "severity": "no-feedback",
+                "title": "The knowledge layer reads zero user columns",
+                "detail": (
+                    f"Across all {len(static['schema'])} tables, no file in services/fashion/ "
+                    "reads a single user-owned column. Knowledge flows one way — corpus into the prompt — "
+                    "and nothing a user says can ever shape what gets curated. This is the "
+                    "machine-checkable half of the 'no memory -> knowledge feedback' gap."
+                ),
+                "evidence": ["services/fashion/ (no cursor-derived column reads)"],
+                "subject": "knowledge",
+            }
+        )
+
+    # 5. Orphan functions, prod layer only.
+    orphans = [f for f in static["functions"].values() if f["verdict"] == "orphan" and f["layer"] == "prod"]
+    if orphans:
+        by_sub: dict[str, int] = {}
+        for f in orphans:
+            by_sub[f["subsystem"]] = by_sub.get(f["subsystem"], 0) + 1
+        out.append(
+            {
+                "class": "derived-static",
+                "severity": "orphan",
+                "title": f"{len(orphans)} production functions are defined and never referenced",
+                "detail": (
+                    "Concentrated in "
+                    + ", ".join(f"{k} ({v})" for k, v in sorted(by_sub.items(), key=lambda x: -x[1])[:4])
+                    + ". Most sit in the dormant generation / compatibility / visualization "
+                    "surfaces CLAUDE.md already marks as gated off, which is corroboration "
+                    "rather than news — but the list is the current one, not a remembered one."
+                ),
+                "evidence": [f"{f['file']}:{f['line']} {f['name']}" for f in orphans[:6]],
+                "subject": "functions",
+            }
+        )
+
+    if static.get("unregistered_migrations"):
+        out.append(
+            {
+                "class": "derived-static",
+                "severity": "schema",
+                "title": "Migrations on disk that api/main.py never runs",
+                "detail": (
+                    "These are not in the `migration_files` list, so a fresh database "
+                    "never gets them. Anything depending on their tables works only "
+                    "where someone applied them by hand."
+                ),
+                "evidence": static["unregistered_migrations"],
+                "subject": "migrations",
+            }
+        )
+
+    return out
+
+
+def derive_driven(driven: dict) -> list[dict]:
+    """Facts about the captured run. Scoped to it, and labelled as such."""
+    out: list[dict] = []
+    turns = [t for s in driven.get("sessions", []) for t in s.get("turns", [])]
+    if not turns:
+        return out
+
+    # Drop reasons, tallied across the arc.
+    for stage in driven.get("stages", []):
+        if not stage.get("drop_reasons"):
+            continue
+        reasons = ", ".join(f"{k} x{v}" for k, v in sorted(stage["drop_reasons"].items()))
+        out.append(
+            {
+                "class": "derived-driven",
+                "severity": "drop",
+                "title": f"stage={stage['stage']} dropped work on this arc",
+                "detail": (
+                    f"{reasons}. Over {stage['hits']} hits. A drop is not automatically a "
+                    "bug — a gate declining is also a drop — but every one is a place where "
+                    "data stopped moving."
+                ),
+                "evidence": [f"[PIPELINE] stage={stage['stage']}"],
+                "subject": stage["stage"],
+            }
+        )
+
+    # Cost.
+    slow = [s for s in driven.get("stages", []) if (s.get("latency_ms_max") or 0) >= 1000]
+    if slow:
+        out.append(
+            {
+                "class": "derived-driven",
+                "severity": "cost",
+                "title": "Where the wall-clock actually goes",
+                "detail": "; ".join(
+                    f"{s['stage']} median {s['latency_ms_median']}ms / max {s['latency_ms_max']}ms"
+                    for s in sorted(slow, key=lambda s: -(s.get("latency_ms_max") or 0))
+                )
+                + f". Slowest single turn end-to-end: {driven.get('wall_ms_max')}ms.",
+                "evidence": [f"driven arc, {driven.get('turn_count')} turns"],
+                "subject": "cost",
+            }
+        )
+
+    # Tier-2 recall never firing across the arc.
+    if turns and not any(t.get("prompt_has_episodic_recall") for t in turns):
+        out.append(
+            {
+                "class": "derived-driven",
+                "severity": "unexercised",
+                "title": "Tier-2 episodic recall did not fire on any turn of this arc",
+                "detail": (
+                    f"Across {len(turns)} turns spanning two sessions — including a turn "
+                    "explicitly phrased as a callback to the previous session — "
+                    "prompt_has_episodic_recall stayed False. Tier-2 is trigger-gated, so "
+                    "this may be the gate working as designed. It is NOT evidence the path "
+                    "is dead: statically it is wired. It is evidence that a two-session arc "
+                    "does not reach it, which is worth knowing before the Wednesday arcs."
+                ),
+                "evidence": ["prompt_has_episodic_recall=False on every captured turn"],
+                "subject": "tier2",
+            }
+        )
+
+    return out
+
+
+def asserted() -> list[dict]:
+    return [
+        {
+            "class": "asserted",
+            "severity": "design",
+            "title": a.title,
+            "detail": a.body,
+            "owner": a.owner,
+            "dated": a.dated,
+            "why_not_derivable": a.why_not_derivable,
+            "subject": a.key,
+        }
+        for a in ASSERTED
+    ]
+
+
+def all_findings(static: dict, driven: dict) -> dict:
+    return {
+        "derived_static": derive_static(static),
+        "derived_driven": derive_driven(driven),
+        "asserted": asserted(),
+    }

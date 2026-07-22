@@ -1,0 +1,7019 @@
+{
+  "counts": {
+    "tables": 28,
+    "columns": 289,
+    "files_parsed": 514
+  },
+  "schema": {
+    "users": {
+      "columns": [
+        "apple_id",
+        "color_palette",
+        "color_palette_completed_at",
+        "colors_i_like",
+        "created_at",
+        "dials_initialized_at",
+        "dials_last_updated",
+        "dials_source",
+        "email",
+        "gender_preference",
+        "google_id",
+        "known_facts",
+        "mart_state",
+        "name",
+        "onboarding_completed_at",
+        "outfit_feedback_count",
+        "password_hash",
+        "pinterest_connected_at",
+        "preferences",
+        "style_dials",
+        "taste_identity",
+        "updated_at",
+        "user_id"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "closet_items": {
+      "columns": [
+        "brand",
+        "category",
+        "color",
+        "confidence",
+        "created_at",
+        "display_image_data",
+        "display_image_url",
+        "formality",
+        "image_data",
+        "image_embedding",
+        "image_url",
+        "is_favorite",
+        "is_signature_candidate",
+        "item_id",
+        "item_type",
+        "last_referenced_at",
+        "last_worn_date",
+        "layer_position",
+        "lifecycle_state",
+        "material",
+        "name",
+        "notes",
+        "purchase_date",
+        "purchase_price",
+        "season",
+        "semantic_data",
+        "signature_confidence",
+        "signature_source",
+        "size",
+        "source",
+        "style",
+        "subcategory",
+        "tags",
+        "text_embedding",
+        "updated_at",
+        "user_id",
+        "wear_count"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "outfits": {
+      "columns": [
+        "context",
+        "created_at",
+        "detail_image",
+        "event",
+        "is_favorite",
+        "is_generated",
+        "last_worn_date",
+        "name",
+        "notes",
+        "outfit_id",
+        "preview_image",
+        "rating",
+        "reasoning",
+        "score",
+        "season",
+        "tags",
+        "updated_at",
+        "user_id",
+        "wear_count",
+        "weather"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "outfit_items": {
+      "columns": [
+        "item_id",
+        "layer_role",
+        "outfit_id",
+        "position"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "outfit_feedback": {
+      "columns": [
+        "action",
+        "context",
+        "created_at",
+        "id",
+        "outfit_id",
+        "outfit_traits",
+        "user_dials_snapshot",
+        "user_id"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "scheduled_outfits": {
+      "columns": [
+        "created_at",
+        "notes",
+        "occasion",
+        "outfit_id",
+        "schedule_id",
+        "scheduled_date",
+        "user_id"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "refresh_tokens": {
+      "columns": [
+        "created_at",
+        "expires_at",
+        "revoked",
+        "token_hash",
+        "token_id",
+        "user_id"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "password_reset_tokens": {
+      "columns": [
+        "created_at",
+        "expires_at",
+        "token_hash",
+        "token_id",
+        "used",
+        "user_id"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "conversations": {
+      "columns": [
+        "context",
+        "conversation_id",
+        "ended_at",
+        "started_at",
+        "user_id"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "conversation_messages": {
+      "columns": [
+        "actions",
+        "attachments",
+        "content",
+        "conversation_id",
+        "message_id",
+        "role",
+        "suggestions",
+        "timestamp"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "mart_bookmarks": {
+      "columns": [
+        "created_at",
+        "product_data",
+        "product_id",
+        "user_id"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "mart_events": {
+      "columns": [
+        "created_at",
+        "event_id",
+        "event_type",
+        "product_id",
+        "user_id"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "outfit_generations": {
+      "columns": [
+        "action_at",
+        "generation_context",
+        "id",
+        "outfit_items",
+        "outfit_metadata",
+        "saved_outfit_id",
+        "shown_at",
+        "user_action",
+        "user_id"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "brands": {
+      "columns": [
+        "brand_id",
+        "category",
+        "created_at",
+        "logo_url",
+        "name",
+        "name_lower"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "user_memories": {
+      "columns": [
+        "confidence",
+        "content",
+        "created_at",
+        "id",
+        "memory_type",
+        "metadata",
+        "source",
+        "updated_at",
+        "user_id"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "rate_limit_buckets": {
+      "columns": [
+        "bucket_ts",
+        "hit_count",
+        "key"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "daily_snaps": {
+      "columns": [
+        "created_at",
+        "id",
+        "items_added",
+        "user_id"
+      ],
+      "defined_in": "services/storage/schema.sql"
+    },
+    "item_compatibility": {
+      "columns": [
+        "boldness_compat",
+        "co_occurrence",
+        "composite_score",
+        "formality_compat",
+        "item_a_id",
+        "item_b_id",
+        "layer_a",
+        "layer_b",
+        "occasion_overlap",
+        "pattern_compat",
+        "same_layer",
+        "style_fit",
+        "tone_compat",
+        "updated_at",
+        "user_id",
+        "user_override",
+        "visual_similarity"
+      ],
+      "defined_in": "migrations/005_add_compatibility_graph.sql"
+    },
+    "waitlist_subscribers": {
+      "columns": [
+        "created_at",
+        "email",
+        "id"
+      ],
+      "defined_in": "migrations/008_add_waitlist.sql"
+    },
+    "user_style_dna": {
+      "columns": [
+        "cluster_count",
+        "color_preferences",
+        "confidence",
+        "created_at",
+        "dislikes_constraints",
+        "embedding",
+        "item_count",
+        "last_synced_at",
+        "recent_outcomes_summary",
+        "source",
+        "style_preferences",
+        "updated_at",
+        "user_id"
+      ],
+      "defined_in": "migrations/009_add_user_style_dna.sql"
+    },
+    "outfit_outcomes": {
+      "columns": [
+        "created_at",
+        "id",
+        "notes",
+        "outcome",
+        "outcome_date",
+        "outfit_id",
+        "rejection_reason",
+        "user_id"
+      ],
+      "defined_in": "migrations/010_add_outfit_outcomes.sql"
+    },
+    "raw_session_logs": {
+      "columns": [
+        "camera_active",
+        "eura_response",
+        "fsm_state",
+        "id",
+        "session_id",
+        "timestamp",
+        "turn_number",
+        "user_id",
+        "user_turn"
+      ],
+      "defined_in": "migrations/028_raw_session_logs.sql"
+    },
+    "distilled_sessions": {
+      "columns": [
+        "decisions_made",
+        "distilled_at",
+        "id",
+        "items_worn",
+        "life_facts",
+        "occasion",
+        "outcome",
+        "preference_facts",
+        "session_embedding",
+        "session_id",
+        "taste_signals",
+        "user_id",
+        "what_worked"
+      ],
+      "defined_in": "migrations/029_distilled_sessions.sql"
+    },
+    "product_library": {
+      "columns": [
+        "active",
+        "affiliate_url",
+        "attributes",
+        "brand",
+        "category",
+        "color",
+        "created_at",
+        "currency",
+        "display_image_data",
+        "formality",
+        "id",
+        "image_embedding",
+        "image_url",
+        "item_type",
+        "last_seen_at",
+        "material",
+        "merchant",
+        "name",
+        "price",
+        "season",
+        "semantic_data",
+        "source_type",
+        "style",
+        "subcategory",
+        "tags",
+        "text_embedding",
+        "times_shown",
+        "updated_at"
+      ],
+      "defined_in": "migrations/033_add_product_library.sql"
+    },
+    "sandbox_state": {
+      "columns": [
+        "payload",
+        "slug",
+        "updated_at"
+      ],
+      "defined_in": "migrations/050_sandbox_state.sql"
+    },
+    "pinterest_connections": {
+      "columns": [
+        "access_token",
+        "connection_id",
+        "created_at",
+        "last_sync_error",
+        "last_synced_at",
+        "mira_board_id",
+        "onboarding_completed",
+        "onboarding_status",
+        "pins_scanned_count",
+        "pinterest_user_id",
+        "pinterest_username",
+        "refresh_token",
+        "sync_enabled",
+        "token_expires_at",
+        "updated_at",
+        "user_id"
+      ],
+      "defined_in": "migrations/003_pinterest_taste_profile.sql"
+    },
+    "pinterest_board_scans": {
+      "columns": [
+        "board_id",
+        "board_name",
+        "fashion_confidence",
+        "pins_failed",
+        "pins_scanned",
+        "scan_id",
+        "scanned_at",
+        "user_id"
+      ],
+      "defined_in": "migrations/003_pinterest_taste_profile.sql"
+    },
+    "style_signals": {
+      "columns": [
+        "attributes",
+        "created_at",
+        "pin_id",
+        "signal_id",
+        "source",
+        "thumbnail",
+        "user_id"
+      ],
+      "defined_in": "migrations/003_pinterest_taste_profile.sql"
+    }
+  },
+  "columns": {
+    "users.apple_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:199",
+        "api/models.py:241"
+      ],
+      "readers": [
+        "api/models.py:160"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.color_palette": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "mart",
+        "memory",
+        "other"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:509",
+        "eura_mcp/profiles.py:331"
+      ],
+      "readers": [
+        "api/models.py:474",
+        "api/models.py:486",
+        "services/closet/profile.py:432",
+        "services/memory/session_memory.py:115",
+        "services/outfit_candidates/preferences.py:92",
+        "services/outfit_candidates/preferences.py:95"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.color_palette_completed_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:709"
+      ],
+      "readers": [
+        "api/models.py:592"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.colors_i_like": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:567"
+      ],
+      "readers": [
+        "api/models.py:533",
+        "api/models.py:546"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.created_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "storage"
+      ],
+      "star_only_in": [
+        "memory"
+      ],
+      "writers": [
+        "api/models.py:72",
+        "api/models.py:199",
+        "scripts/seed_test_data.py:89",
+        "scripts/user_journey_harness.py:84"
+      ],
+      "readers": [
+        "api/models.py:72",
+        "api/models.py:109",
+        "api/models.py:126",
+        "api/models.py:143",
+        "api/models.py:160",
+        "api/models.py:199",
+        "api/models.py:281",
+        "scripts/test_collage_quality.py:220",
+        "scripts/test_inspo_routes.py:65",
+        "scripts/test_outfit_candidates.py:353",
+        "services/storage/admin.py:144"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.dials_initialized_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:443"
+      ],
+      "readers": [
+        "api/models.py:385"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.dials_last_updated": {
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:443"
+      ],
+      "readers": [],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.dials_source": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:443"
+      ],
+      "readers": [
+        "api/models.py:385",
+        "api/models.py:406"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.email": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:72",
+        "api/models.py:199",
+        "eura_mcp/profiles.py:192",
+        "scripts/seed_test_data.py:89",
+        "scripts/user_journey_harness.py:84"
+      ],
+      "readers": [
+        "api/models.py:55",
+        "api/models.py:72",
+        "api/models.py:109",
+        "api/models.py:126",
+        "api/models.py:143",
+        "api/models.py:160",
+        "api/models.py:186",
+        "api/models.py:199",
+        "api/models.py:281",
+        "scripts/reset_mart_drop.py:43",
+        "scripts/reset_mart_drop.py:45",
+        "scripts/seed_test_data.py:51"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.gender_preference": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "mart",
+        "memory"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:687",
+        "api/models.py:699"
+      ],
+      "readers": [
+        "services/closet/profile.py:364",
+        "services/memory/session_memory.py:124"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.google_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:199",
+        "api/models.py:232"
+      ],
+      "readers": [
+        "api/models.py:143"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.known_facts": {
+      "verdict": "live",
+      "written_by": [
+        "api",
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:687",
+        "eura_mcp/profiles.py:217",
+        "scripts/phase_a_taste_identity_test.py:288",
+        "services/memory/distillation_service.py:295"
+      ],
+      "readers": [
+        "scripts/user_journey_harness.py:138",
+        "scripts/user_journey_harness.py:142",
+        "services/memory/distillation_service.py:285",
+        "services/memory/distillation_service.py:292",
+        "services/memory/session_memory.py:123",
+        "tests/knowledge_layer/test_b3_memory_write.py:84",
+        "tests/knowledge_layer/test_b3_memory_write.py:88"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.mart_state": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "memory"
+      ],
+      "writers": [
+        "scripts/reset_mart_drop.py:63",
+        "services/sim/harness/state_store.py:249",
+        "services/storage/closet_db.py:224"
+      ],
+      "readers": [
+        "scripts/reset_mart_drop.py:52",
+        "services/storage/closet_db.py:210",
+        "services/storage/closet_db.py:212"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.name": {
+      "verdict": "live",
+      "written_by": [
+        "api",
+        "storage"
+      ],
+      "read_by": [
+        "api",
+        "storage"
+      ],
+      "star_only_in": [
+        "memory"
+      ],
+      "writers": [
+        "api/models.py:72",
+        "api/models.py:199",
+        "eura_mcp/profiles.py:192",
+        "scripts/phase_a_taste_identity_test.py:288",
+        "scripts/seed_test_data.py:89",
+        "scripts/user_journey_harness.py:84",
+        "services/storage/closet_db.py:168"
+      ],
+      "readers": [
+        "api/models.py:72",
+        "api/models.py:109",
+        "api/models.py:126",
+        "api/models.py:143",
+        "api/models.py:160",
+        "api/models.py:199",
+        "api/models.py:281",
+        "scripts/populate_db_from_images.py:86",
+        "scripts/repopulate_with_real_pipeline.py:73",
+        "services/storage/admin.py:144",
+        "tests/test_outfit_generation_scenarios.py:461"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.onboarding_completed_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:650"
+      ],
+      "readers": [
+        "api/models.py:592"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.outfit_feedback_count": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:785"
+      ],
+      "readers": [
+        "api/models.py:385",
+        "api/models.py:410"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.password_hash": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:72",
+        "scripts/seed_test_data.py:89"
+      ],
+      "readers": [
+        "api/models.py:109",
+        "api/models.py:143",
+        "api/models.py:160"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.pinterest_connected_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:724",
+        "api/routes/pinterest.py:380"
+      ],
+      "readers": [
+        "api/models.py:592",
+        "api/routes/pinterest.py:380"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.preferences": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "memory"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:72",
+        "api/models.py:199",
+        "scripts/seed_test_data.py:89"
+      ],
+      "readers": [
+        "api/models.py:72",
+        "api/models.py:109",
+        "api/models.py:126",
+        "api/models.py:143",
+        "api/models.py:160",
+        "api/models.py:199",
+        "api/models.py:281",
+        "services/memory/session_memory.py:109"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.style_dials": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "memory"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:443"
+      ],
+      "readers": [
+        "api/models.py:385",
+        "api/models.py:398",
+        "api/models.py:759",
+        "api/models.py:768",
+        "services/memory/session_memory.py:116"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.taste_identity": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "mart",
+        "memory",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "eura_mcp/profiles.py:207",
+        "scripts/phase_a_taste_identity_test.py:288",
+        "services/storage/closet_db.py:869"
+      ],
+      "readers": [
+        "services/closet/profile.py:365",
+        "services/memory/session_memory.py:128",
+        "services/storage/closet_db.py:778",
+        "services/storage/closet_db.py:785",
+        "services/storage/closet_db.py:813",
+        "services/storage/closet_db.py:818"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.updated_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "api/models.py:72",
+        "api/models.py:199",
+        "api/models.py:232",
+        "api/models.py:241",
+        "api/models.py:443",
+        "api/models.py:509",
+        "api/models.py:567",
+        "api/models.py:650",
+        "api/models.py:687",
+        "api/models.py:699",
+        "api/models.py:709",
+        "api/models.py:724",
+        "scripts/seed_test_data.py:89"
+      ],
+      "readers": [
+        "api/models.py:72",
+        "api/models.py:109",
+        "api/models.py:126",
+        "api/models.py:143",
+        "api/models.py:160",
+        "api/models.py:199",
+        "api/models.py:281"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "users.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "memory",
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:72",
+        "api/models.py:199",
+        "eura_mcp/profiles.py:192",
+        "scripts/phase_a_taste_identity_test.py:288",
+        "scripts/user_journey_harness.py:84"
+      ],
+      "readers": [
+        "api/models.py:55",
+        "api/models.py:72",
+        "api/models.py:109",
+        "api/models.py:126",
+        "api/models.py:143",
+        "api/models.py:160",
+        "api/models.py:186",
+        "api/models.py:199",
+        "api/models.py:232",
+        "api/models.py:241",
+        "api/models.py:281",
+        "api/models.py:299",
+        "api/models.py:385",
+        "api/models.py:443",
+        "api/models.py:474",
+        "api/models.py:509",
+        "api/models.py:533",
+        "api/models.py:567",
+        "api/models.py:592",
+        "api/models.py:650",
+        "api/models.py:687",
+        "api/models.py:699",
+        "api/models.py:709",
+        "api/models.py:724",
+        "api/models.py:759",
+        "api/models.py:785",
+        "api/routes/pinterest.py:380",
+        "eura_mcp/profiles.py:192",
+        "eura_mcp/profiles.py:207",
+        "eura_mcp/profiles.py:217",
+        "eura_mcp/profiles.py:331",
+        "eura_mcp/profiles.py:420",
+        "scripts/phase_a_taste_identity_test.py:288",
+        "scripts/phase_a_taste_identity_test.py:344",
+        "scripts/populate_db_from_images.py:86",
+        "scripts/repopulate_with_real_pipeline.py:73",
+        "scripts/reset_mart_drop.py:43",
+        "scripts/reset_mart_drop.py:45",
+        "scripts/reset_mart_drop.py:52",
+        "scripts/reset_mart_drop.py:63",
+        "scripts/seed_test_data.py:89",
+        "scripts/test_collage_quality.py:220",
+        "scripts/test_inspo_routes.py:65",
+        "scripts/test_outfit_candidates.py:353",
+        "scripts/user_journey_harness.py:74",
+        "scripts/user_journey_harness.py:84",
+        "scripts/user_journey_harness.py:138",
+        "services/memory/distillation_service.py:285",
+        "services/memory/distillation_service.py:295",
+        "services/memory/session_memory.py:53",
+        "services/outfit_candidates/preferences.py:92",
+        "services/sim/harness/state_store.py:249",
+        "services/storage/admin.py:144",
+        "services/storage/closet_db.py:168",
+        "services/storage/closet_db.py:199",
+        "services/storage/closet_db.py:210",
+        "services/storage/closet_db.py:224",
+        "services/storage/closet_db.py:286",
+        "services/storage/closet_db.py:778",
+        "services/storage/closet_db.py:813",
+        "services/storage/closet_db.py:869",
+        "services/storage/closet_db.py:1212",
+        "tests/test_outfit_generation_scenarios.py:461"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py",
+        "services/memory/session_memory.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.brand": {
+      "verdict": "write_only",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:444",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.category": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "memory",
+        "other",
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:276",
+        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/seed_test_data.py:444",
+        "services/storage/closet_db.py:1280",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "methods/retrieval.py:381",
+        "scripts/backfill_display_images.py:100",
+        "scripts/backfill_semantic_enrichment.py:173",
+        "scripts/backfill_semantic_enrichment.py:187",
+        "scripts/find_clothing_items.py:26",
+        "services/memory/session_memory.py:82",
+        "services/outfit_candidates/collage_render.py:109",
+        "services/storage/admin.py:163",
+        "services/storage/admin.py:217",
+        "services/storage/closet_db.py:1691",
+        "services/storage/closet_db.py:1736",
+        "services/storage/closet_db.py:1807",
+        "services/storage/closet_db.py:1848",
+        "services/storage/closet_db.py:1887",
+        "services/storage/closet_db.py:1950",
+        "services/storage/closet_db.py:2077",
+        "services/storage/closet_db.py:2175",
+        "services/storage/closet_db.py:2372",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.color": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "memory",
+        "other",
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "scripts/backfill_semantic_enrichment.py:116",
+        "scripts/seed_test_data.py:444",
+        "services/storage/closet_db.py:1280",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "methods/retrieval.py:382",
+        "scripts/backfill_semantic_enrichment.py:173",
+        "scripts/backfill_semantic_enrichment.py:187",
+        "scripts/find_clothing_items.py:26",
+        "services/memory/session_memory.py:82",
+        "services/pinterest/profile_computer.py:55",
+        "services/storage/admin.py:163",
+        "services/storage/admin.py:217",
+        "services/storage/closet_db.py:1691",
+        "services/storage/closet_db.py:1736",
+        "services/storage/closet_db.py:1807",
+        "services/storage/closet_db.py:1848",
+        "services/storage/closet_db.py:1887",
+        "services/storage/closet_db.py:1950",
+        "services/storage/closet_db.py:2077",
+        "services/storage/closet_db.py:2175",
+        "services/storage/closet_db.py:2372",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.confidence": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:276",
+        "scripts/phase_a_taste_identity_test.py:320",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "scripts/simulate_closet_ingest.py:186",
+        "services/memory/session_memory.py:82",
+        "tests/test_profiles_seed.py:248"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.created_at": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "memory",
+        "storage"
+      ],
+      "star_only_in": [
+        "api",
+        "other"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:444"
+      ],
+      "readers": [
+        "controller/taste_context.py:789",
+        "scripts/backfill_semantic_enrichment.py:173",
+        "scripts/backfill_semantic_enrichment.py:187",
+        "scripts/find_clothing_items.py:26",
+        "services/storage/admin.py:163",
+        "services/storage/closet_db.py:2372",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.display_image_data": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api",
+        "other"
+      ],
+      "writers": [
+        "scripts/backfill_display_images.py:145",
+        "scripts/seed_test_data.py:444",
+        "services/storage/closet_db.py:1280"
+      ],
+      "readers": [
+        "scripts/backfill_display_images.py:100",
+        "services/storage/closet_db.py:1645",
+        "services/storage/closet_db.py:1647"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.display_image_url": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "api",
+        "coaching"
+      ],
+      "star_only_in": [
+        "other",
+        "storage"
+      ],
+      "writers": [
+        "services/storage/closet_db.py:1280",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "api/routes/bridge.py:76",
+        "controller/handlers/__init__.py:30",
+        "controller/handlers/__init__.py:35"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.formality": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "memory",
+        "storage"
+      ],
+      "star_only_in": [
+        "api",
+        "other"
+      ],
+      "writers": [
+        "scripts/backfill_semantic_enrichment.py:116",
+        "services/storage/closet_db.py:1280"
+      ],
+      "readers": [
+        "services/pinterest/profile_computer.py:55",
+        "services/pinterest/profile_computer.py:97",
+        "services/storage/closet_db.py:2372",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.image_data": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api",
+        "other"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:444",
+        "services/storage/closet_db.py:1280"
+      ],
+      "readers": [
+        "scripts/backfill_display_images.py:100",
+        "scripts/backfill_semantic_enrichment.py:213",
+        "services/storage/admin.py:163",
+        "services/storage/closet_db.py:1637",
+        "services/storage/closet_db.py:1639"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.image_embedding": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api",
+        "other"
+      ],
+      "writers": [
+        "services/storage/closet_db.py:1280",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "scripts/test_outfit_candidates.py:218",
+        "services/storage/admin.py:163",
+        "services/storage/closet_db.py:1691",
+        "services/storage/closet_db.py:1848",
+        "services/storage/closet_db.py:2077"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.image_url": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "api",
+        "coaching"
+      ],
+      "star_only_in": [
+        "other",
+        "storage"
+      ],
+      "writers": [
+        "services/storage/closet_db.py:1280",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "api/routes/bridge.py:74",
+        "api/routes/bridge.py:76",
+        "controller/handlers/__init__.py:30",
+        "controller/handlers/__init__.py:35"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.is_favorite": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [
+        "other",
+        "storage"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:444"
+      ],
+      "readers": [
+        "api/models.py:316"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.is_signature_candidate": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.item_id": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "coaching",
+        "memory",
+        "other",
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "services/storage/closet_db.py:1280",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "controller/handlers/__init__.py:30",
+        "controller/handlers/closet_handlers.py:230",
+        "controller/handlers/closet_handlers.py:234",
+        "scripts/backfill_display_images.py:100",
+        "scripts/backfill_display_images.py:145",
+        "scripts/backfill_semantic_enrichment.py:116",
+        "scripts/backfill_semantic_enrichment.py:173",
+        "scripts/backfill_semantic_enrichment.py:187",
+        "scripts/backfill_semantic_enrichment.py:213",
+        "scripts/find_clothing_items.py:26",
+        "scripts/seed_test_data.py:444",
+        "scripts/update_mock_closet_aesthetics.py:335",
+        "services/compatibility.py:597",
+        "services/memory/conversational_entry_service.py:177",
+        "services/memory/conversational_entry_service.py:189",
+        "services/storage/admin.py:163",
+        "services/storage/closet_db.py:1280",
+        "services/storage/closet_db.py:1347",
+        "services/storage/closet_db.py:1403",
+        "services/storage/closet_db.py:1407",
+        "services/storage/closet_db.py:1433",
+        "services/storage/closet_db.py:1438",
+        "services/storage/closet_db.py:1561",
+        "services/storage/closet_db.py:1569",
+        "services/storage/closet_db.py:1571",
+        "services/storage/closet_db.py:1587",
+        "services/storage/closet_db.py:1603",
+        "services/storage/closet_db.py:1615",
+        "services/storage/closet_db.py:1637",
+        "services/storage/closet_db.py:1645",
+        "services/storage/closet_db.py:1691",
+        "services/storage/closet_db.py:1736",
+        "services/storage/closet_db.py:1807",
+        "services/storage/closet_db.py:1848",
+        "services/storage/closet_db.py:1887",
+        "services/storage/closet_db.py:1950",
+        "services/storage/closet_db.py:1986",
+        "services/storage/closet_db.py:2003",
+        "services/storage/closet_db.py:2077",
+        "services/storage/closet_db.py:2175",
+        "services/storage/closet_db.py:2372",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.item_type": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api",
+        "other"
+      ],
+      "writers": [
+        "services/storage/closet_db.py:1280"
+      ],
+      "readers": [
+        "services/storage/closet_db.py:1848",
+        "services/storage/closet_db.py:1887",
+        "services/storage/closet_db.py:1950",
+        "services/storage/closet_db.py:2372",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.last_referenced_at": {
+      "verdict": "live",
+      "written_by": [
+        "memory",
+        "storage"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:261",
+        "eura_mcp/profiles.py:276",
+        "scripts/phase_a_taste_identity_test.py:320",
+        "services/memory/conversational_entry_service.py:189",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "controller/taste_context.py:789",
+        "services/memory/session_memory.py:82"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.last_worn_date": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.layer_position": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:276",
+        "services/storage/closet_db.py:1280",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "services/outfit_candidates/collage_render.py:111",
+        "services/storage/closet_db.py:1848",
+        "services/storage/closet_db.py:1887",
+        "services/storage/closet_db.py:1950",
+        "services/storage/closet_db.py:2175",
+        "tests/test_profiles_seed.py:248"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.lifecycle_state": {
+      "verdict": "live",
+      "written_by": [
+        "coaching",
+        "storage"
+      ],
+      "read_by": [
+        "memory",
+        "other",
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "controller/handlers/closet_handlers.py:230",
+        "controller/handlers/closet_handlers.py:234",
+        "eura_mcp/profiles.py:276",
+        "scripts/phase_a_taste_identity_test.py:320",
+        "services/storage/closet_db.py:1347",
+        "services/storage/closet_db.py:2003"
+      ],
+      "readers": [
+        "controller/taste_context.py:789",
+        "eura_mcp/profiles.py:246",
+        "eura_mcp/profiles.py:261",
+        "methods/retrieval.py:129",
+        "scripts/backfill_semantic_enrichment.py:173",
+        "scripts/backfill_semantic_enrichment.py:187",
+        "scripts/test_outfit_candidates.py:218",
+        "services/compatibility.py:522",
+        "services/compatibility.py:544",
+        "services/compatibility.py:597",
+        "services/memory/conversational_entry_service.py:177",
+        "services/memory/session_memory.py:82",
+        "services/storage/closet_db.py:1445",
+        "services/storage/closet_db.py:1986",
+        "services/storage/closet_db.py:1992",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.material": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api",
+        "other"
+      ],
+      "writers": [
+        "scripts/backfill_semantic_enrichment.py:116",
+        "scripts/seed_test_data.py:444",
+        "services/storage/closet_db.py:1280"
+      ],
+      "readers": [
+        "scripts/find_clothing_items.py:26",
+        "services/storage/admin.py:163"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.name": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "memory",
+        "storage"
+      ],
+      "star_only_in": [
+        "api",
+        "other"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:276",
+        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/seed_test_data.py:444",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "controller/taste_context.py:789",
+        "controller/taste_context.py:799",
+        "eura_mcp/server.py:289",
+        "services/memory/session_memory.py:82",
+        "services/storage/closet_db.py:2175",
+        "services/storage/closet_db.py:2372",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.notes": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.purchase_date": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.purchase_price": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.season": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api",
+        "other"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:444",
+        "services/storage/closet_db.py:1280"
+      ],
+      "readers": [
+        "scripts/find_clothing_items.py:26",
+        "services/storage/admin.py:163"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.semantic_data": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "api",
+        "memory",
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "eura_mcp/profiles.py:276",
+        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/seed_test_data.py:444",
+        "scripts/update_mock_closet_aesthetics.py:335",
+        "services/storage/closet_db.py:1280",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "api/models.py:316",
+        "eura_mcp/profiles.py:246",
+        "eura_mcp/profiles.py:261",
+        "methods/retrieval.py:365",
+        "scripts/backfill_semantic_enrichment.py:173",
+        "scripts/backfill_semantic_enrichment.py:187",
+        "scripts/repopulate_with_real_pipeline.py:198",
+        "scripts/update_mock_closet_aesthetics.py:314",
+        "scripts/update_mock_closet_aesthetics.py:363",
+        "services/memory/conversational_entry_service.py:177",
+        "services/pinterest/profile_computer.py:55",
+        "services/pinterest/profile_computer.py:99",
+        "services/pinterest/profile_computer.py:110",
+        "services/storage/admin.py:163",
+        "services/storage/closet_db.py:1691",
+        "services/storage/closet_db.py:1736",
+        "services/storage/closet_db.py:1807",
+        "services/storage/closet_db.py:1848",
+        "services/storage/closet_db.py:1887",
+        "services/storage/closet_db.py:1950",
+        "services/storage/closet_db.py:2077",
+        "services/storage/closet_db.py:2372",
+        "services/storage/closet_db.py:2454",
+        "tests/test_accessory_integration.py:269"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.signature_confidence": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.signature_source": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.size": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:444"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.source": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:276",
+        "scripts/phase_a_taste_identity_test.py:320",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "controller/taste_context.py:789",
+        "eura_mcp/profiles.py:246",
+        "eura_mcp/profiles.py:261",
+        "scripts/phase_a_taste_identity_test.py:314",
+        "services/memory/conversational_entry_service.py:177",
+        "services/memory/session_memory.py:82",
+        "tests/test_profiles_seed.py:248"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.style": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "memory",
+        "storage"
+      ],
+      "star_only_in": [
+        "api",
+        "other"
+      ],
+      "writers": [
+        "scripts/backfill_semantic_enrichment.py:116",
+        "scripts/seed_test_data.py:444",
+        "scripts/update_mock_closet_aesthetics.py:335",
+        "services/storage/closet_db.py:1280"
+      ],
+      "readers": [
+        "scripts/find_clothing_items.py:26",
+        "services/pinterest/profile_computer.py:55",
+        "services/storage/admin.py:163",
+        "services/storage/admin.py:217",
+        "services/storage/closet_db.py:1691",
+        "services/storage/closet_db.py:1736",
+        "services/storage/closet_db.py:1807",
+        "services/storage/closet_db.py:1848",
+        "services/storage/closet_db.py:1887",
+        "services/storage/closet_db.py:1950",
+        "services/storage/closet_db.py:2077",
+        "services/storage/closet_db.py:2175",
+        "services/storage/closet_db.py:2372"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.subcategory": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:276",
+        "scripts/backfill_semantic_enrichment.py:116",
+        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/seed_test_data.py:444",
+        "services/storage/closet_db.py:1280",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "scripts/find_clothing_items.py:26",
+        "services/outfit_candidates/collage_render.py:110",
+        "services/storage/closet_db.py:1848",
+        "services/storage/closet_db.py:1887",
+        "services/storage/closet_db.py:1950",
+        "services/storage/closet_db.py:2372",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.tags": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api",
+        "other"
+      ],
+      "writers": [
+        "services/storage/closet_db.py:1587",
+        "services/storage/closet_db.py:1603",
+        "services/storage/closet_db.py:1615"
+      ],
+      "readers": [
+        "scripts/backfill_semantic_enrichment.py:173",
+        "scripts/backfill_semantic_enrichment.py:187",
+        "services/storage/closet_db.py:1603"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.text_embedding": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api",
+        "other"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:276",
+        "services/storage/closet_db.py:1280",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "services/storage/admin.py:163",
+        "services/storage/closet_db.py:1736",
+        "services/storage/closet_db.py:1887",
+        "tests/test_profiles_seed.py:248"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.updated_at": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:444"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "api",
+        "coaching",
+        "memory",
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "eura_mcp/profiles.py:276",
+        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/seed_test_data.py:444",
+        "services/storage/closet_db.py:1280",
+        "services/storage/closet_db.py:1347"
+      ],
+      "readers": [
+        "api/models.py:308",
+        "api/models.py:316",
+        "controller/handlers/closet_handlers.py:230",
+        "controller/handlers/closet_handlers.py:234",
+        "controller/taste_context.py:789",
+        "eura_mcp/profiles.py:246",
+        "eura_mcp/profiles.py:261",
+        "methods/retrieval.py:129",
+        "scripts/backfill_semantic_enrichment.py:173",
+        "scripts/backfill_semantic_enrichment.py:187",
+        "scripts/find_clothing_items.py:26",
+        "scripts/phase_a_taste_identity_test.py:314",
+        "scripts/seed_test_data.py:721",
+        "scripts/test_outfit_candidates.py:218",
+        "scripts/update_mock_closet_aesthetics.py:335",
+        "services/compatibility.py:522",
+        "services/compatibility.py:544",
+        "services/compatibility.py:597",
+        "services/memory/conversational_entry_service.py:177",
+        "services/memory/session_memory.py:82",
+        "services/pinterest/profile_computer.py:55",
+        "services/storage/admin.py:163",
+        "services/storage/closet_db.py:1403",
+        "services/storage/closet_db.py:1433",
+        "services/storage/closet_db.py:1445",
+        "services/storage/closet_db.py:1518",
+        "services/storage/closet_db.py:1569",
+        "services/storage/closet_db.py:1691",
+        "services/storage/closet_db.py:1736",
+        "services/storage/closet_db.py:1807",
+        "services/storage/closet_db.py:1848",
+        "services/storage/closet_db.py:1887",
+        "services/storage/closet_db.py:1950",
+        "services/storage/closet_db.py:2077",
+        "services/storage/closet_db.py:2372",
+        "services/storage/closet_db.py:2454",
+        "tests/test_profiles_seed.py:248"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.wear_count": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.context": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:596",
+        "services/storage/closet_db.py:2109"
+      ],
+      "readers": [
+        "services/storage/admin.py:197"
+      ],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.created_at": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:596"
+      ],
+      "readers": [
+        "services/storage/admin.py:197",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.detail_image": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "services/storage/closet_db.py:2109"
+      ],
+      "readers": [
+        "services/storage/closet_db.py:2326",
+        "services/storage/closet_db.py:2330"
+      ],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.event": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:596",
+        "services/storage/closet_db.py:2109"
+      ],
+      "readers": [
+        "services/storage/admin.py:197",
+        "services/storage/closet_db.py:1069"
+      ],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.is_favorite": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "storage"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:596"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.is_generated": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "storage"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:596"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.last_worn_date": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.name": {
+      "verdict": "phantom",
+      "written_by": [],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:596"
+      ],
+      "readers": [
+        "services/storage/closet_db.py:2175",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.notes": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.outfit_id": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [],
+      "readers": [
+        "scripts/seed_test_data.py:596",
+        "services/compatibility.py:415",
+        "services/storage/admin.py:197",
+        "services/storage/closet_db.py:2109",
+        "services/storage/closet_db.py:2137",
+        "services/storage/closet_db.py:2139",
+        "services/storage/closet_db.py:2175",
+        "services/storage/closet_db.py:2246",
+        "services/storage/closet_db.py:2308",
+        "services/storage/closet_db.py:2316",
+        "services/storage/closet_db.py:2318",
+        "services/storage/closet_db.py:2326",
+        "services/storage/closet_db.py:2330",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.preview_image": {
+      "verdict": "write_only",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "storage"
+      ],
+      "writers": [
+        "services/storage/closet_db.py:2109"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.rating": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "storage"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:596"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.reasoning": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:596",
+        "services/storage/closet_db.py:2109"
+      ],
+      "readers": [
+        "services/storage/admin.py:197"
+      ],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.score": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:596",
+        "services/storage/closet_db.py:2109"
+      ],
+      "readers": [
+        "services/storage/admin.py:197"
+      ],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.season": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "storage"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:596"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.tags": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.updated_at": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "storage"
+      ],
+      "writers": [
+        "scripts/seed_test_data.py:596"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "scripts/seed_test_data.py:596",
+        "services/storage/closet_db.py:2109"
+      ],
+      "readers": [
+        "api/models.py:312",
+        "scripts/seed_test_data.py:725",
+        "services/compatibility.py:415",
+        "services/storage/admin.py:197",
+        "services/storage/closet_db.py:1069",
+        "services/storage/closet_db.py:2137",
+        "services/storage/closet_db.py:2246",
+        "services/storage/closet_db.py:2267",
+        "services/storage/closet_db.py:2316",
+        "services/storage/closet_db.py:2326",
+        "services/storage/closet_db.py:2454"
+      ],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.wear_count": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfits.weather": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py",
+        "scripts/seed_test_data.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfit_items.item_id": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "scripts/seed_test_data.py:635",
+        "services/storage/closet_db.py:2122"
+      ],
+      "readers": [
+        "services/storage/closet_db.py:1069",
+        "services/storage/closet_db.py:1092",
+        "services/storage/closet_db.py:2147",
+        "services/storage/closet_db.py:2155",
+        "services/storage/closet_db.py:2161",
+        "services/storage/closet_db.py:2175",
+        "services/storage/closet_db.py:2246",
+        "services/storage/closet_db.py:2454",
+        "services/wear_signal_scheduler.py:95"
+      ],
+      "select_star": [
+        "services/storage/admin.py"
+      ]
+    },
+    "outfit_items.layer_role": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/storage/closet_db.py:2122"
+      ],
+      "readers": [
+        "services/storage/closet_db.py:2147",
+        "services/storage/closet_db.py:2161",
+        "services/storage/closet_db.py:2175",
+        "services/storage/closet_db.py:2246"
+      ],
+      "select_star": [
+        "services/storage/admin.py"
+      ]
+    },
+    "outfit_items.outfit_id": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "scripts/seed_test_data.py:635",
+        "services/storage/closet_db.py:2122"
+      ],
+      "readers": [
+        "services/storage/admin.py:217",
+        "services/storage/closet_db.py:2147",
+        "services/storage/closet_db.py:2161",
+        "services/storage/closet_db.py:2175",
+        "services/storage/closet_db.py:2246",
+        "services/storage/closet_db.py:2454",
+        "services/wear_signal_scheduler.py:95"
+      ],
+      "select_star": [
+        "services/storage/admin.py"
+      ]
+    },
+    "outfit_items.position": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "scripts/seed_test_data.py:635",
+        "services/storage/closet_db.py:2122"
+      ],
+      "readers": [
+        "services/storage/admin.py:217",
+        "services/storage/closet_db.py:2147",
+        "services/storage/closet_db.py:2161",
+        "services/storage/closet_db.py:2175",
+        "services/storage/closet_db.py:2246"
+      ],
+      "select_star": [
+        "services/storage/admin.py"
+      ]
+    },
+    "outfit_feedback.action": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:771"
+      ],
+      "readers": [
+        "api/models.py:814",
+        "api/models.py:825",
+        "api/models.py:840"
+      ],
+      "select_star": [
+        "api/routes/user.py"
+      ]
+    },
+    "outfit_feedback.context": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:771"
+      ],
+      "readers": [
+        "api/models.py:814",
+        "api/models.py:825",
+        "api/models.py:841"
+      ],
+      "select_star": [
+        "api/routes/user.py"
+      ]
+    },
+    "outfit_feedback.created_at": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:814",
+        "api/models.py:825"
+      ],
+      "select_star": [
+        "api/routes/user.py"
+      ]
+    },
+    "outfit_feedback.id": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:771",
+        "api/models.py:782",
+        "api/models.py:814",
+        "api/models.py:825",
+        "api/models.py:838"
+      ],
+      "select_star": [
+        "api/routes/user.py"
+      ]
+    },
+    "outfit_feedback.outfit_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:771"
+      ],
+      "readers": [
+        "api/models.py:814",
+        "api/models.py:825"
+      ],
+      "select_star": [
+        "api/routes/user.py"
+      ]
+    },
+    "outfit_feedback.outfit_traits": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/routes/user.py"
+      ]
+    },
+    "outfit_feedback.user_dials_snapshot": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:771"
+      ],
+      "readers": [
+        "api/models.py:814",
+        "api/models.py:825",
+        "api/models.py:842"
+      ],
+      "select_star": [
+        "api/routes/user.py"
+      ]
+    },
+    "outfit_feedback.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:771"
+      ],
+      "readers": [
+        "api/models.py:814",
+        "api/models.py:825",
+        "api/routes/user.py:215"
+      ],
+      "select_star": [
+        "api/routes/user.py"
+      ]
+    },
+    "scheduled_outfits.created_at": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "scripts/seed_test_data.py:686"
+      ],
+      "readers": [],
+      "select_star": [
+        "scripts/seed_test_data.py"
+      ]
+    },
+    "scheduled_outfits.notes": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1211"
+      ],
+      "readers": [
+        "api/models.py:1211",
+        "api/models.py:1226",
+        "api/models.py:1233",
+        "api/models.py:1251"
+      ],
+      "select_star": [
+        "scripts/seed_test_data.py"
+      ]
+    },
+    "scheduled_outfits.occasion": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1211",
+        "scripts/seed_test_data.py:686"
+      ],
+      "readers": [
+        "api/models.py:1211",
+        "api/models.py:1225",
+        "api/models.py:1233",
+        "api/models.py:1250",
+        "services/wear_signal_scheduler.py:95",
+        "services/wear_signal_scheduler.py:145"
+      ],
+      "select_star": [
+        "scripts/seed_test_data.py"
+      ]
+    },
+    "scheduled_outfits.outfit_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1211",
+        "scripts/seed_test_data.py:686"
+      ],
+      "readers": [
+        "api/models.py:1211",
+        "api/models.py:1233",
+        "services/wear_signal_scheduler.py:95"
+      ],
+      "select_star": [
+        "scripts/seed_test_data.py"
+      ]
+    },
+    "scheduled_outfits.schedule_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1211"
+      ],
+      "readers": [
+        "api/models.py:1211",
+        "api/models.py:1233",
+        "api/models.py:1261",
+        "api/models.py:1265",
+        "services/wear_signal_scheduler.py:95"
+      ],
+      "select_star": [
+        "scripts/seed_test_data.py"
+      ]
+    },
+    "scheduled_outfits.scheduled_date": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1211",
+        "scripts/seed_test_data.py:686"
+      ],
+      "readers": [
+        "api/models.py:1211",
+        "api/models.py:1233",
+        "services/wear_signal_scheduler.py:95"
+      ],
+      "select_star": [
+        "scripts/seed_test_data.py"
+      ]
+    },
+    "scheduled_outfits.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1211",
+        "scripts/seed_test_data.py:686"
+      ],
+      "readers": [
+        "api/models.py:1233",
+        "api/models.py:1261",
+        "scripts/seed_test_data.py:729",
+        "services/wear_signal_scheduler.py:95"
+      ],
+      "select_star": [
+        "scripts/seed_test_data.py"
+      ]
+    },
+    "refresh_tokens.created_at": {
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:863"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "refresh_tokens.expires_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:863"
+      ],
+      "readers": [
+        "api/models.py:880",
+        "api/models.py:929"
+      ],
+      "select_star": []
+    },
+    "refresh_tokens.revoked": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:903",
+        "api/models.py:916"
+      ],
+      "readers": [
+        "api/models.py:880",
+        "api/models.py:916",
+        "api/models.py:929"
+      ],
+      "select_star": []
+    },
+    "refresh_tokens.token_hash": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:863"
+      ],
+      "readers": [
+        "api/models.py:880",
+        "api/models.py:903"
+      ],
+      "select_star": []
+    },
+    "refresh_tokens.token_id": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "refresh_tokens.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:863"
+      ],
+      "readers": [
+        "api/models.py:880",
+        "api/models.py:916"
+      ],
+      "select_star": []
+    },
+    "password_reset_tokens.created_at": {
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:964"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "password_reset_tokens.expires_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:964"
+      ],
+      "readers": [
+        "api/models.py:983"
+      ],
+      "select_star": []
+    },
+    "password_reset_tokens.token_hash": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:964"
+      ],
+      "readers": [
+        "api/models.py:983",
+        "api/models.py:1001"
+      ],
+      "select_star": []
+    },
+    "password_reset_tokens.token_id": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "password_reset_tokens.used": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:956",
+        "api/models.py:1001"
+      ],
+      "readers": [
+        "api/models.py:956",
+        "api/models.py:983"
+      ],
+      "select_star": []
+    },
+    "password_reset_tokens.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:964"
+      ],
+      "readers": [
+        "api/models.py:956",
+        "api/models.py:983"
+      ],
+      "select_star": []
+    },
+    "conversations.context": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1027"
+      ],
+      "readers": [
+        "api/models.py:1027",
+        "api/models.py:1042",
+        "api/models.py:1062",
+        "api/models.py:1095"
+      ],
+      "select_star": []
+    },
+    "conversations.conversation_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1027"
+      ],
+      "readers": [
+        "api/models.py:1027",
+        "api/models.py:1042",
+        "api/models.py:1062",
+        "api/models.py:1155",
+        "api/models.py:1168"
+      ],
+      "select_star": []
+    },
+    "conversations.ended_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1155"
+      ],
+      "readers": [
+        "api/models.py:1027",
+        "api/models.py:1042",
+        "api/models.py:1062"
+      ],
+      "select_star": []
+    },
+    "conversations.started_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1027"
+      ],
+      "readers": [
+        "api/models.py:1027",
+        "api/models.py:1042",
+        "api/models.py:1062"
+      ],
+      "select_star": []
+    },
+    "conversations.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1027"
+      ],
+      "readers": [
+        "api/models.py:1027",
+        "api/models.py:1042",
+        "api/models.py:1062"
+      ],
+      "select_star": []
+    },
+    "conversation_messages.actions": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1115"
+      ],
+      "readers": [
+        "api/models.py:1115",
+        "api/models.py:1140"
+      ],
+      "select_star": []
+    },
+    "conversation_messages.attachments": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1115"
+      ],
+      "readers": [
+        "api/models.py:1115",
+        "api/models.py:1140"
+      ],
+      "select_star": []
+    },
+    "conversation_messages.content": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1115"
+      ],
+      "readers": [
+        "api/models.py:1062",
+        "api/models.py:1115",
+        "api/models.py:1140"
+      ],
+      "select_star": []
+    },
+    "conversation_messages.conversation_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1115"
+      ],
+      "readers": [
+        "api/models.py:1062",
+        "api/models.py:1140"
+      ],
+      "select_star": []
+    },
+    "conversation_messages.message_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1115"
+      ],
+      "readers": [
+        "api/models.py:1062",
+        "api/models.py:1115",
+        "api/models.py:1140"
+      ],
+      "select_star": []
+    },
+    "conversation_messages.role": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1115"
+      ],
+      "readers": [
+        "api/models.py:1115",
+        "api/models.py:1140"
+      ],
+      "select_star": []
+    },
+    "conversation_messages.suggestions": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1115"
+      ],
+      "readers": [
+        "api/models.py:1115",
+        "api/models.py:1140"
+      ],
+      "select_star": []
+    },
+    "conversation_messages.timestamp": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1115"
+      ],
+      "readers": [
+        "api/models.py:1062",
+        "api/models.py:1115",
+        "api/models.py:1140"
+      ],
+      "select_star": []
+    },
+    "mart_bookmarks.created_at": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/storage/closet_db.py:2407"
+      ],
+      "select_star": [
+        "services/storage/closet_db.py"
+      ]
+    },
+    "mart_bookmarks.product_data": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "mart",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/storage/closet_db.py:2386"
+      ],
+      "readers": [
+        "api/routes/mart.py:184",
+        "services/storage/closet_db.py:2407"
+      ],
+      "select_star": [
+        "services/storage/closet_db.py"
+      ]
+    },
+    "mart_bookmarks.product_id": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/storage/closet_db.py:2386"
+      ],
+      "readers": [
+        "services/storage/closet_db.py:2386",
+        "services/storage/closet_db.py:2400",
+        "services/storage/closet_db.py:2407",
+        "services/storage/closet_db.py:2422",
+        "services/storage/closet_db.py:2423"
+      ],
+      "select_star": [
+        "services/storage/closet_db.py"
+      ]
+    },
+    "mart_bookmarks.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/storage/closet_db.py:2386"
+      ],
+      "readers": [
+        "services/storage/closet_db.py:2383",
+        "services/storage/closet_db.py:2386",
+        "services/storage/closet_db.py:2400",
+        "services/storage/closet_db.py:2407",
+        "services/storage/closet_db.py:2422"
+      ],
+      "select_star": [
+        "services/storage/closet_db.py"
+      ]
+    },
+    "mart_events.created_at": {
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/tracking.py:71"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_events.event_id": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/routes/tracking.py:71"
+      ],
+      "select_star": []
+    },
+    "mart_events.event_type": {
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/tracking.py:71"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_events.product_id": {
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/tracking.py:71"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "mart_events.user_id": {
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/tracking.py:71"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "outfit_generations.action_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/tracking.py:127",
+        "api/routes/tracking.py:191",
+        "api/routes/tracking.py:206",
+        "api/routes/tracking.py:266"
+      ],
+      "readers": [
+        "api/routes/tracking.py:127",
+        "api/routes/tracking.py:165",
+        "api/routes/tracking.py:191",
+        "api/routes/tracking.py:206",
+        "api/routes/tracking.py:239",
+        "api/routes/tracking.py:266",
+        "api/routes/tracking.py:299",
+        "services/wear_signal_scheduler.py:95"
+      ],
+      "select_star": []
+    },
+    "outfit_generations.generation_context": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/tracking.py:127"
+      ],
+      "readers": [
+        "api/routes/tracking.py:127",
+        "api/routes/tracking.py:161",
+        "api/routes/tracking.py:191",
+        "api/routes/tracking.py:206",
+        "api/routes/tracking.py:235",
+        "api/routes/tracking.py:266",
+        "api/routes/tracking.py:295"
+      ],
+      "select_star": []
+    },
+    "outfit_generations.id": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/routes/tracking.py:127",
+        "api/routes/tracking.py:191",
+        "api/routes/tracking.py:206",
+        "api/routes/tracking.py:266"
+      ],
+      "select_star": []
+    },
+    "outfit_generations.outfit_items": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/tracking.py:127"
+      ],
+      "readers": [
+        "api/routes/tracking.py:127",
+        "api/routes/tracking.py:160",
+        "api/routes/tracking.py:191",
+        "api/routes/tracking.py:206",
+        "api/routes/tracking.py:234",
+        "api/routes/tracking.py:266",
+        "api/routes/tracking.py:294",
+        "services/wear_signal_scheduler.py:95"
+      ],
+      "select_star": []
+    },
+    "outfit_generations.outfit_metadata": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/tracking.py:127"
+      ],
+      "readers": [
+        "api/routes/tracking.py:127",
+        "api/routes/tracking.py:162",
+        "api/routes/tracking.py:191",
+        "api/routes/tracking.py:206",
+        "api/routes/tracking.py:236",
+        "api/routes/tracking.py:266",
+        "api/routes/tracking.py:296"
+      ],
+      "select_star": []
+    },
+    "outfit_generations.saved_outfit_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/tracking.py:127",
+        "api/routes/tracking.py:191"
+      ],
+      "readers": [
+        "api/routes/tracking.py:127",
+        "api/routes/tracking.py:191",
+        "api/routes/tracking.py:206",
+        "api/routes/tracking.py:266",
+        "services/wear_signal_scheduler.py:95"
+      ],
+      "select_star": []
+    },
+    "outfit_generations.shown_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/tracking.py:127"
+      ],
+      "readers": [
+        "api/routes/tracking.py:127",
+        "api/routes/tracking.py:163",
+        "api/routes/tracking.py:191",
+        "api/routes/tracking.py:206",
+        "api/routes/tracking.py:237",
+        "api/routes/tracking.py:266",
+        "api/routes/tracking.py:297"
+      ],
+      "select_star": []
+    },
+    "outfit_generations.user_action": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/tracking.py:127",
+        "api/routes/tracking.py:191",
+        "api/routes/tracking.py:206",
+        "api/routes/tracking.py:266"
+      ],
+      "readers": [
+        "api/routes/tracking.py:127",
+        "api/routes/tracking.py:164",
+        "api/routes/tracking.py:191",
+        "api/routes/tracking.py:206",
+        "api/routes/tracking.py:238",
+        "api/routes/tracking.py:266",
+        "api/routes/tracking.py:298",
+        "services/wear_signal_scheduler.py:95"
+      ],
+      "select_star": []
+    },
+    "outfit_generations.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/tracking.py:127"
+      ],
+      "readers": [
+        "api/routes/tracking.py:127",
+        "api/routes/tracking.py:191",
+        "api/routes/tracking.py:206",
+        "api/routes/tracking.py:266",
+        "services/wear_signal_scheduler.py:95"
+      ],
+      "select_star": []
+    },
+    "brands.brand_id": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "brands.category": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "brands.created_at": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "brands.logo_url": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "brands.name": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "brands.name_lower": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "user_memories.confidence": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1999"
+      ],
+      "readers": [
+        "api/models.py:1999",
+        "api/models.py:2034",
+        "api/models.py:2045",
+        "api/models.py:2154"
+      ],
+      "select_star": []
+    },
+    "user_memories.content": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1999"
+      ],
+      "readers": [
+        "api/models.py:1999",
+        "api/models.py:2034",
+        "api/models.py:2045",
+        "api/models.py:2154"
+      ],
+      "select_star": []
+    },
+    "user_memories.created_at": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1999",
+        "api/models.py:2034",
+        "api/models.py:2045",
+        "api/models.py:2154"
+      ],
+      "select_star": []
+    },
+    "user_memories.id": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1999",
+        "api/models.py:2034",
+        "api/models.py:2045",
+        "api/models.py:2090",
+        "api/models.py:2154",
+        "api/models.py:2170"
+      ],
+      "select_star": []
+    },
+    "user_memories.memory_type": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1999"
+      ],
+      "readers": [
+        "api/models.py:1999",
+        "api/models.py:2034",
+        "api/models.py:2045",
+        "api/models.py:2154",
+        "api/models.py:2180"
+      ],
+      "select_star": []
+    },
+    "user_memories.metadata": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1999"
+      ],
+      "readers": [
+        "api/models.py:1999",
+        "api/models.py:2034",
+        "api/models.py:2045",
+        "api/models.py:2154"
+      ],
+      "select_star": []
+    },
+    "user_memories.source": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1999"
+      ],
+      "readers": [
+        "api/models.py:1999",
+        "api/models.py:2034",
+        "api/models.py:2045",
+        "api/models.py:2154"
+      ],
+      "select_star": []
+    },
+    "user_memories.updated_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1999"
+      ],
+      "readers": [
+        "api/models.py:1999",
+        "api/models.py:2034",
+        "api/models.py:2045",
+        "api/models.py:2154"
+      ],
+      "select_star": []
+    },
+    "user_memories.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1999"
+      ],
+      "readers": [
+        "api/models.py:1999",
+        "api/models.py:2034",
+        "api/models.py:2045",
+        "api/models.py:2154",
+        "api/models.py:2170",
+        "api/models.py:2180"
+      ],
+      "select_star": []
+    },
+    "rate_limit_buckets.bucket_ts": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/auth.py:310"
+      ],
+      "readers": [
+        "api/auth.py:289",
+        "api/auth.py:297",
+        "api/auth.py:310",
+        "api/auth.py:323"
+      ],
+      "select_star": []
+    },
+    "rate_limit_buckets.hit_count": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/auth.py:310"
+      ],
+      "readers": [
+        "api/auth.py:289"
+      ],
+      "select_star": []
+    },
+    "rate_limit_buckets.key": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/auth.py:310"
+      ],
+      "readers": [
+        "api/auth.py:289",
+        "api/auth.py:297",
+        "api/auth.py:310",
+        "api/auth.py:323"
+      ],
+      "select_star": []
+    },
+    "daily_snaps.created_at": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "daily_snaps.id": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "daily_snaps.items_added": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "daily_snaps.user_id": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "item_compatibility.boldness_compat": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/compatibility.py:444",
+        "services/storage/closet_db.py:2537"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.co_occurrence": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/compatibility.py:444",
+        "services/storage/closet_db.py:2537"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.composite_score": {
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/compatibility.py:856"
+      ],
+      "readers": [
+        "services/compatibility.py:522",
+        "services/compatibility.py:544",
+        "services/compatibility.py:597",
+        "services/compatibility.py:656",
+        "services/compatibility.py:685",
+        "services/compatibility.py:712",
+        "services/compatibility.py:744",
+        "services/storage/closet_db.py:2488",
+        "services/storage/closet_db.py:2506",
+        "services/storage/closet_db.py:2537",
+        "services/storage/closet_db.py:2574",
+        "services/storage/closet_db.py:2594",
+        "services/storage/closet_db.py:2617"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.formality_compat": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/compatibility.py:444",
+        "services/storage/closet_db.py:2537"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.item_a_id": {
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/compatibility.py:856"
+      ],
+      "readers": [
+        "services/compatibility.py:444",
+        "services/compatibility.py:522",
+        "services/compatibility.py:544",
+        "services/compatibility.py:597",
+        "services/compatibility.py:656",
+        "services/compatibility.py:685",
+        "services/compatibility.py:744",
+        "services/compatibility.py:800",
+        "services/compatibility.py:856",
+        "services/storage/closet_db.py:2464",
+        "services/storage/closet_db.py:2488",
+        "services/storage/closet_db.py:2506",
+        "services/storage/closet_db.py:2537",
+        "services/storage/closet_db.py:2574",
+        "services/storage/closet_db.py:2594"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.item_b_id": {
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/compatibility.py:856"
+      ],
+      "readers": [
+        "services/compatibility.py:444",
+        "services/compatibility.py:522",
+        "services/compatibility.py:544",
+        "services/compatibility.py:597",
+        "services/compatibility.py:656",
+        "services/compatibility.py:685",
+        "services/compatibility.py:744",
+        "services/compatibility.py:800",
+        "services/compatibility.py:856",
+        "services/storage/closet_db.py:2464",
+        "services/storage/closet_db.py:2488",
+        "services/storage/closet_db.py:2506",
+        "services/storage/closet_db.py:2537",
+        "services/storage/closet_db.py:2574",
+        "services/storage/closet_db.py:2594"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.layer_a": {
+      "verdict": "phantom",
+      "written_by": [],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/compatibility.py:522",
+        "services/compatibility.py:544",
+        "services/compatibility.py:597",
+        "services/storage/closet_db.py:2488",
+        "services/storage/closet_db.py:2594"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.layer_b": {
+      "verdict": "phantom",
+      "written_by": [],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/compatibility.py:522",
+        "services/compatibility.py:544",
+        "services/compatibility.py:597",
+        "services/storage/closet_db.py:2488",
+        "services/storage/closet_db.py:2594"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.occasion_overlap": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/compatibility.py:444",
+        "services/storage/closet_db.py:2537"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.pattern_compat": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/compatibility.py:444",
+        "services/storage/closet_db.py:2537"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.same_layer": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/compatibility.py:656",
+        "services/storage/closet_db.py:2594"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.style_fit": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/compatibility.py:444",
+        "services/storage/closet_db.py:2537"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.tone_compat": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/compatibility.py:444",
+        "services/storage/closet_db.py:2537"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.updated_at": {
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "other",
+        "storage"
+      ],
+      "writers": [
+        "services/compatibility.py:856"
+      ],
+      "readers": [],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/compatibility.py:856"
+      ],
+      "readers": [
+        "services/compatibility.py:522",
+        "services/compatibility.py:544",
+        "services/compatibility.py:597",
+        "services/compatibility.py:656",
+        "services/compatibility.py:685",
+        "services/compatibility.py:712",
+        "services/compatibility.py:744",
+        "services/compatibility.py:800",
+        "services/storage/closet_db.py:2464",
+        "services/storage/closet_db.py:2488",
+        "services/storage/closet_db.py:2506",
+        "services/storage/closet_db.py:2537",
+        "services/storage/closet_db.py:2574",
+        "services/storage/closet_db.py:2594",
+        "services/storage/closet_db.py:2617"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.user_override": {
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "services/compatibility.py:856"
+      ],
+      "readers": [
+        "services/compatibility.py:444"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "item_compatibility.visual_similarity": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/compatibility.py:444",
+        "services/storage/closet_db.py:2537"
+      ],
+      "select_star": [
+        "services/compatibility.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "waitlist_subscribers.created_at": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "waitlist_subscribers.email": {
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "api/routes/waitlist.py:70"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "waitlist_subscribers.id": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "user_style_dna.cluster_count": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1401",
+        "api/models.py:1529"
+      ],
+      "readers": [
+        "api/models.py:1290",
+        "api/models.py:1311",
+        "api/models.py:1386",
+        "api/models.py:1401",
+        "api/models.py:1432"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "user_style_dna.color_preferences": {
+      "verdict": "live",
+      "written_by": [
+        "api",
+        "storage"
+      ],
+      "read_by": [
+        "api",
+        "mart",
+        "memory",
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1401",
+        "api/models.py:1529",
+        "eura_mcp/profiles.py:355",
+        "services/storage/closet_db.py:180",
+        "services/storage/closet_db.py:260",
+        "services/storage/closet_db.py:733"
+      ],
+      "readers": [
+        "api/models.py:1290",
+        "api/models.py:1308",
+        "api/models.py:1386",
+        "api/models.py:1401",
+        "api/models.py:1429",
+        "controller/taste_context.py:132",
+        "controller/taste_context.py:180",
+        "controller/taste_context.py:185",
+        "methods/retrieval.py:502",
+        "services/closet/profile.py:445",
+        "services/closet/profile.py:465",
+        "services/outfit_candidates/preferences.py:111",
+        "services/storage/closet_db.py:234",
+        "services/storage/closet_db.py:594",
+        "services/storage/closet_db.py:605",
+        "services/storage/closet_db.py:1136",
+        "services/storage/closet_db.py:1154"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "user_style_dna.confidence": {
+      "verdict": "live",
+      "written_by": [
+        "api",
+        "storage"
+      ],
+      "read_by": [
+        "api",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1401",
+        "api/models.py:1529",
+        "services/storage/closet_db.py:733"
+      ],
+      "readers": [
+        "api/models.py:1290",
+        "api/models.py:1312",
+        "api/models.py:1386",
+        "api/models.py:1401",
+        "api/models.py:1433",
+        "services/storage/closet_db.py:234",
+        "services/storage/closet_db.py:1136"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "user_style_dna.created_at": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1290",
+        "api/models.py:1386",
+        "api/models.py:1401"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "user_style_dna.dislikes_constraints": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "coaching",
+        "mart",
+        "memory",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "eura_mcp/profiles.py:306",
+        "services/storage/closet_db.py:733"
+      ],
+      "readers": [
+        "controller/handlers/chat_handlers.py:1502",
+        "controller/taste_context.py:133",
+        "services/closet/profile.py:444",
+        "services/storage/closet_db.py:234",
+        "services/storage/closet_db.py:594",
+        "services/storage/closet_db.py:606",
+        "services/storage/closet_db.py:1136",
+        "services/storage/closet_db.py:1178",
+        "tests/quality/run_quality_tests.py:61"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "user_style_dna.embedding": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1401",
+        "api/models.py:1529"
+      ],
+      "readers": [
+        "api/models.py:1290",
+        "api/models.py:1306",
+        "api/models.py:1386",
+        "api/models.py:1401",
+        "api/models.py:1427"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "user_style_dna.item_count": {
+      "verdict": "live",
+      "written_by": [
+        "api",
+        "storage"
+      ],
+      "read_by": [
+        "api",
+        "memory",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1401",
+        "api/models.py:1529",
+        "services/storage/closet_db.py:733"
+      ],
+      "readers": [
+        "api/models.py:1290",
+        "api/models.py:1310",
+        "api/models.py:1386",
+        "api/models.py:1401",
+        "api/models.py:1431",
+        "controller/taste_context.py:180",
+        "eura_mcp/profiles.py:660",
+        "eura_mcp/profiles.py:689",
+        "services/storage/closet_db.py:234",
+        "services/storage/closet_db.py:1136"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "user_style_dna.last_synced_at": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1529"
+      ],
+      "readers": [
+        "api/models.py:1290",
+        "api/models.py:1386",
+        "api/models.py:1401"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "user_style_dna.recent_outcomes_summary": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/storage/closet_db.py:1008"
+      ],
+      "readers": [
+        "services/storage/closet_db.py:1136",
+        "services/storage/closet_db.py:1188"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "user_style_dna.source": {
+      "verdict": "live",
+      "written_by": [
+        "api",
+        "storage"
+      ],
+      "read_by": [
+        "api",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1401",
+        "api/models.py:1529",
+        "eura_mcp/profiles.py:306",
+        "eura_mcp/profiles.py:355",
+        "services/storage/closet_db.py:180",
+        "services/storage/closet_db.py:260",
+        "services/storage/closet_db.py:297",
+        "services/storage/closet_db.py:733"
+      ],
+      "readers": [
+        "api/models.py:1290",
+        "api/models.py:1309",
+        "api/models.py:1386",
+        "api/models.py:1401",
+        "api/models.py:1430",
+        "services/storage/closet_db.py:234"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "user_style_dna.style_preferences": {
+      "verdict": "live",
+      "written_by": [
+        "api",
+        "storage"
+      ],
+      "read_by": [
+        "api",
+        "mart",
+        "memory",
+        "other",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1401",
+        "api/models.py:1529",
+        "services/storage/closet_db.py:180",
+        "services/storage/closet_db.py:260",
+        "services/storage/closet_db.py:297",
+        "services/storage/closet_db.py:733"
+      ],
+      "readers": [
+        "api/models.py:1290",
+        "api/models.py:1307",
+        "api/models.py:1386",
+        "api/models.py:1401",
+        "api/models.py:1428",
+        "api/routes/user.py:156",
+        "controller/taste_context.py:131",
+        "methods/retrieval.py:501",
+        "services/closet/profile.py:465",
+        "services/outfit_candidates/preferences.py:71",
+        "services/pinterest/sync.py:525",
+        "services/storage/closet_db.py:234",
+        "services/storage/closet_db.py:594",
+        "services/storage/closet_db.py:604",
+        "services/storage/closet_db.py:1136",
+        "services/storage/closet_db.py:1164"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "user_style_dna.updated_at": {
+      "verdict": "live",
+      "written_by": [
+        "api",
+        "storage"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1529",
+        "eura_mcp/profiles.py:306",
+        "eura_mcp/profiles.py:355",
+        "services/storage/closet_db.py:180",
+        "services/storage/closet_db.py:260",
+        "services/storage/closet_db.py:297",
+        "services/storage/closet_db.py:733",
+        "services/storage/closet_db.py:1008"
+      ],
+      "readers": [
+        "api/models.py:1290",
+        "api/models.py:1386",
+        "api/models.py:1401"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "user_style_dna.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api",
+        "storage"
+      ],
+      "read_by": [
+        "api",
+        "memory",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1401",
+        "eura_mcp/profiles.py:306",
+        "eura_mcp/profiles.py:355",
+        "services/storage/closet_db.py:180",
+        "services/storage/closet_db.py:260",
+        "services/storage/closet_db.py:297",
+        "services/storage/closet_db.py:733",
+        "services/storage/closet_db.py:1008"
+      ],
+      "readers": [
+        "api/models.py:1290",
+        "api/models.py:1386",
+        "api/models.py:1401",
+        "api/models.py:1529",
+        "controller/taste_context.py:180",
+        "eura_mcp/profiles.py:306",
+        "eura_mcp/profiles.py:355",
+        "services/storage/closet_db.py:180",
+        "services/storage/closet_db.py:234",
+        "services/storage/closet_db.py:260",
+        "services/storage/closet_db.py:297",
+        "services/storage/closet_db.py:594",
+        "services/storage/closet_db.py:733",
+        "services/storage/closet_db.py:1008",
+        "services/storage/closet_db.py:1136"
+      ],
+      "select_star": [
+        "scripts/run_003_migration.py",
+        "scripts/run_pinterest_migration.py"
+      ]
+    },
+    "outfit_outcomes.created_at": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/storage/closet_db.py:959"
+      ],
+      "select_star": [
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfit_outcomes.id": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfit_outcomes.notes": {
+      "verdict": "write_only",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "services/storage/closet_db.py:905"
+      ],
+      "readers": [],
+      "select_star": [
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfit_outcomes.outcome": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/storage/closet_db.py:905"
+      ],
+      "readers": [
+        "services/storage/closet_db.py:933",
+        "services/storage/closet_db.py:959",
+        "services/storage/closet_db.py:972",
+        "services/storage/closet_db.py:979",
+        "services/storage/closet_db.py:1069",
+        "services/storage/closet_db.py:1092"
+      ],
+      "select_star": [
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfit_outcomes.outcome_date": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/storage/closet_db.py:905"
+      ],
+      "readers": [
+        "services/storage/closet_db.py:933",
+        "services/storage/closet_db.py:959",
+        "services/storage/closet_db.py:979",
+        "services/storage/closet_db.py:1069",
+        "services/storage/closet_db.py:1092"
+      ],
+      "select_star": [
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfit_outcomes.outfit_id": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/storage/closet_db.py:905"
+      ],
+      "readers": [
+        "services/storage/closet_db.py:933",
+        "services/storage/closet_db.py:959"
+      ],
+      "select_star": [
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfit_outcomes.rejection_reason": {
+      "verdict": "write_only",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "services/storage/closet_db.py:933"
+      ],
+      "readers": [],
+      "select_star": [
+        "services/storage/closet_db.py"
+      ]
+    },
+    "outfit_outcomes.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "storage"
+      ],
+      "read_by": [
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/storage/closet_db.py:905"
+      ],
+      "readers": [
+        "services/storage/closet_db.py:933",
+        "services/storage/closet_db.py:959",
+        "services/storage/closet_db.py:979",
+        "services/storage/closet_db.py:992",
+        "services/storage/closet_db.py:1069",
+        "services/storage/closet_db.py:1092"
+      ],
+      "select_star": [
+        "services/storage/closet_db.py"
+      ]
+    },
+    "raw_session_logs.camera_active": {
+      "verdict": "write_only",
+      "written_by": [
+        "coaching"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "controller/mira_controller.py:1520"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "raw_session_logs.eura_response": {
+      "verdict": "live",
+      "written_by": [
+        "coaching"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "controller/mira_controller.py:1520"
+      ],
+      "readers": [
+        "services/memory/distillation_service.py:194"
+      ],
+      "select_star": []
+    },
+    "raw_session_logs.fsm_state": {
+      "verdict": "write_only",
+      "written_by": [
+        "coaching"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "controller/mira_controller.py:1520"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "raw_session_logs.id": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "raw_session_logs.session_id": {
+      "verdict": "live",
+      "written_by": [
+        "coaching"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "controller/mira_controller.py:1520"
+      ],
+      "readers": [
+        "services/memory/distillation_service.py:194"
+      ],
+      "select_star": []
+    },
+    "raw_session_logs.timestamp": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "raw_session_logs.turn_number": {
+      "verdict": "live",
+      "written_by": [
+        "coaching"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "controller/mira_controller.py:1520"
+      ],
+      "readers": [
+        "services/memory/distillation_service.py:194"
+      ],
+      "select_star": []
+    },
+    "raw_session_logs.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "coaching"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "controller/mira_controller.py:1520"
+      ],
+      "readers": [
+        "services/memory/distillation_service.py:194"
+      ],
+      "select_star": []
+    },
+    "raw_session_logs.user_turn": {
+      "verdict": "live",
+      "written_by": [
+        "coaching"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "controller/mira_controller.py:1520"
+      ],
+      "readers": [
+        "services/memory/distillation_service.py:194"
+      ],
+      "select_star": []
+    },
+    "distilled_sessions.decisions_made": {
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "services/memory/distillation_service.py:245"
+      ],
+      "readers": [
+        "scripts/user_journey_harness.py:120"
+      ],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "distilled_sessions.distilled_at": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "mart",
+        "memory"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:383"
+      ],
+      "readers": [
+        "controller/taste_context.py:758",
+        "scripts/user_journey_harness.py:120",
+        "services/closet/profile.py:388",
+        "services/memory/session_memory.py:63"
+      ],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "distilled_sessions.id": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "distilled_sessions.items_worn": {
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:383",
+        "services/memory/distillation_service.py:245"
+      ],
+      "readers": [
+        "scripts/user_journey_harness.py:120"
+      ],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "distilled_sessions.life_facts": {
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:383",
+        "services/memory/distillation_service.py:245"
+      ],
+      "readers": [
+        "controller/taste_context.py:758",
+        "scripts/user_journey_harness.py:120"
+      ],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "distilled_sessions.occasion": {
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:383",
+        "services/memory/distillation_service.py:245"
+      ],
+      "readers": [
+        "controller/taste_context.py:758",
+        "scripts/user_journey_harness.py:120"
+      ],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "distilled_sessions.outcome": {
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:383",
+        "services/memory/distillation_service.py:245"
+      ],
+      "readers": [
+        "controller/taste_context.py:758",
+        "scripts/user_journey_harness.py:120"
+      ],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "distilled_sessions.preference_facts": {
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "mart",
+        "memory"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:383",
+        "services/memory/distillation_service.py:245"
+      ],
+      "readers": [
+        "controller/taste_context.py:758",
+        "scripts/user_journey_harness.py:120",
+        "services/closet/profile.py:388"
+      ],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "distilled_sessions.session_embedding": {
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "services/memory/distillation_service.py:245"
+      ],
+      "readers": [
+        "services/memory/session_memory.py:163"
+      ],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "distilled_sessions.session_id": {
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:383",
+        "services/memory/distillation_service.py:245"
+      ],
+      "readers": [
+        "scripts/user_journey_harness.py:120",
+        "services/memory/distillation_service.py:245"
+      ],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "distilled_sessions.taste_signals": {
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "mart"
+      ],
+      "star_only_in": [
+        "memory",
+        "storage"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:383",
+        "services/memory/distillation_service.py:245"
+      ],
+      "readers": [
+        "scripts/user_journey_harness.py:120",
+        "services/closet/profile.py:388"
+      ],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "distilled_sessions.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "mart",
+        "memory",
+        "storage"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "eura_mcp/profiles.py:383",
+        "services/memory/distillation_service.py:245"
+      ],
+      "readers": [
+        "controller/taste_context.py:758",
+        "services/closet/profile.py:388",
+        "services/memory/session_memory.py:63",
+        "services/memory/session_memory.py:163",
+        "services/storage/closet_db.py:890"
+      ],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "distilled_sessions.what_worked": {
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "storage"
+      ],
+      "writers": [
+        "eura_mcp/profiles.py:383",
+        "services/memory/distillation_service.py:245"
+      ],
+      "readers": [
+        "controller/taste_context.py:758",
+        "scripts/user_journey_harness.py:120"
+      ],
+      "select_star": [
+        "services/memory/session_memory.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "product_library.active": {
+      "verdict": "live",
+      "written_by": [
+        "mart"
+      ],
+      "read_by": [
+        "mart"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "scripts/retag_and_seed.py:76",
+        "scripts/retag_and_seed.py:108",
+        "services/product_library/products.py:146"
+      ],
+      "readers": [
+        "scripts/retag_and_seed.py:69",
+        "scripts/retag_and_seed.py:84",
+        "scripts/retag_and_seed.py:96",
+        "scripts/retag_and_seed.py:118",
+        "scripts/retag_and_seed.py:373",
+        "scripts/retag_and_seed.py:383",
+        "scripts/test_persona_outfits.py:158",
+        "services/mart_cache/gap_mapper.py:85"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.affiliate_url": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [
+        "mart",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "scripts/retag_and_seed.py:84",
+        "scripts/retag_and_seed.py:96",
+        "scripts/test_persona_outfits.py:158",
+        "services/outfit_candidates/discovery.py:154",
+        "services/product_library/products.py:122"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.attributes": {
+      "verdict": "live",
+      "written_by": [
+        "mart"
+      ],
+      "read_by": [
+        "mart",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "scripts/retag_and_seed.py:149",
+        "scripts/test_inspo_routes.py:183",
+        "services/mart_cache/pipeline.py:140"
+      ],
+      "readers": [
+        "scripts/retag_and_seed.py:373",
+        "scripts/retag_and_seed.py:383",
+        "scripts/test_persona_outfits.py:158",
+        "services/mart_cache/gap_mapper.py:85",
+        "services/outfit_candidates/discovery.py:154"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.brand": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [
+        "scripts/test_persona_outfits.py:158",
+        "services/outfit_candidates/discovery.py:154"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.category": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [
+        "mart",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "scripts/retag_and_seed.py:118",
+        "scripts/test_gemini_flatlay.py:86",
+        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:219",
+        "services/mart_cache/gap_mapper.py:85",
+        "services/outfit_candidates/collage_render.py:67",
+        "services/outfit_candidates/collage_render.py:129",
+        "services/outfit_candidates/discovery.py:154"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.color": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [
+        "scripts/test_persona_outfits.py:158",
+        "services/outfit_candidates/discovery.py:154"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.created_at": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "mart"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "scripts/retag_and_seed.py:96",
+        "scripts/retag_and_seed.py:118",
+        "scripts/test_collage_quality.py:204",
+        "scripts/test_gemini_flatlay.py:86",
+        "scripts/test_inspo_routes.py:121",
+        "scripts/test_outfit_candidates.py:181",
+        "scripts/test_persona_outfits.py:158",
+        "services/product_library/products.py:206"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.currency": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [
+        "scripts/test_persona_outfits.py:158",
+        "services/outfit_candidates/discovery.py:154"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.display_image_data": {
+      "verdict": "live",
+      "written_by": [
+        "mart"
+      ],
+      "read_by": [
+        "mart",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/mart_cache/pipeline.py:268"
+      ],
+      "readers": [
+        "scripts/retag_and_seed.py:373",
+        "scripts/test_gemini_flatlay.py:86",
+        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:219",
+        "services/mart_cache/gap_mapper.py:85",
+        "services/outfit_candidates/collage_render.py:67",
+        "services/outfit_candidates/collage_render.py:119"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.formality": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.id": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "mart",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "scripts/retag_and_seed.py:69",
+        "scripts/retag_and_seed.py:96",
+        "scripts/retag_and_seed.py:104",
+        "scripts/retag_and_seed.py:108",
+        "scripts/retag_and_seed.py:118",
+        "scripts/retag_and_seed.py:149",
+        "scripts/test_gemini_flatlay.py:86",
+        "scripts/test_inspo_routes.py:121",
+        "scripts/test_inspo_routes.py:183",
+        "scripts/test_inspo_routes.py:197",
+        "scripts/test_outfit_candidates.py:181",
+        "scripts/test_outfit_candidates.py:324",
+        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:219",
+        "services/mart_cache/pipeline.py:140",
+        "services/mart_cache/pipeline.py:268",
+        "services/outfit_candidates/collage_render.py:67",
+        "services/outfit_candidates/discovery.py:154",
+        "services/product_library/products.py:93",
+        "services/product_library/products.py:102",
+        "services/product_library/products.py:122",
+        "services/product_library/products.py:134",
+        "services/product_library/products.py:146"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.image_embedding": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [
+        "scripts/test_outfit_candidates.py:181",
+        "scripts/test_persona_outfits.py:158"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.image_url": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [
+        "scripts/retag_and_seed.py:118",
+        "scripts/test_persona_outfits.py:158",
+        "services/outfit_candidates/collage_render.py:67",
+        "services/outfit_candidates/collage_render.py:123",
+        "services/outfit_candidates/discovery.py:154"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.item_type": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.last_seen_at": {
+      "verdict": "write_only",
+      "written_by": [
+        "mart"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [
+        "services/product_library/products.py:102"
+      ],
+      "readers": [],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.material": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.merchant": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [
+        "mart",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "scripts/test_persona_outfits.py:158",
+        "services/outfit_candidates/discovery.py:154",
+        "services/product_library/products.py:122"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.name": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [
+        "mart",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "scripts/retag_and_seed.py:69",
+        "scripts/retag_and_seed.py:76",
+        "scripts/retag_and_seed.py:118",
+        "scripts/test_gemini_flatlay.py:86",
+        "scripts/test_outfit_candidates.py:181",
+        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:219",
+        "scripts/test_persona_outfits.py:229",
+        "services/outfit_candidates/discovery.py:154",
+        "services/product_library/products.py:122"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.price": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [
+        "scripts/test_persona_outfits.py:158",
+        "services/outfit_candidates/discovery.py:154"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.season": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.semantic_data": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.source_type": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [
+        "scripts/test_collage_quality.py:204",
+        "scripts/test_gemini_flatlay.py:86",
+        "scripts/test_inspo_routes.py:121",
+        "scripts/test_outfit_candidates.py:181",
+        "scripts/test_persona_outfits.py:158"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.style": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [
+        "scripts/test_persona_outfits.py:158",
+        "services/outfit_candidates/discovery.py:154"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.subcategory": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [
+        "scripts/test_persona_outfits.py:158",
+        "services/outfit_candidates/collage_render.py:67",
+        "services/outfit_candidates/collage_render.py:130",
+        "services/outfit_candidates/discovery.py:154"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.tags": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.text_embedding": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.times_shown": {
+      "verdict": "live",
+      "written_by": [
+        "mart"
+      ],
+      "read_by": [
+        "mart",
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/product_library/products.py:102"
+      ],
+      "readers": [
+        "scripts/test_persona_outfits.py:158",
+        "services/outfit_candidates/discovery.py:154",
+        "services/product_library/products.py:122"
+      ],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "product_library.updated_at": {
+      "verdict": "opaque",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "mart"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "scripts/retag_and_seed.py",
+        "services/mart_cache/gap_mapper.py",
+        "services/product_library/products.py"
+      ]
+    },
+    "sandbox_state.payload": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/sim/harness/state_store.py:202"
+      ],
+      "readers": [
+        "services/sim/harness/state_store.py:217",
+        "services/sim/harness/state_store.py:219"
+      ],
+      "select_star": []
+    },
+    "sandbox_state.slug": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/sim/harness/state_store.py:202"
+      ],
+      "readers": [
+        "services/sim/harness/state_store.py:202",
+        "services/sim/harness/state_store.py:217",
+        "services/sim/harness/state_store.py:241",
+        "services/sim/harness/state_store.py:260",
+        "services/sim/harness/state_store.py:267",
+        "services/sim/harness/state_store.py:270"
+      ],
+      "select_star": []
+    },
+    "sandbox_state.updated_at": {
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/sim/harness/state_store.py:202"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "pinterest_connections.access_token": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1574",
+        "api/models.py:1700"
+      ],
+      "readers": [
+        "api/models.py:1620"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.connection_id": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1574"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.created_at": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.last_sync_error": {
+      "verdict": "phantom",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1629"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.last_synced_at": {
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.mira_board_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1679"
+      ],
+      "readers": [
+        "api/models.py:1628"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.onboarding_completed": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1574",
+        "api/models.py:1598",
+        "api/models.py:1623"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.onboarding_status": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1574",
+        "api/models.py:1597",
+        "api/models.py:1624"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.pins_scanned_count": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1625"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.pinterest_user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1574"
+      ],
+      "readers": [
+        "api/models.py:1618"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.pinterest_username": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1574"
+      ],
+      "readers": [
+        "api/models.py:1619"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.refresh_token": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1574",
+        "api/models.py:1700"
+      ],
+      "readers": [
+        "api/models.py:1621"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.sync_enabled": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1627"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.token_expires_at": {
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "api/models.py:1574",
+        "api/models.py:1700"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.updated_at": {
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "api/models.py:1574",
+        "api/models.py:1679",
+        "api/models.py:1700"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1574"
+      ],
+      "readers": [
+        "api/models.py:1574",
+        "api/models.py:1606",
+        "api/models.py:1668",
+        "api/models.py:1679",
+        "api/models.py:1700",
+        "api/models.py:1718"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.board_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1749"
+      ],
+      "readers": [
+        "api/models.py:1776"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.board_name": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1749"
+      ],
+      "readers": [
+        "api/models.py:1777"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.fashion_confidence": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1749"
+      ],
+      "readers": [
+        "api/models.py:1778"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.pins_failed": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1749"
+      ],
+      "readers": [
+        "api/models.py:1780"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.pins_scanned": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1749"
+      ],
+      "readers": [
+        "api/models.py:1779"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.scan_id": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1749"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.scanned_at": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1766"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1749"
+      ],
+      "readers": [
+        "api/models.py:1766",
+        "api/models.py:1790"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.attributes": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1848"
+      ],
+      "readers": [
+        "api/models.py:1885",
+        "api/models.py:1911",
+        "api/models.py:1925",
+        "services/pinterest/profile_computer.py:44",
+        "services/pinterest/profile_computer.py:74"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.created_at": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api",
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1848",
+        "api/models.py:1875",
+        "api/models.py:1911",
+        "services/pinterest/profile_computer.py:44"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.pin_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1848",
+        "api/models.py:1937"
+      ],
+      "readers": [
+        "api/models.py:1841",
+        "api/models.py:1884",
+        "api/models.py:1911",
+        "api/models.py:1924"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.signal_id": {
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1841",
+        "api/models.py:1848",
+        "api/models.py:1911",
+        "api/models.py:1937",
+        "api/models.py:1948"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.source": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1848"
+      ],
+      "readers": [
+        "api/models.py:1883",
+        "api/models.py:1911",
+        "api/models.py:1923",
+        "api/models.py:1959"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.thumbnail": {
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "api/models.py:1848"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.user_id": {
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1848"
+      ],
+      "readers": [
+        "api/models.py:1831",
+        "api/models.py:1841",
+        "api/models.py:1875",
+        "api/models.py:1901",
+        "api/models.py:1911",
+        "api/models.py:1937",
+        "api/models.py:1948",
+        "api/models.py:1959",
+        "services/pinterest/profile_computer.py:44"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    }
+  }
+}

@@ -1,0 +1,509 @@
+{
+  "derived_static": [
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "closet_items.brand is written and never read",
+      "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in api + other + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "scripts/seed_test_data.py:444",
+        "services/storage/closet_db.py:1347"
+      ],
+      "subject": "closet_items.brand",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "distilled_sessions.decisions_made is written and never read",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/memory/distillation_service.py:245"
+      ],
+      "subject": "distilled_sessions.decisions_made",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "distilled_sessions.items_worn is written and never read",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "eura_mcp/profiles.py:383",
+        "services/memory/distillation_service.py:245"
+      ],
+      "subject": "distilled_sessions.items_worn",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "item_compatibility.updated_at is written and never read",
+      "detail": "Written by other; no production reader anywhere. It IS pulled into scope by a SELECT * in other + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/compatibility.py:856"
+      ],
+      "subject": "item_compatibility.updated_at",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "mart_events.created_at is written and never read",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "api/routes/tracking.py:71"
+      ],
+      "subject": "mart_events.created_at",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "mart_events.event_type is written and never read",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "api/routes/tracking.py:71"
+      ],
+      "subject": "mart_events.event_type",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "mart_events.product_id is written and never read",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "api/routes/tracking.py:71"
+      ],
+      "subject": "mart_events.product_id",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "mart_events.user_id is written and never read",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "api/routes/tracking.py:71"
+      ],
+      "subject": "mart_events.user_id",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "outfit_outcomes.notes is written and never read",
+      "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/storage/closet_db.py:905"
+      ],
+      "subject": "outfit_outcomes.notes",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "outfit_outcomes.rejection_reason is written and never read",
+      "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/storage/closet_db.py:933"
+      ],
+      "subject": "outfit_outcomes.rejection_reason",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "outfits.preview_image is written and never read",
+      "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in api + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/storage/closet_db.py:2109"
+      ],
+      "subject": "outfits.preview_image",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "password_reset_tokens.created_at is written and never read",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "api/models.py:964"
+      ],
+      "subject": "password_reset_tokens.created_at",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "pinterest_connections.token_expires_at is written and never read",
+      "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "api/models.py:1574",
+        "api/models.py:1700"
+      ],
+      "subject": "pinterest_connections.token_expires_at",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "pinterest_connections.updated_at is written and never read",
+      "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "api/models.py:1574",
+        "api/models.py:1679",
+        "api/models.py:1700"
+      ],
+      "subject": "pinterest_connections.updated_at",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "product_library.last_seen_at is written and never read",
+      "detail": "Written by mart; no production reader anywhere. It IS pulled into scope by a SELECT * in mart and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/product_library/products.py:102"
+      ],
+      "subject": "product_library.last_seen_at",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "raw_session_logs.camera_active is written and never read",
+      "detail": "Written by coaching; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "controller/mira_controller.py:1520"
+      ],
+      "subject": "raw_session_logs.camera_active",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "raw_session_logs.fsm_state is written and never read",
+      "detail": "Written by coaching; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "controller/mira_controller.py:1520"
+      ],
+      "subject": "raw_session_logs.fsm_state",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "refresh_tokens.created_at is written and never read",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "api/models.py:863"
+      ],
+      "subject": "refresh_tokens.created_at",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "style_signals.thumbnail is written and never read",
+      "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "api/models.py:1848"
+      ],
+      "subject": "style_signals.thumbnail",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "users.dials_last_updated is written and never read",
+      "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "api/models.py:443"
+      ],
+      "subject": "users.dials_last_updated",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "waitlist_subscribers.email is written and never read",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "api/routes/waitlist.py:70"
+      ],
+      "subject": "waitlist_subscribers.email",
+      "candidate_only": true
+    },
+    {
+      "class": "derived-static",
+      "severity": "one-way",
+      "title": "closet_items.confidence crosses a subsystem boundary and never comes back",
+      "detail": "Written by storage, read only by memory. storage does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
+      "evidence": [
+        "scripts/simulate_closet_ingest.py:186",
+        "services/memory/session_memory.py:82",
+        "tests/test_profiles_seed.py:248"
+      ],
+      "subject": "closet_items.confidence"
+    },
+    {
+      "class": "derived-static",
+      "severity": "one-way",
+      "title": "closet_items.display_image_url crosses a subsystem boundary and never comes back",
+      "detail": "Written by storage, read only by api + coaching. storage does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
+      "evidence": [
+        "api/routes/bridge.py:76",
+        "controller/handlers/__init__.py:30",
+        "controller/handlers/__init__.py:35"
+      ],
+      "subject": "closet_items.display_image_url"
+    },
+    {
+      "class": "derived-static",
+      "severity": "one-way",
+      "title": "closet_items.image_url crosses a subsystem boundary and never comes back",
+      "detail": "Written by storage, read only by api + coaching. storage does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
+      "evidence": [
+        "api/routes/bridge.py:74",
+        "api/routes/bridge.py:76",
+        "controller/handlers/__init__.py:30",
+        "controller/handlers/__init__.py:35"
+      ],
+      "subject": "closet_items.image_url"
+    },
+    {
+      "class": "derived-static",
+      "severity": "one-way",
+      "title": "closet_items.source crosses a subsystem boundary and never comes back",
+      "detail": "Written by storage, read only by memory. storage does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
+      "evidence": [
+        "controller/taste_context.py:789",
+        "eura_mcp/profiles.py:246",
+        "eura_mcp/profiles.py:261",
+        "scripts/phase_a_taste_identity_test.py:314"
+      ],
+      "subject": "closet_items.source"
+    },
+    {
+      "class": "derived-static",
+      "severity": "one-way",
+      "title": "distilled_sessions.taste_signals crosses a subsystem boundary and never comes back",
+      "detail": "Written by memory, read only by mart. memory does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
+      "evidence": [
+        "scripts/user_journey_harness.py:120",
+        "services/closet/profile.py:388"
+      ],
+      "subject": "distilled_sessions.taste_signals"
+    },
+    {
+      "class": "derived-static",
+      "severity": "one-way",
+      "title": "raw_session_logs.eura_response crosses a subsystem boundary and never comes back",
+      "detail": "Written by coaching, read only by memory.",
+      "evidence": [
+        "services/memory/distillation_service.py:194"
+      ],
+      "subject": "raw_session_logs.eura_response"
+    },
+    {
+      "class": "derived-static",
+      "severity": "one-way",
+      "title": "raw_session_logs.session_id crosses a subsystem boundary and never comes back",
+      "detail": "Written by coaching, read only by memory.",
+      "evidence": [
+        "services/memory/distillation_service.py:194"
+      ],
+      "subject": "raw_session_logs.session_id"
+    },
+    {
+      "class": "derived-static",
+      "severity": "one-way",
+      "title": "raw_session_logs.turn_number crosses a subsystem boundary and never comes back",
+      "detail": "Written by coaching, read only by memory.",
+      "evidence": [
+        "services/memory/distillation_service.py:194"
+      ],
+      "subject": "raw_session_logs.turn_number"
+    },
+    {
+      "class": "derived-static",
+      "severity": "one-way",
+      "title": "raw_session_logs.user_id crosses a subsystem boundary and never comes back",
+      "detail": "Written by coaching, read only by memory.",
+      "evidence": [
+        "services/memory/distillation_service.py:194"
+      ],
+      "subject": "raw_session_logs.user_id"
+    },
+    {
+      "class": "derived-static",
+      "severity": "one-way",
+      "title": "raw_session_logs.user_turn crosses a subsystem boundary and never comes back",
+      "detail": "Written by coaching, read only by memory.",
+      "evidence": [
+        "services/memory/distillation_service.py:194"
+      ],
+      "subject": "raw_session_logs.user_turn"
+    },
+    {
+      "class": "derived-static",
+      "severity": "one-way",
+      "title": "users.gender_preference crosses a subsystem boundary and never comes back",
+      "detail": "Written by api, read only by mart + memory.",
+      "evidence": [
+        "services/closet/profile.py:364",
+        "services/memory/session_memory.py:124"
+      ],
+      "subject": "users.gender_preference"
+    },
+    {
+      "class": "derived-static",
+      "severity": "phantom",
+      "title": "item_compatibility.layer_a is read but nothing writes it",
+      "detail": "Read by other + storage; no production writer. Either it is always empty, or it is populated outside this codebase.",
+      "evidence": [
+        "services/compatibility.py:522",
+        "services/compatibility.py:544",
+        "services/compatibility.py:597",
+        "services/storage/closet_db.py:2488"
+      ],
+      "subject": "item_compatibility.layer_a"
+    },
+    {
+      "class": "derived-static",
+      "severity": "phantom",
+      "title": "item_compatibility.layer_b is read but nothing writes it",
+      "detail": "Read by other + storage; no production writer. Either it is always empty, or it is populated outside this codebase.",
+      "evidence": [
+        "services/compatibility.py:522",
+        "services/compatibility.py:544",
+        "services/compatibility.py:597",
+        "services/storage/closet_db.py:2488"
+      ],
+      "subject": "item_compatibility.layer_b"
+    },
+    {
+      "class": "derived-static",
+      "severity": "phantom",
+      "title": "outfits.name is read but nothing writes it",
+      "detail": "Read by storage; no production writer. Either it is always empty, or it is populated outside this codebase.",
+      "evidence": [
+        "services/storage/closet_db.py:2175",
+        "services/storage/closet_db.py:2454"
+      ],
+      "subject": "outfits.name"
+    },
+    {
+      "class": "derived-static",
+      "severity": "phantom",
+      "title": "pinterest_connections.last_sync_error is read but nothing writes it",
+      "detail": "Read by api; no production writer. Either it is always empty, or it is populated outside this codebase.",
+      "evidence": [
+        "api/models.py:1629"
+      ],
+      "subject": "pinterest_connections.last_sync_error"
+    },
+    {
+      "class": "derived-static",
+      "severity": "no-feedback",
+      "title": "The knowledge layer reads zero user columns",
+      "detail": "Across all 28 tables, no file in services/fashion/ reads a single user-owned column. Knowledge flows one way \u2014 corpus into the prompt \u2014 and nothing a user says can ever shape what gets curated. This is the machine-checkable half of the 'no memory -> knowledge feedback' gap.",
+      "evidence": [
+        "services/fashion/ (no cursor-derived column reads)"
+      ],
+      "subject": "knowledge"
+    },
+    {
+      "class": "derived-static",
+      "severity": "orphan",
+      "title": "127 production functions are defined and never referenced",
+      "detail": "Concentrated in other (50), api (16), coaching (16), storage (15). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
+      "evidence": [
+        "api/auth.py:183 get_current_user_optional",
+        "api/models.py:351 get_user_with_style_dna",
+        "api/models.py:521 get_colors_i_like",
+        "api/models.py:554 update_colors_i_like",
+        "api/models.py:720 set_pinterest_connected",
+        "api/models.py:735 track_outfit_feedback"
+      ],
+      "subject": "functions"
+    },
+    {
+      "class": "derived-static",
+      "severity": "schema",
+      "title": "Migrations on disk that api/main.py never runs",
+      "detail": "These are not in the `migration_files` list, so a fresh database never gets them. Anything depending on their tables works only where someone applied them by hand.",
+      "evidence": [
+        "003_pinterest_taste_profile.sql",
+        "004_mira_board.sql"
+      ],
+      "subject": "migrations"
+    }
+  ],
+  "derived_driven": [
+    {
+      "class": "derived-driven",
+      "severity": "drop",
+      "title": "stage=enrichment dropped work on this arc",
+      "detail": "curated_covered x1, no_candidate x7. Over 8 hits. A drop is not automatically a bug \u2014 a gate declining is also a drop \u2014 but every one is a place where data stopped moving.",
+      "evidence": [
+        "[PIPELINE] stage=enrichment"
+      ],
+      "subject": "enrichment"
+    },
+    {
+      "class": "derived-driven",
+      "severity": "cost",
+      "title": "Where the wall-clock actually goes",
+      "detail": "distillation median 4503ms / max 4503ms; coaching_llm median 2787ms / max 3956ms; intent median 932ms / max 1647ms. Slowest single turn end-to-end: 7327ms.",
+      "evidence": [
+        "driven arc, 8 turns"
+      ],
+      "subject": "cost"
+    },
+    {
+      "class": "derived-driven",
+      "severity": "unexercised",
+      "title": "Tier-2 episodic recall did not fire on any turn of this arc",
+      "detail": "Across 8 turns spanning two sessions \u2014 including a turn explicitly phrased as a callback to the previous session \u2014 prompt_has_episodic_recall stayed False. Tier-2 is trigger-gated, so this may be the gate working as designed. It is NOT evidence the path is dead: statically it is wired. It is evidence that a two-session arc does not reach it, which is worth knowing before the Wednesday arcs.",
+      "evidence": [
+        "prompt_has_episodic_recall=False on every captured turn"
+      ],
+      "subject": "tier2"
+    }
+  ],
+  "asserted": [
+    {
+      "class": "asserted",
+      "severity": "design",
+      "title": "Nothing shapes the knowledge corpus from what a user actually says",
+      "detail": "The static pass proves the knowledge subsystem reads zero user columns (see the DERIVED finding of the same name), so the absence is machine-confirmed. What is NOT machine-derivable is whether it SHOULD: that a repeatedly-missed entity ought to become a curation candidate is a product judgement about what Eura is for. Recorded here so the derived half is not silently read as a bug report.",
+      "owner": "CD",
+      "dated": "2026-07-21",
+      "why_not_derivable": "The absence is derived; the intent behind closing it is not.",
+      "subject": "no-memory-to-knowledge-shape"
+    },
+    {
+      "class": "asserted",
+      "severity": "design",
+      "title": "Outcomes are stored per session but never synthesised across sessions",
+      "detail": "distilled_sessions.outcome and .what_worked are both written AND read (so the prototype's 'no outcome capture' is refuted). What does not exist is any component that reads N sessions and derives a pattern \u2014 Tier-1 reads the last 3 rows verbatim into the prompt and lets the LLM notice. Whether that counts as synthesis is a design call, not a fact about the code.",
+      "owner": "CD",
+      "dated": "2026-07-21",
+      "why_not_derivable": "No component exists to analyse; this is a claim about what is missing.",
+      "subject": "no-cross-session-synthesis"
+    },
+    {
+      "class": "asserted",
+      "severity": "design",
+      "title": "taste_identity may stop evolving after early sessions \u2014 UNRESOLVED",
+      "detail": "The prototype claimed 'frozen at session 3'. This model cannot confirm or refute it. Statically users.taste_identity is live (written by storage, read by memory + Mart). Behaviourally it needs a 10-session arc; the driven arc here is 2 sessions, which cannot reach the threshold. Explicitly UNRESOLVED rather than quietly dropped \u2014 it lands in Marcus's Wednesday multi-session arcs.",
+      "owner": "Marcus",
+      "dated": "2026-07-21",
+      "why_not_derivable": "A behavioural threshold. Needs a longer driven arc than this one.",
+      "subject": "taste-identity-freeze"
+    }
+  ]
+}
