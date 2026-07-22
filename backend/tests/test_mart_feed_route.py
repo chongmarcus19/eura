@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -82,7 +83,16 @@ def _boom_search(*a, **k):
 
 
 class _FakeDb:
-    """Stands in for the module-level ClosetDatabase — no Postgres."""
+    """Stands in for the module-level ClosetDatabase — no Postgres.
+
+    A SAVE IS VISIBLE TO THE NEXT READ, because that is what a database does.
+    This used to append to `saved` without updating `state`, which modelled a
+    store that forgets its writes — and that made the in-flight-guard test
+    timing-dependent for a reason production does not have. If the background
+    build finished between two opens, the fake still answered "no drop", so the
+    second open rebuilt; against Postgres it would have read the drop the build
+    had just persisted and served it. The fake was the thing that was wrong.
+    """
 
     def __init__(self, state: dict | None = None):
         self.state = state
@@ -92,6 +102,7 @@ class _FakeDb:
         return self.state
 
     def save_mart_state(self, user_id: str, state: dict) -> bool:
+        self.state = state
         self.saved.append(state)
         return True
 
@@ -118,9 +129,23 @@ def _offline_mart(state=None, *, search_fn=_query_search):
 
 @pytest.fixture()
 def route(monkeypatch):
-    """Patch the route's `db` + the factory; hand back the route module and a call helper."""
+    """Patch the route's `db` + the factory; hand back the route module and a call helper.
+
+    `route.gate` HOLDS THE BACKGROUND BUILD OPEN. A test that asserts something
+    about repeat opens "while building" has to make that true rather than hope
+    the scheduler cooperates: clear the gate, do the opens, then set it.
+
+    Without it the assertion depended on the build being slower than two route
+    calls, which is true on a fast laptop and not on a loaded 2-core CI runner —
+    the build would finish mid-test, clear the in-flight guard, and the next open
+    would legitimately start a second one. The build runs in a worker thread via
+    `asyncio.to_thread`, so a threading.Event blocks it without blocking the loop.
+    """
     import services.mart.mart_factory as factory
     from api.routes import mart as mart_module
+
+    gate = threading.Event()
+    gate.set()  # default: the build runs to completion unimpeded
 
     def _setup(fake_db: _FakeDb, *, search_fn=_query_search, build_error: Exception | None = None):
         monkeypatch.setattr(mart_module, "db", fake_db)
@@ -131,11 +156,16 @@ def route(monkeypatch):
             calls.append({"state": state})
             if build_error:
                 raise build_error
+            # Held open only when a test clears the gate; the timeout means a
+            # test that forgets to release it fails loudly instead of hanging CI.
+            if not gate.wait(timeout=30):
+                raise AssertionError("route.gate was never released — the test must set() it")
             return _offline_mart(state=state, search_fn=search_fn)
 
         monkeypatch.setattr(factory, "build_mart_for_user", _fake_build_mart_for_user)
         return mart_module, calls
 
+    _setup.gate = gate
     return _setup
 
 
@@ -176,6 +206,7 @@ def test_first_open_returns_building_and_persists_via_background_task(route):
 
 def test_repeat_opens_while_building_do_not_spawn_a_second_build(route):
     db = _FakeDb(state=None)
+    route.gate.clear()  # the build stays IN FLIGHT for the whole of the three opens
     mart_module, calls = route(db)
 
     async def go():
@@ -185,6 +216,7 @@ def test_repeat_opens_while_building_do_not_spawn_a_second_build(route):
         assert all(r["data"]["building"] is True for r in (r1, r2, r3))
         assert len(mart_module._BUILDS_IN_FLIGHT) == 1, "only ONE build may be in flight per user"
 
+        route.gate.set()  # let it finish, then check it only ever ran once
         await _drain(mart_module)
         assert len(calls) == 1, "the drop must be built once, not once per open (SerpAPI+LLM spend)"
         assert len(db.saved) == 1, "and persisted once (no racing writes)"

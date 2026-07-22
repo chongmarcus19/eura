@@ -152,3 +152,21 @@ def test_unreachable_tables_are_reported_with_a_call_site():
     for table, ref in model["unreachable_tables"].items():
         assert ref["file"] and ref["line"], f"{table} reported with no location"
         assert ref["layer"] == "prod", "only the deploy path matters for this check"
+
+
+def test_artifact_states_the_driven_arc_s_age_on_its_face():
+    """The driven half has no CI guard and cannot have one.
+
+    Gating on it would mean diffing live LLM output between runs, which is flaky
+    by construction. So the static half stays current automatically while the
+    captured arc can quietly become months old with nothing complaining. The page
+    ages it AT VIEW TIME and escalates the colour past a week and past a fortnight
+    — visible without running anything, which is the only way a reader finds out.
+    """
+    page = (MODEL_DIR / "index.html").read_text()
+    assert "drivenage" in page, "the artifact must carry a driven-age banner"
+    assert "Driven arc captured" in page
+    assert "history rather than evidence" in page, "a stale arc must say so in words"
+    assert "No driven arc in this build" in page, (
+        "a static-only build must say the driven half is ABSENT, not imply it was empty"
+    )

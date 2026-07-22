@@ -107,17 +107,38 @@ def test_table_reports_whether_a_clean_deploy_builds_it():
     )
 
 
-def test_a_table_nothing_creates_explains_itself_instead_of_saying_not_found():
+def test_a_table_nothing_creates_explains_itself_instead_of_saying_not_found(tmp_path, monkeypatch):
     """The most important lookup must not answer like a typo.
 
-    `pinterest_boards` is queried by production code and defined nowhere. "Not
-    found" would read as "you spelled it wrong" when the real answer is "this is
-    the Pinterest failure mode".
+    A table production code queries and no schema defines is not a spelling
+    mistake — it is the Pinterest failure mode, and the answer has to say so.
+
+    HERMETIC ON PURPOSE. This used to assert against the real `pinterest_boards`,
+    which worked right up until the dead code querying it was deleted (because
+    this tool reported it), at which point the test lost its fixture. A test for
+    "how do we explain an unreachable table" must not depend on the codebase
+    currently HAVING one — the healthy state is zero.
     """
-    out = lookups.check_table("pinterest_boards")
+    (tmp_path / "static.json").write_text(
+        json.dumps(
+            {
+                "counts": {"tables": 1, "columns": 1, "files_parsed": 1},
+                "schema": {"widgets": {"columns": ["id"], "defined_in": "schema.sql"}},
+                "columns": {},
+                "fresh_db_tables": ["widgets"],
+                "unreachable_tables": {"ghost_table": {"file": "services/somewhere.py", "line": 42, "layer": "prod"}},
+            }
+        )
+    )
+    monkeypatch.setattr(lookups, "MODEL_DIR", tmp_path)
+
+    out = lookups.check_table("ghost_table")
     assert out["verdict"] == "unreachable"
-    assert "services/pinterest/sync.py" in out["queried_by_production"]
+    assert "services/somewhere.py:42" == out["queried_by_production"]
     assert "relation does not exist" in out["means"]
+
+    # A genuine typo still gets typo treatment, not the scary explanation.
+    assert lookups.check_table("widget")["did_you_mean"] == ["widgets"]
 
 
 def test_unknown_table_offers_near_matches():
@@ -138,17 +159,26 @@ def test_dependency_injected_function_reads_as_live_not_orphan():
     assert out["definitions"][0]["verdict"] == "live"
 
 
-def test_a_function_referenced_only_from_a_docstring_reads_as_orphan():
-    """The grep-vs-AST distinction, pinned.
+def test_orphans_are_reported_and_say_what_orphan_means():
+    """Orphan detection reaches the lookup surface, and explains itself.
 
-    `sync_user_pinterest` appears to have a caller — the reference is inside the
-    class docstring's Usage block. A grep-based tool gets this backwards, and
-    getting it backwards is what made the Pinterest sync path look alive.
+    This deliberately names NO specific function. The previous version asserted
+    `sync_user_pinterest` was an orphan — and then that function was deleted
+    precisely BECAUSE the tool said so, which broke the test. A test that pins
+    dead production code becomes an obstacle to removing it. The mechanism it
+    was really checking (a docstring mention is not a call site) is pinned
+    hermetically in test_sysmodel_static.py's synthetic-repo wiring tests.
     """
-    out = lookups.check_function("sync_user_pinterest")
+    rows = json.loads((MODEL_DIR / "functions.json").read_text())
+    orphan_key = next((k for k, v in rows.items() if k != "_format" and v.startswith("orphan|prod|")), None)
+    assert orphan_key, "no production orphans at all — suspicious; the detector may be broken"
+
+    out = lookups.check_function(orphan_key.rsplit("::", 1)[-1])
     assert out["found"]
-    assert out["definitions"][0]["verdict"] == "orphan"
-    assert "not imported" in out["definitions"][0]["means"]
+    verdicts = {d["verdict"] for d in out["definitions"]}
+    assert "orphan" in verdicts
+    orphan = next(d for d in out["definitions"] if d["verdict"] == "orphan")
+    assert "not imported" in orphan["means"], "the answer must say what orphan rules out"
 
 
 def test_unknown_function_offers_near_matches():

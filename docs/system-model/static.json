@@ -5937,7 +5937,7 @@
         "methods/retrieval.py:501",
         "services/closet/profile.py:465",
         "services/outfit_candidates/preferences.py:71",
-        "services/pinterest/sync.py:525",
+        "services/pinterest/sync.py:264",
         "services/storage/closet_db.py:234",
         "services/storage/closet_db.py:594",
         "services/storage/closet_db.py:604",
@@ -7342,38 +7342,5 @@
     "waitlist_subscribers",
     "widgets"
   ],
-  "unreachable_tables": {
-    "inspo_outfits": {
-      "file": "methods/generation/inspo.py",
-      "line": 445,
-      "layer": "prod",
-      "kind": "unreachable_table",
-      "context": "_load_swipe_feedback",
-      "subsystem": "other"
-    },
-    "inspo_outfit_swipes": {
-      "file": "methods/generation/inspo.py",
-      "line": 445,
-      "layer": "prod",
-      "kind": "unreachable_table",
-      "context": "_load_swipe_feedback",
-      "subsystem": "other"
-    },
-    "pinterest_boards": {
-      "file": "services/pinterest/sync.py",
-      "line": 599,
-      "layer": "prod",
-      "kind": "unreachable_table",
-      "context": "_store_sync_records",
-      "subsystem": "memory"
-    },
-    "pinterest_processed_pins": {
-      "file": "services/pinterest/sync.py",
-      "line": 624,
-      "layer": "prod",
-      "kind": "unreachable_table",
-      "context": "_store_sync_records",
-      "subsystem": "memory"
-    }
-  }
+  "unreachable_tables": {}
 }

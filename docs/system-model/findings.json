@@ -418,8 +418,8 @@
     {
       "class": "derived-static",
       "severity": "orphan",
-      "title": "127 production functions are defined and never referenced",
-      "detail": "Concentrated in other (50), api (16), coaching (16), storage (15). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
+      "title": "124 production functions are defined and never referenced",
+      "detail": "Concentrated in other (49), api (16), coaching (16), storage (15). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
       "evidence": [
         "api/auth.py:183 get_current_user_optional",
         "api/models.py:351 get_user_with_style_dna",
@@ -429,19 +429,6 @@
         "api/models.py:735 track_outfit_feedback"
       ],
       "subject": "functions"
-    },
-    {
-      "class": "derived-static",
-      "severity": "unreachable-table",
-      "title": "4 tables are queried by production code but no deploy creates them",
-      "detail": "Comparing the tables production SQL reads against the schema a clean deploy actually builds (schema.sql + the migrations api/main.py runs + tables created inline by application code). Each of these would raise 'relation does not exist' the moment its code path executed on a fresh database. Some sit behind dormant feature gates, which is why nobody has noticed \u2014 dormant is not the same as safe.",
-      "evidence": [
-        "inspo_outfit_swipes \u2014 methods/generation/inspo.py:445",
-        "inspo_outfits \u2014 methods/generation/inspo.py:445",
-        "pinterest_boards \u2014 services/pinterest/sync.py:599",
-        "pinterest_processed_pins \u2014 services/pinterest/sync.py:624"
-      ],
-      "subject": "schema"
     }
   ],
   "derived_driven": [
@@ -459,7 +446,7 @@
       "class": "derived-driven",
       "severity": "cost",
       "title": "Where the wall-clock actually goes",
-      "detail": "distillation median 3618ms / max 3618ms; coaching_llm median 2372ms / max 3574ms; intent median 1060ms / max 1879ms. Slowest single turn end-to-end: 6881ms.",
+      "detail": "distillation median 3407ms / max 3407ms; coaching_llm median 2712ms / max 3406ms; intent median 1227ms / max 1449ms. Slowest single turn end-to-end: 7433ms.",
       "evidence": [
         "driven arc, 8 turns"
       ],

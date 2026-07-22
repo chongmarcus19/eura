@@ -424,91 +424,6 @@ def _pick_targets_for_rotation(
 # ============================================================================
 
 
-def _load_swipe_feedback(db, user_id: str, lookback: int = 30) -> dict:
-    """
-    Read recent swipe history and extract attribute signals.
-
-    Returns:
-        {
-            "liked_aesthetics": ["streetwear", "minimalist"],
-            "disliked_aesthetics": ["preppy"],
-            "liked_colors": ["black", "navy"],
-            "disliked_colors": ["pink"],
-            "liked_formality_avg": 4.2,
-            "disliked_formality_avg": 7.0,
-            "total_likes": 12,
-            "total_dislikes": 3,
-        }
-    """
-    with db.get_connection() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            SELECT s.direction, o.items, o.generation_context
-            FROM inspo_outfit_swipes s
-            JOIN inspo_outfits o ON o.id = s.outfit_id
-            WHERE s.user_id = %s
-              AND s.swiped_at > NOW() - INTERVAL '%s days'
-            ORDER BY s.swiped_at DESC
-            LIMIT 100
-            """,
-            (user_id, lookback),
-        )
-        rows = cur.fetchall()
-
-    liked_aesthetics: list[str] = []
-    disliked_aesthetics: list[str] = []
-    liked_colors: list[str] = []
-    disliked_colors: list[str] = []
-    liked_formalities: list[float] = []
-    disliked_formalities: list[float] = []
-
-    for row in rows:
-        direction = row["direction"]
-        ctx = row.get("generation_context") or {}
-        # Extract aesthetic from generation context or item attributes
-        aesthetic = ctx.get("aesthetic")
-        if aesthetic:
-            if direction == "like":
-                liked_aesthetics.append(aesthetic)
-            else:
-                disliked_aesthetics.append(aesthetic)
-
-        # Extract from items' attributes if available
-        items = row.get("items") or []
-        for item in items:
-            attrs = item.get("attributes") or {}
-            if attrs.get("aesthetic"):
-                if direction == "like":
-                    liked_aesthetics.append(attrs["aesthetic"])
-                else:
-                    disliked_aesthetics.append(attrs["aesthetic"])
-            for c in attrs.get("colors") or []:
-                if direction == "like":
-                    liked_colors.append(c)
-                else:
-                    disliked_colors.append(c)
-            f = attrs.get("formality")
-            if isinstance(f, (int, float)):
-                if direction == "like":
-                    liked_formalities.append(float(f))
-                else:
-                    disliked_formalities.append(float(f))
-
-    return {
-        "liked_aesthetics": liked_aesthetics,
-        "disliked_aesthetics": disliked_aesthetics,
-        "liked_colors": liked_colors,
-        "disliked_colors": disliked_colors,
-        "liked_formality_avg": (sum(liked_formalities) / len(liked_formalities) if liked_formalities else None),
-        "disliked_formality_avg": (
-            sum(disliked_formalities) / len(disliked_formalities) if disliked_formalities else None
-        ),
-        "total_likes": sum(1 for r in rows if r["direction"] == "like"),
-        "total_dislikes": sum(1 for r in rows if r["direction"] == "dislike"),
-    }
-
-
 def _apply_swipe_feedback(
     pool: list[dict],
     feedback: dict,
@@ -875,8 +790,13 @@ def create_inspo_outfits(
         user_aesthetics: User's preferred aesthetics from style_dna (e.g.,
                   ["streetwear", "minimalist"]). Drives personalized rotation
                   prompts so a streetwear user sees streetwear-flavored outfits.
-        swipe_feedback: Output of _load_swipe_feedback(). If provided, liked
-                  attributes get score boosts and disliked get penalties.
+        swipe_feedback: If provided, liked attributes get score boosts and
+                  disliked get penalties. NOTHING PRODUCES THIS ANY MORE — the
+                  `_load_swipe_feedback` loader that filled it has been deleted:
+                  it read `inspo_outfits` / `inspo_outfit_swipes`, which
+                  migration 044 dropped when the Mart feed replaced the inspo
+                  surface. The parameter stays because this module is dormant
+                  and not to be extended; in practice it is always None.
 
     Returns:
         List of outfit dicts sorted by score DESC:

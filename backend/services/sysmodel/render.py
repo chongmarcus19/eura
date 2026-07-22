@@ -402,6 +402,34 @@ document.querySelectorAll('nav.tabs button').forEach(b =>
   b.addEventListener('click', () => render(b.dataset.view)));
 document.getElementById('dlg-close').addEventListener('click', () =>
   document.getElementById('dlg').close());
+// The DRIVEN half has no CI guard and cannot have one — it replays real LLM
+// calls, so two honest runs differ and gating on it would only produce a flaky
+// build. Static facts therefore stay current automatically while the captured
+// arc can quietly become months old. Age it AT VIEW TIME, on the page, so that
+// is visible without anyone running a tool to find out.
+(function drivenAge(){
+  const el = document.getElementById('drivenage');
+  const started = M.driven && M.driven.started_at;
+  if(!el) return;
+  if(M.driven && M.driven.skipped){
+    el.hidden = false;
+    el.innerHTML = '<b>No driven arc in this build.</b> Everything here is static analysis. '
+      + 'Cost, drop reasons and anything about what actually flowed are absent — not zero.';
+    return;
+  }
+  if(!started) return;
+  const days = (Date.now() - Date.parse(started)) / 86400000;
+  if(!isFinite(days)) return;
+  const when = days < 1 ? 'today' : days < 2 ? 'yesterday' : `${Math.round(days)} days ago`;
+  el.hidden = false;
+  el.style.borderLeftColor = days > 14 ? '#ef4444' : days > 7 ? '#f59e0b' : '#22c55e';
+  el.innerHTML = `<b>Driven arc captured ${when}</b> (${esc(started)}), `
+    + `${M.driven.turn_count} turns. The static half above is enforced by CI and is current with `
+    + `the commit. This half is NOT — it replays real LLM calls, so it cannot be diffed against `
+    + `the code, and it is only as true as its age.`
+    + (days > 14 ? ' <b>Old enough to be treated as history rather than evidence — re-run it.</b>' : '');
+})();
+
 document.getElementById('themebtn').addEventListener('click', () => {
   const cur = document.documentElement.getAttribute('data-theme');
   const next = cur === 'light' ? 'dark' : 'light';
@@ -447,6 +475,8 @@ def render_html(payload: dict) -> str:
   Anything that is neither is labelled <b>asserted</b> and carries an owner and a date.
   If it is wrong, fix the collector and regenerate &mdash; a hand-corrected diagram is just a
   document with better graphics, and this exists because the documents rotted.</div>
+
+<div class="warn" id="drivenage" hidden></div>
 
 <nav class="tabs">{tabs}</nav>
 <p class="viewnote" id="viewnote"></p>
