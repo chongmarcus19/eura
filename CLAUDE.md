@@ -24,9 +24,7 @@ Critical, in active use, affect multiple systems. Never edit as a side effect of
 - `backend/services/storage/closet_db.py` (2,506 lines — ThreadedConnectionPool, all DB access)
 - `backend/services/storage/schema.sql` (base DB schema — NOTE: no longer fully canonical; missing tables added by migrations 027+ such as `conversational_entries`, `raw_session_logs`, `distilled_sessions`, `product_library`, `inspo_outfits`. Treat `migrations/*.sql` as the source of truth for current schema state, not this file alone.)
 - `backend/migrations/*.sql` (applied migrations)
-- `backend/api/routes/hume.py` — PRODUCTION CLM endpoint + WebSocket sidecar (mounted in the main app; this is what the phone hits via Railway)
-- `hume/clm_server.py` — standalone CLM server (port 8100, local-dev variant of `api/routes/hume.py`)
-- `hume/sidecar.py` — WebSocket data channel for visual artifacts (standalone variant)
+- `backend/api/routes/hume.py` — PRODUCTION CLM endpoint + WebSocket sidecar (mounted in the main app; this is what the phone hits via Railway). This is now the ONLY CLM/sidecar implementation — the standalone `hume/` variant on port 8100 was deleted (nobody ran it, and it silently drifted from prod).
 
 ### Dormant files
 Behind a feature gate or retired. Do not modify because they're not in active use, not because they're load-bearing:
@@ -54,9 +52,9 @@ FastAPI Backend (port 8000)
     └── services/llm/           OpenAI / Gemini / Anthropic clients, task-routed via model_router
 
 Hume EVI Voice
-    → Production CLM endpoint + WebSocket sidecar: api/routes/hume.py (mounted in the main
-      FastAPI app — what Railway runs). hume/clm_server.py + hume/sidecar.py are the
-      standalone variant on port 8100 (local dev).
+    → CLM endpoint + WebSocket sidecar: api/routes/hume.py (mounted in the main
+      FastAPI app — what Railway runs). This is the only implementation; the standalone
+      hume/ variant on port 8100 was removed.
     → CLM wraps MiraController.process_user_request()
     → Coaching LLM is Claude Sonnet 4.6 (not GPT-4o, not Gemini — see services/llm/model_router.py)
     → Hume handles STT/TTS/VAD as a single service
@@ -101,8 +99,8 @@ cd backend && uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
 cd frontend && npx expo start          # Dev server
 cd frontend && npx expo run:ios        # iOS Simulator (required for native audio)
 
-# Hume CLM + sidecar server
-cd hume && python3 clm_server.py       # port 8100
+# Hume CLM + sidecar are served by the main backend (api/routes/hume.py) —
+# no separate process. Point Hume's CLM at the backend's /chat/completions.
 
 # Tests
 cd backend && pytest tests/

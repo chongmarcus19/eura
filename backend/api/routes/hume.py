@@ -748,7 +748,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     session = sessions.get_or_create(session_id)
     session.websocket = websocket
 
-    # Resolve user_id from JWT token query param (same pattern as hume/sidecar.py)
+    # Resolve user_id from JWT token query param.
     token = websocket.query_params.get("token")
     if token and not session.user_id:
         try:

@@ -23,7 +23,6 @@ from controller.mira_controller import MiraController
 from methods.generation import create_outfit
 from utils.config import DATABASE_CONFIG
 ```
-The `hume/clm_server.py` adds `backend/` to `sys.path` to use these same imports.
 
 ## API Response Contract
 Every endpoint MUST return this shape. The iOS app unwraps `response.data.data` in its axios interceptor:
@@ -89,6 +88,6 @@ def some_method(...) -> dict:
 - Voice-first by default. Camera is invocation-only — turns on when the user explicitly asks ("rate me", "look at this"), CV pipeline only fires when `camera_active=True`. Each invocation also fires a **fire-and-forget** background job that segments visible garments and FashionCLIP-embeds them into the internal closet (`closet_items`) — never blocks the voice path.
 - The fashion knowledge layer (`services/fashion/`, LIVE) is the product's center of gravity — stylist-level conditional reasoning that makes Eura visibly better than ChatGPT. Curated corpus (`knowledge_selector`/`knowledge_store`) + `brand_graph` + Tavily live-search enrichment (`web_enrichment`), assembled into the coaching prompt via `prompts/fashion_reasoning.py`.
 - Coaching/persona LLM is **Claude Sonnet 4.6** (task-routed via `services/llm/model_router.py`; was Haiku 4.5 until 2026-06-18), not Gemini. Intent classification and memory extraction/distillation are OpenAI gpt-4o-mini; memory embedding uses `text-embedding-3-small`.
-- The `MiraController.process_user_request()` signature is the contract the CLM endpoints (`api/routes/hume.py` in prod, `hume/clm_server.py` standalone) depend on — adding optional kwargs is safe; changing existing params is not.
+- The `MiraController.process_user_request()` signature is the contract the CLM endpoint (`api/routes/hume.py`) and the text door (`api/routes/conversation.py`) depend on — adding optional kwargs is safe; changing existing params is not.
 
 For detailed patterns in each subsystem, see the `CLAUDE.md` in each subdirectory.

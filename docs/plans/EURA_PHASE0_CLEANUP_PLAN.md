@@ -69,8 +69,9 @@ Cross-mixin dependencies confirmed by grep — **these break live code if delete
 - `backend/scripts/coaching_harness.py`, `coaching_harness_compare.py` — coaching path
 - `backend/scripts/user_journey_harness.py`, `run_sim_harness.py`
 - `backend/eura_mcp/` — profile-injection MCP (see `EURA_PROFILE_INJECTION_MCP_SPEC.md`)
-- Real product path = `hume/clm_server.py` → `MiraController` (the `api/routes/*` REST files
-  are mostly the legacy phone surface).
+- Real product path = `api/routes/hume.py` (the mounted CLM + sidecar) → `MiraController`.
+  (The standalone `hume/clm_server.py` referenced here originally was deleted — it had drifted
+  from prod and nobody ran it.)
 
 ---
 

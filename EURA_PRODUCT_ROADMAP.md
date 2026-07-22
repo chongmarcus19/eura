@@ -25,7 +25,7 @@ These block validation of anything downstream. Must clear before or during Phase
 |---|---|---|---|
 | Session ID propagation (CLM requests show `session: None`) | P0 | Wahab | Open |
 | WebSocket thrashing — sidecar reconnects 5+/min, wipes FSM | P0 | Wahab | Open |
-| Dual `SessionManager` ([api/routes/hume.py](backend/api/routes/hume.py) + [hume/sidecar.py](hume/sidecar.py)) — must unify before sidecar visual delivery | P0 | Wahab | Open |
+| Dual `SessionManager` (api/routes/hume.py + standalone hume/sidecar.py) — must unify before sidecar visual delivery | P0 | Wahab | Resolved — standalone `hume/` deleted; `api/routes/hume.py` is the sole implementation |
 | Hume greeting intercept — "Speak your greeting…" routed through intent classifier (1.4s waste) | P1 | Wahab | Open |
 | Emotion-metadata stripping — verify strip happens before coaching prompt, not just classifier | P1 | Wahab | Open |
 | `celebrity_style` handler — stub returns fallback in 0.2ms; needs SerpAPI + Gemini + coaching narration | P1 | Marcus | Open |
@@ -55,17 +55,17 @@ Migration 032 adds `users.taste_identity` JSONB: `user_phrasing[]` (primary — 
 ### P2B: Cold-Start Mart Card
 Parse `_coach_generate_without_closet()` output into structured slots (JSON mode on the existing LLM call), query [backend/services/mart/search_service.py](backend/services/mart/search_service.py) for product matches per slot, return `data: {items: [{category, name, image_url, product_url, source: "mart"}]}`. Push through sidecar as `outfit_item` messages with `source: "mart"` chip. Frontend renders non-tappable reference tiles in `OutfitCarousel`.
 **Latency model — fire-and-forget.** SerpAPI is 1–3s per slot; serial queries across 3–4 slots would add 3–12s to voice response. The voice response MUST NOT block on product search. Flow: coaching LLM returns structured outfit + spoken narration → TTS stream starts immediately → Mart queries fan out in parallel in a background task → cards arrive as async sidecar messages after voice completes. 6s total batch timeout; render partial cards; drop failed slots silently.
-**Key files:** [backend/controller/handlers/generation_handlers.py](backend/controller/handlers/generation_handlers.py), [backend/services/mart/search_service.py](backend/services/mart/search_service.py), [hume/sidecar.py](hume/sidecar.py), [frontend/src/components/live/OutfitCarousel.tsx](frontend/src/components/live/OutfitCarousel.tsx).
+**Key files:** [backend/controller/handlers/generation_handlers.py](backend/controller/handlers/generation_handlers.py), [backend/services/mart/search_service.py](backend/services/mart/search_service.py), [api/routes/hume.py](backend/api/routes/hume.py), [frontend/src/components/live/OutfitCarousel.tsx](frontend/src/components/live/OutfitCarousel.tsx).
 **Effort:** 2–3 days. Risk: low.
 
 ### Celebrity Image Grid
 Implement `celebrity_style` handler fully (see bug fix). SerpAPI Google Images search for 2–3 reference looks, push through sidecar as new `mood_card` message (simple: name + 2–3 image URLs + coaching narration). No N6 product library, no FashionCLIP. Same fire-and-forget pattern as P2B — voice narration unblocked, images follow.
-**Key files:** [backend/controller/handlers/chat_handlers.py](backend/controller/handlers/chat_handlers.py), [backend/services/research/research_service.py](backend/services/research/research_service.py), [hume/sidecar.py](hume/sidecar.py), new `MoodCard.tsx` component.
+**Key files:** [backend/controller/handlers/chat_handlers.py](backend/controller/handlers/chat_handlers.py), [backend/services/research/research_service.py](backend/services/research/research_service.py), [api/routes/hume.py](backend/api/routes/hume.py), new `MoodCard.tsx` component.
 **Effort:** 1–2 days. Risk: low (image-rights: link to source, don't embed permanently).
 
 ### Camera Signal Wiring (pulled forward from Phase D)
 End-to-end camera-on/off signal: frontend permission flow → `camera_state` sidecar inbound message → [backend/controller/fsm_session.py](backend/controller/fsm_session.py) `camera_active` flag → coaching prompt `voice_mode` section already gated on this. Pre-emptive vision trigger on camera-on (already built) fires from the sidecar handler. This lives in Week 2 because it is mostly sidecar work parallelizable with Mart/celebrity LLM work, and because Decision #5 (camera pre-TestFlight) leaves zero slack if signal wiring waits until W3–4.
-**Key files:** [hume/sidecar.py](hume/sidecar.py), [frontend/src/hooks/useEuraSidecar.ts](frontend/src/hooks/useEuraSidecar.ts), [backend/controller/fsm_session.py](backend/controller/fsm_session.py).
+**Key files:** [api/routes/hume.py](backend/api/routes/hume.py), [frontend/src/hooks/useEuraSidecar.ts](frontend/src/hooks/useEuraSidecar.ts), [backend/controller/fsm_session.py](backend/controller/fsm_session.py).
 **Effort:** 1–1.5 days. Risk: medium — **hard-blocked on dual SessionManager bug fix (pre-req table).**
 
 ---
@@ -92,12 +92,12 @@ Camera *signal* wiring ships in Phase B (Week 2). Phase D is the passive-learnin
 **Layer 1 — Silent recognition during camera-on.** CV pipeline already built. Wire binary `0x01` frame handler to match detected garments against closet via pgvector image_embedding; on miss, write a `conversational_entries` row with `source: "camera"` + attributes.
 **Layer 2 — Natural mention during WAITING state.** FSM-aware prompt addendum: when `waiting_state AND unrecognized_item_queue > 0`, surface one item naturally (*"haven't seen that jacket before — want me to remember it?"*). One mention per waiting period; do not batch.
 **Layer 3 (deferred post-TestFlight):** dedicated scan mode on explicit request. Manual upload in [ClosetScreen.tsx](frontend/src/screens/ClosetScreen.tsx) covers this gap for TestFlight.
-**Key files:** [hume/sidecar.py](hume/sidecar.py) (`BINARY_CAMERA_FRAME` handler exists; `BINARY_ADD_TO_CLOSET` stub needs implementation), [backend/services/memory/conversational_entry_service.py](backend/services/memory/conversational_entry_service.py), [backend/controller/fsm_session.py](backend/controller/fsm_session.py) (WAITING-state prompt logic), [backend/services/computer_vision/](backend/services/computer_vision/) (existing CV pipeline).
+**Key files:** [api/routes/hume.py](backend/api/routes/hume.py) (`BINARY_CAMERA_FRAME` handler exists; `BINARY_ADD_TO_CLOSET` stub needs implementation), [backend/services/memory/conversational_entry_service.py](backend/services/memory/conversational_entry_service.py), [backend/controller/fsm_session.py](backend/controller/fsm_session.py) (WAITING-state prompt logic), [backend/services/computer_vision/](backend/services/computer_vision/) (existing CV pipeline).
 **Effort:** 4–6 days. Risk: medium (CV accuracy thresholds + UX of Layer 2 mention timing).
 
 ### P2A: Collage in Sidecar
 Wire existing [backend/services/visualization/collage.py](backend/services/visualization/collage.py) into `push_outfit()`. After `outfit_item` messages, generate 900×1200 PNG → S3 upload → new `outfit_collage` sidecar message (URL, not base64, to stay under latency budget). Frontend extends `VisualizedImageDisplay` to render the collage. Becomes useful once N8 starts populating closets.
-**Key files:** [backend/services/visualization/collage.py](backend/services/visualization/collage.py) (exists, no changes), [backend/methods/outfit_preview.py](backend/methods/outfit_preview.py), [hume/sidecar.py](hume/sidecar.py), [frontend/src/components/live/OutfitCarousel.tsx](frontend/src/components/live/OutfitCarousel.tsx).
+**Key files:** [backend/services/visualization/collage.py](backend/services/visualization/collage.py) (exists, no changes), [backend/methods/outfit_preview.py](backend/methods/outfit_preview.py), [api/routes/hume.py](backend/api/routes/hume.py), [frontend/src/components/live/OutfitCarousel.tsx](frontend/src/components/live/OutfitCarousel.tsx).
 **Effort:** 1–2 days. Risk: low.
 
 ---
