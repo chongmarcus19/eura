@@ -99,6 +99,34 @@ jobs:
         working-directory: backend
         run: ruff check . || true
 
+  system-model:
+    name: System Model (anti-rot)
+    runs-on: ubuntu-latest
+    # docs/system-model/ is GENERATED. This job is the only thing that makes it
+    # canonical rather than aspirational — without it the model rots exactly like
+    # the documents it replaced, the difference being that it would rot while
+    # looking authoritative.
+    #
+    # Deliberately its own job, not a step inside Backend Tests: it needs no
+    # database, no API keys and no network, so it finishes in seconds and its
+    # failure message is unambiguous rather than buried in a 3,700-test run.
+    #
+    # Only the STATIC half is compared. The driven arc replays real LLM calls and
+    # legitimately differs between two honest runs; gating on it would produce a
+    # flaky build, and a guard that cries wolf gets ignored.
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check the committed system model still matches the code
+        working-directory: backend
+        run: python -m services.sysmodel.generate --check
+
   backend-tests:
     name: Backend Tests
     runs-on: ubuntu-latest

@@ -159,13 +159,26 @@ def unregistered_migrations(backend: Path) -> list[str]:
     return sorted(p.name for p in (backend / "migrations").glob("*.sql") if p.name not in registered)
 
 
-def build_catalog(backend: Path) -> dict[str, Table]:
-    """Return {table_name: Table} for the schema as it stands after migrations."""
+def build_catalog(backend: Path, registered_only: bool = False) -> dict[str, Table]:
+    """Return {table_name: Table} for the schema as it stands after migrations.
+
+    `registered_only=True` replays ONLY what `api/main.py` actually runs, which
+    is what a freshly created database ends up with. The difference between that
+    and the default is precisely the Pinterest bug: `003_pinterest_taste_profile`
+    sat on disk unregistered, so its three tables existed on every machine
+    someone had applied it to by hand and on no fresh database at all. The
+    default catalog includes unregistered files because it is describing the
+    databases we actually have; this flag describes the one a deploy builds.
+    """
     tables: dict[str, Table] = {}
     base = backend / "services" / "storage" / "schema.sql"
     if base.exists():
         _apply(base.read_text(encoding="utf-8", errors="replace"), "services/storage/schema.sql", tables)
+
+    skip = set(unregistered_migrations(backend)) if registered_only else set()
     for path in _migration_order(backend):
+        if path.name in skip:
+            continue
         _apply(
             path.read_text(encoding="utf-8", errors="replace"),
             f"migrations/{path.name}",

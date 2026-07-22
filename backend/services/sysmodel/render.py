@@ -61,7 +61,13 @@ def build_payload(static: dict, driven: dict, resolved: dict, findings: dict, co
         "commit": _git(backend, "rev-parse", "--short", "HEAD"),
         "branch": _git(backend, "rev-parse", "--abbrev-ref", "HEAD"),
         "static": {"counts": static["counts"]},
-        "_sidecar": {"columns": static["columns"], "schema": static["schema"]},
+        "_sidecar": {
+            "columns": static["columns"],
+            "schema": static["schema"],
+            "functions": static["functions"],
+            "fresh_db_tables": static.get("fresh_db_tables", []),
+            "unreachable_tables": static.get("unreachable_tables", {}),
+        },
         "driven": driven,
         "topology": resolved,
         "findings": findings,
@@ -474,6 +480,7 @@ def _slim_columns(columns: dict) -> dict:
 
     return {
         key: {
+            "table": info["table"],
             "verdict": info["verdict"],
             "written_by": info["written_by"],
             "read_by": info["read_by"],
@@ -483,6 +490,27 @@ def _slim_columns(columns: dict) -> dict:
             "select_star": sorted({r["file"] for r in info["select_star"]}),
         }
         for key, info in columns.items()
+    }
+
+
+FUNCTIONS_FORMAT = "file::name -> verdict|layer|subsystem|line"
+
+
+def _slim_functions(functions: dict) -> dict:
+    """Reachability per function, encoded one row per line.
+
+    2,376 functions as nested objects came to 491KB, in a file that is committed
+    and regenerated on every code change — so it lands in every diff. Encoding
+    each as a single pipe-delimited string halves that AND makes the diff
+    readable: a function whose reachability changes is a one-line change instead
+    of a reflowed block.
+
+    The file and name are already in the key, and the decorator list only ever
+    fed the verdict, so nothing checkable is lost.
+    """
+    return {
+        key: f"{info['verdict']}|{info['layer']}|{info.get('subsystem') or ''}|{info['line']}"
+        for key, info in sorted(functions.items())
     }
 
 
@@ -498,8 +526,23 @@ def write(payload: dict, out_dir: Path) -> Path:
                 "counts": payload["static"]["counts"],
                 "schema": payload["_sidecar"]["schema"],
                 "columns": _slim_columns(payload["_sidecar"]["columns"]),
+                # What a clean deploy builds, and what production queries but a
+                # deploy never creates. Carried so a lookup can answer the
+                # question that produced the Pinterest outage without re-running
+                # the collector.
+                "fresh_db_tables": payload["_sidecar"]["fresh_db_tables"],
+                "unreachable_tables": payload["_sidecar"]["unreachable_tables"],
             },
             indent=2,
+        ),
+        encoding="utf-8",
+    )
+    # Functions live in their own file: 2,376 rows would triple static.json and
+    # bury the column verdicts, which are the part people actually read.
+    (out_dir / "functions.json").write_text(
+        json.dumps(
+            {"_format": FUNCTIONS_FORMAT, **_slim_functions(payload["_sidecar"]["functions"])},
+            indent=0,
         ),
         encoding="utf-8",
     )

@@ -154,6 +154,31 @@ def derive_static(static: dict) -> list[dict]:
             }
         )
 
+    # 6. Tables production code queries that a clean deploy never creates.
+    #    This is the Pinterest outage as a standing check: that bug was invisible
+    #    because every database anyone touched had the tables applied by hand.
+    #    Comparing what the code READS against what a deploy BUILDS finds it with
+    #    no database access at all.
+    unreachable = static.get("unreachable_tables") or {}
+    if unreachable:
+        out.append(
+            {
+                "class": "derived-static",
+                "severity": "unreachable-table",
+                "title": f"{len(unreachable)} tables are queried by production code but no deploy creates them",
+                "detail": (
+                    "Comparing the tables production SQL reads against the schema a clean "
+                    "deploy actually builds (schema.sql + the migrations api/main.py runs + "
+                    "tables created inline by application code). Each of these would raise "
+                    "'relation does not exist' the moment its code path executed on a fresh "
+                    "database. Some sit behind dormant feature gates, which is why nobody has "
+                    "noticed — dormant is not the same as safe."
+                ),
+                "evidence": [f"{t} — {r['file']}:{r['line']}" for t, r in sorted(unreachable.items())],
+                "subject": "schema",
+            }
+        )
+
     if static.get("unregistered_migrations"):
         out.append(
             {

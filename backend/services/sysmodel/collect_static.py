@@ -177,6 +177,10 @@ _IDENT_RE = re.compile(r"[A-Za-z_]\w*")
 # What `_string_of` substitutes for an interpolated f-string expression.
 _OPAQUE = " ? "
 
+# CREATE TABLE inside a Python string — tables built by application code rather
+# than by a migration file.
+_INLINE_CREATE_RE = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_]\w*)", re.IGNORECASE)
+
 _SQL_NOISE = {
     "coalesce",
     "nullif",
@@ -370,17 +374,28 @@ class Ref:
 
 
 class _FileWalker(ast.NodeVisitor):
-    def __init__(self, relpath: str, catalog: dict[str, Table], returns_taint: dict[str, Taint]):
+    def __init__(
+        self,
+        relpath: str,
+        catalog: dict[str, Table],
+        returns_taint: dict[str, Taint],
+        fresh_db_tables: frozenset[str] = frozenset(),
+    ):
         self.rel = relpath
         self.layer = layer_of(relpath)
         self.subsystem = subsystem_of(relpath)
         self.catalog = catalog
         self.returns_taint = returns_taint  # function name -> Taint of its return
+        # What a deploy actually creates, as opposed to what our databases happen
+        # to contain. Anything queried but absent from this set is unreachable on
+        # a clean build.
+        self.fresh_db_tables = fresh_db_tables
 
         self.col_writes: list[tuple[str, str, Ref]] = []
         self.col_reads: list[tuple[str, str, Ref]] = []
         self.col_star: list[tuple[str, Ref]] = []
         self.opaque_writes: dict[str, Ref] = {}
+        self.unreachable_tables: dict[str, Ref] = {}
         self.func_defs: list[tuple[str, int, list[str]]] = []
         # Every name MENTIONED anywhere, not just called. `Depends(get_current_user)`
         # and `sorted(key=_rank)` are real uses; a call-only counter reported 199
@@ -557,6 +572,18 @@ class _FileWalker(ast.NodeVisitor):
             if table in self.catalog:
                 self.opaque_writes.setdefault(table, self._ref(node, "dynamic_write"))
 
+        # Tables this code queries that a FRESHLY BUILT database would not have.
+        # This is the Pinterest bug expressed as a static check: api/routes/
+        # pinterest.py queried three tables whose only CREATE lived in an
+        # unregistered migration, so the code was correct, the database was
+        # correct on every machine anyone had touched, and a clean deploy would
+        # have failed on "relation does not exist". Catching it needs no database
+        # — just the set of tables a deploy actually creates, versus the set the
+        # code actually reads.
+        for table in facts.tables:
+            if table not in self.fresh_db_tables and table not in _SQL_NOISE:
+                self.unreachable_tables.setdefault(table, self._ref(node, "unreachable_table"))
+
     # -- taint evaluation ---------------------------------------------------
     def _taint_of(self, node: ast.AST) -> Taint:
         if isinstance(node, ast.Name):
@@ -696,15 +723,27 @@ def _python_files(backend: Path):
 
 def collect(backend: Path) -> dict:
     catalog = build_catalog(backend)
+    # What a clean deploy builds — registered migrations only. The gap between
+    # this and `catalog` is where the Pinterest outage was hiding.
+    fresh_db_tables = set(build_catalog(backend, registered_only=True))
 
     sources: list[tuple[str, ast.Module]] = []
+    inline_creates: set[str] = set()
     for path in _python_files(backend):
         rel = str(path.relative_to(backend))
+        text = path.read_text(encoding="utf-8", errors="replace")
+        # Not every table is created by a migration. `schema_migrations` is
+        # created by the migration runner itself, in main.py, before any
+        # migration runs — so a fresh database does have it, and calling it
+        # unreachable would be wrong.
+        inline_creates.update(t.lower() for t in _INLINE_CREATE_RE.findall(text))
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"), filename=rel)
+            tree = ast.parse(text, filename=rel)
         except SyntaxError:
             continue
         sources.append((rel, tree))
+    fresh_db_tables |= inline_creates
+    fresh_db_tables = frozenset(fresh_db_tables)
 
     # Two passes: the first learns which functions return cursor-derived values,
     # the second uses that to follow taint across module boundaries. Two
@@ -716,7 +755,7 @@ def collect(backend: Path) -> dict:
         walkers = []
         new_returns: dict[str, Taint] = {}
         for rel, tree in sources:
-            w = _FileWalker(rel, catalog, returns_taint)
+            w = _FileWalker(rel, catalog, returns_taint, fresh_db_tables)
             w.visit(tree)
             walkers.append(w)
             for name, t in w.my_returns.items():
@@ -738,9 +777,16 @@ def collect(backend: Path) -> dict:
             }
 
     opaque: dict[str, dict] = {}
+    unreachable: dict[str, dict] = {}
     for w in walkers:
         for table, ref in w.opaque_writes.items():
             opaque.setdefault(table, asdict(ref))
+        # Only production code matters here. The sim and the tests run against
+        # databases someone has already set up by hand; it is the deploy path
+        # that breaks.
+        if w.layer == "prod":
+            for table, ref in w.unreachable_tables.items():
+                unreachable.setdefault(table, asdict(ref))
 
     for w in walkers:
         for table, col, ref in w.col_writes:
@@ -779,6 +825,8 @@ def collect(backend: Path) -> dict:
         "functions": functions,
         "unregistered_migrations": unregistered_migrations(backend),
         "opaque_write_tables": opaque,
+        "unreachable_tables": unreachable,
+        "fresh_db_tables": sorted(fresh_db_tables),
         "counts": {
             "tables": len(catalog),
             "columns": len(columns),

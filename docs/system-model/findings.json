@@ -432,14 +432,16 @@
     },
     {
       "class": "derived-static",
-      "severity": "schema",
-      "title": "Migrations on disk that api/main.py never runs",
-      "detail": "These are not in the `migration_files` list, so a fresh database never gets them. Anything depending on their tables works only where someone applied them by hand.",
+      "severity": "unreachable-table",
+      "title": "4 tables are queried by production code but no deploy creates them",
+      "detail": "Comparing the tables production SQL reads against the schema a clean deploy actually builds (schema.sql + the migrations api/main.py runs + tables created inline by application code). Each of these would raise 'relation does not exist' the moment its code path executed on a fresh database. Some sit behind dormant feature gates, which is why nobody has noticed \u2014 dormant is not the same as safe.",
       "evidence": [
-        "003_pinterest_taste_profile.sql",
-        "004_mira_board.sql"
+        "inspo_outfit_swipes \u2014 methods/generation/inspo.py:445",
+        "inspo_outfits \u2014 methods/generation/inspo.py:445",
+        "pinterest_boards \u2014 services/pinterest/sync.py:599",
+        "pinterest_processed_pins \u2014 services/pinterest/sync.py:624"
       ],
-      "subject": "migrations"
+      "subject": "schema"
     }
   ],
   "derived_driven": [
@@ -457,7 +459,7 @@
       "class": "derived-driven",
       "severity": "cost",
       "title": "Where the wall-clock actually goes",
-      "detail": "distillation median 4503ms / max 4503ms; coaching_llm median 2787ms / max 3956ms; intent median 932ms / max 1647ms. Slowest single turn end-to-end: 7327ms.",
+      "detail": "distillation median 3618ms / max 3618ms; coaching_llm median 2372ms / max 3574ms; intent median 1060ms / max 1879ms. Slowest single turn end-to-end: 6881ms.",
       "evidence": [
         "driven arc, 8 turns"
       ],

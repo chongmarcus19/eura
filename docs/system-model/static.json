@@ -2,7 +2,7 @@
   "counts": {
     "tables": 28,
     "columns": 289,
-    "files_parsed": 514
+    "files_parsed": 520
   },
   "schema": {
     "users": {
@@ -254,6 +254,52 @@
       ],
       "defined_in": "services/storage/schema.sql"
     },
+    "pinterest_connections": {
+      "columns": [
+        "access_token",
+        "connection_id",
+        "created_at",
+        "last_sync_error",
+        "last_synced_at",
+        "mira_board_id",
+        "onboarding_completed",
+        "onboarding_status",
+        "pins_scanned_count",
+        "pinterest_user_id",
+        "pinterest_username",
+        "refresh_token",
+        "sync_enabled",
+        "token_expires_at",
+        "updated_at",
+        "user_id"
+      ],
+      "defined_in": "migrations/003_pinterest_taste_profile.sql"
+    },
+    "pinterest_board_scans": {
+      "columns": [
+        "board_id",
+        "board_name",
+        "fashion_confidence",
+        "pins_failed",
+        "pins_scanned",
+        "scan_id",
+        "scanned_at",
+        "user_id"
+      ],
+      "defined_in": "migrations/003_pinterest_taste_profile.sql"
+    },
+    "style_signals": {
+      "columns": [
+        "attributes",
+        "created_at",
+        "pin_id",
+        "signal_id",
+        "source",
+        "thumbnail",
+        "user_id"
+      ],
+      "defined_in": "migrations/003_pinterest_taste_profile.sql"
+    },
     "item_compatibility": {
       "columns": [
         "boldness_compat",
@@ -387,56 +433,11 @@
         "updated_at"
       ],
       "defined_in": "migrations/050_sandbox_state.sql"
-    },
-    "pinterest_connections": {
-      "columns": [
-        "access_token",
-        "connection_id",
-        "created_at",
-        "last_sync_error",
-        "last_synced_at",
-        "mira_board_id",
-        "onboarding_completed",
-        "onboarding_status",
-        "pins_scanned_count",
-        "pinterest_user_id",
-        "pinterest_username",
-        "refresh_token",
-        "sync_enabled",
-        "token_expires_at",
-        "updated_at",
-        "user_id"
-      ],
-      "defined_in": "migrations/003_pinterest_taste_profile.sql"
-    },
-    "pinterest_board_scans": {
-      "columns": [
-        "board_id",
-        "board_name",
-        "fashion_confidence",
-        "pins_failed",
-        "pins_scanned",
-        "scan_id",
-        "scanned_at",
-        "user_id"
-      ],
-      "defined_in": "migrations/003_pinterest_taste_profile.sql"
-    },
-    "style_signals": {
-      "columns": [
-        "attributes",
-        "created_at",
-        "pin_id",
-        "signal_id",
-        "source",
-        "thumbnail",
-        "user_id"
-      ],
-      "defined_in": "migrations/003_pinterest_taste_profile.sql"
     }
   },
   "columns": {
     "users.apple_id": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -464,6 +465,7 @@
       ]
     },
     "users.color_palette": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -498,6 +500,7 @@
       ]
     },
     "users.color_palette_completed_at": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -524,6 +527,7 @@
       ]
     },
     "users.colors_i_like": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -551,6 +555,7 @@
       ]
     },
     "users.created_at": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -590,6 +595,7 @@
       ]
     },
     "users.dials_initialized_at": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -616,6 +622,7 @@
       ]
     },
     "users.dials_last_updated": {
+      "table": "users",
       "verdict": "write_only",
       "written_by": [
         "api"
@@ -638,6 +645,7 @@
       ]
     },
     "users.dials_source": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -665,6 +673,7 @@
       ]
     },
     "users.email": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -706,6 +715,7 @@
       ]
     },
     "users.gender_preference": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -734,6 +744,7 @@
       ]
     },
     "users.google_id": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -761,6 +772,7 @@
       ]
     },
     "users.known_facts": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api",
@@ -796,6 +808,7 @@
       ]
     },
     "users.mart_state": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -825,6 +838,7 @@
       ]
     },
     "users.name": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api",
@@ -868,6 +882,7 @@
       ]
     },
     "users.onboarding_completed_at": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -894,6 +909,7 @@
       ]
     },
     "users.outfit_feedback_count": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -921,6 +937,7 @@
       ]
     },
     "users.password_hash": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -950,6 +967,7 @@
       ]
     },
     "users.pinterest_connected_at": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -978,6 +996,7 @@
       ]
     },
     "users.preferences": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -1013,6 +1032,7 @@
       ]
     },
     "users.style_dials": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -1043,6 +1063,7 @@
       ]
     },
     "users.taste_identity": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1075,6 +1096,7 @@
       ]
     },
     "users.updated_at": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -1119,6 +1141,7 @@
       ]
     },
     "users.user_id": {
+      "table": "users",
       "verdict": "live",
       "written_by": [
         "api"
@@ -1211,6 +1234,7 @@
       ]
     },
     "closet_items.brand": {
+      "table": "closet_items",
       "verdict": "write_only",
       "written_by": [
         "storage"
@@ -1236,6 +1260,7 @@
       ]
     },
     "closet_items.category": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1286,6 +1311,7 @@
       ]
     },
     "closet_items.color": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1334,6 +1360,7 @@
       ]
     },
     "closet_items.confidence": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1366,6 +1393,7 @@
       ]
     },
     "closet_items.created_at": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -1398,6 +1426,7 @@
       ]
     },
     "closet_items.display_image_data": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1429,6 +1458,7 @@
       ]
     },
     "closet_items.display_image_url": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1460,6 +1490,7 @@
       ]
     },
     "closet_items.formality": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1492,6 +1523,7 @@
       ]
     },
     "closet_items.image_data": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1524,6 +1556,7 @@
       ]
     },
     "closet_items.image_embedding": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1556,6 +1589,7 @@
       ]
     },
     "closet_items.image_url": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1588,6 +1622,7 @@
       ]
     },
     "closet_items.is_favorite": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -1613,6 +1648,7 @@
       ]
     },
     "closet_items.is_signature_candidate": {
+      "table": "closet_items",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -1633,6 +1669,7 @@
       ]
     },
     "closet_items.item_id": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1704,6 +1741,7 @@
       ]
     },
     "closet_items.item_type": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1735,6 +1773,7 @@
       ]
     },
     "closet_items.last_referenced_at": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "memory",
@@ -1769,6 +1808,7 @@
       ]
     },
     "closet_items.last_worn_date": {
+      "table": "closet_items",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -1789,6 +1829,7 @@
       ]
     },
     "closet_items.layer_position": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1823,6 +1864,7 @@
       ]
     },
     "closet_items.lifecycle_state": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "coaching",
@@ -1872,6 +1914,7 @@
       ]
     },
     "closet_items.material": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1902,6 +1945,7 @@
       ]
     },
     "closet_items.name": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -1939,6 +1983,7 @@
       ]
     },
     "closet_items.notes": {
+      "table": "closet_items",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -1959,6 +2004,7 @@
       ]
     },
     "closet_items.purchase_date": {
+      "table": "closet_items",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -1979,6 +2025,7 @@
       ]
     },
     "closet_items.purchase_price": {
+      "table": "closet_items",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -1999,6 +2046,7 @@
       ]
     },
     "closet_items.season": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2028,6 +2076,7 @@
       ]
     },
     "closet_items.semantic_data": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2083,6 +2132,7 @@
       ]
     },
     "closet_items.signature_confidence": {
+      "table": "closet_items",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -2103,6 +2153,7 @@
       ]
     },
     "closet_items.signature_source": {
+      "table": "closet_items",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -2123,6 +2174,7 @@
       ]
     },
     "closet_items.size": {
+      "table": "closet_items",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -2145,6 +2197,7 @@
       ]
     },
     "closet_items.source": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2181,6 +2234,7 @@
       ]
     },
     "closet_items.style": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2224,6 +2278,7 @@
       ]
     },
     "closet_items.subcategory": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2262,6 +2317,7 @@
       ]
     },
     "closet_items.tags": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2293,6 +2349,7 @@
       ]
     },
     "closet_items.text_embedding": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2325,6 +2382,7 @@
       ]
     },
     "closet_items.updated_at": {
+      "table": "closet_items",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -2347,6 +2405,7 @@
       ]
     },
     "closet_items.user_id": {
+      "table": "closet_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2415,6 +2474,7 @@
       ]
     },
     "closet_items.wear_count": {
+      "table": "closet_items",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -2435,6 +2495,7 @@
       ]
     },
     "outfits.context": {
+      "table": "outfits",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2460,6 +2521,7 @@
       ]
     },
     "outfits.created_at": {
+      "table": "outfits",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -2483,6 +2545,7 @@
       ]
     },
     "outfits.detail_image": {
+      "table": "outfits",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2508,6 +2571,7 @@
       ]
     },
     "outfits.event": {
+      "table": "outfits",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2534,6 +2598,7 @@
       ]
     },
     "outfits.is_favorite": {
+      "table": "outfits",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -2553,6 +2618,7 @@
       ]
     },
     "outfits.is_generated": {
+      "table": "outfits",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -2572,6 +2638,7 @@
       ]
     },
     "outfits.last_worn_date": {
+      "table": "outfits",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -2589,6 +2656,7 @@
       ]
     },
     "outfits.name": {
+      "table": "outfits",
       "verdict": "phantom",
       "written_by": [],
       "read_by": [
@@ -2612,6 +2680,7 @@
       ]
     },
     "outfits.notes": {
+      "table": "outfits",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -2629,6 +2698,7 @@
       ]
     },
     "outfits.outfit_id": {
+      "table": "outfits",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -2663,6 +2733,7 @@
       ]
     },
     "outfits.preview_image": {
+      "table": "outfits",
       "verdict": "write_only",
       "written_by": [
         "storage"
@@ -2684,6 +2755,7 @@
       ]
     },
     "outfits.rating": {
+      "table": "outfits",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -2703,6 +2775,7 @@
       ]
     },
     "outfits.reasoning": {
+      "table": "outfits",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2728,6 +2801,7 @@
       ]
     },
     "outfits.score": {
+      "table": "outfits",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2753,6 +2827,7 @@
       ]
     },
     "outfits.season": {
+      "table": "outfits",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -2772,6 +2847,7 @@
       ]
     },
     "outfits.tags": {
+      "table": "outfits",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -2789,6 +2865,7 @@
       ]
     },
     "outfits.updated_at": {
+      "table": "outfits",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -2808,6 +2885,7 @@
       ]
     },
     "outfits.user_id": {
+      "table": "outfits",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2843,6 +2921,7 @@
       ]
     },
     "outfits.wear_count": {
+      "table": "outfits",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -2860,6 +2939,7 @@
       ]
     },
     "outfits.weather": {
+      "table": "outfits",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -2877,6 +2957,7 @@
       ]
     },
     "outfit_items.item_id": {
+      "table": "outfit_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2906,6 +2987,7 @@
       ]
     },
     "outfit_items.layer_role": {
+      "table": "outfit_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2928,6 +3010,7 @@
       ]
     },
     "outfit_items.outfit_id": {
+      "table": "outfit_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2955,6 +3038,7 @@
       ]
     },
     "outfit_items.position": {
+      "table": "outfit_items",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -2979,6 +3063,7 @@
       ]
     },
     "outfit_feedback.action": {
+      "table": "outfit_feedback",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3000,6 +3085,7 @@
       ]
     },
     "outfit_feedback.context": {
+      "table": "outfit_feedback",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3021,6 +3107,7 @@
       ]
     },
     "outfit_feedback.created_at": {
+      "table": "outfit_feedback",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -3037,6 +3124,7 @@
       ]
     },
     "outfit_feedback.id": {
+      "table": "outfit_feedback",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -3056,6 +3144,7 @@
       ]
     },
     "outfit_feedback.outfit_id": {
+      "table": "outfit_feedback",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3076,6 +3165,7 @@
       ]
     },
     "outfit_feedback.outfit_traits": {
+      "table": "outfit_feedback",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -3089,6 +3179,7 @@
       ]
     },
     "outfit_feedback.user_dials_snapshot": {
+      "table": "outfit_feedback",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3110,6 +3201,7 @@
       ]
     },
     "outfit_feedback.user_id": {
+      "table": "outfit_feedback",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3131,6 +3223,7 @@
       ]
     },
     "scheduled_outfits.created_at": {
+      "table": "scheduled_outfits",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -3144,6 +3237,7 @@
       ]
     },
     "scheduled_outfits.notes": {
+      "table": "scheduled_outfits",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3166,6 +3260,7 @@
       ]
     },
     "scheduled_outfits.occasion": {
+      "table": "scheduled_outfits",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3192,6 +3287,7 @@
       ]
     },
     "scheduled_outfits.outfit_id": {
+      "table": "scheduled_outfits",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3215,6 +3311,7 @@
       ]
     },
     "scheduled_outfits.schedule_id": {
+      "table": "scheduled_outfits",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3239,6 +3336,7 @@
       ]
     },
     "scheduled_outfits.scheduled_date": {
+      "table": "scheduled_outfits",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3262,6 +3360,7 @@
       ]
     },
     "scheduled_outfits.user_id": {
+      "table": "scheduled_outfits",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3286,6 +3385,7 @@
       ]
     },
     "refresh_tokens.created_at": {
+      "table": "refresh_tokens",
       "verdict": "write_only",
       "written_by": [
         "api"
@@ -3299,6 +3399,7 @@
       "select_star": []
     },
     "refresh_tokens.expires_at": {
+      "table": "refresh_tokens",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3317,6 +3418,7 @@
       "select_star": []
     },
     "refresh_tokens.revoked": {
+      "table": "refresh_tokens",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3337,6 +3439,7 @@
       "select_star": []
     },
     "refresh_tokens.token_hash": {
+      "table": "refresh_tokens",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3355,6 +3458,7 @@
       "select_star": []
     },
     "refresh_tokens.token_id": {
+      "table": "refresh_tokens",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -3364,6 +3468,7 @@
       "select_star": []
     },
     "refresh_tokens.user_id": {
+      "table": "refresh_tokens",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3382,6 +3487,7 @@
       "select_star": []
     },
     "password_reset_tokens.created_at": {
+      "table": "password_reset_tokens",
       "verdict": "write_only",
       "written_by": [
         "api"
@@ -3395,6 +3501,7 @@
       "select_star": []
     },
     "password_reset_tokens.expires_at": {
+      "table": "password_reset_tokens",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3412,6 +3519,7 @@
       "select_star": []
     },
     "password_reset_tokens.token_hash": {
+      "table": "password_reset_tokens",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3430,6 +3538,7 @@
       "select_star": []
     },
     "password_reset_tokens.token_id": {
+      "table": "password_reset_tokens",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -3439,6 +3548,7 @@
       "select_star": []
     },
     "password_reset_tokens.used": {
+      "table": "password_reset_tokens",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3458,6 +3568,7 @@
       "select_star": []
     },
     "password_reset_tokens.user_id": {
+      "table": "password_reset_tokens",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3476,6 +3587,7 @@
       "select_star": []
     },
     "conversations.context": {
+      "table": "conversations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3496,6 +3608,7 @@
       "select_star": []
     },
     "conversations.conversation_id": {
+      "table": "conversations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3517,6 +3630,7 @@
       "select_star": []
     },
     "conversations.ended_at": {
+      "table": "conversations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3536,6 +3650,7 @@
       "select_star": []
     },
     "conversations.started_at": {
+      "table": "conversations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3555,6 +3670,7 @@
       "select_star": []
     },
     "conversations.user_id": {
+      "table": "conversations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3574,6 +3690,7 @@
       "select_star": []
     },
     "conversation_messages.actions": {
+      "table": "conversation_messages",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3592,6 +3709,7 @@
       "select_star": []
     },
     "conversation_messages.attachments": {
+      "table": "conversation_messages",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3610,6 +3728,7 @@
       "select_star": []
     },
     "conversation_messages.content": {
+      "table": "conversation_messages",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3629,6 +3748,7 @@
       "select_star": []
     },
     "conversation_messages.conversation_id": {
+      "table": "conversation_messages",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3647,6 +3767,7 @@
       "select_star": []
     },
     "conversation_messages.message_id": {
+      "table": "conversation_messages",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3666,6 +3787,7 @@
       "select_star": []
     },
     "conversation_messages.role": {
+      "table": "conversation_messages",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3684,6 +3806,7 @@
       "select_star": []
     },
     "conversation_messages.suggestions": {
+      "table": "conversation_messages",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3702,6 +3825,7 @@
       "select_star": []
     },
     "conversation_messages.timestamp": {
+      "table": "conversation_messages",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3721,6 +3845,7 @@
       "select_star": []
     },
     "mart_bookmarks.created_at": {
+      "table": "mart_bookmarks",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -3736,6 +3861,7 @@
       ]
     },
     "mart_bookmarks.product_data": {
+      "table": "mart_bookmarks",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -3757,6 +3883,7 @@
       ]
     },
     "mart_bookmarks.product_id": {
+      "table": "mart_bookmarks",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -3780,6 +3907,7 @@
       ]
     },
     "mart_bookmarks.user_id": {
+      "table": "mart_bookmarks",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -3803,6 +3931,7 @@
       ]
     },
     "mart_events.created_at": {
+      "table": "mart_events",
       "verdict": "write_only",
       "written_by": [
         "api"
@@ -3816,6 +3945,7 @@
       "select_star": []
     },
     "mart_events.event_id": {
+      "table": "mart_events",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -3829,6 +3959,7 @@
       "select_star": []
     },
     "mart_events.event_type": {
+      "table": "mart_events",
       "verdict": "write_only",
       "written_by": [
         "api"
@@ -3842,6 +3973,7 @@
       "select_star": []
     },
     "mart_events.product_id": {
+      "table": "mart_events",
       "verdict": "write_only",
       "written_by": [
         "api"
@@ -3855,6 +3987,7 @@
       "select_star": []
     },
     "mart_events.user_id": {
+      "table": "mart_events",
       "verdict": "write_only",
       "written_by": [
         "api"
@@ -3868,6 +4001,7 @@
       "select_star": []
     },
     "outfit_generations.action_at": {
+      "table": "outfit_generations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3896,6 +4030,7 @@
       "select_star": []
     },
     "outfit_generations.generation_context": {
+      "table": "outfit_generations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3919,6 +4054,7 @@
       "select_star": []
     },
     "outfit_generations.id": {
+      "table": "outfit_generations",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -3935,6 +4071,7 @@
       "select_star": []
     },
     "outfit_generations.outfit_items": {
+      "table": "outfit_generations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3960,6 +4097,7 @@
       "select_star": []
     },
     "outfit_generations.outfit_metadata": {
+      "table": "outfit_generations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -3983,6 +4121,7 @@
       "select_star": []
     },
     "outfit_generations.saved_outfit_id": {
+      "table": "outfit_generations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4006,6 +4145,7 @@
       "select_star": []
     },
     "outfit_generations.shown_at": {
+      "table": "outfit_generations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4029,6 +4169,7 @@
       "select_star": []
     },
     "outfit_generations.user_action": {
+      "table": "outfit_generations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4057,6 +4198,7 @@
       "select_star": []
     },
     "outfit_generations.user_id": {
+      "table": "outfit_generations",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4079,6 +4221,7 @@
       "select_star": []
     },
     "brands.brand_id": {
+      "table": "brands",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -4088,6 +4231,7 @@
       "select_star": []
     },
     "brands.category": {
+      "table": "brands",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -4097,6 +4241,7 @@
       "select_star": []
     },
     "brands.created_at": {
+      "table": "brands",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -4106,6 +4251,7 @@
       "select_star": []
     },
     "brands.logo_url": {
+      "table": "brands",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -4115,6 +4261,7 @@
       "select_star": []
     },
     "brands.name": {
+      "table": "brands",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -4124,6 +4271,7 @@
       "select_star": []
     },
     "brands.name_lower": {
+      "table": "brands",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -4133,6 +4281,7 @@
       "select_star": []
     },
     "user_memories.confidence": {
+      "table": "user_memories",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4153,6 +4302,7 @@
       "select_star": []
     },
     "user_memories.content": {
+      "table": "user_memories",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4173,6 +4323,7 @@
       "select_star": []
     },
     "user_memories.created_at": {
+      "table": "user_memories",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -4189,6 +4340,7 @@
       "select_star": []
     },
     "user_memories.id": {
+      "table": "user_memories",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -4207,6 +4359,7 @@
       "select_star": []
     },
     "user_memories.memory_type": {
+      "table": "user_memories",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4228,6 +4381,7 @@
       "select_star": []
     },
     "user_memories.metadata": {
+      "table": "user_memories",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4248,6 +4402,7 @@
       "select_star": []
     },
     "user_memories.source": {
+      "table": "user_memories",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4268,6 +4423,7 @@
       "select_star": []
     },
     "user_memories.updated_at": {
+      "table": "user_memories",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4288,6 +4444,7 @@
       "select_star": []
     },
     "user_memories.user_id": {
+      "table": "user_memories",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4310,6 +4467,7 @@
       "select_star": []
     },
     "rate_limit_buckets.bucket_ts": {
+      "table": "rate_limit_buckets",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4330,6 +4488,7 @@
       "select_star": []
     },
     "rate_limit_buckets.hit_count": {
+      "table": "rate_limit_buckets",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4347,6 +4506,7 @@
       "select_star": []
     },
     "rate_limit_buckets.key": {
+      "table": "rate_limit_buckets",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4367,6 +4527,7 @@
       "select_star": []
     },
     "daily_snaps.created_at": {
+      "table": "daily_snaps",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -4376,6 +4537,7 @@
       "select_star": []
     },
     "daily_snaps.id": {
+      "table": "daily_snaps",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -4385,6 +4547,7 @@
       "select_star": []
     },
     "daily_snaps.items_added": {
+      "table": "daily_snaps",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -4394,6 +4557,7 @@
       "select_star": []
     },
     "daily_snaps.user_id": {
+      "table": "daily_snaps",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -4402,7 +4566,614 @@
       "readers": [],
       "select_star": []
     },
+    "pinterest_connections.access_token": {
+      "table": "pinterest_connections",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1574",
+        "api/models.py:1700"
+      ],
+      "readers": [
+        "api/models.py:1620"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.connection_id": {
+      "table": "pinterest_connections",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1574"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.created_at": {
+      "table": "pinterest_connections",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.last_sync_error": {
+      "table": "pinterest_connections",
+      "verdict": "phantom",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1629"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.last_synced_at": {
+      "table": "pinterest_connections",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.mira_board_id": {
+      "table": "pinterest_connections",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1679"
+      ],
+      "readers": [
+        "api/models.py:1628"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.onboarding_completed": {
+      "table": "pinterest_connections",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1574",
+        "api/models.py:1598",
+        "api/models.py:1623"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.onboarding_status": {
+      "table": "pinterest_connections",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1574",
+        "api/models.py:1597",
+        "api/models.py:1624"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.pins_scanned_count": {
+      "table": "pinterest_connections",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1625"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.pinterest_user_id": {
+      "table": "pinterest_connections",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1574"
+      ],
+      "readers": [
+        "api/models.py:1618"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.pinterest_username": {
+      "table": "pinterest_connections",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1574"
+      ],
+      "readers": [
+        "api/models.py:1619"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.refresh_token": {
+      "table": "pinterest_connections",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1574",
+        "api/models.py:1700"
+      ],
+      "readers": [
+        "api/models.py:1621"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.sync_enabled": {
+      "table": "pinterest_connections",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1627"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.token_expires_at": {
+      "table": "pinterest_connections",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "api/models.py:1574",
+        "api/models.py:1700"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.updated_at": {
+      "table": "pinterest_connections",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "api/models.py:1574",
+        "api/models.py:1679",
+        "api/models.py:1700"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_connections.user_id": {
+      "table": "pinterest_connections",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1574"
+      ],
+      "readers": [
+        "api/models.py:1574",
+        "api/models.py:1606",
+        "api/models.py:1668",
+        "api/models.py:1679",
+        "api/models.py:1700",
+        "api/models.py:1718"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.board_id": {
+      "table": "pinterest_board_scans",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1749"
+      ],
+      "readers": [
+        "api/models.py:1776"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.board_name": {
+      "table": "pinterest_board_scans",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1749"
+      ],
+      "readers": [
+        "api/models.py:1777"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.fashion_confidence": {
+      "table": "pinterest_board_scans",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1749"
+      ],
+      "readers": [
+        "api/models.py:1778"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.pins_failed": {
+      "table": "pinterest_board_scans",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1749"
+      ],
+      "readers": [
+        "api/models.py:1780"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.pins_scanned": {
+      "table": "pinterest_board_scans",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1749"
+      ],
+      "readers": [
+        "api/models.py:1779"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.scan_id": {
+      "table": "pinterest_board_scans",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1749"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.scanned_at": {
+      "table": "pinterest_board_scans",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1766"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "pinterest_board_scans.user_id": {
+      "table": "pinterest_board_scans",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1749"
+      ],
+      "readers": [
+        "api/models.py:1766",
+        "api/models.py:1790"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.attributes": {
+      "table": "style_signals",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1848"
+      ],
+      "readers": [
+        "api/models.py:1885",
+        "api/models.py:1911",
+        "api/models.py:1925",
+        "services/pinterest/profile_computer.py:44",
+        "services/pinterest/profile_computer.py:74"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.created_at": {
+      "table": "style_signals",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api",
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1848",
+        "api/models.py:1875",
+        "api/models.py:1911",
+        "services/pinterest/profile_computer.py:44"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.pin_id": {
+      "table": "style_signals",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1848",
+        "api/models.py:1937"
+      ],
+      "readers": [
+        "api/models.py:1841",
+        "api/models.py:1884",
+        "api/models.py:1911",
+        "api/models.py:1924"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.signal_id": {
+      "table": "style_signals",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "api/models.py:1841",
+        "api/models.py:1848",
+        "api/models.py:1911",
+        "api/models.py:1937",
+        "api/models.py:1948"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.source": {
+      "table": "style_signals",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1848"
+      ],
+      "readers": [
+        "api/models.py:1883",
+        "api/models.py:1911",
+        "api/models.py:1923",
+        "api/models.py:1959"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.thumbnail": {
+      "table": "style_signals",
+      "verdict": "write_only",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "api"
+      ],
+      "writers": [
+        "api/models.py:1848"
+      ],
+      "readers": [],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
+    "style_signals.user_id": {
+      "table": "style_signals",
+      "verdict": "live",
+      "written_by": [
+        "api"
+      ],
+      "read_by": [
+        "api",
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "api/models.py:1848"
+      ],
+      "readers": [
+        "api/models.py:1831",
+        "api/models.py:1841",
+        "api/models.py:1875",
+        "api/models.py:1901",
+        "api/models.py:1911",
+        "api/models.py:1937",
+        "api/models.py:1948",
+        "api/models.py:1959",
+        "services/pinterest/profile_computer.py:44"
+      ],
+      "select_star": [
+        "api/models.py"
+      ]
+    },
     "item_compatibility.boldness_compat": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -4421,6 +5192,7 @@
       ]
     },
     "item_compatibility.co_occurrence": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -4439,6 +5211,7 @@
       ]
     },
     "item_compatibility.composite_score": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [
         "other"
@@ -4472,6 +5245,7 @@
       ]
     },
     "item_compatibility.formality_compat": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -4490,6 +5264,7 @@
       ]
     },
     "item_compatibility.item_a_id": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [
         "other"
@@ -4525,6 +5300,7 @@
       ]
     },
     "item_compatibility.item_b_id": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [
         "other"
@@ -4560,6 +5336,7 @@
       ]
     },
     "item_compatibility.layer_a": {
+      "table": "item_compatibility",
       "verdict": "phantom",
       "written_by": [],
       "read_by": [
@@ -4581,6 +5358,7 @@
       ]
     },
     "item_compatibility.layer_b": {
+      "table": "item_compatibility",
       "verdict": "phantom",
       "written_by": [],
       "read_by": [
@@ -4602,6 +5380,7 @@
       ]
     },
     "item_compatibility.occasion_overlap": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -4620,6 +5399,7 @@
       ]
     },
     "item_compatibility.pattern_compat": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -4638,6 +5418,7 @@
       ]
     },
     "item_compatibility.same_layer": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -4656,6 +5437,7 @@
       ]
     },
     "item_compatibility.style_fit": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -4674,6 +5456,7 @@
       ]
     },
     "item_compatibility.tone_compat": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -4692,6 +5475,7 @@
       ]
     },
     "item_compatibility.updated_at": {
+      "table": "item_compatibility",
       "verdict": "write_only",
       "written_by": [
         "other"
@@ -4711,6 +5495,7 @@
       ]
     },
     "item_compatibility.user_id": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [
         "other"
@@ -4746,6 +5531,7 @@
       ]
     },
     "item_compatibility.user_override": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [
         "other"
@@ -4768,6 +5554,7 @@
       ]
     },
     "item_compatibility.visual_similarity": {
+      "table": "item_compatibility",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -4786,6 +5573,7 @@
       ]
     },
     "waitlist_subscribers.created_at": {
+      "table": "waitlist_subscribers",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -4795,6 +5583,7 @@
       "select_star": []
     },
     "waitlist_subscribers.email": {
+      "table": "waitlist_subscribers",
       "verdict": "write_only",
       "written_by": [
         "api"
@@ -4808,6 +5597,7 @@
       "select_star": []
     },
     "waitlist_subscribers.id": {
+      "table": "waitlist_subscribers",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -4817,6 +5607,7 @@
       "select_star": []
     },
     "user_style_dna.cluster_count": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4842,6 +5633,7 @@
       ]
     },
     "user_style_dna.color_preferences": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [
         "api",
@@ -4888,6 +5680,7 @@
       ]
     },
     "user_style_dna.confidence": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [
         "api",
@@ -4918,6 +5711,7 @@
       ]
     },
     "user_style_dna.created_at": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -4936,6 +5730,7 @@
       ]
     },
     "user_style_dna.dislikes_constraints": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -4968,6 +5763,7 @@
       ]
     },
     "user_style_dna.embedding": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [
         "api"
@@ -4993,6 +5789,7 @@
       ]
     },
     "user_style_dna.item_count": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [
         "api",
@@ -5027,6 +5824,7 @@
       ]
     },
     "user_style_dna.last_synced_at": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [
         "api"
@@ -5049,6 +5847,7 @@
       ]
     },
     "user_style_dna.recent_outcomes_summary": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -5070,6 +5869,7 @@
       ]
     },
     "user_style_dna.source": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [
         "api",
@@ -5104,6 +5904,7 @@
       ]
     },
     "user_style_dna.style_preferences": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [
         "api",
@@ -5149,6 +5950,7 @@
       ]
     },
     "user_style_dna.updated_at": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [
         "api",
@@ -5179,6 +5981,7 @@
       ]
     },
     "user_style_dna.user_id": {
+      "table": "user_style_dna",
       "verdict": "live",
       "written_by": [
         "api",
@@ -5223,6 +6026,7 @@
       ]
     },
     "outfit_outcomes.created_at": {
+      "table": "outfit_outcomes",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -5238,6 +6042,7 @@
       ]
     },
     "outfit_outcomes.id": {
+      "table": "outfit_outcomes",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -5251,6 +6056,7 @@
       ]
     },
     "outfit_outcomes.notes": {
+      "table": "outfit_outcomes",
       "verdict": "write_only",
       "written_by": [
         "storage"
@@ -5268,6 +6074,7 @@
       ]
     },
     "outfit_outcomes.outcome": {
+      "table": "outfit_outcomes",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -5292,6 +6099,7 @@
       ]
     },
     "outfit_outcomes.outcome_date": {
+      "table": "outfit_outcomes",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -5315,6 +6123,7 @@
       ]
     },
     "outfit_outcomes.outfit_id": {
+      "table": "outfit_outcomes",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -5335,6 +6144,7 @@
       ]
     },
     "outfit_outcomes.rejection_reason": {
+      "table": "outfit_outcomes",
       "verdict": "write_only",
       "written_by": [
         "storage"
@@ -5352,6 +6162,7 @@
       ]
     },
     "outfit_outcomes.user_id": {
+      "table": "outfit_outcomes",
       "verdict": "live",
       "written_by": [
         "storage"
@@ -5376,6 +6187,7 @@
       ]
     },
     "raw_session_logs.camera_active": {
+      "table": "raw_session_logs",
       "verdict": "write_only",
       "written_by": [
         "coaching"
@@ -5389,6 +6201,7 @@
       "select_star": []
     },
     "raw_session_logs.eura_response": {
+      "table": "raw_session_logs",
       "verdict": "live",
       "written_by": [
         "coaching"
@@ -5406,6 +6219,7 @@
       "select_star": []
     },
     "raw_session_logs.fsm_state": {
+      "table": "raw_session_logs",
       "verdict": "write_only",
       "written_by": [
         "coaching"
@@ -5419,6 +6233,7 @@
       "select_star": []
     },
     "raw_session_logs.id": {
+      "table": "raw_session_logs",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -5428,6 +6243,7 @@
       "select_star": []
     },
     "raw_session_logs.session_id": {
+      "table": "raw_session_logs",
       "verdict": "live",
       "written_by": [
         "coaching"
@@ -5445,6 +6261,7 @@
       "select_star": []
     },
     "raw_session_logs.timestamp": {
+      "table": "raw_session_logs",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -5454,6 +6271,7 @@
       "select_star": []
     },
     "raw_session_logs.turn_number": {
+      "table": "raw_session_logs",
       "verdict": "live",
       "written_by": [
         "coaching"
@@ -5471,6 +6289,7 @@
       "select_star": []
     },
     "raw_session_logs.user_id": {
+      "table": "raw_session_logs",
       "verdict": "live",
       "written_by": [
         "coaching"
@@ -5488,6 +6307,7 @@
       "select_star": []
     },
     "raw_session_logs.user_turn": {
+      "table": "raw_session_logs",
       "verdict": "live",
       "written_by": [
         "coaching"
@@ -5505,6 +6325,7 @@
       "select_star": []
     },
     "distilled_sessions.decisions_made": {
+      "table": "distilled_sessions",
       "verdict": "write_only",
       "written_by": [
         "memory"
@@ -5526,6 +6347,7 @@
       ]
     },
     "distilled_sessions.distilled_at": {
+      "table": "distilled_sessions",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -5550,6 +6372,7 @@
       ]
     },
     "distilled_sessions.id": {
+      "table": "distilled_sessions",
       "verdict": "dead",
       "written_by": [],
       "read_by": [],
@@ -5565,6 +6388,7 @@
       ]
     },
     "distilled_sessions.items_worn": {
+      "table": "distilled_sessions",
       "verdict": "write_only",
       "written_by": [
         "memory"
@@ -5587,6 +6411,7 @@
       ]
     },
     "distilled_sessions.life_facts": {
+      "table": "distilled_sessions",
       "verdict": "live",
       "written_by": [
         "memory"
@@ -5611,6 +6436,7 @@
       ]
     },
     "distilled_sessions.occasion": {
+      "table": "distilled_sessions",
       "verdict": "live",
       "written_by": [
         "memory"
@@ -5635,6 +6461,7 @@
       ]
     },
     "distilled_sessions.outcome": {
+      "table": "distilled_sessions",
       "verdict": "live",
       "written_by": [
         "memory"
@@ -5659,6 +6486,7 @@
       ]
     },
     "distilled_sessions.preference_facts": {
+      "table": "distilled_sessions",
       "verdict": "live",
       "written_by": [
         "memory"
@@ -5685,6 +6513,7 @@
       ]
     },
     "distilled_sessions.session_embedding": {
+      "table": "distilled_sessions",
       "verdict": "live",
       "written_by": [
         "memory"
@@ -5707,6 +6536,7 @@
       ]
     },
     "distilled_sessions.session_id": {
+      "table": "distilled_sessions",
       "verdict": "live",
       "written_by": [
         "memory"
@@ -5731,6 +6561,7 @@
       ]
     },
     "distilled_sessions.taste_signals": {
+      "table": "distilled_sessions",
       "verdict": "live",
       "written_by": [
         "memory"
@@ -5756,6 +6587,7 @@
       ]
     },
     "distilled_sessions.user_id": {
+      "table": "distilled_sessions",
       "verdict": "live",
       "written_by": [
         "memory"
@@ -5783,6 +6615,7 @@
       ]
     },
     "distilled_sessions.what_worked": {
+      "table": "distilled_sessions",
       "verdict": "live",
       "written_by": [
         "memory"
@@ -5807,6 +6640,7 @@
       ]
     },
     "product_library.active": {
+      "table": "product_library",
       "verdict": "live",
       "written_by": [
         "mart"
@@ -5837,6 +6671,7 @@
       ]
     },
     "product_library.affiliate_url": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
@@ -5859,6 +6694,7 @@
       ]
     },
     "product_library.attributes": {
+      "table": "product_library",
       "verdict": "live",
       "written_by": [
         "mart"
@@ -5887,6 +6723,7 @@
       ]
     },
     "product_library.brand": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
@@ -5907,6 +6744,7 @@
       ]
     },
     "product_library.category": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
@@ -5932,6 +6770,7 @@
       ]
     },
     "product_library.color": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
@@ -5952,6 +6791,7 @@
       ]
     },
     "product_library.created_at": {
+      "table": "product_library",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -5976,6 +6816,7 @@
       ]
     },
     "product_library.currency": {
+      "table": "product_library",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -5996,6 +6837,7 @@
       ]
     },
     "product_library.display_image_data": {
+      "table": "product_library",
       "verdict": "live",
       "written_by": [
         "mart"
@@ -6024,6 +6866,7 @@
       ]
     },
     "product_library.formality": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [],
@@ -6039,6 +6882,7 @@
       ]
     },
     "product_library.id": {
+      "table": "product_library",
       "verdict": "live",
       "written_by": [],
       "read_by": [
@@ -6079,6 +6923,7 @@
       ]
     },
     "product_library.image_embedding": {
+      "table": "product_library",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -6097,6 +6942,7 @@
       ]
     },
     "product_library.image_url": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
@@ -6120,6 +6966,7 @@
       ]
     },
     "product_library.item_type": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [],
@@ -6135,6 +6982,7 @@
       ]
     },
     "product_library.last_seen_at": {
+      "table": "product_library",
       "verdict": "write_only",
       "written_by": [
         "mart"
@@ -6154,6 +7002,7 @@
       ]
     },
     "product_library.material": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [],
@@ -6169,6 +7018,7 @@
       ]
     },
     "product_library.merchant": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
@@ -6189,6 +7039,7 @@
       ]
     },
     "product_library.name": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
@@ -6216,6 +7067,7 @@
       ]
     },
     "product_library.price": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
@@ -6236,6 +7088,7 @@
       ]
     },
     "product_library.season": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [],
@@ -6251,6 +7104,7 @@
       ]
     },
     "product_library.semantic_data": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [],
@@ -6266,6 +7120,7 @@
       ]
     },
     "product_library.source_type": {
+      "table": "product_library",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -6287,6 +7142,7 @@
       ]
     },
     "product_library.style": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
@@ -6307,6 +7163,7 @@
       ]
     },
     "product_library.subcategory": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [
@@ -6329,6 +7186,7 @@
       ]
     },
     "product_library.tags": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [],
@@ -6344,6 +7202,7 @@
       ]
     },
     "product_library.text_embedding": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [],
@@ -6359,6 +7218,7 @@
       ]
     },
     "product_library.times_shown": {
+      "table": "product_library",
       "verdict": "live",
       "written_by": [
         "mart"
@@ -6383,6 +7243,7 @@
       ]
     },
     "product_library.updated_at": {
+      "table": "product_library",
       "verdict": "opaque",
       "written_by": [],
       "read_by": [],
@@ -6398,6 +7259,7 @@
       ]
     },
     "sandbox_state.payload": {
+      "table": "sandbox_state",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -6412,6 +7274,7 @@
       "select_star": []
     },
     "sandbox_state.slug": {
+      "table": "sandbox_state",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -6430,6 +7293,7 @@
       "select_star": []
     },
     "sandbox_state.updated_at": {
+      "table": "sandbox_state",
       "verdict": "sim_only",
       "written_by": [],
       "read_by": [],
@@ -6439,581 +7303,77 @@
       ],
       "readers": [],
       "select_star": []
+    }
+  },
+  "fresh_db_tables": [
+    "and",
+    "body",
+    "brands",
+    "closet_items",
+    "conversation_messages",
+    "conversations",
+    "daily_snaps",
+    "distilled_sessions",
+    "if",
+    "inside",
+    "item_compatibility",
+    "mart_bookmarks",
+    "mart_events",
+    "not",
+    "outfit_feedback",
+    "outfit_generations",
+    "outfit_items",
+    "outfit_outcomes",
+    "outfits",
+    "password_reset_tokens",
+    "pinterest_board_scans",
+    "pinterest_connections",
+    "product_library",
+    "rate_limit_buckets",
+    "raw_session_logs",
+    "refresh_tokens",
+    "sandbox_state",
+    "scheduled_outfits",
+    "schema_migrations",
+    "style_signals",
+    "user_memories",
+    "user_style_dna",
+    "users",
+    "waitlist_subscribers",
+    "widgets"
+  ],
+  "unreachable_tables": {
+    "inspo_outfits": {
+      "file": "methods/generation/inspo.py",
+      "line": 445,
+      "layer": "prod",
+      "kind": "unreachable_table",
+      "context": "_load_swipe_feedback",
+      "subsystem": "other"
     },
-    "pinterest_connections.access_token": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1574",
-        "api/models.py:1700"
-      ],
-      "readers": [
-        "api/models.py:1620"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
+    "inspo_outfit_swipes": {
+      "file": "methods/generation/inspo.py",
+      "line": 445,
+      "layer": "prod",
+      "kind": "unreachable_table",
+      "context": "_load_swipe_feedback",
+      "subsystem": "other"
     },
-    "pinterest_connections.connection_id": {
-      "verdict": "live",
-      "written_by": [],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [],
-      "readers": [
-        "api/models.py:1574"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
+    "pinterest_boards": {
+      "file": "services/pinterest/sync.py",
+      "line": 599,
+      "layer": "prod",
+      "kind": "unreachable_table",
+      "context": "_store_sync_records",
+      "subsystem": "memory"
     },
-    "pinterest_connections.created_at": {
-      "verdict": "dead",
-      "written_by": [],
-      "read_by": [],
-      "star_only_in": [
-        "api"
-      ],
-      "writers": [],
-      "readers": [],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.last_sync_error": {
-      "verdict": "phantom",
-      "written_by": [],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [],
-      "readers": [
-        "api/models.py:1629"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.last_synced_at": {
-      "verdict": "dead",
-      "written_by": [],
-      "read_by": [],
-      "star_only_in": [
-        "api"
-      ],
-      "writers": [],
-      "readers": [],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.mira_board_id": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1679"
-      ],
-      "readers": [
-        "api/models.py:1628"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.onboarding_completed": {
-      "verdict": "live",
-      "written_by": [],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [],
-      "readers": [
-        "api/models.py:1574",
-        "api/models.py:1598",
-        "api/models.py:1623"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.onboarding_status": {
-      "verdict": "live",
-      "written_by": [],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [],
-      "readers": [
-        "api/models.py:1574",
-        "api/models.py:1597",
-        "api/models.py:1624"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.pins_scanned_count": {
-      "verdict": "live",
-      "written_by": [],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [],
-      "readers": [
-        "api/models.py:1625"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.pinterest_user_id": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1574"
-      ],
-      "readers": [
-        "api/models.py:1618"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.pinterest_username": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1574"
-      ],
-      "readers": [
-        "api/models.py:1619"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.refresh_token": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1574",
-        "api/models.py:1700"
-      ],
-      "readers": [
-        "api/models.py:1621"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.sync_enabled": {
-      "verdict": "live",
-      "written_by": [],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [],
-      "readers": [
-        "api/models.py:1627"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.token_expires_at": {
-      "verdict": "write_only",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [],
-      "star_only_in": [
-        "api"
-      ],
-      "writers": [
-        "api/models.py:1574",
-        "api/models.py:1700"
-      ],
-      "readers": [],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.updated_at": {
-      "verdict": "write_only",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [],
-      "star_only_in": [
-        "api"
-      ],
-      "writers": [
-        "api/models.py:1574",
-        "api/models.py:1679",
-        "api/models.py:1700"
-      ],
-      "readers": [],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_connections.user_id": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1574"
-      ],
-      "readers": [
-        "api/models.py:1574",
-        "api/models.py:1606",
-        "api/models.py:1668",
-        "api/models.py:1679",
-        "api/models.py:1700",
-        "api/models.py:1718"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_board_scans.board_id": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1749"
-      ],
-      "readers": [
-        "api/models.py:1776"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_board_scans.board_name": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1749"
-      ],
-      "readers": [
-        "api/models.py:1777"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_board_scans.fashion_confidence": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1749"
-      ],
-      "readers": [
-        "api/models.py:1778"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_board_scans.pins_failed": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1749"
-      ],
-      "readers": [
-        "api/models.py:1780"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_board_scans.pins_scanned": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1749"
-      ],
-      "readers": [
-        "api/models.py:1779"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_board_scans.scan_id": {
-      "verdict": "live",
-      "written_by": [],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [],
-      "readers": [
-        "api/models.py:1749"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_board_scans.scanned_at": {
-      "verdict": "live",
-      "written_by": [],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [],
-      "readers": [
-        "api/models.py:1766"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "pinterest_board_scans.user_id": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1749"
-      ],
-      "readers": [
-        "api/models.py:1766",
-        "api/models.py:1790"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "style_signals.attributes": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api",
-        "memory"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1848"
-      ],
-      "readers": [
-        "api/models.py:1885",
-        "api/models.py:1911",
-        "api/models.py:1925",
-        "services/pinterest/profile_computer.py:44",
-        "services/pinterest/profile_computer.py:74"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "style_signals.created_at": {
-      "verdict": "live",
-      "written_by": [],
-      "read_by": [
-        "api",
-        "memory"
-      ],
-      "star_only_in": [],
-      "writers": [],
-      "readers": [
-        "api/models.py:1848",
-        "api/models.py:1875",
-        "api/models.py:1911",
-        "services/pinterest/profile_computer.py:44"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "style_signals.pin_id": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1848",
-        "api/models.py:1937"
-      ],
-      "readers": [
-        "api/models.py:1841",
-        "api/models.py:1884",
-        "api/models.py:1911",
-        "api/models.py:1924"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "style_signals.signal_id": {
-      "verdict": "live",
-      "written_by": [],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [],
-      "readers": [
-        "api/models.py:1841",
-        "api/models.py:1848",
-        "api/models.py:1911",
-        "api/models.py:1937",
-        "api/models.py:1948"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "style_signals.source": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1848"
-      ],
-      "readers": [
-        "api/models.py:1883",
-        "api/models.py:1911",
-        "api/models.py:1923",
-        "api/models.py:1959"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "style_signals.thumbnail": {
-      "verdict": "write_only",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [],
-      "star_only_in": [
-        "api"
-      ],
-      "writers": [
-        "api/models.py:1848"
-      ],
-      "readers": [],
-      "select_star": [
-        "api/models.py"
-      ]
-    },
-    "style_signals.user_id": {
-      "verdict": "live",
-      "written_by": [
-        "api"
-      ],
-      "read_by": [
-        "api",
-        "memory"
-      ],
-      "star_only_in": [],
-      "writers": [
-        "api/models.py:1848"
-      ],
-      "readers": [
-        "api/models.py:1831",
-        "api/models.py:1841",
-        "api/models.py:1875",
-        "api/models.py:1901",
-        "api/models.py:1911",
-        "api/models.py:1937",
-        "api/models.py:1948",
-        "api/models.py:1959",
-        "services/pinterest/profile_computer.py:44"
-      ],
-      "select_star": [
-        "api/models.py"
-      ]
+    "pinterest_processed_pins": {
+      "file": "services/pinterest/sync.py",
+      "line": 624,
+      "layer": "prod",
+      "kind": "unreachable_table",
+      "context": "_store_sync_records",
+      "subsystem": "memory"
     }
   }
 }

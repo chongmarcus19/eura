@@ -64,9 +64,37 @@ The driven collector runs against the **production** database. Two hard guards:
    transcripts never enter the capture, so they cannot reach the page even by
    accident — including via a diagnostics key that does not exist yet.
 
+## Asking it questions
+
+The page is for reading. For a specific question there is an MCP server, so a
+factual disagreement is a lookup rather than a conversation:
+
+```jsonc
+// .mcp.json
+"eura-sysmodel": {
+  "command": "sh",
+  "args": ["-c", "cd <repo>/backend && exec venv/bin/python -m sysmodel_mcp.server"]
+}
+```
+
+| Tool | Answers |
+|---|---|
+| `check_column("mart_events.event_type")` | who writes it, who reads it, is it dead |
+| `check_table("pinterest_boards")` | column verdicts, and whether a deploy builds it at all |
+| `check_function("sync_user_pinterest")` | live / nonprod_only / orphan, with call sites |
+| `findings("write-only")` | the findings list, filtered |
+| `model_status()` | is the committed model still true of the code? |
+| `regenerate(driven=False)` | rebuild it |
+| `model_guide()` | what the verdicts mean, and what **not** to conclude |
+
+It reads the committed model off disk on every call, so it never serves a
+cached answer, and every response carries how old the model is.
+
 ## Files
 
 - `index.html` — the model
 - `static.json` — every column with its verdict, writers and readers, so a claim
   can be checked or diffed between commits without re-running anything
+- `functions.json` — reachability per function, one row per line
+  (`file::name -> verdict|layer|subsystem|line`)
 - `findings.json` — the findings, machine-readable
