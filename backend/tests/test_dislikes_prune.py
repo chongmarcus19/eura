@@ -287,3 +287,65 @@ def test_unlearn_term_collection_tolerates_a_malformed_colour_block():
     ]
     assert terms == ["slim"]
     assert ClosetDatabase._prune_dislikes(_dislikes(["slim"]), terms)["attributes"] == []
+
+
+# --------------------------------------------------------------------------- #
+# The COLOUR store holds avoids too (eura-board #79)                           #
+#                                                                              #
+# A stated dislike routes by kind: a colour to `color_preferences.avoids`,     #
+# everything else here. Only this blob was ever pruned, so a reversal on a     #
+# colour left the avoid stored. That was invisible while nothing rendered the  #
+# colour store; now that the coaching prompt reads it, an un-pruned colour     #
+# avoid would keep blocking a colour the user has explicitly taken back.       #
+# --------------------------------------------------------------------------- #
+
+
+def test_prunes_the_colour_avoid_lane_when_pointed_at_it():
+    out = _prune({"avoids": ["neon", "mustard"]}, ["neon"], lanes=("avoids",))
+    assert out["avoids"] == ["mustard"]
+
+
+def test_the_default_lanes_are_unchanged_for_the_dislikes_blob():
+    """The existing caller passes no `lanes` and must behave exactly as before."""
+    out = _prune(_dislikes(["slim"], items=["slim jeans"]), ["slim"])
+    assert out["attributes"] == [] and out["items"] == []
+
+
+def test_a_colour_reversal_clears_the_avoids_meta_with_the_term():
+    out = _prune(
+        {"avoids": ["neon"], "term_meta": {"neon": {"confidence": 0.90, "source": "conversation"}}},
+        ["neon"],
+        lanes=("avoids",),
+    )
+    assert out["avoids"] == []
+    assert out["term_meta"] == {}
+
+
+def test_a_reversal_does_not_strip_the_meta_of_a_SURVIVING_positive_term():
+    """The sharp edge of pruning the colour store: ONE term_meta map is shared by `avoids`
+    and `gravitates_toward`. "I love navy now" prunes the navy AVOID — and must leave the
+    POSITIVE navy's conviction and onboarding provenance intact. Dropping it would demote a
+    core pick out of #76's floor, the same failure shape as #417."""
+    out = _prune(
+        {
+            "avoids": ["navy"],
+            "gravitates_toward": ["navy"],
+            "term_meta": {"navy": {"confidence": 0.85, "source": "onboarding_quiz", "base": 0.75, "mentions": 1}},
+        },
+        ["navy"],
+        lanes=("avoids",),
+    )
+    assert out["avoids"] == []
+    assert out["gravitates_toward"] == ["navy"]
+    assert out["term_meta"]["navy"]["source"] == "onboarding_quiz"
+    assert out["term_meta"]["navy"]["confidence"] == 0.85
+
+
+def test_an_orphaned_meta_record_is_still_cleaned_up():
+    """The pre-existing guarantee: a term_meta record for a term that survives nowhere in
+    the blob must not linger and resurrect the avoid's ranking weight."""
+    out = _prune(
+        {"attributes": ["slim cuts"], "term_meta": {"slim cuts": {"confidence": 0.90}, "orphan": {"confidence": 0.90}}},
+        ["slim", "orphan"],
+    )
+    assert out["term_meta"] == {}

@@ -660,3 +660,41 @@ async def test_wiring_pinterest_sync_uses_a_fixed_session_marker():
     kwargs = db.upsert_taste_extraction.call_args.kwargs
     assert kwargs["source"] == SOURCE_PINTEREST
     assert kwargs["session"] == PINTEREST_SESSION
+
+
+# --------------------------------------------------------------------------- #
+# WIRING (3) — the un-learn prune reaches the COLOUR store (eura-board #79)     #
+# Every _prune_dislikes test passes with the colour call site deleted from      #
+# upsert_taste_extraction. These are the ones that fail without it.             #
+# --------------------------------------------------------------------------- #
+
+
+def test_wiring_a_colour_reversal_prunes_the_colour_avoid_it_persists():
+    """`dislikes_removed: ["olive"]` must clear the olive avoid from BOTH stores. Before
+    #79's fix the coaching prompt never read colour avoids, so this silently didn't matter;
+    now an un-pruned colour avoid keeps hard-blocking a colour they took back."""
+    db, captured = _mk_db(
+        existing_color={
+            "avoids": ["olive", "neon"],
+            "term_meta": {"olive": build_term_meta(SOURCE_CONVERSATION, NOW, "s1")},
+        },
+        existing_dislikes={"attributes": ["olive"]},
+    )
+    db.upsert_taste_extraction(
+        "user-1",
+        {"dislikes_removed": ["olive"], "color_preferences": {"gravitates_toward": ["olive"]}},
+        source=SOURCE_CONVERSATION,
+        session="s2",
+    )
+    stored_color = _written(captured, _COLOR_IDX)
+    assert stored_color["avoids"] == ["neon"], "the reversed colour avoid must not survive"
+    assert "olive" not in stored_color.get("term_meta", {}) or stored_color["gravitates_toward"] == ["olive"]
+    assert _written(captured, _DISLIKES_IDX)["attributes"] == []
+
+
+def test_wiring_an_unrelated_colour_avoid_survives_a_reversal():
+    """The prune must be as narrow on the colour store as it is on the dislikes store."""
+    db, captured = _mk_db(existing_color={"avoids": ["neon"]}, existing_dislikes={"attributes": ["olive"]})
+    db.upsert_taste_extraction("user-1", {"dislikes_removed": ["olive"]}, source=SOURCE_CONVERSATION, session="s2")
+    assert _written(captured, _COLOR_IDX)["avoids"] == ["neon"]
+    assert _written(captured, _DISLIKES_IDX)["attributes"] == []

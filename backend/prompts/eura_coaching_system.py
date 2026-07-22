@@ -26,7 +26,7 @@ from services.fashion.knowledge_selector import (
     apply_celebrity_framework_floor,
     select_knowledge,
 )
-from services.taste.confidence import rank_positive_terms, rank_terms
+from services.taste.confidence import rank_positive_terms, rank_terms, strongest_meta
 
 logger = logging.getLogger(__name__)
 
@@ -1494,7 +1494,26 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
     # decays; this just reads a number and picks a band. A term with no meta — which is
     # every term written before this feature — reads as high-confidence, so existing
     # profiles render exactly as they do today. Nothing softens on a guess.
-    _term_meta = dislikes.get("term_meta") if isinstance(dislikes.get("term_meta"), dict) else {}
+    #
+    # A COLOUR avoid is an avoid too (eura-board #79). A stated dislike routes to one of TWO
+    # stores by kind — a colour to `color_preferences.avoids`, everything else to
+    # `dislikes_constraints` — and this block used to read only the second, so a restated
+    # colour dislike grew conviction in a store nothing rendered and stayed a lean forever.
+    # Driven on main: neon at 0.90/mentions=2 in the colour store and 0.75/mentions=1 in the
+    # dislikes store rendered as "hold lightly". Both stores are read now, and a term's
+    # conviction is the STRONGEST evidence across them (`strongest_meta`) — the store it
+    # landed in is internal routing, not a fact about the user.
+    _color_prefs = context.get("color_preferences") if isinstance(context.get("color_preferences"), dict) else {}
+    _color_term_meta = _color_prefs.get("term_meta") if isinstance(_color_prefs.get("term_meta"), dict) else {}
+    _color_avoids = _as_list(_color_prefs.get("avoids"))
+    # Only the meta of terms actually on the AVOID list. `color_preferences.term_meta` is
+    # shared with `gravitates_toward`, and a colour the user LIKES must never lend its
+    # conviction to a same-named avoid.
+    _color_avoid_meta = {
+        str(t): _color_term_meta.get(str(t)) for t in _color_avoids if isinstance(_color_term_meta.get(str(t)), dict)
+    }
+    _dislikes_term_meta = dislikes.get("term_meta") if isinstance(dislikes.get("term_meta"), dict) else {}
+    _term_meta = strongest_meta(_dislikes_term_meta, _color_avoid_meta)
 
     def _split_by_tier(terms: list) -> tuple[list, list]:
         ranked = rank_terms(terms, _term_meta, limit=5)
@@ -1503,17 +1522,30 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
             [t for t, tier in ranked if tier == "medium"],
         )
 
-    hard_items, soft_items = _split_by_tier(_as_list(dislikes.get("items")))
-    hard_attributes, soft_attributes = _split_by_tier(_as_list(dislikes.get("attributes")))
+    _stored_items = _as_list(dislikes.get("items"))
+    _stored_attributes = _as_list(dislikes.get("attributes"))
+    hard_items, soft_items = _split_by_tier(_stored_items)
+    hard_attributes, soft_attributes = _split_by_tier(_stored_attributes)
+
+    # Deduped against the dislikes lanes so a term stored in BOTH — which is exactly the
+    # shape of the #79 bug, neon sitting in attributes AND in colour avoids — renders once.
+    # It renders in the dislikes lane, at the combined conviction, rather than appearing on
+    # two lines of the same block at two different tiers telling Eura two different things.
+    _already_rendered = {str(t).strip().casefold() for t in _stored_items + _stored_attributes}
+    hard_colors, soft_colors = _split_by_tier(
+        [c for c in _color_avoids if str(c).strip().casefold() not in _already_rendered]
+    )
 
     dislikes_lines = []
     if hard_items:
         dislikes_lines.append(f"Specific items to avoid: {', '.join(str(i) for i in hard_items)}")
     if hard_attributes:
         dislikes_lines.append(f"Attributes to avoid: {', '.join(str(a) for a in hard_attributes)}")
+    if hard_colors:
+        dislikes_lines.append(f"Colors to avoid: {', '.join(str(c) for c in hard_colors)}")
     # The held-lightly tier renders on its own line so the instruction block can address it
     # separately — she leans away from these, she does not refuse them.
-    _soft = soft_items + soft_attributes
+    _soft = soft_items + soft_attributes + soft_colors
     if _soft:
         dislikes_lines.append(
             "Mentioned once or twice (hold lightly — lean away, don't hard-block): " + ", ".join(str(s) for s in _soft)
@@ -1525,9 +1557,16 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
     # which is every user in prod today, since legacy terms carry no meta — gets the
     # original sentence, byte for byte. It also keeps ~90 words of prompt off turns that
     # have nothing to apply them to (#59 measured build_coaching_prompt at ~59k chars).
+    # Naming the hard lines only as they exist. Adding "Colors to avoid" unconditionally
+    # would change the prompt for every user with a soft non-colour dislike and no colour
+    # avoid at all, which is the population this line already served — the change stays
+    # scoped to profiles that actually have a hard colour avoid to name.
+    _hard_lines_phrase = '"Specific items to avoid" and "Attributes to avoid"'
+    if hard_colors:
+        _hard_lines_phrase = '"Specific items to avoid", "Attributes to avoid" and "Colors to avoid"'
     if _soft:
         dislikes_instruction = (
-            '- The "Specific items to avoid" and "Attributes to avoid" lines are non-negotiable — they are things '
+            f"- The {_hard_lines_phrase} lines are non-negotiable — they are things "
             "the user has told you more than once. Never suggest an item or attribute on those lines, even if it's "
             "trendy or on camera. If the user is wearing something on their own avoid list, flag it gently "
             "(\"didn't you say you weren't feeling skinny jeans? — want to swap those?\").\n"
@@ -1565,7 +1604,7 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
         _analysis_bits.append("best colors " + ", ".join(str(c) for c in _best[:8]))
     color_analysis_str = "; ".join(_analysis_bits) if _analysis_bits else "unknown"
 
-    _color_prefs = context.get("color_preferences") if isinstance(context.get("color_preferences"), dict) else {}
+    # `_color_prefs` / `_color_term_meta` are read above, where the avoids block needs them.
     _gravitates = _as_list(_color_prefs.get("gravitates_toward"))
 
     # Positive-preference conviction (eura-board #71 decision 2). Same sidecar as the
@@ -1573,7 +1612,6 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
     # direction Eura builds around; one picked lightly (onboarding) she stays AWARE of
     # until conversation confirms it. Legacy terms carry no meta and read as core, so this
     # is byte-identical to before until a term actually has conviction data.
-    _color_term_meta = _color_prefs.get("term_meta") if isinstance(_color_prefs.get("term_meta"), dict) else {}
     _core_colors, _considering_colors = _split_positive(_gravitates, _color_term_meta, limit=8)
     if _core_colors:
         color_preference_str = ", ".join(str(c) for c in _core_colors[:8])

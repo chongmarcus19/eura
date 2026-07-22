@@ -21,6 +21,7 @@ from .confidence import (
     rank_terms,
     reinforce_term_meta,
     stored_confidence,
+    strongest_meta,
     term_is_attested,
     tier_for,
 )
@@ -42,6 +43,7 @@ __all__ = [
     "rank_terms",
     "reinforce_term_meta",
     "stored_confidence",
+    "strongest_meta",
     "term_is_attested",
     "tier_for",
 ]

@@ -283,6 +283,51 @@ def rank_terms(terms, term_meta: dict | None, limit: int | None = None) -> list[
     return [(text, tier) for text, _, tier in scored]
 
 
+def strongest_meta(*metas: dict | None) -> dict:
+    """Combine several term_meta maps, keeping the STRONGEST evidence for each term.
+
+    WHY (eura-board #79). A stated dislike routes to one of two stores depending on what
+    KIND of thing it is: a colour lands in `color_preferences.avoids`, everything else in
+    `dislikes_constraints`. Conviction then grows independently in each. Driven on main,
+    a user who said "I can't stand neon" at onboarding and again in a later session ended
+    up with neon at 0.75/mentions=1 in one store and 0.90/mentions=2 in the other — and the
+    renderer read only the weaker one, so restating a COLOUR dislike never promoted it.
+
+    The store a term landed in is an internal ROUTING artifact, not a fact about the user's
+    taste. They said it twice; which JSONB blob caught it is not evidence of anything. So
+    the conviction Eura renders is the strongest evidence across the stores that hold it.
+
+    Terms are grouped case-insensitively and the winning meta is emitted under EVERY
+    spelling seen, so `rank_terms`' exact-match lookup finds it whichever way the lane
+    happens to spell the term.
+
+    Pure — takes no view on WHICH lanes are being combined; the caller decides that.
+    """
+    groups: dict[str, tuple[float, dict, set[str]]] = {}
+    for source_map in metas:
+        if not isinstance(source_map, dict):
+            continue
+        for term, meta in source_map.items():
+            if not isinstance(meta, dict):
+                continue
+            text = str(term)
+            key = text.casefold()
+            confidence = stored_confidence(meta)
+            prior = groups.get(key)
+            if prior is None:
+                groups[key] = (confidence, meta, {text})
+            else:
+                spellings = prior[2] | {text}
+                groups[key] = (
+                    (confidence, meta, spellings) if confidence > prior[0] else (prior[0], prior[1], spellings)
+                )
+    combined: dict = {}
+    for _, meta, spellings in groups.values():
+        for spelling in spellings:
+            combined[spelling] = meta
+    return combined
+
+
 # Onboarding-sourced POSITIVE preferences floor at core (eura-board #74 -> #76). A colour or
 # aesthetic the user deliberately picked at onboarding is a COMMITMENT Eura builds around
 # from session 1, not a hypothesis she hedges — "a stylist who asks what you're into and

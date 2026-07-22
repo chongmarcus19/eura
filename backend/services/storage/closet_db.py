@@ -428,7 +428,7 @@ class ClosetDatabase:
         return result
 
     @staticmethod
-    def _prune_dislikes(dislikes: dict, removed_terms: list) -> dict:
+    def _prune_dislikes(dislikes: dict, removed_terms: list, lanes: tuple = ("attributes", "items")) -> dict:
         """Remove terms the user has explicitly reversed on from a dislikes blob.
 
         `_deep_merge_taste` only ever APPENDS, so without this an avoid is
@@ -441,6 +441,14 @@ class ClosetDatabase:
         aggressive: a false removal means Eura suggests something mildly
         disliked, whereas a false permanent avoid means Eura never suggests
         something the user loves. The asymmetry favours the newer statement.
+
+        `lanes` names the term lists to prune. It exists because a stated dislike
+        routes to one of TWO stores by kind (eura-board #79): a COLOUR lands in
+        `color_preferences.avoids`, everything else in `dislikes_constraints`.
+        Only the second was ever pruned, so a reversal on a colour left the avoid
+        stored — invisible while nothing rendered the colour store, and a live
+        contradiction now that the coaching prompt reads it. Same function, same
+        matching semantics, pointed at the other lane.
 
         Pure function — returns a new dict, never mutates the input.
         """
@@ -468,7 +476,7 @@ class ClosetDatabase:
             return bool(text) and any(entry_pat.search(t) for t in terms)
 
         result = dict(dislikes)
-        for key in ("attributes", "items"):
+        for key in lanes:
             if isinstance(result.get(key), list):
                 result[key] = [e for e in result[key] if not _matches(e)]
         # Drop the rationale for anything we just un-learned, so it can't be
@@ -479,9 +487,24 @@ class ClosetDatabase:
         # record behind. Orphaned meta would resurrect the avoid's ranking weight the
         # moment anything re-added the bare string, and it would keep a "the user said
         # this" provenance for a statement they have since taken back.
+        #
+        # A matching key is only dropped if it no longer SURVIVES anywhere in the blob.
+        # In `dislikes_constraints` that is the same thing — every term_meta key there is a
+        # dislike — so this is behaviour-identical on the original path. It matters in
+        # `color_preferences`, where ONE term_meta map is shared by `avoids` and
+        # `gravitates_toward`: "I love navy now" prunes the navy AVOID, and dropping navy's
+        # meta wholesale would also strip the POSITIVE navy of its conviction and its
+        # onboarding provenance — silently demoting a core pick out of #76's floor, the
+        # same failure shape as #417.
         if isinstance(result.get(ClosetDatabase._TERM_META_KEY), dict):
+            surviving = set()
+            for value in result.values():
+                if isinstance(value, list):
+                    surviving.update(str(e).strip() for e in value if isinstance(e, (str, int, float)))
             result[ClosetDatabase._TERM_META_KEY] = {
-                k: v for k, v in result[ClosetDatabase._TERM_META_KEY].items() if not _matches(k)
+                k: v
+                for k, v in result[ClosetDatabase._TERM_META_KEY].items()
+                if str(k).strip() in surviving or not _matches(k)
             }
         return result
 
@@ -633,6 +656,16 @@ class ClosetDatabase:
                 pruned = ClosetDatabase._prune_dislikes(merged_dislikes, unlearn_terms)
                 if pruned != merged_dislikes:
                     merged_dislikes = pruned
+                    has_changes = True
+                # The colour store holds avoids too (board #79), and it was never pruned —
+                # so "I've changed my mind on olive" cleared the dislikes lane while the
+                # colour avoid survived. Harmless while nothing rendered it; now that the
+                # coaching prompt reads colour avoids, an un-pruned one would keep blocking
+                # a colour the user has explicitly taken back. Same terms, same invariant:
+                # you cannot simultaneously prefer and avoid the same thing.
+                pruned_color = ClosetDatabase._prune_dislikes(merged_color, unlearn_terms, lanes=("avoids",))
+                if pruned_color != merged_color:
+                    merged_color = pruned_color
                     has_changes = True
 
             # style_preferences: deep merge for nested keys

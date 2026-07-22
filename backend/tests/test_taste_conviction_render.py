@@ -288,3 +288,144 @@ def test_the_floor_is_positive_only_an_onboarding_dislike_stays_a_lean():
     m = {"logos": meta(1, "onboarding_quiz")}  # 0.75
     assert rank_positive_terms(["logos"], m) == [("logos", "high")]
     assert rank_terms(["logos"], m) == [("logos", "medium")]
+
+
+# --------------------------------------------------------------------------- #
+# COLOUR avoids reach the block too (eura-board #79)                           #
+#                                                                              #
+# A stated dislike routes to one of TWO stores by kind: a colour to            #
+# `color_preferences.avoids`, everything else to `dislikes_constraints`.       #
+# Conviction grew in both, the renderer read only the second — so restating a  #
+# COLOUR dislike never promoted it and it stayed a lean forever, while an      #
+# identical non-colour dislike hard-blocked after two sessions.                #
+# --------------------------------------------------------------------------- #
+
+
+def _avoids_prompt(dislikes: dict, colors: dict) -> str:
+    return build_coaching_prompt(
+        {
+            "dislikes_constraints": dislikes,
+            "color_preferences": colors,
+            "transcript": "what should I wear tonight",
+        }
+    )
+
+
+def test_strongest_meta_keeps_the_more_convinced_record_for_a_term_in_both_stores():
+    from services.taste.confidence import strongest_meta
+
+    combined = strongest_meta({"neon": meta(1)}, {"neon": meta(2)})
+    assert combined["neon"]["mentions"] == 2
+    assert stored_confidence(combined["neon"]) == 0.90
+
+
+def test_strongest_meta_never_downgrades_a_term_the_other_store_holds_weakly():
+    from services.taste.confidence import strongest_meta
+
+    combined = strongest_meta({"neon": meta(3)}, {"neon": meta(1)})
+    assert stored_confidence(combined["neon"]) == 0.95
+
+
+def test_strongest_meta_matches_across_spellings_and_answers_to_both():
+    """The two stores are written by different callers and need not agree on case. The
+    winning record is emitted under every spelling seen, so rank_terms' exact-match lookup
+    finds it either way."""
+    from services.taste.confidence import strongest_meta
+
+    combined = strongest_meta({"Neon": meta(1)}, {"neon": meta(2)})
+    assert stored_confidence(combined["Neon"]) == 0.90
+    assert stored_confidence(combined["neon"]) == 0.90
+
+
+def test_strongest_meta_leaves_unrelated_terms_alone_and_tolerates_junk():
+    from services.taste.confidence import strongest_meta
+
+    combined = strongest_meta({"neon": meta(1)}, None, {"logos": meta(2)}, {"skinny": "not a dict"})
+    assert set(combined) == {"neon", "logos"}
+
+
+def test_restating_a_colour_dislike_promotes_it_to_a_hard_block():
+    """THE #79 BUG. Onboarding stored neon in dislikes_constraints at 0.75; the user then
+    restated it in a later session, which the extractor routed to color_preferences.avoids,
+    where it reached 0.90. Before this fix the renderer read only the 0.75 record and told
+    Eura to hold it lightly — a restated colour dislike never promoted."""
+    prompt = _avoids_prompt(
+        {"attributes": ["neon"], "term_meta": {"neon": meta(1, "onboarding_quiz")}},
+        {"avoids": ["neon"], "term_meta": {"neon": meta(2)}},
+    )
+    block = _dislikes_block(prompt)
+    assert "Attributes to avoid: neon" in block
+    assert "Mentioned once or twice" not in block
+    assert 'The "Explicit dislikes / avoids" block is non-negotiable' in prompt
+
+
+def test_a_colour_dislike_is_promoted_on_the_same_schedule_as_a_non_colour_one():
+    """The point of the fix: identical conviction, identical treatment, whichever store the
+    term happened to route to."""
+    once = _dislikes_block(_avoids_prompt({}, {"avoids": ["neon"], "term_meta": {"neon": meta(1)}}))
+    twice = _dislikes_block(_avoids_prompt({}, {"avoids": ["neon"], "term_meta": {"neon": meta(2)}}))
+    assert "Mentioned once or twice" in once and "Colors to avoid" not in once
+    assert twice.splitlines() == ["Colors to avoid: neon"]
+
+
+def test_a_colour_only_avoid_gets_its_own_line():
+    """Nothing in dislikes_constraints at all — the colour store is the only place the
+    dislike lives, which is where a spoken colour dislike lands by default."""
+    block = _dislikes_block(_avoids_prompt({}, {"avoids": ["neon", "mustard"], "term_meta": {"neon": meta(2)}}))
+    assert block == "Colors to avoid: neon, mustard"  # mustard has no meta -> legacy high
+
+
+def test_a_term_in_both_stores_renders_exactly_once():
+    """Without dedupe the same block would say 'Attributes to avoid: neon' and 'hold
+    lightly: neon' two lines apart — two different instructions about one term."""
+    prompt = _avoids_prompt(
+        {"attributes": ["neon"], "term_meta": {"neon": meta(1)}},
+        {"avoids": ["Neon"], "term_meta": {"Neon": meta(2)}},
+    )
+    block = _dislikes_block(prompt)
+    assert block.lower().count("neon") == 1
+    assert "Attributes to avoid: neon" in block
+
+
+def test_a_positive_colour_never_lends_its_conviction_to_a_same_named_avoid():
+    """`color_preferences.term_meta` is shared by `avoids` and `gravitates_toward`. Only
+    the meta of terms actually on the avoid list may inform the avoids block."""
+    prompt = _avoids_prompt(
+        {"attributes": ["olive"], "term_meta": {"olive": meta(1)}},
+        {"gravitates_toward": ["olive"], "term_meta": {"olive": meta(3)}},  # a LIKED olive
+    )
+    block = _dislikes_block(prompt)
+    assert "Mentioned once or twice" in block  # still 0.75 — the positive record is not evidence
+    assert "Attributes to avoid" not in block
+
+
+def test_the_colour_line_is_named_in_the_instruction_only_when_it_exists():
+    """The soft-tier instruction quotes the hard lines by name. Adding 'Colors to avoid'
+    unconditionally would change the prompt for every user with a soft non-colour dislike
+    and no colour avoid at all."""
+    with_color = _avoids_prompt(
+        {"attributes": ["linen"], "term_meta": {"linen": meta(1)}},
+        {"avoids": ["neon"], "term_meta": {"neon": meta(2)}},
+    )
+    without = _avoids_prompt({"attributes": ["linen"], "term_meta": {"linen": meta(1)}}, {})
+    assert '"Attributes to avoid" and "Colors to avoid" lines are non-negotiable' in with_color
+    assert '"Specific items to avoid" and "Attributes to avoid" lines are non-negotiable' in without
+    assert "Colors to avoid" not in without
+
+
+def test_a_profile_with_no_colour_avoids_is_byte_identical():
+    """The regression guard. A non-colour dislike must behave EXACTLY as before, whether the
+    colour store is absent, empty, or holds only positives."""
+    dislikes = {"items": ["cargo pants"], "attributes": ["linen", "logos"], "term_meta": {"linen": meta(1)}}
+    assert _avoids_prompt(dislikes, {}) == _avoids_prompt(dislikes, {"avoids": []})
+    # ...and with the colour store populated on its POSITIVE side only, which is what a
+    # normally-onboarded user actually has.
+    positives = {"gravitates_toward": ["navy"], "term_meta": {"navy": meta(2)}}
+    assert _avoids_prompt(dislikes, positives) == _avoids_prompt(dislikes, {**positives, "avoids": []})
+
+
+def test_a_legacy_colour_avoid_with_no_meta_reads_as_high_conviction():
+    """Consistent with every other legacy taste term (#414): we don't know how convinced
+    they were, and softening on that guess costs more than assuming they meant it."""
+    block = _dislikes_block(_avoids_prompt({}, {"avoids": ["bright colors"]}))
+    assert block == "Colors to avoid: bright colors"
