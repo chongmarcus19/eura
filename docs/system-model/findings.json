@@ -3,18 +3,6 @@
     {
       "class": "derived-static",
       "severity": "write-only",
-      "title": "closet_items.brand is written and never read",
-      "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in api + other + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
-      "evidence": [
-        "scripts/seed_test_data.py:444",
-        "services/storage/closet_db.py:1347"
-      ],
-      "subject": "closet_items.brand",
-      "candidate_only": true
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
       "title": "distilled_sessions.decisions_made is written and never read",
       "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
@@ -239,11 +227,21 @@
     {
       "class": "derived-static",
       "severity": "one-way",
+      "title": "closet_items.brand crosses a subsystem boundary and never comes back",
+      "detail": "Written by storage, read only by memory. storage does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
+      "evidence": [
+        "services/memory/session_memory.py:86"
+      ],
+      "subject": "closet_items.brand"
+    },
+    {
+      "class": "derived-static",
+      "severity": "one-way",
       "title": "closet_items.confidence crosses a subsystem boundary and never comes back",
       "detail": "Written by storage, read only by memory. storage does SELECT * it into scope and never keys it, so it looks consumed at a glance and is not.",
       "evidence": [
         "scripts/simulate_closet_ingest.py:186",
-        "services/memory/session_memory.py:82",
+        "services/memory/session_memory.py:86",
         "tests/test_profiles_seed.py:248"
       ],
       "subject": "closet_items.confidence"
@@ -354,7 +352,7 @@
       "detail": "Written by api, read only by mart + memory.",
       "evidence": [
         "services/closet/profile.py:364",
-        "services/memory/session_memory.py:124"
+        "services/memory/session_memory.py:128"
       ],
       "subject": "users.gender_preference"
     },

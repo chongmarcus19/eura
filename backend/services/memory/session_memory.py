@@ -39,6 +39,10 @@ def _shape_wardrobe(rows) -> list[dict]:
                 "text": row["text"],
                 "source": source,
                 "confidence": decay(conf, row.get("last_referenced_at"), now),
+                # Carried for ALL source tiers where it is known. The confidence tiers above
+                # already govern how assertively she names an item; brand is data she was
+                # already storing and could not see, not a new rule. NULL/blank stays absent.
+                "brand": (row.get("brand") or "").strip() or None,
             }
         )
     return shaped
@@ -87,7 +91,7 @@ def _sync_load_tier1(user_id: str, db) -> dict:
                         NULLIF(TRIM(category || ' ' || COALESCE(color, '')), ''),
                         'unknown item'
                     ) AS text,
-                    source, confidence, last_referenced_at
+                    source, confidence, last_referenced_at, brand
                 FROM closet_items
                 WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
                 ORDER BY source, last_referenced_at DESC NULLS LAST

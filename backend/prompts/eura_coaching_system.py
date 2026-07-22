@@ -1146,7 +1146,7 @@ def _format_wardrobe_for_prompt(wardrobe) -> str:
       - heard, recent       -> hedged             ("I think you have a navy blazer")
       - heard, stale (<0.5) -> not surfaced here (kept for matching, never referenced proactively)
 
-    Rows are {text, source, confidence}; `confidence` is already recency-decayed by the read
+    Rows are {text, source, confidence, brand}; `confidence` is already recency-decayed by the read
     layer (session_memory). Tolerates the legacy list[str] / tagless-dict shapes (treated as the
     assertive `seen` default) so callers predating the source tag don't crash. Each bucket caps
     at 10 to keep prompt-budget headroom.
@@ -1163,6 +1163,13 @@ def _format_wardrobe_for_prompt(wardrobe) -> str:
         text = entry.get("text") or ""
         if not text:
             continue
+        # Brand, where the read layer knows it (any source tier). Appended as data, not as an
+        # instruction — the buckets below already set how assertively she may name the item.
+        # Skipped when the name already carries the brand, so "Taylor Stitch blazer" doesn't
+        # render as "Taylor Stitch blazer (Taylor Stitch)".
+        brand = (entry.get("brand") or "").strip()
+        if brand and brand.lower() not in text.lower():
+            text = f"{text} ({brand})"
         source = entry.get("source") or "seen"
         conf = entry.get("confidence")
         if source == "bought":
@@ -1340,6 +1347,9 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
             prefs = _fmt_list(s.get("preference_facts"))
             life = _fmt_list(s.get("life_facts"))
             worked = _fmt_list(s.get("what_worked"))
+            # Distillation records what was DECIDED each session ("swapped the tie for an open
+            # collar"). It arrived in this dict via the Tier-1 SELECT * and was never keyed out.
+            decided = _fmt_list(s.get("decisions_made"))
             block = (
                 f"  {idx_label}: {s.get('occasion') or 'unknown occasion'} "
                 f"(outcome: {s.get('outcome') or 'unknown'})"
@@ -1347,6 +1357,8 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
             )
             if worked:
                 block += f"\n    What worked: {'; '.join(worked[:2])}"
+            if decided:
+                block += f"\n    Decided: {'; '.join(decided[:3])}"
             if prefs:
                 block += f"\n    Preferences expressed: {'; '.join(prefs[:3])}"
             if life:
