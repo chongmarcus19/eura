@@ -163,6 +163,7 @@ OUTBOUND_TYPES = {
     "agent_ready",
     "outfit_header",
     "outfit_item",
+    "shop_products",
     "visualization_result",
     "auto_snap_request",
     "auto_snap_confirmed",
@@ -294,6 +295,43 @@ async def push_outfit(session: Session, outfit_data: dict) -> None:
         }
         await session.send(item_msg)
         await asyncio.sleep(0.01)
+
+
+# The card payload — exactly the fields a product card renders, whitelisted rather than passed
+# through. The engine's dicts also carry its own business (`category`, and whatever it grows next);
+# the phone should not start depending on fields nobody promised it.
+_SHOP_CARD_FIELDS = ("title", "brand", "price", "source", "source_type", "image_url", "product_url")
+
+# The engine returns top_n=5 and Eura narrates 2-3 of them. Cap the wire at the engine's own top_n
+# so a shop turn can never become a scroll.
+_MAX_SHOP_CARDS = 5
+
+
+async def push_shop_products(session: Optional[Session], products: list) -> bool:
+    """Push a shop turn's picks to the phone as ONE message. Returns whether it left; never raises.
+
+    `session` is Optional because the honest answer to "is there a phone attached?" is often no —
+    `live_for_user` returns None whenever the sidecar isn't up. Taking None here rather than at
+    every call site is what lets the "never raises" promise above actually hold.
+
+    Deliberately NOT the header+items pair `push_outfit` uses. That split earns its keep for
+    outfits because an outfit item carries a base64 JPEG — hence the chunking and the 10ms
+    spacing between sends. A product carries a URL: the whole list is a couple of KB and it is
+    complete the moment the search returns, so there is nothing to stream. More importantly a
+    single atomic message cannot half-arrive, so the phone needs no expected-count assembly and
+    has no partial state that could strand a spinner. See the PR for the full rationale.
+    """
+    if session is None or not isinstance(products, list):
+        return False
+    cards = [
+        {k: p.get(k) or "" for k in _SHOP_CARD_FIELDS}
+        for p in products[:_MAX_SHOP_CARDS]
+        # Titleless/brandless rows would render as an empty card, which is worse than one fewer.
+        if isinstance(p, dict) and (p.get("title") or p.get("brand"))
+    ]
+    if not cards:
+        return False
+    return await session.send({"type": "shop_products", "products": cards})
 
 
 # ---------------------------------------------------------------------------
@@ -584,8 +622,14 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     # into one TTS utterance, so streaming filler + response produces garbled
     # speech ("Give me a sec Hey what are we working on").
     try:
+        # return_full_result=True keeps the handler's `data` alongside her words. Without it the
+        # controller returns a bare string and a shop turn's products are discarded one layer
+        # BELOW this file — the expensive half (a live SerpAPI + LLM search, real spend on every
+        # shop turn) was being thrown away before hume.py ever saw it. Every return site of
+        # process_user_request yields {"response": ..., "data": ...} under this flag, and the
+        # isinstance check below already handled both shapes.
         result = await asyncio.wait_for(
-            controller.process_user_request(user_text, cv_context=cv_context),
+            controller.process_user_request(user_text, return_full_result=True, cv_context=cv_context),
             timeout=30.0,
         )
     except asyncio.TimeoutError:
@@ -596,8 +640,10 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
 
     if isinstance(result, dict):
         response_text = result.get("response", "")
+        result_data = result.get("data")
     else:
         response_text = result or ""
+        result_data = None
 
     # Eura asked to LOOK. The controller already stripped her marker out of the text (so it can
     # never reach TTS) and left the decision on state. Push it to the phone BEFORE streaming her
@@ -617,6 +663,33 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         return await live.send({"type": "camera_invoke"})
 
     await settle_camera_invoke(controller, _deliver_to_phone, log_tag=session_id)
+
+    # A shop turn's picks — the products she is about to name out loud. Pushed BEFORE the words
+    # stream for the same reason the camera invoke above is: TTS lags the wire, so the cards are on
+    # screen as she starts naming them rather than a beat after she's finished.
+    #
+    # Fire-and-forget in the sense CLAUDE.md means it — a card must never cost her the turn. One
+    # buffered websocket write (~sub-ms; the camera invoke on the line above is the same shape and
+    # the same cost), wrapped so nothing on the card path can reach the stream below.
+    #
+    # Routed via live_for_user, NOT this function's `session`: that one is keyed by the controller's
+    # UUID and holds no websocket. Sending on it drops the message on the floor — the exact bug that
+    # shipped for camera_invoke.
+    #
+    # `data` is None on every non-shop turn, and on a shop turn with EURA_SHOP_ENABLED off (the
+    # handler deflects with data=None, no search). So the phone is sent nothing at all rather than an
+    # empty list — off degrades to "no cards", never to an empty container.
+    products = result_data.get("products") if isinstance(result_data, dict) else None
+    if products:
+        try:
+            _t0 = time.monotonic()
+            pushed = await push_shop_products(sessions.live_for_user(user_id), products)
+            logger.info(
+                f"[PIPELINE] stage=shop_cards | session={session_id} | products={len(products)} | "
+                f"pushed={pushed} | push_ms={round((time.monotonic() - _t0) * 1000, 2)}"
+            )
+        except Exception as e:
+            logger.warning(f"[{session_id}] Shop card push failed (non-fatal): {type(e).__name__}: {e}")
 
     words = response_text.split(" ")
     for i, word in enumerate(words):

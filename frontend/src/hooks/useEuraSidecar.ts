@@ -22,6 +22,28 @@ export interface OutfitItem {
   image: string; // base64 JPEG
 }
 
+/**
+ * One product from a shop turn — what Eura is naming out loud right now.
+ *
+ * Not an OutfitItem, and deliberately not carried on the outfit_item message: an outfit item is
+ * something the user is understood to own (item_id, layer/category, a base64 crop of the real
+ * garment); a product is something they could buy (price, merchant, a URL to open). No field is
+ * shared but the image, and even that differs — base64 there, a remote URL here.
+ *
+ * Every field is a string and may be empty: the backend whitelists these off the Mart engine's
+ * result and empties are normal (a resale listing with no brand, a pick with no thumbnail).
+ */
+export interface ShopProduct {
+  title: string;
+  brand: string;
+  price: string;
+  source: string;
+  /** "resale" for secondhand (Grailed, StockX, …); "" otherwise. */
+  source_type: string;
+  image_url: string;
+  product_url: string;
+}
+
 export interface OutfitGroup {
   label: string;
   items: OutfitItem[];
@@ -77,6 +99,13 @@ interface UseEuraSidecarReturn {
   activeOutfitIndex: number;
   setActiveOutfitIndex: (index: number) => void;
   isMultiOutfit: boolean;
+
+  // Shop products (backend → frontend). Null until a shop turn actually pushes picks — there is
+  // no loading state by design: the products arrive complete in one message or not at all, so
+  // "she found nothing" and "commerce is switched off" both render as no cards rather than an
+  // empty container or a spinner with nothing coming.
+  shopProducts: ShopProduct[] | null;
+  dismissShopProducts: () => void;
 
   // Visualization
   visualizationResult: { success: boolean; image?: string; error?: string } | null;
@@ -156,6 +185,9 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
   // invocation's wait and prompt Eura about a photo she hasn't finished reading. Count them and
   // drop exactly that many.
   const staleAcksRef = useRef(0);
+
+  // Shop products — the picks from the shop turn Eura is narrating right now.
+  const [shopProducts, setShopProducts] = useState<ShopProduct[] | null>(null);
 
   // Visualization
   const [visualizationResult, setVisualizationResult] = useState<{
@@ -308,6 +340,18 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
           break;
         }
 
+        case "shop_products": {
+          // One atomic message carrying the whole list — no header, no expected count, no
+          // assembly. It either arrives complete or it never arrives, so there is no partial
+          // state here that could leave a card container half-drawn.
+          const products: ShopProduct[] = Array.isArray(msg.products) ? msg.products : [];
+          console.log("[Sidecar] Shop products:", products.length);
+          // A zero-length list would render an empty strip. The backend doesn't send one, but
+          // treat it as "no cards" rather than trusting that from the other side of a socket.
+          setShopProducts(products.length > 0 ? products : null);
+          break;
+        }
+
         case "visualization_result":
           setVisualizationResult({
             success: msg.success,
@@ -421,6 +465,9 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     setIsAgentReady(false);
     settleInvocation("not_connected");
     staleAcksRef.current = 0;
+    // The picks belong to the conversation that produced them. Without this they outlive it —
+    // hang up, start a new session, and last session's jackets are still sitting on the screen.
+    setShopProducts(null);
   }, [settleInvocation]);
 
   const dismissOutfit = useCallback(() => {
@@ -432,6 +479,10 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     setVisualizationResult(null);
     pendingItemsRef.current = [];
     pendingGroupsRef.current.clear();
+  }, []);
+
+  const dismissShopProducts = useCallback(() => {
+    setShopProducts(null);
   }, []);
 
   // Frontend → backend commands
@@ -527,6 +578,8 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     activeOutfitIndex,
     setActiveOutfitIndex,
     isMultiOutfit: (outfitGroups?.length ?? 0) > 1,
+    shopProducts,
+    dismissShopProducts,
     visualizationResult,
     sendMicMuted,
     sendVisualizeOutfit,

@@ -60,6 +60,7 @@ import { BridgeHandoff } from "../components/BridgeHandoff";
 import { BridgeItemComment } from "../components/BridgeItemComment";
 import { BridgeCollage } from "../components/BridgeCollage";
 import { OutfitCarousel } from "../components/live/OutfitCarousel";
+import { ShopProductStrip } from "../components/live/ShopProductStrip";
 
 interface Message {
   role: "user" | "mira";
@@ -195,6 +196,8 @@ export function LiveScreen() {
     activeOutfitIndex,
     setActiveOutfitIndex,
     isMultiOutfit,
+    shopProducts,
+    dismissShopProducts,
     sendInvocationFrame,
   } = useEuraSidecar(sidecarOptions);
 
@@ -291,6 +294,11 @@ export function LiveScreen() {
     isMultiOutfit && outfitGroups
       ? (outfitGroups[activeOutfitIndex]?.items ?? null)
       : displayedOutfit;
+  // Shop cards ride the voice CLM path only (the text door doesn't push over the sidecar), and
+  // they share the outfit sheet's slot at the bottom of the screen — so the outfit sheet wins if
+  // both are somehow up rather than the two stacking on top of each other.
+  const displayedShopProducts =
+    interactionMode === "voice" && !activeDisplayedOutfit && !isOutfitLoading ? shopProducts : null;
 
   // Build conversation from transcripts
   const conversation: Message[] = [];
@@ -1061,6 +1069,10 @@ export function LiveScreen() {
                 sendChatMessage("Generate another outfit");
               }}
             />
+
+            {/* Shop picks from a shop turn — on screen while she names them. Renders nothing
+                when there are none, which is also what commerce-off looks like. */}
+            <ShopProductStrip products={displayedShopProducts} onDismiss={dismissShopProducts} />
 
             {/* Fit Preference Prompt Cards */}
             {interactionMode === "voice" &&

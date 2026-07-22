@@ -29,59 +29,17 @@ import Animated, { FadeIn } from "react-native-reanimated";
 import * as WebBrowser from "expo-web-browser";
 
 import { Dialog } from "../components/ui/Dialog";
+import { ProductImage } from "../components/ui/ProductImage";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useTheme } from "../theme/ThemeContext";
 import { martService } from "../services/api/mart.service";
 import { MartProduct, MartFeedResponse, MartFilters, MartLook } from "../services/api/mart.types";
-import { getAccessToken } from "../services/api";
-import { API_BASE_URL } from "../services/api/config";
 import { trackEvent, startAnalytics, stopAnalytics } from "../services/api/mart-analytics.service";
 
-/** Module-level proxy state: disabled on first failure, re-enabled after cooldown. */
-let proxyAvailable = true;
-let proxyDisabledAt = 0;
-const PROXY_COOLDOWN_MS = 5 * 60 * 1000; // Re-try proxy after 5 minutes
-
-function isProxyAvailable(): boolean {
-  if (proxyAvailable) return true;
-  if (Date.now() - proxyDisabledAt > PROXY_COOLDOWN_MS) {
-    proxyAvailable = true;
-    return true;
-  }
-  return false;
-}
-
-/** Image component that tries backend proxy first, falls back to raw URL on error. */
-function MartImage({ url, style, ...rest }: { url: string; style?: any; [key: string]: any }) {
-  const [useProxy, setUseProxy] = useState(isProxyAvailable);
-  const token = getAccessToken();
-  // Only use proxy if token is available — avoids sending Bearer null
-  const canProxy = useProxy && token != null;
-  const src = canProxy ? `${API_BASE_URL}/mart/image-proxy?url=${encodeURIComponent(url)}` : url;
-
-  return (
-    <Image
-      source={{
-        uri: src,
-        headers: canProxy ? { Authorization: `Bearer ${token}` } : undefined,
-      }}
-      style={style}
-      contentFit="cover"
-      cachePolicy="memory-disk"
-      recyclingKey={url}
-      transition={200}
-      placeholder={{ blurhash: "L6PZfSi_.AyE_3t7t7R**0o#DgR4" }}
-      onError={() => {
-        if (useProxy) {
-          proxyAvailable = false;
-          proxyDisabledAt = Date.now();
-          setUseProxy(false);
-        }
-      }}
-      {...rest}
-    />
-  );
-}
+// `MartImage` moved to components/ui/ProductImage as `ProductImage` — the Live screen's shop
+// cards need the same proxy-with-fallback behavior, and the cooldown breaker should be one
+// shared circuit, not a copy per screen. Aliased here so the call sites below read unchanged.
+const MartImage = ProductImage;
 
 // ---------------------------------------------------------------------------
 // Display text helpers — generate copy from structured fields, not gap_title
