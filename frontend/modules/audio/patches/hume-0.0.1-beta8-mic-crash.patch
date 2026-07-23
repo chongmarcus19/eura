@@ -1,0 +1,100 @@
+Hume iOS SDK 0.0.1-beta8 — do not let an unusable microphone abort the process.
+
+APPLIED TO: the vendored CocoaPods source at ios/Pods/Hume, by the post_install hook that
+modules/audio/app.plugin.js injects into the Podfile. Nothing here is applied by hand;
+`pod install` re-applies it, and it is idempotent (`git apply --reverse --check` first).
+
+THE BUG
+AudioHub.startMicrophone wires the AVAudioEngine input node without validating it. When
+there is no usable capture device behind that node, AVAudioEngine raises an Objective-C
+NSException. Swift cannot catch an NSException, so it is not an error the app can handle —
+it is SIGABRT, `Abort trap: 6`, the whole process gone. Two distinct failures, in sequence:
+
+  1. Microphone.swift:57 — `inputNode.outputFormat(forBus: 0)` comes back at 0 Hz and is
+     passed straight to `connect`, which raises
+     `IsFormatSampleRateAndChannelCountValid(format)`. The format ARGUMENT is invalid.
+  2. AudioHub.swift:170 — with (1) fixed by substituting a valid format, the engine then
+     raises `Input HW format is invalid`: it validates the input node's HARDWARE format
+     independently of the format passed in. So NO format substitution can work here, and
+     the only fix is to not wire the capture branch at all.
+
+THE FIX
+(1) Fall back to the configured sample rate (Constants.SampleRate, already defined by the
+    SDK) when the reported format is unusable.
+(2) Skip attaching/connecting the sink node when the input node's hardware format is
+    unusable. The engine still starts and playback still works: Eura can speak, she just
+    cannot hear. A degraded session beats a dead process.
+
+WHY PATCH AND NOT UPGRADE
+beta8 is the latest published version (beta0/5/6/7/8). There is no upgrade to take. The
+pod ships as source, so it is patchable in place.
+
+UPSTREAM
+Hunk (1) is a clean defensive fix with no behavioural cost, and is worth sending to
+https://github.com/HumeAI/hume-swift-sdk — drop that hunk from this file when a release
+carries it. Hunk (2) changes what "started" means for a mic-less engine and is more of a
+judgement call for them, so expect to carry it longer.
+
+--- a/Sources/Hume/Widget/Audio/Microphone.swift
++++ b/Sources/Hume/Widget/Audio/Microphone.swift
+@@ -55,6 +55,29 @@
+       // initialize audio engine and nodes
+       inputNode = audioEngine.inputNode
+       inputFormat = inputNode.outputFormat(forBus: 0)
++
++      // The input node does not always come back with a usable format. On the iOS Simulator it
++      // reports 0 Hz (there is no real capture device behind it), and AVAudioEngine.connect then
++      // raises `IsFormatSampleRateAndChannelCountValid` as an NSException — which is not catchable
++      // from Swift, so it takes the whole process down rather than surfacing as a thrown error.
++      //
++      // Substitute the configured rate so the graph can still be built. Audio may be silent, but a
++      // silent mic is a far better failure than SIGABRT. This mirrors the existing
++      // `#if !targetEnvironment(simulator)` handling in AudioHub.startMicrophone.
++      if inputFormat == nil || inputFormat.sampleRate == 0 || inputFormat.channelCount == 0 {
++        let channels = max(inputFormat?.channelCount ?? 0, 1)
++        Logger.warn(
++          "Input node reported an unusable format (\(inputFormat?.sampleRate ?? 0) Hz, "
++            + "\(inputFormat?.channelCount ?? 0) ch) — falling back to \(micConfig.sampleRate) Hz, \(channels) ch")
++        guard
++          let fallback = AVAudioFormat(
++            standardFormatWithSampleRate: micConfig.sampleRate, channels: channels)
++        else {
++          throw MicrophoneError.audioConversionConfiguration
++        }
++        inputFormat = fallback
++      }
++
+       let outputNode = audioEngine.outputNode
+ 
+       // sink node to listen for realtime input
+--- a/Sources/Hume/Widget/Audio/AudioHub/AudioHub.swift
++++ b/Sources/Hume/Widget/Audio/AudioHub/AudioHub.swift
+@@ -167,9 +167,26 @@
+       self.microphone?.onChunk = handleMicrophoneDataChunk
+ 
+       let inputFormat = microphone.inputFormat
+-      audioEngine.attach(microphone.sinkNode)
+-      audioEngine.connect(inputNode, to: microphone.sinkNode, format: inputFormat)
+ 
++      // Some environments — notably the iOS Simulator — hand back an input node with no working
++      // capture hardware behind it. AVAudioEngine validates the node's HARDWARE format on connect,
++      // independently of the format passed in, and raises 'Input HW format is invalid' as an
++      // NSException. Swift cannot catch that, so it takes the whole process down.
++      //
++      // Skip wiring the capture branch in that case. The engine still starts and playback still
++      // works, so an EVI session can run — there is simply no microphone audio. That is the
++      // difference between "the simulator can exercise everything except hearing you" and "the app
++      // dies the moment you start a session".
++      let hardwareFormat = inputNode.outputFormat(forBus: 0)
++      if hardwareFormat.sampleRate > 0 && hardwareFormat.channelCount > 0 {
++        audioEngine.attach(microphone.sinkNode)
++        audioEngine.connect(inputNode, to: microphone.sinkNode, format: inputFormat)
++      } else {
++        Logger.warn(
++          "No usable audio input hardware (\(hardwareFormat.sampleRate) Hz, "
++            + "\(hardwareFormat.channelCount) ch) — starting without capture; the mic will be silent")
++      }
++
+       Logger.debug("starting audio engine")
+       do {
+         try audioEngine.start()

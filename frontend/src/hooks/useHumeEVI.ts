@@ -58,6 +58,15 @@ interface UseHumeEVIReturn {
   setMicPaused: (paused: boolean) => void;
 
   /**
+   * The microphone is denied at the OS level, so there is no session to be had until the user
+   * changes it in Settings. Kept separate from `error`, which covers transport failures whose only
+   * answer is "try again" — this one has an action attached, and the UI owes the user that action
+   * rather than a red banner they can't act on. Cleared on the next successful permission check and
+   * on returning from the background, which is how they come back from Settings.
+   */
+  isMicPermissionDenied: boolean;
+
+  /**
    * The user is in a call — they tapped the orb and haven't tapped it again to hang up. TRUE even
    * while the socket is suspended, which is the point: "in a call" is the user's intent, and
    * `connectionStatus` is merely where the transport happens to be. The UI must render the intent,
@@ -93,6 +102,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const [userEmotions, setUserEmotions] = useState<Record<string, number> | null>(null);
   const [chatId, setChatId] = useState<string | null>(null);
   const [chatGroupId, setChatGroupId] = useState<string | null>(null);
+  const [isMicPermissionDenied, setIsMicPermissionDenied] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const isConnectingRef = useRef(false);
@@ -189,9 +199,15 @@ export function useHumeEVI(): UseHumeEVIReturn {
     setError(null);
 
     try {
+      // getPermissions() prompts when the state is undetermined and resolves false when it is
+      // denied — so this is both the ask and the gate. It has to stay AHEAD of startRecording():
+      // that is what keeps a denied mic a handled state instead of something the native layer has
+      // to survive. (It has to survive it anyway — see the Hume mic-crash patch in
+      // modules/audio/patches — but defence in depth, not instead of.)
       const hasPermission = await NativeAudio.getPermissions();
+      setIsMicPermissionDenied(!hasPermission);
       if (!hasPermission) {
-        throw new Error("Microphone permission denied");
+        throw new Error("Eura needs the microphone to talk");
       }
 
       // Build WebSocket URL with API key and config. Hume forwards socket query
@@ -426,10 +442,19 @@ export function useHumeEVI(): UseHumeEVIReturn {
       if (nextState === "background" && isSessionActive) {
         disconnect();
       }
+      // They've come back — quite possibly from the Settings trip the denied-mic card sent them
+      // on. Re-read rather than assume: granting flips the card off without a wasted orb tap, and
+      // NOT granting leaves it up, still telling the truth. Safe to call here because the state is
+      // .denied, so this reads it rather than prompting.
+      if (nextState === "active" && isMicPermissionDenied) {
+        NativeAudio.getPermissions()
+          .then((granted) => setIsMicPermissionDenied(!granted))
+          .catch(() => {});
+      }
     };
     const sub = AppState.addEventListener("change", handleAppState);
     return () => sub.remove();
-  }, [isSessionActive, disconnect]);
+  }, [isSessionActive, disconnect, isMicPermissionDenied]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -458,6 +483,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
     isAudioEnabled,
     toggleAudio,
     setMicPaused,
+    isMicPermissionDenied,
     isSessionActive,
     connect,
     disconnect,

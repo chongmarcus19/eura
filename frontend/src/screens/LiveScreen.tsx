@@ -148,6 +148,7 @@ export function LiveScreen() {
     isAudioEnabled,
     toggleAudio,
     setMicPaused,
+    isMicPermissionDenied,
     isSessionActive,
     connect: connectVoice,
     disconnect: disconnectVoice,
@@ -923,8 +924,53 @@ export function LiveScreen() {
               </ScrollView>
             )}
 
+            {/* A denied microphone is not a connection error — it's a settled OS decision, and the
+                only thing that changes it lives in Settings. So it gets its own card with the trip
+                there attached, and it takes precedence over the red banner below (which would
+                otherwise say the same thing with no way to act on it). Deliberately not a modal:
+                text mode still works, and she can still be read. */}
+            {interactionMode === "voice" && isMicPermissionDenied && (
+              // Lower than the error banner below it: this card is three rows tall, and at the
+              // banner's top-24 it sits on top of the menu button — locking the user out of the
+              // sidebar for as long as their mic is denied.
+              <Animated.View entering={FadeIn} className="absolute top-36 left-6 right-6 z-10">
+                <View
+                  className="rounded-xl p-4"
+                  style={{ backgroundColor: withAlpha(colors.card, 0.95) }}
+                >
+                  <View className="flex-row items-center justify-center gap-2 mb-2">
+                    <MicOff size={18} color={colors.cardForeground} />
+                    <Text className="font-medium" style={{ color: colors.cardForeground }}>
+                      Eura needs the microphone to talk
+                    </Text>
+                  </View>
+                  <Text
+                    className="text-center mb-3"
+                    style={{ color: withAlpha(colors.cardForeground, 0.7) }}
+                  >
+                    Enable it in Settings and tap the orb again. You can keep typing to her in the
+                    meantime.
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => Linking.openSettings()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open Settings to enable the microphone"
+                    className="rounded-lg py-2.5"
+                    style={{ backgroundColor: colors.primary }}
+                  >
+                    <Text
+                      className="text-center font-medium"
+                      style={{ color: colors.primaryForeground }}
+                    >
+                      Open Settings
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </Animated.View>
+            )}
+
             {/* Connection/Video Errors */}
-            {interactionMode === "voice" && error && (
+            {interactionMode === "voice" && error && !isMicPermissionDenied && (
               <Animated.View entering={FadeIn} className="absolute top-24 left-6 right-6 z-10">
                 <View className="bg-red-500/90 rounded-xl p-4">
                   <Text className="text-white text-center">{error}</Text>
