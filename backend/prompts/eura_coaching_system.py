@@ -830,7 +830,7 @@ synthesizes identity from whatever they said naturally. Never force it.""",
 You know how this person wants to dress. Use it to coach — never to recite.
 
 Their direction: {synthesized_anchor}
-In their own words: {user_phrasing}
+In their own words: {user_phrasing}{taste_movement}
 
 BEFORE YOU COACH — EVALUATE AGAINST THEIR DIRECTION, NOT UNIVERSAL STANDARDS.
 
@@ -1297,6 +1297,18 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
             phrasing_rendered = "no direct quotes yet"
         prompt_body = prompt_body.replace("{synthesized_anchor}", anchor)
         prompt_body = prompt_body.replace("{user_phrasing}", phrasing_rendered)
+        # Taste identity evolution v1 (#108 step 7): ONE optional line, rendered
+        # only when the latest review classified a DRIFT. This is what makes
+        # "you used to lean preppy but you've been gravitating toward workwear"
+        # utterable — without a recorded movement there is nothing to say, so the
+        # token collapses to empty and the section is byte-identical to today's.
+        # confirm / expand / experiment render nothing here.
+        movement = ""
+        if (ti.get("change_type") or "").strip().lower() == "drift":
+            summary = (ti.get("change_summary") or "").strip()
+            if summary:
+                movement = f"\nHow their taste has moved: {summary}"
+        prompt_body = prompt_body.replace("{taste_movement}", movement)
 
     # Board Problem 7 — fill the commerce_purchase {numbered_products} token from the shown-products
     # stash ONLY when that section is included (the _CONDITIONAL_SECTIONS gate guarantees a non-empty
@@ -1732,6 +1744,7 @@ USING MEMORY NATURALLY:
 - If they have a standout moment from a past session ("what worked" field), casually reference it ("the blazer got compliments last time, remember?").
 - If a user mentions upcoming life context (wedding, interview, trip) in a past session and it's still timely, you can surface it.
 - DO NOT recite a profile back at them. Memory should feel natural, like a friend who pays attention, not a CRM reading facts.
+- NEVER NAME THE PLUMBING. The labels above — "Episodic recall", "Tier 2", "Recent sessions", "Wardrobe knowledge", "similarity", "retrieval" — are internal scaffolding, not words a person uses. Never say things like "the Episodic recall flag says this didn't come up" or "my Tier 2 retrieval came back empty" or narrate whether a lookup fired. Speak only from what you actually remember, or honestly say you don't remember — like a friend, never like a system describing its own memory.
 
 USING ONBOARDING SIGNALS:
 - The "From onboarding" block is what they picked on the Pinterest / style survey. Treat it as strong aesthetic intent — if they're quiet-luxury-referenced, don't suggest streetwear moves; if they picked cropped/relaxed fits, don't push tailored slim.

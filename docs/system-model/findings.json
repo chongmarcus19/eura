@@ -4,31 +4,31 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "distilled_sessions.decisions_made is written and never read",
-      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/mira_controller.py:1963. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/mira_controller.py:1981. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "services/memory/distillation_service.py:245",
-        "possible arg-read: controller/mira_controller.py:1963"
+        "services/memory/distillation_service.py:268",
+        "possible arg-read: controller/mira_controller.py:1981"
       ],
       "subject": "distilled_sessions.decisions_made",
       "candidate_only": true,
       "possible_arg_reads": [
-        "controller/mira_controller.py:1963"
+        "controller/mira_controller.py:1981"
       ]
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "distilled_sessions.items_worn is written and never read",
-      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at prompts/eura_coaching_system.py:1397. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at prompts/eura_coaching_system.py:1414. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "eura_mcp/profiles.py:383",
-        "services/memory/distillation_service.py:245",
-        "possible arg-read: prompts/eura_coaching_system.py:1397"
+        "services/memory/distillation_service.py:268",
+        "possible arg-read: prompts/eura_coaching_system.py:1414"
       ],
       "subject": "distilled_sessions.items_worn",
       "candidate_only": true,
       "possible_arg_reads": [
-        "prompts/eura_coaching_system.py:1397"
+        "prompts/eura_coaching_system.py:1414"
       ]
     },
     {
@@ -102,19 +102,19 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "mart_events.user_id is written and never read",
-      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/bridge.py:127, api/routes/color_analysis.py:89, api/routes/hume.py:685 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/bridge.py:127, api/routes/color_analysis.py:89, api/routes/hume.py:758 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "api/routes/tracking.py:71",
         "possible arg-read: api/routes/bridge.py:127",
         "possible arg-read: api/routes/color_analysis.py:89",
-        "possible arg-read: api/routes/hume.py:685"
+        "possible arg-read: api/routes/hume.py:758"
       ],
       "subject": "mart_events.user_id",
       "candidate_only": true,
       "possible_arg_reads": [
         "api/routes/bridge.py:127",
         "api/routes/color_analysis.py:89",
-        "api/routes/hume.py:685",
+        "api/routes/hume.py:758",
         "api/routes/mart.py:98",
         "api/routes/mart.py:151",
         "api/routes/mart.py:168"
@@ -126,7 +126,7 @@
       "title": "outfit_outcomes.notes is written and never read",
       "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/storage/closet_db.py:905"
+        "services/storage/closet_db.py:953"
       ],
       "subject": "outfit_outcomes.notes",
       "candidate_only": true,
@@ -138,7 +138,7 @@
       "title": "outfit_outcomes.rejection_reason is written and never read",
       "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/storage/closet_db.py:933"
+        "services/storage/closet_db.py:981"
       ],
       "subject": "outfit_outcomes.rejection_reason",
       "candidate_only": true,
@@ -150,7 +150,7 @@
       "title": "outfits.preview_image is written and never read",
       "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in api + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/storage/closet_db.py:2109"
+        "services/storage/closet_db.py:2157"
       ],
       "subject": "outfits.preview_image",
       "candidate_only": true,
@@ -227,7 +227,7 @@
       "title": "raw_session_logs.camera_active is written and never read",
       "detail": "Written by coaching; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "controller/mira_controller.py:1520"
+        "controller/mira_controller.py:1538"
       ],
       "subject": "raw_session_logs.camera_active",
       "candidate_only": true,
@@ -239,7 +239,7 @@
       "title": "raw_session_logs.fsm_state is written and never read",
       "detail": "Written by coaching; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "controller/mira_controller.py:1520"
+        "controller/mira_controller.py:1538"
       ],
       "subject": "raw_session_logs.fsm_state",
       "candidate_only": true,
@@ -299,6 +299,18 @@
     {
       "class": "derived-static",
       "severity": "write-only",
+      "title": "users.last_identity_review_at is written and never read",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "controller/taste_context.py:872"
+      ],
+      "subject": "users.last_identity_review_at",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
       "title": "waitlist_subscribers.email is written and never read",
       "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/auth.py:171, api/auth.py:208, api/models.py:337 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
@@ -326,7 +338,7 @@
         "services/compatibility.py:522",
         "services/compatibility.py:544",
         "services/compatibility.py:597",
-        "services/storage/closet_db.py:2488"
+        "services/storage/closet_db.py:2536"
       ],
       "subject": "item_compatibility.layer_a"
     },
@@ -339,7 +351,7 @@
         "services/compatibility.py:522",
         "services/compatibility.py:544",
         "services/compatibility.py:597",
-        "services/storage/closet_db.py:2488"
+        "services/storage/closet_db.py:2536"
       ],
       "subject": "item_compatibility.layer_b"
     },
@@ -349,8 +361,8 @@
       "title": "outfits.name is read but nothing writes it",
       "detail": "Read by storage; no production writer. Either it is always empty, or it is populated outside this codebase.",
       "evidence": [
-        "services/storage/closet_db.py:2175",
-        "services/storage/closet_db.py:2454"
+        "services/storage/closet_db.py:2223",
+        "services/storage/closet_db.py:2502"
       ],
       "subject": "outfits.name"
     },
@@ -395,7 +407,7 @@
       "class": "derived-driven",
       "severity": "drop",
       "title": "stage=enrichment dropped work on this arc",
-      "detail": "curated_covered x1, no_candidate x7. Over 8 hits. A drop is not automatically a bug \u2014 a gate declining is also a drop \u2014 but every one is a place where data stopped moving.",
+      "detail": "coverage_gap x1, curated_covered x2, no_candidate x49. Over 52 hits. A drop is not automatically a bug \u2014 a gate declining is also a drop \u2014 but every one is a place where data stopped moving.",
       "evidence": [
         "[PIPELINE] stage=enrichment"
       ],
@@ -405,21 +417,11 @@
       "class": "derived-driven",
       "severity": "cost",
       "title": "Where the wall-clock actually goes",
-      "detail": "distillation median 3407ms / max 3407ms; coaching_llm median 2712ms / max 3406ms; intent median 1227ms / max 1449ms. Slowest single turn end-to-end: 7433ms.",
+      "detail": "coaching_llm median 2529ms / max 10639ms; distillation median 2828ms / max 4623ms; intent median 963ms / max 3058ms. Slowest single turn end-to-end: 13444ms.",
       "evidence": [
-        "driven arc, 8 turns"
+        "driven arc, 52 turns"
       ],
       "subject": "cost"
-    },
-    {
-      "class": "derived-driven",
-      "severity": "unexercised",
-      "title": "Tier-2 episodic recall did not fire on any turn of this arc",
-      "detail": "Across 8 turns spanning two sessions \u2014 including a turn explicitly phrased as a callback to the previous session \u2014 prompt_has_episodic_recall stayed False. Tier-2 is trigger-gated, so this may be the gate working as designed. It is NOT evidence the path is dead: statically it is wired. It is evidence that a two-session arc does not reach it, which is worth knowing before the Wednesday arcs.",
-      "evidence": [
-        "prompt_has_episodic_recall=False on every captured turn"
-      ],
-      "subject": "tier2"
     }
   ],
   "asserted": [

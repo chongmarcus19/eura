@@ -512,6 +512,15 @@ class MiraController(
             await distill_session_async(self.state.session_id, self.user_id)
         except Exception as e:
             logger.warning(f"Distillation (async path) failed: {e}")
+        # Taste identity dispatch (formation / cadence review). This is the LIVE
+        # prod session-end path (hume.py `_finalize_session_end` calls THIS, not
+        # `_trigger_distillation`), so the dispatch must fire here or identity
+        # never forms/evolves for a real user. Read the consultation capture
+        # before the FSM is torn down below.
+        consultation_response = None
+        if self.fsm and isinstance(self.fsm.in_session_state, dict):
+            consultation_response = self.fsm.in_session_state.get("consultation_response")
+        await self._dispatch_taste_identity_after_distill(self.user_id, consultation_response)
         self.fsm.transition(EuraState.ENDED)
 
     def set_frame(self, frame_bytes: bytes):
@@ -1370,6 +1379,36 @@ class MiraController(
         except Exception as e:
             logger.warning(f"Consultation gate check failed (non-fatal): {e}")
 
+    async def _dispatch_taste_identity_after_distill(self, user_id: str, consultation_response: str | None) -> None:
+        """Taste identity: FORMATION (sessions 1-3) or cadence REVIEW (every 5th
+        session), run AFTER the session's distilled_sessions row is committed.
+
+        Shared by BOTH session-end paths — the sync `_trigger_distillation`
+        (transport / 15-min-timeout) and the async `on_session_end_async` (the
+        LIVE hume.py path). They distill via different code, and the dispatch
+        MUST run regardless of which one ends the session. The driven arc caught
+        that it was reachable only from the sync/timeout path, so on the live
+        explicit-end path formation identity never formed and review never
+        fired — identity read "frozen" because it was never written (#107, now
+        understood). Errors are non-fatal; this never raises into the caller.
+        """
+        try:
+            new_count = await asyncio.to_thread(self.db.count_distilled_sessions, user_id)
+            if 1 <= new_count <= 3:
+                # Formation window — synthesize from scratch.
+                await self._extract_taste_identity(
+                    user_id=user_id,
+                    session_count=new_count,
+                    consultation_response_transcript=consultation_response,
+                )
+            elif new_count > 3 and new_count % 5 == 0:
+                # Cadence review — classify the delta since last review. v1 fires
+                # on cadence alone; signal-pressure and contradiction triggers
+                # are deferred to v2.
+                await self._review_taste_identity(user_id=user_id, session_count=new_count)
+        except Exception as extraction_err:
+            logger.warning(f"Taste identity dispatch skipped: {extraction_err}")
+
     def _trigger_distillation(self):
         """Fire-and-forget session distillation. Called on session end/timeout.
 
@@ -1394,36 +1433,15 @@ class MiraController(
             if self.fsm and isinstance(self.fsm.in_session_state, dict):
                 consultation_response = self.fsm.in_session_state.get("consultation_response")
 
-            # Cheap pre-check: if identity is already settled at consultation
-            # confidence (0.85), we're done forever — skip the whole extraction
-            # branch including the count query. Identity is a foundation
-            # artifact; style drift is the ledger's job.
-            existing_identity = (self._tier1_memory or {}).get("taste_identity")
-            identity_settled = bool(existing_identity and _safe_confidence(existing_identity) >= 0.85)
-
             async def _drain_then_distill():
                 if pending:
                     await asyncio.gather(*pending, return_exceptions=True)
                 # distill_session_async awaits asyncio.to_thread(_sync_write)
                 # which uses `with db.get_connection()` → auto-commits before
-                # the coroutine returns. By the time we run count below, the
+                # the coroutine returns. By the time we dispatch below, the
                 # distilled_sessions row is committed and visible.
                 await distill_session_async(session_id, user_id)
-                if identity_settled:
-                    return
-                # Phase A §2.7 — taste identity extraction chains after
-                # distillation so the freshest distilled_sessions row is
-                # visible. Fire-and-forget; errors are non-fatal.
-                try:
-                    new_count = await asyncio.to_thread(self.db.count_distilled_sessions, user_id)
-                    if 1 <= new_count <= 3:
-                        await self._extract_taste_identity(
-                            user_id=user_id,
-                            session_count=new_count,
-                            consultation_response_transcript=consultation_response,
-                        )
-                except Exception as extraction_err:
-                    logger.warning(f"Taste identity extraction skipped: {extraction_err}")
+                await self._dispatch_taste_identity_after_distill(user_id, consultation_response)
 
             asyncio.create_task(_drain_then_distill())
         except (ImportError, ModuleNotFoundError):

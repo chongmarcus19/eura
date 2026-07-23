@@ -151,6 +151,104 @@ class TestPromptConditional:
 
 
 # ---------------------------------------------------------------------------
+# Taste identity evolution v1 — the optional drift movement line (#108 step 7)
+# ---------------------------------------------------------------------------
+
+
+class TestEpisodicRecallLeakGuard:
+    """#108 item F — the arc caught Eura narrating an internal mechanism to the
+    user ("The Episodic recall flag says this one didn't come up..."). The
+    coaching prompt must carry an explicit never-name-the-plumbing instruction,
+    the same shape as the identity section's internal-label rule."""
+
+    def test_prompt_forbids_naming_the_recall_mechanism(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        p = build_coaching_prompt({"transcript": "remember that outfit?"})
+        lower = p.lower()
+        # The prohibition is present...
+        assert "never name the plumbing" in lower
+        # ...and it names the specific labels that leaked so they can't be
+        # narrated as "the Episodic recall flag says...".
+        assert "episodic recall" in lower and "tier 2" in lower
+        assert "internal scaffolding" in lower
+
+    def test_anti_fabrication_instruction_survives(self):
+        # The never-name line must NOT have displaced the load-bearing
+        # anti-fabrication instruction in the empty-recall branch.
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        p = build_coaching_prompt({"transcript": "remember that outfit?", "tier2_attempted": True})
+        assert "Do NOT invent a past outfit" in p
+
+
+class TestTasteMovementLine:
+    def _ctx(self, identity):
+        return {"taste_identity": identity}
+
+    def _drift_identity(self, **over):
+        base = {
+            "synthesized_anchor": "workwear — rugged and functional",
+            "user_phrasing": ["rugged"],
+            "confidence": 0.7,
+            "set_at_session": 10,
+            "change_type": "drift",
+            "change_summary": "used to lean preppy but has been gravitating toward workwear",
+        }
+        base.update(over)
+        return base
+
+    def test_drift_renders_movement_line(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        p = build_coaching_prompt(self._ctx(self._drift_identity()))
+        assert "How their taste has moved:" in p
+        assert "gravitating toward workwear" in p
+        # No dangling token.
+        assert "{taste_movement}" not in p
+
+    def test_confirm_renders_no_movement_line(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        ident = self._drift_identity(change_type="confirm")
+        p = build_coaching_prompt(self._ctx(ident))
+        assert "How their taste has moved:" not in p
+        assert "{taste_movement}" not in p
+
+    def test_experiment_renders_no_movement_line(self):
+        # A blocked single-session divergence stores change_type="experiment" —
+        # it must narrate NO movement (the anchor didn't move).
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        ident = self._drift_identity(change_type="experiment")
+        p = build_coaching_prompt(self._ctx(ident))
+        assert "How their taste has moved:" not in p
+
+    def test_drift_without_summary_renders_nothing(self):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        ident = self._drift_identity(change_summary="")
+        p = build_coaching_prompt(self._ctx(ident))
+        assert "How their taste has moved:" not in p
+        assert "{taste_movement}" not in p
+
+    def test_legacy_identity_without_change_type_renders_nothing(self):
+        # A pre-evolution identity (no change_type key at all) must render the
+        # section byte-compatibly — no movement line, no dangling token.
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        ident = {
+            "synthesized_anchor": "intentional simplicity",
+            "user_phrasing": ["effortless"],
+            "confidence": 0.85,
+            "set_at_session": 3,
+        }
+        p = build_coaching_prompt(self._ctx(ident))
+        assert "How their taste has moved:" not in p
+        assert "{taste_movement}" not in p
+
+
+# ---------------------------------------------------------------------------
 # Consultation opener gate
 # ---------------------------------------------------------------------------
 
@@ -278,6 +376,145 @@ class TestUpsertMixedPolicy:
         assert got["practical"] == "strong practical"
         assert got["confidence"] == 0.85
         assert got["set_at_session"] == 1
+
+    # ------------------------------------------------------------------
+    # Taste identity evolution v1 — the monotonic guard PIN (board #110).
+    # A drift review resets confidence to 0.7; against an existing 0.85 the
+    # confidence-monotonic guard would SILENTLY DISCARD that write. The
+    # allow_confidence_downgrade flag is the review path's opt-out. These two
+    # tests are the load-bearing pin: without them every later evolution step
+    # is verified against a write that cannot land.
+    # ------------------------------------------------------------------
+    def test_downgrade_flag_lands_lower_confidence_drift_write(self):
+        """0.7 over an existing 0.85 WITH the flag → new anchor + confidence LAND."""
+        existing = {
+            "practical": "strong practical",
+            "aspirational": "strong aspirational",
+            "emotional": "strong emotional",
+            "synthesized_anchor": "preppy — clean and traditional",
+            "user_phrasing": ["preppy"],
+            "confidence": 0.85,
+            "set_at_session": 1,
+        }
+        db, captured = self._mk_db(existing)
+        db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "workwear practical",
+                "aspirational": "workwear aspirational",
+                "emotional": "workwear emotional",
+                "synthesized_anchor": "workwear — rugged and functional",
+                "user_phrasing": ["workwear"],
+                "confidence": 0.70,
+                "set_at_session": 10,
+                "change_type": "drift",
+                "change_summary": "moved from preppy toward workwear",
+            },
+            allow_confidence_downgrade=True,
+        )
+        got = self._payload(captured)
+        # The drift write LANDS despite lower confidence.
+        assert got["synthesized_anchor"] == "workwear — rugged and functional"
+        assert got["practical"] == "workwear practical"
+        assert got["confidence"] == 0.70
+        assert got["set_at_session"] == 10
+        assert got["change_type"] == "drift"
+        assert got["change_summary"] == "moved from preppy toward workwear"
+
+    def test_downgrade_default_still_discards_lower_confidence(self):
+        """0.7 over an existing 0.85 WITHOUT the flag → still discarded.
+
+        The formation-path protection CD's guard was built for is not
+        collateral damage of the evolution work: the default (formation)
+        behaviour is byte-for-byte unchanged.
+        """
+        existing = {
+            "practical": "strong practical",
+            "aspirational": "strong aspirational",
+            "emotional": "strong emotional",
+            "synthesized_anchor": "preppy — clean and traditional",
+            "user_phrasing": ["preppy"],
+            "confidence": 0.85,
+            "set_at_session": 1,
+        }
+        db, captured = self._mk_db(existing)
+        db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "weak practical",
+                "aspirational": "weak aspirational",
+                "emotional": "weak emotional",
+                "synthesized_anchor": "weak anchor",
+                "user_phrasing": ["beta"],
+                "confidence": 0.70,
+                "set_at_session": 2,
+            },
+        )
+        got = self._payload(captured)
+        assert got["synthesized_anchor"] == "preppy — clean and traditional"
+        assert got["practical"] == "strong practical"
+        assert got["confidence"] == 0.85
+        assert got["set_at_session"] == 1
+
+    def test_review_metadata_fields_survive_the_merge_whitelist(self):
+        """change_type / change_summary / last_reviewed_at_session /
+        pending_experiments must round-trip through the merge — the whitelist
+        rebuild would otherwise drop them (the #423 read-half/write-half trap).
+        """
+        existing = {
+            "synthesized_anchor": "existing anchor",
+            "user_phrasing": ["alpha"],
+            "confidence": 0.65,
+            "pending_experiments": [{"direction": "prior single-session note", "session_id": "s9"}],
+        }
+        db, captured = self._mk_db(existing)
+        db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "p",
+                "aspirational": "a",
+                "emotional": "e",
+                "synthesized_anchor": "confirmed anchor",
+                "confidence": 0.70,
+                "change_type": "confirm",
+                "change_summary": "steady",
+                "last_reviewed_at_session": 5,
+                "pending_experiments": [
+                    {"direction": "prior single-session note", "session_id": "s9"},
+                    {"direction": "new single-session note", "session_id": "s13"},
+                ],
+            },
+            allow_confidence_downgrade=True,
+        )
+        got = self._payload(captured)
+        assert got["change_type"] == "confirm"
+        assert got["change_summary"] == "steady"
+        assert got["last_reviewed_at_session"] == 5
+        assert len(got["pending_experiments"]) == 2
+
+    def test_pending_experiments_preserved_when_incoming_omits_it(self):
+        """A formation-path write (no pending_experiments key) must not wipe an
+        existing carry-forward list."""
+        existing = {
+            "synthesized_anchor": "existing anchor",
+            "user_phrasing": ["alpha"],
+            "confidence": 0.65,
+            "pending_experiments": [{"direction": "recorded experiment", "session_id": "s13"}],
+        }
+        db, captured = self._mk_db(existing)
+        db.upsert_taste_identity(
+            "u1",
+            {
+                "practical": "p",
+                "aspirational": "a",
+                "emotional": "e",
+                "synthesized_anchor": "new anchor",
+                "user_phrasing": ["beta"],
+                "confidence": 0.70,
+            },
+        )
+        got = self._payload(captured)
+        assert got["pending_experiments"] == [{"direction": "recorded experiment", "session_id": "s13"}]
 
     def test_user_phrasing_accumulates_on_lower_confidence(self):
         # Low confidence must NOT block phrasing accumulation.
@@ -492,13 +729,42 @@ class TestExtractTasteIdentity:
         return host
 
     @pytest.mark.asyncio
-    async def test_out_of_range_session_short_circuits(self):
+    async def test_nonsense_session_count_short_circuits(self):
+        # REWRITTEN for taste identity evolution v1 (board #110 triage).
+        # The old test asserted 4 and 99 ALSO short-circuit here — that premise
+        # is invalidated: past session 3 the controller routes to the REVIEW
+        # path, not this method, and the upper-bound guard is dropped
+        # belt-and-braces (see the dispatch test in test_mira_controller for the
+        # 4/99 → review assertion). What survives as a real guarantee: a count
+        # below 1 is nonsense (no distilled sessions yet) and still short-circuits.
         host = self._make_mixin_host()
-        for bad_count in (-1, 0, 4, 99):
+        for bad_count in (-1, 0):
             assert await host._extract_taste_identity("u1", bad_count) is None, (
                 f"bad_count={bad_count} should short-circuit"
             )
         host.llm_client.analyze_with_text_async.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_post_window_count_no_longer_short_circuits_in_formation(self):
+        # The complement of the rewrite above: with the `> 3` guard gone, a
+        # direct call with count>3 PROCEEDS (belt-and-braces per #108 D3) rather
+        # than silently returning None. In prod this path isn't reached — the
+        # controller dispatches >3 to review — but the guard must not be the
+        # mechanism, so a direct call must not be swallowed.
+        host = self._make_mixin_host()
+        host.db.get_taste_identity.return_value = None
+        host._fetch_recent_distilled_for_identity = MagicMock(return_value=[])
+        host._fetch_recent_conversational_for_identity = MagicMock(return_value=[])
+        host.llm_client.analyze_with_text_async.return_value = {
+            "practical": "p",
+            "aspirational": "a",
+            "emotional": "e",
+            "synthesized_anchor": "an anchor",
+            "user_phrasing": [],
+        }
+        result = await host._extract_taste_identity("u1", 7)
+        assert result is not None
+        host.llm_client.analyze_with_text_async.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_incomplete_llm_output_discarded(self):
@@ -963,12 +1229,19 @@ class TestDistillationChainExtraction:
         assert call_kwargs["consultation_response_transcript"] == "effortless, pulled-together"
 
     @pytest.mark.asyncio
-    async def test_extraction_skipped_when_identity_settled(self):
-        """Settled identity (confidence >= 0.85) short-circuits before count
-        query runs — no wasted work for returning users."""
+    async def test_settled_identity_at_cadence_boundary_IS_reviewed(self):
+        """REWRITTEN for taste identity evolution v1 (board #110 triage) — this is
+        the single most important rewrite in the batch. The OLD test asserted a
+        settled 0.85 identity short-circuits "done forever" and never runs again.
+        That premise IS THE FREEZE the arc confirmed (#107) and the whole point of
+        this build to delete. Inverted: a settled 0.85 identity AT a cadence
+        boundary (session 10) DOES get reviewed. This is the test that would have
+        caught the freeze.
+        """
         ctrl = self._make_controller(taste_identity={"practical": "x", "confidence": 0.85})
-        ctrl.db.count_distilled_sessions = MagicMock()
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=10)
         ctrl._extract_taste_identity = AsyncMock()
+        ctrl._review_taste_identity = AsyncMock(return_value={"change_type": "confirm"})
 
         with patch(
             "services.memory.distillation_service.distill_session_async",
@@ -980,15 +1253,109 @@ class TestDistillationChainExtraction:
             pending = [t for t in _aio.all_tasks() if t is not _aio.current_task()]
             await _aio.gather(*pending, return_exceptions=True)
 
-        ctrl.db.count_distilled_sessions.assert_not_called()
+        # The count query DOES run now (no settled short-circuit), and a settled
+        # identity is REVIEWED, not skipped. Formation extractor is not called
+        # past the window.
+        ctrl.db.count_distilled_sessions.assert_called_once()
+        ctrl._review_taste_identity.assert_called_once()
+        assert ctrl._review_taste_identity.call_args.kwargs["session_count"] == 10
         ctrl._extract_taste_identity.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_extraction_skipped_when_count_out_of_range(self):
-        """Session 4+: count > 3, extractor not called (matches plan §2.7)."""
-        ctrl = self._make_controller(taste_identity=None)
-        ctrl.db.count_distilled_sessions = MagicMock(return_value=4)
-        ctrl._extract_taste_identity = AsyncMock()
+    async def test_cadence_dispatch_routes_by_count(self):
+        """REWRITTEN (board #110 triage). The OLD test asserted count==4 skips
+        everything, citing "plan §2.7" — that premise is invalidated. New
+        guarantees: a NON-multiple-of-5 post-window count (4/6/7/8/9) fires
+        NEITHER path; a multiple-of-5 (5/10/15) fires the REVIEW path; the
+        formation window (1-3) still fires the FORMATION extractor.
+        """
+        import asyncio as _aio
+
+        async def _run_at(count):
+            ctrl = self._make_controller(taste_identity=None)
+            ctrl.db.count_distilled_sessions = MagicMock(return_value=count)
+            ctrl._extract_taste_identity = AsyncMock()
+            ctrl._review_taste_identity = AsyncMock()
+            with patch(
+                "services.memory.distillation_service.distill_session_async",
+                new_callable=AsyncMock,
+            ):
+                ctrl._trigger_distillation()
+                pending = [t for t in _aio.all_tasks() if t is not _aio.current_task()]
+                await _aio.gather(*pending, return_exceptions=True)
+            return ctrl
+
+        # Formation window.
+        for c in (1, 2, 3):
+            ctrl = await _run_at(c)
+            ctrl._extract_taste_identity.assert_called_once()
+            ctrl._review_taste_identity.assert_not_called()
+
+        # Post-window, NOT a cadence boundary → neither fires.
+        for c in (4, 6, 7, 8, 9, 11):
+            ctrl = await _run_at(c)
+            ctrl._extract_taste_identity.assert_not_called()
+            ctrl._review_taste_identity.assert_not_called()
+
+        # Cadence boundaries → review fires.
+        for c in (5, 10, 15, 99):
+            if c % 5 != 0:
+                continue
+            ctrl = await _run_at(c)
+            ctrl._review_taste_identity.assert_called_once()
+            ctrl._extract_taste_identity.assert_not_called()
+
+
+class TestSessionEndPathsDispatchIdentity:
+    """THE WIRING TEST the driven arc forced. The taste-identity dispatch lives
+    in a shared helper; BOTH session-end paths must call it. The live prod path
+    is on_session_end_async (hume.py `_finalize_session_end` calls THAT, not
+    _trigger_distillation) — if the dispatch isn't wired there, formation never
+    forms and review never fires for a real user, and every unit test that calls
+    _extract/_review directly still passes. Mutation check: delete either call
+    site and the matching test below fails."""
+
+    def _make_controller(self):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-id-sessionend")
+            ctrl.init_fsm()
+            ctrl._tier1_memory = {"taste_identity": None}
+            ctrl._user_profile_cache = {}
+            ctrl._pending_bg_tasks = []
+            ctrl.state.conversation_history = []  # skip the taste sweep
+            return ctrl
+
+    @pytest.mark.asyncio
+    async def test_on_session_end_async_dispatches_identity_after_distill(self):
+        """The LIVE prod path must run the dispatch. This is the exact gap the
+        arc caught: on_session_end_async distilled but never dispatched."""
+        ctrl = self._make_controller()
+        ctrl.fsm.in_session_state["consultation_response"] = "effortless"
+        ctrl._dispatch_taste_identity_after_distill = AsyncMock()
+
+        with patch(
+            "services.memory.distillation_service.distill_session_async",
+            new_callable=AsyncMock,
+        ) as mock_distill:
+            await ctrl.on_session_end_async()
+
+        mock_distill.assert_called_once()
+        ctrl._dispatch_taste_identity_after_distill.assert_called_once()
+        args = ctrl._dispatch_taste_identity_after_distill.call_args.args
+        assert args[0] == ctrl.user_id
+        assert args[1] == "effortless"
+
+    @pytest.mark.asyncio
+    async def test_sync_trigger_distillation_dispatches_identity_after_distill(self):
+        """The sync / timeout path shares the same helper."""
+        ctrl = self._make_controller()
+        ctrl._dispatch_taste_identity_after_distill = AsyncMock()
 
         with patch(
             "services.memory.distillation_service.distill_session_async",
@@ -1000,7 +1367,32 @@ class TestDistillationChainExtraction:
             pending = [t for t in _aio.all_tasks() if t is not _aio.current_task()]
             await _aio.gather(*pending, return_exceptions=True)
 
+        ctrl._dispatch_taste_identity_after_distill.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_dispatch_helper_routes_formation_vs_review_by_count(self):
+        """The shared helper itself: 1-3 formation, multiple-of-5 review, else
+        neither."""
+        ctrl = self._make_controller()
+        ctrl._extract_taste_identity = AsyncMock()
+        ctrl._review_taste_identity = AsyncMock()
+
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=2)
+        await ctrl._dispatch_taste_identity_after_distill(ctrl.user_id, None)
+        ctrl._extract_taste_identity.assert_called_once()
+        ctrl._review_taste_identity.assert_not_called()
+
+        ctrl._extract_taste_identity.reset_mock()
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=10)
+        await ctrl._dispatch_taste_identity_after_distill(ctrl.user_id, None)
+        ctrl._review_taste_identity.assert_called_once()
         ctrl._extract_taste_identity.assert_not_called()
+
+        ctrl._review_taste_identity.reset_mock()
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=7)
+        await ctrl._dispatch_taste_identity_after_distill(ctrl.user_id, None)
+        ctrl._extract_taste_identity.assert_not_called()
+        ctrl._review_taste_identity.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -1037,6 +1429,29 @@ class TestSchemaSmoke:
         main_py = (Path(__file__).parent.parent / "api" / "main.py").read_text()
         assert '"032_taste_identity.sql"' in main_py, "migration must be registered in api/main.py migration_files list"
 
+    def test_migration_052_syntax_is_parseable(self):
+        # Taste identity evolution v1 (#108 step 6): the cadence-review clock.
+        from pathlib import Path
+
+        migration = (
+            Path(__file__).parent.parent / "migrations" / "052_add_users_last_identity_review_at.sql"
+        ).read_text()
+        assert "ALTER TABLE users" in migration
+        assert "last_identity_review_at" in migration
+        assert "ADD COLUMN IF NOT EXISTS" in migration, (
+            "migration must be idempotent — uses IF NOT EXISTS per convention"
+        )
+
+    def test_migration_052_registered_in_main(self):
+        # Clone of the 032 registration check — the #420 anti-rot guard reds CI
+        # if a migration file is not listed in api/main.py's migration_files.
+        from pathlib import Path
+
+        main_py = (Path(__file__).parent.parent / "api" / "main.py").read_text()
+        assert '"052_add_users_last_identity_review_at.sql"' in main_py, (
+            "migration must be registered in api/main.py migration_files list"
+        )
+
     def test_extraction_tokens_exclusive_to_taste_identity_section(self):
         # Follow-up #10: {synthesized_anchor} and {user_phrasing} are
         # substituted globally on the assembled prompt_body in
@@ -1046,7 +1461,7 @@ class TestSchemaSmoke:
         # exclusivity at the source level.
         from prompts.eura_coaching_system import _PROMPT_SECTIONS
 
-        token_owners = {"{synthesized_anchor}": [], "{user_phrasing}": []}
+        token_owners = {"{synthesized_anchor}": [], "{user_phrasing}": [], "{taste_movement}": []}
         for name, body in _PROMPT_SECTIONS.items():
             for token in token_owners:
                 if token in body:
@@ -1536,3 +1951,313 @@ class TestColdStartFallbackLine:
         # Either asks for color/piece, or a "try again" hook — anything that
         # keeps the turn open.
         assert "color" in line.lower() or "piece" in line.lower() or "try that" in line.lower()
+
+
+# ---------------------------------------------------------------------------
+# Taste identity evolution v1 — the REVIEW path (#108 steps 3-5)
+# ---------------------------------------------------------------------------
+
+
+class TestSameDirection:
+    def test_exact_and_containment_match(self):
+        from controller.taste_context import _same_direction
+
+        assert _same_direction("workwear", "workwear")
+        assert _same_direction("workwear", "toward workwear / rugged")
+        assert _same_direction("Bolder Color", "bolder color")
+
+    def test_no_match_and_empty(self):
+        from controller.taste_context import _same_direction
+
+        assert not _same_direction("workwear", "preppy")
+        assert not _same_direction("", "workwear")
+        assert not _same_direction("workwear", None)
+
+
+class TestReviewPromptBuilder:
+    def test_renders_per_session_headings_with_ids(self):
+        from controller.taste_context import _build_identity_review_prompt
+
+        existing = {"synthesized_anchor": "preppy — clean and traditional", "user_phrasing": ["clean"]}
+        rows = [
+            {
+                "session_id": "sess-A",
+                "taste_signals": [{"signal": "loves canvas chore coats", "direction": "positive"}],
+                "preference_facts": ["wants more rugged pieces"],
+            },
+            {
+                "session_id": "sess-B",
+                "taste_signals": [{"signal": "bought raw denim", "direction": "positive"}],
+                "preference_facts": [],
+            },
+        ]
+        prompt = _build_identity_review_prompt(existing, rows)
+        # Current identity is surfaced as "what we already know".
+        assert "preppy — clean and traditional" in prompt
+        # Each session id must be visible so the model can cite evidence.
+        assert "sess-A" in prompt
+        assert "sess-B" in prompt
+        # The three classes are named.
+        assert "confirm" in prompt and "drift" in prompt and "expand" in prompt
+        assert "evidence_session_ids" in prompt
+
+    def test_empty_signal_rows_render_placeholder(self):
+        from controller.taste_context import _build_identity_review_prompt
+
+        prompt = _build_identity_review_prompt({"synthesized_anchor": "x"}, [])
+        assert "no new signal" in prompt.lower()
+
+
+class TestReviewReaderSQL:
+    """The reader windows by set_at_session (#108 step 3, "signals since
+    set_at_session") and must stay provenance-preserving — one row per session,
+    NOT the Mart flattener."""
+
+    def _mk_db(self, rows):
+        from services.storage.closet_db import ClosetDatabase
+
+        cursor = MagicMock()
+        cursor.fetchall.return_value = rows
+        conn = MagicMock()
+        conn.cursor.return_value = cursor
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _fake_ctx():
+            yield conn
+
+        db = ClosetDatabase.__new__(ClosetDatabase)
+        db.get_connection = _fake_ctx
+        return db
+
+    def _host(self, db):
+        from controller.taste_context import TasteContextMixin
+
+        host = TasteContextMixin()
+        host.db = db
+        return host
+
+    def test_windows_by_set_at_session_offset(self):
+        db = self._mk_db([{"session_id": "s1", "distilled_at": None, "taste_signals": [], "preference_facts": []}])
+        host = self._host(db)
+        rows = host._fetch_signals_since_identity_set("u1", 3)
+        sql, params = db.get_connection().__enter__().cursor().execute.call_args[0]
+        # OFFSET by the identity epoch — NOT a timestamp bound.
+        assert "OFFSET %s" in sql
+        assert "distilled_at >" not in sql
+        assert 3 in params
+        # Provenance kept: one row per session, session_id selected.
+        assert "session_id" in sql
+        assert len(rows) == 1
+
+    def test_offset_never_negative(self):
+        db = self._mk_db([])
+        host = self._host(db)
+        host._fetch_signals_since_identity_set("u1", -5)
+        sql, params = db.get_connection().__enter__().cursor().execute.call_args[0]
+        assert 0 in params  # clamped
+
+    def test_reader_degrades_to_empty_on_error(self):
+        from controller.taste_context import TasteContextMixin
+
+        host = TasteContextMixin()
+        host.db = MagicMock()
+        host.db.get_connection.side_effect = RuntimeError("db down")
+        assert host._fetch_signals_since_identity_set("u1", 0) == []
+
+
+class TestReviewTasteIdentity:
+    """Drive _review_taste_identity end-to-end with stubs — the two-strike rule,
+    ground-truth intersection, and confidence transitions."""
+
+    def _host(self, existing_identity, signal_rows):
+        from controller.taste_context import TasteContextMixin
+
+        host = TasteContextMixin()
+        host.db = MagicMock()
+        host.db.get_taste_identity.return_value = existing_identity
+        host.db.upsert_taste_identity.return_value = True
+        host.llm_client = MagicMock()
+        host.llm_client.analyze_with_text_async = AsyncMock()
+        host._taste_context_cache = None
+        # Stub the reader so no DB is touched (windows by set_at_session).
+        host._fetch_signals_since_identity_set = MagicMock(return_value=signal_rows)
+        host._stamp_review_time = MagicMock()
+        return host
+
+    def _captured_payload(self, host):
+        # upsert_taste_identity(user_id, payload, allow_downgrade)
+        args = host.db.upsert_taste_identity.call_args
+        return args[0][1], args[0][2] if len(args[0]) > 2 else args[1].get("allow_confidence_downgrade")
+
+    @pytest.mark.asyncio
+    async def test_no_formed_identity_short_circuits(self):
+        host = self._host({"synthesized_anchor": ""}, [{"session_id": "s1"}])
+        result = await host._review_taste_identity("u1", 5)
+        assert result is None
+        host.llm_client.analyze_with_text_async.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_no_new_signal_stamps_clock_and_returns_existing(self):
+        existing = {"synthesized_anchor": "preppy", "confidence": 0.65, "set_at_session": 3}
+        host = self._host(existing, [])
+        result = await host._review_taste_identity("u1", 5)
+        assert result == existing
+        host._stamp_review_time.assert_called_once()
+        host.llm_client.analyze_with_text_async.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_confirm_bumps_confidence(self):
+        existing = {"synthesized_anchor": "preppy", "confidence": 0.65, "set_at_session": 3}
+        rows = [{"session_id": "s4", "taste_signals": [{"signal": "more preppy", "direction": "positive"}]}]
+        host = self._host(existing, rows)
+        host.llm_client.analyze_with_text_async.return_value = {
+            "change_type": "confirm",
+            "change_summary": "steady on preppy",
+            "evidence_session_ids": [],
+        }
+        result = await host._review_taste_identity("u1", 5)
+        assert result["change_type"] == "confirm"
+        assert result["confidence"] == 0.70  # 0.65 + 0.05
+        assert result["synthesized_anchor"] == "preppy"
+
+    @pytest.mark.asyncio
+    async def test_confirm_confidence_capped_at_095(self):
+        existing = {"synthesized_anchor": "preppy", "confidence": 0.93, "set_at_session": 3}
+        rows = [{"session_id": "s4", "taste_signals": []}]
+        host = self._host(existing, rows)
+        host.llm_client.analyze_with_text_async.return_value = {"change_type": "confirm", "change_summary": "steady"}
+        result = await host._review_taste_identity("u1", 5)
+        assert result["confidence"] == 0.95
+
+    @pytest.mark.asyncio
+    async def test_drift_two_sessions_rewrites_anchor(self):
+        existing = {
+            "synthesized_anchor": "preppy — clean and traditional",
+            "confidence": 0.85,
+            "set_at_session": 3,
+        }
+        rows = [
+            {"session_id": "s7", "taste_signals": [{"signal": "chore coat", "direction": "positive"}]},
+            {"session_id": "s9", "taste_signals": [{"signal": "raw denim", "direction": "positive"}]},
+        ]
+        host = self._host(existing, rows)
+        host.llm_client.analyze_with_text_async.return_value = {
+            "change_type": "drift",
+            "change_summary": "used to lean preppy but has been gravitating toward workwear",
+            "divergent_direction": "workwear",
+            "evidence_session_ids": ["s7", "s9"],
+            "updated_identity": {
+                "synthesized_anchor": "workwear — rugged and functional",
+                "practical": "canvas and denim daily",
+                "aspirational": "rugged craftsmanship",
+                "emotional": "grounded and capable",
+                "user_phrasing": ["rugged"],
+            },
+        }
+        result = await host._review_taste_identity("u1", 10)
+        assert result["change_type"] == "drift"
+        assert result["synthesized_anchor"] == "workwear — rugged and functional"
+        assert result["confidence"] == 0.7  # reset on drift
+        assert result["set_at_session"] == 10  # new epoch
+        # The write MUST pass allow_confidence_downgrade=True or it no-ops.
+        _payload, allow = self._captured_payload(host)
+        assert allow is True
+
+    @pytest.mark.asyncio
+    async def test_drift_single_session_is_blocked_and_recorded(self):
+        """The load-bearing assertion: one session of divergence does NOT rewrite
+        the anchor — it is recorded as a pending experiment."""
+        existing = {
+            "synthesized_anchor": "preppy — clean and traditional",
+            "confidence": 0.85,
+            "set_at_session": 3,
+            "pending_experiments": [],
+        }
+        rows = [{"session_id": "s13", "taste_signals": [{"signal": "one loud shirt", "direction": "positive"}]}]
+        host = self._host(existing, rows)
+        host.llm_client.analyze_with_text_async.return_value = {
+            "change_type": "drift",
+            "change_summary": "tried something bolder once",
+            "divergent_direction": "bolder color",
+            "evidence_session_ids": ["s13"],
+            "updated_identity": {"synthesized_anchor": "bold — loud and expressive"},
+        }
+        result = await host._review_taste_identity("u1", 15)
+        # Anchor UNCHANGED.
+        assert result["synthesized_anchor"] == "preppy — clean and traditional"
+        assert result["confidence"] == 0.85
+        assert result["change_type"] == "experiment"
+        # Divergence recorded for a future second strike.
+        assert len(result["pending_experiments"]) == 1
+        assert result["pending_experiments"][0]["direction"] == "bolder color"
+        assert result["pending_experiments"][0]["session_ids"] == ["s13"]
+
+    @pytest.mark.asyncio
+    async def test_second_strike_across_reviews_completes_drift(self):
+        """A divergence recorded in a prior review + one new session = 2 distinct
+        sessions → the drift now rewrites. This proves two-strike spans reviews."""
+        existing = {
+            "synthesized_anchor": "preppy — clean and traditional",
+            "confidence": 0.85,
+            "set_at_session": 3,
+            "pending_experiments": [{"direction": "workwear", "session_ids": ["s9"], "recorded_at_session": 10}],
+        }
+        rows = [{"session_id": "s13", "taste_signals": [{"signal": "chore coat again", "direction": "positive"}]}]
+        host = self._host(existing, rows)
+        host.llm_client.analyze_with_text_async.return_value = {
+            "change_type": "drift",
+            "change_summary": "the workwear lean is now consistent",
+            "divergent_direction": "workwear",
+            "evidence_session_ids": ["s13"],
+            "updated_identity": {"synthesized_anchor": "workwear — rugged and functional"},
+        }
+        result = await host._review_taste_identity("u1", 15)
+        # s9 (prior) + s13 (now) = 2 distinct → drift ACCEPTED.
+        assert result["change_type"] == "drift"
+        assert result["synthesized_anchor"] == "workwear — rugged and functional"
+        # The matched pending experiment is cleared once it earns the rewrite.
+        assert result["pending_experiments"] == []
+
+    @pytest.mark.asyncio
+    async def test_hallucinated_evidence_session_does_not_count(self):
+        """The model cites a session id the reader never returned. Ground-truth
+        intersection drops it, so a lone real session cannot masquerade as two."""
+        existing = {"synthesized_anchor": "preppy", "confidence": 0.85, "set_at_session": 3, "pending_experiments": []}
+        rows = [{"session_id": "s7", "taste_signals": [{"signal": "chore coat", "direction": "positive"}]}]
+        host = self._host(existing, rows)
+        host.llm_client.analyze_with_text_async.return_value = {
+            "change_type": "drift",
+            "change_summary": "claims two sessions",
+            "divergent_direction": "workwear",
+            "evidence_session_ids": ["s7", "s-INVENTED"],
+            "updated_identity": {"synthesized_anchor": "workwear"},
+        }
+        result = await host._review_taste_identity("u1", 10)
+        # Only s7 is real → 1 distinct session → BLOCKED.
+        assert result["change_type"] == "experiment"
+        assert result["synthesized_anchor"] == "preppy"
+
+    @pytest.mark.asyncio
+    async def test_expand_keeps_anchor_and_confidence(self):
+        existing = {"synthesized_anchor": "preppy", "confidence": 0.65, "set_at_session": 3}
+        rows = [{"session_id": "s4", "taste_signals": [{"signal": "likes olive", "direction": "positive"}]}]
+        host = self._host(existing, rows)
+        host.llm_client.analyze_with_text_async.return_value = {
+            "change_type": "expand",
+            "change_summary": "added a color preference",
+            "updated_phrasing": ["olive"],
+        }
+        result = await host._review_taste_identity("u1", 5)
+        assert result["change_type"] == "expand"
+        assert result["synthesized_anchor"] == "preppy"
+        assert result["confidence"] == 0.65
+
+    @pytest.mark.asyncio
+    async def test_review_degrades_to_none_on_llm_failure(self):
+        existing = {"synthesized_anchor": "preppy", "confidence": 0.65, "set_at_session": 3}
+        rows = [{"session_id": "s4", "taste_signals": []}]
+        host = self._host(existing, rows)
+        host.llm_client.analyze_with_text_async.return_value = "not a dict"
+        result = await host._review_taste_identity("u1", 5)
+        assert result is None

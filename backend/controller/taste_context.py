@@ -628,7 +628,14 @@ class TasteContextMixin:
         Returns the written identity dict on success, None on any failure
         (graceful degradation — the prompt path handles a null identity).
         """
-        if session_count < 1 or session_count > 3:
+        # Formation is sessions 1-3. Beyond that the controller routes to the
+        # REVIEW path (`_review_taste_identity`) — a different method with a
+        # different prompt (classify a delta, not synthesize from scratch), so
+        # `_extract_taste_identity` is never reached with count>3 in prod. The
+        # upper bound is dropped (was `> 3`) as belt-and-braces per #108 so a
+        # backfill or direct call isn't window-locked; the lower bound stays
+        # because a count < 1 is a nonsense input (no distilled sessions yet).
+        if session_count < 1:
             return None
 
         try:
@@ -805,6 +812,230 @@ class TasteContextMixin:
     # below — it doesn't depend on instance state and is easier to test as a
     # pure function.
 
+    # ------------------------------------------------------------------
+    # Taste identity evolution v1 — the REVIEW path (#108 steps 3-5)
+    # ------------------------------------------------------------------
+
+    def _fetch_signals_since_identity_set(self, user_id: str, set_at_session: int) -> list[dict]:
+        """Distilled taste signals SINCE THE IDENTITY WAS SET, GROUPED BY SESSION.
+
+        Window = since `set_at_session` (#108 step 3, verbatim: "all taste_signals
+        from sessions since set_at_session"). This is the identity's current epoch:
+        set_at_session advances only when a DRIFT rewrites the anchor, so the
+        window GROWS across confirm/expand reviews until a drift resets it. That
+        matters — a taste drift is a slow multi-session trend, and a window bounded
+        to a single cadence period (5 sessions) starves it: the driven arc showed
+        a real workwear drift held as an unconfirmed experiment forever because no
+        single 5-session window carried two clear sessions of it. The wider
+        since-set window accumulates the trend, which is exactly what step 4's
+        two-strike rule then counts. `users.last_identity_review_at` is stamped
+        for observability/cadence (#108 step 6) but does NOT bound this window.
+
+        DELIBERATELY SEPARATE from
+        `services/closet/profile._read_recent_distilled_signals`, which FLATTENS
+        taste_signals across sessions for the Mart feed. Two-strike counts DISTINCT
+        SESSIONS, so it needs one row per session with `session_id` intact — a flat
+        list makes the rule unenforceable (board #109/#110).
+
+        OFFSET skips the `set_at_session` formation-era rows and reads the rest,
+        oldest-first so the prompt reads chronologically, capped at 20. Degrades to
+        [] on any error. (Scaling note: past ~20 post-epoch sessions this reads the
+        OLDEST 20 rather than the most recent — fine at v1 cadence; a recency-capped
+        variant is a v2 refinement.)
+        """
+        try:
+            with self.db.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    """
+                    SELECT session_id, distilled_at, taste_signals, preference_facts
+                    FROM distilled_sessions
+                    WHERE user_id = %s
+                    ORDER BY distilled_at ASC
+                    OFFSET %s
+                    LIMIT 20
+                    """,
+                    (user_id, max(0, int(set_at_session or 0))),
+                )
+                return [dict(r) for r in cursor.fetchall()]
+        except Exception as e:
+            logger.warning(f"Review signal read failed: {e}")
+            return []
+
+    def _stamp_review_time(self, user_id: str) -> None:
+        """Record WHEN a review last ran (#108 step 6 — observability / a future
+        signal-pressure trigger). Does NOT bound the evidence window; that is
+        `set_at_session` (see _fetch_signals_since_identity_set). Best-effort."""
+        try:
+            with self.db.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "UPDATE users SET last_identity_review_at = NOW() WHERE user_id = %s",
+                    (user_id,),
+                )
+        except Exception as e:
+            logger.warning(f"Review-time stamp failed: {e}")
+
+    async def _review_taste_identity(self, user_id: str, session_count: int) -> dict | None:
+        """Re-examine a FORMED taste identity against the signals SINCE THE
+        IDENTITY WAS SET (its current epoch — #108 step 3) and classify the
+        change confirm / drift / expand (#108 steps 3-5).
+
+        Fires on the cadence trigger (every 5th distilled session, dispatched
+        from `_trigger_distillation`). The LLM makes the JUDGEMENT call
+        (confirm/drift/expand); the CODE makes the CAPABILITY call — whether the
+        evidence is sufficient to actually rewrite the anchor. That split is the
+        "capability is code, judgement is hers" discipline: a divergent direction
+        may only overwrite the anchor when it spans >= 2 DISTINCT sessions, and
+        the session cardinality is counted here against ground truth, never
+        trusted to the model's self-report.
+
+        Same graceful-degradation contract as `_extract_taste_identity`: returns
+        None on any failure and never raises into the distillation chain.
+        """
+        try:
+            existing = await asyncio.to_thread(self.db.get_taste_identity, user_id)
+            existing_anchor = ((existing or {}).get("synthesized_anchor") or "").strip()
+            if not existing or not existing_anchor:
+                # No formed identity to review. (A seeded persona WITH a real
+                # anchor now reaches here — the window gate that used to hide it
+                # is gone.)
+                logger.info(f"Identity review for {user_id[:8]} skipped: no formed identity")
+                return None
+
+            set_at_session = int(existing.get("set_at_session") or 0)
+            signal_rows = await asyncio.to_thread(self._fetch_signals_since_identity_set, user_id, set_at_session)
+            if not signal_rows:
+                # No signal since the identity was set. Stamp the review clock and
+                # leave identity as-is.
+                await asyncio.to_thread(self._stamp_review_time, user_id)
+                logger.info(f"Identity review for {user_id[:8]} at session {session_count}: no new signal")
+                return existing
+
+            prompt = _build_identity_review_prompt(existing, signal_rows)
+            result = await self.llm_client.analyze_with_text_async(
+                prompt=prompt,
+                max_tokens=600,
+                temperature=0.1,
+                model="gpt-4o-mini",
+                response_format={"type": "json_object"},
+            )
+            if not isinstance(result, dict):
+                return None
+            result = _unwrap_llm_json_response(result)
+
+            change_type = (result.get("change_type") or "").strip().lower()
+            if change_type not in ("confirm", "drift", "expand"):
+                change_type = "confirm"
+            change_summary = (result.get("change_summary") or "").strip()
+            divergent_direction = (result.get("divergent_direction") or "").strip()
+
+            # Ground-truth session cardinality: intersect the LLM's cited session
+            # ids with the ids the reader ACTUALLY returned. The model never gets
+            # to invent evidence — a hallucinated session id contributes nothing.
+            valid_ids = {str(r.get("session_id")) for r in signal_rows if r.get("session_id")}
+            evidence_ids = {str(s) for s in (result.get("evidence_session_ids") or []) if str(s) in valid_ids}
+
+            existing_conf = float(existing.get("confidence") or 0.0)
+            pending = [p for p in (existing.get("pending_experiments") or []) if isinstance(p, dict)]
+
+            # Base payload: existing scalars unchanged. Confirm/expand/blocked-drift
+            # all keep the anchor; only an ACCEPTED drift overwrites it below.
+            payload = {
+                "practical": existing.get("practical"),
+                "aspirational": existing.get("aspirational"),
+                "emotional": existing.get("emotional"),
+                "synthesized_anchor": existing.get("synthesized_anchor"),
+                "user_phrasing": list(result.get("updated_phrasing") or []),
+                "set_at_session": existing.get("set_at_session"),
+                "confidence": existing_conf,
+                "change_summary": change_summary,
+                "last_reviewed_at_session": session_count,
+                "pending_experiments": pending,
+            }
+
+            if change_type == "confirm":
+                payload["change_type"] = "confirm"
+                payload["confidence"] = min(0.95, round(existing_conf + 0.05, 4))
+            elif change_type == "expand":
+                # A new facet, not a contradiction. v1 keeps the anchor and
+                # confidence; user_phrasing accumulates (upsert dedupes).
+                payload["change_type"] = "expand"
+            else:  # drift
+                # TWO-STRIKE, in code. A divergence earns the anchor only when
+                # it spans >= 2 distinct sessions, counting sessions recorded in
+                # prior reviews (same direction) toward the tally — otherwise a
+                # drift that straddles a review boundary could never accumulate.
+                prior_ids = set()
+                surviving_pending = []
+                for p in pending:
+                    if divergent_direction and _same_direction(p.get("direction"), divergent_direction):
+                        prior_ids |= {str(s) for s in (p.get("session_ids") or [])}
+                    else:
+                        surviving_pending.append(p)
+                total_ids = evidence_ids | prior_ids
+                updated = result.get("updated_identity") or {}
+                new_anchor = (updated.get("synthesized_anchor") or "").strip()
+
+                if len(total_ids) >= 2 and new_anchor:
+                    # ACCEPTED drift — rewrite the anchor, reset confidence to
+                    # 0.7 (evidence-backed but freshly moved), clear the matched
+                    # experiment record, and stamp the new identity epoch.
+                    payload["synthesized_anchor"] = new_anchor
+                    payload["practical"] = updated.get("practical") or existing.get("practical")
+                    payload["aspirational"] = updated.get("aspirational") or existing.get("aspirational")
+                    payload["emotional"] = updated.get("emotional") or existing.get("emotional")
+                    payload["user_phrasing"] = list(updated.get("user_phrasing") or [])
+                    payload["confidence"] = 0.7
+                    payload["set_at_session"] = session_count
+                    payload["change_type"] = "drift"
+                    payload["pending_experiments"] = surviving_pending[:5]
+                else:
+                    # BLOCKED — a single-session experiment (or the model gave no
+                    # replacement anchor). Record it so a recurrence at a later
+                    # review can complete the second strike; do NOT touch the
+                    # anchor. change_type="experiment" so the coaching prompt
+                    # narrates no movement.
+                    payload["change_type"] = "experiment"
+                    if divergent_direction:
+                        surviving_pending.append(
+                            {
+                                "direction": divergent_direction,
+                                "session_ids": sorted(evidence_ids | prior_ids),
+                                "recorded_at_session": session_count,
+                            }
+                        )
+                    payload["pending_experiments"] = surviving_pending[:5]
+
+            wrote = await asyncio.to_thread(self.db.upsert_taste_identity, user_id, payload, True)
+            await asyncio.to_thread(self._stamp_review_time, user_id)
+            if not wrote:
+                return None
+            self._taste_context_cache = None
+            logger.info(
+                f"Identity review for {user_id[:8]} at session {session_count}: "
+                f"change_type={payload['change_type']}, confidence={payload['confidence']:.2f}, "
+                f"evidence_sessions={len(evidence_ids)}, pending={len(payload['pending_experiments'])}"
+            )
+            return payload
+        except Exception as e:
+            logger.warning(f"Taste identity review failed (non-fatal): {e}")
+            return None
+
+
+def _same_direction(a: str | None, b: str | None) -> bool:
+    """Loose match for two divergent-direction labels across reviews. Both come
+    from the LLM as short free-text ("workwear", "toward workwear / rugged"), so
+    exact equality is too brittle — normalize case/space and test containment
+    either way. Empty on either side is not a match."""
+    if not a or not b:
+        return False
+    na = " ".join(str(a).lower().split())
+    nb = " ".join(str(b).lower().split())
+    if not na or not nb:
+        return False
+    return na == nb or na in nb or nb in na
+
 
 def _unwrap_llm_json_response(result: dict) -> dict:
     """If `result` is the LLM-client fallback shape ({"response": "<text>",
@@ -842,6 +1073,103 @@ def _unwrap_llm_json_response(result: dict) -> dict:
     except (json.JSONDecodeError, ValueError):
         return result
     return parsed if isinstance(parsed, dict) else result
+
+
+def _build_identity_review_prompt(existing_identity: dict, signal_rows: list[dict]) -> str:
+    """Compose the identity-REVIEW prompt. Pure function — unit-testable without
+    any controller/LLM fixture.
+
+    Shape (deliberately shareable with formation — board #116): "here is what we
+    already know about this person + here is the new signal → what changed?". The
+    formation path is slated to adopt this same accumulate-and-classify shape as a
+    fast-follow, so this builder is written against a generic (current identity,
+    new per-session signals) contract rather than anything review-specific.
+
+    Signals are rendered UNDER PER-SESSION HEADINGS with the session_id visible,
+    because the two-strike rule counts DISTINCT SESSIONS and the model must cite
+    which sessions carry a divergence (evidence_session_ids). A flat list would
+    make that uncountable.
+    """
+
+    def _fmt_signals(v) -> str:
+        if not isinstance(v, list):
+            return ""
+        parts = []
+        for s in v:
+            if isinstance(s, dict):
+                sig = str(s.get("signal") or "").strip()
+                direction = str(s.get("direction") or "").strip()
+                if sig:
+                    parts.append(f"{sig} ({direction})" if direction else sig)
+            elif s is not None:
+                parts.append(str(s))
+        return "; ".join(parts)
+
+    def _fmt_facts(v) -> str:
+        if isinstance(v, list):
+            return "; ".join(str(x) for x in v if x is not None)
+        if isinstance(v, str):
+            return v
+        return ""
+
+    anchor = (existing_identity.get("synthesized_anchor") or "").strip()
+    phrasing = existing_identity.get("user_phrasing") or []
+    phrasing_str = "; ".join(f'"{p}"' for p in phrasing if isinstance(p, str)) or "(none captured)"
+
+    session_blocks = []
+    for r in signal_rows:
+        sid = str(r.get("session_id") or "unknown")
+        signals_str = _fmt_signals(r.get("taste_signals")) or "(no taste signals)"
+        facts_str = _fmt_facts(r.get("preference_facts")) or "(no preference facts)"
+        session_blocks.append(f"Session id={sid}\n  taste_signals: {signals_str}\n  preference_facts: {facts_str}")
+    signals_rendered = "\n".join(session_blocks) if session_blocks else "(no new signal)"
+    signals_rendered = sanitize_for_prompt(signals_rendered, max_len=3000)
+
+    return (
+        "You are REVIEWING a user's established TASTE IDENTITY for Eura, an AI "
+        "style coach, to see whether it has moved. The identity is how Eura "
+        "reasons internally about this person's style — they never see the "
+        "structured fields.\n\n"
+        "WHAT WE ALREADY KNOW (the current identity):\n"
+        f"  direction (synthesized_anchor): {anchor}\n"
+        f"  in their own words (user_phrasing): {phrasing_str}\n\n"
+        "NEW SIGNAL SINCE THE LAST REVIEW, grouped by the session it came from:\n"
+        f"{signals_rendered}\n\n"
+        "Classify how the identity has changed. Return STRICT JSON:\n"
+        "{\n"
+        '  "change_type":  "confirm" | "drift" | "expand",\n'
+        '  "change_summary": "<one natural English sentence. For drift, phrase it '
+        "as movement Eura could say out loud — e.g. 'used to lean preppy but has "
+        "been gravitating toward workwear'. For confirm, why it's steady. For "
+        'expand, what facet was added.>",\n'
+        '  "divergent_direction": "<for drift ONLY: a short label for the new '
+        'direction, e.g. \\"workwear\\" or \\"bolder color\\". Empty otherwise.>",\n'
+        '  "evidence_session_ids": ["<the session ids ABOVE that show the '
+        'divergence — copy them verbatim. Empty for confirm.>"],\n'
+        '  "updated_phrasing": ["<0-4 NEW verbatim fragments the user said in the '
+        'new signal, to accumulate. Empty if none.>"],\n'
+        '  "updated_identity": {  // fill ONLY when change_type is "drift"\n'
+        '     "synthesized_anchor": "<the NEW one-sentence direction>",\n'
+        '     "practical": "<6-10 words, internal label>",\n'
+        '     "aspirational": "<6-10 words, internal label>",\n'
+        '     "emotional": "<6-10 words, internal label>",\n'
+        '     "user_phrasing": ["<the user\'s own words for the new direction>"]\n'
+        "  }\n"
+        "}\n\n"
+        "RULES:\n"
+        "- confirm: the new signal is consistent with the current direction. "
+        "This is the default — most reviews confirm. Do not manufacture drift.\n"
+        "- drift: the new signal genuinely CONTRADICTS or supersedes the current "
+        "direction (they anchored preppy, now they consistently reach for "
+        "workwear). Only call drift when you can cite the specific sessions. "
+        "One offhand experiment is NOT drift — that is a single session and the "
+        "system will record it without rewriting anything.\n"
+        "- expand: the new signal adds a NEW facet that doesn't contradict the "
+        "anchor (a color preference on top of a fit preference). Anchor stays.\n"
+        "- evidence_session_ids must be session ids that appear ABOVE. Do not "
+        "invent ids. If you cannot cite two distinct sessions, it is not drift.\n"
+        "- No preamble, no explanation, JSON only."
+    )
 
 
 def _build_identity_extraction_prompt(

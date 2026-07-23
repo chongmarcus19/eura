@@ -184,6 +184,9 @@ async def lifespan(app: FastAPI):
                 # Batch B PR. Listing it here is safe before that merges — the runner
                 # skips any migration whose file is absent (see migration_path.exists()).
                 "051_drop_mart_events_dead_columns.sql",
+                # Taste identity evolution v1 (#108 step 6): the cadence-review
+                # clock. Additive one-column ALTER (IF NOT EXISTS), idempotent.
+                "052_add_users_last_identity_review_at.sql",
             ]
 
             with db.get_connection() as conn:

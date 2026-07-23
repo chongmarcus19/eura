@@ -784,17 +784,49 @@ class ClosetDatabase:
                 return None
             return dict(row["taste_identity"])
 
-    def upsert_taste_identity(self, user_id: str, incoming: dict) -> bool:
+    def upsert_taste_identity(self, user_id: str, incoming: dict, allow_confidence_downgrade: bool = False) -> bool:
         """Merge a new taste_identity extraction with MIXED-POLICY semantics.
 
         Scalar fields (practical / aspirational / emotional / confidence /
         set_at_session): confidence-monotonic — a later extraction overwrites
         existing values only when its confidence >= existing confidence.
 
+        allow_confidence_downgrade (taste identity evolution v1): the FORMATION
+        path (sessions 1-3) leaves this False so a weak session-2 behavioural
+        extraction (0.40) can never clobber a strong session-1 consultation
+        identity (0.85) — monotonicity protects onboarding. The REVIEW path
+        (every 5th session, `_review_taste_identity`) passes True: a confirmed
+        DRIFT deliberately resets confidence to 0.7 and MUST land over an
+        existing 0.85, or the whole evolution mechanism silently no-ops (the
+        LLM classifies drift, the extractor tests pass, and the database never
+        changes — the dangerous failure mode). The flag grants the review path
+        exactly that permission and nothing else.
+
+        TEMPORARY SCAFFOLDING (board #117/#118): this flag exists only because
+        FORMATION confidence is single-session today. When formation becomes
+        accumulative (Marcus's fast-follow — session N receives the accumulated
+        identity and refines it, so confidence reflects accumulated evidence),
+        the monotonic guard's original job largely evaporates and this kwarg
+        should be revisited and likely removed. Do NOT treat it as permanent
+        architecture.
+
         user_phrasing: always accumulate-and-dedupe (case-insensitive normalize,
         cap 10 FIFO). Vivid user language survives low-confidence sessions —
         confidence measures signal strength, not phrasing quality, so the
         array isn't gated on confidence.
+
+        Review-metadata fields (change_type / change_summary /
+        last_reviewed_at_session): describe the write that set the current
+        anchor, so they track the scalar branch — updated when incoming values
+        land, preserved when they don't. `pending_experiments` is the
+        cross-review carrier for the two-strike rule (single-session
+        divergences that haven't yet earned a rewrite); like user_phrasing it
+        is independent of the confidence branch — the review method computes
+        the full list (accumulate + cap 5) and passes it, so upsert only writes
+        what it's given, falling back to existing when the key is absent (the
+        formation path never sets it). All four join the merge whitelist below;
+        without that they'd be silently dropped on every write (product-review
+        v3 rebuilds `merged` from an explicit key list).
 
         FOR UPDATE lock prevents concurrent extraction/session-start races
         from silently overwriting each other's merges.
@@ -846,7 +878,8 @@ class ClosetDatabase:
             # sharper anchor; a weak extraction shouldn't overwrite a good one).
             incoming_conf = float(incoming.get("confidence") or 0.0)
             existing_conf = float(existing.get("confidence") or 0.0)
-            if incoming_conf >= existing_conf:
+            take_incoming = incoming_conf >= existing_conf or allow_confidence_downgrade
+            if take_incoming:
                 merged = {
                     "practical": incoming.get("practical", existing.get("practical")),
                     "aspirational": incoming.get("aspirational", existing.get("aspirational")),
@@ -854,6 +887,12 @@ class ClosetDatabase:
                     "synthesized_anchor": incoming.get("synthesized_anchor", existing.get("synthesized_anchor")),
                     "confidence": incoming_conf,
                     "set_at_session": incoming.get("set_at_session", existing.get("set_at_session")),
+                    # Review metadata tracks the anchor it describes.
+                    "change_type": incoming.get("change_type", existing.get("change_type")),
+                    "change_summary": incoming.get("change_summary", existing.get("change_summary")),
+                    "last_reviewed_at_session": incoming.get(
+                        "last_reviewed_at_session", existing.get("last_reviewed_at_session")
+                    ),
                 }
             else:
                 merged = {
@@ -863,8 +902,17 @@ class ClosetDatabase:
                     "synthesized_anchor": existing.get("synthesized_anchor"),
                     "confidence": existing_conf,
                     "set_at_session": existing.get("set_at_session"),
+                    "change_type": existing.get("change_type"),
+                    "change_summary": existing.get("change_summary"),
+                    "last_reviewed_at_session": existing.get("last_reviewed_at_session"),
                 }
             merged["user_phrasing"] = merged_phrasing
+            # pending_experiments: cross-review carrier, independent of the
+            # confidence branch. The review method owns accumulate+cap; upsert
+            # writes what it's given and preserves existing when absent.
+            merged["pending_experiments"] = (
+                incoming.get("pending_experiments", existing.get("pending_experiments")) or []
+            )
 
             cursor.execute(
                 "UPDATE users SET taste_identity = %s WHERE user_id = %s",

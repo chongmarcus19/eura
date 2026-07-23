@@ -1,0 +1,11 @@
+-- Taste identity evolution v1 (board #108 step 6): the cadence-review clock.
+-- Records WHEN the taste_identity was last re-extracted (every 5th distilled
+-- session, `_review_taste_identity`). The re-extraction reader
+-- (`_fetch_signals_since_review`) reads only the taste_signals distilled SINCE
+-- this timestamp, so the review classifies the DELTA rather than re-synthesizing
+-- the whole history. NULL = never reviewed → the reader falls back to the
+-- identity's set_at_session ordinal for the first review window.
+-- Additive, idempotent. taste_identity itself is a JSONB column on users
+-- (migration 032) that already carries the review metadata (change_type,
+-- change_summary, pending_experiments) — only the clock needs a real column.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_identity_review_at TIMESTAMP WITH TIME ZONE;

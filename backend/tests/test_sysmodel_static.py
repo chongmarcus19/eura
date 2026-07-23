@@ -65,22 +65,29 @@ def test_catalog_marks_db_filled_columns_as_db_managed():
 # ---------------------------------------------------------------------------
 
 
-def test_taste_signals_column_is_not_confused_with_the_dict_key(model):
-    """THE TRAP. The column's readers must contain no dict-key sites.
+def test_taste_signals_dict_key_handlers_are_not_miscounted_as_column_reads(model):
+    """THE TRAP (rewritten for taste identity evolution v1 — board #119 triage).
 
-    `controller/taste_context.py` and `methods/rejection_extractor.py` both
-    handle a `taste_signals` KEY on an LLM payload. Neither reads the column.
+    Bare-name matching on `taste_signals` must not count a file that merely
+    handles the LLM-payload KEY as a reader of the distilled_sessions COLUMN.
+    `methods/rejection_extractor.py` builds a taste_signals dict key and never
+    touches the column — it must stay out of the readers.
+
+    `controller/taste_context.py` USED to be the headline example here on the
+    same "handles the key, not the column" grounds. That is no longer true: the
+    cadence-review reader (_fetch_signals_since_review) issues a genuine SELECT
+    of the column, so taste_context.py is now a REAL reader. The precision guard
+    is unchanged; the specific example moved.
     """
     info = model["columns"]["distilled_sessions.taste_signals"]
     reader_files = {r["file"] for r in info["readers"]}
 
-    assert "controller/taste_context.py" not in reader_files, (
-        "taste_context.py handles the extraction payload's taste_signals KEY, "
-        "not the distilled_sessions column — matching on the bare name is the "
-        "exact precision failure this test exists to catch"
-    )
     assert "methods/rejection_extractor.py" not in reader_files, (
         "rejection_extractor.py builds a taste_signals dict key, not a column read"
+    )
+    assert "controller/taste_context.py" in reader_files, (
+        "taste_context.py is now a genuine column reader via the identity review "
+        "(_fetch_signals_since_review); if it dropped out, the review reader broke"
     )
 
 
@@ -90,29 +97,44 @@ def test_taste_signals_column_is_written_by_distillation(model):
     assert ("services/memory/distillation_service.py", "prod") in writers
 
 
-def test_taste_signals_is_never_read_by_coaching(model):
-    """The finding itself, stated in the only form that is actually true.
+def test_taste_signals_is_never_read_by_the_live_coaching_prompt(model):
+    """The LIVE coaching-prompt path still never reads this column directly.
 
-    It is NOT "consumed by nothing" — Mart's feed profile reads it (see
-    `test_taste_signals_only_real_consumer_is_mart`). It IS never read by the
-    coaching path, which is what `eura_mcp/profiles.py:15` documents and what
-    makes it dead storage for the conversation loop that produced it.
+    Updated for taste identity evolution v1 (board #119): the column is no
+    longer dead to the conversation loop — the cadence-review reader in the
+    MEMORY layer now consumes it to re-extract taste_identity (see
+    `test_taste_signals_now_read_by_mart_and_the_identity_review`). But that is
+    the memory layer reading post-session, NOT the live coaching prompt reading
+    the column at turn time. The 'coaching' subsystem is still absent from
+    read_by: the prompt reaches taste_signals only via SELECT * into the Tier-1
+    snapshot and then never keys it. Reachable is not read.
     """
     info = model["columns"]["distilled_sessions.taste_signals"]
-    assert "coaching" not in info["read_by"], f"expected no coaching reader, got {info['readers']}"
-    # It IS pulled into the Tier-1 snapshot the coaching prompt is built from —
-    # by SELECT * — and then never keyed. Reachable is not read.
+    assert "coaching" not in info["read_by"], f"expected no live-coaching reader, got {info['readers']}"
     star_files = {r["file"] for r in info["select_star"]}
     assert "services/memory/session_memory.py" in star_files
 
 
-def test_taste_signals_only_real_consumer_is_mart(model):
+def test_taste_signals_now_read_by_mart_and_the_identity_review(model):
+    """REWRITTEN for taste identity evolution v1 (board #119 triage).
+
+    Old premise: Mart's feed profile is the SOLE consumer — the encoded form of
+    board #106's asserted finding "coaching never reads the taste signals its
+    own sessions produce". This build CLOSES that gap: the cadence-review reader
+    (_fetch_signals_since_review) consumes the column to re-extract
+    taste_identity, so the memory layer reads its own signals. Deleting the test
+    would silently drop the coverage that proves the gap is closed.
+    """
     info = model["columns"]["distilled_sessions.taste_signals"]
-    assert info["read_by"] == ["mart"], (
-        f"expected Mart's feed profile to be the sole prod consumer, got {info['read_by']}"
+    assert set(info["read_by"]) == {"mart", "memory"}, (
+        f"expected both Mart and the identity-review (memory) consumer, got {info['read_by']}"
     )
-    assert any(r["file"] == "services/closet/profile.py" for r in info["readers"]), (
-        "the reader is DbProfileReader._read_recent_distilled_signals"
+    reader_files = {r["file"] for r in info["readers"]}
+    assert "services/closet/profile.py" in reader_files, (
+        "the Mart reader is DbProfileReader._read_recent_distilled_signals"
+    )
+    assert "controller/taste_context.py" in reader_files, (
+        "the new reader is TasteContextMixin._fetch_signals_since_review"
     )
 
 

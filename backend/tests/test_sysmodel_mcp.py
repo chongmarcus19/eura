@@ -52,13 +52,16 @@ def test_write_only_answers_carry_the_candidate_caveat():
 def test_select_star_reachability_is_spelled_out_not_left_as_a_field():
     """`taste_signals` is the case the whole model exists to express.
 
-    Written by memory, read only by Mart, and pulled into the coaching prompt's
-    snapshot by a SELECT * that never keys it. "Reachable is not read" has to be
-    said in words or the field name gets misread as a read.
+    Written by memory; now read by Mart AND the identity-review reader (taste
+    identity evolution v1, board #119 — closing board #106's asserted gap); and
+    pulled into the coaching prompt's snapshot by a SELECT * that never keys it.
+    "Reachable is not read" still has to be said in words FOR THE LIVE COACHING
+    PATH, or the field name gets misread as a turn-time read — even though the
+    memory layer does now consume it post-session.
     """
     out = lookups.check_column("distilled_sessions.taste_signals")
     assert out["written_by"] == ["memory"]
-    assert out["read_by"] == ["mart"]
+    assert set(out["read_by"]) == {"mart", "memory"}
     assert "coaching" not in out["read_by"]
     assert "Reachable is not read" in out["careful"]
 
