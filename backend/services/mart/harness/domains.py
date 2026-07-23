@@ -385,9 +385,22 @@ def is_known_dropship(*fields: str) -> bool:
 
 
 def is_value_brand(*fields: str) -> bool:
-    """True if any field names a cheap-but-real VALUE / fast-fashion brand (SHEIN
-    etc.). Real goods, low quality — recommendable with a caveat, never a scam."""
+    """True if any field names a cheap-but-real VALUE / fast-fashion brand. Real
+    goods, low quality — recommendable with a caveat, never a scam."""
     return _matches_name_set(fields, VALUE_BRANDS)
+
+
+def is_low_credibility_brand(*fields: str) -> bool:
+    """True if any field names a LOW-CREDIBILITY merchant (SHEIN, Fashion Nova,
+    Temu...). Real-but-untrusted: a stylist wouldn't vouch. Sibling of
+    is_value_brand / is_known_dropship, over LOW_CREDIBILITY_NAMES rather than a
+    fourth set — one classification, three name matchers, same machinery.
+
+    Name-set membership only; the feed's source-field matcher
+    (recommend._is_low_credibility) is a separate surface with its own matcher, as
+    the LOW_CREDIBILITY_NAMES comment notes. This one exists so the brand-intake
+    judge can honour the same classification the feed already does."""
+    return _matches_name_set(fields, LOW_CREDIBILITY_NAMES)
 
 
 def is_affiliate_link(url: str) -> bool:

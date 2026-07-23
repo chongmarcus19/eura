@@ -33,7 +33,7 @@ from services.fashion.brand_graph_intake import (
     build_generation_prompt,
     review_batch,
 )
-from services.mart.harness.domains import is_known_dropship, is_value_brand
+from services.mart.harness.domains import is_known_dropship, is_low_credibility_brand, is_value_brand
 
 logger = logging.getLogger(__name__)
 
@@ -375,7 +375,29 @@ async def judge_brand(candidate: dict[str, Any], *, completer: Completer | None 
         return judgment
     judgment["dropship_flag"] = False
 
-    # Override 2 — cheap-but-real value / fast-fashion: real, but never a taste vouch.
+    # Override 2 — low-credibility retailer (SHEIN, Fashion Nova, Temu...): real goods,
+    # but a stylist wouldn't vouch. domains.py ALREADY draws this line — SHEIN was moved
+    # value -> LOW_CREDIBILITY there (8966acb) with the note "a stylist wouldn't vouch" —
+    # but judge_brand wasn't honoring it, so SHEIN fell through to the model and came back
+    # worth_adding=True. This closes that gap: same not-a-vouch posture as the value tier,
+    # for the classification the feed already uses. Placed before the value check because
+    # the two name-sets are disjoint; order only fixes precedence if that ever changes.
+    if is_low_credibility_brand(name, brand, url):
+        judgment.update(
+            {
+                "is_real": True,
+                "worth_adding": False,
+                "recommendation": "watch",
+                "legitimacy_note": "real-but-untrusted low-credibility retailer — a stylist wouldn't vouch",
+                "value_tier": False,
+                "low_credibility_flag": True,
+                "caveat": VALUE_CAVEAT,
+            }
+        )
+        return judgment
+    judgment["low_credibility_flag"] = False
+
+    # Override 3 — cheap-but-real value / fast-fashion: real, but never a taste vouch.
     # Eura should KNOW it (is_real True) and may recommend it WITH a caveat, only on a
     # budget/preference/function signal — so worth_adding stays False, rec -> watch.
     if is_value_brand(name, brand, url):

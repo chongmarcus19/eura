@@ -308,15 +308,34 @@ def test_vouch_brand_requires_user_take():
 
 
 def test_judge_brand_value_tier_real_but_not_vouch():
-    shein = {"brand": "shein", "full_name": "SHEIN", "url": "https://shein.com", "tier": "value"}
+    # A genuine VALUE brand (cider is in VALUE_BRANDS). SHEIN used to sit here, but
+    # 8966acb moved it to LOW_CREDIBILITY — see the low-cred test below. This test
+    # now exercises the value path with a brand that is actually in that set.
+    cider = {"brand": "cider", "full_name": "Cider", "url": "https://shopcider.com", "tier": "value"}
     # Even if the model gushed, value rules apply: real, caveated, not a vouch.
-    j = asyncio.run(judge_brand(shein, completer=_smart_completer(judgment={**_GOOD_JUDGMENT})))
+    j = asyncio.run(judge_brand(cider, completer=_smart_completer(judgment={**_GOOD_JUDGMENT})))
     assert j["is_real"] is True  # it's real (ships the cheap thing)
     assert j["worth_adding"] is False  # but never a taste vouch
     assert j["recommendation"] == "watch"
     assert j["value_tier"] is True
     assert j["caveat"]  # carries the honest preface
     assert j["dropship_flag"] is False  # value != scam
+
+
+def test_judge_brand_low_credibility_real_but_not_vouch():
+    # SHEIN's current classification (8966acb moved it value -> LOW_CREDIBILITY).
+    # Regression guard for the gap that made this whole thing fail: with no low-cred
+    # override, judge_brand fell through to the model here and returned the gushing
+    # _GOOD_JUDGMENT's worth_adding=True — SHEIN was vouchable. It must not be.
+    shein = {"brand": "shein", "full_name": "SHEIN", "url": "https://shein.com", "tier": "value"}
+    j = asyncio.run(judge_brand(shein, completer=_smart_completer(judgment={**_GOOD_JUDGMENT})))
+    assert j["is_real"] is True  # real goods
+    assert j["worth_adding"] is False  # deterministic — the model does not get to vouch it
+    assert j["recommendation"] == "watch"  # known, never surfaced as a vouch
+    assert j["low_credibility_flag"] is True
+    assert j["value_tier"] is False  # low-cred is its own tier, not the value caveat tier
+    assert j["dropship_flag"] is False  # untrusted != scam
+    assert j["caveat"]  # still carries the honest preface
 
 
 def test_real_common_brand_never_rejected_becomes_watch():

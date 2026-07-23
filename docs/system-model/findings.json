@@ -290,7 +290,7 @@
       "title": "turn_prompt_prefixes.prefix_chars is written and never read",
       "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/observability/turn_record_store.py:75"
+        "services/observability/turn_record_store.py:82"
       ],
       "subject": "turn_prompt_prefixes.prefix_chars",
       "candidate_only": true,
@@ -302,7 +302,7 @@
       "title": "turn_prompt_prefixes.prefix_text is written and never read",
       "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/observability/turn_record_store.py:75"
+        "services/observability/turn_record_store.py:82"
       ],
       "subject": "turn_prompt_prefixes.prefix_text",
       "candidate_only": true,
@@ -314,7 +314,7 @@
       "title": "turn_records.intent is written and never read",
       "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/intent_classifier.py:808, controller/mira_controller.py:963, controller/mira_controller.py:1044 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "services/observability/turn_record_store.py:84",
+        "services/observability/turn_record_store.py:91",
         "possible arg-read: controller/intent_classifier.py:808",
         "possible arg-read: controller/mira_controller.py:963",
         "possible arg-read: controller/mira_controller.py:1044"
@@ -336,7 +336,7 @@
       "title": "turn_records.payload is written and never read",
       "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/observability/turn_record_store.py:84"
+        "services/observability/turn_record_store.py:91"
       ],
       "subject": "turn_records.payload",
       "candidate_only": true,
@@ -348,7 +348,7 @@
       "title": "turn_records.session_id is written and never read",
       "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/observability/turn_record_store.py:84"
+        "services/observability/turn_record_store.py:91"
       ],
       "subject": "turn_records.session_id",
       "candidate_only": true,
@@ -360,7 +360,7 @@
       "title": "turn_records.turn_number is written and never read",
       "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/observability/turn_record_store.py:84"
+        "services/observability/turn_record_store.py:91"
       ],
       "subject": "turn_records.turn_number",
       "candidate_only": true,
@@ -372,7 +372,7 @@
       "title": "turn_records.user_id is written and never read",
       "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/bridge.py:127, api/routes/color_analysis.py:89, api/routes/hume.py:937 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "services/observability/turn_record_store.py:84",
+        "services/observability/turn_record_store.py:91",
         "possible arg-read: api/routes/bridge.py:127",
         "possible arg-read: api/routes/color_analysis.py:89",
         "possible arg-read: api/routes/hume.py:937"
