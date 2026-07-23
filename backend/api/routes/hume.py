@@ -45,6 +45,12 @@ CLM_API_KEY = os.getenv("CLM_API_KEY", "")
 # Toggle via env var on Railway or in backend/.env.
 CLM_MODE = os.getenv("CLM_MODE", "live").lower()
 
+# How long the pre-turn ambient resolve (weather/season) may hold up the response path. It sits
+# ahead of the controller and wraps a live HTTP call with a 10s timeout of its own, so without a
+# budget a slow upstream is ten seconds of silence before Eura starts thinking. Set well under the
+# point a user would call the turn broken; the value it fetches is a nicety, not an input she needs.
+AMBIENT_BUDGET_SEC = float(os.getenv("AMBIENT_BUDGET_SEC", "1.5"))
+
 
 def verify_clm_auth(request: Request) -> None:
     """Verify Bearer token from Hume matches our CLM_API_KEY."""
@@ -544,6 +550,37 @@ def _is_hume_greeting_instruction(text: str) -> bool:
     return any(normalized.startswith(p) for p in _HUME_GREETING_PATTERNS)
 
 
+def _log_turn_latency(
+    *,
+    session_id: str | None,
+    path: str,
+    t_start: float,
+    t_controller: float | None,
+    t_first_chunk: float | None,
+    words: int,
+) -> None:
+    """One line per CLM turn, splitting the server-side cost into its parts.
+
+    Read it against the phone's own [LATENCY] line (useHumeEVI): together they account for the
+    whole silence the user sits in. The split that matters:
+
+      controller_ms   — our thinking. Model, prompt size, tool calls, DB. Ours to fix.
+      first_chunk_ms  — request in -> first token out. controller_ms plus setup.
+      drip_ms         — first chunk -> [DONE]. The 20ms-per-word sleep in the stream loop below.
+                        Hume concatenates the whole SSE stream into ONE utterance, so if that
+                        holds, every millisecond here is latency bought for nothing. This number
+                        exists to prove or kill that.
+      total_ms        — everything Hume waited on us for.
+    """
+    now = time.monotonic()
+    ms = lambda a, b: round((b - a) * 1000, 1) if a is not None and b is not None else None  # noqa: E731
+    logger.info(
+        f"[LATENCY] stage=clm_turn | path={path} | session={session_id} | words={words} | "
+        f"controller_ms={ms(t_start, t_controller)} | first_chunk_ms={ms(t_start, t_first_chunk)} | "
+        f"drip_ms={ms(t_first_chunk, now)} | total_ms={ms(t_start, now)}"
+    )
+
+
 async def generate_live_response(messages: list[dict], custom_session_id: str | None, location: str | None = None):
     """Route through MiraController — real Eura coaching.
 
@@ -555,6 +592,11 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     location is a "lat,lon" string parsed from the CLM query params (or None),
     used to resolve weather/season ambient context for the coaching rules.
     """
+    # Latency clock. Starts the moment Hume hands us the turn and is read at three points below:
+    # the controller returning, the first chunk hitting the wire, and [DONE]. The span up to the
+    # first chunk is ours to optimise; the span after it is the deliberate word drip (see the log).
+    _t_start = time.monotonic()
+
     user_text = ""
     for msg in reversed(messages):
         if msg.get("role") == "user":
@@ -574,11 +616,22 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     # classification pipeline (~1.5s) and return a greeting directly.
     if _is_hume_greeting_instruction(user_text):
         greeting = "Hey! What are we working on today?"
-        for word in greeting.split(" "):
+        words = greeting.split(" ")
+        _t_first_chunk = time.monotonic()
+        for word in words:
             yield make_chunk(f" {word}" if word != "Hey!" else word)
-            await asyncio.sleep(0.02)
         yield make_chunk("", finish_reason="stop")
         yield "data: [DONE]\n\n"
+        # Worth its own line: this is session-start latency, the first thing a user ever waits on,
+        # and it skips the controller entirely — so it isolates the drip cost with nothing else in it.
+        _log_turn_latency(
+            session_id=custom_session_id,
+            path="greeting",
+            t_start=_t_start,
+            t_controller=None,
+            t_first_chunk=_t_first_chunk,
+            words=len(words),
+        )
         return
 
     # Resolve user_id first — prefer the sidecar session matching Hume's
@@ -625,7 +678,20 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     # them (mira_controller.py outfit scoring + coaching prompt) stop seeing the
     # static "mild"/"current" defaults. Resolves on the first turn and re-resolves
     # after 30 min; a no-op within the window. Silent + non-fatal.
-    await refresh_ambient_if_stale(controller, user_id, location=location)
+    #
+    # Budgeted, because it sits AHEAD of the controller on the response path and wraps a live
+    # weather call whose own httpx timeout is 10s — on a slow upstream that is ten seconds of
+    # silence on the first turn of a session, before Eura has begun to think. The module's
+    # contract makes the budget safe: it "never raises — ambient context is a silent enhancement,
+    # not a gate", so a timeout lands in exactly the state a failure already lands in (defaults
+    # stay, the turn proceeds). Refreshed every 30 min anyway, so a skipped resolve self-heals.
+    try:
+        await asyncio.wait_for(
+            refresh_ambient_if_stale(controller, user_id, location=location),
+            timeout=AMBIENT_BUDGET_SEC,
+        )
+    except TimeoutError:  # asyncio.TimeoutError is an alias of the builtin on 3.11+
+        logger.warning(f"[{session_id}] Ambient context exceeded {AMBIENT_BUDGET_SEC}s — proceeding without it")
 
     # 2026-05-26: [PIPELINE] Stage 1 — session init. controller=new on first turn /
     # cold start; controller=reused on subsequent turns + Hume reconnects (cached
@@ -660,6 +726,9 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     except Exception as e:
         logger.error(f"[{session_id}] Controller error: {type(e).__name__}: {e}")
         result = "I had a hiccup. Can you say that again?"
+    # Read on every branch, including the two failure ones — a turn that timed out is exactly the
+    # turn whose latency you want in the log, not the one that goes unrecorded.
+    _t_controller = time.monotonic()
 
     if isinstance(result, dict):
         response_text = result.get("response", "")
@@ -714,14 +783,38 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         except Exception as e:
             logger.warning(f"[{session_id}] Shop card push failed (non-fatal): {type(e).__name__}: {e}")
 
+    # One SSE frame per word, and NO sleep between them. There used to be an asyncio.sleep(0.02)
+    # here. It arrived by copy-paste from the dev echo bot in 52970f8, where its comment read
+    # "Small delay to simulate streaming" — the echo bot had no LLM, so the delay existed purely to
+    # LOOK like a token stream. The comment was dropped when the loop was copied into this path
+    # (02ae5c2) and the sleep stayed. Nothing here streams as it is produced: response_text is
+    # already complete by this line, and Hume concatenates the whole stream into one utterance
+    # before synthesising, so spacing the words out delayed [DONE] and nothing else. Measured at
+    # 872ms on a 40-word answer from an instant controller — see tests/test_clm_turn_latency.py,
+    # which now guards against it coming back.
     words = response_text.split(" ")
+    _t_first_chunk = None
     for i, word in enumerate(words):
         chunk_text = word if i == 0 else f" {word}"
+        if _t_first_chunk is None:
+            _t_first_chunk = time.monotonic()
         yield make_chunk(chunk_text)
-        await asyncio.sleep(0.02)
 
     yield make_chunk("", finish_reason="stop")
     yield "data: [DONE]\n\n"
+
+    # After the last yield deliberately: FastAPI drains the generator, so this runs once the whole
+    # stream is on the wire and the number is real. A client that hangs up early closes the
+    # generator instead and this turn goes unlogged — the right trade, since that turn has no
+    # meaningful end time anyway.
+    _log_turn_latency(
+        session_id=session_id,
+        path="live",
+        t_start=_t_start,
+        t_controller=_t_controller,
+        t_first_chunk=_t_first_chunk,
+        words=len(words),
+    )
 
 
 @router.post("/chat/completions")

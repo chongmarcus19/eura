@@ -124,6 +124,19 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const [isSuspended, setIsSuspended] = useState(false);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  /**
+   * Per-turn latency clock. `user_message` is Hume telling us it decided the user finished
+   * talking, and the first `audio_output` is the moment her voice can start — so the gap between
+   * them IS the silence the user sits in. Everything else is a share of that one number:
+   *
+   *   user_message -> assistant_message   her text was ready. STT + OUR clm + controller.
+   *   assistant_message -> first audio    Hume's TTS + transport. Not ours to fix, but it decides
+   *                                       whether optimising our half is worth anything at all.
+   *
+   * A ref, not state: this must not re-render anything, and the handler reads it synchronously.
+   */
+  const turnRef = useRef<{ askedAt: number; textAt: number | null; logged: boolean } | null>(null);
+
   const applyMicState = useCallback(() => {
     if (isAudioEnabledRef.current && !micPausedRef.current) {
       NativeAudio.unmute();
@@ -149,11 +162,28 @@ export function useHumeEVI(): UseHumeEVIReturn {
 
       case "audio_output":
         setAgentState("speaking");
+        // FIRST chunk only — audio_output fires once per chunk, and it's the leading edge of her
+        // voice that the user experiences as "she answered", not the tail.
+        if (turnRef.current && !turnRef.current.logged) {
+          const t = turnRef.current;
+          t.logged = true;
+          const ttfa = Date.now() - t.askedAt;
+          const think = t.textAt === null ? null : t.textAt - t.askedAt;
+          const speak = t.textAt === null ? null : Date.now() - t.textAt;
+          console.log(
+            `[LATENCY] stage=turn | ttfa_ms=${ttfa} | to_text_ms=${think ?? "?"} | ` +
+              `text_to_audio_ms=${speak ?? "?"}`,
+          );
+        }
         if (message.data) await NativeAudio.enqueueAudio(message.data);
         break;
 
       case "user_message":
         setAgentState("thinking");
+        // Start of the turn's clock — see turnRef. Overwrites any previous turn unconditionally,
+        // which is what we want: an unfinished turn (interrupted, errored) should be dropped
+        // rather than have its stale start time contaminate the next one's number.
+        turnRef.current = { askedAt: Date.now(), textAt: null, logged: false };
         if (message.message?.content) {
           setUserTranscript(message.message.content);
         }
@@ -165,12 +195,20 @@ export function useHumeEVI(): UseHumeEVIReturn {
         break;
 
       case "assistant_message":
+        // Her words exist — so our CLM has returned and Hume is now synthesising. Splits the
+        // silence into the half we own and the half we don't.
+        if (turnRef.current && turnRef.current.textAt === null) {
+          turnRef.current.textAt = Date.now();
+        }
         if (message.message?.content) {
           setAgentTranscript(message.message.content);
         }
         break;
 
       case "user_interruption":
+        // The user talked over her, so this turn's time-to-first-audio is meaningless — the audio
+        // that already played wasn't waited for. Drop the clock rather than log a flattering number.
+        turnRef.current = null;
         NativeAudio.stopPlayback();
         break;
 

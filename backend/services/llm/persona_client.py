@@ -265,10 +265,21 @@ class PersonaClient:
             )
 
             self.last_call_ms = (time.monotonic() - _t0) * 1000
+            # cache_read/cache_write were already computed above and then dropped on the floor.
+            # They are the difference between a cheap turn and an expensive one: the cached prefix
+            # is ~15k tokens, so a miss re-reads all of it at 1.25x write cost. Any claim about
+            # prompt-cache thrash — e.g. that a mid-session section flip (voice_mode disappearing
+            # when the camera opens) rebuilds the prefix — is unfalsifiable without these two.
+            _cache = (
+                f" | cache_read={cache_info['cache_read']} | cache_write={cache_info['cache_write']}"
+                f" | input_tok={cache_info['input']}"
+                if cache_info
+                else ""
+            )
             logger.info(
                 f"[PIPELINE] stage=coaching_llm | task={self.task} | provider={self.provider} | "
                 f"model={model or self.model} | resp_chars={len(content)} | "
-                f"finish={finish_reason} | latency_ms={self.last_call_ms:.0f}"
+                f"finish={finish_reason} | latency_ms={self.last_call_ms:.0f}{_cache}"
             )
             return self._parse_text_or_json(content, finish_reason, cache_info)
 
