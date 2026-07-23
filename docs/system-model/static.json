@@ -1,8 +1,8 @@
 {
   "counts": {
-    "tables": 28,
-    "columns": 290,
-    "files_parsed": 528
+    "tables": 30,
+    "columns": 302,
+    "files_parsed": 532
   },
   "schema": {
     "users": {
@@ -434,6 +434,28 @@
         "updated_at"
       ],
       "defined_in": "migrations/050_sandbox_state.sql"
+    },
+    "turn_records": {
+      "columns": [
+        "created_at",
+        "id",
+        "intent",
+        "payload",
+        "prompt_prefix_sha256",
+        "session_id",
+        "turn_number",
+        "user_id"
+      ],
+      "defined_in": "migrations/053_add_turn_records.sql"
+    },
+    "turn_prompt_prefixes": {
+      "columns": [
+        "first_seen_at",
+        "prefix_chars",
+        "prefix_sha256",
+        "prefix_text"
+      ],
+      "defined_in": "migrations/053_add_turn_records.sql"
     }
   },
   "columns": {
@@ -7347,6 +7369,179 @@
       ],
       "readers": [],
       "select_star": []
+    },
+    "turn_records.created_at": {
+      "table": "turn_records",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/observability/turn_record_store.py:111"
+      ],
+      "select_star": []
+    },
+    "turn_records.id": {
+      "table": "turn_records",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": []
+    },
+    "turn_records.intent": {
+      "table": "turn_records",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/observability/turn_record_store.py:84"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "turn_records.payload": {
+      "table": "turn_records",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/observability/turn_record_store.py:84"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "turn_records.prompt_prefix_sha256": {
+      "table": "turn_records",
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/observability/turn_record_store.py:84"
+      ],
+      "readers": [
+        "services/observability/turn_record_store.py:119"
+      ],
+      "select_star": []
+    },
+    "turn_records.session_id": {
+      "table": "turn_records",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/observability/turn_record_store.py:84"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "turn_records.turn_number": {
+      "table": "turn_records",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/observability/turn_record_store.py:84"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "turn_records.user_id": {
+      "table": "turn_records",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/observability/turn_record_store.py:84"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "turn_prompt_prefixes.first_seen_at": {
+      "table": "turn_prompt_prefixes",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/observability/turn_record_store.py:119"
+      ],
+      "select_star": []
+    },
+    "turn_prompt_prefixes.prefix_chars": {
+      "table": "turn_prompt_prefixes",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/observability/turn_record_store.py:75"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "turn_prompt_prefixes.prefix_sha256": {
+      "table": "turn_prompt_prefixes",
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/observability/turn_record_store.py:75"
+      ],
+      "readers": [
+        "services/observability/turn_record_store.py:75",
+        "services/observability/turn_record_store.py:119"
+      ],
+      "select_star": []
+    },
+    "turn_prompt_prefixes.prefix_text": {
+      "table": "turn_prompt_prefixes",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/observability/turn_record_store.py:75"
+      ],
+      "readers": [],
+      "select_star": []
     }
   },
   "fresh_db_tables": [
@@ -7380,6 +7575,8 @@
     "scheduled_outfits",
     "schema_migrations",
     "style_signals",
+    "turn_prompt_prefixes",
+    "turn_records",
     "user_memories",
     "user_style_dna",
     "users",

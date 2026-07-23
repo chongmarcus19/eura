@@ -33,6 +33,13 @@ from controller.ambient_context import parse_location, refresh_ambient_if_stale
 # them. See controller/camera_transport.py.
 from controller.camera_transport import apply_camera_feedback, settle_camera_invoke  # isort: skip
 
+# Per-turn record (board #127). This file is the emission point because it is the
+# only place that sees a whole turn: it owns the latency clock, it holds the
+# controller, and it knows when [DONE] is on the wire — which is the only moment a
+# record can be written without costing the user a millisecond.
+from services.observability import turn_record
+from services.observability.turn_record_store import persist_in_background
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Hume EVI"])
@@ -558,6 +565,7 @@ def _log_turn_latency(
     t_controller: float | None,
     t_first_chunk: float | None,
     words: int,
+    record: "turn_record.TurnRecord | None" = None,
 ) -> None:
     """One line per CLM turn, splitting the server-side cost into its parts.
 
@@ -571,14 +579,27 @@ def _log_turn_latency(
                         holds, every millisecond here is latency bought for nothing. This number
                         exists to prove or kill that.
       total_ms        — everything Hume waited on us for.
+
+    `record` (board #127): the per-turn record takes the SAME four numbers from
+    the SAME computation, rather than measuring them again. Extending this
+    function instead of adding a second timing site is deliberate — two clocks on
+    one path is how a log and a table start disagreeing about the same turn.
     """
     now = time.monotonic()
     ms = lambda a, b: round((b - a) * 1000, 1) if a is not None and b is not None else None  # noqa: E731
+    timings = {
+        "controller_ms": ms(t_start, t_controller),
+        "first_chunk_ms": ms(t_start, t_first_chunk),
+        "drip_ms": ms(t_first_chunk, now),
+        "total_ms": ms(t_start, now),
+    }
     logger.info(
         f"[LATENCY] stage=clm_turn | path={path} | session={session_id} | words={words} | "
-        f"controller_ms={ms(t_start, t_controller)} | first_chunk_ms={ms(t_start, t_first_chunk)} | "
-        f"drip_ms={ms(t_first_chunk, now)} | total_ms={ms(t_start, now)}"
+        f"controller_ms={timings['controller_ms']} | first_chunk_ms={timings['first_chunk_ms']} | "
+        f"drip_ms={timings['drip_ms']} | total_ms={timings['total_ms']}"
     )
+    if record is not None:
+        record.note(path=path, words=words, timings=timings)
 
 
 async def generate_live_response(messages: list[dict], custom_session_id: str | None, location: str | None = None):
@@ -667,6 +688,16 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     if not session.user_id:
         session.user_id = user_id
 
+    # Per-turn record opens HERE — the first line at which both ids are known, and
+    # still ahead of the controller, so every producer downstream (intent
+    # classifier, knowledge selector, persona client) finds an open turn to write
+    # into. Held in a LOCAL: producers reach it through a ContextVar, but this
+    # generator reads it back from `_record` at the bottom, because an async
+    # generator's later asend() calls are not guaranteed to run in the context the
+    # first one set. Nothing between here and [DONE] awaits on it.
+    _record = turn_record.begin_turn(session_id=session_id, user_id=user_id, path="live")
+    turn_record.note(user_text=user_text)
+
     # Cache controllers by USER_ID, not session_id. Hume creates a new
     # chatId on every reconnect, which would create a new controller and
     # lose all in-session state (FSM, conversation history, coaching context).
@@ -700,6 +731,10 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         f"[PIPELINE] stage=session_init | session={session_id} | user={user_id} | "
         f"controller={controller_status} | modality=voice"
     )
+    # controller=new on a turn that isn't turn 1 means the process lost the cached
+    # controller (restart, eviction) and the session's in-memory state went with it
+    # — worth having on the turn, not only in a log line.
+    turn_record.note(controller=controller_status)
     # What the camera last saw on the body, stashed on the shared controller by an invocation
     # frame's ingest read (controller/closet_ingest). The controller is cached by user_id, so it
     # survives Hume reconnects — unlike the transient WS Session. get_fresh_cv_context ages it out
@@ -723,9 +758,14 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         )
     except asyncio.TimeoutError:
         result = "Sorry, I'm taking too long. Can you try again?"
+        # A turn the user experienced as a 30s wait and a non-answer is the single
+        # most valuable turn in the table. Record WHY the text is canned, or a
+        # reader sees only Eura saying something odd for no reason.
+        turn_record.note(controller_error="timeout")
     except Exception as e:
         logger.error(f"[{session_id}] Controller error: {type(e).__name__}: {e}")
         result = "I had a hiccup. Can you say that again?"
+        turn_record.note(controller_error=f"{type(e).__name__}: {e}"[:500])
     # Read on every branch, including the two failure ones — a turn that timed out is exactly the
     # turn whose latency you want in the log, not the one that goes unrecorded.
     _t_controller = time.monotonic()
@@ -736,6 +776,21 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
     else:
         response_text = result or ""
         result_data = None
+
+    # What she actually said, plus the metrics the controller kept for itself.
+    # `_pipeline_metrics` is a dict the controller resets at the top of every turn
+    # and its callees write into (knowledge counts, enrichment flags); reading it
+    # here is what lets this record carry the controller's view WITHOUT editing
+    # mira_controller.py, which is on the do-not-modify list and owned by another
+    # session right now. getattr-with-default so a controller that never got there
+    # (timeout, error) reads as absent rather than raising.
+    _metrics = getattr(controller, "_pipeline_metrics", None)
+    turn_record.note(
+        response_text=response_text,
+        camera_invoked=bool(getattr(getattr(controller, "state", None), "camera_invoked", False)),
+        fsm_state=getattr(getattr(getattr(controller, "fsm", None), "state", None), "value", None),
+        pipeline_metrics=dict(_metrics) if isinstance(_metrics, dict) else None,
+    )
 
     # Eura asked to LOOK. The controller already stripped her marker out of the text (so it can
     # never reach TTS) and left the decision on state. Push it to the phone BEFORE streaming her
@@ -814,7 +869,15 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         t_controller=_t_controller,
         t_first_chunk=_t_first_chunk,
         words=len(words),
+        record=_record,
     )
+
+    # The single write, dispatched after [DONE] and never awaited. The blocking
+    # psycopg2 call inside runs in a worker thread, so this costs the turn one
+    # create_task and nothing else — measured in tests/test_turn_record.py, which
+    # fails if the response path ever grows an await on it. PR #433 took ~870ms of
+    # accidental latency out of this exact path; this does not hand any of it back.
+    persist_in_background(_record)
 
 
 @router.post("/chat/completions")

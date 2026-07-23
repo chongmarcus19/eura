@@ -40,6 +40,7 @@ from typing import Any
 from openai import AsyncOpenAI
 
 from services.llm.model_router import PROVIDERS, get_route
+from services.observability import turn_record
 
 logger = logging.getLogger(__name__)
 
@@ -203,6 +204,23 @@ class PersonaClient:
                 f"PersonaClient[{self.task}] max_tokens ceiling: {max_tokens} → {self.PERSONA_RESPONSE_MAX_TOKENS}"
             )
             max_tokens = self.PERSONA_RESPONSE_MAX_TOKENS
+
+        # Per-turn record (board #127): capture the coaching prompt HERE, at the
+        # last point before it goes on the wire, so the stored hash describes what
+        # the model actually saw rather than what an assembler intended.
+        # Provider-agnostic (outside the anthropic branch) so it survives a route
+        # change. No-op when no turn is open: a pure dict write, no I/O.
+        #
+        # NOT scoped to task="persona_response". Every PersonaClient in the system
+        # is a coaching call — `MiraController._build_persona_client` is the only
+        # constructor and it is called for exactly two tasks, persona_response and
+        # coaching_read. Extraction, distillation and clarification do not route
+        # here at all. So a task filter buys no noise reduction and costs a blind
+        # spot: a coaching_read turn would record no prompt and no LLM telemetry,
+        # indistinguishable from a turn where no model ran. `task` is recorded in
+        # the payload, so nothing becomes ambiguous by widening this.
+        turn_record.record_prompt(system_message)
+
         if self.provider == "anthropic":
             kwargs: dict[str, Any] = {
                 "model": model or self.model,
@@ -281,6 +299,30 @@ class PersonaClient:
                 f"model={model or self.model} | resp_chars={len(content)} | "
                 f"finish={finish_reason} | latency_ms={self.last_call_ms:.0f}{_cache}"
             )
+            # The same numbers onto the turn record. cache_write next to the
+            # per-turn prefix hash is the pair that proves or kills the mid-session
+            # cache-thrash theory: a hash that changed AND a non-zero write means
+            # the 15.4k-token prefix was rebuilt on that turn.
+            turn_record.record_llm_call(
+                {
+                    "provider": self.provider,
+                    "model": model or self.model,
+                    "task": self.task,
+                    "latency_ms": round(self.last_call_ms, 1),
+                    "finish_reason": finish_reason,
+                    "resp_chars": len(content),
+                    **(
+                        {
+                            "cache_read": cache_info["cache_read"],
+                            "cache_write": cache_info["cache_write"],
+                            "input_tok": cache_info["input"],
+                            "output_tok": cache_info["output"],
+                        }
+                        if cache_info
+                        else {}
+                    ),
+                }
+            )
             return self._parse_text_or_json(content, finish_reason, cache_info)
 
         # OpenAI-compatible path (openai, mistral, google)
@@ -321,6 +363,19 @@ class PersonaClient:
             f"[PIPELINE] stage=coaching_llm | task={self.task} | provider={self.provider} | "
             f"model={model or self.model} | resp_chars={len(content)} | "
             f"finish={finish_reason} | latency_ms={self.last_call_ms:.0f}"
+        )
+        # No cache telemetry on the OpenAI-compatible providers — prompt caching
+        # is the anthropic branch's mechanism. Absent keys, not zeroed ones, so a
+        # reader can tell "no cache on this provider" from "cache missed".
+        turn_record.record_llm_call(
+            {
+                "provider": self.provider,
+                "model": model or self.model,
+                "task": self.task,
+                "latency_ms": round(self.last_call_ms, 1),
+                "finish_reason": finish_reason,
+                "resp_chars": len(content),
+            }
         )
         return self._parse_text_or_json(content, finish_reason, cache_info=None)
 

@@ -16,6 +16,7 @@ backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
 from services.llm import OpenAIClient
+from services.observability import turn_record
 from utils.prompt_guard import sanitize_for_prompt
 
 # Research intents — routed to direct tool calls (N10 Stage 1).
@@ -36,6 +37,27 @@ RESEARCH_INTENTS = {
 }
 
 logger = logging.getLogger(__name__)
+
+
+def _record_decision(method: str, intents: list[dict]) -> None:
+    """Per-turn record (board #127): WHICH MECHANISM decided this turn's intent.
+
+    Draft field, and the reason it is in the draft at all: "the regex was wrong"
+    and "the LLM was wrong" are the same bad turn from the outside and completely
+    different fixes from the inside. `intent` alone can't tell them apart.
+
+    Called from the three sites that actually decide. The `unclear` fallbacks
+    below (JSON parse failure, empty validation, exception) deliberately leave
+    decided_by absent rather than claiming a mechanism — those turns already log
+    an error, and an absent value reads as "no decision was reached", which is
+    what happened. No-op when no turn is open; pure dict write, no I/O.
+    """
+    turn_record.note(
+        intent=(intents[0]["intent"] if intents else None),
+        decided_by=method,
+        intents_all=[i.get("intent") for i in intents],
+    )
+
 
 # Model for intent classification — configurable via env var.
 # Default: gpt-4o-mini (fast, cheap). Set INTENT_MODEL=gpt-4o to upgrade.
@@ -539,7 +561,9 @@ async def classify_intents(
         else:
             # 2026-05-26: [PIPELINE] Stage 3 — method=chat_fast_path (no LLM call).
             logger.info("[PIPELINE] stage=intent_classify | method=chat_fast_path | intents=['general_chat']")
-            return [{"intent": "general_chat", "params": {"chat_type": chat_type}, "priority": 1}]
+            chat_result = [{"intent": "general_chat", "params": {"chat_type": chat_type}, "priority": 1}]
+            _record_decision("chat_type", chat_result)
+            return chat_result
 
     # Regex fast path for high-confidence intents — skips LLM call (~20-30% of requests)
     # Runs AFTER flow context check so confirmations in active flows aren't intercepted.
@@ -570,6 +594,7 @@ async def classify_intents(
         logger.info(
             f"[PIPELINE] stage=intent_classify | method=regex_fast_path | intents={[i['intent'] for i in regex_result]}"
         )
+        _record_decision("regex_fast_path", regex_result)
         return regex_result
 
     # Build conversation context if provided
@@ -809,6 +834,7 @@ User's message: "{user_input}" """
             f"[PIPELINE] stage=intent_classify | method=llm | count={len(validated_intents)} | "
             f"intents={[i['intent'] for i in validated_intents]}"
         )
+        _record_decision("llm", validated_intents)
         return validated_intents
 
     except json.JSONDecodeError as e:

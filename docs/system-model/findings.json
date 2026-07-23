@@ -102,19 +102,19 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "mart_events.user_id is written and never read",
-      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/bridge.py:127, api/routes/color_analysis.py:89, api/routes/hume.py:874 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/bridge.py:127, api/routes/color_analysis.py:89, api/routes/hume.py:937 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "api/routes/tracking.py:71",
         "possible arg-read: api/routes/bridge.py:127",
         "possible arg-read: api/routes/color_analysis.py:89",
-        "possible arg-read: api/routes/hume.py:874"
+        "possible arg-read: api/routes/hume.py:937"
       ],
       "subject": "mart_events.user_id",
       "candidate_only": true,
       "possible_arg_reads": [
         "api/routes/bridge.py:127",
         "api/routes/color_analysis.py:89",
-        "api/routes/hume.py:874",
+        "api/routes/hume.py:937",
         "api/routes/mart.py:98",
         "api/routes/mart.py:151",
         "api/routes/mart.py:168"
@@ -287,6 +287,110 @@
     {
       "class": "derived-static",
       "severity": "write-only",
+      "title": "turn_prompt_prefixes.prefix_chars is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/observability/turn_record_store.py:75"
+      ],
+      "subject": "turn_prompt_prefixes.prefix_chars",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "turn_prompt_prefixes.prefix_text is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/observability/turn_record_store.py:75"
+      ],
+      "subject": "turn_prompt_prefixes.prefix_text",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "turn_records.intent is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/intent_classifier.py:808, controller/mira_controller.py:963, controller/mira_controller.py:1044 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "evidence": [
+        "services/observability/turn_record_store.py:84",
+        "possible arg-read: controller/intent_classifier.py:808",
+        "possible arg-read: controller/mira_controller.py:963",
+        "possible arg-read: controller/mira_controller.py:1044"
+      ],
+      "subject": "turn_records.intent",
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "controller/intent_classifier.py:808",
+        "controller/mira_controller.py:963",
+        "controller/mira_controller.py:1044",
+        "controller/mira_controller.py:1056",
+        "controller/mira_controller.py:1130",
+        "controller/mira_controller.py:1220"
+      ]
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "turn_records.payload is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/observability/turn_record_store.py:84"
+      ],
+      "subject": "turn_records.payload",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "turn_records.session_id is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/observability/turn_record_store.py:84"
+      ],
+      "subject": "turn_records.session_id",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "turn_records.turn_number is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/observability/turn_record_store.py:84"
+      ],
+      "subject": "turn_records.turn_number",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "turn_records.user_id is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/bridge.py:127, api/routes/color_analysis.py:89, api/routes/hume.py:937 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "evidence": [
+        "services/observability/turn_record_store.py:84",
+        "possible arg-read: api/routes/bridge.py:127",
+        "possible arg-read: api/routes/color_analysis.py:89",
+        "possible arg-read: api/routes/hume.py:937"
+      ],
+      "subject": "turn_records.user_id",
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "api/routes/bridge.py:127",
+        "api/routes/color_analysis.py:89",
+        "api/routes/hume.py:937",
+        "api/routes/mart.py:98",
+        "api/routes/mart.py:151",
+        "api/routes/mart.py:168"
+      ]
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
       "title": "users.dials_last_updated is written and never read",
       "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
@@ -380,7 +484,7 @@
       "class": "derived-static",
       "severity": "no-feedback",
       "title": "The knowledge layer reads zero user columns",
-      "detail": "Across all 28 tables, no file in services/fashion/ reads a single user-owned column. Knowledge flows one way \u2014 corpus into the prompt \u2014 and nothing a user says can ever shape what gets curated. This is the machine-checkable half of the 'no memory -> knowledge feedback' gap.",
+      "detail": "Across all 30 tables, no file in services/fashion/ reads a single user-owned column. Knowledge flows one way \u2014 corpus into the prompt \u2014 and nothing a user says can ever shape what gets curated. This is the machine-checkable half of the 'no memory -> knowledge feedback' gap.",
       "evidence": [
         "services/fashion/ (no cursor-derived column reads)"
       ],

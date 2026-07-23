@@ -30,6 +30,7 @@ from services.fashion.knowledge_store import (
     _tokenize,
     get_entries,
 )
+from services.observability import turn_record
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +215,13 @@ def select_knowledge(
         if isinstance(_metrics, dict):
             _metrics["knowledge_entries"] = len(selected)
             _metrics["knowledge_domains"] = _domains
+        # Per-turn record (board #127), draft field. The `rule` slug is an entry's
+        # identity in entries.jsonl — there is no separate id column — so it is what
+        # a reader needs in order to go and look at what she was actually handed.
+        # Unlike the count above, this outlives the log line: "she gave generic
+        # advice" and "the entry that would have made it specific was never
+        # selected" are different bugs, and only the id list separates them.
+        turn_record.note(knowledge_selected=_rules, knowledge_domains=_domains)
     except Exception:
         pass  # instrumentation must never break the hot path
 

@@ -187,6 +187,10 @@ async def lifespan(app: FastAPI):
                 # Taste identity evolution v1 (#108 step 6): the cadence-review
                 # clock. Additive one-column ALTER (IF NOT EXISTS), idempotent.
                 "052_add_users_last_identity_review_at.sql",
+                # Per-turn record carrier (board #127). Two additive
+                # CREATE TABLE IF NOT EXISTS + their indexes; idempotent,
+                # no data movement, no dependency on an earlier migration.
+                "053_add_turn_records.sql",
             ]
 
             with db.get_connection() as conn:
