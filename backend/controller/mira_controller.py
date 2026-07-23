@@ -356,6 +356,12 @@ class MiraController(
         # yet, so their signals (preferences, items, rejections) never reach
         # the distilled summary.
         self._pending_bg_tasks: list = []
+        # Strong refs to an in-flight session end scheduled by the non-blocking
+        # entry point. asyncio holds only a WEAK ref to a bare create_task
+        # result, so without this the GC can cancel the session end mid-flight
+        # and the session is never distilled (the same failure hume.py guards
+        # against with its own _session_end_tasks set). Tasks self-remove.
+        self._session_end_tasks: set = set()
         # Board #20 — async-decoupled shop. Holds one in-flight (or completed) product
         # search fired by _handle_shop_for_item so a LATER turn can narrate the results
         # without the voice turn blocking on SerpAPI. Shape:
@@ -456,46 +462,107 @@ class MiraController(
         """Returns current FSM state name for transport layer to query."""
         return self.fsm.state.value if self.fsm else None
 
-    def on_session_end(self) -> None:
-        """
-        Called by transport layer when the session closes (WebSocket disconnect,
-        Hume EVI session end, or explicit user hangup).
+    # ------------------------------------------------------------------
+    # SESSION END — ONE PATH.
+    #
+    # A session used to end two ways through two different bodies of code: an
+    # explicit/live end, and a transport / 15-min-inactivity end. Nobody
+    # designed that; it accumulated. #107 is what the drift cost — the
+    # taste-identity dispatch existed on only one of the two, so for every real
+    # user identity was never written and read "frozen".
+    #
+    # There is now ONE boundary and ONE body of code. `_run_session_end` IS the
+    # session end. The two public entry points below differ in exactly one
+    # respect — whether they await it — and in nothing else.
+    #
+    # Do not add a third entry point that inlines any stage, and do not model
+    # "which kind of end this was" (board #125): the point of this shape is
+    # that the question stops existing. Mart drops are NOT session boundaries;
+    # they are contextual events within a session.
+    # ------------------------------------------------------------------
 
-        Transitions FSM to ENDED. Drains pending fire-and-forget background
-        tasks (raw log writes, conversational entry extraction, taste signal
-        extraction) BEFORE firing distillation so distillation reads a
-        complete transcript. Without the drain, the final N turns are absent
-        from raw_session_logs when distillation runs — preference facts and
-        life context silently go missing.
+    def _claim_session_end(self) -> bool:
+        """Claim the session boundary. Returns True for the first claimant only.
 
-        Safe to call even if FSM was never initialized. Idempotent.
-        """
-        self._drop_pending_shop()  # board #20 — don't orphan an in-flight search
-        if self.fsm and self.fsm.state != EuraState.ENDED:
-            self._trigger_distillation()
-            self.fsm.transition(EuraState.ENDED)
+        The FSM's terminal ENDED state IS the latch, and it is set here —
+        synchronously, before any stage runs — so a second end arriving while
+        `_run_session_end` is still in flight is a no-op instead of a second
+        full run. ENDED has no outgoing transitions, so nothing revives a
+        claimed session.
 
-    async def on_session_end_async(self) -> None:
-        """Async variant that AWAITS the background-task drain and distillation
-        before returning. Use this when the caller needs to know the session
-        is fully written to the DB (e.g. the journey harness). The sync
-        variant fires distillation and returns immediately, which is
-        appropriate for the transport layer but leaves a race for tests.
+        Returns False when there is no FSM at all, which is what makes both
+        entry points safe to call on a controller that never started a session.
         """
         if not self.fsm or self.fsm.state == EuraState.ENDED:
-            return
-        self._drop_pending_shop()  # board #20 — don't orphan an in-flight search
-        # Drain pending bg tasks — log writes must complete before
-        # distillation reads raw_session_logs.
-        if self._pending_bg_tasks:
-            await asyncio.gather(*self._pending_bg_tasks, return_exceptions=True)
+            return False
+        self.fsm.transition(EuraState.ENDED)
+        return True
+
+    async def _run_session_end(self) -> None:
+        """THE session-end path. Every ended session runs exactly this, in
+        exactly this order:
+
+          1. drop an in-flight shop search — board #20, don't orphan it.
+          2. drain pending background tasks — the raw_session_logs writes for
+             the final turns must land BEFORE distillation reads them. Without
+             the drain those turns are absent from the transcript and their
+             signals (preference facts, life context, rejections) silently go
+             missing from the summary.
+          3. forced taste sweep over the final turn — a taste stated on a turn
+             the extraction cadence debounced would otherwise be lost. Uses the
+             SAME extraction path as an in-session turn, with force=True.
+          4. distillation — writes this session's distilled_sessions row.
+          5. taste-identity dispatch — formation (sessions 1-3) or cadence
+             review (every 5th).
+
+        Stage 5 MUST follow stage 4, and that ordering is the reason these are
+        sequenced here rather than left to fire concurrently: the dispatch
+        counts distilled_sessions to decide formation-vs-review, so it has to
+        see THIS session's row. `distill_session_async` awaits a
+        `with db.get_connection()` write, which auto-commits before the
+        coroutine returns — so by the time stage 5 queries, the row is
+        committed and visible.
+
+        If stage 4 fails there is no new row, the count is stale, and stage 5
+        simply doesn't land on a window boundary. It is still dispatched rather
+        than skipped — unchanged from the live path — because a failed
+        distillation is indistinguishable to the dispatch from a session that
+        had nothing to distil.
+
+        Every stage is individually non-fatal, so an early stage cannot starve a
+        later one — a raise in the drop or the drain must not cost the session
+        its distillation and its identity dispatch, which is #107's failure mode
+        arriving through a different door. Only CancelledError propagates.
+        Callers must already have claimed the boundary via `_claim_session_end`.
+        """
+        # 1. Board #20 — don't orphan an in-flight search.
+        try:
+            self._drop_pending_shop()
+        except Exception as e:
+            logger.warning(f"Session-end shop drop failed (non-fatal): {e}")
+
+        # 2. Swap-then-drain, so a task appended while we're gathering belongs
+        # to the next list rather than being lost to a clear after the fact.
+        # CancelledError deliberately propagates (it is BaseException): if the
+        # caller's timeout fired, abandoning the path is the correct response.
+        try:
+            pending = self._pending_bg_tasks
             self._pending_bg_tasks = []
-        # Forced taste sweep: a session that ended before the cadence fired (e.g.
-        # a dislike stated on a debounce-skipped final turn) would otherwise lose
-        # that taste. Run one forced extraction over the final conversation window
-        # using the SAME extraction path. Idempotent-safe — upsert_taste_extraction
-        # deep-merges with list dedup, so re-capturing an already-written signal
-        # adds no duplicate entries.
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+        except Exception as e:
+            logger.warning(f"Session-end background drain failed (non-fatal): {e}")
+
+        # Read the consultation capture (Phase A §2.6) before anything can tear
+        # in-session state down; stage 5 needs it. None if the consultation gate
+        # didn't fire this session.
+        consultation_response = None
+        if self.fsm and isinstance(self.fsm.in_session_state, dict):
+            consultation_response = self.fsm.in_session_state.get("consultation_response")
+
+        # 3. Forced taste sweep. Idempotent-safe — upsert_taste_extraction
+        # deep-merges with list dedup, so re-capturing an already-written
+        # signal adds no duplicate entries.
         try:
             history = self.state.conversation_history
             if history:
@@ -505,23 +572,56 @@ class MiraController(
                 )
         except Exception as e:
             logger.warning(f"Session-end taste sweep failed (non-fatal): {e}")
-        # Now distill synchronously so callers can inspect the written row.
+
+        # 4. Distillation.
         try:
             from services.memory.distillation_service import distill_session_async
 
             await distill_session_async(self.state.session_id, self.user_id)
         except Exception as e:
-            logger.warning(f"Distillation (async path) failed: {e}")
-        # Taste identity dispatch (formation / cadence review). This is the LIVE
-        # prod session-end path (hume.py `_finalize_session_end` calls THIS, not
-        # `_trigger_distillation`), so the dispatch must fire here or identity
-        # never forms/evolves for a real user. Read the consultation capture
-        # before the FSM is torn down below.
-        consultation_response = None
-        if self.fsm and isinstance(self.fsm.in_session_state, dict):
-            consultation_response = self.fsm.in_session_state.get("consultation_response")
+            logger.warning(f"Session-end distillation failed (non-fatal): {e}")
+
+        # 5. Taste identity — formation or cadence review. Never raises.
         await self._dispatch_taste_identity_after_distill(self.user_id, consultation_response)
-        self.fsm.transition(EuraState.ENDED)
+
+    def on_session_end(self) -> None:
+        """Non-blocking session end, for callers that must not wait: the
+        transport layer (WebSocket disconnect, Hume EVI session end, explicit
+        hangup) and the 15-min inactivity timeout in `process_user_request`.
+
+        Schedules `_run_session_end` and returns. The FSM is already ENDED when
+        this returns; the writes land shortly after.
+
+        Safe to call even if the FSM was never initialized. Idempotent.
+        """
+        if not self._claim_session_end():
+            return
+        coro = self._run_session_end()
+        try:
+            task = asyncio.create_task(coro)
+        except RuntimeError:
+            # No running event loop — a caller outside the app's async context.
+            # Nothing can be scheduled and the boundary is already claimed, so
+            # log loudly rather than raise into a transport teardown. Close the
+            # coroutine we never got to schedule, so it doesn't surface later as
+            # a bare "coroutine was never awaited" warning far from here.
+            coro.close()
+            logger.error("Session end could not be scheduled (no running event loop) — session not distilled")
+            return
+        self._session_end_tasks.add(task)
+        task.add_done_callback(self._session_end_tasks.discard)
+
+    async def on_session_end_async(self) -> None:
+        """Awaited session end, for callers that need the session on disk before
+        they continue: the live Hume path (`_finalize_session_end`), the sim
+        MCP's end_session, the journey harness, tests.
+
+        Runs the same `_run_session_end` as `on_session_end` — waiting for it is
+        the only difference. Idempotent.
+        """
+        if not self._claim_session_end():
+            return
+        await self._run_session_end()
 
     def set_frame(self, frame_bytes: bytes):
         """
@@ -710,11 +810,12 @@ class MiraController(
         if self.state.is_session_expired(timeout_minutes=15):
             logger.info("Session expired, clearing temporary state")
             self.state.clear_temporary_state()
-            # Don't clear conversation history - keep context
-            # Trigger session distillation before resetting FSM
-            if self.fsm and self.fsm.state != EuraState.ENDED:
-                self._trigger_distillation()
-                self.fsm.transition(EuraState.ENDED)
+            # Don't clear conversation history - keep context.
+            # End the session through the one session-end path — it claims the
+            # boundary (ENDED) itself and is a no-op if already claimed. This
+            # entry point is non-blocking, so the turn continues immediately
+            # while the drain/distil/identity stages run behind it.
+            self.on_session_end()
 
         # Update activity timestamp
         self.state.touch()
@@ -1383,14 +1484,14 @@ class MiraController(
         """Taste identity: FORMATION (sessions 1-3) or cadence REVIEW (every 5th
         session), run AFTER the session's distilled_sessions row is committed.
 
-        Shared by BOTH session-end paths — the sync `_trigger_distillation`
-        (transport / 15-min-timeout) and the async `on_session_end_async` (the
-        LIVE hume.py path). They distill via different code, and the dispatch
-        MUST run regardless of which one ends the session. The driven arc caught
-        that it was reachable only from the sync/timeout path, so on the live
-        explicit-end path formation identity never formed and review never
-        fired — identity read "frozen" because it was never written (#107, now
-        understood). Errors are non-fatal; this never raises into the caller.
+        The final stage of `_run_session_end`, which is the ONLY session-end
+        path — see the section comment there. This used to be reachable from
+        only one of two session-end codepaths, so on the live explicit-end path
+        formation identity never formed and review never fired; identity read
+        "frozen" because it was never written (#107). It cannot regress that way
+        again: there is one caller, and it is the session boundary itself.
+
+        Errors are non-fatal; this never raises into the caller.
         """
         try:
             new_count = await asyncio.to_thread(self.db.count_distilled_sessions, user_id)
@@ -1408,44 +1509,6 @@ class MiraController(
                 await self._review_taste_identity(user_id=user_id, session_count=new_count)
         except Exception as extraction_err:
             logger.warning(f"Taste identity dispatch skipped: {extraction_err}")
-
-    def _trigger_distillation(self):
-        """Fire-and-forget session distillation. Called on session end/timeout.
-
-        Wraps the distillation in an outer task that first drains pending
-        background log-write tasks so distillation sees a complete transcript.
-        Without the drain, the final N turns haven't been written to
-        raw_session_logs when distillation reads it, and their signals
-        (preferences, life context, rejections) never reach the summary.
-        """
-        try:
-            from services.memory.distillation_service import distill_session_async
-
-            pending = list(self._pending_bg_tasks)
-            self._pending_bg_tasks = []
-            session_id = self.state.session_id
-            user_id = self.user_id
-
-            # Capture consultation response (Phase A §2.6) before session
-            # state is torn down. Reads the verbatim capture from in-session
-            # state; None if the consultation gate didn't fire this session.
-            consultation_response = None
-            if self.fsm and isinstance(self.fsm.in_session_state, dict):
-                consultation_response = self.fsm.in_session_state.get("consultation_response")
-
-            async def _drain_then_distill():
-                if pending:
-                    await asyncio.gather(*pending, return_exceptions=True)
-                # distill_session_async awaits asyncio.to_thread(_sync_write)
-                # which uses `with db.get_connection()` → auto-commits before
-                # the coroutine returns. By the time we dispatch below, the
-                # distilled_sessions row is committed and visible.
-                await distill_session_async(session_id, user_id)
-                await self._dispatch_taste_identity_after_distill(user_id, consultation_response)
-
-            asyncio.create_task(_drain_then_distill())
-        except (ImportError, ModuleNotFoundError):
-            pass
 
     def _update_fsm_from_handler_result(self, intent: str, result: dict, params: dict | None = None):
         """Update FSM in-session state from handler results and intent params.

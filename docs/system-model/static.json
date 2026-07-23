@@ -2,7 +2,7 @@
   "counts": {
     "tables": 28,
     "columns": 290,
-    "files_parsed": 525
+    "files_parsed": 528
   },
   "schema": {
     "users": {
@@ -6228,7 +6228,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1538"
+        "controller/mira_controller.py:1601"
       ],
       "readers": [],
       "select_star": []
@@ -6244,7 +6244,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1538"
+        "controller/mira_controller.py:1601"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
@@ -6260,7 +6260,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1538"
+        "controller/mira_controller.py:1601"
       ],
       "readers": [],
       "select_star": []
@@ -6286,7 +6286,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1538"
+        "controller/mira_controller.py:1601"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
@@ -6314,7 +6314,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1538"
+        "controller/mira_controller.py:1601"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
@@ -6332,7 +6332,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1538"
+        "controller/mira_controller.py:1601"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
@@ -6350,7 +6350,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1538"
+        "controller/mira_controller.py:1601"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
@@ -6794,6 +6794,7 @@
       "readers": [
         "scripts/retag_and_seed.py:118",
         "scripts/test_gemini_flatlay.py:86",
+        "scripts/test_hybrid_flatlay.py:69",
         "scripts/test_persona_outfits.py:158",
         "scripts/test_persona_outfits.py:219",
         "services/mart_cache/gap_mapper.py:85",
@@ -6842,6 +6843,7 @@
         "scripts/retag_and_seed.py:118",
         "scripts/test_collage_quality.py:204",
         "scripts/test_gemini_flatlay.py:86",
+        "scripts/test_hybrid_flatlay.py:69",
         "scripts/test_inspo_routes.py:121",
         "scripts/test_outfit_candidates.py:181",
         "scripts/test_persona_outfits.py:158",
@@ -6891,6 +6893,7 @@
       "readers": [
         "scripts/retag_and_seed.py:373",
         "scripts/test_gemini_flatlay.py:86",
+        "scripts/test_hybrid_flatlay.py:69",
         "scripts/test_persona_outfits.py:158",
         "scripts/test_persona_outfits.py:219",
         "services/mart_cache/gap_mapper.py:85",
@@ -6937,6 +6940,7 @@
         "scripts/retag_and_seed.py:118",
         "scripts/retag_and_seed.py:149",
         "scripts/test_gemini_flatlay.py:86",
+        "scripts/test_hybrid_flatlay.py:69",
         "scripts/test_inspo_routes.py:121",
         "scripts/test_inspo_routes.py:183",
         "scripts/test_inspo_routes.py:197",
@@ -7091,6 +7095,7 @@
         "scripts/retag_and_seed.py:76",
         "scripts/retag_and_seed.py:118",
         "scripts/test_gemini_flatlay.py:86",
+        "scripts/test_hybrid_flatlay.py:69",
         "scripts/test_outfit_candidates.py:181",
         "scripts/test_persona_outfits.py:158",
         "scripts/test_persona_outfits.py:219",
@@ -7169,6 +7174,7 @@
       "readers": [
         "scripts/test_collage_quality.py:204",
         "scripts/test_gemini_flatlay.py:86",
+        "scripts/test_hybrid_flatlay.py:69",
         "scripts/test_inspo_routes.py:121",
         "scripts/test_outfit_candidates.py:181",
         "scripts/test_persona_outfits.py:158"

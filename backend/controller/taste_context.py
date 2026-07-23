@@ -882,7 +882,7 @@ class TasteContextMixin:
         change confirm / drift / expand (#108 steps 3-5).
 
         Fires on the cadence trigger (every 5th distilled session, dispatched
-        from `_trigger_distillation`). The LLM makes the JUDGEMENT call
+        from the final stage of `_run_session_end`). The LLM makes the JUDGEMENT call
         (confirm/drift/expand); the CODE makes the CAPABILITY call — whether the
         evidence is sufficient to actually rewrite the anchor. That split is the
         "capability is code, judgement is hers" discipline: a divergent direction

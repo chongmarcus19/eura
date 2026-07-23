@@ -4,15 +4,15 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "distilled_sessions.decisions_made is written and never read",
-      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/mira_controller.py:1981. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/mira_controller.py:2044. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "services/memory/distillation_service.py:268",
-        "possible arg-read: controller/mira_controller.py:1981"
+        "possible arg-read: controller/mira_controller.py:2044"
       ],
       "subject": "distilled_sessions.decisions_made",
       "candidate_only": true,
       "possible_arg_reads": [
-        "controller/mira_controller.py:1981"
+        "controller/mira_controller.py:2044"
       ]
     },
     {
@@ -102,19 +102,19 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "mart_events.user_id is written and never read",
-      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/bridge.py:127, api/routes/color_analysis.py:89, api/routes/hume.py:781 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/bridge.py:127, api/routes/color_analysis.py:89, api/routes/hume.py:874 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "api/routes/tracking.py:71",
         "possible arg-read: api/routes/bridge.py:127",
         "possible arg-read: api/routes/color_analysis.py:89",
-        "possible arg-read: api/routes/hume.py:781"
+        "possible arg-read: api/routes/hume.py:874"
       ],
       "subject": "mart_events.user_id",
       "candidate_only": true,
       "possible_arg_reads": [
         "api/routes/bridge.py:127",
         "api/routes/color_analysis.py:89",
-        "api/routes/hume.py:781",
+        "api/routes/hume.py:874",
         "api/routes/mart.py:98",
         "api/routes/mart.py:151",
         "api/routes/mart.py:168"
@@ -227,7 +227,7 @@
       "title": "raw_session_logs.camera_active is written and never read",
       "detail": "Written by coaching; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "controller/mira_controller.py:1538"
+        "controller/mira_controller.py:1601"
       ],
       "subject": "raw_session_logs.camera_active",
       "candidate_only": true,
@@ -239,7 +239,7 @@
       "title": "raw_session_logs.fsm_state is written and never read",
       "detail": "Written by coaching; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "controller/mira_controller.py:1538"
+        "controller/mira_controller.py:1601"
       ],
       "subject": "raw_session_logs.fsm_state",
       "candidate_only": true,

@@ -1182,10 +1182,11 @@ class TestConsultationGateAndCapture:
 
 
 class TestDistillationChainExtraction:
-    """The _trigger_distillation extension chains _extract_taste_identity after
+    """The session-end path chains _extract_taste_identity after
     distill_session_async when the new distilled count is 1-3. This test drives
-    the chain end-to-end with stubs so the wiring (closure, kwargs, short-circuit)
-    is exercised."""
+    the chain end-to-end with stubs so the wiring (kwargs, routing) is
+    exercised. Driven through the non-blocking entry point (`on_session_end`)
+    because that is the one that schedules rather than awaits."""
 
     def _make_controller(self, taste_identity=None):
         with (
@@ -1215,7 +1216,7 @@ class TestDistillationChainExtraction:
             "services.memory.distillation_service.distill_session_async",
             new_callable=AsyncMock,
         ) as mock_distill:
-            ctrl._trigger_distillation()
+            ctrl.on_session_end()
             # Drain the created task so we can assert on it
             import asyncio as _aio
 
@@ -1247,7 +1248,7 @@ class TestDistillationChainExtraction:
             "services.memory.distillation_service.distill_session_async",
             new_callable=AsyncMock,
         ):
-            ctrl._trigger_distillation()
+            ctrl.on_session_end()
             import asyncio as _aio
 
             pending = [t for t in _aio.all_tasks() if t is not _aio.current_task()]
@@ -1280,7 +1281,7 @@ class TestDistillationChainExtraction:
                 "services.memory.distillation_service.distill_session_async",
                 new_callable=AsyncMock,
             ):
-                ctrl._trigger_distillation()
+                ctrl.on_session_end()
                 pending = [t for t in _aio.all_tasks() if t is not _aio.current_task()]
                 await _aio.gather(*pending, return_exceptions=True)
             return ctrl
@@ -1307,13 +1308,20 @@ class TestDistillationChainExtraction:
 
 
 class TestSessionEndPathsDispatchIdentity:
-    """THE WIRING TEST the driven arc forced. The taste-identity dispatch lives
-    in a shared helper; BOTH session-end paths must call it. The live prod path
-    is on_session_end_async (hume.py `_finalize_session_end` calls THAT, not
-    _trigger_distillation) — if the dispatch isn't wired there, formation never
-    forms and review never fires for a real user, and every unit test that calls
-    _extract/_review directly still passes. Mutation check: delete either call
-    site and the matching test below fails."""
+    """THE WIRING TEST the driven arc forced, kept as the #107 regression pin.
+
+    #107: the taste-identity dispatch was reachable from only one of two
+    session-end codepaths. The live prod path is the awaited one — hume.py
+    `_finalize_session_end` calls `on_session_end_async` — so for every real
+    user formation never formed and review never fired, while every unit test
+    that called _extract/_review directly still passed.
+
+    Both entry points now run the SAME `_run_session_end`, so the dispatch
+    cannot be present on one and absent from the other. These tests assert that
+    from the outside: each public entry point, exercised end to end, must reach
+    the dispatch. Mutation check: drop the dispatch from `_run_session_end` and
+    BOTH tests below fail (which is the point — there is one place to drop it
+    from now, not two)."""
 
     def _make_controller(self):
         with (
@@ -1333,8 +1341,10 @@ class TestSessionEndPathsDispatchIdentity:
 
     @pytest.mark.asyncio
     async def test_on_session_end_async_dispatches_identity_after_distill(self):
-        """The LIVE prod path must run the dispatch. This is the exact gap the
-        arc caught: on_session_end_async distilled but never dispatched."""
+        """#107 REGRESSION PIN — a session ended via the LIVE path must write
+        taste identity. This is the exact gap the arc caught: the awaited entry
+        point distilled but never dispatched, so identity read 'frozen' because
+        nothing had ever written it."""
         ctrl = self._make_controller()
         ctrl.fsm.in_session_state["consultation_response"] = "effortless"
         ctrl._dispatch_taste_identity_after_distill = AsyncMock()
@@ -1352,8 +1362,9 @@ class TestSessionEndPathsDispatchIdentity:
         assert args[1] == "effortless"
 
     @pytest.mark.asyncio
-    async def test_sync_trigger_distillation_dispatches_identity_after_distill(self):
-        """The sync / timeout path shares the same helper."""
+    async def test_non_blocking_entry_dispatches_identity_after_distill(self):
+        """The non-blocking entry point (transport disconnect / 15-min timeout)
+        reaches the same dispatch, because it runs the same coroutine."""
         ctrl = self._make_controller()
         ctrl._dispatch_taste_identity_after_distill = AsyncMock()
 
@@ -1361,7 +1372,7 @@ class TestSessionEndPathsDispatchIdentity:
             "services.memory.distillation_service.distill_session_async",
             new_callable=AsyncMock,
         ):
-            ctrl._trigger_distillation()
+            ctrl.on_session_end()
             import asyncio as _aio
 
             pending = [t for t in _aio.all_tasks() if t is not _aio.current_task()]
@@ -1834,7 +1845,7 @@ class TestWrappedLLMJSONResponse:
 
 
 class TestMalformedConfidenceInDistillation:
-    """_trigger_distillation reads confidence from Tier 1 memory and does
+    """The session-end path reads confidence from Tier 1 memory and does
     `>= 0.85`. Before the fix this used a raw float() call that raised
     ValueError on a malformed DB JSON value, skipping distillation entirely.
     """
@@ -1878,11 +1889,11 @@ class TestMalformedConfidenceInDistillation:
         assert _safe_confidence({"confidence": "0.75"}) == 0.75
 
     @pytest.mark.asyncio
-    async def test_trigger_distillation_does_not_raise_on_malformed_confidence(self):
-        """Integration: the path that previously threw ValueError inside
-        _trigger_distillation must now complete and schedule the async task.
-        Async because _trigger_distillation calls asyncio.create_task, which
-        requires a running event loop."""
+    async def test_session_end_does_not_raise_on_malformed_confidence(self):
+        """Integration: the path that previously threw ValueError on session end
+        must now complete and schedule the async task. Async because the
+        non-blocking entry point calls asyncio.create_task, which requires a
+        running event loop."""
         ctrl = self._make_controller(confidence_value="not-a-number")
         with patch(
             "services.memory.distillation_service.distill_session_async",
@@ -1890,7 +1901,7 @@ class TestMalformedConfidenceInDistillation:
         ):
             # Pre-fix: this call raised ValueError because float("not-a-number")
             # propagated past the (ImportError, ModuleNotFoundError) except.
-            ctrl._trigger_distillation()
+            ctrl.on_session_end()
             # Let the scheduled task run and settle so warnings stay out of
             # the test report.
             import asyncio as _aio
