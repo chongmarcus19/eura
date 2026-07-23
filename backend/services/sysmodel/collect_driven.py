@@ -32,6 +32,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import re
 import sys
 import time
@@ -955,7 +956,21 @@ async def _run(user_id: str, arc: list[Session], seed: dict) -> DrivenRun:
 
 
 def collect(user_id: str = USER_PREFIX + "arc", arc: list[Session] | None = None) -> dict:
-    run = asyncio.run(_run(user_id, arc or ARC, SEED_PROFILE))
+    # Camera turns feed camera_sim's 1x1 stub frame. The scorer is monkeypatched to return the
+    # scripted read, but the fire-and-forget closet-ingest (CLOSET_INGEST_ENABLED, on by default) is
+    # NOT — it runs a REAL OpenAI vision call on that 1x1 stub, which the API rejects (400
+    # image_parse_error): six such errors per arc, plus the API cost, for output the arc never uses
+    # (coaching's cv_context comes from the scripted camera_result, not from ingest). Force it off for
+    # the run and restore after, so the arc measures taste/coaching without vision noise or spend.
+    _prev_ingest = os.environ.get("CLOSET_INGEST_ENABLED")
+    os.environ["CLOSET_INGEST_ENABLED"] = "0"
+    try:
+        run = asyncio.run(_run(user_id, arc or ARC, SEED_PROFILE))
+    finally:
+        if _prev_ingest is None:
+            os.environ.pop("CLOSET_INGEST_ENABLED", None)
+        else:
+            os.environ["CLOSET_INGEST_ENABLED"] = _prev_ingest
     return _summarise(run)
 
 
