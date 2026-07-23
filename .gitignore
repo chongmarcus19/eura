@@ -277,6 +277,9 @@ backend/data/clothing_images/*.jpg
 backend/data/clothing_images/*.png
 backend/data/items/*.jpg
 backend/data/items/*.png
+# Runtime image cache — written by api/routes/mart.py at request time, regenerates on demand.
+# Untracked in the same PR that added this line; 30 files rode into #435 as passengers.
+backend/data/mart_image_cache/
 
 # Database files
 *.db
