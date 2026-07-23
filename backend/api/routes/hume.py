@@ -395,6 +395,23 @@ _session_end_tasks: set = set()
 # Bounded so a hung/slow distillation LLM call can't leak the per-user controller.
 _SESSION_END_TIMEOUT_SEC = 30.0
 
+# Board #113 BUG 2. A sidecar drop is not, by itself, the end of a conversation.
+# Hume mints a fresh chatId on every reconnect, and the socket also flaps on
+# backgrounding / a network blip — so the drop we see here is very often the SAME
+# user, mid-sentence, about to reconnect. The live-session check below was the only
+# thing standing between that blip and a full teardown, and it raced the reconnect
+# handshake: the finalize task is scheduled the instant the old socket closes, and
+# the new one has not connected yet, so the check sees nobody and we end a session
+# the user is still in. That cancels whatever the controller has in flight — the
+# async shop search dies with cancelled=True and the products she just promised
+# ("let me pull a few options — one sec") never arrive — and evicts the controller,
+# so the reconnected turn answers from a blank one.
+#
+# So wait out a reconnect window before committing. The check then runs against a
+# settled world instead of racing. Cost is a delay on the genuine-hangup path, where
+# nothing is waiting on it (distillation is already detached). 0 disables the wait.
+_SESSION_END_GRACE_SEC = float(os.getenv("EURA_SESSION_END_GRACE_SEC", "10"))
+
 
 async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
     """Background session-end: distill the session + evict the per-user controller.
@@ -402,6 +419,8 @@ async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
     Runs AFTER transport cleanup (the WS finally removes the session first), so a
     slow/hung distillation never blocks disconnect or controller reuse. Guards:
 
+      - Waits _SESSION_END_GRACE_SEC first, so a reconnect blip is not read as a
+        hangup (board #113 BUG 2 — see that constant).
       - Skips entirely if the user still has a live sidecar — controllers are
         cached per user_id, so a reconnect overlap or a second device shares one
         controller; popping it would wipe that still-active session's in-session
@@ -414,8 +433,12 @@ async def _finalize_session_end(user_id: str, sidecar_session_id: str) -> None:
     Evicts in a finally so the controller is always freed once we commit to ending.
     Never raises — it's a detached background task.
     """
+    if _SESSION_END_GRACE_SEC > 0:
+        await asyncio.sleep(_SESSION_END_GRACE_SEC)
+
     # The disconnecting session was already removed from the manager before this
-    # task was scheduled, so any remaining connected session is a *different* one.
+    # task was scheduled, so any remaining connected session is a *different* one
+    # — including one that connected during the grace window above.
     if any(s.is_connected and s.user_id == user_id for s in sessions._sessions.values()):
         logger.info(f"[PIPELINE] stage=session_end | user={user_id} | skipped=another_live_session")
         return

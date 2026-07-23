@@ -102,19 +102,19 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "mart_events.user_id is written and never read",
-      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/bridge.py:127, api/routes/color_analysis.py:89, api/routes/hume.py:758 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/routes/bridge.py:127, api/routes/color_analysis.py:89, api/routes/hume.py:781 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "api/routes/tracking.py:71",
         "possible arg-read: api/routes/bridge.py:127",
         "possible arg-read: api/routes/color_analysis.py:89",
-        "possible arg-read: api/routes/hume.py:758"
+        "possible arg-read: api/routes/hume.py:781"
       ],
       "subject": "mart_events.user_id",
       "candidate_only": true,
       "possible_arg_reads": [
         "api/routes/bridge.py:127",
         "api/routes/color_analysis.py:89",
-        "api/routes/hume.py:758",
+        "api/routes/hume.py:781",
         "api/routes/mart.py:98",
         "api/routes/mart.py:151",
         "api/routes/mart.py:168"

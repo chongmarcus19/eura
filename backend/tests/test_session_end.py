@@ -36,9 +36,14 @@ class _FakeController:
 
 
 @pytest.fixture
-def clean_hume_state():
+def clean_hume_state(monkeypatch):
     """Snapshot + clear the module-global controller cache and session manager
-    so each test is isolated, then restore (the globals are shared process-wide)."""
+    so each test is isolated, then restore (the globals are shared process-wide).
+
+    Also zeroes the reconnect grace window so tests that are not ABOUT the window
+    don't sit through it. The reconnect tests set their own value.
+    """
+    monkeypatch.setattr(hume, "_SESSION_END_GRACE_SEC", 0.0)
     ctrl_snap = dict(hume._controllers)
     sess_snap = dict(hume.sessions._sessions)
     hume._controllers.clear()
@@ -105,3 +110,84 @@ async def test_finalize_times_out_and_still_evicts(clean_hume_state, monkeypatch
     await hume._finalize_session_end(uid, "chatid")  # wait_for times out, caught
 
     assert uid not in hume._controllers, "controller must be evicted even on distillation timeout"
+
+
+# --- board #113 BUG 2: a reconnect blip must not kill the in-flight shop search ------
+#
+# A REAL MiraController with a REAL in-flight background shop search, torn down by the
+# REAL _finalize_session_end. Only the FSM/distillation scaffolding is stubbed: the
+# fake's on_session_end_async calls the controller's own _drop_pending_shop, which is
+# verbatim what mira_controller.on_session_end_async does first (":487").
+
+
+def _shop_controller(monkeypatch, products, *, search_sec):
+    """A bare MiraController (no DB/FSM) carrying a live background shop search."""
+    import types
+
+    import services.mart.recommend as rec_mod
+    from controller.mira_controller import MiraController
+
+    async def reco(query, **kw):
+        await asyncio.sleep(search_sec)
+        return list(products)
+
+    monkeypatch.setattr(rec_mod, "recommend_products", reco)
+    c = MiraController.__new__(MiraController)
+    c._pending_shop = None
+    c.user_id = "u"
+    c.modality = "voice"
+    c.state = types.SimpleNamespace(shop_search_empty=False, conversation_history=[], session_id="ctrl-session-uuid")
+
+    async def _end():
+        # What the real on_session_end_async does to a pending search, and only that.
+        c._drop_pending_shop()
+
+    c.on_session_end_async = _end
+    c._fire_shop_search("navy field jacket", None, "")
+    return c
+
+
+_PICKS = [{"brand": "Taylor Stitch", "title": "Long Haul Jacket"}]
+
+
+async def test_reconnect_blip_keeps_the_in_flight_shop_search(clean_hume_state, monkeypatch):
+    """The bug: sidecar drops mid-search, Hume reconnects a moment later, and the
+    products the user was just promised never arrive because the drop was read as a
+    hangup. Reconnect lands INSIDE the grace window, so the session must survive."""
+    monkeypatch.setattr(hume, "_SESSION_END_GRACE_SEC", 0.30)
+    uid = "user-1"
+    ctrl = _shop_controller(monkeypatch, _PICKS, search_sec=0.60)
+    hume._controllers[uid] = ctrl
+
+    # The websocket endpoint's `finally` on a blip: schedule the finalize, socket gone.
+    finalize = asyncio.create_task(hume._finalize_session_end(uid, "chatid-a"))
+    # Hume reconnects with a fresh chatId — same user, same conversation.
+    await asyncio.sleep(0.05)
+    reconnected = hume.Session(session_id="chatid-b", user_id=uid)
+    reconnected.websocket = object()
+    hume.sessions._sessions["chatid-b"] = reconnected
+    await finalize
+
+    assert uid in hume._controllers, "a reconnect blip must not evict the controller mid-conversation"
+    products = await ctrl.await_pending_shop(timeout=2)
+    assert products and products[0]["brand"] == "Taylor Stitch", (
+        "the background shop search must survive a reconnect blip — cancelling it is what "
+        "made her say 'one sec' and then go silent (board #113 BUG 2)"
+    )
+
+
+async def test_real_hangup_still_ends_the_session_and_reclaims_the_search(clean_hume_state, monkeypatch):
+    """The other half: the grace window must not turn into 'never tear down'. No
+    reconnect arrives, so the session really does end — search cancelled, controller
+    evicted, exactly as before."""
+    monkeypatch.setattr(hume, "_SESSION_END_GRACE_SEC", 0.10)
+    uid = "user-1"
+    ctrl = _shop_controller(monkeypatch, _PICKS, search_sec=5.0)
+    hume._controllers[uid] = ctrl
+    task = ctrl._pending_shop["task"]
+
+    await hume._finalize_session_end(uid, "chatid-a")  # nobody reconnects
+
+    assert uid not in hume._controllers, "a real hangup must still evict the controller"
+    with pytest.raises(asyncio.CancelledError):
+        await task  # a real hangup must still reclaim the in-flight search
