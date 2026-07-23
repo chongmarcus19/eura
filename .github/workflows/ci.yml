@@ -89,7 +89,12 @@ jobs:
           python-version: "3.11"
 
       - name: Install ruff
-        run: pip install ruff>=0.8.0
+        # Pinned below 0.16 on purpose. `ruff format` output is version-dependent, and the install
+        # was unbounded (`>=0.8.0`), so it silently floated to whatever was newest. 0.16.0 changed
+        # Markdown formatting and turned five committed .md files "unformatted" overnight — failing
+        # every open PR's format check for a rule none of them touched. Matches the 0.15.x dev venv.
+        # Bump deliberately (and reformat under the new version) rather than letting a release do it.
+        run: pip install "ruff>=0.8.0,<0.16"
 
       - name: Ruff format check
         working-directory: backend
