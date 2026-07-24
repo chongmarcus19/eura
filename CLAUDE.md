@@ -156,6 +156,12 @@ brands and 2 un-vetted fit rules went live for eight days, and it wiped the acce
 from `e9bafbf` on the way in: `belts` went to **zero brands graph-wide**, so Eura stopped
 believing anyone made a belt.
 
+Every brand row also carries a `provenance` block (`backend/services/fashion/brand_provenance.py`):
+`source` (founder_authored | auto_imported | cc_generated | unvetted) plus `vetted_by`/`vetted_at`
+for the human pass. `brand_graph_merge` stamps every new row automatically — a brand cannot land
+unlabelled. All 105 pre-existing rows read `unvetted` on purpose; they are being re-vetted by hand
+(`python -m services.fashion.brand_provenance --list` is the worklist).
+
 Two guards now enforce **data travels alone**:
 - `.githooks/pre-commit` — refuses to commit either file unless you're on a
   `brand-graph-update-*` / `knowledge-rules-update-*` branch. Needs the one-time

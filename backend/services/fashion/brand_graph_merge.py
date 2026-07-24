@@ -10,6 +10,13 @@ an authored `eura_take` before it merges; a 'watch' brand (a known staple Eura j
 needs to recognize) merges with blank voice. Every record must also validate (schema)
 and not already be in the graph.
 
+PROVENANCE: because this is the one place automation writes the curated file, it is
+also the one place a new brand gets LABELLED — every record is stamped (see
+brand_provenance) on its way in, and assert_stamped is the last gate before the append.
+A brand cannot land here unlabelled, which is what made the 74 unvouched brands of
+f9a9192 indistinguishable from curated ones. Vetting is NOT recorded here: a row is
+written unvetted, and only a human's mark_vetted ever says otherwise.
+
   merge_staging()  batch: move every ready record; leave pending/invalid/dup behind.
   accept_brand()   one record: author its voice, then merge just it.
 
@@ -26,6 +33,15 @@ from pathlib import Path
 from typing import Any
 
 from services.fashion.brand_graph_schema import validate_entry
+from services.fashion.brand_provenance import (
+    DEFAULT_SOURCE,
+    FOUNDER,
+    assert_stamped,
+    is_vetted,
+    mark_vetted,
+    source_of,
+    stamp,
+)
 
 _DATA = Path(__file__).parent / "data"
 _STAGING = _DATA / "brand_graph_staging.jsonl"
@@ -40,6 +56,17 @@ _DROP_KEYS = frozenset(
 def _strip_metadata(rec: dict[str, Any]) -> dict[str, Any]:
     """Return the record with intake/vetting metadata removed (graph-shaped only)."""
     return {k: v for k, v in rec.items() if k not in _DROP_KEYS}
+
+
+def _graph_ready(rec: dict[str, Any], source: str | None) -> dict[str, Any]:
+    """Strip intake metadata and stamp provenance — the exact shape that lands in the
+    curated file. `source` overrides the label; without one, a record carrying a
+    human-authored `user_take` is founder_authored (a person wrote that text) and
+    everything else is DEFAULT_SOURCE. That is an observation about THIS record at
+    write time, not an inference about history."""
+    if source is None:
+        source = FOUNDER if str(rec.get("user_take", "")).strip() else DEFAULT_SOURCE
+    return stamp(_strip_metadata(rec), source)
 
 
 def _readiness(rec: dict[str, Any]) -> tuple[str, str]:
@@ -90,10 +117,12 @@ def merge_staging(
     graph_path: str | Path = _GRAPH,
     *,
     dry_run: bool = False,
+    source: str | None = None,
 ) -> dict[str, Any]:
     """Move every valid, non-duplicate staging record into the graph as KNOWN
     coverage (blank voice ok — vouching is separate). Leaves invalid/dup behind,
-    backs up the graph, strips vetting metadata. Returns a categorized report."""
+    backs up the graph, strips vetting metadata, stamps provenance (`source` labels
+    the whole batch; None labels per record). Returns a categorized report."""
     staging_path, graph_path = Path(staging_path), Path(graph_path)
     staging = _read_jsonl(staging_path)
     existing = _existing_slugs(graph_path)
@@ -108,7 +137,7 @@ def merge_staging(
             continue
         state, why = _readiness(rec)
         if state == "ready":
-            merged.append(_strip_metadata(rec))
+            merged.append(_graph_ready(rec, source))
             report["merged"].append(slug)
             existing.add(slug)  # guard against intra-batch duplicate slugs
         else:
@@ -116,6 +145,8 @@ def merge_staging(
             kept.append(rec)
 
     if merged and not dry_run:
+        for rec in merged:
+            assert_stamped(rec)  # last gate: nothing lands in the curated file unlabelled
         _backup(graph_path)
         with graph_path.open("a", encoding="utf-8") as f:
             for rec in merged:
@@ -159,11 +190,16 @@ def add_user_take(
     *,
     graph_path: str | Path = _GRAPH,
     force: bool = False,
+    vetted_by: str = "",
 ) -> dict[str, Any]:
     """Add YOUR (developer) take to a brand already in the graph (Case A). user_take
     is your personal POV — separate from eura_take (Eura's own opinion), which we
     never touch here. No-clobber: refuses to overwrite an existing user_take unless
-    force=True. Backs the file up, rewrites only the matched record."""
+    force=True. Backs the file up, rewrites only the matched record.
+
+    Pass `vetted_by` to also record this as a human vetting pass on the row — writing
+    your own POV onto a brand IS looking at it, and that is worth capturing while
+    you're here. Omitted, the row's vetted state is left untouched."""
     graph_path = Path(graph_path)
     records = _read_jsonl(graph_path)
     key = str(slug).strip().lower()
@@ -177,12 +213,14 @@ def add_user_take(
     _backup(graph_path)
     records[idx]["user_take"] = user_take
     _write_jsonl(graph_path, records)
+    if vetted_by.strip():
+        mark_vetted(key, vetted_by, graph_path=graph_path)
     return {"ok": True, "vouched": key, "case": "graph_update"}
 
 
-def merge_record(rec: dict[str, Any], *, graph_path: str | Path = _GRAPH) -> dict[str, Any]:
-    """Validate + dedup + strip + APPEND one ready record to the graph (Case C: a
-    brand vouched straight in, never staged). Backs up the graph first."""
+def merge_record(rec: dict[str, Any], *, graph_path: str | Path = _GRAPH, source: str | None = None) -> dict[str, Any]:
+    """Validate + dedup + strip + stamp + APPEND one ready record to the graph (Case C:
+    a brand vouched straight in, never staged). Backs up the graph first."""
     graph_path = Path(graph_path)
     res = validate_entry(rec)
     if res["errors"]:
@@ -190,9 +228,11 @@ def merge_record(rec: dict[str, Any], *, graph_path: str | Path = _GRAPH) -> dic
     slug = str(rec.get("brand", "")).strip().lower()
     if slug in _existing_slugs(graph_path):
         return {"ok": False, "reason": f"{slug!r} already in the graph"}
+    entry = _graph_ready(rec, source)
+    assert_stamped(entry)  # last gate: nothing lands in the curated file unlabelled
     _backup(graph_path)
     with graph_path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(_strip_metadata(rec), ensure_ascii=False) + "\n")
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     return {"ok": True, "merged": slug, "case": "new_merge"}
 
 
@@ -237,7 +277,10 @@ def list_brands(*, graph_path: str | Path = _GRAPH) -> list[dict[str, Any]]:
     """The names of brands in the graph, so you can pick one to add your take to.
     Flags whether each already has YOUR user_take (so you know what's left to vouch)
     and a one-line `tier` for context. Eura's eura_take is on every brand (she vets
-    them) — this list is about where YOUR POV is or isn't."""
+    them) — this list is about where YOUR POV is or isn't.
+
+    Also carries each row's provenance `source` and whether a human has vetted it, so
+    the same listing drives the by-hand vetting pass (see brand_provenance)."""
     out: list[dict[str, Any]] = []
     for rec in _read_jsonl(Path(graph_path)):
         out.append(
@@ -246,6 +289,8 @@ def list_brands(*, graph_path: str | Path = _GRAPH) -> list[dict[str, Any]]:
                 "full_name": rec.get("full_name"),
                 "tier": rec.get("tier"),
                 "has_user_take": bool(str(rec.get("user_take", "")).strip()),
+                "provenance": source_of(rec),
+                "vetted": is_vetted(rec),
             }
         )
     return out
