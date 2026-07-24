@@ -27,10 +27,23 @@ Prompt caching for Anthropic:
   cache_control: ephemeral to the stable prefix block. Turn 1 pays 1.25x input
   on the prefix (cache write); turns 2+ pay 0.10x on cache reads. ~75% input
   cost reduction across a 10-turn session.
+
+  That stable prefix carries a SECOND breakpoint at the core/conditional
+  boundary (docs/analysis/PROMPT_CACHE_THRASH.md, Option A). It is not one
+  block that is either warm or cold: `build_coaching_prompt()` appends all of
+  `_CORE_SECTIONS` before any conditional section, so the prefix is already
+  shaped [stable core][volatile tail] — 72% / 28% by tokens. With one
+  breakpoint, a section flip (camera opens, FSM leaves a coaching_ state) or a
+  reworded taste anchor rewrote all ~17.9k tokens; with two, it rewrites only
+  the 28% tail. Measured over a 15-session arc: 20% miss rate, $0.53 of thrash
+  per arc, of which this removes ~$0.38. Nothing moves — the rendered prompt is
+  byte-identical, only the marker placement changes, so recency weighting
+  (which is a property of token order) is untouched.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -50,6 +63,21 @@ _REQUEST_TIMEOUT = 30.0
 # SESSION CONTEXT block in build_coaching_prompt(). Used by the Anthropic
 # branch to split the system prompt for prefix caching.
 _SESSION_CONTEXT_MARKER = "\n\n---\n\nSESSION CONTEXT"
+
+# Separator build_coaching_prompt() joins prompt sections with. The core/conditional
+# breakpoint is derived by re-joining _CORE_SECTIONS the same way and matching that
+# string against the head of the cached prefix, so this has to stay in step with
+# `prompts.eura_coaching_system.build_coaching_prompt`.
+_SECTION_SEPARATOR = "\n\n---\n\n"
+
+# Label per cache_control block, keyed by how many blocks carry one. Two is the
+# coaching shape (core + conditional tail); one is the fallback. Anything else gets
+# positional labels — see _cache_prefix_hashes.
+_CACHE_BLOCK_LABELS = {1: ("prefix",), 2: ("core", "tail")}
+
+# Chars of sha256 kept per block on the [PIPELINE] line. 8 hex chars is plenty to
+# tell "this block changed" from "it didn't" across one arc.
+_PREFIX_HASH_CHARS = 8
 
 
 class PersonaClient:
@@ -102,8 +130,35 @@ class PersonaClient:
         return {"extra_body": {"google": {"thinking_config": {"thinking_budget": 0}}}}
 
     @staticmethod
+    def _core_section_body() -> str:
+        """The `_CORE_SECTIONS` half of a coaching prompt, joined exactly as the
+        prompt module joins it. "" when it can't be derived.
+
+        This is the one place `persona_client` reaches into the prompt module's
+        private names. It is a deliberate trade: the alternative — having
+        `build_coaching_prompt()` emit a marker constant at the boundary — is
+        cleaner but edits `prompts/eura_coaching_system.py`, which is on the
+        do-not-modify list because its section ORDER is load-bearing for recency
+        weighting. Reading the names costs nothing at the prompt module's end;
+        writing to it risks what she says.
+
+        The coupling's failure mode is quiet, which is the real hazard: rename
+        `_CORE_SECTIONS`, and this returns "" — the caller falls back to today's
+        single breakpoint, no error, no test failure, cost silently back to the
+        20%-miss baseline. `tests/test_persona_client_cache_split.py` is what
+        makes that loud; it asserts the split actually lands, not merely that the
+        code path is reachable.
+        """
+        try:
+            from prompts.eura_coaching_system import _CORE_SECTIONS, _PROMPT_SECTIONS
+        except Exception:  # pragma: no cover — import-time breakage, not a runtime path
+            logger.warning("cache split: prompts.eura_coaching_system core names unavailable")
+            return ""
+        return _SECTION_SEPARATOR.join(_PROMPT_SECTIONS[s] for s in _CORE_SECTIONS if s in _PROMPT_SECTIONS)
+
+    @staticmethod
     def _anthropic_system_blocks(system_message: str) -> list[dict]:
-        """Split the system prompt into a cached prefix + per-turn suffix.
+        """Split the system prompt into cached block(s) + a per-turn suffix.
 
         build_coaching_prompt() concatenates the stable personality content
         and a per-turn SESSION CONTEXT block separated by the marker
@@ -112,19 +167,66 @@ class PersonaClient:
         turn (transcript, items_mentioned_this_session, etc.) and would
         invalidate the cache if included in the cached block.
 
-        Falls back to caching the whole prompt if the marker isn't present
-        (caller used a non-coaching system prompt; cache hits are unlikely
-        but we don't lose the no-cache baseline).
+        The stable prefix is then split AGAIN at the core/conditional boundary,
+        so the three blocks are [always-on core][conditional tail][per-turn].
+        A conditional flip — camera opens and voice_mode drops, the FSM leaves a
+        coaching_ state, the taste anchor is reworded at session end — rewrites
+        the tail only; the 72% core stays warm. Both cached blocks are read
+        points, and a breakpoint only caches what is ABOVE it, so the core
+        breakpoint has to sit first. 2 of Anthropic's 4 breakpoints/request.
+
+        Two fallbacks, both degrading to today's behaviour rather than to
+        something worse:
+        - marker absent (non-coaching system prompt) → cache the whole thing.
+        - core body not a literal prefix of the stable half (a reorder, a rename,
+          a substitution that landed above the boundary) → one cached block, as
+          before. Never a mis-split.
         """
-        if _SESSION_CONTEXT_MARKER in system_message:
-            stable, volatile = system_message.split(_SESSION_CONTEXT_MARKER, 1)
+        if _SESSION_CONTEXT_MARKER not in system_message:
             return [
-                {"type": "text", "text": stable, "cache_control": {"type": "ephemeral"}},
-                {"type": "text", "text": _SESSION_CONTEXT_MARKER + volatile},
+                {"type": "text", "text": system_message, "cache_control": {"type": "ephemeral"}},
             ]
+
+        stable, volatile = system_message.split(_SESSION_CONTEXT_MARKER, 1)
+        volatile_block = {"type": "text", "text": _SESSION_CONTEXT_MARKER + volatile}
+
+        core = PersonaClient._core_section_body()
+        # `len(stable) > len(core)` guards the degenerate case where nothing
+        # conditional rendered: a second block would be empty, and an empty text
+        # block is rejected by the API.
+        if core and stable.startswith(core) and len(stable) > len(core):
+            return [
+                {"type": "text", "text": core, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": stable[len(core) :], "cache_control": {"type": "ephemeral"}},
+                volatile_block,
+            ]
+
         return [
-            {"type": "text", "text": system_message, "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": stable, "cache_control": {"type": "ephemeral"}},
+            volatile_block,
         ]
+
+    @staticmethod
+    def _cache_prefix_hashes(system_blocks: list[dict] | None) -> str:
+        """`core:1a2b3c4d,tail:5e6f7a8b` — sha256[:8] per cache_control block.
+
+        The instrument the analysis deferred (PROMPT_CACHE_THRASH.md §2): one
+        write in the measured arc (+2,136 tok) was unattributable because no
+        prefix hash was emitted anywhere. A hash that changed AND a non-zero
+        cache_write on the same line says which block was rebuilt and therefore
+        what moved it. With two blocks it has to be per-block — otherwise the
+        second breakpoint makes the system cheaper and less debuggable at once.
+        """
+        if not system_blocks:
+            return ""
+        cached = [b for b in system_blocks if b.get("cache_control")]
+        if not cached:
+            return ""
+        labels = _CACHE_BLOCK_LABELS.get(len(cached)) or tuple(f"b{i}" for i in range(len(cached)))
+        return ",".join(
+            f"{label}:{hashlib.sha256((b.get('text') or '').encode('utf-8')).hexdigest()[:_PREFIX_HASH_CHARS]}"
+            for label, b in zip(labels, cached)
+        )
 
     # 2026-05-27: Fix 14 — temperature variation. Coaching responses at 0.7
     # were nearly identical across sessions ("That's actually the sweet spot"
@@ -228,8 +330,9 @@ class PersonaClient:
                 "temperature": temperature,
                 "messages": [{"role": "user", "content": prompt}],
             }
-            if system_message is not None:
-                kwargs["system"] = self._anthropic_system_blocks(system_message)
+            system_blocks = self._anthropic_system_blocks(system_message) if system_message is not None else None
+            if system_blocks is not None:
+                kwargs["system"] = system_blocks
             # response_format is OpenAI-specific (e.g. {"type": "json_object"}).
             # Anthropic has no 1:1 equivalent on this client, so silently
             # falling through to plaintext parsing breaks the "drop-in
@@ -294,10 +397,16 @@ class PersonaClient:
                 if cache_info
                 else ""
             )
+            # Sits next to cache_write on purpose: the pair is the attribution. A
+            # non-zero write with a changed hash names the block that was rebuilt;
+            # a non-zero write with BOTH hashes unchanged means the cache expired
+            # rather than being invalidated, which is a different fix.
+            prefix_hashes = self._cache_prefix_hashes(system_blocks)
+            _hashes = f" | prefix_hash={prefix_hashes}" if prefix_hashes else ""
             logger.info(
                 f"[PIPELINE] stage=coaching_llm | task={self.task} | provider={self.provider} | "
                 f"model={model or self.model} | resp_chars={len(content)} | "
-                f"finish={finish_reason} | latency_ms={self.last_call_ms:.0f}{_cache}"
+                f"finish={finish_reason} | latency_ms={self.last_call_ms:.0f}{_cache}{_hashes}"
             )
             # The same numbers onto the turn record. cache_write next to the
             # per-turn prefix hash is the pair that proves or kills the mid-session
@@ -311,6 +420,7 @@ class PersonaClient:
                     "latency_ms": round(self.last_call_ms, 1),
                     "finish_reason": finish_reason,
                     "resp_chars": len(content),
+                    **({"prefix_hash": prefix_hashes} if prefix_hashes else {}),
                     **(
                         {
                             "cache_read": cache_info["cache_read"],

@@ -1,0 +1,328 @@
+"""
+The second cache breakpoint, and the guard that keeps it honest.
+
+`PersonaClient._anthropic_system_blocks` splits the cached prefix at the
+core/conditional boundary (docs/analysis/PROMPT_CACHE_THRASH.md, Option A) by
+matching a string it rebuilds from two PRIVATE names in the prompt module,
+`_CORE_SECTIONS` and `_PROMPT_SECTIONS`. That coupling is deliberate — the
+cleaner alternative (a marker constant emitted by `build_coaching_prompt`) edits
+`prompts/eura_coaching_system.py`, whose section order is load-bearing for
+recency weighting and is on the do-not-modify list.
+
+The coupling's failure mode is what this file exists for. If those names are
+renamed, or a section moves out of the core, or a substitution lands above the
+boundary, the `startswith` match stops matching and the split QUIETLY NO-OPS:
+no exception, no wrong output, just the single breakpoint again and roughly
+double the prefix cost, invisibly. That is strictly worse than never having
+split. So these tests assert the split actually LANDS on a real assembled
+prompt — three blocks, non-empty core, the size we think, the core surviving
+a conditional flip — rather than merely that the code path is reachable.
+
+If you renamed something in the prompt module and landed here: the split is now
+a no-op in production. Re-derive the boundary in `_core_section_body()`; do not
+delete the assertion.
+"""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from prompts.eura_coaching_system import build_coaching_prompt
+from services.llm.persona_client import _SESSION_CONTEXT_MARKER, PersonaClient
+
+# Anthropic allows 4 cache_control breakpoints per request; the coaching call uses 2.
+MAX_BREAKPOINTS = 4
+
+# Sonnet 4.6's minimum cacheable prefix is 2,048 tokens — below it, a breakpoint
+# silently does not cache (no error, `cache_creation_input_tokens: 0`). Asserting
+# tokens would mean a live count_tokens call, so this is a deliberately loose char
+# proxy: 16,000 chars is >2x the 2,048-token minimum at even a pessimistic
+# 4 chars/token, and ~3x below the ~50,000 chars the core actually measures. It
+# trips only if the core has been genuinely gutted.
+MIN_CORE_CHARS = 16_000
+
+# Measured 72% of the cached prefix (by tokens, and by chars with EURA_SHOP_ENABLED=true).
+# The whole saving is this ratio: at 72%, a conditional flip rewrites 28% instead of 100%.
+MIN_CORE_SHARE = 0.60
+
+_IDENTITY = {
+    "synthesized_anchor": "quiet-luxury minimalist — clean, understated, nothing loud",
+    "user_phrasing": ["simple but sharp", "nothing that looks like it's trying"],
+    "confidence": 0.72,
+}
+
+BASE_CTX = {
+    "transcript": "what should I wear to dinner tonight",
+    "modality": "voice",
+    "camera_active": False,
+    "camera_available": True,
+    "current_state": "idle",
+    "taste_identity": _IDENTITY,
+}
+
+
+def _prompt(**overlay) -> str:
+    # disable_knowledge_injection keeps this offline and deterministic. The knowledge
+    # and brand blocks render below the SESSION CONTEXT marker anyway, so they are not
+    # part of what is being split here.
+    return build_coaching_prompt({**BASE_CTX, **overlay}, disable_knowledge_injection=True)
+
+
+def _blocks(**overlay) -> list[dict]:
+    return PersonaClient._anthropic_system_blocks(_prompt(**overlay))
+
+
+def _cached(blocks: list[dict]) -> list[dict]:
+    return [b for b in blocks if b.get("cache_control")]
+
+
+# ---------------------------------------------------------------------------
+# The split lands — these are the tests that must fail loudly, not degrade
+# ---------------------------------------------------------------------------
+
+
+def test_core_section_body_is_derivable():
+    """The private-name coupling holds. Empty here = split is a silent no-op in prod."""
+    core = PersonaClient._core_section_body()
+    assert core, (
+        "_core_section_body() returned nothing — _CORE_SECTIONS / _PROMPT_SECTIONS could not "
+        "be read from prompts.eura_coaching_system. The second cache breakpoint is now a "
+        "no-op and prefix cost has silently doubled. Re-derive the boundary."
+    )
+
+
+def test_real_coaching_prompt_splits_into_three_blocks():
+    """[core][conditional tail][per-turn] on an actually-assembled coaching prompt."""
+    blocks = _blocks()
+
+    assert len(blocks) == 3, (
+        f"expected [core][tail][volatile], got {len(blocks)} block(s). The core body is no "
+        "longer a literal prefix of the cached half — a section moved, was renamed, or a "
+        "substitution now lands above the boundary. The split has fallen back to one "
+        "breakpoint and the thrash fix is inactive."
+    )
+    core, tail, volatile = blocks
+    assert core["text"], "core block is empty"
+    assert tail["text"], "conditional tail block is empty"
+    assert core["cache_control"] == {"type": "ephemeral"}
+    assert tail["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in volatile, "the per-turn block must never be cached"
+    assert volatile["text"].startswith(_SESSION_CONTEXT_MARKER)
+
+
+def test_core_block_clears_the_minimum_cacheable_prefix():
+    """Under Sonnet 4.6's 2,048-token floor a breakpoint caches nothing, silently."""
+    core = _blocks()[0]["text"]
+    assert len(core) >= MIN_CORE_CHARS, (
+        f"core block is {len(core):,} chars, under the {MIN_CORE_CHARS:,}-char floor. It may no "
+        "longer clear Sonnet 4.6's 2,048-token minimum cacheable prefix, in which case the "
+        "first breakpoint silently does not cache. Re-measure with scripts/cache_prefix_probe.py."
+    )
+
+
+def test_core_is_the_majority_of_the_cached_prefix():
+    """The saving IS this ratio — 72% measured. Below ~60% the fix stops paying."""
+    blocks = _blocks()
+    stable_chars = len(blocks[0]["text"]) + len(blocks[1]["text"])
+    share = len(blocks[0]["text"]) / stable_chars
+    assert share >= MIN_CORE_SHARE, (
+        f"core is only {share:.0%} of the cached prefix (was 72%). Sections have migrated from "
+        "_CORE_SECTIONS into the conditional tail, so a flip now rewrites more than it used to. "
+        "Re-run scripts/cache_prefix_probe.py and re-check the economics."
+    )
+
+
+def test_split_changes_no_bytes_of_the_prompt():
+    """Option A moves nothing. Concatenated blocks must equal the prompt exactly —
+    token order is what recency weighting is a property of."""
+    prompt = _prompt()
+    assert "".join(b["text"] for b in PersonaClient._anthropic_system_blocks(prompt)) == prompt
+
+
+def test_stays_within_the_breakpoint_budget():
+    assert len(_cached(_blocks())) <= MAX_BREAKPOINTS
+
+
+# ---------------------------------------------------------------------------
+# What the split buys: a conditional flip must not touch the core
+# ---------------------------------------------------------------------------
+
+
+def test_camera_flip_moves_only_the_tail():
+    """voice_mode drops when the camera opens — ranked #3 in the arc's write causes."""
+    off = PersonaClient._anthropic_system_blocks(_prompt(camera_active=False))
+    on = PersonaClient._anthropic_system_blocks(_prompt(camera_active=True))
+
+    assert off[0]["text"] == on[0]["text"], "camera flip rewrote the core block — no saving"
+    assert off[1]["text"] != on[1]["text"], "camera flip did not change the tail — check the fixture"
+
+
+def test_taste_identity_rewording_moves_only_the_tail():
+    """The dominant write cause in the measured arc: the anchor is substituted per
+    session, so this is the flip the breakpoint most needs to contain."""
+    a = PersonaClient._anthropic_system_blocks(_prompt())
+    b = PersonaClient._anthropic_system_blocks(
+        _prompt(taste_identity={**_IDENTITY, "synthesized_anchor": "workwear-leaning minimalist"})
+    )
+
+    assert a[0]["text"] == b[0]["text"], "a reworded taste anchor rewrote the core block"
+    assert a[1]["text"] != b[1]["text"], "the anchor did not reach the tail — check the fixture"
+
+
+def test_escalation_flip_moves_only_the_tail():
+    """Entering/leaving a coaching_* FSM state."""
+    idle = PersonaClient._anthropic_system_blocks(_prompt(current_state="idle"))
+    coaching = PersonaClient._anthropic_system_blocks(_prompt(current_state="coaching_outfit"))
+
+    assert idle[0]["text"] == coaching[0]["text"]
+    assert idle[1]["text"] != coaching[1]["text"]
+
+
+# ---------------------------------------------------------------------------
+# Fallbacks degrade to today's behaviour — never to a mis-split
+# ---------------------------------------------------------------------------
+
+
+def test_falls_back_to_one_breakpoint_when_core_is_underivable(monkeypatch):
+    """Renamed private names → single cached block, exactly as before Option A."""
+    monkeypatch.setattr(PersonaClient, "_core_section_body", staticmethod(lambda: ""))
+    blocks = _blocks()
+
+    assert len(blocks) == 2
+    assert blocks[0]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in blocks[1]
+
+
+def test_falls_back_when_core_is_no_longer_a_literal_prefix(monkeypatch):
+    """A reorder must not produce a split at the wrong place — it must produce no split."""
+    monkeypatch.setattr(PersonaClient, "_core_section_body", staticmethod(lambda: "NOT THE PROMPT HEAD"))
+    prompt = _prompt()
+    blocks = PersonaClient._anthropic_system_blocks(prompt)
+
+    assert len(blocks) == 2
+    assert "".join(b["text"] for b in blocks) == prompt
+
+
+def test_no_empty_block_when_nothing_conditional_renders(monkeypatch):
+    """Degenerate case: core == the whole stable half. An empty text block is
+    rejected by the API, so this must collapse to one cached block."""
+    stable = "CORE ONLY"
+    monkeypatch.setattr(PersonaClient, "_core_section_body", staticmethod(lambda: stable))
+    blocks = PersonaClient._anthropic_system_blocks(stable + _SESSION_CONTEXT_MARKER + "Mode: voice")
+
+    assert len(blocks) == 2
+    assert all(b["text"] for b in blocks)
+
+
+def test_non_coaching_prompt_still_caches_whole_thing():
+    blocks = PersonaClient._anthropic_system_blocks("a prompt with no session divider")
+    assert len(blocks) == 1
+    assert blocks[0]["cache_control"] == {"type": "ephemeral"}
+
+
+# ---------------------------------------------------------------------------
+# The prefix-hash instrument
+# ---------------------------------------------------------------------------
+
+
+def test_prefix_hashes_label_both_cached_blocks():
+    hashes = PersonaClient._cache_prefix_hashes(_blocks())
+    core_part, tail_part = hashes.split(",")
+
+    assert core_part.startswith("core:")
+    assert tail_part.startswith("tail:")
+    assert len(core_part.split(":")[1]) == 8
+    assert core_part.split(":")[1] != tail_part.split(":")[1]
+
+
+def test_prefix_hash_pins_the_block_that_moved():
+    """The whole point of hashing BOTH: a write on the arc log must say which
+    block was rebuilt. Same core hash + changed tail hash = a cheap tail write."""
+    off = PersonaClient._cache_prefix_hashes(PersonaClient._anthropic_system_blocks(_prompt(camera_active=False)))
+    on = PersonaClient._cache_prefix_hashes(PersonaClient._anthropic_system_blocks(_prompt(camera_active=True)))
+
+    assert off.split(",")[0] == on.split(",")[0], "core hash moved on a camera flip"
+    assert off.split(",")[1] != on.split(",")[1], "tail hash did not move on a camera flip"
+
+
+def test_prefix_hash_is_stable_for_an_identical_prompt():
+    assert PersonaClient._cache_prefix_hashes(_blocks()) == PersonaClient._cache_prefix_hashes(_blocks())
+
+
+def test_prefix_hash_labels_a_single_cached_block():
+    blocks = PersonaClient._anthropic_system_blocks("no divider here")
+    assert PersonaClient._cache_prefix_hashes(blocks).startswith("prefix:")
+
+
+@pytest.mark.parametrize("blocks", [None, [], [{"type": "text", "text": "x"}]])
+def test_prefix_hash_empty_when_nothing_is_cached(blocks):
+    assert PersonaClient._cache_prefix_hashes(blocks) == ""
+
+
+# ---------------------------------------------------------------------------
+# The reader on the other end of the instrument
+#
+# scripts/cache_thrash_audit.py parses the [PIPELINE] line. rich hard-wraps that
+# line at the terminal width — mid-token — and the audit's unwrap() rejoins the
+# pieces with a space, so a real log arrives as "core:16a123b7,tai l:90a4a5df".
+# A parser that stops at the first whitespace reads a truncated payload, drops
+# the tail hash, and reports core-only moves forever: an instrument that is
+# confidently wrong. That is a silent failure, so it gets a test.
+# ---------------------------------------------------------------------------
+
+
+def _audit_module():
+    import importlib.util
+
+    path = Path(__file__).parent.parent / "scripts" / "cache_thrash_audit.py"
+    spec = importlib.util.spec_from_file_location("cache_thrash_audit", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_LINE = (
+    "[PIPELINE] stage=coaching_llm | task=persona_response | provider=anthropic | "
+    "model=claude-sonnet-4-6 | resp_chars=120 | finish=end_turn | latency_ms=2300 | "
+    "cache_read=17900 | cache_write=0 | input_tok=1200"
+)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "core:16a123b7,tail:90a4a5df",  # unwrapped
+        "core:16a123b7,tai l:90a4a5df",  # wrapped mid-label
+        "core:16a1 23b7,tail:90a4a5df",  # wrapped mid-hex
+        # A level-less line (bare timestamp) rejoined onto the end of the record.
+        # Seen once in a real 51-call arc; an anchored regex dropped the whole call.
+        "core:16a123b7,tail:90a4a5df [07/23/2026 14:22:31] next record",
+    ],
+)
+def test_audit_recovers_both_hashes_through_log_wrapping(payload):
+    audit = _audit_module()
+    match = audit._CALL.search(f"{_LINE} | prefix_hash={payload}")
+
+    assert match, "audit stopped matching the [PIPELINE] line"
+    assert audit._split_hashes(match["hashes"]) == {"core": "16a123b7", "tail": "90a4a5df"}
+
+
+def test_audit_still_parses_a_log_from_before_the_instrument():
+    """Old arc logs carry no prefix_hash — they must audit, minus attribution."""
+    audit = _audit_module()
+    match = audit._CALL.search(_LINE)
+
+    assert match and int(match["read"]) == 17900
+    assert audit._split_hashes(match["hashes"]) == {}
+
+
+def test_audit_names_the_block_that_moved():
+    audit = _audit_module()
+    prev = {"hashes": {"core": "aaaaaaaa", "tail": "bbbbbbbb"}}
+
+    assert audit._moved_blocks({"hashes": {"core": "aaaaaaaa", "tail": "cccccccc"}}, prev) == ["tail"]
+    assert audit._moved_blocks({"hashes": {"core": "dddddddd", "tail": "bbbbbbbb"}}, prev) == ["core"]
+    assert audit._moved_blocks({"hashes": {}}, prev) == []

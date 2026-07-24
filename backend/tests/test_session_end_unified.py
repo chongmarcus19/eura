@@ -345,6 +345,15 @@ class TestBoundaryClaimedOnce:
         import warnings
 
         ctrl = _make_controller()
+        # Flush orphans the process is ALREADY carrying before opening the
+        # recording window. gc.collect() is process-global: an un-awaited
+        # AsyncMock coroutine left behind by any earlier test (e.g.
+        # test_rejection_extraction's fire-and-forget mocks) would otherwise be
+        # collected inside the window below and reported as this test's leak.
+        # Whether that happened depended on allocation timing, so the failure
+        # moved around as unrelated test files were added — pairing this file
+        # with tests/test_rejection_extraction.py reproduces it directly.
+        gc.collect()
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             ctrl.on_session_end()  # no running loop; must not raise

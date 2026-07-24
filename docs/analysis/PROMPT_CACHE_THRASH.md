@@ -147,6 +147,40 @@ this invariant and should become a test.
 alternative — a marker constant emitted by `build_coaching_prompt()` — is cleaner but touches the
 coaching-prompt lane, so it needs an explicit ask. Recommend starting with the client-side split.
 
+#### Shipped, and what it actually measured
+
+Landed in `services/llm/persona_client._anthropic_system_blocks` (zero prompt-module edits), with
+the deferred prefix-hash instrument alongside it. Re-measured on a second driven arc, 15 sessions
+/ 51 coaching calls, `EURA_SHOP_ENABLED=true`:
+
+| | baseline arc | with 2nd breakpoint |
+|---|---:|---:|
+| miss rate | 20% (10/51) | 25% (13/51) |
+| avg tokens rewritten per write | ~16,986 | **5,692** (4,664 excl. cold start) |
+| thrash tax | $0.5307 | **$0.1931** |
+| per session | $0.0354 | **$0.0129** |
+
+**$0.0354 → $0.0129/session — 64% removed, against a projected 72%.** The mechanism hit its
+number; the headline missed it. Per *write* the saving is 73%, dead on the projection — but this
+arc took 13 writes to the baseline's 10, so more cheap writes ate part of the win. The extra
+flips are most likely the five commerce sections `EURA_SHOP_ENABLED=true` adds to the conditional
+tail (the baseline arc's flag state is not recorded), not a regression: no write on either arc is
+attributable to the core.
+
+A same-arc counterfactual removes the cross-run config question entirely. Every write turn shows
+`cache_read=12,911` — the core being read, not rewritten. Had those same 13 writes hit a single
+breakpoint, they would have rewritten the whole prefix: **$1.7422 → $1.2077 of input on this arc,
+$0.5345 saved (31% of total input spend).** Each write rewrote 32% of the prefix, against the 28%
+predicted.
+
+The instrument settles attribution outright: across all 51 calls there is exactly **one** core
+hash (`16a123b7`) and 13 distinct tail hashes, and all 12 non-cold writes report `tail block
+rebuilt`. The stable half never moved once. `cache_thrash_audit.py` now reads `prefix_hash` and
+names the block, so the "unexplained +2,136" class of finding above is no longer possible.
+
+Latency is unchanged, as predicted — write turns ran 41 ms *faster* than hit turns, which is
+noise. This was never a latency problem.
+
 ### Option B — move volatile sections below the split — **high risk, do not start here**
 
 Relocating `taste_identity` and the commerce sections into the volatile SESSION CONTEXT region

@@ -44,12 +44,30 @@ _CALL = re.compile(
     r"cache_read=(?P<read>\d+)\s*\|\s*"
     r"cache_write=(?P<write>\d+)\s*\|\s*"
     r"input_tok=(?P<input>\d+)"
+    # Optional group: emitted only since the second breakpoint landed. A log from
+    # before it must still audit — just without per-block attribution.
+    #
+    # `.*` to end of record, NOT `\S+`: rich hard-wraps mid-token and `unwrap()`
+    # rejoins with a space, so a real line arrives as "core:16a123b7,tai l:90a4a5df".
+    # `\S+` would match "core:16a123b7,tai", silently drop the tail hash, and leave
+    # attribution reporting core-only moves forever. prefix_hash is the last field
+    # on the line, so taking the remainder and stripping whitespace is exact —
+    # the payload contains no legitimate spaces.
+    # Deliberately unanchored and loose: `unwrap()` can rejoin a foreign fragment
+    # (a bare timestamped line that carries no level token) onto the end of this
+    # record, so anchoring with `$` drops the whole call. `_split_hashes` does the
+    # real extraction — it pulls label:hash pairs out and ignores everything else.
+    r"(?:\s*\|\s*prefix_hash=(?P<hashes>.*))?"
 )
 _ASSEMBLY = re.compile(
     r"stage=prompt_assembly \| handler=(?P<handler>\S+) \| chars=(?P<chars>\d+) \| "
     r"has_taste_identity=(?P<ti>\w+)"
 )
 _SESSION = re.compile(r"Initialized MiraController for user \S+ session \w+")
+# One cached block's label + digest, e.g. "core:16a123b7". 8 hex chars is what
+# persona_client._PREFIX_HASH_CHARS emits; the leading letter keeps a clock
+# fragment like "14:22:31" from being read as a label.
+_HASH_PAIR = re.compile(r"([A-Za-z]\w*):([0-9a-f]{8})")
 
 
 def unwrap(path: Path) -> list[str]:
@@ -63,6 +81,34 @@ def unwrap(path: Path) -> list[str]:
         elif records:
             records[-1] += " " + line.strip()
     return records
+
+
+def _split_hashes(raw: str | None) -> dict[str, str]:
+    """`core:1a2b3c4d,tail:5e6f7a8b` -> {"core": "1a2b3c4d", "tail": "5e6f7a8b"}.
+
+    Two hazards, both seen in real arc logs:
+      - rich hard-wraps mid-token and `unwrap()` rejoins with a space, so the
+        payload arrives as "core:16a123b7,tai l:d3b082be". Strip whitespace first.
+      - a foreign fragment can be rejoined after the payload. So this MATCHES
+        label:hash pairs rather than splitting the remainder — anything that is
+        not `<word>:<8 hex>` is ignored instead of corrupting a hash.
+    """
+    if not raw:
+        return {}
+    return dict(_HASH_PAIR.findall(re.sub(r"\s+", "", raw)))
+
+
+def _moved_blocks(row: dict, prev: dict) -> list[str]:
+    """Which cached blocks were rebuilt between two calls.
+
+    With one breakpoint, "a write happened" was the whole story and the cause had
+    to be inferred from token deltas. With two, the hashes say which half moved —
+    `tail` is the cheap 28% rewrite the breakpoint exists to produce; `core` is
+    the expensive one and means something invalidated the stable half.
+    """
+    if not row.get("hashes") or not prev.get("hashes"):
+        return []
+    return [k for k, v in row["hashes"].items() if prev["hashes"].get(k, v) != v]
 
 
 def parse(path: Path) -> list[dict]:
@@ -91,6 +137,7 @@ def parse(path: Path) -> list[dict]:
                     "write": int(c["write"]),
                     "input": int(c["input"]),
                     "latency_ms": int(c["latency"]),
+                    "hashes": _split_hashes(c["hashes"]),
                     **pending,
                 }
             )
@@ -174,6 +221,10 @@ def attribution(rows: list[dict]) -> None:
                     bits.append(f"handler ->{r.get('handler')}")
                 if r["session"] != prev["session"]:
                     bits.append("new session")
+                # Self-attributing since the prefix-hash instrument landed: the
+                # block name comes off the log line instead of being inferred.
+                if moved := _moved_blocks(r, prev):
+                    bits.insert(0, f"{'+'.join(moved)} block rebuilt")
                 note = "  <- " + ("; ".join(bits) if bits else "NO gate flip (prefix content changed)")
         kind = "WRITE" if r["write"] else "hit"
         print(
