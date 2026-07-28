@@ -229,6 +229,72 @@ def test_augment_passes_through_when_no_local(monkeypatch):
     assert aug("q", None, 10, 0, max_price=None) == [serp_row]
 
 
+# --- instrumentation: shopify_local counters in the per-need diag ---------------------------
+
+
+def _serp_dict(pid, title, source, url):
+    return {
+        "product_id": pid,
+        "title": title,
+        "brand": "Nordstrom",
+        "price": "$120.00",
+        "currency": "USD",
+        "image_url": "",
+        "product_url": url,
+        "source": source,
+        "rating": None,
+        "reviews": None,
+        "extensions": [],
+        "immersive_token": "",
+    }
+
+
+def _run_build_feed(monkeypatch, flag, local_rows):
+    import asyncio
+
+    import services.shopify.query as q
+    from services.mart.harness.feed import build_feed
+
+    monkeypatch.setattr(config, "SHOPIFY_LOCAL_INDEX_ENABLED", flag)
+    monkeypatch.setattr(q, "query_local_products", lambda spec, **kw: [dict(r) for r in local_rows])
+
+    def fake_search(query, brands, max_results, offset=0, *, max_price=None, **kw):
+        return [_serp_dict("serp1", "Navy Merino Crewneck Sweater", "nordstrom.com", "https://nordstrom.com/x")]
+
+    need = _spec(query="navy merino crewneck sweater", gender="men")
+    return asyncio.run(build_feed([need], "raw_serpapi", search_fn=fake_search, with_taste=False, diagnostics=True))
+
+
+def test_per_need_diag_omits_shopify_local_when_flag_off(monkeypatch):
+    res = _run_build_feed(monkeypatch, False, [])
+    assert all("shopify_local" not in row for row in res["per_need"])  # byte-identical per_need when OFF
+
+
+def test_per_need_diag_carries_shopify_local_when_flag_on(monkeypatch):
+    local = _serp_dict(
+        "shopify_stussy_1", "Stüssy Merino Crewneck Sweater", "Stüssy", "https://www.stussy.com/products/x"
+    )
+    res = _run_build_feed(monkeypatch, True, [local])
+    rows = [row for row in res["per_need"] if "shopify_local" in row]
+    assert rows, "per_need row should carry shopify_local when the flag ran"
+    counter = rows[0]["shopify_local"]
+    assert counter["injected"] >= 1 and counter["survived"] >= 1
+
+
+# --- sync exit-code threshold (CD board id 10) ---------------------------------------------
+
+
+def test_sync_exit_code_threshold():
+    from scripts.sync_shopify_products import _exit_code
+
+    assert _exit_code(0, 6572) == 0  # all good
+    assert _exit_code(1, 5000) == 0  # one transient brand failure — tolerated
+    assert _exit_code(2, 5000) == 0  # two — still tolerated
+    assert _exit_code(3, 5000) == 1  # three of eight is systemic → red X
+    assert _exit_code(0, 0) == 1  # nothing synced (DB unreachable) → red X
+    assert _exit_code(1, 0) == 1  # nothing synced dominates
+
+
 # --- query filters (guarded DB integration) ------------------------------------------------
 
 _TEST_STORE = "https://unit-test.example.invalid"
@@ -293,24 +359,19 @@ def test_query_filters_category_gender_price_color(local_db):
         _insert(cur, now, shopify_id=4, category="sweater", gender="men", colors=("olive",), price_cents=15000)
         _insert(cur, now, shopify_id=5, category="sweater", gender="men", colors=("navy",), price_cents=90000)
 
-    def ids(rows):
-        return {r["product_id"] for r in rows}
+    # High limit so real local_products rows (this points at a shared DB in dev) can't push the
+    # test rows past the LIMIT; the _TEST_STORE filter then isolates our fixtures.
+    def test_rows(spec):
+        return {
+            r["product_url"].rsplit("/", 1)[1]
+            for r in query_local_products(spec, gender="men", max_price=500, limit=100000)
+            if _TEST_STORE.split("//")[1] in r["product_url"]
+        }
 
     # category=sweater + men + <= $500: excludes jacket(2), women(3), over-budget(5)
-    spec = _spec(query="navy sweater", gender="men")
-    rows = [
-        r
-        for r in query_local_products(spec, gender="men", max_price=500)
-        if _TEST_STORE.split("//")[1] in r["product_url"]
-    ]
-    got = {r["product_url"].rsplit("/", 1)[1] for r in rows}
-    assert got == {"1", "4"}  # unisex-less men's sweaters in budget, any color
-
+    assert test_rows(_spec(query="navy sweater", gender="men")) == {"1", "4"}  # any color, in budget
     # explicit color=navy also drops the olive one (4)
-    spec_navy = _spec(query="navy sweater", color="navy", gender="men")
-    rows = query_local_products(spec_navy, gender="men", max_price=500)
-    got = {r["product_url"].rsplit("/", 1)[1] for r in rows if _TEST_STORE.split("//")[1] in r["product_url"]}
-    assert got == {"1"}
+    assert test_rows(_spec(query="navy sweater", color="navy", gender="men")) == {"1"}
 
 
 def test_query_returns_empty_without_garment(local_db):

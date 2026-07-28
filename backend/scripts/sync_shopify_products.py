@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import time
 from datetime import datetime, timezone
@@ -39,6 +40,12 @@ _PAGE_LIMIT = 250
 _MAX_PAGES = 40  # 10k products/store ceiling — a backstop against an endless paginator
 _REQUEST_TIMEOUT = 20
 _PAGE_DELAY_SEC = 0.5  # polite pacing between page fetches
+
+# Fail-loudly threshold (CD board id 10): a run red-Xes only on SYSTEMIC failure — 3+ brands
+# errored, or nothing synced at all (DB unreachable). One or two transient brand 503s are
+# logged and tolerated (exit 0) so a single flaky store doesn't cry wolf; 3 of 8 is no longer
+# transient, and a silent multi-brand outage is exactly what GitHub Actions visibility is for.
+_FAIL_BRAND_THRESHOLD = 3
 
 _UPSERT_COLUMNS = [
     "shopify_id",
@@ -135,11 +142,14 @@ def _mark_stale_unavailable(cursor, brand: ShopifyBrand, run_ts: datetime) -> in
     return cursor.rowcount
 
 
-def sync(brands: list[ShopifyBrand], *, dry_run: bool = False) -> int:
+def sync(brands: list[ShopifyBrand], *, dry_run: bool = False) -> dict:
+    """Sync each brand; per-brand errors are isolated. Returns
+    {errors, synced, brands, summary} — `summary` is one dict per brand for the run report."""
     run_ts = datetime.now(timezone.utc)
     conn = None if dry_run else psycopg2.connect(**DATABASE_CONFIG, cursor_factory=RealDictCursor)
     total_synced = 0
     errors = 0
+    summary: list[dict] = []
     try:
         for brand in brands:
             t0 = time.monotonic()
@@ -155,6 +165,16 @@ def sync(brands: list[ShopifyBrand], *, dry_run: bool = False) -> int:
                         time.monotonic() - t0,
                     )
                     total_synced += len(rows)
+                    summary.append(
+                        {
+                            "brand": brand.key,
+                            "fetched": len(raw),
+                            "kept": len(rows),
+                            "marked": 0,
+                            "ok": True,
+                            "secs": round(time.monotonic() - t0, 1),
+                        }
+                    )
                     continue
                 cursor = conn.cursor()
                 written = _upsert_rows(cursor, rows, run_ts)
@@ -169,16 +189,67 @@ def sync(brands: list[ShopifyBrand], *, dry_run: bool = False) -> int:
                     marked,
                     time.monotonic() - t0,
                 )
+                summary.append(
+                    {
+                        "brand": brand.key,
+                        "fetched": len(raw),
+                        "kept": written,
+                        "marked": marked,
+                        "ok": True,
+                        "secs": round(time.monotonic() - t0, 1),
+                    }
+                )
             except Exception as e:  # one brand's failure must not abort the whole run
                 errors += 1
                 if conn is not None:
                     conn.rollback()
                 logger.error("%s: sync failed — %s", brand.key, e)
+                summary.append(
+                    {
+                        "brand": brand.key,
+                        "fetched": 0,
+                        "kept": 0,
+                        "marked": 0,
+                        "ok": False,
+                        "secs": round(time.monotonic() - t0, 1),
+                        "error": str(e),
+                    }
+                )
     finally:
         if conn is not None:
             conn.close()
     logger.info("sync complete: %d products across %d brand(s), %d error(s)", total_synced, len(brands), errors)
-    return errors
+    return {"errors": errors, "synced": total_synced, "brands": len(brands), "summary": summary}
+
+
+def _exit_code(errors: int, synced: int) -> int:
+    """Systemic-failure gate (CD board id 10): red-X only when 3+ brands errored, or nothing
+    synced at all. 1-2 transient brand failures are tolerated (exit 0)."""
+    return 1 if (errors >= _FAIL_BRAND_THRESHOLD or synced == 0) else 0
+
+
+def _write_step_summary(result: dict) -> None:
+    """Write a per-brand markdown table to GITHUB_STEP_SUMMARY when running in Actions, so the
+    outcome is legible on the run page without opening logs. No-op elsewhere."""
+    path = os.getenv("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    lines = [
+        "### Shopify local index sync",
+        f"**{result['synced']} products** across {result['brands']} brand(s) · "
+        f"**{result['errors']} error(s)** (fail threshold: {_FAIL_BRAND_THRESHOLD})",
+        "",
+        "| brand | fetched | kept | marked-unavail | ok | secs |",
+        "|---|--:|--:|--:|:-:|--:|",
+    ]
+    for r in result["summary"]:
+        ok = "✅" if r["ok"] else "❌"
+        lines.append(f"| {r['brand']} | {r['fetched']} | {r['kept']} | {r['marked']} | {ok} | {r['secs']} |")
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+    except OSError as e:  # never let a summary-write failure affect the run's exit code
+        logger.warning("could not write GITHUB_STEP_SUMMARY: %s", e)
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -199,7 +270,18 @@ def main(argv: list[str]) -> int:
         brands = [BRANDS_BY_KEY[k] for k in keys]
     else:
         brands = BRANDS
-    return sync(brands, dry_run=args.dry_run)
+
+    result = sync(brands, dry_run=args.dry_run)
+    _write_step_summary(result)
+    errors, synced = result["errors"], result["synced"]
+    code = _exit_code(errors, synced)
+    if code:
+        logger.error(
+            "SYNC FAILED (exit 1): %d/%d brand(s) errored, %d products synced", errors, result["brands"], synced
+        )
+    elif errors:
+        logger.warning("%d brand(s) failed but under the fail threshold (exit 0); synced %d products", errors, synced)
+    return code
 
 
 if __name__ == "__main__":

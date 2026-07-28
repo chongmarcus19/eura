@@ -237,6 +237,11 @@ async def build_feed(
                 "rules_applied": rules.get("applied") or [],
                 "fit_suppressed_by_taste": rules.get("fit_suppressed_by_taste") or [],
                 **heavy,
+                # Shopify Local Index (board #1): the per-need injected/survived counts, so the
+                # report can separate gate-filtered from lost-on-merit. Present ONLY when the
+                # feature ran (run_spec sets counters["shopify_local"] under the flag), so the
+                # flag-OFF per_need row — which prod persists to Mart.state ledger — is byte-identical.
+                **({"shopify_local": counters["shopify_local"]} if counters.get("shopify_local") else {}),
             }
         )
         for p in picks:

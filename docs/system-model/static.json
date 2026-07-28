@@ -7586,12 +7586,12 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "scripts/sync_shopify_products.py:130",
-        "tests/test_shopify_local_index.py:260"
+        "scripts/sync_shopify_products.py:137",
+        "tests/test_shopify_local_index.py:326"
       ],
       "readers": [
-        "scripts/sync_shopify_products.py:130",
-        "tests/test_shopify_local_index.py:347"
+        "scripts/sync_shopify_products.py:137",
+        "tests/test_shopify_local_index.py:408"
       ],
       "select_star": [
         "tests/test_shopify_local_index.py"
@@ -7604,7 +7604,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:260"
+        "tests/test_shopify_local_index.py:326"
       ],
       "readers": [],
       "select_star": [
@@ -7618,7 +7618,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:260"
+        "tests/test_shopify_local_index.py:326"
       ],
       "readers": [],
       "select_star": [
@@ -7632,7 +7632,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:260"
+        "tests/test_shopify_local_index.py:326"
       ],
       "readers": [],
       "select_star": [
@@ -7670,7 +7670,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:260"
+        "tests/test_shopify_local_index.py:326"
       ],
       "readers": [],
       "select_star": [
@@ -7720,7 +7720,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:260"
+        "tests/test_shopify_local_index.py:326"
       ],
       "readers": [],
       "select_star": [
@@ -7746,7 +7746,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:260"
+        "tests/test_shopify_local_index.py:326"
       ],
       "readers": [],
       "select_star": [
@@ -7760,10 +7760,10 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:260"
+        "tests/test_shopify_local_index.py:326"
       ],
       "readers": [
-        "tests/test_shopify_local_index.py:260"
+        "tests/test_shopify_local_index.py:326"
       ],
       "select_star": [
         "tests/test_shopify_local_index.py"
@@ -7788,15 +7788,15 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:260"
+        "tests/test_shopify_local_index.py:326"
       ],
       "readers": [
-        "scripts/sync_shopify_products.py:130",
-        "tests/test_shopify_local_index.py:249",
-        "tests/test_shopify_local_index.py:254",
-        "tests/test_shopify_local_index.py:260",
-        "tests/test_shopify_local_index.py:338",
-        "tests/test_shopify_local_index.py:347"
+        "scripts/sync_shopify_products.py:137",
+        "tests/test_shopify_local_index.py:315",
+        "tests/test_shopify_local_index.py:320",
+        "tests/test_shopify_local_index.py:326",
+        "tests/test_shopify_local_index.py:399",
+        "tests/test_shopify_local_index.py:408"
       ],
       "select_star": [
         "tests/test_shopify_local_index.py"
@@ -7809,10 +7809,10 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:260"
+        "tests/test_shopify_local_index.py:326"
       ],
       "readers": [
-        "scripts/sync_shopify_products.py:130"
+        "scripts/sync_shopify_products.py:137"
       ],
       "select_star": [
         "tests/test_shopify_local_index.py"
@@ -7837,7 +7837,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:260"
+        "tests/test_shopify_local_index.py:326"
       ],
       "readers": [],
       "select_star": [
@@ -7851,7 +7851,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "scripts/sync_shopify_products.py:130"
+        "scripts/sync_shopify_products.py:137"
       ],
       "readers": [],
       "select_star": [

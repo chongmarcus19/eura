@@ -1,0 +1,8 @@
+# Minimal deps for the standalone Shopify sync (scripts/sync_shopify_products.py) on a bare
+# GitHub Actions runner (.github/workflows/shopify-sync.yml). The sync's whole import chain
+# touches ONLY these — garment_vocab is regex-only, utils.config is a leaf, and query.py/
+# closet_db are never imported (the sync uses psycopg2 directly). No torch / CV stack.
+# Constraints match backend/requirements.txt for prod parity.
+psycopg2-binary>=2.9.0
+python-dotenv>=1.0.0
+requests>=2.32.0
