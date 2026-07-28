@@ -46,17 +46,19 @@ def augment_search_fn(base_fn: Callable[..., list[dict]], spec: Any, *, counters
         except Exception as e:  # additive path — never break search on a local error
             logger.warning("shopify_local injection failed (skipping): %s", e)
             local = []
+        # Instrumentation (spec §11): record injected (0 when nothing matched) BEFORE the early
+        # return, so every need that runs the wrap reports a uniform {injected, survived} shape —
+        # the runner always sets survived (CD board id 18, defect 7).
+        if counters is not None:
+            c = counters.setdefault("shopify_local", {"injected": 0})
+            c["injected"] = c.get("injected", 0) + len(local)
         if not local:
             return rows
-        # Instrumentation (spec §11): local candidates entering this need's pool.
         logger.info(
             "shopify_local: injected %d local candidate(s) for need spec_id=%s",
             len(local),
             getattr(spec, "spec_id", "?"),
         )
-        if counters is not None:
-            c = counters.setdefault("shopify_local", {"injected": 0})
-            c["injected"] = c.get("injected", 0) + len(local)
         return list(rows) + local
 
     return _augmented

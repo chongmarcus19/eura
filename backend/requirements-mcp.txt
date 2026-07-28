@@ -3,4 +3,8 @@
 #   pip install -r requirements-mcp.txt
 # The MCP imports the real backend (controller, services), so install this
 # on top of the backend's own requirements.txt in the same environment.
-mcp>=1.2.0
+# Pin below 2.0: mcp 2.x moved mcp.server.fastmcp, which eura_mcp/sandbox_mcp/mart_mcp/
+# sysmodel_mcp import — an unbounded `mcp>=1.2.0` picks up 2.0.0 and pytest dies at COLLECTION
+# with ModuleNotFoundError, reporting the whole backend suite as failed. Cap until the FastMCP
+# import is migrated to the 2.x path.
+mcp>=1.2.0,<2

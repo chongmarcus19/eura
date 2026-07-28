@@ -127,6 +127,46 @@ def test_apparel_gate_drops_non_apparel_and_null():
     )
 
 
+# --- Phase 1 pool hygiene: head-noun re-key/drop + colorway base (defect 4) -----------------
+
+
+def test_title_base_strips_colorway():
+    from services.shopify.normalize import _title_base
+
+    assert _title_base("The Jack in Pine Twist Waffle") == "the jack"
+    assert _title_base("Boot Sock ~ Marled Olive") == "boot sock"
+    assert _title_base("USA Gym Short - Heather") == "usa gym short"
+    assert _title_base("Merino Crewneck") == "merino crewneck"
+
+
+def test_tote_pouch_rekey_to_bag_and_kept():
+    # CD override (a): tote/pouch re-key to bag and are KEPT (a tote IS a bag)
+    assert (
+        normalize_product(_product(title="Carryall Marina Tote", product_type="Bags"), STUSSY)["canonical_category"]
+        == "bag"
+    )
+    assert (
+        normalize_product(_product(title="Nylon Sling Pouch", product_type="Bags"), STUSSY)["canonical_category"]
+        == "bag"
+    )
+    # consistency: "...Tote Bag" already keys to bag via canonical_garment; "...Tote" now matches it
+    assert normalize_product(_product(title="Unisphere Tote Bag"), STUSSY)["canonical_category"] == "bag"
+
+
+def test_non_apparel_heads_drop_but_modifiers_kept():
+    for t in ["Cable Knit Hiking Sock", "Boot Sock ~ Marled Olive", "Insulated Water Bottle", "Trail Carabiner"]:
+        assert normalize_product(_product(title=t, product_type="Accessories"), STUSSY) is None, t
+    # a real garment whose title merely CONTAINS a non-apparel word as a modifier is KEPT
+    # (head noun is the last word after colorway strip → "shirt", not "blanket")
+    assert (
+        normalize_product(_product(title="The Ranger Shirt in Sable Heather Blanket Stripe"), STUSSY)[
+            "canonical_category"
+        ]
+        == "shirt"
+    )
+    assert normalize_product(_product(title="Webbing Belt"), STUSSY)["canonical_category"] == "belt"
+
+
 # --- feed dict shape (SerpAPI parity) ------------------------------------------------------
 
 _SERPAPI_KEYS = {
@@ -227,6 +267,48 @@ def test_augment_passes_through_when_no_local(monkeypatch):
     serp_row = {"product_id": "serp1"}
     aug = feed_hook.augment_search_fn(lambda *a, **k: [serp_row], _spec())
     assert aug("q", None, 10, 0, max_price=None) == [serp_row]
+
+
+def test_counter_shape_uniform_on_zero_injection(monkeypatch):
+    # defect 7: even when nothing is injected, the counter carries {injected: 0} (uniform shape)
+    import services.shopify.query as q
+
+    monkeypatch.setattr(q, "query_local_products", lambda spec, **kw: [])
+    counters: dict = {}
+    aug = feed_hook.augment_search_fn(lambda *a, **k: [{"product_id": "s"}], _spec(), counters=counters)
+    aug("q", None, 10, 0, max_price=None)
+    assert counters["shopify_local"] == {"injected": 0}
+
+
+# --- Phase 1 pool hygiene: colorway dedup (defect 5) ---------------------------------------
+
+
+def test_dedup_colorways_keeps_cheapest_id_breaks_price_tie():
+    from services.shopify.query import _dedup_colorways
+
+    rows = [
+        {"brand": "Taylor Stitch", "title": "The Jack in Pine", "shopify_id": 1, "price_cents": 12800},
+        {"brand": "Taylor Stitch", "title": "The Jack in Timber", "shopify_id": 2, "price_cents": 8900},
+        {"brand": "Taylor Stitch", "title": "The Jack in Sable", "shopify_id": 3, "price_cents": 8900},  # ties #2
+        {"brand": "Taylor Stitch", "title": "The Democratic Jean in Indigo", "shopify_id": 9, "price_cents": 15000},
+    ]
+    out = _dedup_colorways(rows, limit=20)
+    jacks = [r for r in out if "jack" in r["title"].lower()]
+    # CD override (b): cheapest colorway wins (8900, not the lowest-id 12800); shopify_id 2 breaks
+    # the 8900 tie over 3
+    assert len(jacks) == 1 and jacks[0]["shopify_id"] == 2
+    assert len(out) == 2  # The Jack + The Democratic Jean
+
+
+def test_dedup_colorways_null_price_sorts_last():
+    from services.shopify.query import _dedup_colorways
+
+    rows = [
+        {"brand": "B", "title": "X in Red", "shopify_id": 5, "price_cents": None},
+        {"brand": "B", "title": "X in Blue", "shopify_id": 6, "price_cents": 9900},
+    ]
+    out = _dedup_colorways(rows, 20)
+    assert len(out) == 1 and out[0]["shopify_id"] == 6  # a priced colorway beats a null-price one
 
 
 # --- instrumentation: shopify_local counters in the per-need diag ---------------------------
@@ -388,7 +470,7 @@ def _insert(
             shopify_id,
             _TEST_STORE,
             "Stüssy",
-            "Navy Knit",
+            f"Navy Knit {shopify_id}",  # distinct titles → distinct products (not colorways) for dedup
             category,
             list(colors),
             gender,

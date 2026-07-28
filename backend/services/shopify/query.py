@@ -25,11 +25,16 @@ from typing import Any
 from services.mart.garment_vocab import canonical_garment
 from services.storage.closet_db import ClosetDatabase
 
-from .normalize import _canon_color, row_to_feed_dict
+from .normalize import _canon_color, _title_base, row_to_feed_dict
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_LIMIT = 20
+# Broad cap fetched BEFORE colorway dedup, so the caller's `limit` counts DISTINCT products, not
+# colorways. A null/broad-category need could match a large slice (Taylor Stitch alone has 569
+# available rows); 200 still yields far more than the ~10-20 distinct products a need consumes and
+# bounds the worst case. (CD board id 18)
+_SQL_FETCH_CAP = 200
 
 
 def query_local_products(
@@ -63,21 +68,39 @@ def query_local_products(
     sql = (
         "SELECT shopify_id, brand, title, product_type, canonical_category, colors, "
         "gender, price_cents, currency, image_url, product_url, handle "
-        "FROM local_products WHERE " + " AND ".join(where) + " LIMIT %s"
+        "FROM local_products WHERE " + " AND ".join(where) + " ORDER BY shopify_id LIMIT %s"
     )
-    params.append(int(limit))
+    params.append(_SQL_FETCH_CAP)
 
     try:
         db = ClosetDatabase()
         with db.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(sql, tuple(params))
-            rows = cursor.fetchall()
+            rows = [dict(r) for r in cursor.fetchall()]
     except Exception as e:  # additive path — never break the feed on a local-index error
         logger.warning("query_local_products failed (returning []): %s", e)
         return []
 
-    return [row_to_feed_dict(dict(r)) for r in rows]
+    return [row_to_feed_dict(r) for r in _dedup_colorways(rows, limit)]
+
+
+def _dedup_colorways(rows: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """Collapse colorway variants of one product to a single representative, then take `limit`.
+    Representative = CHEAPEST available (price_cents ASC, NULLs last), shopify_id breaking a price
+    tie (CD override b). Keyed on (brand, colorway-stripped title-base) so runs are deterministic."""
+    best: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in rows:
+        key = (r.get("brand") or "", _title_base(r.get("title") or ""))
+        if key not in best or _price_key(r) < _price_key(best[key]):
+            best[key] = r
+    return sorted(best.values(), key=lambda r: r.get("shopify_id") or 0)[:limit]
+
+
+def _price_key(r: dict[str, Any]) -> tuple[float, int]:
+    """Sort key for 'cheapest available': price ascending with NULL prices last, id as tiebreak."""
+    cents = r.get("price_cents")
+    return (cents if cents is not None else float("inf"), r.get("shopify_id") or 0)
 
 
 def _explicit_color(spec: Any) -> str:
