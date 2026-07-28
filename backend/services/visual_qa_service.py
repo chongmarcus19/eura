@@ -3,7 +3,7 @@
 Flow (spec: EURA visual-QA weekend build):
     MMS -> Twilio webhook -> api/routes/visual_qa.py -> process_inbound_mms() here
       1. download the image from Twilio's media URL
-      2. upload it to a shared Google Drive folder (viewable link for the Sheet)
+      2. store it in S3 under visual_qa/ (durable link for the Sheet)
       3. run the photo through the REAL coaching pipeline — a fresh MiraController per
          photo, frame landed via camera_transport.receive_invocation_frame (the exact
          prod frame-arrival path: Camera Mode + set_frame + speculative pre-score),
@@ -11,7 +11,7 @@ Flow (spec: EURA visual-QA weekend build):
          methods/rating.score_outfit_from_photo itself, same as a phone turn.
       4. append a review row to the founders' Google Sheet
 
-Every external surface (download / drive / evaluate / sheet) is an injectable seam so
+Every external surface (download / upload / evaluate / sheet) is an injectable seam so
 the whole orchestration unit-tests offline. Google + Twilio clients import lazily —
 the module must stay importable in environments without those packages.
 
@@ -42,10 +42,7 @@ QA_USER_ID = str(uuid.uuid5(uuid.NAMESPACE_URL, "eura://visual-qa/test_visual_qa
 
 DEFAULT_PROMPT = "How does this look?"
 
-_GOOGLE_SCOPES = [
-    "https://www.googleapis.com/auth/drive",
-    "https://www.googleapis.com/auth/spreadsheets",
-]
+_GOOGLE_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 
 # The QA taste profile is ONE SHARED WIDE-RANGE profile, FOUNDER-AUTHORED (CD #341c:
 # neutral rejected — it drags every photo toward "clean versatile basics" and logs
@@ -130,12 +127,31 @@ def ensure_qa_user(db=None) -> str:
 
         db = ClosetDatabase()
 
+    import psycopg2.errors
+
+    # INSERT in its own transaction: an email-unique collision (a stale row holding
+    # test_visual_qa@test.local under a DIFFERENT user_id) must not poison the
+    # profile updates below with InFailedSqlTransaction.
+    try:
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT INTO users (user_id, name, email) VALUES (%s, %s, %s) ON CONFLICT (user_id) DO NOTHING",
+                (QA_USER_ID, QA_USER_SLUG, f"{QA_USER_SLUG}@test.local"),
+            )
+    except psycopg2.errors.UniqueViolation:
+        logger.error(
+            "[VISUAL_QA] a STALE users row owns %s@test.local under a different user_id — "
+            "the QA user cannot seed and every evaluation runs cold (no taste, no memory writes). "
+            "Fix once with: DELETE FROM users WHERE email = '%s@test.local' AND user_id <> '%s';",
+            QA_USER_SLUG,
+            QA_USER_SLUG,
+            QA_USER_ID,
+        )
+        return QA_USER_ID
+
     with db.get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute(
-            "INSERT INTO users (user_id, name, email) VALUES (%s, %s, %s) ON CONFLICT (user_id) DO NOTHING",
-            (QA_USER_ID, QA_USER_SLUG, f"{QA_USER_SLUG}@test.local"),
-        )
         taste = qa_taste()
         if taste is not None:
             cursor.execute(
@@ -165,10 +181,10 @@ async def download_twilio_media(media_url: str) -> bytes:
 
 
 # --------------------------------------------------------------------------- #
-# Google Drive + Sheets (sync googleapiclient — callers run these off-loop)
+# Image storage (Drive, as the mira account) + Sheets — callers run these off-loop
 # --------------------------------------------------------------------------- #
 def _google_credentials():
-    """Service-account creds from GOOGLE_SA_CREDENTIALS (JSON string or file path)."""
+    """Service-account creds for SHEETS writes (GOOGLE_SA_CREDENTIALS, JSON or path)."""
     raw = os.getenv("GOOGLE_SA_CREDENTIALS", "").strip()
     if not raw:
         return None
@@ -179,32 +195,84 @@ def _google_credentials():
     return service_account.Credentials.from_service_account_file(raw, scopes=_GOOGLE_SCOPES)
 
 
-def upload_to_drive(image_bytes: bytes, filename: str, mime_type: str) -> str:
-    """Upload to the shared QA folder, make link-viewable, return the view link.
+def _drive_oauth_credentials():
+    """OAuth creds acting AS the mira Google account for Drive uploads.
 
-    Returns "" when Drive isn't configured — the Sheet row still lands, just
-    without a preview link. The image itself is never the only record: Twilio keeps
-    media briefly, but this link is the durable copy, so failures log loudly.
+    A service account cannot own Drive files (zero storage quota), so uploads run
+    as the real account instead: a one-time consent (scripts/visual_qa_drive_auth.py)
+    mints a refresh token, photos land in the mira account's own Drive and count
+    against its ordinary 15GB. Scope is drive.file — the token can only touch
+    files/folders this app itself created, nothing else in the account.
+    """
+    client_id = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+    client_secret = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+    refresh_token = os.getenv("GOOGLE_OAUTH_REFRESH_TOKEN", "").strip()
+    if not (client_id and client_secret and refresh_token):
+        return None
+    from google.oauth2.credentials import Credentials
+
+    return Credentials(
+        None,
+        refresh_token=refresh_token,
+        client_id=client_id,
+        client_secret=client_secret,
+        token_uri="https://oauth2.googleapis.com/token",
+        scopes=["https://www.googleapis.com/auth/drive.file"],
+    )
+
+
+def _compress_image(image_bytes: bytes, mime_type: str, max_side: int = 1600, quality: int = 85) -> tuple[bytes, str]:
+    """Storage insurance: cap the longest side and re-encode as JPEG.
+
+    MMS photos usually arrive pre-compressed (~70-500KB), so most pass through
+    untouched; this only guards the occasional full-size original. Any failure
+    returns the original bytes — a photo must never be lost to its own thumbnail.
+    """
+    try:
+        from io import BytesIO
+
+        from PIL import Image
+
+        img = Image.open(BytesIO(image_bytes))
+        if max(img.size) <= max_side and len(image_bytes) <= 500_000:
+            return image_bytes, mime_type or "image/jpeg"
+        img = img.convert("RGB")
+        img.thumbnail((max_side, max_side))
+        buf = BytesIO()
+        img.save(buf, format="JPEG", quality=quality)
+        return buf.getvalue(), "image/jpeg"
+    except Exception:
+        return image_bytes, mime_type or "image/jpeg"
+
+
+def upload_qa_image(image_bytes: bytes, filename: str, mime_type: str) -> str:
+    """Upload the photo to the mira account's Drive QA folder; return the view link.
+
+    The folder MUST be the one the auth script created (drive.file scope can't see
+    hand-made folders). Returns "" when OAuth/folder isn't configured — the Sheet
+    row still lands, just without a link.
     """
     folder_id = os.getenv("VISUAL_QA_DRIVE_FOLDER_ID", "")
-    creds = _google_credentials()
+    creds = _drive_oauth_credentials()
     if not folder_id or creds is None:
         logger.warning(
-            "[VISUAL_QA] Drive not configured (folder id or credentials missing) — row will have no image link"
+            "[VISUAL_QA] Drive OAuth not configured (GOOGLE_OAUTH_CLIENT_ID/SECRET/REFRESH_TOKEN + "
+            "VISUAL_QA_DRIVE_FOLDER_ID from scripts/visual_qa_drive_auth.py) — row will have no image link"
         )
         return ""
 
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaInMemoryUpload
 
+    body, mime = _compress_image(image_bytes, mime_type)
     service = build("drive", "v3", credentials=creds, cache_discovery=False)
-    media = MediaInMemoryUpload(image_bytes, mimetype=mime_type or "image/jpeg")
+    media = MediaInMemoryUpload(body, mimetype=mime)
     file = (
         service.files()
         .create(body={"name": filename, "parents": [folder_id]}, media_body=media, fields="id,webViewLink")
         .execute()
     )
-    service.permissions().create(fileId=file["id"], body={"type": "anyone", "role": "reader"}).execute()
+    logger.info(f"[VISUAL_QA] uploaded photo to Drive ({filename}, {len(body)} bytes)")
     return file.get("webViewLink", "")
 
 
@@ -478,7 +546,7 @@ async def process_inbound_mms(
     rather than losing the photo silently — the row IS the founder's visibility.
     """
     downloader = downloader or download_twilio_media
-    uploader = uploader or upload_to_drive
+    uploader = uploader or upload_qa_image
     evaluator = evaluator or evaluate_photo
     structured = structured or structured_eval
     appender = appender or append_qa_row
@@ -509,7 +577,7 @@ async def process_inbound_mms(
         try:
             image_link = await asyncio.to_thread(uploader, image, filename, content_type or "image/jpeg")
         except Exception:
-            logger.exception(f"[VISUAL_QA] Drive upload failed ({filename})")
+            logger.exception(f"[VISUAL_QA] image upload failed ({filename})")
             image_link = ""
 
         try:

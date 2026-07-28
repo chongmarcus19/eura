@@ -618,7 +618,7 @@ class TestSheetFormulaSafety:
 class TestRouteToServiceIntegration:
     def test_webhook_drives_default_pipeline_to_a_sheet_row(self, client, monkeypatch):
         """End-to-end through the REAL process_inbound_mms with only the external
-        surfaces (Twilio download / Drive / Sheets / controller / LLM / DB seed)
+        surfaces (Twilio download / S3 / Sheets / controller / LLM / DB seed)
         monkeypatched at module level — exercises the route's default-seam wiring
         and the background task actually completing."""
         rows = []
@@ -644,7 +644,7 @@ class TestRouteToServiceIntegration:
             return dict(STRUCTURED_RESULT)
 
         monkeypatch.setattr(visual_qa_service, "download_twilio_media", fake_download)
-        monkeypatch.setattr(visual_qa_service, "upload_to_drive", lambda img, name, mime: "https://drive.test/x")
+        monkeypatch.setattr(visual_qa_service, "upload_qa_image", lambda img, name, mime: "https://drive.test/x")
         monkeypatch.setattr(visual_qa_service, "evaluate_photo", fake_evaluate)
         monkeypatch.setattr(visual_qa_service, "structured_eval", fake_structured)
         monkeypatch.setattr(visual_qa_service, "ensure_qa_user", lambda: visual_qa_service.QA_USER_ID)
@@ -681,3 +681,73 @@ class TestRouteToServiceIntegration:
         assert row[COL["Knowledge Fired"]] == "denim_on_denim (intent: rate_outfit)"
         assert row[COL["Verdict"]] == "almost"
         assert row[PRE_VERDICT] == "yes"
+
+
+class TestUploadQaImage:
+    def test_unconfigured_oauth_returns_blank(self, monkeypatch):
+        for var in ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REFRESH_TOKEN"):
+            monkeypatch.delenv(var, raising=False)
+        monkeypatch.setenv("VISUAL_QA_DRIVE_FOLDER_ID", "folder123")
+        assert visual_qa_service.upload_qa_image(b"img", "f.jpg", "image/jpeg") == ""
+
+    def test_missing_folder_returns_blank(self, monkeypatch):
+        monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "cid")
+        monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "sec")
+        monkeypatch.setenv("GOOGLE_OAUTH_REFRESH_TOKEN", "tok")
+        monkeypatch.delenv("VISUAL_QA_DRIVE_FOLDER_ID", raising=False)
+        assert visual_qa_service.upload_qa_image(b"img", "f.jpg", "image/jpeg") == ""
+
+
+class TestCompressImage:
+    def test_non_image_bytes_pass_through_untouched(self):
+        out, mime = visual_qa_service._compress_image(b"not-an-image", "image/jpeg")
+        assert out == b"not-an-image"
+        assert mime == "image/jpeg"
+
+    def test_small_image_passes_through(self):
+        from io import BytesIO
+
+        from PIL import Image
+
+        buf = BytesIO()
+        Image.new("RGB", (400, 300), "navy").save(buf, format="JPEG")
+        original = buf.getvalue()
+        out, _mime = visual_qa_service._compress_image(original, "image/jpeg")
+        assert out == original
+
+    def test_oversize_image_is_downscaled_to_jpeg(self):
+        from io import BytesIO
+
+        from PIL import Image
+
+        buf = BytesIO()
+        Image.new("RGB", (4000, 3000), "navy").save(buf, format="PNG")
+        original = buf.getvalue()
+        out, mime = visual_qa_service._compress_image(original, "image/png")
+        assert mime == "image/jpeg"
+        assert len(out) < len(original)
+        assert max(Image.open(BytesIO(out)).size) <= 1600
+
+
+class TestSeedEmailConflict:
+    def test_stale_email_row_logs_and_degrades(self, monkeypatch, caplog):
+        import psycopg2.errors
+
+        class ConflictCursor(FakeCursor):
+            def execute(self, sql, params=None):
+                super().execute(sql, params)
+                if "INSERT INTO users" in sql:
+                    raise psycopg2.errors.UniqueViolation("duplicate key value violates users_email_key")
+
+        class ConflictDb(FakeDb):
+            def __init__(self):
+                self.cur = ConflictCursor()
+
+        monkeypatch.setenv("VISUAL_QA_TASTE_JSON", FOUNDER_TASTE_JSON)
+        import logging as _logging
+
+        with caplog.at_level(_logging.ERROR):
+            user_id = visual_qa_service.ensure_qa_user(db=ConflictDb())
+        assert user_id == visual_qa_service.QA_USER_ID
+        assert any("STALE users row" in r.message for r in caplog.records)
+        assert any("DELETE FROM users" in r.getMessage() for r in caplog.records)
