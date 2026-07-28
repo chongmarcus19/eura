@@ -1,8 +1,8 @@
 {
   "counts": {
-    "tables": 30,
-    "columns": 302,
-    "files_parsed": 532
+    "tables": 31,
+    "columns": 322,
+    "files_parsed": 549
   },
   "schema": {
     "users": {
@@ -456,6 +456,31 @@
         "prefix_text"
       ],
       "defined_in": "migrations/053_add_turn_records.sql"
+    },
+    "local_products": {
+      "columns": [
+        "available",
+        "brand",
+        "canonical_category",
+        "colors",
+        "created_at",
+        "currency",
+        "gender",
+        "handle",
+        "id",
+        "image_url",
+        "price_cents",
+        "product_type",
+        "product_url",
+        "shopify_id",
+        "source",
+        "store_url",
+        "synced_at",
+        "tags",
+        "title",
+        "updated_at"
+      ],
+      "defined_in": "migrations/054_add_local_products.sql"
     }
   },
   "columns": {
@@ -699,7 +724,8 @@
       "table": "users",
       "verdict": "live",
       "written_by": [
-        "api"
+        "api",
+        "other"
       ],
       "read_by": [
         "api"
@@ -713,7 +739,8 @@
         "api/models.py:199",
         "eura_mcp/profiles.py:192",
         "scripts/seed_test_data.py:89",
-        "scripts/user_journey_harness.py:84"
+        "scripts/user_journey_harness.py:84",
+        "services/visual_qa_service.py:135"
       ],
       "readers": [
         "api/models.py:55",
@@ -799,10 +826,12 @@
       "verdict": "live",
       "written_by": [
         "api",
-        "memory"
+        "memory",
+        "other"
       ],
       "read_by": [
-        "memory"
+        "memory",
+        "other"
       ],
       "star_only_in": [
         "storage"
@@ -811,7 +840,8 @@
         "api/models.py:687",
         "eura_mcp/profiles.py:217",
         "scripts/phase_a_taste_identity_test.py:288",
-        "services/memory/distillation_service.py:318"
+        "services/memory/distillation_service.py:318",
+        "services/visual_qa_service.py:145"
       ],
       "readers": [
         "scripts/user_journey_harness.py:138",
@@ -819,6 +849,7 @@
         "services/memory/distillation_service.py:308",
         "services/memory/distillation_service.py:315",
         "services/memory/session_memory.py:127",
+        "services/visual_qa_service.py:145",
         "tests/knowledge_layer/test_b3_memory_write.py:84",
         "tests/knowledge_layer/test_b3_memory_write.py:88"
       ],
@@ -888,6 +919,7 @@
       "verdict": "live",
       "written_by": [
         "api",
+        "other",
         "storage"
       ],
       "read_by": [
@@ -904,7 +936,8 @@
         "scripts/phase_a_taste_identity_test.py:288",
         "scripts/seed_test_data.py:89",
         "scripts/user_journey_harness.py:84",
-        "services/storage/closet_db.py:168"
+        "services/storage/closet_db.py:168",
+        "services/visual_qa_service.py:135"
       ],
       "readers": [
         "api/models.py:72",
@@ -1112,18 +1145,21 @@
       "table": "users",
       "verdict": "live",
       "written_by": [
+        "other",
         "storage"
       ],
       "read_by": [
         "mart",
         "memory",
+        "other",
         "storage"
       ],
       "star_only_in": [],
       "writers": [
         "eura_mcp/profiles.py:207",
         "scripts/phase_a_taste_identity_test.py:288",
-        "services/storage/closet_db.py:917"
+        "services/storage/closet_db.py:917",
+        "services/visual_qa_service.py:141"
       ],
       "readers": [
         "services/closet/profile.py:365",
@@ -1131,7 +1167,8 @@
         "services/storage/closet_db.py:778",
         "services/storage/closet_db.py:785",
         "services/storage/closet_db.py:845",
-        "services/storage/closet_db.py:850"
+        "services/storage/closet_db.py:850",
+        "services/visual_qa_service.py:141"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -1190,7 +1227,8 @@
       "table": "users",
       "verdict": "live",
       "written_by": [
-        "api"
+        "api",
+        "other"
       ],
       "read_by": [
         "api",
@@ -1204,7 +1242,8 @@
         "api/models.py:199",
         "eura_mcp/profiles.py:192",
         "scripts/phase_a_taste_identity_test.py:288",
-        "scripts/user_journey_harness.py:84"
+        "scripts/user_journey_harness.py:84",
+        "services/visual_qa_service.py:135"
       ],
       "readers": [
         "api/models.py:55",
@@ -1270,6 +1309,9 @@
         "services/storage/closet_db.py:845",
         "services/storage/closet_db.py:917",
         "services/storage/closet_db.py:1260",
+        "services/visual_qa_service.py:135",
+        "services/visual_qa_service.py:141",
+        "services/visual_qa_service.py:145",
         "tests/test_outfit_generation_scenarios.py:461"
       ],
       "select_star": [
@@ -1297,7 +1339,7 @@
       "writers": [
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1395",
-        "services/sysmodel/collect_driven.py:852"
+        "services/sysmodel/collect_driven.py:853"
       ],
       "readers": [
         "services/memory/session_memory.py:86"
@@ -1955,7 +1997,7 @@
         "services/storage/closet_db.py:2034",
         "services/storage/closet_db.py:2040",
         "services/storage/closet_db.py:2502",
-        "services/sysmodel/collect_driven.py:852"
+        "services/sysmodel/collect_driven.py:853"
       ],
       "select_star": [
         "api/models.py",
@@ -2025,7 +2067,7 @@
         "services/storage/closet_db.py:2223",
         "services/storage/closet_db.py:2420",
         "services/storage/closet_db.py:2502",
-        "services/sysmodel/collect_driven.py:852"
+        "services/sysmodel/collect_driven.py:853"
       ],
       "select_star": [
         "api/models.py",
@@ -2516,7 +2558,7 @@
         "services/storage/closet_db.py:2125",
         "services/storage/closet_db.py:2420",
         "services/storage/closet_db.py:2502",
-        "services/sysmodel/collect_driven.py:852",
+        "services/sysmodel/collect_driven.py:853",
         "tests/test_profiles_seed.py:248"
       ],
       "select_star": [
@@ -6816,7 +6858,6 @@
       "readers": [
         "scripts/retag_and_seed.py:118",
         "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_hybrid_flatlay.py:69",
         "scripts/test_persona_outfits.py:158",
         "scripts/test_persona_outfits.py:219",
         "services/mart_cache/gap_mapper.py:85",
@@ -6865,7 +6906,6 @@
         "scripts/retag_and_seed.py:118",
         "scripts/test_collage_quality.py:204",
         "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_hybrid_flatlay.py:69",
         "scripts/test_inspo_routes.py:121",
         "scripts/test_outfit_candidates.py:181",
         "scripts/test_persona_outfits.py:158",
@@ -6915,7 +6955,6 @@
       "readers": [
         "scripts/retag_and_seed.py:373",
         "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_hybrid_flatlay.py:69",
         "scripts/test_persona_outfits.py:158",
         "scripts/test_persona_outfits.py:219",
         "services/mart_cache/gap_mapper.py:85",
@@ -6962,7 +7001,6 @@
         "scripts/retag_and_seed.py:118",
         "scripts/retag_and_seed.py:149",
         "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_hybrid_flatlay.py:69",
         "scripts/test_inspo_routes.py:121",
         "scripts/test_inspo_routes.py:183",
         "scripts/test_inspo_routes.py:197",
@@ -7117,7 +7155,6 @@
         "scripts/retag_and_seed.py:76",
         "scripts/retag_and_seed.py:118",
         "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_hybrid_flatlay.py:69",
         "scripts/test_outfit_candidates.py:181",
         "scripts/test_persona_outfits.py:158",
         "scripts/test_persona_outfits.py:219",
@@ -7196,7 +7233,6 @@
       "readers": [
         "scripts/test_collage_quality.py:204",
         "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_hybrid_flatlay.py:69",
         "scripts/test_inspo_routes.py:121",
         "scripts/test_outfit_candidates.py:181",
         "scripts/test_persona_outfits.py:158"
@@ -7542,6 +7578,285 @@
       ],
       "readers": [],
       "select_star": []
+    },
+    "local_products.available": {
+      "table": "local_products",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "scripts/sync_shopify_products.py:130",
+        "tests/test_shopify_local_index.py:260"
+      ],
+      "readers": [
+        "scripts/sync_shopify_products.py:130",
+        "tests/test_shopify_local_index.py:347"
+      ],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.brand": {
+      "table": "local_products",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "tests/test_shopify_local_index.py:260"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.canonical_category": {
+      "table": "local_products",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "tests/test_shopify_local_index.py:260"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.colors": {
+      "table": "local_products",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "tests/test_shopify_local_index.py:260"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.created_at": {
+      "table": "local_products",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.currency": {
+      "table": "local_products",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.gender": {
+      "table": "local_products",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "tests/test_shopify_local_index.py:260"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.handle": {
+      "table": "local_products",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.id": {
+      "table": "local_products",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.image_url": {
+      "table": "local_products",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.price_cents": {
+      "table": "local_products",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "tests/test_shopify_local_index.py:260"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.product_type": {
+      "table": "local_products",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.product_url": {
+      "table": "local_products",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "tests/test_shopify_local_index.py:260"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.shopify_id": {
+      "table": "local_products",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "tests/test_shopify_local_index.py:260"
+      ],
+      "readers": [
+        "tests/test_shopify_local_index.py:260"
+      ],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.source": {
+      "table": "local_products",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.store_url": {
+      "table": "local_products",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "tests/test_shopify_local_index.py:260"
+      ],
+      "readers": [
+        "scripts/sync_shopify_products.py:130",
+        "tests/test_shopify_local_index.py:249",
+        "tests/test_shopify_local_index.py:254",
+        "tests/test_shopify_local_index.py:260",
+        "tests/test_shopify_local_index.py:338",
+        "tests/test_shopify_local_index.py:347"
+      ],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.synced_at": {
+      "table": "local_products",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "tests/test_shopify_local_index.py:260"
+      ],
+      "readers": [
+        "scripts/sync_shopify_products.py:130"
+      ],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.tags": {
+      "table": "local_products",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.title": {
+      "table": "local_products",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "tests/test_shopify_local_index.py:260"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
+    },
+    "local_products.updated_at": {
+      "table": "local_products",
+      "verdict": "sim_only",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "scripts/sync_shopify_products.py:130"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_shopify_local_index.py"
+      ]
     }
   },
   "fresh_db_tables": [
@@ -7556,6 +7871,7 @@
     "if",
     "inside",
     "item_compatibility",
+    "local_products",
     "mart_bookmarks",
     "mart_events",
     "not",

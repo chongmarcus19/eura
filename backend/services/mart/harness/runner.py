@@ -66,8 +66,26 @@ async def run_spec(
     fn = search_fn or default_search_fn()
     counters: dict[str, Any] = {}
 
+    # Shopify Local Product Index (board #1): when enabled, wrap the search_fn so each
+    # per-need search also returns matching brand-direct local_products rows, merged into
+    # the engine's raw pool. Local rows then flow through the ENTIRE untouched per-need
+    # pipeline + blend, exactly like a SerpAPI row. Flag-gated OFF by default, so the frozen
+    # A/B harness / shop-eval fixtures are byte-identical (they never set the flag).
+    from services.shopify.feed_hook import augment_search_fn
+    from services.shopify.feed_hook import is_enabled as _local_index_enabled
+
+    _local_on = _local_index_enabled()
+    if _local_on:
+        fn = augment_search_fn(fn, spec, counters=counters)
+
     # The search call is sync (requests); keep the event loop free.
     products = await asyncio.to_thread(run_spec_through_engine, spec, cfg, fn, counters=counters)
+
+    if _local_on:
+        # Instrumentation (spec §11): how many injected local candidates survived the
+        # per-need pipeline (gender/constraint/fit/source-quality/grader) into this result.
+        _survived = sum(1 for p in products if str(getattr(p, "product_id", "")).startswith("shopify_"))
+        counters.setdefault("shopify_local", {})["survived"] = _survived
 
     if resolve_brands:
         # Mirrors recommend.py's per-product brand fix; Product is a non-frozen dataclass, so

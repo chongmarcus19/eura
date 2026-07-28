@@ -1,0 +1,329 @@
+"""Normalize a raw Shopify /products.json product into:
+  * a PERSISTENCE ROW (the local_products columns) — used by the sync job, and
+  * a FEED DICT (row_to_feed_dict) exactly matching SerpAPI's _parse_product shape —
+    used by the query path so local candidates are indistinguishable downstream.
+
+Only the feed dict flows through the (untouched) per-need pipeline. Every value the
+pipeline reads — title, brand, source, price, product_url, image_url, extensions,
+immersive_token — is reconstructed here to match search_service._parse_product
+(search_service.py:248-269), so brand-match, gender/constraint/fit filters, source
+quality, graders, feed judge, max_per_brand and category dedup all behave as with a
+SerpAPI row.
+
+`source` has two meanings by design (board review):
+  - persistence column `source` = data provenance ('shopify')
+  - feed dict `source`        = brand display name (the app card shows it verbatim)
+Classification/legitimacy key on product_url's domain + the brand graph, never on either.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from services.mart.garment_vocab import canonical_garment, normalize_gender
+
+from .brand_config import ShopifyBrand
+
+# --- color vocabulary ------------------------------------------------------------------
+# Known garment color words. 'gray' folds to 'grey' so the stored array + the query filter
+# agree on one spelling. Kept deliberately small/curated (menswear palette) — an unknown
+# token is dropped, never guessed, so `colors` stays a high-precision filter dimension.
+_COLOR_CANON: dict[str, str] = {"gray": "grey", "grey": "grey"}
+_COLORS: set[str] = {
+    "black",
+    "white",
+    "grey",
+    "charcoal",
+    "silver",
+    "navy",
+    "blue",
+    "indigo",
+    "denim",
+    "cobalt",
+    "teal",
+    "green",
+    "olive",
+    "khaki",
+    "sage",
+    "forest",
+    "mint",
+    "tan",
+    "beige",
+    "camel",
+    "sand",
+    "ecru",
+    "cream",
+    "ivory",
+    "natural",
+    "oatmeal",
+    "stone",
+    "taupe",
+    "brown",
+    "chocolate",
+    "coffee",
+    "mocha",
+    "rust",
+    "terracotta",
+    "red",
+    "burgundy",
+    "maroon",
+    "wine",
+    "crimson",
+    "orange",
+    "pink",
+    "rose",
+    "blush",
+    "purple",
+    "lavender",
+    "violet",
+    "yellow",
+    "mustard",
+    "gold",
+}
+
+
+def _canon_color(word: str) -> str:
+    w = word.strip().lower()
+    w = _COLOR_CANON.get(w, w)
+    return w if w in _COLORS else ""
+
+
+# --- umbrella product_type -> canonical_category fallback -------------------------------
+# canonical_garment() parses garment head-NOUNS from a title; Shopify's category umbrella
+# words (Outerwear/Footwear/Eyewear/Soft Goods) aren't nouns, so it returns '' for them.
+# A small STATIC map (not a parser) recovers a dedup key for those; anything unmapped stays
+# NULL (per spec — a missed dedup is the safe failure direction).
+_UMBRELLA_CATEGORY: dict[str, str] = {
+    "outerwear": "jacket",
+    "jackets": "jacket",
+    "coats": "coat",
+    "footwear": "shoe",
+    "shoes": "shoe",
+    "eyewear": "sunglasses",
+    "soft goods": "accessory",
+    "accessories": "accessory",
+    "bags": "bag",
+    "headwear": "hat",
+    "hats": "hat",
+}
+
+
+# A "short/long sleeve" descriptor must not reach canonical_garment: its head-final scan
+# reads the "Short" in "Short Sleeve Crew" as the noun "shorts" (via _GARMENT_SINGULAR),
+# mis-keying a tee as shorts. Strip the descriptor for garment resolution ONLY (colors are
+# extracted from the untouched title). CD decision: ingestion-only preprocess, do NOT touch
+# garment_vocab (that moves frozen A/B). A title left with no garment noun (e.g. a bare
+# "...Crew") then resolves NULL and is dropped by the apparel gate — a drop beats a mis-key.
+_SLEEVE_RE = re.compile(r"\b(?:short|long)[\s-]?sleeve[sd]?\b", re.IGNORECASE)
+
+# Apparel gate (CD decision): only fashion-relevant canonical categories survive ingestion.
+# The generic umbrella "accessory" is deliberately EXCLUDED — it is what let non-apparel
+# (storage bins, carabiners) in via product_type=Accessories. Title-resolved wearable
+# accessories (scarf/belt/hat/bag/sunglasses/watch) still pass on their own noun. A product
+# whose category is NULL or not in this set is dropped — "if we can't classify it, it's not
+# a garment."
+_APPAREL_CATEGORIES: frozenset[str] = frozenset(
+    {
+        # tops
+        "shirt",
+        "tee",
+        "polo",
+        "henley",
+        "overshirt",
+        "tank",
+        # knits / sweaters
+        "sweater",
+        "sweatshirt",
+        "hoodie",
+        "cardigan",
+        "knit",
+        "turtleneck",
+        "mockneck",
+        "crewneck",
+        # outerwear
+        "jacket",
+        "coat",
+        "blazer",
+        "vest",
+        "parka",
+        "trench",
+        "bomber",
+        "windbreaker",
+        "puffer",
+        "anorak",
+        "peacoat",
+        "overcoat",
+        "raincoat",
+        "gilet",
+        "suit",
+        # bottoms
+        "pant",
+        "pants",
+        "trousers",
+        "chino",
+        "chinos",
+        "jeans",
+        "shorts",
+        "jogger",
+        "joggers",
+        "sweatpant",
+        "sweatpants",
+        # footwear
+        "boot",
+        "shoe",
+        "sneaker",
+        "loafer",
+        "sandal",
+        "chelsea",
+        "derby",
+        "oxford",
+        # wearable accessories
+        "hat",
+        "cap",
+        "beanie",
+        "scarf",
+        "belt",
+        "bag",
+        "sunglasses",
+        "watch",
+    }
+)
+
+
+def is_apparel(category: str | None) -> bool:
+    """True if `category` is a fashion-relevant garment/accessory the feed should carry."""
+    return category in _APPAREL_CATEGORIES
+
+
+def _resolve_category(title: str, product_type: str) -> str | None:
+    """canonical_garment(sleeve-stripped title) first (matches how feed_blend keys the
+    per-garment cap), then the static umbrella map on product_type, then NULL."""
+    cat = canonical_garment(_SLEEVE_RE.sub(" ", title))
+    if cat:
+        return cat
+    cat = _UMBRELLA_CATEGORY.get((product_type or "").strip().lower(), "")
+    return cat or None
+
+
+def _extract_colors(product: dict[str, Any]) -> list[str]:
+    """Three sources, union, order-stable: (1) `Color:Blue` / plain color tags,
+    (2) color words in the title, (3) the 'Color'/'Colour' option's values."""
+    found: list[str] = []
+
+    def add(word: str) -> None:
+        c = _canon_color(word)
+        if c and c not in found:
+            found.append(c)
+
+    # (1) tags — "Color:Grey", "Colour: Navy", or a bare "Olive" tag
+    for tag in product.get("tags") or []:
+        t = str(tag)
+        if ":" in t:
+            key, _, val = t.partition(":")
+            if key.strip().lower() in ("color", "colour"):
+                add(val)
+                continue
+        add(t)
+
+    # (2) title
+    for tok in str(product.get("title") or "").replace("/", " ").split():
+        add(tok.strip(",.()"))
+
+    # (3) variant option named Color/Colour
+    for opt in product.get("options") or []:
+        if str(opt.get("name") or "").strip().lower() in ("color", "colour"):
+            for val in opt.get("values") or []:
+                add(str(val))
+
+    return found
+
+
+def _extract_gender(product: dict[str, Any], brand: ShopifyBrand) -> str:
+    """Per-product tag (mens/womens) wins; else the brand's config default."""
+    for tag in product.get("tags") or []:
+        g = normalize_gender(str(tag))
+        if g:
+            return g
+    return brand.default_gender
+
+
+def _price_cents(product: dict[str, Any]) -> int | None:
+    variants = product.get("variants") or []
+    if not variants:
+        return None
+    raw = variants[0].get("price")
+    if raw in (None, ""):
+        return None
+    try:
+        return round(float(str(raw)) * 100)
+    except (TypeError, ValueError):
+        return None
+
+
+def _available(product: dict[str, Any]) -> bool:
+    """Available if any variant is. Shopify /products.json variants carry `available`."""
+    variants = product.get("variants") or []
+    if not variants:
+        return False
+    return any(bool(v.get("available", True)) for v in variants)
+
+
+def normalize_product(product: dict[str, Any], brand: ShopifyBrand) -> dict[str, Any] | None:
+    """Raw Shopify product -> a local_products persistence row (dict of columns), or None
+    if the product can't be minimally represented (no id / title / handle)."""
+    shopify_id = product.get("id")
+    title = str(product.get("title") or "").strip()
+    handle = str(product.get("handle") or "").strip()
+    if not shopify_id or not title or not handle:
+        return None
+
+    category = _resolve_category(title, str(product.get("product_type") or ""))
+    if not is_apparel(category):
+        return None  # apparel gate: non-garment / unclassifiable → not for the feed
+
+    images = product.get("images") or []
+    image_url = str(images[0].get("src")) if images and images[0].get("src") else ""
+
+    return {
+        "shopify_id": int(shopify_id),
+        "store_url": brand.store_url,
+        "source": "shopify",  # provenance
+        "brand": brand.canonical_brand,
+        "title": title,
+        "product_type": str(product.get("product_type") or ""),
+        "canonical_category": category,
+        "colors": _extract_colors(product),
+        "gender": _extract_gender(product, brand),
+        "price_cents": _price_cents(product),
+        "currency": "USD",
+        "image_url": image_url,
+        "product_url": f"{brand.store_url}/products/{handle}",
+        "handle": handle,
+        "available": _available(product),
+        "tags": [str(t) for t in (product.get("tags") or [])],
+    }
+
+
+def row_to_feed_dict(row: dict[str, Any]) -> dict[str, Any]:
+    """A local_products row -> the SerpAPI-compatible dict the engine's Product.from_raw
+    consumes. `source` is the brand DISPLAY name (not the provenance column); colors ride in
+    `extensions` (title-cased) so the palette-scoring path that reads extensions still fires
+    on a color-less title. `product_url` carries the real brand domain for classification."""
+    cents = row.get("price_cents")
+    price = f"${cents / 100:.2f}" if cents is not None else ""
+    colors = row.get("colors") or []
+    return {
+        "product_id": f"shopify_{row.get('brand', '')}_{row.get('shopify_id', '')}".lower().replace(" ", "_"),
+        "title": row.get("title") or "",
+        "brand": row.get("brand") or "",
+        "price": price,
+        "currency": row.get("currency") or "USD",
+        "image_url": row.get("image_url") or "",
+        "product_url": row.get("product_url") or "",
+        "source": row.get("brand") or "",  # display name — the card shows this verbatim
+        "rating": None,
+        "reviews": None,
+        "extensions": [c.title() for c in colors],
+        "immersive_token": "",  # brand-direct URL is already final — retailer-link enrichment no-ops
+    }

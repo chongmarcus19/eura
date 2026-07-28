@@ -345,6 +345,22 @@ EURA_MART_SURFACE_ENABLED = os.getenv("EURA_MART_SURFACE_ENABLED", "").strip().l
     "on",
 )
 
+# =============================================================================
+# Shopify Local Product Index (board #1 — services/shopify/)
+# =============================================================================
+# SHOPIFY_LOCAL_INDEX_ENABLED gates mixing locally-ingested brand-direct products
+# (local_products table) into the per-need feed candidate pool alongside SerpAPI.
+# DEFAULT OFF: the code merges to main but stays dark until validated, and — critically
+# — the frozen A/B harness (run_spec_set / compare_engines) and shop-eval fixtures stay
+# byte-identical with it off (they never set this flag). Call-time read so a build-loop
+# MCP / test can monkeypatch it per run. When OFF, the feed path is byte-identical to today.
+SHOPIFY_LOCAL_INDEX_ENABLED = os.getenv("SHOPIFY_LOCAL_INDEX_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # Background shop results older than this (seconds) are dropped rather than narrated —
 # prices/listings go stale. Read in MiraController._narrate_pending_shop.
 EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))

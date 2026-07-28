@@ -192,6 +192,11 @@ async def lifespan(app: FastAPI):
                 # CREATE TABLE IF NOT EXISTS + their indexes; idempotent,
                 # no data movement, no dependency on an earlier migration.
                 "053_add_turn_records.sql",
+                # Shopify Local Product Index (board #1): new local_products catalog the
+                # feed mixes into the per-need candidate pool. Additive, gated off in prod
+                # by SHOPIFY_LOCAL_INDEX_ENABLED until validated. Renumbered 052->054 on
+                # rebase (main landed 052/053 first).
+                "054_add_local_products.sql",
             ]
 
             with db.get_connection() as conn:

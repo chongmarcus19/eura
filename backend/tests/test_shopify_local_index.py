@@ -1,0 +1,348 @@
+"""Tests for the Shopify Local Product Index (board #1).
+
+Pure-unit coverage (no network / no DB) for normalization, extraction, feed-shape, source
+classification, and the feed hook. A guarded DB block covers upsert idempotency, stale
+marking, and the query filters against the real local_products table (skips if no DB).
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import utils.config as config
+from services.mart.harness.domains import classify_source
+from services.mart.harness.specs import ProductSpec
+from services.shopify import feed_hook
+from services.shopify.brand_config import BRANDS, BRANDS_BY_KEY
+from services.shopify.normalize import normalize_product, row_to_feed_dict
+
+# --- fixtures ------------------------------------------------------------------------------
+
+TAYLOR_STITCH = BRANDS_BY_KEY["taylor_stitch"]
+STUSSY = BRANDS_BY_KEY["stussy"]
+ALEX_MILL = BRANDS_BY_KEY["alex_mill"]
+
+
+def _product(**overrides):
+    base = {
+        "id": 111,
+        "title": "Dry Wax Field Jacket in Grey",
+        "handle": "dry-wax-field-jacket-grey",
+        "product_type": "Outerwear",
+        "vendor": "Some Retailer",  # deliberately wrong — config brand must win
+        "tags": ["mens", "Color:Grey", "Jackets"],
+        "images": [{"src": "https://cdn.example.com/a.jpg"}],
+        "variants": [{"price": "298.00", "available": True, "option1": "M"}],
+        "options": [{"name": "Color", "values": ["Grey"]}],
+    }
+    base.update(overrides)
+    return base
+
+
+# --- normalization -------------------------------------------------------------------------
+
+
+def test_normalize_row_columns_and_brand_override():
+    row = normalize_product(_product(), TAYLOR_STITCH)
+    assert row["shopify_id"] == 111
+    assert row["brand"] == "Taylor Stitch"  # config canonical, not the vendor field
+    assert row["source"] == "shopify"  # provenance
+    assert row["store_url"] == TAYLOR_STITCH.store_url
+    assert row["product_url"] == f"{TAYLOR_STITCH.store_url}/products/dry-wax-field-jacket-grey"
+    assert row["price_cents"] == 29800
+    assert row["available"] is True
+    assert row["image_url"] == "https://cdn.example.com/a.jpg"
+
+
+def test_normalize_returns_none_when_unrepresentable():
+    assert normalize_product({"id": 1, "title": "", "handle": "x"}, TAYLOR_STITCH) is None
+    assert normalize_product({"id": None, "title": "T", "handle": "h"}, TAYLOR_STITCH) is None
+
+
+def test_colors_three_source_union():
+    # title="...Grey", tag Color:Grey, option Color=Grey all agree -> single 'grey'
+    row = normalize_product(_product(), TAYLOR_STITCH)
+    assert row["colors"] == ["grey"]
+
+    # distinct signals from each source, gray->grey folded
+    p = _product(
+        title="Merino Crewneck Sweater",
+        tags=["Color:Navy", "womens"],
+        options=[{"name": "Color", "values": ["Olive", "Gray"]}],
+    )
+    row = normalize_product(p, TAYLOR_STITCH)
+    assert set(row["colors"]) == {"navy", "olive", "grey"}
+
+
+def test_gender_extraction_tag_then_default():
+    assert normalize_product(_product(tags=["mens"]), ALEX_MILL)["gender"] == "men"
+    assert normalize_product(_product(tags=["womens"]), ALEX_MILL)["gender"] == "women"
+    # no gender tag -> brand default
+    assert normalize_product(_product(tags=["Jackets"]), ALEX_MILL)["gender"] == "men"
+    assert normalize_product(_product(tags=["Tees"]), BRANDS_BY_KEY["sporty_and_rich"])["gender"] == "unisex"
+
+
+def test_canonical_category_title_then_umbrella():
+    # title noun wins
+    assert normalize_product(_product(title="Merino Crewneck"), STUSSY)["canonical_category"] == "sweater"
+    # umbrella map on product_type when title has no garment noun (Outerwear -> jacket, kept)
+    assert (
+        normalize_product(_product(title="The Aurora", product_type="Outerwear"), STUSSY)["canonical_category"]
+        == "jacket"
+    )
+
+
+def test_sleeve_strip_prevents_shorts_miskey():
+    # "Short Sleeve" must NOT read as the noun "shorts"
+    assert (
+        normalize_product(_product(title="Short Sleeve Utility Shirt"), TAYLOR_STITCH)["canonical_category"] == "shirt"
+    )
+    assert normalize_product(_product(title="Long Sleeve Polo"), TAYLOR_STITCH)["canonical_category"] == "polo"
+    # a genuine shorts product still resolves
+    assert (
+        normalize_product(_product(title="Camp Shorts", product_type="Bottoms"), TAYLOR_STITCH)["canonical_category"]
+        == "shorts"
+    )
+    # colors are extracted from the UNstripped title (strip is garment-only)
+    row = normalize_product(_product(title="Short Sleeve Crew in Navy", product_type="Knits", tags=[]), TAYLOR_STITCH)
+    # "...Crew" has no vocab noun after strip -> NULL -> dropped by the apparel gate
+    assert row is None
+
+
+def test_apparel_gate_drops_non_apparel_and_null():
+    # non-apparel via product_type=Accessories with no garment noun in the title -> dropped
+    assert normalize_product(_product(title="Thor Storage Bin 53L", product_type="Accessories"), STUSSY) is None
+    assert normalize_product(_product(title="Link Twist Carabiner", product_type="Accessories"), STUSSY) is None
+    # unclassifiable (NULL category) -> dropped
+    assert normalize_product(_product(title="The Aurora", product_type="Mystery"), STUSSY) is None
+    # a title-resolved wearable accessory still passes on its own noun
+    assert (
+        normalize_product(_product(title="Ribbed Beanie", product_type="Accessories"), STUSSY)["canonical_category"]
+        == "beanie"
+    )
+
+
+# --- feed dict shape (SerpAPI parity) ------------------------------------------------------
+
+_SERPAPI_KEYS = {
+    "product_id",
+    "title",
+    "brand",
+    "price",
+    "currency",
+    "image_url",
+    "product_url",
+    "source",
+    "rating",
+    "reviews",
+    "extensions",
+    "immersive_token",
+}
+
+
+def test_row_to_feed_dict_matches_serpapi_shape():
+    row = normalize_product(_product(), TAYLOR_STITCH)
+    fd = row_to_feed_dict(row)
+    assert set(fd.keys()) == _SERPAPI_KEYS
+    assert fd["source"] == "Taylor Stitch"  # DISPLAY name, not provenance/domain
+    assert fd["brand"] == "Taylor Stitch"
+    assert fd["price"] == "$298.00"
+    assert fd["currency"] == "USD"
+    assert fd["immersive_token"] == ""  # retailer-link enrichment no-ops
+    assert fd["extensions"] == ["Grey"]  # colors ride here for palette scoring
+    assert fd["product_url"].startswith(TAYLOR_STITCH.store_url)
+
+
+def test_feed_dict_priceless_is_empty_string():
+    row = normalize_product(_product(variants=[{"available": True}]), TAYLOR_STITCH)
+    assert row["price_cents"] is None
+    assert row_to_feed_dict(row)["price"] == ""
+
+
+# --- source classification (never dropped) -------------------------------------------------
+
+
+def test_all_brand_domains_and_display_names_classify_ok():
+    for brand in BRANDS:
+        product_url = f"{brand.store_url}/products/x"
+        # feed dict uses the display name as `source`; classification must still be 'ok'
+        assert classify_source(brand.canonical_brand, product_url) == "ok", brand.key
+        # the bare domain is also not on any junk/resale/marketplace tier
+        assert classify_source(brand.domain, product_url) == "ok", brand.key
+
+
+def test_stussy_stored_as_graph_form():
+    assert STUSSY.canonical_brand == "Stüssy"  # graph full_name, matches feed max_per_brand
+
+
+# --- feed hook -----------------------------------------------------------------------------
+
+
+def _spec(query="navy merino crewneck sweater", color=None, gender="men"):
+    constraints = {"color": color} if color else {}
+    return ProductSpec(
+        spec_id="t1",
+        query=query,
+        intent="open",
+        constraints=constraints,
+        user_context={"gender": gender},
+    )
+
+
+def test_is_enabled_reads_config_at_call_time(monkeypatch):
+    monkeypatch.setattr(config, "SHOPIFY_LOCAL_INDEX_ENABLED", False)
+    assert feed_hook.is_enabled() is False
+    monkeypatch.setattr(config, "SHOPIFY_LOCAL_INDEX_ENABLED", True)
+    assert feed_hook.is_enabled() is True
+
+
+def test_augment_merges_local_rows(monkeypatch):
+    serp_row = {"product_id": "serp1", "title": "Some Sweater", "source": "nordstrom.com"}
+    local_row = {"product_id": "shopify_stussy_1", "title": "Stüssy Knit", "source": "Stüssy"}
+
+    import services.shopify.query as q
+
+    monkeypatch.setattr(q, "query_local_products", lambda spec, **kw: [local_row])
+
+    def base_fn(query, brands, max_results, offset=0, *, max_price=None, **kw):
+        return [serp_row]
+
+    counters: dict = {}
+    aug = feed_hook.augment_search_fn(base_fn, _spec(), counters=counters)
+    out = aug("navy sweater", None, 10, 0, max_price=200)
+    assert out == [serp_row, local_row]
+    assert counters["shopify_local"]["injected"] == 1
+
+
+def test_augment_passes_through_when_no_local(monkeypatch):
+    import services.shopify.query as q
+
+    monkeypatch.setattr(q, "query_local_products", lambda spec, **kw: [])
+
+    serp_row = {"product_id": "serp1"}
+    aug = feed_hook.augment_search_fn(lambda *a, **k: [serp_row], _spec())
+    assert aug("q", None, 10, 0, max_price=None) == [serp_row]
+
+
+# --- query filters (guarded DB integration) ------------------------------------------------
+
+_TEST_STORE = "https://unit-test.example.invalid"
+
+
+@pytest.fixture
+def local_db():
+    """Yield a ClosetDatabase with the local_products table present and a clean test store,
+    or skip if no DB is reachable."""
+    try:
+        from services.storage.closet_db import ClosetDatabase
+
+        db = ClosetDatabase()
+        migration = (Path(__file__).parent.parent / "migrations" / "054_add_local_products.sql").read_text()
+        with db.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(migration)  # idempotent (IF NOT EXISTS)
+            cur.execute("DELETE FROM local_products WHERE store_url = %s", (_TEST_STORE,))
+    except Exception as e:
+        pytest.skip(f"no DB for local_products integration test: {e}")
+    yield db
+    with db.get_connection() as conn:
+        conn.cursor().execute("DELETE FROM local_products WHERE store_url = %s", (_TEST_STORE,))
+
+
+def _insert(
+    cur, run_ts, *, shopify_id, category="sweater", gender="men", colors=("navy",), price_cents=15000, available=True
+):
+    cur.execute(
+        "INSERT INTO local_products (shopify_id, store_url, brand, title, canonical_category, "
+        "colors, gender, price_cents, product_url, available, synced_at) "
+        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+        "ON CONFLICT (shopify_id, store_url) DO UPDATE SET synced_at = EXCLUDED.synced_at, "
+        "available = EXCLUDED.available",
+        (
+            shopify_id,
+            _TEST_STORE,
+            "Stüssy",
+            "Navy Knit",
+            category,
+            list(colors),
+            gender,
+            price_cents,
+            f"{_TEST_STORE}/products/{shopify_id}",
+            available,
+            run_ts,
+        ),
+    )
+
+
+def test_query_filters_category_gender_price_color(local_db):
+    from datetime import datetime, timezone
+
+    from services.shopify.query import query_local_products
+
+    now = datetime.now(timezone.utc)
+    with local_db.get_connection() as conn:
+        cur = conn.cursor()
+        _insert(cur, now, shopify_id=1, category="sweater", gender="men", colors=("navy",), price_cents=15000)
+        _insert(cur, now, shopify_id=2, category="jacket", gender="men", colors=("navy",), price_cents=15000)
+        _insert(cur, now, shopify_id=3, category="sweater", gender="women", colors=("navy",), price_cents=15000)
+        _insert(cur, now, shopify_id=4, category="sweater", gender="men", colors=("olive",), price_cents=15000)
+        _insert(cur, now, shopify_id=5, category="sweater", gender="men", colors=("navy",), price_cents=90000)
+
+    def ids(rows):
+        return {r["product_id"] for r in rows}
+
+    # category=sweater + men + <= $500: excludes jacket(2), women(3), over-budget(5)
+    spec = _spec(query="navy sweater", gender="men")
+    rows = [
+        r
+        for r in query_local_products(spec, gender="men", max_price=500)
+        if _TEST_STORE.split("//")[1] in r["product_url"]
+    ]
+    got = {r["product_url"].rsplit("/", 1)[1] for r in rows}
+    assert got == {"1", "4"}  # unisex-less men's sweaters in budget, any color
+
+    # explicit color=navy also drops the olive one (4)
+    spec_navy = _spec(query="navy sweater", color="navy", gender="men")
+    rows = query_local_products(spec_navy, gender="men", max_price=500)
+    got = {r["product_url"].rsplit("/", 1)[1] for r in rows if _TEST_STORE.split("//")[1] in r["product_url"]}
+    assert got == {"1"}
+
+
+def test_query_returns_empty_without_garment(local_db):
+    from services.shopify.query import query_local_products
+
+    # a query with no garment noun -> no category to match -> []
+    assert query_local_products(_spec(query="something nice", gender="men"), gender="men") == []
+
+
+def test_upsert_idempotent_and_stale_mark(local_db):
+    from datetime import datetime, timedelta, timezone
+
+    from scripts.sync_shopify_products import _mark_stale_unavailable, _upsert_rows
+
+    brand = STUSSY
+    row = normalize_product(_product(id=777, title="Merino Crewneck"), brand)
+    row["store_url"] = _TEST_STORE
+    row["product_url"] = f"{_TEST_STORE}/products/x"
+
+    run1 = datetime.now(timezone.utc)
+    with local_db.get_connection() as conn:
+        cur = conn.cursor()
+        _upsert_rows(cur, [row], run1)
+        _upsert_rows(cur, [row], run1)  # idempotent — same (shopify_id, store_url)
+        cur.execute("SELECT COUNT(*) AS n FROM local_products WHERE store_url = %s", (_TEST_STORE,))
+        assert cur.fetchone()["n"] == 1
+
+    # a later run that doesn't touch this row marks it unavailable
+    run2 = run1 + timedelta(seconds=5)
+    with local_db.get_connection() as conn:
+        cur = conn.cursor()
+        marked = _mark_stale_unavailable(cur, type(brand)(brand.key, brand.canonical_brand, _TEST_STORE), run2)
+        assert marked == 1
+        cur.execute("SELECT available FROM local_products WHERE store_url = %s", (_TEST_STORE,))
+        assert cur.fetchone()["available"] is False

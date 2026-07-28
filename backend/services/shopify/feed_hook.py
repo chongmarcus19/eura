@@ -1,0 +1,62 @@
+"""The single feed-integration seam for the local product index.
+
+`augment_search_fn` wraps the engine's injected `search_fn` so each per-need search
+returns `serpapi_rows + local_rows`. Local rows then flow through the ENTIRE untouched
+per-need pipeline (gender / constraint / fit guard / source quality / grader) and the
+downstream blend (max_per_brand, dedup, feed judge) exactly like a SerpAPI row — nothing
+in engine.py or the locked gate changes.
+
+Gated by SHOPIFY_LOCAL_INDEX_ENABLED, read at CALL time (via the config module attribute)
+so a build-loop MCP / test can monkeypatch it per run, and so with it OFF the frozen A/B
+harness and shop-eval fixtures stay byte-identical.
+
+Injecting on every search_fn call is safe: the engine's requery fallbacks REPLACE the
+product list (not append), so a local row is never double-counted.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+import utils.config as config
+
+logger = logging.getLogger(__name__)
+
+
+def is_enabled() -> bool:
+    """Call-time read of the feature flag (monkeypatchable via utils.config)."""
+    return bool(getattr(config, "SHOPIFY_LOCAL_INDEX_ENABLED", False))
+
+
+def augment_search_fn(base_fn: Callable[..., list[dict]], spec: Any, *, counters: dict | None = None):
+    """Wrap `base_fn` so it also returns matching local_products rows for `spec`."""
+    from services.mart.harness.engine import resolve_query_gender
+
+    from .query import query_local_products
+
+    account_gender = (getattr(spec, "user_context", None) or {}).get("gender")
+    gender = resolve_query_gender(getattr(spec, "query", "") or "", account_gender)
+
+    def _augmented(query, brands, max_results, offset=0, *, max_price=None, **kwargs):
+        rows = base_fn(query, brands, max_results, offset, max_price=max_price, **kwargs) or []
+        try:
+            local = query_local_products(spec, gender=gender, max_price=max_price)
+        except Exception as e:  # additive path — never break search on a local error
+            logger.warning("shopify_local injection failed (skipping): %s", e)
+            local = []
+        if not local:
+            return rows
+        # Instrumentation (spec §11): local candidates entering this need's pool.
+        logger.info(
+            "shopify_local: injected %d local candidate(s) for need spec_id=%s",
+            len(local),
+            getattr(spec, "spec_id", "?"),
+        )
+        if counters is not None:
+            c = counters.setdefault("shopify_local", {"injected": 0})
+            c["injected"] = c.get("injected", 0) + len(local)
+        return list(rows) + local
+
+    return _augmented
