@@ -81,6 +81,7 @@ from api.routes import (
     style_signals_router,
     tracking_router,
     user_router,
+    visual_qa_router,
     waitlist_router,
 )
 
@@ -453,6 +454,7 @@ app.include_router(profile_router)
 app.include_router(style_signals_router)
 app.include_router(tracking_router)
 app.include_router(user_router)
+app.include_router(visual_qa_router)
 app.include_router(waitlist_router)
 
 

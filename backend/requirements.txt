@@ -61,6 +61,10 @@ bcrypt>=4.1.0
 PyJWT[crypto]>=2.8.0
 google-auth>=2.29.0
 
+# Visual QA pipeline (api/routes/visual_qa.py): Drive image upload + Sheets review rows.
+# Twilio signature validation is hand-rolled (stdlib hmac) — no twilio SDK needed.
+google-api-python-client>=2.130.0
+
 # Email (SendGrid for password reset, notifications)
 sendgrid>=6.11.0
 
