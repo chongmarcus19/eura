@@ -40,6 +40,21 @@ _PAGE_LIMIT = 250
 _MAX_PAGES = 40  # 10k products/store ceiling — a backstop against an endless paginator
 _REQUEST_TIMEOUT = 20
 _PAGE_DELAY_SEC = 0.5  # polite pacing between page fetches
+_BRAND_DELAY_SEC = 2.0  # spacing between brands so a burst across 8 domains doesn't trip a shared-IP throttle
+
+# A datacenter/CI IP + a bot-looking UA gets throttled by the stores' edge (Cloudflare/Shopify):
+# from GitHub Actions we saw 429/503 on 7 of 8 brands where a residential IP got all 8. A browser
+# UA on these PUBLIC endpoints avoids the trivial bot-UA block, and a bounded retry that honors
+# Retry-After rides out transient 429/5xx. Not a framework — the simplest resilience for an
+# external fetch. If a run still fails after this, the IP is hard-blocked (escalate: proxy or a
+# non-datacenter runner), not something more retries fix.
+_BROWSER_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+)
+_RETRY_STATUSES = frozenset({429, 502, 503, 504})
+_MAX_FETCH_RETRIES = 4
+_MAX_BACKOFF_SEC = 30.0
 
 # Fail-loudly threshold (CD board id 10): a run red-Xes only on SYSTEMIC failure — 3+ brands
 # errored, or nothing synced at all (DB unreachable). One or two transient brand 503s are
@@ -68,19 +83,44 @@ _UPSERT_COLUMNS = [
 ]
 
 
+def _retry_after(resp, fallback: float) -> float:
+    """Seconds to wait before retrying — honor the server's Retry-After header, else `fallback`."""
+    hdr = (resp.headers.get("Retry-After") or "").strip()
+    if hdr.isdigit():
+        return min(float(hdr), _MAX_BACKOFF_SEC)
+    return min(fallback, _MAX_BACKOFF_SEC)
+
+
+def _get_json(url: str, params: dict):
+    """GET with a browser UA and a bounded, Retry-After-aware backoff on 429/5xx. Raises the last
+    HTTP error if retries are exhausted (so the per-brand handler still counts it as an error)."""
+    backoff = 2.0
+    for attempt in range(1, _MAX_FETCH_RETRIES + 1):
+        resp = requests.get(
+            url,
+            params=params,
+            timeout=_REQUEST_TIMEOUT,
+            headers={"User-Agent": _BROWSER_UA, "Accept": "application/json"},
+        )
+        if resp.status_code in _RETRY_STATUSES and attempt < _MAX_FETCH_RETRIES:
+            wait = _retry_after(resp, backoff)
+            logger.warning(
+                "%s -> %d, backing off %.0fs (attempt %d/%d)", url, resp.status_code, wait, attempt, _MAX_FETCH_RETRIES
+            )
+            time.sleep(wait)
+            backoff *= 2
+            continue
+        resp.raise_for_status()
+        return resp.json()
+    resp.raise_for_status()  # exhausted: re-raise the last status as a hard error
+
+
 def _fetch_brand_products(brand: ShopifyBrand) -> list[dict]:
     """All products from a brand's /products.json, paginated. Raises on a hard HTTP error."""
     products: list[dict] = []
     url = f"{brand.store_url}{brand.products_json_path}"
     for page in range(1, _MAX_PAGES + 1):
-        resp = requests.get(
-            url,
-            params={"limit": _PAGE_LIMIT, "page": page},
-            timeout=_REQUEST_TIMEOUT,
-            headers={"User-Agent": "EuraLocalIndex/1.0"},
-        )
-        resp.raise_for_status()
-        batch = (resp.json() or {}).get("products") or []
+        batch = (_get_json(url, {"limit": _PAGE_LIMIT, "page": page}) or {}).get("products") or []
         if not batch:
             break
         products.extend(batch)
@@ -151,7 +191,9 @@ def sync(brands: list[ShopifyBrand], *, dry_run: bool = False) -> dict:
     errors = 0
     summary: list[dict] = []
     try:
-        for brand in brands:
+        for i, brand in enumerate(brands):
+            if i:
+                time.sleep(_BRAND_DELAY_SEC)  # don't burst 8 domains at once (shared-IP throttle)
             t0 = time.monotonic()
             try:
                 raw = _fetch_brand_products(brand)

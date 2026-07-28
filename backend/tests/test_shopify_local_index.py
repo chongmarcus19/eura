@@ -295,6 +295,61 @@ def test_sync_exit_code_threshold():
     assert _exit_code(1, 0) == 1  # nothing synced dominates
 
 
+# --- fetch retry / throttle handling (datacenter-IP 429/5xx) --------------------------------
+
+
+class _FakeResp:
+    def __init__(self, status, payload=None, retry_after=None):
+        self.status_code = status
+        self._payload = payload or {}
+        self.headers = {"Retry-After": retry_after} if retry_after else {}
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import requests
+
+            raise requests.HTTPError(f"{self.status_code}")
+
+    def json(self):
+        return self._payload
+
+
+def test_retry_after_honors_header_and_caps():
+    from scripts.sync_shopify_products import _retry_after
+
+    assert _retry_after(_FakeResp(429, retry_after="5"), 2.0) == 5.0  # server header wins
+    assert _retry_after(_FakeResp(429), 2.0) == 2.0  # no header → fallback
+    assert _retry_after(_FakeResp(429, retry_after="999"), 2.0) == 30.0  # capped at _MAX_BACKOFF_SEC
+
+
+def test_get_json_retries_on_429_then_succeeds(monkeypatch):
+    from scripts import sync_shopify_products as s
+
+    seq = [_FakeResp(429, retry_after="1"), _FakeResp(503), _FakeResp(200, {"products": [{"id": 1}]})]
+    calls = {"n": 0}
+
+    def fake_get(url, params=None, timeout=None, headers=None):
+        calls["n"] += 1
+        assert "Mozilla" in headers["User-Agent"]  # browser UA, not the bot UA
+        return seq[calls["n"] - 1]
+
+    monkeypatch.setattr(s.requests, "get", fake_get)
+    monkeypatch.setattr(s.time, "sleep", lambda *_: None)
+    assert s._get_json("https://x/products.json", {}) == {"products": [{"id": 1}]}
+    assert calls["n"] == 3  # 429, 503, then 200
+
+
+def test_get_json_raises_after_exhausting_retries(monkeypatch):
+    import requests
+
+    from scripts import sync_shopify_products as s
+
+    monkeypatch.setattr(s.requests, "get", lambda *a, **k: _FakeResp(503))
+    monkeypatch.setattr(s.time, "sleep", lambda *_: None)
+    with pytest.raises(requests.HTTPError):
+        s._get_json("https://x/products.json", {})
+
+
 # --- query filters (guarded DB integration) ------------------------------------------------
 
 _TEST_STORE = "https://unit-test.example.invalid"
