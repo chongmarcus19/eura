@@ -1,10 +1,11 @@
 """The single feed-integration seam for the local product index.
 
 `augment_search_fn` wraps the engine's injected `search_fn` so each per-need search
-returns `serpapi_rows + local_rows`. Local rows then flow through the ENTIRE untouched
-per-need pipeline (gender / constraint / fit guard / source quality / grader) and the
-downstream blend (max_per_brand, dedup, feed judge) exactly like a SerpAPI row — nothing
-in engine.py or the locked gate changes.
+returns `local_rows + serpapi_rows` (local PREPENDED — Phase 2, so in-graph local wins a
+genuine tie via the engine's original-index tiebreak). Local rows then flow through the
+ENTIRE untouched per-need pipeline (gender / constraint / fit guard / source quality /
+grader) and the downstream blend (max_per_brand, dedup, feed judge) exactly like a SerpAPI
+row — nothing in engine.py or the locked gate changes.
 
 Gated by SHOPIFY_LOCAL_INDEX_ENABLED, read at CALL time (via the config module attribute)
 so a build-loop MCP / test can monkeypatch it per run, and so with it OFF the frozen A/B
@@ -59,6 +60,13 @@ def augment_search_fn(base_fn: Callable[..., list[dict]], spec: Any, *, counters
             len(local),
             getattr(spec, "spec_id", "?"),
         )
-        return list(rows) + local
+        # Phase 2 (CD board id 25): PREPEND local, don't append. The engine builds Product objects
+        # in list order and _apply_taste_sourcing's final tiebreak is the original list index `i`
+        # (engine.py:744), so a lower index wins genuine ties. Prepending gives an in-graph local
+        # product a lower `i`, so it beats a SerpAPI item it ties on (in_graph, taste, retailer_rank)
+        # — defensible on direct-brand-URL + affiliate attribution. The sort KEY is untouched: a
+        # higher-taste SerpAPI item still wins, off-graph local (Alex Mill) still sinks on not_in_graph,
+        # and per_need=1 + max_per_brand + dedup still cap it to one local per need.
+        return local + list(rows)
 
     return _augmented

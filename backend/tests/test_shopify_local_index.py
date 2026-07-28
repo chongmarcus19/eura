@@ -292,8 +292,62 @@ def test_augment_merges_local_rows(monkeypatch):
     counters: dict = {}
     aug = feed_hook.augment_search_fn(base_fn, _spec(), counters=counters)
     out = aug("navy sweater", None, 10, 0, max_price=200)
-    assert out == [serp_row, local_row]
+    assert out == [local_row, serp_row]  # Phase 2: local PREPENDED (lower index wins genuine ties)
     assert counters["shopify_local"]["injected"] == 1
+
+
+def _serp_shaped(pid, brand, source, url, title):
+    return {
+        "product_id": pid,
+        "title": title,
+        "brand": brand,
+        "price": "$150.00",
+        "currency": "USD",
+        "image_url": "",
+        "product_url": url,
+        "source": source,
+        "rating": None,
+        "reviews": None,
+        "extensions": [],
+        "immersive_token": "",
+    }
+
+
+def _run_prepend(monkeypatch, local_row, serp_row):
+    import asyncio
+
+    import services.shopify.query as q
+    from services.mart.harness import runner
+    from services.mart.harness.specs import ProductSpec
+
+    monkeypatch.setattr(config, "SHOPIFY_LOCAL_INDEX_ENABLED", True)
+    monkeypatch.setattr(q, "query_local_products", lambda spec, **kw: [dict(local_row)])
+    spec = ProductSpec(spec_id="p", query="merino crewneck sweater", intent="open", user_context={"gender": "men"})
+    res = asyncio.run(
+        runner.run_spec(
+            spec, "brand_gate_filtered_sourced", search_fn=lambda *a, **k: [dict(serp_row)], with_taste=False
+        )
+    )
+    return [p["product_id"] for p in res["products"]]
+
+
+def test_phase2_ingraph_local_wins_genuine_tie(monkeypatch):
+    # in-graph local (Taylor Stitch) ties an in-graph SerpAPI item -> prepend gives it rank 0
+    local = _serp_shaped(
+        "shopify_ts_1", "Taylor Stitch", "Taylor Stitch", "https://www.taylorstitch.com/p", "The Merino Crewneck"
+    )
+    serp = _serp_shaped("serp1", "Taylor Stitch", "nordstrom.com", "https://nordstrom.com/x", "Merino Crewneck Sweater")
+    ids = _run_prepend(monkeypatch, local, serp)
+    assert ids and ids[0].startswith("shopify_"), ids
+
+
+def test_phase2_offgraph_local_still_sinks(monkeypatch):
+    # off-graph local (Alex Mill) must NOT win despite the prepend — not_in_graph sinks it below
+    # the in-graph SerpAPI item. Prepend changes only the tiebreak, not the sort key.
+    local = _serp_shaped("shopify_am_1", "Alex Mill", "Alex Mill", "https://www.alexmill.com/p", "The Merino Crewneck")
+    serp = _serp_shaped("serp1", "Taylor Stitch", "nordstrom.com", "https://nordstrom.com/x", "Merino Crewneck Sweater")
+    ids = _run_prepend(monkeypatch, local, serp)
+    assert ids and not ids[0].startswith("shopify_"), ids  # in-graph SerpAPI outranks off-graph local
 
 
 def test_augment_passes_through_when_no_local(monkeypatch):
