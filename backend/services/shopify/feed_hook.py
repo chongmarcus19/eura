@@ -1,8 +1,9 @@
 """The single feed-integration seam for the local product index.
 
-`augment_search_fn` wraps the engine's injected `search_fn` so each per-need search
-returns `local_rows + serpapi_rows` (local PREPENDED — Phase 2, so in-graph local wins a
-genuine tie via the engine's original-index tiebreak). Local rows then flow through the
+`augment_search_fn` wraps the engine's injected `search_fn` so each per-need search returns
+local + SerpAPI rows with the LEADER alternated by need index (C1 — even-index needs let local
+lead and win a genuine tie via the engine's original-index tiebreak, odd-index needs let SerpAPI
+lead). Local rows then flow through the
 ENTIRE untouched per-need pipeline (gender / constraint / fit guard / source quality /
 grader) and the downstream blend (max_per_brand, dedup, feed judge) exactly like a SerpAPI
 row — nothing in engine.py or the locked gate changes.
@@ -36,6 +37,21 @@ def is_enabled() -> bool:
     return bool(getattr(config, "SHOPIFY_LOCAL_INDEX_ENABLED", False))
 
 
+def _leads_local(spec: Any) -> bool:
+    """C1 (CD board id 32): PER-NEED ALTERNATION of which source leads the merged list.
+
+    Ties are near-universal (74% measured), so whoever holds list index 0 wins the pick — an
+    all-or-nothing lever, not a tiebreak. Prepend (local always leads) was a 100% takeover;
+    append (serp always leads) was 0%. Alternate by the need's POSITION (CD's call over a
+    spec_id hash, which can land 6/1 by chance): need-gen assigns spec_id = "gen_<cat>_<idx>"
+    where idx is the enumerate index, so even-index needs let local lead, odd-index needs let
+    serp lead — near-exact balance within every feed, deterministic. All-local / all-serp top
+    buckets are unaffected (the leader only decides CONTESTED mixed buckets). A spec with no
+    trailing index defaults to serp-leads (conservative — never a local sweep)."""
+    tail = str(getattr(spec, "spec_id", "")).rsplit("_", 1)[-1]
+    return tail.isdigit() and int(tail) % 2 == 0
+
+
 def augment_search_fn(base_fn: Callable[..., list[dict]], spec: Any, *, counters: dict | None = None):
     """Wrap `base_fn` so it also returns matching local_products rows for `spec`."""
     from services.mart.harness.brand_gate import resolve_budget_ceiling
@@ -52,6 +68,7 @@ def augment_search_fn(base_fn: Callable[..., list[dict]], spec: Any, *, counters
     # clears the ceiling), while this filters local at PRODUCT level — so local ends up STRICTER than
     # SerpAPI. Safe direction, intentional; costs local a few legitimate slots.
     ceiling = resolve_budget_ceiling(spec)
+    lead_local = _leads_local(spec)  # C1: even need-index -> local leads (holds i=0), else serp leads
 
     def _augmented(query, brands, max_results, offset=0, *, max_price=None, **kwargs):
         rows = base_fn(query, brands, max_results, offset, max_price=max_price, **kwargs) or []
@@ -74,13 +91,13 @@ def augment_search_fn(base_fn: Callable[..., list[dict]], spec: Any, *, counters
             len(local),
             getattr(spec, "spec_id", "?"),
         )
-        # Phase 2 (CD board id 25): PREPEND local, don't append. The engine builds Product objects
-        # in list order and _apply_taste_sourcing's final tiebreak is the original list index `i`
-        # (engine.py:744), so a lower index wins genuine ties. Prepending gives an in-graph local
-        # product a lower `i`, so it beats a SerpAPI item it ties on (in_graph, taste, retailer_rank)
-        # — defensible on direct-brand-URL + affiliate attribution. The sort KEY is untouched: a
-        # higher-taste SerpAPI item still wins, off-graph local (Alex Mill) still sinks on not_in_graph,
-        # and per_need=1 + max_per_brand + dedup still cap it to one local per need.
-        return local + list(rows)
+        # C1 (CD board id 32): the merged-list ORDER decides the pick because ties are near-universal
+        # and _apply_taste_sourcing's final tiebreak is list index `i` (engine.py:744). Alternate by
+        # need index (`lead_local`): on even-index needs local leads (holds i=0 -> wins a genuine tie),
+        # on odd-index needs serp leads. This replaced Phase 2's unconditional prepend (a 100% local
+        # takeover). The sort KEY is untouched — a higher-taste SerpAPI item still wins, off-graph local
+        # still sinks, per_need=1 + max_per_brand + dedup cap it to one local per need; only the
+        # last-resort index tiebreak flips, and only on CONTESTED (mixed top-bucket) needs.
+        return (local + list(rows)) if lead_local else (list(rows) + local)
 
     return _augmented

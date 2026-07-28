@@ -294,10 +294,11 @@ def test_stussy_stored_as_graph_form():
 # --- feed hook -----------------------------------------------------------------------------
 
 
-def _spec(query="navy merino crewneck sweater", color=None, gender="men"):
+def _spec(query="navy merino crewneck sweater", color=None, gender="men", spec_id="gen_test_0"):
+    # spec_id default has an EVEN trailing index -> C1 makes local LEAD (holds i=0)
     constraints = {"color": color} if color else {}
     return ProductSpec(
-        spec_id="t1",
+        spec_id=spec_id,
         query=query,
         intent="open",
         constraints=constraints,
@@ -324,10 +325,26 @@ def test_augment_merges_local_rows(monkeypatch):
         return [serp_row]
 
     counters: dict = {}
-    aug = feed_hook.augment_search_fn(base_fn, _spec(), counters=counters)
+    aug = feed_hook.augment_search_fn(base_fn, _spec(spec_id="gen_x_0"), counters=counters)  # even -> local leads
     out = aug("navy sweater", None, 10, 0, max_price=200)
-    assert out == [local_row, serp_row]  # Phase 2: local PREPENDED (lower index wins genuine ties)
+    assert out == [local_row, serp_row]  # C1: even need-index -> local leads (holds i=0)
     assert counters["shopify_local"]["injected"] == 1
+
+
+def test_c1_alternation_by_need_index(monkeypatch):
+    import services.shopify.query as q
+
+    serp = {"product_id": "serp1"}
+    local = {"product_id": "shopify_x_1"}
+    monkeypatch.setattr(q, "query_local_products", lambda spec, **kw: [dict(local)])
+
+    def run(spec_id):
+        aug = feed_hook.augment_search_fn(lambda *a, **k: [dict(serp)], _spec(spec_id=spec_id))
+        return [p["product_id"] for p in aug("q", None, 10, 0, max_price=None)]
+
+    assert run("gen_tees_6")[0] == "shopify_x_1"  # even -> local leads
+    assert run("gen_denim_1")[0] == "serp1"  # odd -> serp leads
+    assert run("no_index")[0] == "serp1"  # non-numeric -> serp leads (conservative)
 
 
 def _serp_shaped(pid, brand, source, url, title):
@@ -347,7 +364,7 @@ def _serp_shaped(pid, brand, source, url, title):
     }
 
 
-def _run_prepend(monkeypatch, local_row, serp_row):
+def _run_merge(monkeypatch, local_row, serp_row, spec_id):
     import asyncio
 
     import services.shopify.query as q
@@ -356,7 +373,7 @@ def _run_prepend(monkeypatch, local_row, serp_row):
 
     monkeypatch.setattr(config, "SHOPIFY_LOCAL_INDEX_ENABLED", True)
     monkeypatch.setattr(q, "query_local_products", lambda spec, **kw: [dict(local_row)])
-    spec = ProductSpec(spec_id="p", query="merino crewneck sweater", intent="open", user_context={"gender": "men"})
+    spec = ProductSpec(spec_id=spec_id, query="merino crewneck sweater", intent="open", user_context={"gender": "men"})
     res = asyncio.run(
         runner.run_spec(
             spec, "brand_gate_filtered_sourced", search_fn=lambda *a, **k: [dict(serp_row)], with_taste=False
@@ -365,22 +382,23 @@ def _run_prepend(monkeypatch, local_row, serp_row):
     return [p["product_id"] for p in res["products"]]
 
 
-def test_phase2_ingraph_local_wins_genuine_tie(monkeypatch):
-    # in-graph local (Taylor Stitch) ties an in-graph SerpAPI item -> prepend gives it rank 0
+def test_c1_ingraph_local_wins_tie_when_it_leads(monkeypatch):
+    # even need-index -> local leads -> in-graph local wins the genuine tie at rank 0
     local = _serp_shaped(
         "shopify_ts_1", "Taylor Stitch", "Taylor Stitch", "https://www.taylorstitch.com/p", "The Merino Crewneck"
     )
     serp = _serp_shaped("serp1", "Taylor Stitch", "nordstrom.com", "https://nordstrom.com/x", "Merino Crewneck Sweater")
-    ids = _run_prepend(monkeypatch, local, serp)
-    assert ids and ids[0].startswith("shopify_"), ids
+    assert _run_merge(monkeypatch, local, serp, "gen_x_0")[0].startswith("shopify_")  # even -> local leads
+    # odd need-index -> serp leads -> the tied in-graph SerpAPI item takes rank 0 instead
+    assert not _run_merge(monkeypatch, local, serp, "gen_x_1")[0].startswith("shopify_")
 
 
 def test_phase2_offgraph_local_still_sinks(monkeypatch):
-    # off-graph local (Alex Mill) must NOT win despite the prepend — not_in_graph sinks it below
-    # the in-graph SerpAPI item. Prepend changes only the tiebreak, not the sort key.
+    # off-graph local (Alex Mill) must NOT win even when it LEADS — not_in_graph sinks it below
+    # the in-graph SerpAPI item. Merge order changes only the tiebreak, not the sort key.
     local = _serp_shaped("shopify_am_1", "Alex Mill", "Alex Mill", "https://www.alexmill.com/p", "The Merino Crewneck")
     serp = _serp_shaped("serp1", "Taylor Stitch", "nordstrom.com", "https://nordstrom.com/x", "Merino Crewneck Sweater")
-    ids = _run_prepend(monkeypatch, local, serp)
+    ids = _run_merge(monkeypatch, local, serp, "gen_x_0")  # even -> local leads, yet it still sinks
     assert ids and not ids[0].startswith("shopify_"), ids  # in-graph SerpAPI outranks off-graph local
 
 
