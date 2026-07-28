@@ -167,6 +167,43 @@ def test_non_apparel_heads_drop_but_modifiers_kept():
     assert normalize_product(_product(title="Webbing Belt"), STUSSY)["canonical_category"] == "belt"
 
 
+def test_d8_zero_or_null_price_dropped():
+    # TS "Spacer -" layout placeholders ship at 0.00
+    assert (
+        normalize_product(
+            _product(title="Spacer - Sweaters 01", variants=[{"price": "0.00", "available": True}]), TAYLOR_STITCH
+        )
+        is None
+    )
+    assert normalize_product(_product(variants=[{"available": True}]), TAYLOR_STITCH) is None  # null price
+    # a real priced garment still passes
+    assert (
+        normalize_product(_product(variants=[{"price": "98.00", "available": True}]), TAYLOR_STITCH)["price_cents"]
+        == 9800
+    )
+
+
+def test_d9_pins_and_merch_dropped_as_head():
+    for t in [
+        "Enamel Pin ~ Type 3s Jacket",
+        "Enamel Pin ~ Jeans",
+        "Woven Patch",
+        "Fridge Magnet",
+        "Art Print",
+        "Field Zine",
+    ]:
+        assert normalize_product(_product(title=t, product_type="Accessories"), STUSSY) is None, t
+    # a garment with a merch word as a MODIFIER is kept (head is the real garment)
+    assert normalize_product(_product(title="Floral Print Shirt"), STUSSY)["canonical_category"] == "shirt"
+
+
+def test_d10_kids_youth_junior_dropped_but_kid_mohair_kept():
+    for t in ["Stars Health Crew Kids Sweatpants", "Youth Logo Tee", "Junior Gym Short"]:
+        assert normalize_product(_product(title=t, product_type="Bottoms"), BRANDS_BY_KEY["sporty_and_rich"]) is None, t
+    # singular "kid" (the fabric kid mohair / kidskin) must NOT be caught
+    assert normalize_product(_product(title="Kid Mohair Crewneck"), STUSSY)["canonical_category"] == "sweater"
+
+
 # --- feed dict shape (SerpAPI parity) ------------------------------------------------------
 
 _SERPAPI_KEYS = {
@@ -199,9 +236,9 @@ def test_row_to_feed_dict_matches_serpapi_shape():
 
 
 def test_feed_dict_priceless_is_empty_string():
-    row = normalize_product(_product(variants=[{"available": True}]), TAYLOR_STITCH)
-    assert row["price_cents"] is None
-    assert row_to_feed_dict(row)["price"] == ""
+    # D8 drops null-price at ingest, so exercise the serializer's null guard directly (defensive:
+    # a legacy null-price row could still exist in the table).
+    assert row_to_feed_dict({"brand": "X", "shopify_id": 1, "title": "T", "price_cents": None})["price"] == ""
 
 
 # --- source classification (never dropped) -------------------------------------------------

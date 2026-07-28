@@ -248,8 +248,32 @@ _DROP_HEADS: frozenset[str] = frozenset(
         "stickers",
         "coaster",
         "coasters",
+        # D9: merch mis-filed as garments — "Enamel Pin ~ Type 3s Jacket" reduces to head "pin"
+        # (colorway-stripped), but category resolution runs on the full title and files it as jacket.
+        # Dropping the head kills it. 3sixteen/Noah carry pins, patches, prints, books, zines.
+        "pin",
+        "pins",
+        "patch",
+        "patches",
+        "badge",
+        "badges",
+        "magnet",
+        "magnets",
+        "print",
+        "prints",
+        "poster",
+        "posters",
+        "book",
+        "books",
+        "zine",
+        "zines",
     }
 )
+
+# D10: kids/youth/junior sizing has no place in a men's pool and the gender field doesn't catch it
+# (Sporty & Rich tags these as men/unisex). Match the plural "kids" (not singular "kid", which is the
+# fabric "kid mohair"/"kidskin") plus youth/junior, word-bounded.
+_KIDS_RE = re.compile(r"\b(?:kids|youth|junior)\b", re.IGNORECASE)
 
 
 def _resolve_category(title: str, product_type: str) -> str | None:
@@ -342,9 +366,16 @@ def normalize_product(product: dict[str, Any], brand: ShopifyBrand) -> dict[str,
     if not shopify_id or not title or not handle:
         return None
 
+    if _KIDS_RE.search(title):
+        return None  # D10: kids/youth/junior sizing — not for a men's pool
+
     category = _resolve_category(title, str(product.get("product_type") or ""))
     if not is_apparel(category):
         return None  # apparel gate: non-garment / unclassifiable → not for the feed
+
+    price_cents = _price_cents(product)
+    if not price_cents or price_cents <= 0:
+        return None  # D8: zero/null-price rows are layout placeholders (TS "Spacer -"), not products
 
     images = product.get("images") or []
     image_url = str(images[0].get("src")) if images and images[0].get("src") else ""
@@ -359,7 +390,7 @@ def normalize_product(product: dict[str, Any], brand: ShopifyBrand) -> dict[str,
         "canonical_category": category,
         "colors": _extract_colors(product),
         "gender": _extract_gender(product, brand),
-        "price_cents": _price_cents(product),
+        "price_cents": price_cents,
         "currency": "USD",
         "image_url": image_url,
         "product_url": f"{brand.store_url}/products/{handle}",
