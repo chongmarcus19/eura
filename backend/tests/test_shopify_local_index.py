@@ -225,7 +225,8 @@ _SERPAPI_KEYS = {
 def test_row_to_feed_dict_matches_serpapi_shape():
     row = normalize_product(_product(), TAYLOR_STITCH)
     fd = row_to_feed_dict(row)
-    assert set(fd.keys()) == _SERPAPI_KEYS
+    assert set(fd.keys()) >= _SERPAPI_KEYS  # has every key the pipeline reads (+ retailer_url, F2)
+    assert fd["retailer_url"] == fd["product_url"]  # F2: local mirrors the direct URL as destination
     assert fd["source"] == "Taylor Stitch"  # DISPLAY name, not provenance/domain
     assert fd["brand"] == "Taylor Stitch"
     assert fd["price"] == "$298.00"
@@ -239,6 +240,39 @@ def test_feed_dict_priceless_is_empty_string():
     # D8 drops null-price at ingest, so exercise the serializer's null guard directly (defensive:
     # a legacy null-price row could still exist in the table).
     assert row_to_feed_dict({"brand": "X", "shopify_id": 1, "title": "T", "price_cents": None})["price"] == ""
+
+
+def test_f2_retailer_url_survives_product_roundtrip():
+    # the mirror must survive Product.from_raw -> to_dict so the flat feed item carries it
+    from services.mart.harness.engine import Product
+
+    local = row_to_feed_dict(normalize_product(_product(), TAYLOR_STITCH))
+    assert Product.from_raw(local).to_dict()["retailer_url"] == local["product_url"]
+    # SerpAPI-shaped raw (no retailer_url) stays None — enrichment fills it later, unchanged
+    serp = {"product_id": "s", "title": "T", "brand": "B", "price": "$1.00", "product_url": "https://x/y"}
+    assert Product.from_raw(serp).to_dict()["retailer_url"] is None
+
+
+def test_f1_c2_augment_applies_budget_ceiling_and_cap(monkeypatch):
+    # F1: the augment must pass the resolved per-need ceiling as max_price (the sourced config passes
+    # None). C2: it must cap the injection at _INJECT_CAP.
+    import services.shopify.query as q
+    from services.shopify.feed_hook import _INJECT_CAP, augment_search_fn
+
+    seen = {}
+
+    def fake_query(spec, *, gender=None, max_price=None, limit=None):
+        seen["max_price"] = max_price
+        seen["limit"] = limit
+        return []
+
+    monkeypatch.setattr(q, "query_local_products", fake_query)
+    spec = _spec(query="leather boots", gender="men")
+    spec.constraints = {"budget_max": 280, "currency": "USD"}
+    aug = augment_search_fn(lambda *a, **k: [], spec)
+    aug("leather boots", None, 10, 0, max_price=None)  # engine passes None (budget_cap=False)
+    assert seen["max_price"] == 280  # resolved ceiling enforced despite the None from the engine
+    assert seen["limit"] == _INJECT_CAP == 4
 
 
 # --- source classification (never dropped) -------------------------------------------------

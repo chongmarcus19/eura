@@ -62,6 +62,11 @@ class Product:
     # retailer-link enrichment can resolve the real store URL. Empty on mock/fixture
     # data, which is exactly what makes enrichment a no-op offline.
     immersive_token: str = ""
+    # Pre-resolved destination URL. SerpAPI leaves this None and the post-select enrichment
+    # fills it; local (Shopify) products carry their direct brand URL here at emit
+    # (row_to_feed_dict) since `url` IS the destination — so the frontend reads one field
+    # across both sources instead of special-casing local (CD board id 28, F2 mirror).
+    retailer_url: str | None = None
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> Product:
@@ -83,6 +88,7 @@ class Product:
             reviews=raw.get("reviews"),
             extensions=list(raw.get("extensions") or []),
             immersive_token=raw.get("immersive_token", "") or "",
+            retailer_url=raw.get("retailer_url"),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -101,6 +107,7 @@ class Product:
             "reviews": self.reviews,
             "extensions": self.extensions,
             "immersive_token": self.immersive_token,
+            "retailer_url": self.retailer_url,
         }
 
 

@@ -408,6 +408,7 @@ def row_to_feed_dict(row: dict[str, Any]) -> dict[str, Any]:
     cents = row.get("price_cents")
     price = f"${cents / 100:.2f}" if cents is not None else ""
     colors = row.get("colors") or []
+    product_url = row.get("product_url") or ""
     return {
         "product_id": f"shopify_{row.get('brand', '')}_{row.get('shopify_id', '')}".lower().replace(" ", "_"),
         "title": row.get("title") or "",
@@ -415,10 +416,14 @@ def row_to_feed_dict(row: dict[str, Any]) -> dict[str, Any]:
         "price": price,
         "currency": row.get("currency") or "USD",
         "image_url": row.get("image_url") or "",
-        "product_url": row.get("product_url") or "",
+        "product_url": product_url,
         "source": row.get("brand") or "",  # display name — the card shows this verbatim
         "rating": None,
         "reviews": None,
         "extensions": [c.title() for c in colors],
         "immersive_token": "",  # brand-direct URL is already final — retailer-link enrichment no-ops
+        # F2 (CD board id 28): the direct brand URL IS the destination, so mirror it into
+        # retailer_url. SerpAPI leaves retailer_url None until enrichment; local fills it here so
+        # the iOS card reads retailer_url uniformly and local cards don't render dead links.
+        "retailer_url": product_url,
     }

@@ -25,6 +25,11 @@ import utils.config as config
 
 logger = logging.getLogger(__name__)
 
+# C2 (CD board id 28): cap local candidates injected per need. 20 candidates that all sort high
+# turned a tiebreak into a takeover; a small cap bounds local's share of the pool. Applied AFTER
+# colorway dedup, so it is this many DISTINCT products.
+_INJECT_CAP = 4
+
 
 def is_enabled() -> bool:
     """Call-time read of the feature flag (monkeypatchable via utils.config)."""
@@ -33,17 +38,26 @@ def is_enabled() -> bool:
 
 def augment_search_fn(base_fn: Callable[..., list[dict]], spec: Any, *, counters: dict | None = None):
     """Wrap `base_fn` so it also returns matching local_products rows for `spec`."""
+    from services.mart.harness.brand_gate import resolve_budget_ceiling
     from services.mart.harness.engine import resolve_query_gender
 
     from .query import query_local_products
 
     account_gender = (getattr(spec, "user_context", None) or {}).get("gender")
     gender = resolve_query_gender(getattr(spec, "query", "") or "", account_gender)
+    # F1 (CD board id 28/29): the mart feed config has budget_cap=False, so the engine passes
+    # max_price=None and local would NEVER be budget-filtered. Resolve the per-need ceiling ourselves
+    # and enforce it on local regardless of the config flag. ASYMMETRY (CD called out): the brand gate
+    # filters SerpAPI at BRAND level (an over-ceiling product still returns if the brand entry-price
+    # clears the ceiling), while this filters local at PRODUCT level — so local ends up STRICTER than
+    # SerpAPI. Safe direction, intentional; costs local a few legitimate slots.
+    ceiling = resolve_budget_ceiling(spec)
 
     def _augmented(query, brands, max_results, offset=0, *, max_price=None, **kwargs):
         rows = base_fn(query, brands, max_results, offset, max_price=max_price, **kwargs) or []
+        budget = min([b for b in (ceiling, max_price) if b is not None], default=None)
         try:
-            local = query_local_products(spec, gender=gender, max_price=max_price)
+            local = query_local_products(spec, gender=gender, max_price=budget, limit=_INJECT_CAP)
         except Exception as e:  # additive path — never break search on a local error
             logger.warning("shopify_local injection failed (skipping): %s", e)
             local = []
