@@ -196,10 +196,11 @@ def is_apparel(category: str | None) -> bool:
     return category in _APPAREL_CATEGORIES
 
 
-# Colorway suffix: brands append the color as " in X" / " ~ X" / " - X" (e.g. "The Jack in Pine
-# Twist", "Boot Sock ~ Marled Olive"). Stripping it exposes the product BASE — shared by the
-# non-apparel head check (below) and the query-side colorway dedup (query.py) so the two can't drift.
-_COLORWAY_RE = re.compile(r"\s+(?:in|~|-)\s+.*$", re.IGNORECASE)
+# Colorway suffix: brands append the color with one of a few separators — " in X" (Taylor Stitch /
+# Alex Mill), " ~ X" (3sixteen), " // X" (Rogue Territory), " - X" (Sporty & Rich). Stripping it
+# exposes the product BASE, shared by the head-noun check + category resolution (below) and the
+# query-side colorway dedup (query.py) so they can't drift.
+_COLORWAY_RE = re.compile(r"\s+(?:in|~|//|-)\s+.*$", re.IGNORECASE)
 
 
 def _title_base(title: str) -> str:
@@ -213,16 +214,26 @@ def _head_noun(title: str) -> str:
     return parts[-1] if parts else ""
 
 
-# canonical_garment only recognizes GARMENT head nouns, so when a title's TRUE head noun isn't one
-# ("...Hiking Sock", "Marina Bottle Tote") its head-final scan silently falls back to a MODIFIER
-# noun ("knit") or the Bags umbrella, and the product masquerades as apparel. We check the true head
-# (last word of the base). CD override: tote/pouch RE-KEY to "bag" (a tote IS a bag — kept, competes
-# in bag needs; and this keeps "...Tote" consistent with "...Tote Bag", which canonical_garment
-# already keys to bag). Every OTHER non-apparel head drops. Sock stays dropped — need-gen produces no
-# sock needs, and "Boot Sock" pollutes boot needs. The head check only decides drop/re-key; category
-# resolution below still runs on the full title, so a stray colorway mis-strip can't misfile a real
-# garment (its mis-stripped head just won't be in these sets and it falls through to canonical_garment).
-_REKEY_HEADS: dict[str, str] = {"tote": "bag", "totes": "bag", "pouch": "bag", "pouches": "bag"}
+# THE "non-garment token wins canonical_category" CLASS (D4 sock, D9 pin, D11 colorway). Three
+# instances of one failure: canonical_garment's head-final scan lands on a NON-garment token instead
+# of the real garment — because the true head noun isn't in the vocab ("...Hiking Sock" -> knit,
+# "...Bottle Tote" -> bag-umbrella, "Knit Gaiter" -> knit) OR because a colorway suffix's noun
+# overrides the head ("The Bywater Polo in ...Knit Stripe" -> knit, D11). The structural fix, applied
+# once in _resolve_category:
+#   1. Decide from the TRUE head noun (last word of the colorway-stripped base): RE-KEY it (tote/pouch
+#      -> bag, gaiter -> scarf — a gaiter is scarf-adjacent and the vocab has "scarf") or DROP it
+#      (sock/pin/bottle/... — non-garment merch/homeware).
+#   2. Resolve canonical_garment on the colorway-stripped BASE, so a colorway noun can't set the
+#      garment, with a FALLBACK to the full title when the base yields NULL (keeps "Made in USA Tee").
+# A fourth token type is then caught by adding one entry to _REKEY_HEADS / _DROP_HEADS, not a new pass.
+_REKEY_HEADS: dict[str, str] = {
+    "tote": "bag",
+    "totes": "bag",
+    "pouch": "bag",
+    "pouches": "bag",
+    "gaiter": "scarf",  # D11: a neck gaiter is scarf-adjacent; map rather than drop (CD refinement)
+    "gaiters": "scarf",
+}
 _DROP_HEADS: frozenset[str] = frozenset(
     {
         "sock",
@@ -277,17 +288,18 @@ _KIDS_RE = re.compile(r"\b(?:kids|youth|junior)\b", re.IGNORECASE)
 
 
 def _resolve_category(title: str, product_type: str) -> str | None:
-    """Resolve the canonical garment category, or None to drop.
+    """Resolve the canonical garment category, or None to drop. See the class comment above.
 
-    (1) The TRUE head noun overrides canonical_garment's garment-only head-final scan: tote/pouch
-    re-key to "bag", other non-apparel heads (sock/bottle/...) drop. (2) canonical_garment on the
-    sleeve-stripped title. (3) the product_type umbrella map. (4) else NULL (dropped by the gate)."""
+    (1) The TRUE head noun (last word of the colorway-stripped base) re-keys (tote/pouch->bag,
+    gaiter->scarf) or drops (sock/pin/...). (2) canonical_garment on the colorway-stripped BASE, so a
+    colorway suffix's noun can't set the garment (D11), FALLBACK to the full title when the base yields
+    NULL. (3) the product_type umbrella map. (4) else NULL (dropped by the gate)."""
     head = _head_noun(title)
     if head in _REKEY_HEADS:
         return _REKEY_HEADS[head]
     if head in _DROP_HEADS:
         return None
-    cat = canonical_garment(_SLEEVE_RE.sub(" ", title))
+    cat = canonical_garment(_SLEEVE_RE.sub(" ", _title_base(title))) or canonical_garment(_SLEEVE_RE.sub(" ", title))
     if cat:
         return cat
     cat = _UMBRELLA_CATEGORY.get((product_type or "").strip().lower(), "")

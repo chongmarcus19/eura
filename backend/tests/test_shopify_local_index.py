@@ -197,6 +197,22 @@ def test_d9_pins_and_merch_dropped_as_head():
     assert normalize_product(_product(title="Floral Print Shirt"), STUSSY)["canonical_category"] == "shirt"
 
 
+def test_d11_colorway_noun_no_longer_poisons_category():
+    # the "non-garment token wins category" class fix: a colorway suffix's noun must not set the
+    # garment — resolve from the colorway-stripped base, fall back to the full title on NULL.
+    def cat(title, pt="Wovens"):
+        r = normalize_product(_product(title=title, product_type=pt), TAYLOR_STITCH)
+        return r["canonical_category"] if r else None
+
+    assert cat("The Bywater Polo in Rinsed Indigo Knit Stripe") == "polo"  # not "knit"
+    assert cat("The Hyde Shirt in White Pinpoint Oxford") == "shirt"  # not "oxford"
+    assert cat("Standard Pleated Pant in Chino", "Bottoms") == "pant"  # not "chino"
+    assert cat("Supply Jacket // Stealth Black", "Outerwear") == "jacket"  # // separator stripped
+    assert cat("Made in USA Tee", "Tees") == "tee"  # base "made" NULL -> full-title fallback keeps it
+    # gaiter re-keys to scarf (CD refinement — scarf is in the vocab), not dropped, not left as knit
+    assert cat("Knit Gaiter", "Accessories") == "scarf"
+
+
 def test_d10_kids_youth_junior_dropped_but_kid_mohair_kept():
     for t in ["Stars Health Crew Kids Sweatpants", "Youth Logo Tee", "Junior Gym Short"]:
         assert normalize_product(_product(title=t, product_type="Bottoms"), BRANDS_BY_KEY["sporty_and_rich"]) is None, t
