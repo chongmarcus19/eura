@@ -361,11 +361,35 @@ SHOPIFY_LOCAL_INDEX_ENABLED = os.getenv("SHOPIFY_LOCAL_INDEX_ENABLED", "").strip
     "on",
 )
 
+# SHOPIFY_LANE_GATE_ENABLED (CD board id 43 — "fork A"): gate local injection by TASTE-LANE
+# overlap. Only inject a local brand's rows when the persona's taste (spec.user_context
+# .taste_identity, resolved to graph taste tags) overlaps that brand's taste_directions. Fixes
+# the measured off-lane regression (10-persona sweep, board id 42) where in-graph local leapfrogs
+# non-graph SerpAPI on lanes the ~4-6 productive brands don't cover (Kai techwear got heritage
+# workwear). Root cause is pre-existing: `_apply_taste_sourcing` uses in_graph (a brand-VOUCHING
+# signal) as a proxy for taste-FIT, and cold-start taste is dead (issue 461) so in_graph does all
+# the sorting — the gate filters on the thing that's actually broken (taste fit) at INJECTION time,
+# before a sort that can't express it. Call-time read so the frozen sweep can A/B ON vs ON+gate.
+# Only meaningful when SHOPIFY_LOCAL_INDEX_ENABLED is on.
+SHOPIFY_LANE_GATE_ENABLED = os.getenv("SHOPIFY_LANE_GATE_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # SHOPIFY_LOOKS_LOCAL_POLICY (CD board id 37): the LOOKS surface's explicit local-merge policy —
 # "serp_leads" (SerpAPI leads, local appended; what is LIVE and the A/B control) or "local_leads"
 # (local leads; the A/B alternative, argued to give better set/tier coherence). Read at call time so
 # the looks A/B can flip it per run without a restart. Standalone always uses "alternate" (C1) and is
 # not affected by this. Only meaningful when SHOPIFY_LOCAL_INDEX_ENABLED is on.
+#
+# CAVEAT — this measurement is CONDITIONED ON THE CURRENT POOL (board id 39/40). The A/B that
+# selected "serp_leads" ran against a local pool of only ~4 productive brands (of the 8 configured;
+# the rest returned no in-budget in-category rows). "serp_leads" won because a thin local pool can't
+# reliably fill every look role. If the brand count grows materially — e.g. the full-graph recon
+# (board id 40) surfaced ~15 more working Shopify endpoints — this measurement is STALE and must be
+# RE-RUN, not inherited. A denser, more role-diverse pool could flip the result toward "local_leads".
 SHOPIFY_LOOKS_LOCAL_POLICY = os.getenv("SHOPIFY_LOOKS_LOCAL_POLICY", "serp_leads").strip().lower()
 
 # Background shop results older than this (seconds) are dropped rather than narrated —

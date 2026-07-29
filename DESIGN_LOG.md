@@ -5,6 +5,58 @@ would otherwise have to reverse-engineer. Newest first.
 
 ---
 
+## 2026-07-29 — PATTERN: the Shopify workstream keeps SURFACING latent bugs, not introducing them
+
+Three times now, adding the local index has made a PRE-EXISTING defect visible rather than creating
+a new one (CD, board id 43). Worth naming as a pattern so the next one is recognized faster:
+
+1. **F1 — budget bypass.** `resolve_budget_ceiling` let `budget_cap=False` reach the query as
+   `cap=None`; local injection just made the un-capped path produce visibly wrong-price candidates.
+2. **461 — dead cold-start taste.** Taste is 0 for every candidate cold-start (74% ties, measured),
+   so the taste axis does no sorting work. Local injection made the downstream tiebreak visible.
+3. **in_graph-as-taste (board id 42/43).** `_apply_taste_sourcing` sorts `(not in_graph, -taste, …)`
+   — `in_graph` is a brand-VOUCHING signal used as a proxy for taste-FIT. With cold-start taste dead
+   (see 461), `in_graph` does ALL the sorting above the positional tiebreak: a vouched brand that is
+   WRONG for the user outranks an unvouched brand that is RIGHT. A SerpAPI-sourced Rogue Territory
+   jacket would leapfrog on techwear-Kai too — local injection didn't create it, it just guaranteed
+   in-graph products are always present, which made it show up in the sweep.
+
+The lesson: when the local index "causes" a regression, first ask whether it EXPOSED something that
+was always latent. Fork A (the taste-lane gate, `SHOPIFY_LANE_GATE_ENABLED`) filters on taste fit at
+INJECTION time — before a sort that cannot express it — rather than trying to fix the sort. It also
+surfaced a FOURTH latent issue: over-broad brand `taste_directions` (Sporty & Rich carries 5 tags
+incl. `minimalist`+`prep`), which lets a brand clear the gate for lanes it doesn't really serve — the
+in-index instance of the Nautica/Red Wing/Wrangler mis-tagging, a brand-graph data-quality gap.
+
+---
+
+## 2026-07-28 — Looks policy = serp_leads is CONDITIONED ON A ~4-BRAND POOL
+
+The looks A/B (board id 38) selected `SHOPIFY_LOOKS_LOCAL_POLICY="serp_leads"` (SerpAPI leads, local
+appended) over `local_leads`. That result is **conditioned on the current local pool**, which in
+practice is only ~4 productive brands (of the 8 configured — the rest returned no in-budget,
+in-category rows for the test personas). serp_leads won because a thin local pool cannot reliably fill
+every look role (a look needs the right PIECE per role — narrow-on-PRICE is not narrow-on-ROLE-FIT).
+
+**If the brand count grows materially, this measurement is STALE and must be RE-RUN, not inherited.**
+A denser, more role-diverse pool could flip the result toward `local_leads`. The full-graph recon
+(board id 40) found ~15 additional working Shopify endpoints beyond the 8, so this is a live risk the
+moment the config expands. Caveat also written next to the flag in `backend/utils/config.py`.
+
+---
+
+## 2026-07-28 — Full-graph Shopify recon (board id 40)
+
+Probed all 105 `brand_graph.jsonl` brands' `/products.json` with a browser UA (script-only, no code /
+no pool touched). Result: **20 working, 15 new** beyond the 8-brand config. Corridor works at
+`corridornyc.com` (250) — the graph row has no `url`, which is why the graph sweep skipped it, not a
+block. Kith works with a browser UA (250) — the prior 403 was UA-gated. Sweep is url-coverage-limited:
+31 graph rows have no `url` (incl. Stüssy/ALD, which ARE Shopify and in-config), so this undercounts.
+Config NOT expanded yet — report-first per CD; expansion gated on the taste/vouch review + a re-run of
+the looks A/B against the denser pool.
+
+---
+
 ## 2026-07-28 — PR #454 squash bundles the mcp pin AND Shopify Phase 1
 
 `fix(ci): pin mcp<2` (#454, commit `53b9432`) also contains the **Shopify Phase 1 pool-hygiene**

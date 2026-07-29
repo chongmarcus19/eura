@@ -739,3 +739,50 @@ def test_upsert_idempotent_and_stale_mark(local_db):
         assert marked == 1
         cur.execute("SELECT available FROM local_products WHERE store_url = %s", (_TEST_STORE,))
         assert cur.fetchone()["available"] is False
+
+
+# --- CD board id 43 (fork A): taste-lane gate on local injection --------------
+def _spec_taste(taste_identity: str, gender: str = "men") -> ProductSpec:
+    return ProductSpec(
+        spec_id="s0_sweater",
+        query="merino crewneck sweater",
+        intent="open",
+        user_context={"gender": gender, "taste_identity": taste_identity},
+    )
+
+
+def _row(brand: str) -> dict:
+    return {"brand": brand, "title": f"{brand} Sweater", "shopify_id": 1, "price_cents": 9000}
+
+
+def test_lane_gate_off_is_passthrough(monkeypatch):
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", False)
+    rows = [_row("Taylor Stitch"), _row("Noah")]
+    assert _lane_gate(rows, _spec_taste("techwear dark futuristic")) == rows  # untouched, even off-lane
+
+
+def test_lane_gate_keeps_on_lane_brand(monkeypatch):
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    # Taylor Stitch taste_directions include workwear -> a workwear persona keeps it.
+    kept = _lane_gate([_row("Taylor Stitch")], _spec_taste("workwear utilitarian rugged"))
+    assert [r["brand"] for r in kept] == ["Taylor Stitch"]
+
+
+def test_lane_gate_drops_off_lane_brand(monkeypatch):
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    # Noah is streetwear/creative; a strictly minimalist persona shares no tag -> dropped.
+    assert _lane_gate([_row("Noah")], _spec_taste("minimalist")) == []
+
+
+def test_lane_gate_unresolved_taste_zeroes_local(monkeypatch):
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    # "techwear" resolves to NO graph tag -> no confirmable lane -> inject nothing (the Kai case).
+    assert _lane_gate([_row("Taylor Stitch"), _row("Noah")], _spec_taste("techwear urban ninja")) == []

@@ -82,7 +82,58 @@ def query_local_products(
         logger.warning("query_local_products failed (returning []): %s", e)
         return []
 
+    rows = _lane_gate(rows, spec)
     return [row_to_feed_dict(r) for r in _dedup_colorways(rows, limit)]
+
+
+def _lane_gate(rows: list[dict[str, Any]], spec: Any) -> list[dict[str, Any]]:
+    """CD board id 43 (fork A): keep only local rows whose brand's taste_directions overlap the
+    persona's taste lane. Off (default) -> pass through, so the flag flip is a pure add. On -> a
+    persona whose taste resolves to NO graph tag (e.g. a taste vocabulary the aesthetic aliases
+    don't cover, or a lane the index doesn't serve like techwear) gets [] rather than a forced
+    off-lane dump — the conservative anti-regression default, since in_graph would otherwise float
+    any vouched brand to the top regardless of fit."""
+    import utils.config as config
+
+    if not getattr(config, "SHOPIFY_LANE_GATE_ENABLED", False):
+        return rows
+
+    from services.mart.harness.brand_gate import _parse_taste
+
+    uc = getattr(spec, "user_context", None) or {}
+    toward = _parse_taste(uc.get("taste_identity") or "")
+    if not toward:
+        # No confirmable taste lane -> don't force local. Zeroes techwear/unresolved personas.
+        return []
+
+    bmap = _brand_taste_map()
+    kept = [r for r in rows if (bmap.get((r.get("brand") or "").strip().lower(), set()) & toward)]
+    return kept
+
+
+_BRAND_TASTE_MAP: dict[str, set[str]] | None = None
+
+
+def _brand_taste_map() -> dict[str, set[str]]:
+    """full_name.lower() -> {taste_directions}, built once from the brand graph. Local rows store
+    the graph's canonical `full_name` as `brand`, so this matches on that; a brand with no graph
+    entry (e.g. Alex Mill) maps to no tags and is gated out — correct, it carries no lane signal."""
+    global _BRAND_TASTE_MAP
+    if _BRAND_TASTE_MAP is None:
+        m: dict[str, set[str]] = {}
+        try:
+            from services.fashion.brand_graph import get_brand_graph
+
+            for rec in getattr(get_brand_graph(), "brands", {}).values():
+                name = (rec.get("full_name") or "").strip().lower()
+                if name:
+                    m[name] = {
+                        str(t).strip().lower() for t in (rec.get("taste_directions") or []) if isinstance(t, str)
+                    }
+        except Exception as e:  # offline / no graph -> empty map -> gate zeroes local (fail-closed)
+            logger.warning("_brand_taste_map: brand graph unavailable (%s); lane gate will drop all local", e)
+        _BRAND_TASTE_MAP = m
+    return _BRAND_TASTE_MAP
 
 
 def _dedup_colorways(rows: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
