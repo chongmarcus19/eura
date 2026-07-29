@@ -363,6 +363,42 @@ def test_c1_alternation_by_need_index(monkeypatch):
     assert run("no_index")[0] == "serp1"  # non-numeric -> serp leads (conservative)
 
 
+def test_explicit_policy_overrides_index(monkeypatch):
+    # CD board id 37: the merge leader is set by an EXPLICIT policy, not spec_id shape.
+    import services.shopify.query as q
+    from services.shopify.feed_hook import ALTERNATE, LOCAL_LEADS, SERP_LEADS, augment_search_fn
+
+    serp, local = {"product_id": "serp1"}, {"product_id": "shopify_x_1"}
+    monkeypatch.setattr(q, "query_local_products", lambda spec, **kw: [dict(local)])
+
+    def lead(policy, spec_id):
+        aug = augment_search_fn(lambda *a, **k: [dict(serp)], _spec(spec_id=spec_id), policy=policy)
+        return aug("q", None, 10, 0, max_price=None)[0]["product_id"]
+
+    # SERP_LEADS / LOCAL_LEADS ignore the index entirely
+    assert lead(SERP_LEADS, "gen_x_0") == "serp1"  # even index, but serp still leads
+    assert lead(LOCAL_LEADS, "gen_x_1") == "shopify_x_1"  # odd index, but local still leads
+    # ALTERNATE honors the index
+    assert lead(ALTERNATE, "gen_x_0") == "shopify_x_1"
+    assert lead(ALTERNATE, "gen_x_1") == "serp1"
+
+
+def test_each_surface_gets_its_policy():
+    # CD board id 37: wiring assertion so the per-surface policy cannot silently drift.
+    import inspect
+
+    import utils.config as cfg
+    from services.mart.harness import looks_resolver, runner
+
+    # standalone default is ALTERNATE (C1); looks LIVE default is serp_leads (the A/B control)
+    assert inspect.signature(runner.run_spec).parameters["local_policy"].default == "alternate"
+    assert cfg.SHOPIFY_LOOKS_LOCAL_POLICY in ("serp_leads", "local_leads")
+    assert cfg.SHOPIFY_LOOKS_LOCAL_POLICY == "serp_leads"  # live/control until the A/B decides
+    # looks_resolver reads the looks policy from config (not the spec_id) and threads it to run_spec
+    src = inspect.getsource(looks_resolver.resolve_look)
+    assert "SHOPIFY_LOOKS_LOCAL_POLICY" in src and "local_policy=" in src
+
+
 def _serp_shaped(pid, brand, source, url, title):
     return {
         "product_id": pid,

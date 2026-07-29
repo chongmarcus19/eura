@@ -37,23 +37,41 @@ def is_enabled() -> bool:
     return bool(getattr(config, "SHOPIFY_LOCAL_INDEX_ENABLED", False))
 
 
-def _leads_local(spec: Any) -> bool:
-    """C1 (CD board id 32): PER-NEED ALTERNATION of which source leads the merged list.
+# Merge policy — which source LEADS the merged list, chosen EXPLICITLY per surface (CD board id
+# 37), never inferred from spec_id shape. Because ties are near-universal (74% measured) and the
+# engine's final tiebreak is list index, the leader wins the pick, so this is a policy, not a knob.
+#   ALTERNATE  — standalone feed: lead by need position (even-index -> local, odd -> serp), so no
+#                source sweeps and contested needs split ~half. This is the C1 behavior.
+#   SERP_LEADS — SerpAPI always leads (local appended). Looks run this today; it is the A/B control.
+#   LOCAL_LEADS— local always leads (prepend). The looks A/B alternative (set coherence, CD id 37).
+ALTERNATE, SERP_LEADS, LOCAL_LEADS = "alternate", "serp_leads", "local_leads"
 
-    Ties are near-universal (74% measured), so whoever holds list index 0 wins the pick — an
-    all-or-nothing lever, not a tiebreak. Prepend (local always leads) was a 100% takeover;
-    append (serp always leads) was 0%. Alternate by the need's POSITION (CD's call over a
-    spec_id hash, which can land 6/1 by chance): need-gen assigns spec_id = "gen_<cat>_<idx>"
-    where idx is the enumerate index, so even-index needs let local lead, odd-index needs let
-    serp lead — near-exact balance within every feed, deterministic. All-local / all-serp top
-    buckets are unaffected (the leader only decides CONTESTED mixed buckets). A spec with no
-    trailing index defaults to serp-leads (conservative — never a local sweep)."""
+
+def _alternate_leads_local(spec: Any) -> bool:
+    """The ALTERNATE policy's per-need decision: need-gen assigns spec_id = "gen_<cat>_<idx>", so an
+    even trailing index lets local lead, odd lets serp lead (CD's call over a hash, which can skew
+    6/1 by chance). A spec with no trailing index -> serp leads (conservative, never a local sweep).
+    Only meaningful for standalone Needs; look-role spec_ids carry no index (which is exactly why the
+    surface policy is now explicit rather than read off the spec_id)."""
     tail = str(getattr(spec, "spec_id", "")).rsplit("_", 1)[-1]
     return tail.isdigit() and int(tail) % 2 == 0
 
 
-def augment_search_fn(base_fn: Callable[..., list[dict]], spec: Any, *, counters: dict | None = None):
-    """Wrap `base_fn` so it also returns matching local_products rows for `spec`."""
+def _local_leads(spec: Any, policy: str) -> bool:
+    """Resolve the merge leader for `spec` under the surface's explicit `policy`."""
+    if policy == LOCAL_LEADS:
+        return True
+    if policy == SERP_LEADS:
+        return False
+    return _alternate_leads_local(spec)  # ALTERNATE (default)
+
+
+def augment_search_fn(
+    base_fn: Callable[..., list[dict]], spec: Any, *, counters: dict | None = None, policy: str = ALTERNATE
+):
+    """Wrap `base_fn` so it also returns matching local_products rows for `spec`. `policy` is the
+    surface's explicit merge policy (ALTERNATE for the standalone feed, SERP_LEADS/LOCAL_LEADS for
+    looks — passed by the caller, not inferred)."""
     from services.mart.harness.brand_gate import resolve_budget_ceiling
     from services.mart.harness.engine import resolve_query_gender
 
@@ -68,7 +86,7 @@ def augment_search_fn(base_fn: Callable[..., list[dict]], spec: Any, *, counters
     # clears the ceiling), while this filters local at PRODUCT level — so local ends up STRICTER than
     # SerpAPI. Safe direction, intentional; costs local a few legitimate slots.
     ceiling = resolve_budget_ceiling(spec)
-    lead_local = _leads_local(spec)  # C1: even need-index -> local leads (holds i=0), else serp leads
+    lead_local = _local_leads(spec, policy)  # explicit per-surface policy (CD board id 37)
 
     def _augmented(query, brands, max_results, offset=0, *, max_price=None, **kwargs):
         rows = base_fn(query, brands, max_results, offset, max_price=max_price, **kwargs) or []
@@ -91,13 +109,10 @@ def augment_search_fn(base_fn: Callable[..., list[dict]], spec: Any, *, counters
             len(local),
             getattr(spec, "spec_id", "?"),
         )
-        # C1 (CD board id 32): the merged-list ORDER decides the pick because ties are near-universal
-        # and _apply_taste_sourcing's final tiebreak is list index `i` (engine.py:744). Alternate by
-        # need index (`lead_local`): on even-index needs local leads (holds i=0 -> wins a genuine tie),
-        # on odd-index needs serp leads. This replaced Phase 2's unconditional prepend (a 100% local
-        # takeover). The sort KEY is untouched — a higher-taste SerpAPI item still wins, off-graph local
-        # still sinks, per_need=1 + max_per_brand + dedup cap it to one local per need; only the
-        # last-resort index tiebreak flips, and only on CONTESTED (mixed top-bucket) needs.
+        # The merged-list ORDER decides the pick (ties near-universal; the engine's final tiebreak is
+        # list index `i`, engine.py:744). `lead_local` is the surface's explicit policy (above). The
+        # sort KEY is untouched — a higher-taste SerpAPI item still wins, off-graph local still sinks,
+        # per_need=1 + max_per_brand + dedup cap it to one local per need; only the index tiebreak flips.
         return (local + list(rows)) if lead_local else (list(rows) + local)
 
     return _augmented

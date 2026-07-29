@@ -361,6 +361,13 @@ SHOPIFY_LOCAL_INDEX_ENABLED = os.getenv("SHOPIFY_LOCAL_INDEX_ENABLED", "").strip
     "on",
 )
 
+# SHOPIFY_LOOKS_LOCAL_POLICY (CD board id 37): the LOOKS surface's explicit local-merge policy —
+# "serp_leads" (SerpAPI leads, local appended; what is LIVE and the A/B control) or "local_leads"
+# (local leads; the A/B alternative, argued to give better set/tier coherence). Read at call time so
+# the looks A/B can flip it per run without a restart. Standalone always uses "alternate" (C1) and is
+# not affected by this. Only meaningful when SHOPIFY_LOCAL_INDEX_ENABLED is on.
+SHOPIFY_LOOKS_LOCAL_POLICY = os.getenv("SHOPIFY_LOOKS_LOCAL_POLICY", "serp_leads").strip().lower()
+
 # Background shop results older than this (seconds) are dropped rather than narrated —
 # prices/listings go stale. Read in MiraController._narrate_pending_shop.
 EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))

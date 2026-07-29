@@ -269,9 +269,20 @@ async def resolve_look(
     # and grader tuning are untouched); the looks ship config (brand_gate_filtered_budget) has
     # no graph_prefer, so — exactly like the source-quality pass below — we invoke it here.
     _apply_signals = bool(mart_signals and any(mart_signals.get(k) for k in ("toward", "away", "drop")))
+    # Looks get an EXPLICIT local-merge policy (CD board id 37), read at call time so the looks A/B
+    # can flip it per run. Live default is "serp_leads" (SerpAPI leads, the control); "local_leads" is
+    # the A/B alternative (argued to give better set/tier coherence). Standalone uses "alternate".
+    import utils.config as _config
+
+    _looks_policy = getattr(_config, "SHOPIFY_LOOKS_LOCAL_POLICY", "serp_leads")
     # Roles resolve concurrently — no cross-role deps in v1 (CD #149).
     results = await asyncio.gather(
-        *[runner.run_spec(s, config, search_fn=search_fn, with_taste=with_taste, judge_fn=judge_fn) for s in specs]
+        *[
+            runner.run_spec(
+                s, config, search_fn=search_fn, with_taste=with_taste, judge_fn=judge_fn, local_policy=_looks_policy
+            )
+            for s in specs
+        ]
     )
 
     roles_out: list[dict[str, Any]] = []

@@ -153,7 +153,13 @@ async def build_feed(
             # before max_per_brand/dedup see it, so one brand can't exceed its cap via two
             # different retailers (Taylor Stitch via taylorstitch.com + via Huckberry).
             return await runner.run_spec(
-                need, config, search_fn=search_fn, with_taste=with_taste, judge_fn=judge_fn, resolve_brands=True
+                need,
+                config,
+                search_fn=search_fn,
+                with_taste=with_taste,
+                judge_fn=judge_fn,
+                resolve_brands=True,
+                local_policy="alternate",  # standalone feed: C1 per-need alternation (CD board id 37)
             )
 
     results = await asyncio.gather(*[_run(need) for need in needs])

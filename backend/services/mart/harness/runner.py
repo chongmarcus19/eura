@@ -49,6 +49,7 @@ async def run_spec(
     check_links: bool = False,
     judge_fn: Any = None,
     resolve_brands: bool = False,
+    local_policy: str = "alternate",
 ) -> dict[str, Any]:
     """Run one spec through one engine config and grade all axes. `judge_fn` (optional)
     injects a frozen taste judge for a deterministic taste axis.
@@ -76,7 +77,9 @@ async def run_spec(
 
     _local_on = _local_index_enabled()
     if _local_on:
-        fn = augment_search_fn(fn, spec, counters=counters)
+        # local_policy is the surface's EXPLICIT merge policy (CD board id 37): build_feed passes
+        # "alternate" (standalone C1), looks_resolver passes the looks policy. Never inferred here.
+        fn = augment_search_fn(fn, spec, counters=counters, policy=local_policy)
 
     # The search call is sync (requests); keep the event loop free.
     products = await asyncio.to_thread(run_spec_through_engine, spec, cfg, fn, counters=counters)
