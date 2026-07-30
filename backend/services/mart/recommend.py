@@ -502,13 +502,25 @@ async def recommend_products(
     import utils.config as _cfg
     from utils.config import EURA_SHOP_REQUERY_ENABLED
 
+    # CD board id 52: mix local_products into the CONVERSATIONAL shop pool, gated by the SEPARATE
+    # SHOPIFY_SHOP_LOCAL_ENABLED flag (feed flips first, voice path second). SERP_LEADS is explicit —
+    # local competes on merit with no positional advantage (consistent with the looks verdict), never
+    # relying on the "conversational" spec_id having no trailing index. Local flows through the SAME
+    # engine below (gender / budget / source-quality / taste-reorder + the lane gate / _card), so it
+    # exits as a _card matching SerpAPI — no handler merge, no shape mismatch. OFF -> byte-identical.
+    _search_fn = _get_search_fn()
+    if getattr(_cfg, "SHOPIFY_SHOP_LOCAL_ENABLED", False):
+        from services.shopify.feed_hook import SERP_LEADS, augment_search_fn
+
+        _search_fn = augment_search_fn(_search_fn, spec, policy=SERP_LEADS)
+
     async def _steered() -> list[Any]:
         # Today's brand-steered call (the OR-list path). Kept intact as the fallback.
         return await asyncio.to_thread(
             run_spec_through_engine,
             spec,
             _SHIP_CONFIG,
-            _get_search_fn(),
+            _search_fn,
             allow_requery=EURA_SHOP_REQUERY_ENABLED,
             requery_below=3,
         )
@@ -530,7 +542,7 @@ async def recommend_products(
             run_spec_through_engine,
             spec,
             _openweb_config(_cfg.EURA_SHOP_OPENWEB_NUM),
-            _get_search_fn(),
+            _search_fn,
             allow_requery=False,
         )
         primary = list(open_products)

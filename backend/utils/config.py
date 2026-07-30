@@ -378,6 +378,21 @@ SHOPIFY_LANE_GATE_ENABLED = os.getenv("SHOPIFY_LANE_GATE_ENABLED", "").strip().l
     "on",
 )
 
+# SHOPIFY_SHOP_LOCAL_ENABLED (CD board id 52): inject local_products into the CONVERSATIONAL
+# (in-chat) shop path (services/mart/recommend.py), SEPARATE from the feed flag
+# SHOPIFY_LOCAL_INDEX_ENABLED so the feed flips first and the live voice/coaching shop path flips
+# second (higher risk profile). When on, recommend_products wraps its search_fn with
+# feed_hook.augment_search_fn(policy=SERP_LEADS) — local enters the pool and competes on merit with
+# no positional advantage, flows through the same engine (gender/budget/source-quality/lane-gate/
+# _card), and the lane gate still applies via SHOPIFY_LANE_GATE_ENABLED. Call-time read; OFF ->
+# the conversational shop path is byte-identical to today.
+SHOPIFY_SHOP_LOCAL_ENABLED = os.getenv("SHOPIFY_SHOP_LOCAL_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # SHOPIFY_LOOKS_LOCAL_POLICY (CD board id 37): the LOOKS surface's explicit local-merge policy —
 # "serp_leads" (SerpAPI leads, local appended; what is LIVE and the A/B control) or "local_leads"
 # (local leads; the A/B alternative, argued to give better set/tier coherence). Read at call time so
