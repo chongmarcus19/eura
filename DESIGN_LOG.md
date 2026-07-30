@@ -5,6 +5,28 @@ would otherwise have to reverse-engineer. Newest first.
 
 ---
 
+## 2026-07-29 — 12-brand expansion, and why expansion alone can't fix an off-lane regression
+
+Added 12 recon-confirmed brands to `brand_config.py` (board id 48/49): Fear of God, Kith, Drake's,
+Sunspel, Filson, Belstaff, Schott NYC, Stan Ray, Rowing Blazers, WTAPS, Needles, Corridor. All were
+already in `brand_graph.jsonl` (Marcus authored nothing). `canonical_brand` is the exact graph
+full_name so the lane gate and max_per_brand key on it. The sync's browser UA is global, so
+Corridor/Kith (which 503'd on a bot UA) needed no per-brand config.
+
+Non-obvious result: the expansion did NOT fix the ava/claire regressions, and the reason is **issue
+461 (dead cold-start taste)**. Sunspel (`minimalist`) and Rowing Blazers (`prep`) ARE truer on-lane
+brands for ava/claire than Sporty & Rich — but with cold-start taste at 0 they TIE Sporty & Rich
+in-graph, and the positional/retailer tiebreak lets Sporty & Rich win the slot anyway. Adding a better
+brand does nothing when the ranker can't tell it's better. Measured across 4 fixtures: ava 8/8 local
+still Sporty & Rich after expansion. The only lever that expresses "S&R is not minimalist" is the
+`taste_directions` TAG, not the pool. In-memory sim: dropping `minimalist` fixes ava (0/4 regressed);
+dropping `minimalist`+`prep` fixes claire (Rowing Blazers finally wins her slots, 1/4). That tag edit
+is curated founder data (Marcus's lane) and is tracked separately, not in this diff.
+
+Data flag: `schott_nyc` normalized only 20 of 427 fetched — worth a look at Schott's product_type mix.
+
+---
+
 ## 2026-07-29 — PATTERN: the Shopify workstream keeps SURFACING latent bugs, not introducing them
 
 Three times now, adding the local index has made a PRE-EXISTING defect visible rather than creating
