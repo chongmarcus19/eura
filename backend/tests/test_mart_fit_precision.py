@@ -480,10 +480,14 @@ def test_breadth_no_longer_beats_lane_purity():
     spec = _spec("tees", "heavyweight boxy tee", DEV)
     before, _ = select_brands(spec, graph)
     after, _ = select_brands(spec, graph, lane_purity=True)
-    # sporty_and_rich carries 5 taste directions and topped BOTH a streetwear and an
-    # old-money tee list — a brand ranking #1 for opposite personas discriminates nothing.
-    assert before[0] == "sporty_and_rich"
-    assert "sporty_and_rich" not in after
+    # A broad athletic/casual/streetwear brand tops the un-pure list on breadth of match, but
+    # lane_purity removes it — breadth of taste_directions shouldn't beat brands that sit squarely
+    # in the persona's lane. sporty_and_rich was this test's original #1 example until board id 52
+    # corrected its taste_directions (dropped minimalist+prep, the over-breadth this feature guards
+    # against); champion now tops `before` the same way. Both are still removed by lane_purity.
+    assert before[0] == "champion"
+    assert "champion" not in after
+    assert "sporty_and_rich" in before and "sporty_and_rich" not in after
     # Puma (athletic + streetwear) is what returned the Hyrox crossfit collab.
     assert "puma" in before and "puma" not in after
 
