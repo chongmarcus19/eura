@@ -91,7 +91,15 @@ FORK_POINTER_REWRITES: dict[str, str] = {}
 
 
 def coaching_fork_enabled() -> bool:
-    """True iff the fork feature flag is on. Default OFF."""
+    """True iff the fork feature flag is on. Default OFF.
+
+    SCOPE FOR v1 (board #463 F7, Marcus ruling — option b): when this flag is ON, the fork engages
+    only on the VOICE / MMS camera path. The text door (api/routes/conversation.py) attaches photos
+    via a bare set_frame — no Camera Mode, no reasoner pre-warm — so text-attached photos always get
+    the PROD brain even with the flag on. That is intentional for the first flip (voice-first product,
+    text is lower traffic, we are not widening the surface before TestFlight). Routing the text attach
+    through receive_invocation_frame so text also gets the fork is a FAST-FOLLOW after the flip, not v1.
+    """
     return os.getenv("EURA_COACHING_FORK_ENABLED", "0").strip().lower() in _TRUTHY
 
 

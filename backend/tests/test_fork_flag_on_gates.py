@@ -17,7 +17,12 @@ from types import SimpleNamespace
 import services.reasoner as reasoner_mod
 import services.reasoner.phases as phases_mod
 from controller.camera_transport import receive_invocation_frame
-from controller.handlers.rating_handlers import RatingHandlersMixin, _build_fork_rating_user_msg
+from controller.handlers.rating_handlers import (
+    RatingHandlersMixin,
+    _build_fork_rating_user_msg,
+    _divergence_record,
+    _prod_disposition_from_score,
+)
 from services.reasoner.pipeline import run_ab
 from services.reasoner.schema import PhaseRun, RawRef, SubjectBlock
 
@@ -193,3 +198,128 @@ def test_narrator_falls_back_on_empty_occasion_content():
     # occasion-driven 'no' with blank bridge AND blank what_clashes -> nothing to voice -> fallback (F5)
     v = _narr_verdict("no", "a wedding", situation={"occasion_fit": "off", "bridge": "", "what_clashes": ""})
     assert _build_fork_rating_user_msg(v, "x", "a wedding", False, True) is None
+
+
+# --- F4: prod<->fork divergence MEASUREMENT (board #463 = measure first, no bounded wait) -------
+def test_prod_disposition_bands():
+    # prod is a yes-machine: 8 is its default 'good', so the measurement bands are generous.
+    assert _prod_disposition_from_score(9) == "yes"
+    assert _prod_disposition_from_score(8) == "yes"
+    assert _prod_disposition_from_score(7) == "almost"
+    assert _prod_disposition_from_score(6) == "almost"
+    assert _prod_disposition_from_score(5) == "no"
+    assert _prod_disposition_from_score(0) == "no"
+    assert _prod_disposition_from_score(None) == "unknown"
+    assert _prod_disposition_from_score("n/a") == "unknown"
+
+
+def _div_verdict(disposition, occasion="a night out"):
+    return {"derived": {"disposition": disposition}, "subject": {"occasion": occasion}}
+
+
+def test_divergence_record_flags_disagreement():
+    # prod 8 -> 'yes' but fork -> 'almost' == the cross-beat flip a user could actually see
+    rec = _divergence_record({"score": 8}, _div_verdict("almost"))
+    assert rec["diverged"] is True
+    assert rec["prod_disposition"] == "yes"
+    assert rec["fork_disposition"] == "almost"
+    assert rec["prod_score"] == 8
+    assert rec["occasion"] == "a night out"
+
+
+def test_divergence_record_agreement_not_flagged():
+    rec = _divergence_record({"score": 8}, _div_verdict("yes"))
+    assert rec["diverged"] is False
+    assert rec["prod_disposition"] == "yes"
+
+
+def test_divergence_record_none_without_a_readable_verdict():
+    assert _divergence_record({"score": 8}, None) is None  # no verdict
+    assert _divergence_record({"score": 8}, {}) is None  # no derived.disposition
+    assert _divergence_record({"score": 8}, {"derived": {}}) is None  # disposition absent
+    # missing prod score still records (prod_disposition 'unknown'), so it's never silently dropped
+    rec = _divergence_record({}, _div_verdict("almost"))
+    assert rec is not None and rec["prod_disposition"] == "unknown" and rec["diverged"] is True
+
+
+# --- F6: score-keyed proactive hint suppressed on a fork turn ----------------------------------
+def test_narration_sets_fork_flag_reset_then_set_on_engage():
+    import inspect
+
+    src = inspect.getsource(RatingHandlersMixin._narrate_rating_coaching)
+    assert "self._last_narration_used_fork = False" in src  # reset every call
+    assert "self._last_narration_used_fork = True" in src  # set only when the fork verdict is voiced
+
+
+def test_both_proactive_hint_sites_are_fork_guarded():
+    import inspect
+
+    src = inspect.getsource(RatingHandlersMixin)
+    # every _add_proactive_hint call on the rating path is guarded by the fork-voiced flag, so a fork
+    # line is never followed by a contradicting score-keyed hint.
+    hint_lines = [ln for ln in src.splitlines() if "_add_proactive_hint(response_text" in ln]
+    assert hint_lines, "expected proactive-hint call sites to inspect"
+    guarded = src.count('not getattr(self, "_last_narration_used_fork"')
+    assert guarded >= len(hint_lines), f"{len(hint_lines)} hint sites but only {guarded} fork guards"
+
+
+# --- F4 re-fire: the deep-read cache-hit path re-warms the reasoner ----------------------------
+def test_deep_read_cache_hit_rewarms_reasoner_when_fork_on():
+    import inspect
+
+    src = inspect.getsource(RatingHandlersMixin._rate_or_analyze_outfit)
+    # isolate the cache-hit branch that returns the stashed prod narration
+    hit = src.split("Deep-read cache hit")[1].split("_narrate_from_stashed_rating")[0]
+    assert "coaching_fork_enabled()" in hit  # only re-warms when the fork is on
+    assert "_fire_background_reasoner" in hit  # ...so a failed first prewarm still lets the fork engage
+
+
+# --- F6 behavioral: the real stashed-rating call site honours the fork-voiced flag -------------
+def _stashed_self(*, fork_voiced: bool, hint_calls: dict):
+    """A minimal `self` for RatingHandlersMixin._narrate_from_stashed_rating — stubs the heavy
+    narration + hint collaborators but runs the REAL method body (the F6 gate we are testing)."""
+
+    class _State:
+        def __init__(self):
+            self.last_rating = {"score": 8}  # prod 'yes' — the hint would say "this is working!"
+            self.context = {}
+
+        def set_flow(self, _flow):
+            pass
+
+    async def _fake_narrate(**kw):
+        me._last_narration_used_fork = fork_voiced  # what the fork engage would set this turn
+        return "almost — swap the sneakers"  # a fork-style read that a 'yes' hint would contradict
+
+    def _fake_hint(resp, ctx, data):
+        hint_calls["n"] += 1
+        return resp + " [HINT]"
+
+    me = SimpleNamespace(
+        state=_State(),
+        fsm=None,
+        modality="text",  # non-voice -> the hint path is live (this is the MMS-shaped door)
+        _narrate_rating_coaching=_fake_narrate,
+        _add_proactive_hint=_fake_hint,
+    )
+    return me
+
+
+def test_stashed_rating_suppresses_hint_when_fork_voiced():
+    calls = {"n": 0}
+    me = _stashed_self(fork_voiced=True, hint_calls=calls)
+    out = asyncio.run(
+        RatingHandlersMixin._narrate_from_stashed_rating(me, "how's this", False, {"occasion": "a night out"})
+    )
+    assert calls["n"] == 0  # F6: fork voiced -> no contradicting score-keyed hint appended
+    assert "[HINT]" not in out["response"]
+
+
+def test_stashed_rating_keeps_hint_when_prod_voiced():
+    calls = {"n": 0}
+    me = _stashed_self(fork_voiced=False, hint_calls=calls)
+    out = asyncio.run(
+        RatingHandlersMixin._narrate_from_stashed_rating(me, "how's this", False, {"occasion": "a night out"})
+    )
+    assert calls["n"] == 1  # prod voiced -> the hint is untouched (byte-identical prod behaviour)
+    assert "[HINT]" in out["response"]

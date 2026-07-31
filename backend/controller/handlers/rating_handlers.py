@@ -23,6 +23,46 @@ logger = logging.getLogger(__name__)
 _WHY_KEYWORDS = ("why", "explain", "teach", "how come", "tell me more")
 
 
+def _prod_disposition_from_score(score) -> str:
+    """Map prod's numeric score onto the fork's disposition vocabulary, for divergence MEASUREMENT
+    only (board #463 F4). Prod is a yes-machine — 8 is its default 'this is good' — so the bands are
+    deliberately generous: 8+ = yes, 6-7 = almost, below = no. Not a gate, never affects output."""
+    try:
+        s = float(score)
+    except (TypeError, ValueError):
+        return "unknown"
+    if s >= 8:
+        return "yes"
+    if s >= 6:
+        return "almost"
+    return "no"
+
+
+def _divergence_record(score_result: dict | None, verdict: dict | None) -> dict | None:
+    """F4 (fable flag-ON review; board #463 = MEASURE FIRST, no bounded wait). When the fork voices a
+    verdict, compare its disposition to what the one-call prod scorer said for the SAME frame. The
+    cross-beat flip a user can see (beat 2 = prod because the reasoner lost the race, a later beat =
+    fork) is only visible when the two brains actually disagree, so this per-turn agree/disagree IS
+    the divergence rate #463 wants before deciding whether option (iii)'s ~1.5s wait is justified.
+
+    Returns a structured record, or None when either read is absent (no verdict / no score). Pure —
+    it only reads; the caller logs it. No behaviour change.
+    """
+    if not isinstance(verdict, dict):
+        return None
+    fork_disp = (verdict.get("derived") or {}).get("disposition")
+    if not fork_disp:
+        return None
+    prod_disp = _prod_disposition_from_score((score_result or {}).get("score"))
+    return {
+        "prod_score": (score_result or {}).get("score"),
+        "prod_disposition": prod_disp,
+        "fork_disposition": fork_disp,
+        "diverged": prod_disp != fork_disp,
+        "occasion": (verdict.get("subject") or {}).get("occasion"),
+    }
+
+
 def _build_fork_rating_user_msg(
     verdict: dict | None,
     user_input: str,
@@ -387,7 +427,10 @@ class RatingHandlersMixin:
         self.state.set_flow(ConversationFlow.RATING)
         logger.info("Narrated from stashed deep-read (parallel hit)")
 
-        if self.modality != "voice":
+        # F6 (fable flag-ON review): the proactive hint is keyed off prod's numeric score, so on a
+        # fork turn it can append "this is working!" under an "almost, swap the sneakers" fork line.
+        # Skip it when the fork voiced this read; the fork line already carries its own reaction beat.
+        if self.modality != "voice" and not getattr(self, "_last_narration_used_fork", False):
             response_text = self._add_proactive_hint(response_text, "rating", score_result)
 
         return {"response": response_text, "data": score_result}
@@ -558,6 +601,21 @@ class RatingHandlersMixin:
             # to ask the user first. This prevents wrong-occasion advice.
             if user_provided_occasion and self._has_fresh_deep_read():
                 logger.info("Deep-read cache hit (occasion known) — narrating from stashed last_rating")
+                # F4 (fable flag-ON review; board #463): this cache-hit path returns BEFORE the
+                # camera-active re-warm gate below, so if the first beat's prewarm FAILED (or never
+                # ran) the fork would silently never engage for this outfit — every later beat just
+                # replays the stashed prod read. Re-warm here too (fire-and-forget, deduped by the
+                # _reasoner_prewarm_inflight guard) so the fork's considered read can land on a later
+                # beat. Frame is present on this path; _fire_background_reasoner reads current_frame.
+                from prompts.eura_coaching_fork import coaching_fork_enabled
+
+                _held = self.state.get_verdict()
+                _held_occ = ((_held or {}).get("subject") or {}).get("occasion")
+                if coaching_fork_enabled() and (_held is None or _held_occ != occasion):
+                    _weather = params.get("weather", self.state.context.get("weather", "mild"))
+                    _rw = asyncio.create_task(self._fire_background_reasoner(occasion, user_input, _weather))
+                    if hasattr(self, "_pending_bg_tasks"):
+                        self._pending_bg_tasks.append(_rw)
                 return await self._narrate_from_stashed_rating(user_input, analysis_mode, params)
             # Mirror onto FSM so subsequent reads this session skip the gate
             if self.fsm is not None and not self.fsm.occasion and user_provided_occasion:
@@ -696,7 +754,9 @@ class RatingHandlersMixin:
             self.state.set_flow(ConversationFlow.RATING)
             logger.info(f"Set conversation flow to RATING{' (via analysis)' if analysis_mode else ''}")
 
-            if self.modality != "voice":
+            # F6 (fable flag-ON review): don't append the score-keyed proactive hint under a fork line
+            # it can contradict (see _narrate_from_stashed_rating). Suppressed only when fork voiced.
+            if self.modality != "voice" and not getattr(self, "_last_narration_used_fork", False):
                 response_text = self._add_proactive_hint(response_text, "rating", score_result)
 
             return {"response": response_text, "data": score_result}
@@ -820,6 +880,11 @@ class RatingHandlersMixin:
         """
         from controller.eura_persona import get_system_prompt
 
+        # F6 (fable flag-ON review): reset per call. Set True only if the fork verdict is voiced this
+        # turn, so the score-keyed proactive hint (which can contradict the fork line) is suppressed
+        # for exactly that case and left intact when prod voiced the read.
+        self._last_narration_used_fork = False
+
         try:
             score = score_result.get("score", 0)
             verdict = score_result.get("verdict") or score_result.get("reasoning") or ""
@@ -892,6 +957,20 @@ class RatingHandlersMixin:
                 )
                 if _fork_msg:
                     user_msg = _fork_msg
+                    self._last_narration_used_fork = True
+                    # F4 (board #463): MEASURE-ONLY. Record how often the fork's read disagrees with
+                    # prod's score-implied read for this frame, so the cross-beat-flip divergence rate
+                    # is knowable from logs before anyone adds latency to catch it (option iii).
+                    _div = _divergence_record(score_result, coaching_ctx.get("verdict"))
+                    if _div is not None:
+                        logger.info(
+                            "[REASONER_DIVERGENCE] diverged=%s | prod=%s(score=%s) | fork=%s | occasion=%r",
+                            _div["diverged"],
+                            _div["prod_disposition"],
+                            _div["prod_score"],
+                            _div["fork_disposition"],
+                            _div["occasion"],
+                        )
 
             result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,
