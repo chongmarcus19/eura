@@ -197,6 +197,14 @@ async def lifespan(app: FastAPI):
                 # by SHOPIFY_LOCAL_INDEX_ENABLED until validated. Renumbered 052->054 on
                 # rebase (main landed 052/053 first).
                 "054_add_local_products.sql",
+                # Reasoning Multiplexer v1 (board #348): persistence for the VerdictArtifact.
+                # DDL only — offline instrument, no live route reads/writes this on the
+                # coaching path. "The persistence is the instrument" (#346).
+                "055_add_verdict_artifacts.sql",
+                # Board #435 §3: execution_score is deleted from the reasoner (R1 took it off
+                # the disposition, R3 deleted the field) — drop the now-dead lifted column.
+                # Historical rows keep the value inside the `artifact` JSONB.
+                "056_drop_verdict_execution_score.sql",
             ]
 
             with db.get_connection() as conn:

@@ -318,6 +318,7 @@ async def send_message(
     shop: str = "default",
     shop_async: str = "immediate",
     camera_result: str | list | dict | None = None,
+    verdict_photo: str | None = None,
 ) -> dict:
     """Send a turn through the real MiraController and return response + diagnostics.
 
@@ -466,6 +467,25 @@ async def send_message(
             if _pending_cv is not None:
                 _PENDING_CV_CONTEXT[user_uuid] = _pending_cv
             _cam_sim = True
+
+        # Coaching-fork SEAM (board #381 §1/§6). Compute the reasoner verdict on THIS camera turn and
+        # write it onto the SAME state field the later Visual-QA MMS reroute will use (set_verdict) —
+        # one code path, so the harness exercises exactly what prod will. SYNCHRONOUS by design: the
+        # harness answers HOW LONG (A and B timings recorded SEPARATELY into the run artifact), not
+        # WHAT IF IT IS LATE — the late-verdict race is a reroute-and-beyond question. Unlike
+        # cv_context this is NOT deferred a turn: the verdict is live on the turn it's computed. Live
+        # path needs OPENAI/ANTHROPIC/DB; canned/offline scenarios use inject_verdict instead.
+        if verdict_photo:
+            from eura_mcp.reasoner_seam import compute_verdict_from_photo
+
+            _verdict_d, _a_ms, _b_ms = await compute_verdict_from_photo(
+                verdict_photo,
+                user_uuid,
+                occasion=scenario.get("occasion"),
+                utterance=text,
+                session_id=str(getattr(controller, "session_id", "seam")),
+            )
+            controller.state.set_verdict(_verdict_d)
 
         # Read it back the way prod does (hume.py) — through the freshness window, not from a local.
         # On a turn with no new read this correctly serves a still-fresh EARLIER one, or None.
@@ -725,6 +745,35 @@ def set_camera(
         log_tag=f"sim:{user_id}",
     )
     return inspect_camera(user_id, modality=modality)
+
+
+@mcp.tool()
+def inject_verdict(user_id: str, verdict_json: str, modality: str = "voice") -> dict:
+    """Canned/offline coaching-fork seam (board #381): set a full verdict artifact on SessionState
+    WITHOUT running the reasoner (no OPENAI/ANTHROPIC/DB, no latency). Pass a JSON string of a
+    complete VerdictArtifact dict, or "null"/"" to clear. Writes through set_verdict — the SAME state
+    field the live seam (send_message verdict_photo) and the later MMS reroute use. SESSION-LIVED: it
+    persists for subsequent send_message turns until a new camera read supersedes it or the session
+    times out. Use for fork reachability tests and scripted verdict scenarios. `modality` must match
+    the send_message modality (the controller pool is keyed on (user, modality))."""
+    import json as _json
+
+    user_uuid = slug_to_uuid(user_id)
+    controller = _send_pool().get(user_uuid, modality)
+    raw = (verdict_json or "").strip()
+    if raw in ("", "null", "None"):
+        controller.state.set_verdict(None)
+        return {"set": False, "cleared": True}
+    try:
+        verdict = _json.loads(raw)
+    except Exception as e:
+        return {"error": f"verdict_json is not valid JSON: {e}"}
+    if not isinstance(verdict, dict):
+        return {"error": "verdict_json must be a JSON object (a full VerdictArtifact dict) or null"}
+    controller.state.set_verdict(verdict)
+    _vb = verdict.get("verdict_block") or {}
+    _disp = (verdict.get("derived") or {}).get("disposition") if isinstance(verdict, dict) else None
+    return {"set": True, "disposition": _disp}
 
 
 @mcp.tool()

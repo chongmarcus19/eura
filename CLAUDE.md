@@ -22,7 +22,7 @@ Critical, in active use, affect multiple systems. Never edit as a side effect of
 - `backend/prompts/eura_coaching_system.py` (coaching system prompt — taste identity, phrasing discipline)
 - `backend/api/auth.py` (372 lines — JWT auth, password hashing, rate limiter)
 - `backend/services/storage/closet_db.py` (2,506 lines — ThreadedConnectionPool, all DB access)
-- `backend/services/storage/schema.sql` (base DB schema — NOTE: no longer fully canonical; missing tables added by migrations 027+ such as `conversational_entries`, `raw_session_logs`, `distilled_sessions`, `product_library`, `inspo_outfits`. Treat `migrations/*.sql` as the source of truth for current schema state, not this file alone.)
+- `backend/services/storage/schema.sql` (base DB schema — NOTE: no longer fully canonical; missing tables added by migrations 027+ such as `raw_session_logs`, `distilled_sessions`, `product_library`, `verdict_artifacts` (055). NB `conversational_entries` was added by 027 and later DROPPED by 049 — heard items now live on `closet_items` (`source='heard'`). Treat `migrations/*.sql` as the source of truth for current schema state, not this file alone.)
 - `backend/migrations/*.sql` (applied migrations)
 - `backend/api/routes/hume.py` — PRODUCTION CLM endpoint + WebSocket sidecar (mounted in the main app; this is what the phone hits via Railway). This is now the ONLY CLM/sidecar implementation — the standalone `hume/` variant on port 8100 was deleted (nobody ran it, and it silently drifted from prod).
 
@@ -78,7 +78,7 @@ Current phase priorities. Where work is happening now:
 Resolved decisions that should shape suggestions and design:
 
 - **Taste-first, not closet-first.** No *user-facing* closet — no uploads, no inventory grid, no wardrobe UI the user ever sees or manages. Internally Eura keeps a two-track wardrobe model: **seen items** (camera reads → segmented crops + FashionCLIP embeddings in `closet_items`) and **heard items** (conversation → lightweight text records, separate from `known_facts`). Mart purchases are bought-source closet items at highest confidence.
-- **Internal closet: design ratified (2026-07-02), build pending.** Seen-items schema settled (`closet_items`: description, role, category, source seen/bought, confidence with decay, color[], brand, status active/no_longer_owned, S3 crop, FashionCLIP `VECTOR 512`). Heard-items persistence layer still **TBD (Marcus)** — separate table vs. new `memory_type`. Looks integration deferred ("look minus closet = shopping list", but separable). Users never see it.
+- **Internal closet: design ratified (2026-07-02), build pending.** Seen-items schema settled (`closet_items`: description, role, category, source seen/bought, confidence with decay, color[], brand, status active/no_longer_owned, S3 crop, FashionCLIP `VECTOR 512`). Heard items are persisted on `closet_items` with `source='heard'` (PR #308) — carrying a `confidence` column with read-time decay and a FashionCLIP `text_embedding`; the earlier `conversational_entries` table (mig 027) was DROPPED in mig 049. Looks integration deferred ("look minus closet = shopping list", but separable). Users never see it.
 - **Fashion knowledge layer is the product's center of gravity.** Structured as conditional decision trees with exceptions (not prose). Highest build priority.
 - **Explicit camera invocation (Meta Ray-Ban model)**, not continuous capture. Camera off by default; clear UI signal when active.
 - **Button-activated voice**, not wake word. No "Hey Eura," no always-on mic.

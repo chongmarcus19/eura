@@ -126,6 +126,19 @@ class SessionState:
     """When latest_cv_context was captured — coaching only uses it while it's fresh (see
     get_fresh_cv_context), so a look she saw early doesn't get styled against a whole session later."""
 
+    latest_verdict: dict | None = None
+    """The reasoner's verdict artifact (full VerdictArtifact dict) for the outfit currently in
+    play, or None. Feeds the coaching FORK via _build_coaching_context -> coaching_context["verdict"]
+    (board #381). SESSION-LIVED, deliberately NOT aged at CV_CONTEXT_MAX_AGE_SECONDS: the turn-5
+    "should I wear the boots instead" case is exactly a turn where cv_context has aged to None but
+    the verdict must still be present, so a freshness window would delete it right when it's needed.
+    Superseded by a new camera read (a fresh perception -> fresh verdict via set_verdict), cleared on
+    session timeout (clear_temporary_state). Never a partial: B failure yields None (fail-loud)."""
+
+    verdict_timestamp: datetime | None = None
+    """When latest_verdict was captured. Observability only — the verdict does NOT age out on this
+    (unlike cv_context_timestamp). Kept so a stale-perception audit can compare it to the read."""
+
     last_rating: dict | None = None
     """
     Most recent outfit rating result.
@@ -480,6 +493,25 @@ class SessionState:
         self.latest_cv_context = cv_context
         self.cv_context_timestamp = datetime.now()
 
+    def set_verdict(self, verdict: dict | None):
+        """Store (or clear) the reasoner verdict artifact for the outfit in play (board #381).
+
+        Mirrors set_cv_context, but the verdict is SESSION-LIVED — get_verdict does NOT age it. A
+        new camera read supersedes it by calling this with the fresh verdict (or None if none was
+        computed); session timeout clears it via clear_temporary_state. Pass None to invalidate.
+        The harness seam (eura_mcp) and the later Visual-QA MMS reroute both write through here — one
+        code path, so the harness exercises exactly what prod will."""
+        self.latest_verdict = verdict
+        self.verdict_timestamp = datetime.now()
+
+    def get_verdict(self) -> dict | None:
+        """The verdict artifact to feed coaching THIS turn, or None. SESSION-LIVED: unlike
+        get_fresh_cv_context there is no freshness window — it persists until a new camera read
+        supersedes it or the session times out. A confident verdict on a stale perception is worse
+        than no verdict, so invalidation is by explicit signal (new read / change-of-clothes at the
+        reroute / timeout), never by a clock."""
+        return self.latest_verdict
+
     # ---- camera trail ----
     _CAMERA_EVENTS_MAX = 60
 
@@ -563,6 +595,10 @@ class SessionState:
         self.frame_timestamp = None
         self.latest_cv_context = None
         self.cv_context_timestamp = None
+        # Verdict is session-lived but session-scoped: a timeout ends the session, so the outfit it
+        # described is no longer in play (board #381).
+        self.latest_verdict = None
+        self.verdict_timestamp = None
         self.last_rating = None
         self.last_suggested_outfit = None
         self.last_suggested_items = []

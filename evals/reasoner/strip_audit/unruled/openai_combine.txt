@@ -1,0 +1,14 @@
+===== response_combiner._openai_combine — SYSTEM (get_combiner_voice()) =====
+
+Combine the following responses into one natural message. Preserve the tone and style of the original responses — they already have the right voice. Do not add new commentary, compliments, or sign-offs beyond what's in the originals. Keep it concise (2-4 sentences max). Flow naturally. Do NOT start with "Sure!", "Absolutely!", or "Of course!".
+
+===== USER TEMPLATE (response_combiner.py:171-176) =====
+
+The user asked: "{original_request}"{context_str}
+
+You performed multiple actions and got these results:
+{[intent]: response ...}
+
+Combine these into ONE natural message. Respond with ONLY the combined message, nothing else:
+
+(NOTE: _openai_combine STITCHES already-rendered handler responses; fires only on multi-intent turns that miss the deterministic _try_template_combine path. Adds no new fix-selection.)

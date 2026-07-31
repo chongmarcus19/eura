@@ -23,6 +23,154 @@ logger = logging.getLogger(__name__)
 _WHY_KEYWORDS = ("why", "explain", "teach", "how come", "tell me more")
 
 
+def _build_fork_rating_user_msg(
+    verdict: dict | None,
+    user_input: str,
+    occasion: str,
+    analysis_mode: bool,
+    occasion_known: bool,
+) -> str | None:
+    """Slice 3A + amendment (board #383/#384/#388; amended #394 §6 / #405): the FORK rating narrator's
+    user message. She VOICES the reasoner's handed verdict — a LEVEL IN WORDS (from the disposition),
+    the why, and the ONE ranked fix — and NEVER speaks a numeric score.
+
+    Amendment: the score is dropped from speech. It is not merely unstylist-like (#394 §6) — it is
+    unreliable, ~3 points of run-to-run noise on a 10-point scale (#404), so a spoken number is a
+    correctness bug, not only a register one. The LEVEL comes from the DISPOSITION (floor+severity),
+    not the score.
+
+    Reads DISPOSITION (derived), NOT execution_score — so R3 deleting the score cannot break this, and
+    the None-guard keys on the disposition: a WELL-FORMED verdict always engages the fork; only a
+    malformed one (no disposition) falls back to the prod (score_result) message. That distinction is
+    load-bearing (#405 §3) — the graceful fallback must catch malformed verdicts, not schema drift.
+
+    Behaviours: LEVEL-NOT-NUMBER; AUTHORITY SWAP (level/why/fix from the verdict); NO B-REGISTER BLEED;
+    "yes" (clean or minor-only) AGREES, leading with what's carrying it, never fabricating a fix. Ends
+    with a short reaction question about the outfit, matching PROD (board #438 — only the brain changes;
+    coaching behaviour stays as prod).
+    """
+    if not isinstance(verdict, dict):
+        return None
+    disposition = ((verdict.get("derived") or {}).get("disposition") or "").strip().lower()
+    if disposition not in ("yes", "almost", "no"):
+        return None  # not a usable verdict -> prod fallback (malformed, NOT schema drift)
+    vb = verdict.get("verdict_block") or {}
+    fb = verdict.get("fit_block") or {}
+    inner = vb.get("verdict") or {}
+    strength = (vb.get("whats_carrying_it") or "").strip()
+    breaks = vb.get("breaks") or []
+    fixes = fb.get("fixes") or []
+
+    why = (inner.get("judgment") or "").strip()
+    if not why and breaks:
+        b0 = breaks[0] if isinstance(breaks[0], dict) else {}
+        why = (b0.get("what") or "").strip()  # provisional until Cluster R supplies the real why (#405)
+    handed_fix = ""
+    if fixes:
+        top = fixes[0] if isinstance(fixes[0], dict) else {}
+        handed_fix = (top.get("fix") or "").strip()
+
+    # SITUATION signal (board #435 §5): occasion-fit is separate from the garment verdict. When the
+    # disposition is driven by the OCCASION (a good outfit that's off for where he's headed), the thing
+    # to hand him is the situation BRIDGE, not a garment fix. A garment fix wins if one exists; else the
+    # bridge is voiced, so an occasion-only 'almost'/'no' still engages the fork instead of falling back.
+    sit = verdict.get("situation_block") or {}
+    occasion_fit = (sit.get("occasion_fit") or "on").strip().lower()
+    bridge = (sit.get("bridge") or "").strip()
+    what_clashes = (sit.get("what_clashes") or "").strip()
+    occasion_driven = occasion_fit in ("borderline", "off")
+    if occasion_driven and bridge and not handed_fix:
+        handed_fix = bridge
+        why = why or what_clashes
+
+    # LEVEL IN WORDS from the three ruled branches (#394 §6). No number, ever.
+    level_map = {
+        "no": "NOT RIGHT for where he's headed — the occasion floor fails. Be direct, not harsh.",
+        "almost": "CLOSE — it works, but one thing needs fixing.",
+        "yes": "THIS WORKS — agree, and lead by naming what's carrying it.",
+    }
+    level_line = f"- The level to convey (say it in YOUR words, NEVER a number): {level_map[disposition]}"
+
+    # REACTION QUESTION restored to match PROD (board #438, Marcus ruling). The earlier #415 §2
+    # agree-and-STOP / no-question behaviour was a coaching-behaviour change the board made, not a
+    # move-to-brain; Marcus's rule is the fork changes ONLY the brain and coaches exactly like prod.
+    # Prod ends a rating turn with one short reaction question about the OUTFIT; the fork does too now.
+    # (If no-question later proves better, that is the separate post-prod "refine how she acts" phase.)
+    caps = "under 35 words total" if analysis_mode else "under 30 words total"
+    if disposition == "yes":
+        length_hint = (
+            f"1-2 short sentences, {caps}. Lead with the LEVEL IN WORDS (never a digit, never a numeric "
+            "rating), name what is carrying the outfit as your one reason, and end with ONE short "
+            "reaction question about the outfit (how's that feel, does that sit right)."
+        )
+    else:  # almost / no
+        length_hint = (
+            f"1-2 short sentences, {caps}. Lead with the LEVEL IN WORDS (never a digit, never a numeric "
+            "rating), then the handed fix, and end with ONE short reaction question about the outfit "
+            "(how's that sit)."
+        )
+
+    if disposition == "yes":
+        enhancement = (fb.get("enhancement") or fb.get("recognition") or "").strip()
+        if handed_fix:  # a minor break: she may name it without withholding approval (board #402 §2)
+            extra = f"\n- One SMALL optional thing she may name WITHOUT withholding approval: {handed_fix[:200]}"
+        elif enhancement:
+            extra = f"\n- Optional light touch, only if it fits the budget: {enhancement[:200]}"
+        else:
+            extra = ""
+        body = (
+            f"{level_line}\n"
+            f"- LEAD with what's carrying it (this is the top of the scale): {strength[:200]}\n"
+            f"- Why it works: {why[:250]}"
+            f"{extra}\n"
+            "- Do NOT invent a problem. Agreement is the correct answer here."
+        )
+    else:  # "almost" / "no" -> voice the handed fix (garment) or the occasion read
+        if not handed_fix and not occasion_driven:
+            return None  # a GARMENT almost/no needs a fix to hand -> prod fallback (malformed verdict)
+        if handed_fix:
+            fix_line = (
+                "- The ONE fix to hand him — ALREADY CHOSEN. Voice it; do not pick a different one or add a "
+                f"second: {handed_fix[:200]}"
+            )
+        else:  # occasion 'off' with nothing that bridges it — voice the mismatch, invent no garment fix
+            fix_line = (
+                f"- The OCCASION is the issue, not the clothes: {what_clashes[:200]}. Be direct and kind; "
+                "do NOT invent a garment fix — the outfit itself is fine."
+            )
+        body = (
+            f"{level_line}\n"
+            f"- Why (voice this reason, don't compute your own): {(why or what_clashes)[:250]}\n"
+            f"- What's carrying it: {strength[:200]}\n"
+            f"{fix_line}"
+        )
+
+    occasion_rule = ""
+    if occasion_known:
+        occasion_rule = (
+            "- The user ALREADY told you the occasion — do NOT ask a qualifying question about venue "
+            "details. Commit to the read; the reaction question should be about the OUTFIT (how's that "
+            "sit, does that feel right), not the venue.\n"
+        )
+
+    return (
+        f'User said: "{user_input[:400]}"\n'
+        f"Occasion context: {occasion}\n\n"
+        "THE VERDICT — voice it, do not re-derive it:\n"
+        f"{body}\n\n"
+        f"{length_hint}\n"
+        "STRICT RULES:\n"
+        "- NEVER speak a numeric score, a digit, or a rating number. Convey the level in words only.\n"
+        "- The verdict above is ANALYTICAL prose. Do NOT parrot its wording and do NOT use clinical or "
+        "schema vocabulary ('execution', 'proportion', 'silhouette_balance', 'formality_alignment'). Say "
+        "it the way Eura would to a friend.\n"
+        "- Voice the handed level, reason and fix. Do not compute your own or add a second fix.\n"
+        "- Never say 'what's working here' or 'the weak spot' — template leakage.\n"
+        f"{occasion_rule}"
+        "- Respond as Eura, plain text, no preamble, no quotes."
+    )
+
+
 def _unwrap_quotes(text: str) -> str:
     """Unwrap a reply the model wrapped in quotes — WITHOUT mangling quotes that belong to it.
 
@@ -228,7 +376,7 @@ class RatingHandlersMixin:
             occasion_known=bool(user_provided_occasion),
         )
         self.state.set_flow(ConversationFlow.RATING)
-        logger.info(f"Narrated from stashed deep-read (parallel hit)")
+        logger.info("Narrated from stashed deep-read (parallel hit)")
 
         if self.modality != "voice":
             response_text = self._add_proactive_hint(response_text, "rating", score_result)
@@ -291,6 +439,55 @@ class RatingHandlersMixin:
             logger.info(f"Background deep scoring complete: score={result.get('score')}")
         except Exception as e:
             logger.warning(f"Background deep scoring failed (next turn re-runs vision): {e}")
+
+    async def _fire_background_reasoner(self, occasion: str | None, utterance: str, weather: str | None = None) -> None:
+        """P4.1 async (board #442/#450): run the REASONER (A+B+C+situation) in the BACKGROUND off the
+        same frame, and stash its verdict via set_verdict when done. The live turn already returned a
+        fast warm read; by the user's next beat the verdict is ready and the fork narrator voices the
+        considered read. NEVER blocks the voice path — a reasoner failure just means the fork falls
+        back to prod that turn. Fire-and-forget alongside _fire_background_scoring.
+        """
+        import time
+
+        t0 = time.monotonic()
+        try:
+            frame = self.state.current_frame
+            if not frame:
+                return
+            from services.reasoner import artifact_to_dict, run_outfit_photo
+            from services.reasoner.schema import RawRef, SubjectBlock
+
+            subject = SubjectBlock(
+                subject_type="worn_outfit",
+                provenance="camera",
+                garments=[],
+                occasion=occasion,
+                weather=weather,
+                utterance=utterance,
+                raw_ref=RawRef(),
+            )
+            art = await run_outfit_photo(
+                session_id=str(getattr(self.state, "session_id", "prewarm")),
+                turn_index=0,
+                image_bytes=frame,
+                subject=subject,
+                user_id=self.user_id,
+            )
+            self.state.set_verdict(artifact_to_dict(art))
+            # TIMING (P4.1): wall-clock to the READY verdict is the seamlessness metric — did the
+            # background reasoner beat the user's next beat? Per-phase latency_ms is the diagnostic
+            # (B/situation run in parallel, so the sum exceeds the wall-clock; verdict is the long pole).
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            phase_ms = {r.phase: r.latency_ms for r in (getattr(art, "phase_runs", None) or [])}
+            logger.info(
+                f"[REASONER_PREWARM] stage=prewarm | ready_ms={elapsed_ms} | "
+                f"disposition={art.derived.disposition} | phase_ms={phase_ms}"
+            )
+        except Exception as e:
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            logger.warning(
+                f"[REASONER_PREWARM] stage=prewarm | FAILED after {elapsed_ms}ms; fork falls back to prod: {e}"
+            )
 
     async def _rate_or_analyze_outfit(
         self,
@@ -383,6 +580,17 @@ class RatingHandlersMixin:
                 # Track the task so session-end drain catches it
                 if hasattr(self, "_pending_bg_tasks"):
                     self._pending_bg_tasks.append(scoring_task)
+
+                # P4.1 async (board #442/#450): pre-warm the REASONER off the same frame, fire-and-forget,
+                # so the fork's considered read is ready by the user's next beat. Only when the fork is
+                # enabled (no point running a 3-call reasoner if the fork narrator won't voice it), and
+                # only once per frame (a fresh verdict already in hand means it ran on a prior beat).
+                from prompts.eura_coaching_fork import coaching_fork_enabled
+
+                if coaching_fork_enabled() and self.state.get_verdict() is None:
+                    reasoner_task = asyncio.create_task(self._fire_background_reasoner(occasion, user_input, weather))
+                    if hasattr(self, "_pending_bg_tasks"):
+                        self._pending_bg_tasks.append(reasoner_task)
 
                 if (
                     not user_provided_occasion
@@ -638,6 +846,19 @@ class RatingHandlersMixin:
                 "unless the occasion explicitly requires it.\n"
                 "- Respond as Eura, plain text, no preamble, no quotes."
             )
+
+            # Slice 3A (board #383/#384/#388): on a FORK rating turn (flag on + verdict present) VOICE
+            # the reasoner's handed verdict/fix instead of re-selecting from score_result. Render-only.
+            # Falls back to the prod user_msg built above on flag-off / no-verdict / malformed verdict,
+            # so prod behaviour is byte-identical — the fork is the ONLY path this changes.
+            from prompts.eura_coaching_fork import fork_active
+
+            if fork_active(coaching_ctx):
+                _fork_msg = _build_fork_rating_user_msg(
+                    coaching_ctx.get("verdict"), user_input, occasion, analysis_mode, occasion_known
+                )
+                if _fork_msg:
+                    user_msg = _fork_msg
 
             result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,

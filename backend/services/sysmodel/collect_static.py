@@ -749,7 +749,7 @@ def collect(backend: Path) -> dict:
     sources: list[tuple[str, ast.Module]] = []
     inline_creates: set[str] = set()
     for path in _python_files(backend):
-        rel = str(path.relative_to(backend))
+        rel = path.relative_to(backend).as_posix()  # posix separators so the model is platform-agnostic
         text = path.read_text(encoding="utf-8", errors="replace")
         # Not every table is created by a migration. `schema_migrations` is
         # created by the migration runner itself, in main.py, before any

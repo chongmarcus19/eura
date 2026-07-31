@@ -35,11 +35,11 @@ from services.observability import turn_record
 logger = logging.getLogger(__name__)
 
 # Step 4b context anchor gate. Directive entries are anchored by their occasion/
-# actionability conditions and the min_score floor; context entries (brand/trend/
+# actionability conditions and the min_relevance floor; context entries (brand/trend/
 # cultural) have no such anchor and otherwise qualify on loose keyword overlap —
 # the structural cause of the bleed measured in 4a (carhartt/trend/cultural
 # entries firing on color and outfit-check turns). A context entry must instead
-# clear this coverage_score floor, a bar ABOVE the directive min_score, so it
+# clear this coverage_score floor, a bar ABOVE the directive min_relevance, so it
 # earns its place with distinctive overlap rather than vibe overlap.
 #
 # Calibrated against the live 274-entry corpus (measured, not guessed): context
@@ -83,9 +83,9 @@ def select_knowledge(
     # bleed is handled by the separate _CONTEXT_COVERAGE_FLOOR gate, not by
     # raising this (raising it far enough to cut color-turn noise would also
     # over-suppress legitimately-boosted directives — see STALE-BANDS note).
-    min_score: float = 0.4,
+    min_relevance: float = 0.4,
     # Step 4b context anchor gate. Context-type entries must clear this
-    # coverage_score floor (above the directive min_score) or they're dropped —
+    # coverage_score floor (above the directive min_relevance) or they're dropped —
     # the targeted fix for brand/trend/cultural bleed on color/outfit turns.
     # Calibrated to the production 274-entry corpus (see _CONTEXT_COVERAGE_FLOOR);
     # tests on small synthetic corpora pass 0.0 to disable the N-calibrated gate.
@@ -99,7 +99,7 @@ def select_knowledge(
       camera_active (optional; defaults False).
 
     Returns entries sorted by descending relevance, capped at max_entries
-    and approximate max_tokens. Empty list when no entry crosses `min_score` —
+    and approximate max_tokens. Empty list when no entry crosses `min_relevance` —
     caller drops the section and Eura falls back to her general fashion
     knowledge.
 
@@ -111,7 +111,7 @@ def select_knowledge(
     descending so the top-3 most relevant survive — the cut removes the
     weakest matches.
 
-    `min_score`: floor that drops zero / near-zero matches.
+    `min_relevance`: floor that drops zero / near-zero matches.
 
     STALE-BANDS WARNING (corrected 2026-06): earlier docs here claimed noise
     peaks ~0.10 and legit tops 0.13-0.29, with 0.08 "just below the noise band."
@@ -120,17 +120,17 @@ def select_knowledge(
     roughly doubled live scores. Measured against the current corpus, FIRING
     entries score ~0.25-0.87, and topical noise (e.g. a celebrity-decode entry on
     a budget turn) frequently scores ABOVE a genuinely-relevant entry on its own
-    turn. So `min_score` does NOT cleanly separate noise from signal: raising it
+    turn. So `min_relevance` does NOT cleanly separate noise from signal: raising it
     suppresses real hits before it removes noise (verified empirically against the
     Round-2 transcripts). Keep it only as a floor on incidental matches. The real
     precision levers are topical anchoring (entity / occasion / domain-to-intent
     match) and keyword distinctiveness — not this scalar. Default 0.4; 0.0 disables.
 
     STEP 4b (2026-06): IDF keyword weighting (Commit 1) rescaled scores ~5x, so
-    min_score moved 0.08 → 0.4. Context-type entries get an ADDITIONAL, higher bar
+    min_relevance moved 0.08 → 0.4. Context-type entries get an ADDITIONAL, higher bar
     — `_CONTEXT_COVERAGE_FLOOR` on their coverage_score — because they carry no
     occasion/actionability anchor and otherwise qualify on loose "vibe" overlap.
-    Directive entries are gated by min_score alone; context entries by both. This
+    Directive entries are gated by min_relevance alone; context entries by both. This
     split is the targeted precision fix for the 4a brand/trend/cultural bleed.
 
     Never raises. The caller (`build_coaching_prompt`) wraps this in try/except
@@ -181,7 +181,7 @@ def select_knowledge(
             current_state=current_state,
             idf_map=idf_map,
         )
-        if score > min_score and _context_anchor_ok(entry, context_min_coverage):
+        if score > min_relevance and _context_anchor_ok(entry, context_min_coverage):
             scored.append((score, entry))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
@@ -363,7 +363,7 @@ def _allowed_coaching_surfaces(fsm_state: str | None) -> set[str] | None:
 # ~1.7; a token in nearly every entry floors at _IDF_MIN. The floor keeps a
 # matched-but-common keyword contributing a sliver (so Commit-1 never newly
 # suppresses an on-topic entry — that precision work is the Commit-2 context
-# gate + retuned min_score), while distinctive keywords outweigh it ~60-100x.
+# gate + retuned min_relevance), while distinctive keywords outweigh it ~60-100x.
 _IDF_MIN: float = 0.05
 
 
@@ -612,7 +612,7 @@ def _score_entry(
     # nothing reads it across an await, so the in-place write on the shared,
     # corpus-cached entry dict (same idiom as `_precomputed_keywords`) is safe —
     # select_knowledge has no await points, and only entries that scored above
-    # min_score (hence reached this computation this turn) are ever read.
+    # min_relevance (hence reached this computation this turn) are ever read.
     entry["coverage_score"] = keyword_score
 
     if bd is not None:
@@ -725,8 +725,8 @@ _ACTIONABILITY_FSM_MULTIPLIERS: dict[str, float] = {
 # overlap with the FSM-allowed surfaces (e.g. `['occasion']` only while user
 # is in COACHING_CLOTHING). Soft penalty instead of the hard return-0 filter
 # we had in iteration 1. Calibrated against the C1/C2 eval data:
-#   - 2-token weak match (~0.10 base) × 0.6 → 0.060 → below min_score 0.08
-#   - 3-token medium match (~0.18 base) × 0.6 → 0.108 → above min_score, surfaces
+#   - 2-token weak match (~0.10 base) × 0.6 → 0.060 → below min_relevance 0.08
+#   - 3-token medium match (~0.18 base) × 0.6 → 0.108 → above min_relevance, surfaces
 #   - 4-token strong match (~0.25 base) × 0.6 → 0.150 → surfaces comfortably
 # So the penalty preserves the surface signal as a ranking nudge while
 # letting strong keyword matches override the surface tag.

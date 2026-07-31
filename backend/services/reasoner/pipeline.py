@@ -1,0 +1,564 @@
+"""Reasoning Multiplexer orchestration — the two endpoints (§10), the join, the artifact.
+
+outfit_photo : A perception (gpt-4o) -> B verdict (Sonnet 4.6, multimodal) -> C fit (Sonnet 4.6).
+               Three physical calls per board #350.
+taste_fit    : "does this fit my style" -> ADAPTER straight into C (no A/B).
+
+This module owns THE JOIN (§5b): disposition is DERIVED here from the SITUATION signal (occasion-fit,
+a separate below-B read, board #435 §5) and the max break severity — never emitted by an LLM, never
+from a score (execution_score deleted, board R3). It builds the DietAudit (§2) and maps the phase JSON.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+from . import phases
+from .config import AESTHETIC_VOCAB, derive_disposition, phrasing_tier_for
+from .diet import build_diet_audit
+from .knowledge import fire_knowledge
+from .prompts import render_taste_identity
+from .retriever import retrieve_closet_matches
+from .schema import (
+    Break,
+    ClosetMatch,
+    DerivedBlock,
+    DirectionAlignment,
+    FitBlock,
+    Fix,
+    FixClosetItem,
+    FollowUpHint,
+    Framing,
+    GarmentRef,
+    KnowledgeFired,
+    MechanicNote,
+    Mechanics,
+    OccasionFloor,
+    PerceptionBlock,
+    PerceptionGarment,
+    PhaseRun,
+    SituationBlock,
+    SubjectBlock,
+    VerdictArtifact,
+    VerdictBlock,
+    VerdictInner,
+)
+from .taste import resolve_taste_identity
+
+# Diet inputs (§2) — the EXACT inputs each phase receives in v1, named at module scope so the
+# build-failing test can assert taste_identity (and any taste-bearing signal) never appears in the
+# verdict room. If someone widens B's inputs to include taste, that test fails the build.
+PERCEPTION_INPUTS_V1 = ["subject", "image"]
+# B (verdict) is multimodal post-#350: it also receives the image. The image is NOT taste, so the
+# diet still holds — B never receives taste_identity or brand-graph taste edges.
+VERDICT_INPUTS_V1 = ["subject", "perception", "image", "mechanics_knowledge"]
+FIT_INPUTS_V1 = ["verdict_block", "taste_identity", "closet_matches", "taste_brand_knowledge"]
+
+_ROLES = {"top", "bottom", "outerwear", "footwear", "headwear", "accessory", "full_body"}
+_MECHANIC_STATUS = {"working", "minor", "broken"}
+_MECHANICS = {"proportion", "color", "fit", "layering", "occasion"}
+_SEVERITY = {"minor", "major"}
+_READ_CONF = {"high", "medium", "low"}
+_ALIGNED = {"on_lane", "adjacent", "off_lane"}
+_FIX_SOURCE = {"substitute_from_closet", "gap"}
+
+
+# ---------------------------------------------------------------------------
+# small coercion helpers — the LLM output is JSON; we normalize to the enums.
+# ---------------------------------------------------------------------------
+def _one_of(value: Any, allowed: set[str], default: str) -> str:
+    v = str(value).strip().lower() if value is not None else ""
+    return v if v in allowed else default
+
+
+def _str(value: Any, default: str = "") -> str:
+    return str(value).strip() if value is not None else default
+
+
+def _str_list(value: Any) -> list[str]:
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if str(v).strip()]
+    if value:
+        return [str(value).strip()]
+    return []
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+# ---------------------------------------------------------------------------
+# dict -> dataclass mappers
+# ---------------------------------------------------------------------------
+def _map_perception(d: dict[str, Any]) -> PerceptionBlock:
+    garments = [
+        PerceptionGarment(
+            role=_one_of(g.get("role"), _ROLES, "full_body"),
+            description=_str(g.get("description")),
+            colors=_str_list(g.get("colors")),
+            fit_descriptors=_str_list(g.get("fit_descriptors")),
+            material=_str(g.get("material")) or None,
+        )
+        for g in (d.get("garments") or [])
+        if isinstance(g, dict)
+    ]
+    fr = d.get("framing") or {}
+    framing = Framing(
+        read_confidence=_one_of(fr.get("read_confidence"), _READ_CONF, "low"),
+        occluded=_str_list(fr.get("occluded")),
+        full_body_visible=bool(fr.get("full_body_visible", False)),
+    )
+    return PerceptionBlock(garments=garments, palette=_str_list(d.get("palette")), framing=framing)
+
+
+def _map_mechanic(d: Any) -> MechanicNote:
+    d = d if isinstance(d, dict) else {}
+    return MechanicNote(
+        assessment=_str(d.get("assessment")),
+        status=_one_of(d.get("status"), _MECHANIC_STATUS, "working"),
+        evidence=_str(d.get("evidence")),
+    )
+
+
+def _split_aesthetic(raw: Any, existing_note: str | None) -> tuple[list[str], str | None]:
+    """Keep only controlled-vocab values in aesthetic; anything else spills to aesthetic_note so
+    the persisted column stays exact-match scorable (§5, REDLINE 1)."""
+    vals = _str_list(raw)
+    in_vocab = [v for v in vals if v in AESTHETIC_VOCAB]
+    off_vocab = [v for v in vals if v not in AESTHETIC_VOCAB]
+    note = _str(existing_note) or None
+    if off_vocab:
+        spill = "off-vocab: " + ", ".join(off_vocab)
+        note = f"{note} | {spill}" if note else spill
+    return in_vocab, note
+
+
+def _map_occasion_floor(d: Any) -> OccasionFloor:
+    d = d if isinstance(d, dict) else {}
+    resolved = d.get("resolved")
+    resolved = resolved if resolved in ("pass", "fail") else None
+    # §8: occasion KNOWN -> resolved set, conditional null. UNKNOWN -> resolved null, conditional map.
+    conditional = d.get("conditional")
+    if resolved is not None:
+        conditional = None
+    elif isinstance(conditional, dict):
+        conditional = {str(k): _one_of(v, {"pass", "fail"}, "fail") for k, v in conditional.items()}
+    else:
+        conditional = None
+    return OccasionFloor(
+        resolved=resolved,
+        for_occasion=_str(d.get("for_occasion")) or None,
+        conditional=conditional,
+    )
+
+
+def _map_breaks(raw: Any) -> list[Break]:
+    out: list[Break] = []
+    for i, b in enumerate(raw or []):
+        if not isinstance(b, dict):
+            continue
+        out.append(
+            Break(
+                id=_str(b.get("id")) or f"b{i + 1}",
+                mechanic=_one_of(b.get("mechanic"), _MECHANICS, "fit"),
+                what=_str(b.get("what")),
+                severity=_one_of(b.get("severity"), _SEVERITY, "minor"),
+            )
+        )
+    return out
+
+
+_OCCASION_FIT = {"on", "borderline", "off"}
+
+
+def _map_situation_block(d: Any) -> SituationBlock:
+    """Map the situation phase JSON -> SituationBlock. A bad occasion_fit defaults to 'on' so a
+    malformed situation read never wrongly vetoes a good outfit (board #435 §5)."""
+    d = d if isinstance(d, dict) else {}
+    return SituationBlock(
+        occasion_fit=_one_of(d.get("occasion_fit"), _OCCASION_FIT, "on"),
+        what_clashes=_str(d.get("what_clashes")),
+        bridge=_str(d.get("bridge")),
+    )
+
+
+def _map_verdict_block(
+    d: dict[str, Any],
+    knowledge_fired: list[KnowledgeFired],
+    knowledge_considered: int,
+    min_score_applied: float,
+) -> VerdictBlock:
+    aesthetic, note = _split_aesthetic(d.get("aesthetic"), d.get("aesthetic_note"))
+    mech = d.get("mechanics") or {}
+    v = d.get("verdict") or {}
+    return VerdictBlock(
+        direction_read=_str(d.get("direction_read")),
+        aesthetic=aesthetic,
+        aesthetic_note=note,
+        intent=_str(d.get("intent")),
+        whats_carrying_it=_str(d.get("whats_carrying_it")),
+        mechanics=Mechanics(
+            proportion=_map_mechanic(mech.get("proportion")),
+            color=_map_mechanic(mech.get("color")),
+            fit=_map_mechanic(mech.get("fit")),
+            layering=_map_mechanic(mech.get("layering")),
+        ),
+        occasion_read=_str(d.get("occasion_read")),
+        occasion_floor=_map_occasion_floor(d.get("occasion_floor")),
+        verdict=VerdictInner(
+            judgment=_str(v.get("judgment")),
+        ),
+        breaks=_map_breaks(d.get("breaks")),
+        counterfactual_delta=None,
+        knowledge_fired=knowledge_fired,
+        knowledge_considered=knowledge_considered,
+        min_score_applied=min_score_applied,
+    )
+
+
+def _map_fit_block(
+    d: dict[str, Any],
+    match_by_id: dict[str, ClosetMatch],
+    has_breaks: bool,
+    knowledge_fired: list[KnowledgeFired],
+    knowledge_considered: int,
+    min_score_applied: float,
+) -> FitBlock:
+    da = d.get("direction_alignment") or {}
+    fixes: list[Fix] = []
+    for i, f in enumerate(d.get("fixes") or []):
+        if not isinstance(f, dict):
+            continue
+        source = _one_of(f.get("source"), _FIX_SOURCE, "gap")
+        closet_item = None
+        ci = f.get("closet_item")
+        if source == "substitute_from_closet" and isinstance(ci, dict):
+            item_id = _str(ci.get("item_id"))
+            match = match_by_id.get(item_id)
+            if match is not None:
+                # confidence + phrasing_tier are re-attached from the retriever, never trusted
+                # from the model, so the phrasing discipline is deterministic.
+                closet_item = FixClosetItem(
+                    item_id=item_id,
+                    confidence=match.confidence,
+                    phrasing_tier=phrasing_tier_for(match.confidence),
+                )
+        if closet_item is None:
+            source = "gap"
+        fixes.append(
+            Fix(
+                rank=int(f.get("rank", i + 1)) if str(f.get("rank", "")).lstrip("-").isdigit() else i + 1,
+                addresses_break_id=_str(f.get("addresses_break_id")),
+                fix=_str(f.get("fix")),
+                taste_direction=_str(f.get("taste_direction")),
+                source=source,
+                closet_item=closet_item,
+                consequence=_str(f.get("consequence")) or None,
+            )
+        )
+    fixes.sort(key=lambda x: x.rank)
+
+    follow_up = None
+    fu = d.get("follow_up")
+    if isinstance(fu, dict) and fu.get("kind") in ("ownership", "occasion"):
+        follow_up = FollowUpHint(kind=fu["kind"], prompt_intent=_str(fu.get("prompt_intent")))
+
+    # enhancement fires ONLY when there are no breaks (§6); drop it otherwise.
+    enhancement = _str(d.get("enhancement")) or None
+    if has_breaks:
+        enhancement = None
+
+    return FitBlock(
+        direction_alignment=DirectionAlignment(
+            aligned=_one_of(da.get("aligned"), _ALIGNED, "adjacent"),
+            note=_str(da.get("note")),
+        ),
+        fixes=fixes if has_breaks else [],  # no fixes without breaks (enhancement fires instead)
+        enhancement=enhancement,
+        recognition=_str(d.get("recognition")) or None,
+        follow_up=follow_up,
+        knowledge_fired=knowledge_fired,
+        knowledge_considered=knowledge_considered,
+        min_score_applied=min_score_applied,
+    )
+
+
+# ---------------------------------------------------------------------------
+# the join
+# ---------------------------------------------------------------------------
+def _max_break_severity(breaks: list[Break]) -> str | None:
+    if any(b.severity == "major" for b in breaks):
+        return "major"
+    if breaks:
+        return "minor"
+    return None
+
+
+def derive_disposition_from_verdict(verdict: VerdictBlock, situation: SituationBlock | None = None) -> str:
+    """Compute derived.disposition at the join from the SITUATION signal + break severity (board #435 §5).
+    occasion_fit "off" forces 'no' (the only veto — a hard non-bridgeable mismatch); "borderline" or any
+    MAJOR break caps at 'almost'; else 'yes'. situation=None (no occasion / no situation run) never vetoes.
+    No execution_score — disposition cannot contradict its breaks."""
+    return derive_disposition(
+        occasion_fit=(situation.occasion_fit if situation else None),
+        max_break_severity=_max_break_severity(verdict.breaks),
+    )
+
+
+# ---------------------------------------------------------------------------
+# knowledge context builders (taste-blind for B; taste-bearing for C)
+# ---------------------------------------------------------------------------
+def strip_occasion_tokens(utterance: str | None, occasion: str | None) -> str:
+    """Remove the structured occasion's own words from `utterance` (ANCHORING STEP 1, board #444 §2).
+
+    The selector takes `occasion` as a structured field and applies it as a hard gate in
+    `_score_entry`. It ALSO tokenizes `transcript` into scoring keywords. So an utterance that names
+    its own occasion ("how does this look for date night", occasion="date night") feeds those words
+    in TWICE — once as the gate, once as free retrieval score. The second one is not a signal, it is
+    a duplicate, and it is expensive: with `max_entries=3` the reasoner's B knowledge is a top-3, so
+    an entry pulled in by the calendar EVICTS a garment mechanic (board #437 §4). `texture_invites_touch`
+    fired on all three probe photos on `date` + `night` alone, with zero fabric evidence anywhere in
+    the perception.
+
+    Word-boundary, case-insensitive, token-by-token — so a partial overlap ("date" alone when the
+    occasion is "date night") is handled, and non-occasion content is untouched: "do these chinos
+    look too slim for date night" keeps `chinos` and `slim`.
+
+    Public (not `_`-prefixed) so `scripts/reasoner_selector_probe.py` measures the SHIPPED helper
+    rather than a replica of it.
+    """
+    text = utterance or ""
+    if not text or not occasion:
+        return text
+    for token in re.findall(r"\w+", occasion):
+        text = re.sub(rf"\b{re.escape(token)}\b", " ", text, flags=re.IGNORECASE)
+    return " ".join(text.split())
+
+
+def _b_context(subject: SubjectBlock, perception: PerceptionBlock | None = None) -> dict[str, Any]:
+    # Post-split, mechanics knowledge can fire on the ACTUALLY-perceived garments (A ran first).
+    seen = " ".join(f"{g.role} {g.description}" for g in perception.garments) if perception else ""
+    intake = " ".join(f"{g.role} {g.description}" for g in subject.garments)
+    # ANCHORING STEP 1: the occasion is passed structurally below, so its words are subtracted from
+    # the KEYWORD transcript. Retrieval-only — `run_verdict` gets `subject` and the perception block
+    # directly, so B still READS the full utterance.
+    utterance = strip_occasion_tokens(subject.utterance, subject.occasion)
+    transcript = " ".join(p for p in (utterance, seen, intake) if p)
+    return {"transcript": transcript, "occasion": subject.occasion}  # NO taste_identity — the diet
+
+
+def _c_context(subject: SubjectBlock, verdict: VerdictBlock | None, taste_identity: Any) -> dict[str, Any]:
+    bits = [subject.utterance or ""]
+    if verdict is not None:
+        bits += [verdict.direction_read, " ".join(verdict.aesthetic)]
+    return {
+        "transcript": " ".join(b for b in bits if b),
+        "occasion": subject.occasion,
+        "taste_identity": taste_identity,
+    }
+
+
+# ---------------------------------------------------------------------------
+# ENDPOINT: outfit_photo — split so A+B run ONCE per photo and C runs per profile.
+#
+# #352 Tier-2 invariant + §11 (artifact-as-cache): A perception and B verdict are TASTE-BLIND and
+# profile-INDEPENDENT, so they must run exactly once per photo; only C (taste-bearing) reruns per
+# profile. Running the whole pipeline per profile would re-invoke B and produce nondeterministic
+# breaks/mechanics across profiles — the exact failure Tier 2 is designed to catch — and burn 4x
+# the vision/verdict tokens. run_ab() is the shared half; run_c() is the per-profile half.
+# ---------------------------------------------------------------------------
+@dataclass
+class ABResult:
+    """The shared, profile-independent A+B result. Reused across every profile for one photo."""
+
+    perception_d: dict[str, Any]
+    perception: PerceptionBlock
+    verdict_d: dict[str, Any]
+    verdict: VerdictBlock
+    situation: SituationBlock
+    perception_run: PhaseRun
+    verdict_run: PhaseRun
+    situation_run: PhaseRun
+
+
+def _garments_from(subject: SubjectBlock, perception: PerceptionBlock) -> list[GarmentRef]:
+    """Fresh GarmentRefs per profile (closet_match is per-user, must not bleed across profiles)."""
+    src = subject.garments or None
+    if src:
+        return [GarmentRef(role=g.role, description=g.description, colors=list(g.colors)) for g in src]
+    return [GarmentRef(role=g.role, description=g.description, colors=list(g.colors)) for g in perception.garments]
+
+
+async def run_ab(image_bytes: bytes, subject: SubjectBlock) -> ABResult:
+    """Phase A (gpt-4o) + Phase B (Sonnet 4.6, multimodal). Taste-blind. Run ONCE per photo."""
+    perception_d, perception_run = await phases.run_perception(image_bytes, subject)
+    perception = _map_perception(perception_d)
+
+    b_know = fire_knowledge(_b_context(subject, perception), phase="verdict")
+    # B (garments) and Situation (occasion-fit) both need ONLY perception -> run them in PARALLEL, so
+    # the situation layer adds no wall-clock (board #435 §5; latency frame board #442).
+    (verdict_d, verdict_run), (situation_d, situation_run) = await asyncio.gather(
+        phases.run_verdict(image_bytes, subject, perception_d, b_know.prompt_text),
+        phases.run_situation(perception_d, subject.occasion, subject.weather),
+    )
+    verdict = _map_verdict_block(verdict_d, b_know.fired, b_know.considered, b_know.min_score_applied)
+    situation = _map_situation_block(situation_d)
+    return ABResult(perception_d, perception, verdict_d, verdict, situation, perception_run, verdict_run, situation_run)
+
+
+async def run_c(
+    ab: ABResult,
+    *,
+    session_id: str,
+    turn_index: int,
+    base_subject: SubjectBlock,
+    taste_identity: Any = None,
+    user_id: str | None = None,
+    canonical: bool = True,
+    parent_artifact_id: str | None = None,
+) -> VerdictArtifact:
+    """Phase C (Sonnet 4.6, taste-bearing) for one profile, reusing the shared A+B. Assembles the
+    artifact. disposition derives from B (profile-independent) so it is identical across profiles."""
+    taste_identity = resolve_taste_identity(taste_identity, user_id)
+
+    # Fresh subject per profile — closet_match is per-user.
+    subject = SubjectBlock(
+        subject_type=base_subject.subject_type,
+        provenance=base_subject.provenance,
+        garments=_garments_from(base_subject, ab.perception),
+        occasion=base_subject.occasion,
+        utterance=base_subject.utterance,
+        raw_ref=base_subject.raw_ref,
+    )
+
+    matches = retrieve_closet_matches(user_id, subject.garments)
+    match_by_id: dict[str, ClosetMatch] = {}
+    closet_for_c: list[dict[str, Any]] = []
+    for garment, match in zip(subject.garments, matches):
+        garment.closet_match = match
+        if match and match.item_id:
+            match_by_id[match.item_id] = match
+            closet_for_c.append(
+                {
+                    "item_id": match.item_id,
+                    "confidence": match.confidence,
+                    "phrasing_tier": phrasing_tier_for(match.confidence),
+                    "garment_role": garment.role,
+                }
+            )
+
+    taste_text = render_taste_identity(taste_identity)
+    c_know = fire_knowledge(_c_context(subject, ab.verdict, taste_identity), phase="fit")
+    fit_d, fit_run = await phases.run_fit(ab.verdict_d, taste_text, closet_for_c, c_know.prompt_text, subject.utterance)
+    fit = _map_fit_block(
+        fit_d, match_by_id, bool(ab.verdict.breaks), c_know.fired, c_know.considered, c_know.min_score_applied
+    )
+
+    derived = DerivedBlock(disposition=derive_disposition_from_verdict(ab.verdict, ab.situation))
+    diet_audit = build_diet_audit(
+        perception_inputs=PERCEPTION_INPUTS_V1,
+        verdict_inputs=VERDICT_INPUTS_V1,
+        fit_inputs=FIT_INPUTS_V1,
+    )
+    return VerdictArtifact(
+        artifact_id=str(uuid.uuid4()),
+        session_id=session_id,
+        turn_index=turn_index,
+        created_ts=_now_iso(),
+        endpoint="outfit_photo",
+        subject=subject,
+        diet_audit=diet_audit,
+        derived=derived,
+        canonical=canonical,
+        parent_artifact_id=parent_artifact_id,
+        perception=ab.perception,
+        verdict_block=ab.verdict,
+        situation_block=ab.situation,
+        fit_block=fit,
+        phase_runs=[ab.perception_run, ab.verdict_run, ab.situation_run, fit_run],
+    )
+
+
+async def run_outfit_photo(
+    *,
+    session_id: str,
+    turn_index: int,
+    image_bytes: bytes,
+    subject: SubjectBlock,
+    taste_identity: Any = None,
+    user_id: str | None = None,
+    canonical: bool = True,
+    parent_artifact_id: str | None = None,
+) -> VerdictArtifact:
+    """Single-profile convenience: A+B (once) -> C. For multi-profile, call run_ab once then run_c
+    per profile so A+B are not recomputed (#352 Tier 2)."""
+    ab = await run_ab(image_bytes, subject)
+    return await run_c(
+        ab,
+        session_id=session_id,
+        turn_index=turn_index,
+        base_subject=subject,
+        taste_identity=taste_identity,
+        user_id=user_id,
+        canonical=canonical,
+        parent_artifact_id=parent_artifact_id,
+    )
+
+
+# ---------------------------------------------------------------------------
+# ENDPOINT: taste_fit (adapter straight into C; perception/verdict_block null)
+# ---------------------------------------------------------------------------
+async def run_taste_fit(
+    *,
+    session_id: str,
+    turn_index: int,
+    subject: SubjectBlock,
+    taste_identity: Any = None,
+    user_id: str | None = None,
+    canonical: bool = True,
+    parent_artifact_id: str | None = None,
+) -> VerdictArtifact:
+    """ "does this fit my style" -> straight into C. No A/B, no mechanics. disposition is a pure
+    lane read, not a pass/fail gate, so it resolves to 'yes' (in-lane) / 'almost' (adjacent) /
+    'no' (off-lane) from direction_alignment alone."""
+    taste_identity = resolve_taste_identity(taste_identity, user_id)
+    taste_text = render_taste_identity(taste_identity)
+    c_know = fire_knowledge(_c_context(subject, None, taste_identity), phase="fit")
+    fit_d, fit_run = await phases.run_taste_fit(subject, taste_text, c_know.prompt_text)
+    fit = _map_fit_block(
+        fit_d,
+        {},
+        has_breaks=False,
+        knowledge_fired=c_know.fired,
+        knowledge_considered=c_know.considered,
+        min_score_applied=c_know.min_score_applied,
+    )
+
+    aligned = fit.direction_alignment.aligned
+    disposition = {"on_lane": "yes", "adjacent": "almost", "off_lane": "no"}[aligned]
+    diet_audit = build_diet_audit(
+        perception_inputs=[],
+        verdict_inputs=[],  # no verdict phase on this path — trivially taste-clean
+        fit_inputs=["subject", "taste_identity", "taste_brand_knowledge"],
+    )
+    return VerdictArtifact(
+        artifact_id=str(uuid.uuid4()),
+        session_id=session_id,
+        turn_index=turn_index,
+        created_ts=_now_iso(),
+        endpoint="taste_fit",
+        subject=subject,
+        diet_audit=diet_audit,
+        derived=DerivedBlock(disposition=disposition),
+        canonical=canonical,
+        parent_artifact_id=parent_artifact_id,
+        perception=None,
+        verdict_block=None,
+        fit_block=fit,
+        phase_runs=[fit_run],
+    )

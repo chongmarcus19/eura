@@ -1,0 +1,4 @@
+User said: "what should I wear for a wedding tonight"
+Occasion: a wedding tonight. Formality: not specified.
+
+They have no closet uploaded yet — suggest items, don't recall items. Give them a coherent, specific outfit suggestion in plain language — name garment types and colors, not brands. You MAY reference items they've told you they own, but only ones that appear explicitly in the session context above. Use their aesthetic fingerprint if one is available. 2-3 sentences, under 40 words. Commit to one suggestion. End with ONE short reaction question. Do NOT say 'you need to upload your closet' or apologize for missing data — just coach.

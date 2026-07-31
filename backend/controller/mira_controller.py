@@ -1983,6 +1983,11 @@ class MiraController(
         # "substantive" set is shared with the A4 density detector (one definition).
         _prior_substantive_turn = _history_has_substantive_intent(getattr(self.state, "conversation_history", None))
         return {
+            # Reasoner verdict for the outfit in play, or None (board #381). Session-lived; set by
+            # the harness seam / later the Visual-QA MMS reroute via state.set_verdict. None on every
+            # normal turn today (nothing populates it), so the fork route stays on the prod path and
+            # coaching is byte-identical — the plumbing is inert until a verdict actually flows.
+            "verdict": self.state.get_verdict(),
             "camera_active": self.camera_active,
             # Camera capability, as reported by the phone. She has no other way to know whether she
             # CAN look, or whether they've already told her no — and offering a look that can't

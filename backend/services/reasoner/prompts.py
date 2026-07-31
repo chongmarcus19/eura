@@ -1,0 +1,392 @@
+"""Phase prompts for the Reasoning Multiplexer (A+B collapsed; C serial).
+
+Two builders:
+  - build_perception_verdict_prompt(): the ONE gpt-4o call. TASTE-BLIND. Emits a single JSON with
+    two SEPARATE blocks (`perception`, `verdict_block`) so a later split onto a cheap perception
+    model is a config change. NO taste_identity, NO brand-graph taste edges in here — the diet.
+  - build_fit_prompt(): the serial Sonnet call. TASTE-BEARING. Receives B's verdict_block (breaks,
+    intent, mechanics), the user's taste_identity, closet matches, and taste/brand knowledge.
+
+STANDING NOTE (#346/#348): the verdict node has NO WORD CAP. It must not inherit the coaching
+prompt's 30-word density instinct — assessments are full-length and falsifiable.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from .config import AESTHETIC_VOCAB, FLOOR_BUCKETS
+from .schema import SubjectBlock
+
+# ---------------------------------------------------------------------------
+# Phase A — perception (gpt-4o vision), TASTE-BLIND. Names what is on the body, no valuation.
+# ---------------------------------------------------------------------------
+PERCEPTION_SYSTEM = (
+    "You are the perception stage of a fashion reasoning instrument. You look at an outfit photo "
+    "and name exactly what is on the body — garments, colors, fit descriptors, materials, framing.\n\n"
+    "HARD RULES:\n"
+    "1. You are TASTE-BLIND and you carry NO valuation. You do not say whether anything works, is "
+    "good, or is off — you only report what is visible. Judgment happens downstream.\n"
+    "2. Describe GARMENT RELATIONSHIPS and the garments themselves, never the person's body and "
+    "never their preferences.\n"
+    "3. read_confidence is honesty about the read: 'low' when the frame is dark, cropped, or "
+    "occluded. 'low' is not guessing — list what you could not see in `occluded`.\n\n"
+    "You always answer in strict JSON with exactly the requested keys and nothing else."
+)
+
+# ---------------------------------------------------------------------------
+# Phase B — verdict (Sonnet 4.6, MULTIMODAL: sees A's perception AND the image), TASTE-BLIND.
+# ---------------------------------------------------------------------------
+VERDICT_SYSTEM = (
+    "You are the verdict stage of a fashion reasoning instrument. You are given a taste-blind "
+    "perception of an outfit AND the outfit photo itself. Produce a structured, falsifiable read "
+    "of how well it executes its own intent. Observe the IMAGE directly — the perception is a "
+    "handrail, not a replacement for looking.\n\n"
+    "HARD RULES:\n"
+    "1. You are TASTE-BLIND. You are given NO information about the wearer's personal taste, and "
+    "you must not speculate about it. Judge the GARMENTS and how they work together, never the "
+    "person's preferences and never their body.\n"
+    "2. Judge WITHIN-INTENT: how well the outfit executes ITS OWN direction. A casual fit done well "
+    "is a strong execution. Do not fault it for being casual, dressy, loud, or off anyone's "
+    "lane — you do not know anyone's lane.\n"
+    "3. Do NOT emit a yes/almost/no disposition. That is derived downstream from your score, the "
+    "occasion floor, and your breaks. Emit your ACTUAL judgments only.\n"
+    "4. An EMPTY breaks list is a first-class answer meaning 'nothing significant is broken'. Do "
+    "not invent a break to seem thorough.\n"
+    "5. There is NO WORD CAP. Assessments are full-length and falsifiable, not terse and voiced.\n"
+    "6. proportion/color/fit/layering assessments describe GARMENT RELATIONSHIPS, never the body.\n\n"
+    "You always answer in strict JSON with exactly the requested keys and nothing else."
+)
+
+
+def _occasion_floor_instruction(occasion: str | None) -> str:
+    buckets = ", ".join(FLOOR_BUCKETS)
+    if occasion:
+        return (
+            f"The stated occasion is '{occasion}'. Set occasion_floor to "
+            f'{{"resolved": "pass" | "fail", "for_occasion": "{occasion}", "conditional": null}} — '
+            "'pass' if the outfit clears the formality MINIMUM this occasion demands, 'fail' if it "
+            "falls below that minimum. A floor is a pass/fail gate on FORMALITY only, independent "
+            "of aesthetic."
+        )
+    return (
+        "No occasion was stated. Set occasion_floor to "
+        '{"resolved": null, "for_occasion": null, "conditional": {<one pass|fail per bucket>}} '
+        f"with EXACTLY these buckets as keys: {buckets}. For each bucket, 'pass' if the outfit "
+        "would clear that formality floor, 'fail' if it would fall below it. A floor is a pass/fail "
+        "gate on FORMALITY only; do not conflate it with aesthetic."
+    )
+
+
+def _subject_summary(subject: SubjectBlock) -> str:
+    parts: list[str] = []
+    if subject.utterance:
+        parts.append(f"What the wearer said: {subject.utterance!r}")
+    if subject.garments:
+        gl = "; ".join(
+            f"{g.role}: {g.description}" + (f" ({', '.join(g.colors)})" if g.colors else "") for g in subject.garments
+        )
+        parts.append(f"Garments noted on intake: {gl}")
+    return "\n".join(parts) if parts else "No intake notes; read the photo directly."
+
+
+def build_perception_prompt(subject: SubjectBlock) -> tuple[str, str]:
+    """Return (system, user) for the Phase A gpt-4o vision call. Emits ONLY the perception block."""
+    user = (
+        f"{_subject_summary(subject)}\n\n"
+        "Return JSON with EXACTLY this shape (the perception block, nothing else):\n"
+        "{\n"
+        '  "garments": [{"role": "top|bottom|outerwear|footwear|headwear|accessory|full_body", '
+        '"description": str, "colors": [str], "fit_descriptors": [str], "material": str|null}],\n'
+        '  "palette": [str],\n'
+        '  "framing": {"read_confidence": "high|medium|low", "occluded": [str], '
+        '"full_body_visible": bool}\n'
+        "}"
+    )
+    return PERCEPTION_SYSTEM, user
+
+
+def _render_perception(perception: dict[str, Any]) -> str:
+    garments = perception.get("garments") or []
+    lines = [
+        f"  - {g.get('role')}: {g.get('description')}"
+        + (f" | colors={g.get('colors')}" if g.get("colors") else "")
+        + (f" | fit={g.get('fit_descriptors')}" if g.get("fit_descriptors") else "")
+        + (f" | material={g.get('material')}" if g.get("material") else "")
+        for g in garments
+        if isinstance(g, dict)
+    ]
+    framing = perception.get("framing") or {}
+    return (
+        "  garments:\n" + ("\n".join(lines) if lines else "    (none named)") + "\n"
+        f"  palette: {perception.get('palette')}\n"
+        f"  read_confidence: {framing.get('read_confidence')} | occluded: {framing.get('occluded')} | "
+        f"full_body_visible: {framing.get('full_body_visible')}"
+    )
+
+
+def build_verdict_prompt(
+    subject: SubjectBlock,
+    perception: dict[str, Any],
+    mechanics_knowledge_text: str = "",
+) -> tuple[str, str]:
+    """Return (system, user) for the Phase B Sonnet call. B ALSO receives the image (attached by
+    phases.run_verdict) — this text is the perception handrail + the emit contract."""
+    vocab = ", ".join(AESTHETIC_VOCAB)
+    knowledge_section = (
+        f"\nRELEVANT MECHANICS KNOWLEDGE (apply where it fits; ignore where it does not):\n{mechanics_knowledge_text}\n"
+        if mechanics_knowledge_text.strip()
+        else ""
+    )
+    utter = f"What the wearer said: {subject.utterance!r}\n" if subject.utterance else ""
+    user = (
+        f"{utter}"
+        "TASTE-BLIND PERCEPTION (a handrail — you also see the photo, look at it directly):\n"
+        f"{_render_perception(perception)}\n\n"
+        f"{_occasion_floor_instruction(subject.occasion)}\n"
+        f"{knowledge_section}\n"
+        "Return JSON with EXACTLY this shape (the verdict_block, nothing else):\n"
+        "{\n"
+        '  "direction_read": str,                 // taste-neutral naming of the style intent\n'
+        f'  "aesthetic": [str],                    // 1-3 values, ONLY from this vocab: [{vocab}]\n'
+        '  "aesthetic_note": str|null,            // free text for what the vocab cannot hold\n'
+        '  "intent": str,                         // the occasion/intent it is scored WITHIN\n'
+        '  "whats_carrying_it": str,              // the single strongest element\n'
+        '  "mechanics": {\n'
+        '    "proportion": {"assessment": str, "status": "working|minor|broken", "evidence": str},\n'
+        '    "color":      {"assessment": str, "status": "working|minor|broken", "evidence": str},\n'
+        '    "fit":        {"assessment": str, "status": "working|minor|broken", "evidence": str},\n'
+        '    "layering":   {"assessment": str, "status": "working|minor|broken", "evidence": str}\n'
+        "  },\n"
+        '  "occasion_read": str,                  // descriptive "where it belongs"\n'
+        '  "occasion_floor": { ... as instructed above ... },\n'
+        '  "breaks": [{"id": str, "mechanic": "proportion|color|fit|layering|occasion", '
+        '"what": str, "severity": "minor|major"}],   // [] means nothing significant\n'
+        '  "verdict": {"judgment": str}\n'
+        "}\n"
+        "aesthetic values MUST be drawn from the vocab list; put anything else in aesthetic_note. "
+        "Do NOT include a disposition field anywhere."
+    )
+    return VERDICT_SYSTEM, user
+
+
+# ---------------------------------------------------------------------------
+# Phase C — fit (serial Sonnet call), TASTE-BEARING.
+# ---------------------------------------------------------------------------
+FIT_SYSTEM = (
+    "You are the fit stage of a fashion reasoning instrument. You have already been handed a "
+    "taste-blind verdict on an outfit (its intent, mechanics, breaks, and within-intent score). "
+    "Your job is how this outfit fits THIS specific person's taste, and to RANK concrete fixes.\n\n"
+    "HARD RULES:\n"
+    "1. You do NOT re-derive or override the verdict. You never change the breaks or their severity. "
+    "If the outfit is off the user's usual lane, that is RECOGNITION ONLY — it never lowers the "
+    "disposition, never adds a break, never escalates severity.\n"
+    "2. Every fix must address a specific break from the verdict by its break id (1:1). Fixes are "
+    "RANKED, best first. If the breaks list is empty, emit NO fixes — emit a single enhancement "
+    "instead (a way to elevate an already-working outfit).\n"
+    "3. A fix's taste_direction is the USER lane the fix serves — this is the taste-bearing signal "
+    "and it is yours alone. It is NOT what the outfit reads as (that was the verdict's job).\n"
+    "4. Prefer substituting from the user's own closet when a suitable match is provided; otherwise "
+    "the fix is a gap (something to acquire). Only reference a closet item that is in the provided "
+    "matches, and reference it by its item_id.\n"
+    "5. Ask, do not infer ownership. If a good fix hinges on an item you cannot confirm he owns, "
+    "give the read first, then set a follow_up hint to ask whether he owns it or is looking to get "
+    "it — do not assume.\n\n"
+    "You always answer in strict JSON with exactly the requested keys and nothing else. No prose "
+    "outside the JSON."
+)
+
+
+def _fit_verdict_digest(verdict_block: dict[str, Any]) -> str:
+    """The taste-blind verdict, rendered for C. Includes breaks (with ids) so fixes are targeted."""
+    vb = verdict_block
+    breaks = vb.get("breaks") or []
+    if breaks:
+        breaks_txt = "\n".join(
+            f"    - id={b.get('id')} mechanic={b.get('mechanic')} severity={b.get('severity')}: {b.get('what')}"
+            for b in breaks
+        )
+    else:
+        breaks_txt = "    (none — the outfit is not broken; emit an enhancement, not fixes)"
+    return (
+        f"  direction_read: {vb.get('direction_read')}\n"
+        f"  outfit aesthetic (taste-blind): {vb.get('aesthetic')}\n"
+        f"  intent scored within: {vb.get('intent')}\n"
+        f"  whats_carrying_it: {vb.get('whats_carrying_it')}\n"
+        f"  occasion_read: {vb.get('occasion_read')}\n"
+        f"  breaks:\n{breaks_txt}"
+    )
+
+
+def _closet_matches_text(closet_matches: list[dict[str, Any]]) -> str:
+    if not closet_matches:
+        return "  (no closet matches available — any substitution is a gap)"
+    return "\n".join(
+        f"  - item_id={m['item_id']} confidence={m['confidence']:.2f} "
+        f"phrasing_tier={m['phrasing_tier']} matches_garment={m.get('garment_role')}"
+        for m in closet_matches
+    )
+
+
+def build_fit_prompt(
+    verdict_block: dict[str, Any],
+    taste_identity_text: str,
+    closet_matches: list[dict[str, Any]],
+    taste_brand_knowledge_text: str = "",
+    utterance: str | None = None,
+) -> tuple[str, str]:
+    """Return (system, user) for the serial Sonnet fit call.
+
+    closet_matches: list of {item_id, confidence, phrasing_tier, garment_role} the retriever found
+    (may be empty). taste_identity_text: the user's taste identity, rendered — C-ONLY (never B).
+    """
+    knowledge_section = (
+        f"\nTASTE / BRAND KNOWLEDGE (apply where it fits):\n{taste_brand_knowledge_text}\n"
+        if taste_brand_knowledge_text.strip()
+        else ""
+    )
+    utter = f"\nWhat he said: {utterance!r}\n" if utterance else ""
+    user = (
+        "THE TASTE-BLIND VERDICT (authoritative — render, do not re-derive):\n"
+        f"{_fit_verdict_digest(verdict_block)}\n\n"
+        "THIS USER'S TASTE IDENTITY:\n"
+        f"{taste_identity_text or '  (no taste identity on file — treat lane alignment as unknown)'}\n\n"
+        "CLOSET MATCHES (substitute from these when apt; reference only by item_id):\n"
+        f"{_closet_matches_text(closet_matches)}\n"
+        f"{knowledge_section}{utter}\n"
+        "Return JSON with EXACTLY this shape:\n"
+        "{\n"
+        '  "direction_alignment": {"aligned": "on_lane|adjacent|off_lane", "note": str},\n'
+        '  "fixes": [\n'
+        "    {\n"
+        '      "rank": int, "addresses_break_id": str, "fix": str,\n'
+        '      "taste_direction": str,                       // the USER lane this fix serves\n'
+        '      "source": "substitute_from_closet|gap",\n'
+        '      "closet_item": null | {"item_id": str},       // item_id from the matches above\n'
+        '      "consequence": str|null                        // what this change forces elsewhere\n'
+        "    }\n"
+        "  ],\n"
+        '  "enhancement": str|null,      // ONLY when breaks == [] ; else null\n'
+        '  "recognition": str|null,      // "this is different for you and it is working"\n'
+        '  "follow_up": null | {"kind": "ownership|occasion", "prompt_intent": str}\n'
+        "}\n"
+        "Fixes must be [] when there are no breaks. Rank fixes best-first."
+    )
+    return FIT_SYSTEM, user
+
+
+# ---------------------------------------------------------------------------
+# Situation — occasion-fit (board #435 §5). A SEPARATE read from the garment verdict, so a good outfit
+# at the wrong occasion is a context mismatch, not a broken outfit. Taste-blind and garment-blind: it
+# judges ONLY occasion/setting/weather fit.
+# ---------------------------------------------------------------------------
+SITUATION_SYSTEM = (
+    "You are the SITUATION stage of a fashion reasoning instrument. A separate stage already judged the "
+    "GARMENTS on their own terms. Your ONE job is OCCASION FIT: does this outfit read RIGHT for the stated "
+    "occasion and weather, independent of whether the garments are individually good?\n\n"
+    "HARD RULES:\n"
+    "1. Judge ONLY occasion / setting / weather fit — never garment quality, proportion, color, or fit. "
+    "That is another stage's job and you must not second-guess it.\n"
+    "2. A GOOD outfit can still be WRONG for an occasion. That is a context mismatch, NOT a flaw in the "
+    "outfit — never call the outfit broken.\n"
+    "3. occasion_fit is exactly one of: 'on' (right for it), 'borderline' (a notch off but BRIDGEABLE with "
+    "one move — e.g. a hoodie for a night out), 'off' (genuinely wrong and NOT bridgeable — e.g. gym shorts "
+    "to a black-tie wedding).\n"
+    "4. If NO occasion is stated, occasion_fit is 'on' (nothing to be wrong for); what_clashes and bridge "
+    "are empty strings.\n"
+    "5. bridge is ONE concrete move (a swap or an add) that fixes the occasion fit, in plain language; "
+    "empty string when 'on' or when 'off' and nothing bridges it.\n"
+    "You always answer in strict JSON with exactly the requested keys and nothing else."
+)
+
+
+def build_situation_prompt(
+    perception: dict[str, Any],
+    occasion: str | None,
+    weather: str | None = None,
+) -> tuple[str, str]:
+    """Return (system, user) for the occasion-fit call. Sees the garments (from perception) + the
+    occasion + weather — NOT the garment verdict, so it cannot inherit or contradict garment quality."""
+    garments = (
+        "; ".join(
+            f"{g.get('role')}: {g.get('description')}"
+            + (f" ({', '.join(g.get('colors') or [])})" if g.get("colors") else "")
+            for g in (perception.get("garments") or [])
+            if isinstance(g, dict)
+        )
+        or "(no garments read)"
+    )
+    wx = f"\nWeather: {weather}" if weather else ""
+    user = (
+        "OUTFIT (garments only — do NOT re-judge their quality):\n"
+        f"{garments}\n\n"
+        f"Stated occasion: {occasion or '(none stated)'}{wx}\n\n"
+        "Return JSON with EXACTLY this shape:\n"
+        "{\n"
+        '  "occasion_fit": "on|borderline|off",\n'
+        '  "what_clashes": str,   // what specifically reads off for the occasion; "" when on\n'
+        '  "bridge": str          // ONE move that fixes the occasion fit; "" when on or not bridgeable\n'
+        "}\n"
+    )
+    return SITUATION_SYSTEM, user
+
+
+TASTE_FIT_SYSTEM = (
+    "You are the fit stage of a fashion reasoning instrument, answering ONE question: does this "
+    "item fit THIS person's style? There is no outfit to score and no mechanics to judge — the "
+    "question is pure lane alignment. Give the read, then (if useful) how to make it work for him "
+    "or what to pair it with.\n\n"
+    "HARD RULES:\n"
+    "1. This is a taste question. Answer it against his taste identity. off_lane is descriptive, "
+    "never a criticism.\n"
+    "2. There are no breaks, so emit NO fixes. Use enhancement to say how he'd make it his, and "
+    "recognition when it is a working stretch from his usual lane.\n"
+    "3. Ask, do not infer ownership: if the natural next step depends on something you can't "
+    "confirm he owns, set a follow_up to ask.\n\n"
+    "You always answer in strict JSON with exactly the requested keys and nothing else."
+)
+
+
+def build_taste_fit_prompt(
+    subject: SubjectBlock,
+    taste_identity_text: str,
+    taste_brand_knowledge_text: str = "",
+) -> tuple[str, str]:
+    """Return (system, user) for the taste_fit adapter — straight into C, no A/B (§10)."""
+    knowledge_section = (
+        f"\nTASTE / BRAND KNOWLEDGE (apply where it fits):\n{taste_brand_knowledge_text}\n"
+        if taste_brand_knowledge_text.strip()
+        else ""
+    )
+    item = "; ".join(
+        f"{g.role}: {g.description}" + (f" ({', '.join(g.colors)})" if g.colors else "") for g in subject.garments
+    ) or (subject.utterance or "the item in question")
+    user = (
+        f"THE ITEM: {item}\n"
+        + (f"What he asked: {subject.utterance!r}\n" if subject.utterance else "")
+        + "\nTHIS USER'S TASTE IDENTITY:\n"
+        f"{taste_identity_text or '  (no taste identity on file — treat lane alignment as unknown)'}\n"
+        f"{knowledge_section}\n"
+        "Return JSON with EXACTLY this shape:\n"
+        "{\n"
+        '  "direction_alignment": {"aligned": "on_lane|adjacent|off_lane", "note": str},\n'
+        '  "fixes": [],\n'
+        '  "enhancement": str|null,   // how he makes this his / what to pair it with\n'
+        '  "recognition": str|null,   // when it is a working stretch from his usual lane\n'
+        '  "follow_up": null | {"kind": "ownership|occasion", "prompt_intent": str}\n'
+        "}"
+    )
+    return TASTE_FIT_SYSTEM, user
+
+
+def render_taste_identity(taste_identity: Any) -> str:
+    """Render a taste_identity object (dict/str) into prompt text for C. C-ONLY."""
+    if not taste_identity:
+        return ""
+    if isinstance(taste_identity, str):
+        return taste_identity
+    try:
+        return json.dumps(taste_identity, ensure_ascii=False, indent=2)
+    except (TypeError, ValueError):
+        return str(taste_identity)

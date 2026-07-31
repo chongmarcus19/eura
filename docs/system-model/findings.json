@@ -4,30 +4,32 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "distilled_sessions.decisions_made is written and never read",
-      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/mira_controller.py:2044. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/mira_controller.py:2049. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "services/memory/distillation_service.py:268",
-        "possible arg-read: controller/mira_controller.py:2044"
+        "possible arg-read: controller/mira_controller.py:2049"
       ],
       "subject": "distilled_sessions.decisions_made",
       "candidate_only": true,
       "possible_arg_reads": [
-        "controller/mira_controller.py:2044"
+        "controller/mira_controller.py:2049"
       ]
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "distilled_sessions.items_worn is written and never read",
-      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at prompts/eura_coaching_system.py:1414. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at prompts/eura_coaching_fork.py:329, prompts/eura_coaching_system.py:1414. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "eura_mcp/profiles.py:383",
         "services/memory/distillation_service.py:268",
+        "possible arg-read: prompts/eura_coaching_fork.py:329",
         "possible arg-read: prompts/eura_coaching_system.py:1414"
       ],
       "subject": "distilled_sessions.items_worn",
       "candidate_only": true,
       "possible_arg_reads": [
+        "prompts/eura_coaching_fork.py:329",
         "prompts/eura_coaching_system.py:1414"
       ]
     },
@@ -415,6 +417,114 @@
     {
       "class": "derived-static",
       "severity": "write-only",
+      "title": "verdict_artifacts.adopted is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "subject": "verdict_artifacts.adopted",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "verdict_artifacts.canonical is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "subject": "verdict_artifacts.canonical",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "verdict_artifacts.disposition is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "subject": "verdict_artifacts.disposition",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "verdict_artifacts.endpoint is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "subject": "verdict_artifacts.endpoint",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "verdict_artifacts.parent_artifact_id is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "subject": "verdict_artifacts.parent_artifact_id",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "verdict_artifacts.prompt_version is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "subject": "verdict_artifacts.prompt_version",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "verdict_artifacts.schema_version is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "subject": "verdict_artifacts.schema_version",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "verdict_artifacts.session_id is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "subject": "verdict_artifacts.session_id",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "verdict_artifacts.turn_index is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "subject": "verdict_artifacts.turn_index",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
       "title": "waitlist_subscribers.email is written and never read",
       "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/auth.py:171, api/auth.py:208, api/models.py:337 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
@@ -484,7 +594,7 @@
       "class": "derived-static",
       "severity": "no-feedback",
       "title": "The knowledge layer reads zero user columns",
-      "detail": "Across all 31 tables, no file in services/fashion/ reads a single user-owned column. Knowledge flows one way \u2014 corpus into the prompt \u2014 and nothing a user says can ever shape what gets curated. This is the machine-checkable half of the 'no memory -> knowledge feedback' gap.",
+      "detail": "Across all 32 tables, no file in services/fashion/ reads a single user-owned column. Knowledge flows one way \u2014 corpus into the prompt \u2014 and nothing a user says can ever shape what gets curated. This is the machine-checkable half of the 'no memory -> knowledge feedback' gap.",
       "evidence": [
         "services/fashion/ (no cursor-derived column reads)"
       ],
@@ -493,8 +603,8 @@
     {
       "class": "derived-static",
       "severity": "orphan",
-      "title": "124 production functions are defined and never referenced",
-      "detail": "Concentrated in other (49), api (16), coaching (16), storage (15). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
+      "title": "125 production functions are defined and never referenced",
+      "detail": "Concentrated in other (49), coaching (17), api (16), storage (15). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
       "evidence": [
         "api/auth.py:183 get_current_user_optional",
         "api/models.py:351 get_user_with_style_dna",

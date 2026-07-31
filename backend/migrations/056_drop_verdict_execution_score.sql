@@ -1,0 +1,31 @@
+-- 056_drop_verdict_execution_score.sql
+-- Board #435 §3 (Marcus-cleared): drop the dead execution_score column from verdict_artifacts.
+--
+-- WHY IT IS DEAD. R1 (board #401/#402, commit 236ae4dd/00ad1b86) took execution_score OFF the
+-- disposition derivation — yes/almost/no now derives from the occasion floor + max break severity
+-- alone. R3 (board #434, commit b9590f36) then DELETED the field from the reasoner outright:
+-- schema.VerdictInner carries `judgment` only, B is no longer asked to emit a score, the pipeline
+-- mapping drops it, and persistence.store_artifact stopped binding this column. The empirical case
+-- (board #403 §4): on IDENTICAL input the same profile scored 7 then 4 — a ~3-point noise floor on
+-- a 1-10 scale, i.e. roughly a 1-bit signal that could silently contradict its own break set
+-- (an 8 sitting beside a major break). The break set is the stable identity signal; the derived
+-- disposition is the headline. Nothing reads the scalar any more.
+--
+-- WHAT THIS DOES NOT TOUCH:
+--   * Historical rows keep their score inside the `artifact` JSONB, at
+--     artifact->'verdict_block'->'verdict'->'execution_score' — old artifacts stay valid baselines
+--     for cross-run comparison. Only the LIFTED column goes. (Verified at the code level, not
+--     against the DB: pre-R3 `artifact_to_dict` was a whole-artifact `dataclasses.asdict`, so every
+--     row written while VerdictInner carried the field has it in the JSONB. No DB is reachable from
+--     the Windows checkout to confirm row-by-row.)
+--   * The Visual-QA execution_score (services/visual_qa_service.py + the col-11 index in
+--     services/reasoner/data_sources/visual_qa_read.py) is a SEPARATE field on a separate surface
+--     and is deliberately untouched.
+--   * Migration 055 is left as written (it is already applied to the shared DB, and applied
+--     migrations are historical record). On a FRESH database 055 creates the column and 056
+--     immediately drops it — harmless, and it keeps the two files readable as a sequence.
+--
+-- Idempotent: DROP COLUMN IF EXISTS. No index depends on this column (the three 055 indexes are
+-- on turn/parent/endpoint), so nothing cascades.
+
+ALTER TABLE verdict_artifacts DROP COLUMN IF EXISTS execution_score;

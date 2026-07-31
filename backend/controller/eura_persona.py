@@ -788,9 +788,20 @@ def get_system_prompt(
     # NEW: Delegate to coaching prompt when context is provided.
     # intent_classifier and combiner keep their existing minimal prompts.
     if coaching_context and handler not in ("intent_classifier", "combiner"):
+        # Coaching FORK route hook (board #381 Q1). Default OFF, on a SEPARATE flag
+        # (EURA_COACHING_FORK_ENABLED), engaging ONLY when the flag is on AND a verdict is present.
+        # Flag off OR verdict absent => prod build_coaching_prompt, byte-identical to today (the
+        # load-bearing safety property, enumerated in tests/reasoner/test_fork_plumbing.py). The
+        # clone is a byte-copy at commit 1 so even the fork branch is currently identical to prod;
+        # strip slices land on the clone AFTER the zero-strip reroute (Q3 inverted). The volatile
+        # tails below are guarded IN PLACE via fork_strips_tail (empty registry at commit 1).
+        from prompts.eura_coaching_fork import build_coaching_prompt_fork, fork_active
         from prompts.eura_coaching_system import build_coaching_prompt
 
-        prompt = build_coaching_prompt(coaching_context)
+        if fork_active(coaching_context):
+            prompt = build_coaching_prompt_fork(coaching_context)
+        else:
+            prompt = build_coaching_prompt(coaching_context)
         # Pass 5A — inject lane garment-vocab into SESSION CONTEXT, right before the
         # user turn (A/B winner, board id=11). None => no confident lane / womenswear
         # => inject nothing. Targets the "User said:" marker in build_coaching_prompt's

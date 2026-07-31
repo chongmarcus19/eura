@@ -1,0 +1,177 @@
+"""Reasoning Multiplexer v1 — config constants (the tunable knobs).
+
+FROZEN schema: planning/REASONING_MULTIPLEXER_SCHEMA.md (board #348). This module holds
+the values the schema deliberately pushed OUT of prompt text and into config so they can be
+tuned on real data without a schema change or a re-run of persisted artifacts:
+
+  - FLOOR_BUCKETS            — the occasion-floor taxonomy (§8). Additive widening only.
+  - DISPOSITION_RULE         — derive yes/almost/no at the join (§5b, REDLINE 2).
+  - the phase→model map      — the A+B/​C seam (build task 1: "a later split is a config change").
+  - AESTHETIC_VOCAB          — controlled vocabulary for B.aesthetic, from the brand-graph lanes.
+  - knowledge domain scoping — B pulls mechanics, C pulls taste/brand (DESIGN_LOG DECISION 14).
+
+Nothing here gates a live route. v1 is an OFFLINE instrument.
+"""
+
+from __future__ import annotations
+
+import os
+
+# The canonical brand-graph lane vocabulary. Imported (not re-listed) so the instrument stays
+# consistent with the rest of the stack — "read the vocab from the data (or a derived
+# constant), don't hardcode a parallel list" (kickoff task 4). This frozenset is exactly the
+# distinct `taste_directions` values across services/fashion/data/brand_graph.jsonl.
+#
+# ALIASED to AESTHETIC_LANES at this boundary (#350 item 5): the vocabulary is right, but the
+# source name "taste_directions" reintroduces the exact overload #348 renamed away — and it
+# would do so INSIDE Phase B, the one phase defined by never seeing taste. AESTHETIC = what the
+# OUTFIT reads as (B); taste_direction = the USER lane (C). One word, one meaning. The source
+# constant is left untouched; only the reasoner-facing name changes.
+from services.fashion.brand_graph_schema import TASTE_DIRECTIONS as AESTHETIC_LANES
+
+SCHEMA_VERSION = "1.0"
+
+# ---------------------------------------------------------------------------
+# Models — three phases, three physical calls (board #350 item 1). Model-per-phase is CONFIG.
+#
+# HISTORY: v1 first collapsed A+B onto one gpt-4o call (the frozen spec was internally
+# inconsistent about B's model; I flagged it at #349). CD's #350 ruling: SPLIT THE CALL. The
+# A+B collapse was justified in #346 only to save a hop ON VOICE; this is an OFFLINE batch job
+# with no voice path, so the collapse buys nothing and would put gpt-4o on the verdict node —
+# exactly what "spend on the node that owns the verdict" (D18) forbids. So:
+#   A perception -> gpt-4o (vision).
+#   B verdict    -> Sonnet 4.6, MULTIMODAL: it gets A's perception block AND THE IMAGE, so it is
+#                   NOT a text-only judge reasoning over prose (the documented look-grader blind
+#                   spot). #350: give B the image; if that were more than a parameter, run B
+#                   text-only for run 1 and flag it in phase_runs. It is a parameter (see phases.py).
+#   C fit        -> Sonnet 4.6.
+# ---------------------------------------------------------------------------
+PERCEPTION_MODEL = "gpt-4o"
+VERDICT_MODEL = "claude-sonnet-4-6"
+FIT_MODEL = "claude-sonnet-4-6"
+SITUATION_MODEL = "claude-sonnet-4-6"  # §5c occasion-fit; runs PARALLEL to B (both need only perception)
+
+# B is multimodal (receives the image). If a future run must fall back to a text-only verdict,
+# set this False, and phase_runs + the board note record it as a known limitation (#350).
+VERDICT_SEES_IMAGE = True
+
+# COLLAPSE_AB retired per #350 — A and B are now separate physical calls. Kept as an explicit
+# False so the historical seam is legible and nothing silently re-collapses them.
+COLLAPSE_AB = False
+
+# Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
+PERCEPTION_PROMPT_VERSION = "perc-1"
+VERDICT_PROMPT_VERSION = "verdict-1"
+FIT_PROMPT_VERSION = "fit-1"
+SITUATION_PROMPT_VERSION = "situation-1"
+
+# ---------------------------------------------------------------------------
+# Occasion floor taxonomy (§8). A FLOOR taxonomy, not an occasion taxonomy: a floor exists
+# only where formality has a MINIMUM THAT CAN BE FAILED. No smart_casual (a lane), no athletic
+# (nothing fails an athletic minimum). Widening is a config edit and is ADDITIVE — adding a
+# bucket does not invalidate pass/fail already recorded on persisted artifacts.
+# ---------------------------------------------------------------------------
+FLOOR_BUCKETS: tuple[str, ...] = ("formal", "business_casual", "casual")
+
+# ---------------------------------------------------------------------------
+# DISPOSITION_RULE (§5b, REDLINE 2). B emits breaks + occasion_floor (execution_score deleted, board
+# R3); the yes/almost/no is DERIVED here at the join from floor + severity + has-break — never from a
+# score (board #397 R1). Deriving it from the break set means it CANNOT contradict its own breaks.
+# ---------------------------------------------------------------------------
+
+
+def derive_disposition(
+    occasion_fit: str | None,
+    max_break_severity: str | None,
+) -> str:
+    """DISPOSITION from the SITUATION signal + break severity (board #435 §5 situation layer; R1 join).
+
+    Occasion is now a SEPARATE, GRADED signal (SituationBlock.occasion_fit), not a binary garment veto.
+    This replaces the old floor_resolved=="fail" -> "no" rule that flat-rejected every casual outfit for
+    a dressy occasion (the 14-16/25 "no" for a night out, board #441). The three levels:
+      - occasion_fit == "off" -> "no". A HARD, non-bridgeable occasion mismatch (gym shorts to a
+        black-tie wedding). Marcus keeps "no" for exactly this case (board weekend ruling). The ONLY veto.
+      - occasion_fit == "borderline" OR a MAJOR garment break -> "almost". A good outfit a notch off for
+        the occasion is BRIDGEABLE ("great fit, just dress it up") and sits at the same rung as a serious
+        garment fix — neither withholds approval outright.
+      - occasion_fit "on" / None AND no MAJOR break -> "yes". None = no occasion stated, so occasion
+        NEVER vetoes an unconstrained turn. Minor breaks do NOT demote (she can agree and still name the
+        small thing) — demoting on any break re-creates the always-object nitpicking #377 branch 3 prevents.
+
+    Taste never rejects and a garment break never rejects — only the SITUATION does (#394 §5), now graded
+    instead of binary. Deriving from the break set + a separate situation signal (never a model scalar,
+    execution_score deleted board R3) keeps the join deterministic (#397 R1 / #404 §3).
+    """
+    if occasion_fit == "off":
+        return "no"
+    if occasion_fit == "borderline" or max_break_severity == "major":
+        return "almost"
+    return "yes"
+
+
+# ---------------------------------------------------------------------------
+# Aesthetic controlled vocabulary (§5, REDLINE 1). B.aesthetic is drawn from this fixed list;
+# B.aesthetic_note is the free-text escape hatch for what the list cannot hold.
+# ---------------------------------------------------------------------------
+AESTHETIC_VOCAB: tuple[str, ...] = tuple(sorted(AESTHETIC_LANES))
+
+
+# ---------------------------------------------------------------------------
+# Knowledge domain scoping (DESIGN_LOG DECISION 14). B receives MECHANICS-scoped entries
+# (proportion, color, fit, layering, occasion floors, and the physical fabric/footwear reads);
+# C receives TASTE-relative + BRAND-graph entries. This is the structural split: a taste-blind
+# phase should not be receiving taste-scored entries at all. Derived from the live `domain`
+# field on services/fashion/data/entries.jsonl.
+# ---------------------------------------------------------------------------
+B_MECHANICS_DOMAINS: frozenset[str] = frozenset(
+    {"proportion", "color_application", "fit", "layering", "occasion", "fabric", "footwear"}
+)
+C_TASTE_BRAND_DOMAINS: frozenset[str] = frozenset(
+    {
+        "brand_positioning",
+        "cultural_pattern",
+        "cultural_reference",
+        "trend_lifecycle",
+        "aesthetic_framework",
+        "accessories",
+        "grooming",
+    }
+)
+
+# The selector floor in effect, recorded on every artifact as min_score_applied so a bare empty
+# knowledge_fired list becomes self-diagnosing ("40 considered, top 0.06, floor 0.4, nothing
+# cleared"). NOTE: the frozen board flagged a suspected 0.08 zero-fire floor; the live default
+# was already retuned 0.08 -> 0.4 in 2026-06 for the IDF score scale — recorded here so the
+# instrument measures against the real floor.
+KNOWLEDGE_MIN_RELEVANCE = 0.4
+
+# ---------------------------------------------------------------------------
+# Phrasing tiers (§6). confidence from the closet retriever maps THROUGH to how C may reference
+# a matched item. This is phrasing discipline moving out of the coaching prompt into structured
+# data — the point of the whole thread.
+# ---------------------------------------------------------------------------
+PHRASING_TIER_REFERENCE_MIN = 0.85  # >= reference ("that navy blazer you showed me")
+PHRASING_TIER_HEDGE_MIN = 0.6  # 0.6-0.8 hedge ("I think you have a navy blazer...")
+
+# Read-time confidence decay is OFF for offline runs (#350 item 3). Heard-item confidence decays
+# by days-since-reference, so phrasing_tier could flip reference->hedge between two runs with no
+# prompt change — making a Step-5 prompt improvement indistinguishable from the clock. Pinned off
+# here; nothing is lost historically because each artifact already records the confidence it used.
+OFFLINE_DISABLE_DECAY = True
+
+
+def phrasing_tier_for(confidence: float) -> str:
+    """confidence -> phrasing_tier enum[reference | hedge | suggest] (§6)."""
+    if confidence >= PHRASING_TIER_REFERENCE_MIN:
+        return "reference"
+    if confidence >= PHRASING_TIER_HEDGE_MIN:
+        return "hedge"
+    return "suggest"
+
+
+# ---------------------------------------------------------------------------
+# Feature flags — reserved per endpoint (§10). v1 is an OFFLINE instrument with NO live route,
+# so THESE GATE NOTHING. They exist so merging/splitting later is a one-line change.
+# ---------------------------------------------------------------------------
+EURA_REASONER_OUTFIT_PHOTO = os.getenv("EURA_REASONER_OUTFIT_PHOTO", "0") == "1"
+EURA_REASONER_TASTE_FIT = os.getenv("EURA_REASONER_TASTE_FIT", "0") == "1"

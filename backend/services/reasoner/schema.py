@@ -1,0 +1,319 @@
+"""Reasoning Multiplexer v1 — the VerdictArtifact dataclasses (FROZEN schema v1.0).
+
+A 1:1 mirror of planning/REASONING_MULTIPLEXER_SCHEMA.md (board #347 -> #348 RATIFIED). The
+schema is FROZEN — these types are the contract. Section numbers below reference that doc.
+
+Everything is a plain dataclass of JSON-native values (str / int / float / bool / None / list /
+dict) so `to_dict()` round-trips through `json.dumps` and Postgres JSONB with no custom encoder,
+and the offline harness reads fields off the persisted dict directly (never parses prose).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+# Enum aliases — documentation + the values validated at the join / persistence boundary.
+Endpoint = Literal["outfit_photo", "taste_fit"]
+SubjectType = Literal["worn_outfit", "product_record", "described"]
+Provenance = Literal["camera", "mms_photo", "product_library", "user_described"]
+Role = Literal["top", "bottom", "outerwear", "footwear", "headwear", "accessory", "full_body"]
+MatchBasis = Literal["bought", "seen", "heard", "none"]
+ReadConfidence = Literal["high", "medium", "low"]
+MechanicStatus = Literal["working", "minor", "broken"]
+Mechanic = Literal["proportion", "color", "fit", "layering", "occasion"]
+Severity = Literal["minor", "major"]
+Disposition = Literal["yes", "almost", "no"]
+# The SITUATION signal (board #435 §5): occasion-fit is a SEPARATE read from the garment verdict.
+#   on         = right for the stated occasion.
+#   borderline = a good outfit that reads a notch off for the occasion — BRIDGEABLE (-> almost + bridge).
+#   off         = genuinely wrong for the occasion, not bridgeable (-> no). Marcus keeps "no" for this.
+OccasionFit = Literal["on", "borderline", "off"]
+FloorResolved = Literal["pass", "fail"]
+Aligned = Literal["on_lane", "adjacent", "off_lane"]
+FixSource = Literal["substitute_from_closet", "gap"]
+PhrasingTier = Literal["reference", "hedge", "suggest"]
+PhaseName = Literal["perception", "verdict", "situation", "fit"]
+PhaseScope = Literal["mechanics", "taste", "brand"]
+
+
+# ---------------------------------------------------------------------------
+# §3 SUBJECT BLOCK (input-agnostic)
+# ---------------------------------------------------------------------------
+@dataclass
+class ClosetMatch:
+    item_id: str | None
+    confidence: float  # 0.0-1.0, passed THROUGH to C's phrasing discipline
+    match_basis: MatchBasis
+
+
+@dataclass
+class GarmentRef:
+    role: Role
+    description: str
+    colors: list[str] = field(default_factory=list)
+    closet_match: ClosetMatch | None = None
+
+
+@dataclass
+class RawRef:
+    image_url: str | None = None
+    product_id: str | None = None
+
+
+@dataclass
+class SubjectBlock:
+    subject_type: SubjectType
+    provenance: Provenance
+    garments: list[GarmentRef] = field(default_factory=list)
+    occasion: str | None = None  # drives occasion_floor resolution when stated
+    weather: str | None = None  # feeds the situation layer (board #435 §5 / P2.1); None = not known
+    utterance: str | None = None
+    raw_ref: RawRef = field(default_factory=RawRef)
+
+
+# ---------------------------------------------------------------------------
+# §4 PHASE A — PERCEPTION (taste-blind). No valuation, no taste.
+# ---------------------------------------------------------------------------
+@dataclass
+class PerceptionGarment:
+    role: Role
+    description: str
+    colors: list[str] = field(default_factory=list)
+    fit_descriptors: list[str] = field(default_factory=list)
+    material: str | None = None
+
+
+@dataclass
+class Framing:
+    read_confidence: ReadConfidence
+    occluded: list[str] = field(default_factory=list)
+    full_body_visible: bool = False
+
+
+@dataclass
+class PerceptionBlock:
+    garments: list[PerceptionGarment] = field(default_factory=list)
+    palette: list[str] = field(default_factory=list)
+    framing: Framing = field(default_factory=lambda: Framing(read_confidence="low"))
+
+
+# ---------------------------------------------------------------------------
+# §5 PHASE B — VERDICT (taste-blind). Emits its ACTUAL JUDGMENTS. No disposition (derived).
+# ---------------------------------------------------------------------------
+@dataclass
+class MechanicNote:
+    assessment: str
+    status: MechanicStatus
+    evidence: str
+
+
+@dataclass
+class Mechanics:
+    proportion: MechanicNote
+    color: MechanicNote
+    fit: MechanicNote
+    layering: MechanicNote
+
+
+@dataclass
+class OccasionFloor:
+    """§8. occasion KNOWN -> {resolved, for_occasion, conditional=None}; UNKNOWN -> {resolved=None,
+    for_occasion=None, conditional={<bucket>: pass|fail, ...}} one entry per FLOOR_BUCKET."""
+
+    resolved: FloorResolved | None = None
+    for_occasion: str | None = None
+    conditional: dict[str, str] | None = None
+
+
+@dataclass
+class Break:
+    id: str
+    mechanic: Mechanic
+    what: str  # taste-neutral, falsifiable statement of what undercuts it
+    severity: Severity
+
+
+@dataclass
+class VerdictInner:
+    # execution_score DELETED (board R3): a ~1-bit noisy scalar that R1 already removed from the
+    # disposition. The verdict speaks through breaks + occasion_floor; judgment is the prose read.
+    judgment: str
+
+
+@dataclass
+class ForcedChange:
+    mechanic: str
+    from_: str
+    to: str
+    note: str
+
+    def to_dict(self) -> dict[str, Any]:
+        # 'from' is a python keyword; store it as the schema field name.
+        return {"mechanic": self.mechanic, "from": self.from_, "to": self.to, "note": self.note}
+
+
+@dataclass
+class CounterfactualDelta:
+    vs_artifact_id: str
+    forced_changes: list[ForcedChange] = field(default_factory=list)
+
+
+@dataclass
+class KnowledgeFired:
+    slug: str
+    score: float
+    phase_scope: PhaseScope
+
+
+@dataclass
+class VerdictBlock:
+    direction_read: str
+    aesthetic: list[str]  # controlled vocab (config.AESTHETIC_VOCAB). Label: taste_directions.
+    intent: str
+    whats_carrying_it: str
+    mechanics: Mechanics
+    occasion_read: str
+    occasion_floor: OccasionFloor
+    verdict: VerdictInner
+    aesthetic_note: str | None = None
+    breaks: list[Break] = field(default_factory=list)  # [] is a FIRST-CLASS output
+    counterfactual_delta: CounterfactualDelta | None = None
+    knowledge_fired: list[KnowledgeFired] = field(default_factory=list)  # mechanics-scoped
+    knowledge_considered: int = 0
+    min_score_applied: float = 0.0
+
+
+# ---------------------------------------------------------------------------
+# §6 PHASE C — FIT (taste-bearing, SERIAL). Sees B's breaks. C RANKS.
+# ---------------------------------------------------------------------------
+@dataclass
+class DirectionAlignment:
+    aligned: Aligned  # vs the user's taste_identity. off_lane is RECOGNITION ONLY (board #394 §5):
+    # it NEVER lowers the disposition, never adds a break, never escalates severity — only the
+    # occasion floor rejects. Enforced executably by the C-invariance control (c_invariance.py).
+    note: str
+
+
+@dataclass
+class FixClosetItem:
+    item_id: str
+    confidence: float
+    phrasing_tier: PhrasingTier
+
+
+@dataclass
+class Fix:
+    rank: int
+    addresses_break_id: str  # 1:1 tie to a B break -> targeted
+    fix: str
+    taste_direction: str  # the USER lane this fix serves (taste-bearing; C-only)
+    source: FixSource
+    closet_item: FixClosetItem | None = None
+    consequence: str | None = None
+
+
+@dataclass
+class FollowUpHint:
+    kind: Literal["ownership", "occasion"]
+    prompt_intent: str
+    on_owned: str = "substitution"
+    on_looking: str = "shop_for_item"
+
+
+@dataclass
+class FitBlock:
+    direction_alignment: DirectionAlignment
+    fixes: list[Fix] = field(default_factory=list)  # RANKED. Empty when nothing broken.
+    enhancement: str | None = None  # fires ONLY when breaks == []
+    recognition: str | None = None
+    follow_up: FollowUpHint | None = None
+    knowledge_fired: list[KnowledgeFired] = field(default_factory=list)  # taste + brand scoped
+    knowledge_considered: int = 0
+    min_score_applied: float = 0.0
+
+
+# ---------------------------------------------------------------------------
+# §5b DERIVED (computed at the join, NOT by any LLM phase)
+# ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# §5c SITUATION (board #435 §5) — a SEPARATE signal BELOW B, not a break inside it. B judges the
+# garments as garments (its verdict can be CLEAN even when the occasion is wrong); the situation layer
+# reads the SAME garments against occasion/weather/setting and returns its own occasion-fit. C
+# synthesizes both, so "great outfit, wrong occasion" is almost-with-a-bridge, not a garment break.
+# ---------------------------------------------------------------------------
+@dataclass
+class SituationBlock:
+    occasion_fit: OccasionFit
+    what_clashes: str  # what specifically reads off for the occasion ("" when on)
+    bridge: str  # the one move that fixes the occasion fit ("" when on / not bridgeable)
+
+
+@dataclass
+class DerivedBlock:
+    disposition: Disposition  # label: verdict
+
+
+# ---------------------------------------------------------------------------
+# §2 DIET AUDIT (the enforcement, persisted on every row)
+# ---------------------------------------------------------------------------
+@dataclass
+class DietAudit:
+    perception_inputs: list[str] = field(default_factory=list)
+    verdict_inputs: list[str] = field(default_factory=list)  # MUST NOT contain "taste_identity"
+    fit_inputs: list[str] = field(default_factory=list)
+    taste_in_verdict_room: bool = False  # invariant: always false
+
+
+# ---------------------------------------------------------------------------
+# §1 RUN PROVENANCE (REDLINE 3) — the cost graph for free
+# ---------------------------------------------------------------------------
+@dataclass
+class PhaseRun:
+    phase: PhaseName
+    model: str
+    prompt_version: str
+    latency_ms: int
+    tokens_in: int
+    tokens_out: int
+
+
+# ---------------------------------------------------------------------------
+# §1 TOP-LEVEL ARTIFACT
+# ---------------------------------------------------------------------------
+@dataclass
+class VerdictArtifact:
+    artifact_id: str
+    session_id: str
+    turn_index: int
+    created_ts: str  # iso8601
+    endpoint: Endpoint
+    subject: SubjectBlock
+    diet_audit: DietAudit
+    derived: DerivedBlock
+    schema_version: str = "1.0"
+    canonical: bool = True
+    parent_artifact_id: str | None = None
+    adopted: bool = False
+    perception: PerceptionBlock | None = None
+    verdict_block: VerdictBlock | None = None
+    situation_block: SituationBlock | None = None  # §5c — occasion-fit, separate from the garment verdict
+    fit_block: FitBlock | None = None
+    phase_runs: list[PhaseRun] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return artifact_to_dict(self)
+
+
+def _asdict_factory(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    """dataclasses.asdict dict factory: rename ForcedChange.from_ -> 'from' for the schema."""
+    out: dict[str, Any] = {}
+    for k, v in items:
+        out["from" if k == "from_" else k] = v
+    return out
+
+
+def artifact_to_dict(artifact: VerdictArtifact) -> dict[str, Any]:
+    """Serialize to the frozen JSON shape (JSONB / json.dumps ready)."""
+    return dataclasses.asdict(artifact, dict_factory=_asdict_factory)

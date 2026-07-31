@@ -1,8 +1,8 @@
 {
   "counts": {
-    "tables": 31,
-    "columns": 322,
-    "files_parsed": 550
+    "tables": 32,
+    "columns": 334,
+    "files_parsed": 600
   },
   "schema": {
     "users": {
@@ -481,6 +481,23 @@
         "updated_at"
       ],
       "defined_in": "migrations/054_add_local_products.sql"
+    },
+    "verdict_artifacts": {
+      "columns": [
+        "adopted",
+        "artifact",
+        "artifact_id",
+        "canonical",
+        "created_ts",
+        "disposition",
+        "endpoint",
+        "parent_artifact_id",
+        "prompt_version",
+        "schema_version",
+        "session_id",
+        "turn_index"
+      ],
+      "defined_in": "migrations/055_add_verdict_artifacts.sql"
     }
   },
   "columns": {
@@ -948,6 +965,20 @@
         "api/models.py:199",
         "api/models.py:281",
         "scripts/populate_db_from_images.py:86",
+        "scripts/reasoner_blind_ab.py:200",
+        "scripts/reasoner_breakfloor_probe.py:63",
+        "scripts/reasoner_c_invariance.py:50",
+        "scripts/reasoner_compare.py:78",
+        "scripts/reasoner_control_arm.py:58",
+        "scripts/reasoner_flicker.py:60",
+        "scripts/reasoner_inspect.py:124",
+        "scripts/reasoner_negctl.py:70",
+        "scripts/reasoner_prompt_dump.py:216",
+        "scripts/reasoner_round7_rating.py:169",
+        "scripts/reasoner_round7_realphoto.py:113",
+        "scripts/reasoner_run1.py:60",
+        "scripts/reasoner_strip_capture2.py:105",
+        "scripts/reasoner_strip_capture3.py:99",
         "scripts/repopulate_with_real_pipeline.py:73",
         "services/storage/admin.py:144",
         "tests/test_outfit_generation_scenarios.py:461"
@@ -1282,6 +1313,20 @@
         "scripts/phase_a_taste_identity_test.py:288",
         "scripts/phase_a_taste_identity_test.py:344",
         "scripts/populate_db_from_images.py:86",
+        "scripts/reasoner_blind_ab.py:200",
+        "scripts/reasoner_breakfloor_probe.py:63",
+        "scripts/reasoner_c_invariance.py:50",
+        "scripts/reasoner_compare.py:78",
+        "scripts/reasoner_control_arm.py:58",
+        "scripts/reasoner_flicker.py:60",
+        "scripts/reasoner_inspect.py:124",
+        "scripts/reasoner_negctl.py:70",
+        "scripts/reasoner_prompt_dump.py:216",
+        "scripts/reasoner_round7_rating.py:169",
+        "scripts/reasoner_round7_realphoto.py:113",
+        "scripts/reasoner_run1.py:60",
+        "scripts/reasoner_strip_capture2.py:105",
+        "scripts/reasoner_strip_capture3.py:99",
         "scripts/repopulate_with_real_pipeline.py:73",
         "scripts/reset_mart_drop.py:43",
         "scripts/reset_mart_drop.py:45",
@@ -1382,6 +1427,7 @@
         "scripts/find_clothing_items.py:26",
         "services/memory/session_memory.py:86",
         "services/outfit_candidates/collage_render.py:109",
+        "services/reasoner/retriever.py:47",
         "services/storage/admin.py:163",
         "services/storage/admin.py:217",
         "services/storage/closet_db.py:1739",
@@ -1431,6 +1477,7 @@
         "scripts/find_clothing_items.py:26",
         "services/memory/session_memory.py:86",
         "services/pinterest/profile_computer.py:55",
+        "services/reasoner/retriever.py:47",
         "services/storage/admin.py:163",
         "services/storage/admin.py:217",
         "services/storage/closet_db.py:1739",
@@ -1460,11 +1507,11 @@
         "storage"
       ],
       "read_by": [
-        "memory"
+        "memory",
+        "other"
       ],
       "star_only_in": [
         "api",
-        "other",
         "storage"
       ],
       "writers": [
@@ -1475,6 +1522,7 @@
       "readers": [
         "scripts/simulate_closet_ingest.py:186",
         "services/memory/session_memory.py:86",
+        "services/reasoner/retriever.py:47",
         "tests/test_profiles_seed.py:248"
       ],
       "select_star": [
@@ -1797,6 +1845,7 @@
         "services/compatibility.py:597",
         "services/memory/conversational_entry_service.py:217",
         "services/memory/conversational_entry_service.py:229",
+        "services/reasoner/retriever.py:47",
         "services/storage/admin.py:163",
         "services/storage/closet_db.py:1328",
         "services/storage/closet_db.py:1395",
@@ -1841,16 +1890,17 @@
         "storage"
       ],
       "read_by": [
+        "other",
         "storage"
       ],
       "star_only_in": [
-        "api",
-        "other"
+        "api"
       ],
       "writers": [
         "services/storage/closet_db.py:1328"
       ],
       "readers": [
+        "services/reasoner/retriever.py:47",
         "services/storage/closet_db.py:1896",
         "services/storage/closet_db.py:1935",
         "services/storage/closet_db.py:1998",
@@ -1874,11 +1924,11 @@
         "storage"
       ],
       "read_by": [
-        "memory"
+        "memory",
+        "other"
       ],
       "star_only_in": [
         "api",
-        "other",
         "storage"
       ],
       "writers": [
@@ -1890,7 +1940,8 @@
       ],
       "readers": [
         "controller/taste_context.py:796",
-        "services/memory/session_memory.py:86"
+        "services/memory/session_memory.py:86",
+        "services/reasoner/retriever.py:47"
       ],
       "select_star": [
         "api/models.py",
@@ -2047,11 +2098,11 @@
       ],
       "read_by": [
         "memory",
+        "other",
         "storage"
       ],
       "star_only_in": [
-        "api",
-        "other"
+        "api"
       ],
       "writers": [
         "eura_mcp/profiles.py:276",
@@ -2064,6 +2115,7 @@
         "controller/taste_context.py:806",
         "eura_mcp/server.py:289",
         "services/memory/session_memory.py:86",
+        "services/reasoner/retriever.py:47",
         "services/storage/closet_db.py:2223",
         "services/storage/closet_db.py:2420",
         "services/storage/closet_db.py:2502",
@@ -2206,6 +2258,7 @@
         "services/pinterest/profile_computer.py:55",
         "services/pinterest/profile_computer.py:99",
         "services/pinterest/profile_computer.py:110",
+        "services/reasoner/retriever.py:47",
         "services/storage/admin.py:163",
         "services/storage/closet_db.py:1739",
         "services/storage/closet_db.py:1784",
@@ -2299,11 +2352,11 @@
         "storage"
       ],
       "read_by": [
-        "memory"
+        "memory",
+        "other"
       ],
       "star_only_in": [
         "api",
-        "other",
         "storage"
       ],
       "writers": [
@@ -2318,6 +2371,7 @@
         "scripts/phase_a_taste_identity_test.py:314",
         "services/memory/conversational_entry_service.py:217",
         "services/memory/session_memory.py:86",
+        "services/reasoner/retriever.py:47",
         "tests/test_profiles_seed.py:248"
       ],
       "select_star": [
@@ -2337,11 +2391,11 @@
       ],
       "read_by": [
         "memory",
+        "other",
         "storage"
       ],
       "star_only_in": [
-        "api",
-        "other"
+        "api"
       ],
       "writers": [
         "scripts/backfill_semantic_enrichment.py:116",
@@ -2352,6 +2406,7 @@
       "readers": [
         "scripts/find_clothing_items.py:26",
         "services/pinterest/profile_computer.py:55",
+        "services/reasoner/retriever.py:47",
         "services/storage/admin.py:163",
         "services/storage/admin.py:217",
         "services/storage/closet_db.py:1739",
@@ -2397,6 +2452,7 @@
       "readers": [
         "scripts/find_clothing_items.py:26",
         "services/outfit_candidates/collage_render.py:110",
+        "services/reasoner/retriever.py:47",
         "services/storage/closet_db.py:1896",
         "services/storage/closet_db.py:1935",
         "services/storage/closet_db.py:1998",
@@ -2543,6 +2599,7 @@
         "services/memory/conversational_entry_service.py:217",
         "services/memory/session_memory.py:86",
         "services/pinterest/profile_computer.py:55",
+        "services/reasoner/retriever.py:47",
         "services/storage/admin.py:163",
         "services/storage/closet_db.py:1451",
         "services/storage/closet_db.py:1481",
@@ -7857,6 +7914,187 @@
       "select_star": [
         "tests/test_shopify_local_index.py"
       ]
+    },
+    "verdict_artifacts.adopted": {
+      "table": "verdict_artifacts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "verdict_artifacts.artifact": {
+      "table": "verdict_artifacts",
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "readers": [
+        "services/reasoner/persistence.py:107",
+        "services/reasoner/persistence.py:108"
+      ],
+      "select_star": []
+    },
+    "verdict_artifacts.artifact_id": {
+      "table": "verdict_artifacts",
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "readers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "select_star": []
+    },
+    "verdict_artifacts.canonical": {
+      "table": "verdict_artifacts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "verdict_artifacts.created_ts": {
+      "table": "verdict_artifacts",
+      "verdict": "live",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [
+        "other"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "readers": [
+        "services/reasoner/persistence.py:107"
+      ],
+      "select_star": []
+    },
+    "verdict_artifacts.disposition": {
+      "table": "verdict_artifacts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "verdict_artifacts.endpoint": {
+      "table": "verdict_artifacts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "verdict_artifacts.parent_artifact_id": {
+      "table": "verdict_artifacts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "verdict_artifacts.prompt_version": {
+      "table": "verdict_artifacts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "verdict_artifacts.schema_version": {
+      "table": "verdict_artifacts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "verdict_artifacts.session_id": {
+      "table": "verdict_artifacts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "verdict_artifacts.turn_index": {
+      "table": "verdict_artifacts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:38"
+      ],
+      "readers": [],
+      "select_star": []
     }
   },
   "fresh_db_tables": [
@@ -7896,6 +8134,7 @@
     "user_memories",
     "user_style_dna",
     "users",
+    "verdict_artifacts",
     "waitlist_subscribers",
     "widgets"
   ],

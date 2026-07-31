@@ -1,0 +1,141 @@
+"""Slice 3A + amendment — the fork rating narrator voices a LEVEL IN WORDS, never a number
+(board #383/#384/#388, amended #394 §6 / #404 / #405).
+
+Pure, no LLM/DB. The behaviour lives in the module-level _build_fork_rating_user_msg; the narrator
+gate is a thin `if fork_active(...)` override that leaves the prod path byte-identical.
+"""
+
+from __future__ import annotations
+
+import inspect
+
+import controller.handlers.rating_handlers as rh
+from controller.handlers.rating_handlers import _build_fork_rating_user_msg
+
+_MAJOR = [{"id": "b1", "mechanic": "occasion", "what": "under the formality floor for this", "severity": "major"}]
+_MINOR = [{"id": "b1", "mechanic": "color", "what": "the belt clashes with the palette", "severity": "minor"}]
+_FIX = [{"rank": 1, "fix": "swap to a brown leather belt"}]
+
+
+def _verdict(
+    disposition,
+    breaks,
+    fixes,
+    *,
+    judgment="clean lines, right for the setting",
+    strength="the tailored jacket",
+    enhancement=None,
+    with_score=True,
+):
+    inner = {"judgment": judgment}
+    if with_score:
+        inner["execution_score"] = 8  # present pre-R3; the amended narrator must IGNORE it
+    fb = {"fixes": fixes}
+    if enhancement:
+        fb["enhancement"] = enhancement
+    return {
+        "derived": {"disposition": disposition},
+        "verdict_block": {"verdict": inner, "whats_carrying_it": strength, "breaks": breaks},
+        "fit_block": fb,
+    }
+
+
+_NO_NUMBER_MARKERS = ("out of 10", "/10", "score to deliver", "internal score")
+
+
+def _asserts_no_number(msg: str):
+    low = msg.lower()
+    for m in _NO_NUMBER_MARKERS:
+        assert m not in low, f"spoken number leaked into the fork message: {m!r}"
+    assert "NEVER speak a numeric score" in msg
+
+
+def test_almost_voices_level_in_words_and_handed_fix():
+    """AUTHORITY SWAP + LEVEL-NOT-NUMBER: 'almost' -> the level word 'CLOSE' + the handed fix, no score."""
+    msg = _build_fork_rating_user_msg(_verdict("almost", _MAJOR, _FIX), "how's this look", "date night", False, True)
+    assert "CLOSE" in msg  # the level in words, not a number
+    assert "swap to a brown leather belt" in msg  # the handed fix
+    assert "ALREADY CHOSEN" in msg and "do not pick a different one" in msg
+    assert "do NOT ask a qualifying question" in msg  # occasion_known committed read
+    _asserts_no_number(msg)
+
+
+def test_yes_clean_agrees_and_leads_with_carrying_it():
+    """'yes' clean -> lead with what's carrying it, agreement, never a fabricated fix."""
+    msg = _build_fork_rating_user_msg(
+        _verdict("yes", [], [], enhancement="a watch would sharpen it"), "how's this", "casual", False, False
+    )
+    assert "THIS WORKS" in msg
+    assert "the tailored jacket" in msg  # whats_carrying_it, led with
+    assert "Agreement is the correct answer" in msg
+    assert "a watch would sharpen it" in msg  # optional light touch
+    assert "ALREADY CHOSEN" not in msg  # no handed-fix directive on a clean read
+    _asserts_no_number(msg)
+
+
+def test_yes_with_minor_break_names_it_without_withholding():
+    """Board #402 §2: a minor break stays 'yes' — she may name the small thing WITHOUT withholding
+    approval, so the fix is offered as optional, not as the point."""
+    msg = _build_fork_rating_user_msg(_verdict("yes", _MINOR, _FIX), "x", "y", False, False)
+    assert "THIS WORKS" in msg
+    assert "WITHOUT withholding approval" in msg
+    assert "swap to a brown leather belt" in msg  # the minor thing, offered optionally
+    _asserts_no_number(msg)
+
+
+def test_no_voices_direct_level_and_fix():
+    """'no' (floor fails) -> the direct level + the handed fix. Only the floor produces 'no'."""
+    msg = _build_fork_rating_user_msg(_verdict("no", _MAJOR, _FIX), "x", "y", False, False)
+    assert "NOT RIGHT" in msg and "occasion floor fails" in msg
+    assert "swap to a brown leather belt" in msg
+    _asserts_no_number(msg)
+
+
+def test_reaction_question_instructed_on_every_path():
+    """Board #438 (Marcus ruling): the fork changes ONLY the brain and coaches like PROD — which ends
+    a rating turn with one short reaction question about the outfit. The earlier #415 §2 no-question /
+    agree-and-STOP behaviour was a coaching-behaviour change, not a move-to-brain, and is reverted. The
+    question is instructed on every disposition path now."""
+    cases = {"yes": ([], []), "almost": (_MAJOR, _FIX), "no": (_MAJOR, _FIX)}
+    for disp, (breaks, fixes) in cases.items():
+        msg = _build_fork_rating_user_msg(_verdict(disp, breaks, fixes), "x", "y", False, False)
+        assert "reaction question" in msg.lower()  # prod-parity question restored
+
+
+def test_register_bleed_rule_present():
+    msg = _build_fork_rating_user_msg(_verdict("almost", _MAJOR, _FIX), "x", "y", False, False)
+    assert "Do NOT parrot its wording" in msg
+    assert "clinical or schema vocabulary" in msg
+    assert "formality_alignment" in msg
+    assert "the way Eura would to a friend" in msg
+
+
+def test_malformed_verdict_falls_back_via_none():
+    """None => caller keeps the prod (score_result) user_msg. The fork never degrades below prod."""
+    assert _build_fork_rating_user_msg(None, "x", "y", False, False) is None
+    assert _build_fork_rating_user_msg({}, "x", "y", False, False) is None  # no disposition
+    assert _build_fork_rating_user_msg({"derived": {"disposition": "maybe"}}, "x", "y", False, False) is None
+    # an 'almost'/'no' with no voiceable fix -> None, not a broken line
+    assert _build_fork_rating_user_msg(_verdict("almost", _MAJOR, []), "x", "y", False, False) is None
+
+
+def test_engages_after_r3_without_execution_score():
+    """THE load-bearing test (board #405 §3): a WELL-FORMED verdict with NO execution_score (as R3
+    will leave it) must STILL engage the fork — the narrator reads the disposition, not the score, so
+    schema drift does NOT trigger the graceful fallback. Only a genuinely malformed verdict (no
+    disposition) falls back. This is the difference between the fork working and silently not existing."""
+    v = _verdict("almost", _MAJOR, _FIX, with_score=False)  # no execution_score, as post-R3
+    assert _build_fork_rating_user_msg(v, "x", "y", False, False) is not None  # engages
+    # contrast: remove the disposition -> malformed -> falls back (correct)
+    v2 = _verdict("almost", _MAJOR, _FIX)
+    del v2["derived"]
+    assert _build_fork_rating_user_msg(v2, "x", "y", False, False) is None
+
+
+def test_narrator_gates_on_fork_active_and_is_additive():
+    """The narrator override is gated on fork_active and applied AFTER the prod user_msg is built,
+    so flag-off / verdict-absent leaves prod byte-identical."""
+    src = inspect.getsource(rh.RatingHandlersMixin._narrate_rating_coaching)
+    assert "if fork_active(coaching_ctx):" in src
+    assert "_build_fork_rating_user_msg(" in src
+    assert "if _fork_msg:" in src

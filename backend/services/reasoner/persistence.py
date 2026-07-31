@@ -1,0 +1,108 @@
+"""Persist + read VerdictArtifacts (§1, §11). The persistence IS the instrument.
+
+Write path: store_artifact() inserts one row per phase-run keyed on artifact_id, with
+(session_id, turn_index) as the non-unique logical key (re-runs accumulate for run comparison).
+Read path: the offline harness reads persisted artifacts and never parses prose — it reads the
+JSONB `artifact` back as a dict.
+
+Uses the PUBLIC ClosetDatabase.get_connection() context manager; closet_db.py is not modified.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from psycopg2.extras import Json
+
+from services.storage.closet_db import ClosetDatabase
+
+from .config import FIT_PROMPT_VERSION, PERCEPTION_PROMPT_VERSION, VERDICT_PROMPT_VERSION
+from .schema import VerdictArtifact, artifact_to_dict
+
+
+def _prompt_version(artifact: VerdictArtifact) -> str:
+    # Identifies the run for cross-run comparison (REDLINE 3). taste_fit is C-only.
+    if artifact.endpoint == "taste_fit":
+        return FIT_PROMPT_VERSION
+    return f"{PERCEPTION_PROMPT_VERSION}+{VERDICT_PROMPT_VERSION}+{FIT_PROMPT_VERSION}"
+
+
+def store_artifact(artifact: VerdictArtifact, db: ClosetDatabase | None = None) -> str:
+    """Insert one artifact row. Returns its artifact_id."""
+    db = db or ClosetDatabase()
+    payload = artifact_to_dict(artifact)
+    # No execution_score: board R3 deleted the field, and migration 056 (board #435 §3) drops the
+    # now-dead column that 055 lifted. Historical rows keep their score inside the `artifact` JSONB.
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO verdict_artifacts (
+                artifact_id, schema_version, session_id, turn_index, created_ts, endpoint,
+                canonical, parent_artifact_id, adopted, disposition,
+                prompt_version, artifact
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (artifact_id) DO NOTHING
+            """,
+            (
+                artifact.artifact_id,
+                artifact.schema_version,
+                artifact.session_id,
+                artifact.turn_index,
+                artifact.created_ts,
+                artifact.endpoint,
+                artifact.canonical,
+                artifact.parent_artifact_id,
+                artifact.adopted,
+                artifact.derived.disposition,
+                _prompt_version(artifact),
+                Json(payload),
+            ),
+        )
+    return artifact.artifact_id
+
+
+def read_artifacts(
+    *,
+    endpoint: str | None = None,
+    canonical: bool | None = None,
+    prompt_version: str | None = None,
+    session_id: str | None = None,
+    latest_per_turn: bool = False,
+    db: ClosetDatabase | None = None,
+) -> list[dict[str, Any]]:
+    """Read persisted artifacts back as dicts (never parses prose).
+
+    latest_per_turn: keep only the most recent run per (session_id, turn_index) — the Step-4
+    scoring view. Otherwise returns every matching row (run history for provenance comparison).
+    """
+    db = db or ClosetDatabase()
+    where: list[str] = []
+    params: list[Any] = []
+    if endpoint is not None:
+        where.append("endpoint = %s")
+        params.append(endpoint)
+    if canonical is not None:
+        where.append("canonical = %s")
+        params.append(canonical)
+    if prompt_version is not None:
+        where.append("prompt_version = %s")
+        params.append(prompt_version)
+    if session_id is not None:
+        where.append("session_id = %s")
+        params.append(session_id)
+    clause = (" WHERE " + " AND ".join(where)) if where else ""
+
+    if latest_per_turn:
+        sql = (
+            "SELECT DISTINCT ON (session_id, turn_index) artifact "
+            f"FROM verdict_artifacts{clause} "
+            "ORDER BY session_id, turn_index, created_ts DESC"
+        )
+    else:
+        sql = f"SELECT artifact FROM verdict_artifacts{clause} ORDER BY created_ts DESC"
+
+    with db.get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(sql, tuple(params))
+        return [row["artifact"] for row in cursor.fetchall()]
