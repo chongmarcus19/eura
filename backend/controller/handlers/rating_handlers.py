@@ -54,6 +54,12 @@ def _build_fork_rating_user_msg(
     disposition = ((verdict.get("derived") or {}).get("disposition") or "").strip().lower()
     if disposition not in ("yes", "almost", "no"):
         return None  # not a usable verdict -> prod fallback (malformed, NOT schema drift)
+    # F2 (fable flag-ON review): only voice a verdict computed for THIS occasion. The prewarm stamps
+    # subject.occasion (the user-provided occasion, or None). If it differs from this turn's occasion,
+    # the held verdict is stale for the occasion -> prod fallback while the gate's re-warm is in flight.
+    _cur_occasion = occasion if occasion_known else None
+    if ((verdict.get("subject") or {}).get("occasion")) != _cur_occasion:
+        return None
     vb = verdict.get("verdict_block") or {}
     fb = verdict.get("fit_block") or {}
     inner = vb.get("verdict") or {}
@@ -128,6 +134,9 @@ def _build_fork_rating_user_msg(
     else:  # "almost" / "no" -> voice the handed fix (garment) or the occasion read
         if not handed_fix and not occasion_driven:
             return None  # a GARMENT almost/no needs a fix to hand -> prod fallback (malformed verdict)
+        if occasion_driven and not handed_fix and not what_clashes:
+            return None  # F5 (fable): occasion-driven no/almost with NOTHING to voice (blank bridge AND
+            # blank clashes) is malformed -> prod fallback, not "be direct" with zero content to fabricate from
         if handed_fix:
             fix_line = (
                 "- The ONE fix to hand him — ALREADY CHOSEN. Voice it; do not pick a different one or add a "
@@ -449,11 +458,17 @@ class RatingHandlersMixin:
         """
         import time
 
+        frame = self.state.current_frame
+        if not frame:
+            return
+        # F3 (fable flag-ON review): don't duplicate an in-flight prewarm. get_verdict() stays None the
+        # whole time a 3-call pipeline runs, so rapid-fire rating turns would otherwise fan out duplicates
+        # AND create competing set_verdict writers. One prewarm at a time.
+        if getattr(self, "_reasoner_prewarm_inflight", False):
+            return
+        self._reasoner_prewarm_inflight = True
         t0 = time.monotonic()
         try:
-            frame = self.state.current_frame
-            if not frame:
-                return
             from services.reasoner import artifact_to_dict, run_outfit_photo
             from services.reasoner.schema import RawRef, SubjectBlock
 
@@ -473,6 +488,12 @@ class RatingHandlersMixin:
                 subject=subject,
                 user_id=self.user_id,
             )
+            # F1 (fable): a NEWER frame arrived while we ran (fire-and-forget race). Do NOT resurrect
+            # this now-stale verdict — that would defeat the receive_invocation_frame clear and voice the
+            # previous outfit's read for the new look.
+            if self.state.current_frame is not frame:
+                logger.info("[REASONER_PREWARM] stage=prewarm | discarded=frame_superseded")
+                return
             self.state.set_verdict(artifact_to_dict(art))
             # TIMING (P4.1): wall-clock to the READY verdict is the seamlessness metric — did the
             # background reasoner beat the user's next beat? Per-phase latency_ms is the diagnostic
@@ -488,6 +509,8 @@ class RatingHandlersMixin:
             logger.warning(
                 f"[REASONER_PREWARM] stage=prewarm | FAILED after {elapsed_ms}ms; fork falls back to prod: {e}"
             )
+        finally:
+            self._reasoner_prewarm_inflight = False
 
     async def _rate_or_analyze_outfit(
         self,
@@ -587,8 +610,18 @@ class RatingHandlersMixin:
                 # only once per frame (a fresh verdict already in hand means it ran on a prior beat).
                 from prompts.eura_coaching_fork import coaching_fork_enabled
 
-                if coaching_fork_enabled() and self.state.get_verdict() is None:
-                    reasoner_task = asyncio.create_task(self._fire_background_reasoner(occasion, user_input, weather))
+                # F2 (fable flag-ON review): the reasoner must be computed for the ACTUAL occasion. Pass
+                # the user-provided occasion, or None when it is unknown (run_ab then skips the situation
+                # call -> structural 'on'). (RE-)warm when there is no verdict yet OR the stale verdict was
+                # computed for a DIFFERENT occasion than this turn's, so a verdict is never voiced for the
+                # wrong occasion (the Case-A "casual" default previously baked the wrong occasion in).
+                _reasoner_occasion = occasion if user_provided_occasion else None
+                _held_verdict = self.state.get_verdict()
+                _held_occasion = ((_held_verdict or {}).get("subject") or {}).get("occasion")
+                if coaching_fork_enabled() and (_held_verdict is None or _held_occasion != _reasoner_occasion):
+                    reasoner_task = asyncio.create_task(
+                        self._fire_background_reasoner(_reasoner_occasion, user_input, weather)
+                    )
                     if hasattr(self, "_pending_bg_tasks"):
                         self._pending_bg_tasks.append(reasoner_task)
 

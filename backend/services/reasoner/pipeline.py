@@ -19,7 +19,13 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import phases
-from .config import AESTHETIC_VOCAB, derive_disposition, phrasing_tier_for
+from .config import (
+    AESTHETIC_VOCAB,
+    SITUATION_MODEL,
+    SITUATION_PROMPT_VERSION,
+    derive_disposition,
+    phrasing_tier_for,
+)
 from .diet import build_diet_audit
 from .knowledge import fire_knowledge
 from .prompts import render_taste_identity
@@ -400,14 +406,23 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock) -> ABResult:
     perception = _map_perception(perception_d)
 
     b_know = fire_knowledge(_b_context(subject, perception), phase="verdict")
-    # B (garments) and Situation (occasion-fit) both need ONLY perception -> run them in PARALLEL, so
-    # the situation layer adds no wall-clock (board #435 §5; latency frame board #442).
-    (verdict_d, verdict_run), (situation_d, situation_run) = await asyncio.gather(
-        phases.run_verdict(image_bytes, subject, perception_d, b_know.prompt_text),
-        phases.run_situation(perception_d, subject.occasion, subject.weather),
-    )
+    if subject.occasion:
+        # B (garments) and Situation (occasion-fit) both need ONLY perception -> run them in PARALLEL,
+        # so the situation layer adds no wall-clock (board #435 §5; latency frame board #442).
+        (verdict_d, verdict_run), (situation_d, situation_run) = await asyncio.gather(
+            phases.run_verdict(image_bytes, subject, perception_d, b_know.prompt_text),
+            phases.run_situation(perception_d, subject.occasion, subject.weather),
+        )
+        situation = _map_situation_block(situation_d)
+    else:
+        # NO occasion stated -> nothing for the outfit to be wrong FOR. SKIP the situation call entirely
+        # (fork flag-ON gate; fable review): occasion_fit is 'on' STRUCTURALLY, so the "never wrongly
+        # veto an unconstrained turn" safety no longer rests on the model obeying a prompt rule — and it
+        # saves an LLM call. A zero PhaseRun keeps phase_runs shape stable ([perception,verdict,situation,fit]).
+        verdict_d, verdict_run = await phases.run_verdict(image_bytes, subject, perception_d, b_know.prompt_text)
+        situation = SituationBlock(occasion_fit="on", what_clashes="", bridge="")
+        situation_run = PhaseRun("situation", SITUATION_MODEL, SITUATION_PROMPT_VERSION, 0, 0, 0)
     verdict = _map_verdict_block(verdict_d, b_know.fired, b_know.considered, b_know.min_score_applied)
-    situation = _map_situation_block(situation_d)
     return ABResult(perception_d, perception, verdict_d, verdict, situation, perception_run, verdict_run, situation_run)
 
 
@@ -432,6 +447,7 @@ async def run_c(
         provenance=base_subject.provenance,
         garments=_garments_from(base_subject, ab.perception),
         occasion=base_subject.occasion,
+        weather=base_subject.weather,  # F8a (fable): keep weather so persisted artifacts show what situation saw
         utterance=base_subject.utterance,
         raw_ref=base_subject.raw_ref,
     )

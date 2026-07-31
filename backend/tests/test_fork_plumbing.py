@@ -243,7 +243,9 @@ def test_build_coaching_context_wires_verdict():
     from controller.mira_controller import MiraController
 
     src = inspect.getsource(MiraController._build_coaching_context)
-    assert '"verdict": self.state.get_verdict()' in src, "verdict wiring dropped from _build_coaching_context"
+    # Defensive access (getattr with a None default) so a legacy/mocked state without the method
+    # can't crash context-building — but the verdict must still be wired in via get_verdict.
+    assert '"verdict":' in src and "get_verdict" in src, "verdict wiring dropped from _build_coaching_context"
 
 
 # --- Mutation prohibition: the fork must never touch prod's shared _PROMPT_SECTIONS (board #383 §2)

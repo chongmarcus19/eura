@@ -26,6 +26,7 @@ def _verdict(
     strength="the tailored jacket",
     enhancement=None,
     with_score=True,
+    occasion=None,
 ):
     inner = {"judgment": judgment}
     if with_score:
@@ -35,6 +36,8 @@ def _verdict(
         fb["enhancement"] = enhancement
     return {
         "derived": {"disposition": disposition},
+        # subject.occasion is stamped by the prewarm; the F2 guard matches it to the turn's occasion.
+        "subject": {"occasion": occasion},
         "verdict_block": {"verdict": inner, "whats_carrying_it": strength, "breaks": breaks},
         "fit_block": fb,
     }
@@ -52,7 +55,9 @@ def _asserts_no_number(msg: str):
 
 def test_almost_voices_level_in_words_and_handed_fix():
     """AUTHORITY SWAP + LEVEL-NOT-NUMBER: 'almost' -> the level word 'CLOSE' + the handed fix, no score."""
-    msg = _build_fork_rating_user_msg(_verdict("almost", _MAJOR, _FIX), "how's this look", "date night", False, True)
+    msg = _build_fork_rating_user_msg(
+        _verdict("almost", _MAJOR, _FIX, occasion="date night"), "how's this look", "date night", False, True
+    )
     assert "CLOSE" in msg  # the level in words, not a number
     assert "swap to a brown leather belt" in msg  # the handed fix
     assert "ALREADY CHOSEN" in msg and "do not pick a different one" in msg

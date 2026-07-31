@@ -136,6 +136,16 @@ def receive_invocation_frame(controller, frame_bytes: bytes, *, log_tag: str = "
         controller.state.record_camera_event("shown")
     except Exception:
         logger.debug(f"{prefix}invocation frame: could not record 'shown' on the trail", exc_info=True)
+
+    # SUPERSEDE the previous outfit's reasoner verdict (fork flag-ON gate; fable review of #470). A new
+    # invocation frame is a NEW look — a stale fork verdict must never be voiced for it. Clearing it here
+    # makes the next rating turn RE-WARM the reasoner for THIS frame (the pre-warm gates on
+    # get_verdict() is None). This is the behaviour set_verdict / session_state docstrings already
+    # claimed ("superseded by a new camera read") but prod code did not honour.
+    try:
+        controller.state.set_verdict(None)
+    except Exception:
+        logger.debug(f"{prefix}invocation frame: could not clear the stale verdict", exc_info=True)
     return True
 
 
