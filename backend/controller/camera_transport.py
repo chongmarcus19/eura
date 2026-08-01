@@ -73,7 +73,9 @@ async def settle_camera_invoke(controller, deliver: DeliverFn, *, log_tag: str =
     return "invoke_undelivered"
 
 
-def receive_invocation_frame(controller, frame_bytes: bytes, *, log_tag: str = "", camera_mode: bool = True) -> bool:
+def receive_invocation_frame(
+    controller, frame_bytes: bytes, *, log_tag: str = "", camera_mode: bool = True, provenance: str = "camera"
+) -> bool:
     """A photo from an invocation just landed. The frame-arrival half of the transport.
 
     `camera_mode=False` is THE TEXT DOOR (api/routes/conversation.py). An attached photo in text is
@@ -131,7 +133,7 @@ def receive_invocation_frame(controller, frame_bytes: bytes, *, log_tag: str = "
             logger.debug(f"{prefix}could not enter Camera Mode (no speculative scoring)", exc_info=True)
 
     try:
-        controller.set_frame(frame_bytes)
+        controller.set_frame(frame_bytes, provenance=provenance)
     except Exception:
         logger.exception(f"{prefix}invocation frame: set_frame failed (rate-me photo not set)")
         # Back out of Camera Mode. Camera Mode with no photo is the one combination the rating path
@@ -224,11 +226,14 @@ def apply_camera_feedback(
             # (receive_invocation_frame), not by the camera opening, so there is nothing to turn on
             # here; there is only something to turn off.
             #
-            # It has to be turned off, and this is the only honest place to do it. While
-            # camera_active is True the rating path SKIPS its stale-frame guard
-            # (`if not camera_active and is_frame_stale()`), on the assumption that a live camera
-            # means a live photo. Leave the flag stuck on after the camera is gone and a "how do I
-            # look?" an hour later would be answered from an hour-old photo, confidently.
+            # It has to be turned off, and this is the only honest place to do it. Camera Mode
+            # still selects the parallel/partial rating architecture, so a flag stuck on after the
+            # camera is gone sends later turns down an arm built for a live camera.
+            #
+            # (This comment used to justify itself by the 30s stale-frame guard the rating path
+            # skipped while camera_active. That guard is gone — board #497 R1: a captured frame is
+            # that outfit until replaced or the session ends. The reason to turn the flag off is
+            # now the architecture it selects, not a timer it bypassed.)
             try:
                 controller.set_camera(False)
             except Exception:

@@ -623,7 +623,7 @@ class MiraController(
             return
         await self._run_session_end()
 
-    def set_frame(self, frame_bytes: bytes):
+    def set_frame(self, frame_bytes: bytes, provenance: str = "camera"):
         """
         Set the current camera frame for analysis.
         Called by voice agent when processing video frames.
@@ -635,8 +635,11 @@ class MiraController(
 
         Args:
             frame_bytes: JPEG/PNG encoded image bytes
+            provenance: "camera" (tapped through the invocation sheet) or "attachment" (text door).
+                Recorded on state for observability (board #497); it does NOT gate lifetime — a
+                captured frame is that outfit until replaced or the session ends, either way.
         """
-        self.state.set_frame(frame_bytes)
+        self.state.set_frame(frame_bytes, provenance=provenance)
         if self.camera_active:
             self._pre_score_frame()
 

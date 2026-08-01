@@ -119,7 +119,7 @@ def test_receive_invocation_frame_calls_prewarm():
     controller = SimpleNamespace(
         state=_State(),
         set_camera=lambda on: None,
-        set_frame=lambda b: None,
+        set_frame=lambda b, **_: None,
         prewarm_reasoner_from_frame=lambda: calls.__setitem__("prewarm", calls["prewarm"] + 1),
     )
     assert receive_invocation_frame(controller, b"frame") is True  # photo still lands

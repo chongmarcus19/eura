@@ -114,7 +114,15 @@ class SessionState:
     """Latest camera frame for outfit rating"""
 
     frame_timestamp: datetime | None = None
-    """When the frame was captured (for staleness check)"""
+    """When the frame arrived. OBSERVABILITY ONLY since board #497 — the frame does NOT age out on
+    it (see is_frame_stale). Kept so a stale-read audit can say how old the photo actually was."""
+
+    frame_provenance: str | None = None
+    """How the current frame got here: "camera" (an invocation the user tapped through) or
+    "attachment" (a photo attached on the text door). Board #497 asked for it alongside killing the
+    30s timer: the LIFETIME rule is now the same for both, so this is not a gate — it is the thing
+    that makes a wrong-photo incident readable after the fact, and the hook if the two ever do need
+    to differ."""
 
     latest_cv_context: dict | None = None
     """What the camera saw on the body, from the last invocation frame ({items, closet_matches,
@@ -454,15 +462,16 @@ class SessionState:
     # METHODS
     # ============================================
 
-    def update_frame(self, frame_data: bytes):
-        """Store latest camera frame with timestamp"""
+    def update_frame(self, frame_data: bytes, provenance: str = "camera"):
+        """Store the latest frame, with when it arrived and where it came from."""
         self.current_frame = frame_data
         self.frame_timestamp = datetime.now()
+        self.frame_provenance = provenance
         self.touch()  # Update activity timestamp
 
-    def set_frame(self, frame_data: bytes):
+    def set_frame(self, frame_data: bytes, provenance: str = "camera"):
         """Alias for update_frame (for API consistency)"""
-        self.update_frame(frame_data)
+        self.update_frame(frame_data, provenance=provenance)
 
     def touch(self):
         """Update last activity timestamp (call on every user interaction)"""
@@ -489,13 +498,26 @@ class SessionState:
         inactive_duration = datetime.now() - self.last_activity
         return inactive_duration > timedelta(minutes=timeout_minutes)
 
-    def is_frame_stale(self, max_age_seconds: int = 30) -> bool:
-        """Check if current frame is too old to use"""
-        if not self.frame_timestamp:
-            return True
+    def is_frame_stale(self) -> bool:
+        """Is there no usable photo of what he is wearing? (Board #497 — R1.)
 
-        age = (datetime.now() - self.frame_timestamp).total_seconds()
-        return age > max_age_seconds
+        THE 30-SECOND TIMER IS GONE, on BOTH doors. It was a live-viewfinder concept: a frame older
+        than half a minute meant the camera had moved on. But a CAPTURED frame — tapped through the
+        invocation sheet or attached in text — is that outfit until he shows a new one. Ageing it out
+        produced two live defects: on text, where turn 1 now waits ~45s for the fork, every later
+        rating turn was blind-coached ("send me a photo") of the outfit she had read one message
+        earlier; and c1 defer-and-ask was structurally dead there, because the venue answer could
+        never round-trip inside 30s.
+
+        A frame is superseded by a NEW frame (update_frame overwrites, and receive_invocation_frame
+        supersedes the verdict with it) or by session end (clear_temporary_state on the 15-minute
+        inactivity check). Both are explicit signals; a clock was never one.
+
+        WHAT THIS LEANS ON, stated so it is not discovered later: with the timer gone, "he changed
+        clothes without telling her" is caught only by a new photo. That change-of-clothes signal is
+        a known gap on the board, and killing the timer makes it more load-bearing, not less.
+        """
+        return self.current_frame is None
 
     def set_cv_context(self, cv_context: dict | None):
         """Store what the camera just saw on the body (+ stamp the time so coaching can age it out)."""
@@ -610,6 +632,7 @@ class SessionState:
         """Clear frame and recent results (call after timeout)"""
         self.current_frame = None
         self.frame_timestamp = None
+        self.frame_provenance = None
         self.latest_cv_context = None
         self.cv_context_timestamp = None
         # Verdict is session-lived but session-scoped: a timeout ends the session, so the outfit it

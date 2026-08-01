@@ -402,7 +402,7 @@ async def send_message(
                     # the fork flag on, a newly attached photo could be answered with the old read.
                     # camera_mode=False keeps text out of the parallel/partial arm, whose reply is a
                     # deferral that only makes sense when she speaks again a beat later.
-                    receive_invocation_frame(controller, image_bytes, camera_mode=False)
+                    receive_invocation_frame(controller, image_bytes, camera_mode=False, provenance="attachment")
                     # Countable on purpose: with the fork on, EVERY text photo attach now starts a
                     # 3-call reasoner, and in text there may be no follow-up message to voice it on.
                     # [REASONER_PREWARM] alone cannot tell a text prewarm from a voice one, so the

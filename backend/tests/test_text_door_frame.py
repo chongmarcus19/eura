@@ -18,12 +18,17 @@ from controller.camera_transport import receive_invocation_frame
 
 
 def _controller(*, set_frame_raises=False):
+    # NOTE the `**_` on set_frame below (and in the other four files that double this seam): the
+    # production signature has grown twice now — frame_hash on set_verdict (#484), provenance on
+    # set_frame (#497) — and each time every partial double broke at once, in tests about something
+    # else entirely. These doubles care about WHICH frame lands, not how it was described, so they
+    # absorb additions rather than re-breaking on each one.
     calls: dict = {"camera": [], "frame": [], "events": [], "verdict": [], "prewarm": 0}
 
     def set_camera(on):
         calls["camera"].append(on)
 
-    def set_frame(b):
+    def set_frame(b, **_):
         calls["frame"].append(b)
         if set_frame_raises:
             raise RuntimeError("boom")
@@ -95,7 +100,7 @@ def test_text_route_uses_the_seam_not_a_bare_set_frame():
     silently lost speculative scoring). If someone reinstates a bare set_frame here, the stale-verdict
     hole reopens and nothing else would fail."""
     src = inspect.getsource(conversation_route)
-    assert "receive_invocation_frame(controller, image_bytes, camera_mode=False)" in src
+    assert 'receive_invocation_frame(controller, image_bytes, camera_mode=False, provenance="attachment")' in src
     assert "controller.set_frame(image_bytes)" not in src
 
 

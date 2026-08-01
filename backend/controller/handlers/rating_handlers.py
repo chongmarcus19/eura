@@ -467,16 +467,28 @@ class RatingHandlersMixin:
         """Shorthand for current occasion (for cache checks)."""
         return (self.fsm.occasion if self.fsm else None) or "casual"
 
-    def _has_fresh_deep_read(self, require_occasion_match: bool = True) -> bool:
+    def _has_fresh_deep_read(self, require_occasion_match: bool = True, for_occasion: str | None = None) -> bool:
         """Check if a stashed deep-scoring result (from parallel architecture,
         pre-emptive scoring, or vision cache) matches the current frame AND
         occasion context.
 
         require_occasion_match (reviewer R5): when True, verifies that the
-        stashed result's _scored_occasion matches the current FSM occasion.
-        A casual-scored result won't serve an interview request even if the
-        frame hash matches. For TestFlight, uses exact string match; post-
-        TestFlight can upgrade to occasion-class matching.
+        stashed result's _scored_occasion matches the occasion being asked
+        about. A casual-scored result won't serve an interview request even
+        if the frame hash matches. Exact string match for now; post-TestFlight
+        can upgrade to occasion-class matching.
+
+        for_occasion (board #497 R3): THE OCCASION THIS TURN IS ASKING ABOUT.
+        This used to compare against `self._current_occasion()`, which reads
+        `fsm.occasion` — and the FSM mirror only writes when fsm.occasion is
+        EMPTY, so it holds the FIRST occasion of the session forever. Turn 1
+        "rate this for brunch" stashed brunch; turn 2 "how about for the
+        wedding?" then matched brunch-against-brunch, hit the cache, and
+        narrated the BRUNCH-scored read under "Occasion context: wedding".
+        The fork correctly refused that verdict (occasion mismatch), so PROD
+        voiced it — wrong-occasion advice on the exact beat where the user
+        gave the clearest possible signal. Callers pass the resolved occasion;
+        None falls back to the old behaviour for callers that have none.
         """
         import time
 
@@ -484,7 +496,7 @@ class RatingHandlersMixin:
         if not fh:
             return False
 
-        current_occasion = self._current_occasion()
+        current_occasion = for_occasion if for_occasion is not None else self._current_occasion()
 
         def _occasion_matches(result: dict) -> bool:
             if not require_occasion_match:
@@ -777,7 +789,7 @@ class RatingHandlersMixin:
             # with occasion="casual" (the default) should NOT serve
             # occasion-unknown cases — those need the partial-read flow
             # to ask the user first. This prevents wrong-occasion advice.
-            if user_provided_occasion and self._has_fresh_deep_read():
+            if user_provided_occasion and self._has_fresh_deep_read(for_occasion=occasion):
                 logger.info("Deep-read cache hit (occasion known) — narrating from stashed last_rating")
                 # F4 (fable flag-ON review; board #463): this cache-hit path returns BEFORE the
                 # camera-active re-warm gate below, so if the first beat's prewarm FAILED (or never

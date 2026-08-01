@@ -32,7 +32,7 @@ class _FakeController:
     def init_fsm(self):
         self.fsm_inited = True
 
-    def set_frame(self, frame_bytes):
+    def set_frame(self, frame_bytes, **_):
         self.frames.append(frame_bytes)
 
 

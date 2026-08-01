@@ -224,7 +224,7 @@ def test_spawn_invocation_frame_sets_rate_me_photo_even_when_ingest_disabled(mon
     class _Ctrl:
         state = _State()
 
-        def set_frame(self, b):
+        def set_frame(self, b, **_):
             frames.append(b)
 
     class _Sess:
@@ -569,7 +569,7 @@ def test_phone_is_released_as_soon_as_the_photo_is_set_not_after_the_cv_read(mon
     session = _RecordingSession()
 
     class _Ctrl:
-        def set_frame(self, b):
+        def set_frame(self, b, **_):
             pass
 
     async def _drive():
@@ -590,7 +590,7 @@ def test_invocation_acks_immediately_when_ingest_is_disabled(monkeypatch):
     session = _RecordingSession()
 
     class _Ctrl:
-        def set_frame(self, b):
+        def set_frame(self, b, **_):
             pass
 
     async def _drive():

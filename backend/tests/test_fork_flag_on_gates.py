@@ -45,7 +45,7 @@ def test_new_invocation_frame_supersedes_stale_verdict():
         def set_camera(self, on):
             pass
 
-        def set_frame(self, b):
+        def set_frame(self, b, **_):
             seen["frame"] = b
 
     ok = receive_invocation_frame(_Controller(), b"newframe")
@@ -63,7 +63,7 @@ def test_supersede_failure_never_costs_the_frame():
         def set_verdict(self, v):
             raise RuntimeError("boom")
 
-    controller = SimpleNamespace(state=_State(), set_camera=lambda on: None, set_frame=lambda b: None)
+    controller = SimpleNamespace(state=_State(), set_camera=lambda on: None, set_frame=lambda b, **_: None)
     assert receive_invocation_frame(controller, b"frame") is True
 
 
