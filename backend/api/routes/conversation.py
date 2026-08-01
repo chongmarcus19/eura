@@ -388,6 +388,15 @@ async def send_message(
     # clear_temporary_state from wiping the frame we're about to set)
     controller.state.touch()
 
+    # Y1 (fable review, board #497): the text door never initialised the FSM — only hume.py did — so
+    # `self.fsm is None` on every text turn, and everything stored there was dead code on this door:
+    # the venue ask-once guard (venue_asked_frame, so a stubbornly-conditional read could re-ask on
+    # every message) and the rating occasion mirror. Idempotent; the voice door has always done it.
+    try:
+        controller.init_fsm()
+    except Exception as e:  # never cost a turn over session bookkeeping
+        logger.warning(f"[TextMode] FSM init skipped: {e}")
+
     # Process attachments if any
     if request.attachments:
         for attachment in request.attachments:
@@ -402,13 +411,18 @@ async def send_message(
                     # the fork flag on, a newly attached photo could be answered with the old read.
                     # camera_mode=False keeps text out of the parallel/partial arm, whose reply is a
                     # deferral that only makes sense when she speaks again a beat later.
-                    receive_invocation_frame(controller, image_bytes, camera_mode=False, provenance="attachment")
-                    # Countable on purpose: with the fork on, EVERY text photo attach now starts a
-                    # 3-call reasoner, and in text there may be no follow-up message to voice it on.
-                    # [REASONER_PREWARM] alone cannot tell a text prewarm from a voice one, so the
-                    # ratio of these lines to voiced verdicts is what says whether the text prewarm
-                    # pays for itself. Instrument before optimising.
-                    logger.info("[TEXT_DOOR] photo attached | verdict superseded | reasoner prewarmed")
+                    receive_invocation_frame(
+                        controller, image_bytes, camera_mode=False, prewarm=False, provenance="attachment"
+                    )
+                    # prewarm=False: the text RATING TURN runs the fork synchronously (board #488), so
+                    # a background run here would duplicate a ~42s pipeline and put two writers on
+                    # set_verdict for the same frame. The supersede above still runs — text STORES its
+                    # verdict, and a stored verdict is exactly what can outlive its photo.
+                    # provenance="attachment": recorded for observability (board #497 R1); it does not
+                    # gate lifetime — a captured frame is that outfit until replaced, either door.
+                    # The log line is countable on purpose: it is how the volume of text photo turns
+                    # gets measured now that the answer is computed on the turn itself.
+                    logger.info("[TEXT_DOOR] photo attached | verdict superseded | fork runs on the turn")
                 except Exception as e:
                     logger.warning(f"Failed to process image attachment: {e}")
                     raise HTTPException(

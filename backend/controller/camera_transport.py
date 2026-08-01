@@ -74,7 +74,13 @@ async def settle_camera_invoke(controller, deliver: DeliverFn, *, log_tag: str =
 
 
 def receive_invocation_frame(
-    controller, frame_bytes: bytes, *, log_tag: str = "", camera_mode: bool = True, provenance: str = "camera"
+    controller,
+    frame_bytes: bytes,
+    *,
+    log_tag: str = "",
+    camera_mode: bool = True,
+    prewarm: bool = True,
+    provenance: str = "camera",
 ) -> bool:
     """A photo from an invocation just landed. The frame-arrival half of the transport.
 
@@ -86,6 +92,12 @@ def receive_invocation_frame(
     again. So text takes the two halves that are transport-independent — SUPERSEDE the stale verdict
     and START the reasoner — and skips the two that are camera-specific (Camera Mode, and the
     "shown" camera-trail event, which records that she asked and a camera answered; neither happened).
+
+    `prewarm=False` goes with it once the TEXT path runs the fork SYNCHRONOUSLY (board #488): the
+    turn computes its own verdict, so starting a background one at attach time would duplicate a
+    ~42s pipeline and put two writers on set_verdict for the same frame. The SUPERSEDE still runs —
+    that is what keeps a stored verdict from outliving its photo, and text stores verdicts precisely
+    so a follow-up about the same photo is instant (#488).
 
     The supersede is why this is a FIX and not just plumbing: the text door previously called a bare
     `set_frame`, so a verdict computed for a PREVIOUS photo stayed in session state. The fork
@@ -172,10 +184,11 @@ def receive_invocation_frame(
     # then. Fork-gated + fire-and-forget inside the controller hook; a SEPARATE try because the
     # head-start is an optimisation and landing the photo is the product — a prewarm miss must not
     # cost the frame. Ordered AFTER the supersede so it warms for the NEW look, not the cleared one.
-    try:
-        controller.prewarm_reasoner_from_frame()
-    except Exception:
-        logger.debug(f"{prefix}invocation frame: reasoner prewarm-on-frame skipped", exc_info=True)
+    if prewarm:
+        try:
+            controller.prewarm_reasoner_from_frame()
+        except Exception:
+            logger.debug(f"{prefix}invocation frame: reasoner prewarm-on-frame skipped", exc_info=True)
     return True
 
 

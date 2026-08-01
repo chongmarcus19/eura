@@ -48,13 +48,20 @@ def _controller(*, set_frame_raises=False):
     ), calls
 
 
-def test_text_attach_supersedes_the_stale_verdict_and_prewarms():
-    """THE FIX. Both halves that are transport-independent must run on text: clear the previous
-    photo's verdict, and start the reasoner for this one."""
+def test_text_attach_supersedes_the_stale_verdict():
+    """THE FIX: clear the previous photo's verdict when a new photo lands on the text door.
+
+    This test used to be called ..._and_prewarms and asserted `prewarm == 1`, with a docstring saying
+    "photo B's read is on its way for the next message". Board #496 caught both as false for the
+    shipped route: the text door passes prewarm=False, because the text RATING TURN runs the fork
+    synchronously and a background run would duplicate a ~42s pipeline. The assertion passed only by
+    exercising a default the text door never uses. The prewarm default is covered by the voice test
+    below; the text door's real wiring is pinned by test_text_route_uses_the_seam_not_a_bare_set_frame.
+    """
     controller, calls = _controller()
-    assert receive_invocation_frame(controller, b"photo-B", camera_mode=False) is True
+    assert receive_invocation_frame(controller, b"photo-B", camera_mode=False, prewarm=False) is True
     assert calls["verdict"] == [None]  # photo A's read can no longer be voiced for photo B
-    assert calls["prewarm"] == 1  # ...and photo B's read is on its way for the next message
+    assert calls["prewarm"] == 0  # the turn computes its own verdict — no background duplicate
     assert calls["frame"] == [b"photo-B"]
 
 
@@ -100,7 +107,13 @@ def test_text_route_uses_the_seam_not_a_bare_set_frame():
     silently lost speculative scoring). If someone reinstates a bare set_frame here, the stale-verdict
     hole reopens and nothing else would fail."""
     src = inspect.getsource(conversation_route)
-    assert 'receive_invocation_frame(controller, image_bytes, camera_mode=False, provenance="attachment")' in src
+    # Asserted argument-by-argument rather than as one call string: the call is multi-line now that
+    # it carries three flags, and an exact-string match would break on formatting while saying
+    # nothing about behaviour.
+    assert "receive_invocation_frame(" in src
+    assert "camera_mode=False" in src  # no Camera Mode: text must not take the partial/deferral arm
+    assert "prewarm=False" in src  # the turn computes its own verdict; no duplicate background run
+    assert 'provenance="attachment"' in src  # recorded for observability (#497 R1)
     assert "controller.set_frame(image_bytes)" not in src
 
 

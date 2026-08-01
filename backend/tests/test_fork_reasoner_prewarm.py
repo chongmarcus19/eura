@@ -31,7 +31,14 @@ class _State:
 
 
 def _fake_self(frame=b"jpgbytes"):
-    return SimpleNamespace(state=_State(frame), user_id="u1", _frame_hash=lambda f=None: "H")
+    me = SimpleNamespace(state=_State(frame), user_id="u1", _frame_hash=lambda f=None: "H")
+    # _fire_background_reasoner is now a thin failure-swallowing wrapper around the shared core
+    # (board #488: text takes the same core but does NOT swallow). Bind the core onto the double so
+    # the delegation itself is exercised — a wrapper that silently stopped calling it would otherwise
+    # look green here.
+    me._compute_and_store_verdict = lambda *a, **kw: RatingHandlersMixin._compute_and_store_verdict(me, *a, **kw)
+    me._run_verdict_once = lambda *a, **kw: RatingHandlersMixin._run_verdict_once(me, *a, **kw)
+    return me
 
 
 def _art(disposition="almost"):

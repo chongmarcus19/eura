@@ -4,6 +4,7 @@ Covers photo-based and item-based outfit scoring.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 from datetime import datetime
@@ -653,18 +654,102 @@ class RatingHandlersMixin:
         fast warm read; by the user's next beat the verdict is ready and the fork narrator voices the
         considered read. NEVER blocks the voice path — a reasoner failure just means the fork falls
         back to prod that turn. Fire-and-forget alongside _fire_background_scoring.
-        """
-        import time
 
+        This is the VOICE shape: two-beat, failure-tolerant, exceptions swallowed on purpose because
+        the fork was optional here. TEXT takes the same core through _await_text_verdict and does NOT
+        swallow — see board #488, where the fork became the product and a failed read is a failed turn.
+        """
+        try:
+            await self._compute_and_store_verdict(occasion, utterance, weather, stage="prewarm")
+        except Exception as e:
+            logger.warning(f"[REASONER_PREWARM] stage=prewarm | FAILED; fork falls back to prod: {e}")
+
+    async def _await_text_verdict(self, occasion: str | None, utterance: str, weather: str | None = None) -> bool:
+        """SYNCHRONOUS fork run for the TEXT door (board #488/#492). Returns True when a verdict is
+        stored and voiceable, False when it is not.
+
+        Text is one-message-in-one-reply-out, so there is no later beat to voice a considered read on
+        and no head-start to hide the wait behind — the turn waits for the real answer. Marcus's call
+        (#485): people wait for AI tools; a placeholder they have to prompt past is worse than a wait.
+
+        NO BOUND, NO FALLBACK (#488): the fork is the product. False here means the turn tells the
+        user the read did not come through — it does NOT quietly become the prod scorer's read. That
+        matters beyond principle: the prod scorer is deleted after the comparison window (#492 says
+        before Aug 7), so a UX built on its presence would fall off a cliff the day it goes.
+        """
+        try:
+            return await self._compute_and_store_verdict(occasion, utterance, weather, stage="text_sync")
+        except Exception as e:
+            logger.warning(f"[REASONER_TEXT] stage=text_sync | FAILED; the turn reports the failure: {e}")
+            return False
+
+    async def _compute_and_store_verdict(
+        self,
+        occasion: str | None,
+        utterance: str,
+        weather: str | None = None,
+        *,
+        stage: str = "prewarm",
+        _retry: bool = True,
+    ) -> bool:
+        """Run A+B+situation+C for the frame in hand and store the verdict, or JOIN a run already
+        going for it. RAISES on reasoner failure — each caller decides what that means (voice
+        swallows, text reports).
+
+        Returns True when a verdict for THIS frame is stored — whether this call computed it or
+        waited for someone else's run. False when there is no frame, when the frame was superseded
+        mid-run, or when the run we joined served a different photo and the one bounded retry did not
+        land either. Each of those logs its own reason: "no verdict" used to be one line for three
+        very different situations, which made a FORK_READ_FAILED impossible to triage from logs.
+        """
         frame = self.state.current_frame
         if not frame:
-            return
-        # F3 (fable flag-ON review): don't duplicate an in-flight prewarm. get_verdict() stays None the
-        # whole time a 3-call pipeline runs, so rapid-fire rating turns would otherwise fan out duplicates
-        # AND create competing set_verdict writers. One prewarm at a time.
-        if getattr(self, "_reasoner_prewarm_inflight", False):
-            return
-        self._reasoner_prewarm_inflight = True
+            logger.info(f"[REASONER_PREWARM] stage={stage} | no_verdict=no_frame")
+            return False
+
+        # R2 (fable review, board #497): JOIN THE RUN IN FLIGHT — do not bail out of it.
+        #
+        # This used to be a boolean (_reasoner_prewarm_inflight) that returned False, and False means
+        # "no verdict", which on the text door means the retry line. A ~42s wait is exactly when a
+        # user sends again, so the sequence was: m1 starts the run; m2 arrives mid-run, hits the
+        # guard, gets "that didn't come through — send it again?"; the user does exactly that, which
+        # supersedes the frame AND hits the guard again; and m1 then completes only to discard
+        # itself. Three failure lines, zero reads, one perfectly good pipeline run thrown away.
+        #
+        # F3's original point stands — two concurrent runs would double the bill and race on
+        # set_verdict — but the answer is to WAIT for the one already going, not to fail the turn.
+        existing = getattr(self, "_reasoner_run_task", None)
+        if existing is not None and not existing.done():
+            logger.info(f"[REASONER_PREWARM] stage={stage} | joining=run_already_in_flight")
+            # shield: if OUR turn is cancelled, the shared run must survive for whoever else is
+            # waiting on it. Its exception belongs to whoever started it — we judge by what landed.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(existing)
+            if self.state.get_verdict() and self.state.get_verdict_frame_hash() == self._frame_hash(frame):
+                logger.info(f"[REASONER_PREWARM] stage={stage} | joined=verdict_ready")
+                return True
+            if not _retry:
+                logger.info(f"[REASONER_PREWARM] stage={stage} | no_verdict=joined_run_did_not_serve_this_frame")
+                return False
+            # The run we joined was for a different photo, or it failed. Take one turn of our own —
+            # bounded, so a frame flip-flop cannot loop.
+            return await self._compute_and_store_verdict(occasion, utterance, weather, stage=stage, _retry=False)
+
+        task = asyncio.ensure_future(self._run_verdict_once(frame, occasion, utterance, weather, stage=stage))
+        self._reasoner_run_task = task
+        try:
+            return await task
+        finally:
+            if getattr(self, "_reasoner_run_task", None) is task:
+                self._reasoner_run_task = None
+
+    async def _run_verdict_once(
+        self, frame: bytes, occasion: str | None, utterance: str, weather: str | None = None, *, stage: str = "prewarm"
+    ) -> bool:
+        """ONE reasoner run for `frame`. Raises on reasoner failure; returns False when the frame was
+        superseded mid-run. Callers coordinate; this just runs (R2, board #497)."""
+        import time
+
         t0 = time.monotonic()
         try:
             from services.reasoner import artifact_to_dict, rerun_situation_only, run_ab, run_c
@@ -708,8 +793,11 @@ class RatingHandlersMixin:
             # this now-stale verdict — that would defeat the receive_invocation_frame clear and voice the
             # previous outfit's read for the new look.
             if self.state.current_frame is not frame:
-                logger.info("[REASONER_PREWARM] stage=prewarm | discarded=frame_superseded")
-                return
+                # Y4 (board #497) falls out of R2: the task clears itself on the way out, so the NEXT
+                # caller starts a fresh run for the new frame instead of finding a stuck flag and
+                # silently skipping the head-start on exactly the beat the outfit changed.
+                logger.info(f"[REASONER_PREWARM] stage={stage} | no_verdict=frame_superseded_mid_run")
+                return False
             # Stamp the photo's fingerprint alongside the verdict (board #484 Q1) so the narrator can
             # refuse it for a different photo. `fh` is this frame's hash, computed above for the c2
             # partial-re-run cache — the same identity, reused rather than recomputed.
@@ -720,16 +808,14 @@ class RatingHandlersMixin:
             elapsed_ms = int((time.monotonic() - t0) * 1000)
             phase_ms = {r.phase: r.latency_ms for r in (getattr(art, "phase_runs", None) or [])}
             logger.info(
-                f"[REASONER_PREWARM] stage=prewarm | mode={'partial' if partial else 'full'} | "
+                f"[REASONER_PREWARM] stage={stage} | mode={'partial' if partial else 'full'} | "
                 f"ready_ms={elapsed_ms} | disposition={art.derived.disposition} | phase_ms={phase_ms}"
             )
-        except Exception as e:
+            return True
+        except Exception:
             elapsed_ms = int((time.monotonic() - t0) * 1000)
-            logger.warning(
-                f"[REASONER_PREWARM] stage=prewarm | FAILED after {elapsed_ms}ms; fork falls back to prod: {e}"
-            )
-        finally:
-            self._reasoner_prewarm_inflight = False
+            logger.info(f"[REASONER_PREWARM] stage={stage} | failed_after_ms={elapsed_ms}")
+            raise
 
     async def _rate_or_analyze_outfit(
         self,
@@ -794,9 +880,9 @@ class RatingHandlersMixin:
                 # F4 (fable flag-ON review; board #463): this cache-hit path returns BEFORE the
                 # camera-active re-warm gate below, so if the first beat's prewarm FAILED (or never
                 # ran) the fork would silently never engage for this outfit — every later beat just
-                # replays the stashed prod read. Re-warm here too (fire-and-forget, deduped by the
-                # _reasoner_prewarm_inflight guard) so the fork's considered read can land on a later
-                # beat. Frame is present on this path; _fire_background_reasoner reads current_frame.
+                # replays the stashed prod read. Re-warm here too (fire-and-forget; a run already in
+                # flight is JOINED rather than duplicated — board #497 R2) so the fork's considered
+                # read can land on a later beat. Frame is present here; the run reads current_frame.
                 from prompts.eura_coaching_fork import coaching_fork_enabled
 
                 _held = self.state.get_verdict()
@@ -887,8 +973,8 @@ class RatingHandlersMixin:
                     logger.info("Parallel Case B: warm partial read (deep scoring in background)")
                     return await self._camera_partial_read_warm(user_input, occasion, analysis_mode)
 
-            # === SEQUENTIAL FALLBACK (Voice Mode with frame, rare) ===
-            score_result = await score_outfit_from_photo(
+            # === SEQUENTIAL FALLBACK (Voice Mode with frame, rare) + THE TEXT DOOR ===
+            _prod_score = score_outfit_from_photo(
                 image_data=self._compress_frame_for_vision(),
                 occasion=occasion,
                 season=season,
@@ -897,6 +983,46 @@ class RatingHandlersMixin:
                 comparison_mode=should_compare,
                 user_profile=user_profile,
             )
+
+            # SYNCHRONOUS TEXT FORK (board #488/#492). Text has no second beat to voice a considered
+            # read on and no head-start to hide the wait behind, so the turn WAITS for the real
+            # answer. Voice keeps its two-beat flow and is untouched by this branch.
+            #
+            # The prod scorer stays ON (#492: the divergence comparison is worth more than the 3-6s
+            # until it is deleted, before Aug 7) — but it runs CONCURRENTLY with the reasoner rather
+            # than ahead of it, so keeping the comparison costs the user nothing. The reasoner is the
+            # long pole either way; this just stops the two long-ish calls being serial.
+            from prompts.eura_coaching_fork import coaching_fork_enabled
+
+            _text_fork = self.modality == "text" and coaching_fork_enabled()
+            if _text_fork:
+                _reasoner_occasion = occasion if user_provided_occasion else None
+                score_result, _verdict_ready = await asyncio.gather(
+                    _prod_score,
+                    self._await_text_verdict(_reasoner_occasion, user_input, weather),
+                )
+                if not _verdict_ready:
+                    # NO FALLBACK (#488): the fork is the product. Narrating the prod read here would
+                    # build the UX on a scorer that is being deleted, and would hide fork failures
+                    # behind a plausible answer — the exact thing that makes a bad brain survive.
+                    logger.warning("[REASONER_TEXT] stage=text_sync | no verdict — reporting the failure to the user")
+                    return {"response": FORK_READ_FAILED_LINE, "data": None}
+
+                # Y1 (fable review, board #497): ASK AFTER THE READ, NOT BEFORE IT.
+                #
+                # The venue gate above runs BEFORE the fork, which is right on voice — the verdict was
+                # pre-warmed a beat earlier, so a conditional read is already in hand when the gate
+                # looks. On TEXT the verdict is computed by THIS turn, so at gate time there was
+                # nothing to be conditional about: the gate no-op'd and the turn then committed a full
+                # read for an occasion the situation layer had just said it could not resolve. That is
+                # c1 inverted — she guesses precisely where she was built to ask.
+                _venue_gate_after = await self._venue_clarification_gate(
+                    user_input, occasion, user_provided_occasion, analysis_mode
+                )
+                if _venue_gate_after is not None:
+                    return _venue_gate_after
+            else:
+                score_result = await _prod_score
 
             # Compute reasoning tier
             user_asked_why = any(kw in user_input.lower() for kw in _WHY_KEYWORDS)

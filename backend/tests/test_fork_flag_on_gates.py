@@ -162,22 +162,60 @@ def test_prewarm_discards_when_frame_superseded(monkeypatch):
 
 
 # --- F3: only one prewarm in flight at a time -------------------------------------------------
-def test_prewarm_skips_when_already_inflight(monkeypatch):
+def test_prewarm_joins_the_run_already_in_flight(monkeypatch):
+    """F3's concern (never two concurrent runs) survives; its ANSWER changed (board #497 R2).
+
+    This used to assert that a second caller SKIPPED — which returned False, which on the text door
+    is the retry line. So an impatient user mid-wait was told the read failed, and the retry he was
+    asked for hit the same guard. A second caller now WAITS for the run already going: still exactly
+    one pipeline run, but the answer arrives instead of a failure.
+    """
     ran = {"n": 0}
 
     async def fake_run_ab(image_bytes, subject):
         ran["n"] += 1
+        await asyncio.sleep(0.05)  # long enough for the second caller to arrive mid-run
         return SimpleNamespace()
 
+    async def fake_run_c(ab, **kw):
+        return SimpleNamespace(derived=SimpleNamespace(disposition="almost"), phase_runs=[])
+
     monkeypatch.setattr(reasoner_mod, "run_ab", fake_run_ab)
+    monkeypatch.setattr(reasoner_mod, "run_c", fake_run_c)
+    monkeypatch.setattr(reasoner_mod, "artifact_to_dict", lambda a: {"derived": {"disposition": "almost"}})
+
+    stored: dict = {"verdict": None, "hash": None}
+
+    def _set_verdict(v, frame_hash=None):
+        stored["verdict"] = v
+        stored["hash"] = frame_hash
+
     me = SimpleNamespace(
-        state=SimpleNamespace(current_frame=b"f", set_verdict=lambda v: None),
+        state=SimpleNamespace(
+            current_frame=b"f",
+            session_id="s",
+            conversation_history=[],
+            set_verdict=_set_verdict,
+            get_verdict=lambda: stored["verdict"],
+            get_verdict_frame_hash=lambda: stored["hash"],
+        ),
         user_id="u",
         _frame_hash=lambda f=None: "H",
-        _reasoner_prewarm_inflight=True,  # one is already running
+        _reasoner_ab_cache=None,
     )
-    asyncio.run(RatingHandlersMixin._fire_background_reasoner(me, "x", "y"))
-    assert ran["n"] == 0  # F3: skipped — a prewarm is already in flight
+    me._compute_and_store_verdict = lambda *a, **kw: RatingHandlersMixin._compute_and_store_verdict(me, *a, **kw)
+    me._run_verdict_once = lambda *a, **kw: RatingHandlersMixin._run_verdict_once(me, *a, **kw)
+
+    async def two_callers():
+        first = asyncio.ensure_future(RatingHandlersMixin._fire_background_reasoner(me, "x", "y"))
+        await asyncio.sleep(0)  # let the first claim the task handle
+        second = await RatingHandlersMixin._compute_and_store_verdict(me, "x", "y", stage="text_sync")
+        await first
+        return second
+
+    joined = asyncio.run(two_callers())
+    assert ran["n"] == 1  # F3 holds: still ONE pipeline run, never two
+    assert joined is True  # ...and the second caller got the answer, not a failure line
 
 
 # --- F2 + F5: the narrator guards --------------------------------------------------------------

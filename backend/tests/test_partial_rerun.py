@@ -116,11 +116,23 @@ def _stub_reasoner(monkeypatch, calls):
 
 
 def _me(frame_hash="H1"):
-    return SimpleNamespace(
-        state=SimpleNamespace(current_frame=b"F", session_id="s", set_verdict=lambda v: None),
+    me = SimpleNamespace(
+        state=SimpleNamespace(
+            current_frame=b"F",
+            session_id="s",
+            set_verdict=lambda v, frame_hash=None: None,
+            get_verdict=lambda: None,
+            get_verdict_frame_hash=lambda: None,
+        ),
         user_id="u",
         _frame_hash=lambda f=None: frame_hash,
     )
+    # R2 (board #497): the entry points are thin coordinators over _run_verdict_once now. Bind BOTH
+    # so these doubles exercise the real delegation — a wrapper that stopped calling through would
+    # otherwise still look green here.
+    me._compute_and_store_verdict = lambda *a, **kw: RatingHandlersMixin._compute_and_store_verdict(me, *a, **kw)
+    me._run_verdict_once = lambda *a, **kw: RatingHandlersMixin._run_verdict_once(me, *a, **kw)
+    return me
 
 
 # --- _fire_background_reasoner picks partial vs full by frame identity -------------------------
