@@ -100,7 +100,7 @@ def _install(monkeypatch, situation_flag):
     async def fake_verdict(image_bytes, subject, perception, mechanics_knowledge_text=""):
         return _verdict(), PhaseRun("verdict", "m", "v", 0, 0, 0)
 
-    async def fake_situation(perception, occasion, weather=None):
+    async def fake_situation(perception, occasion, weather=None, conversation=None):
         situation_flag["called"] = True
         return {"occasion_fit": "off", "what_clashes": "x", "bridge": ""}, PhaseRun("situation", "m", "s", 0, 0, 0)
 

@@ -71,6 +71,11 @@ class SubjectBlock:
     weather: str | None = None  # feeds the situation layer (board #435 §5 / P2.1); None = not known
     utterance: str | None = None
     raw_ref: RawRef = field(default_factory=RawRef)
+    # (e) board #476 item 4: recent USER turns handed to the SITUATION layer only, so "a night out"
+    # plus "we're going to that rooftop place" resolves without re-asking. SITUATION-ONLY by design —
+    # never reaches B (VERDICT_INPUTS_V1 is unchanged) and never reaches C. Optional with a default,
+    # so every persisted pre-(e) artifact still parses.
+    situational_context: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -261,6 +266,11 @@ class SituationBlock:
     needs_clarification: bool = False
     hinges_on: str = ""  # the unresolved variable the fit depends on, e.g. "venue formality"
     clarifying_question: str = ""  # the question to ask, e.g. "where are you headed tonight?"
+    # (e) board #476 item 4 — THE LAYER SHOWS ITS WORK. The setting facts it actually took from the
+    # conversation ("" when it used none). The situation read FEEDS derive_disposition, so anything
+    # it reads from conversation can move the verdict; naming what it used makes a preference in the
+    # room a VISIBLE per-row breach instead of a silent one (the diet_audit move, one layer over).
+    context_used: str = ""
 
 
 @dataclass

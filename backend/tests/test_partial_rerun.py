@@ -21,7 +21,7 @@ def test_rerun_situation_only_reuses_ab_reruns_situation(monkeypatch):
     from services.reasoner import pipeline as P
     from services.reasoner.schema import PhaseRun, RawRef, SubjectBlock
 
-    async def fake_situation(perception_d, occasion, weather):
+    async def fake_situation(perception_d, occasion, weather, conversation=None):
         assert occasion == "a night out — a cocktail bar"  # re-run for the REFINED occasion
         return (
             {
@@ -67,7 +67,7 @@ def test_rerun_situation_only_no_occasion_skips_call_uses_structural_on(monkeypa
 
     called = {"situation": False}
 
-    async def fake_situation(perception_d, occasion, weather):
+    async def fake_situation(perception_d, occasion, weather, conversation=None):
         called["situation"] = True
         return ({}, None)
 

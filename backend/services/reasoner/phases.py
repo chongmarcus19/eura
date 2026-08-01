@@ -230,12 +230,14 @@ async def run_situation(
     perception: dict[str, Any],
     occasion: str | None,
     weather: str | None = None,
+    conversation: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[dict[str, Any], PhaseRun]:
     """Phase S (board #435 §5) — OCCASION FIT, a SEPARATE read from the garment verdict. Sees the
-    garments (from perception) + occasion + weather, never B's verdict, so it cannot inherit or
-    contradict garment quality. Runs PARALLEL to B (both need only perception). A parse miss defaults
-    to occasion_fit='on' — a malformed situation read must never wrongly veto a good outfit."""
-    system, user = build_situation_prompt(perception, occasion, weather)
+    garments (from perception) + occasion + weather + (e) the recent user turns, never B's verdict, so
+    it cannot inherit or contradict garment quality. Runs PARALLEL to B (both need only perception). A
+    parse miss defaults to occasion_fit='on' — a malformed situation read must never wrongly veto a
+    good outfit."""
+    system, user = build_situation_prompt(perception, occasion, weather, conversation)
     client = PersonaClient("coaching_read")  # Sonnet; parallel to B so no added wall-clock
     try:
         result = await client.analyze_with_text_async(
@@ -255,6 +257,7 @@ async def run_situation(
     block.setdefault("needs_clarification", False)
     block.setdefault("hinges_on", "")
     block.setdefault("clarifying_question", "")
+    block.setdefault("context_used", "")  # (e) the setting facts it took from conversation
 
     phase_run = PhaseRun(
         phase="situation",

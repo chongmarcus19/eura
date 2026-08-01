@@ -63,7 +63,7 @@ COLLAPSE_AB = False
 PERCEPTION_PROMPT_VERSION = "perc-1"
 VERDICT_PROMPT_VERSION = "verdict-3"  # +#467a occasion; +#468 dropped mechanics.evidence (latency)
 FIT_PROMPT_VERSION = "fit-2"  # #468 dropped consequence + direction_alignment.note (latency)
-SITUATION_PROMPT_VERSION = "situation-2"  # conditional read + needs_clarification (board #467b)
+SITUATION_PROMPT_VERSION = "situation-3"  # + conversation context & context_used emit (board #476 (e))
 
 # ---------------------------------------------------------------------------
 # Occasion floor taxonomy (§8). A FLOOR taxonomy, not an occasion taxonomy: a floor exists

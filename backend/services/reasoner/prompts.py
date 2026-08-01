@@ -315,17 +315,53 @@ SITUATION_SYSTEM = (
     "spot; dress it up for somewhere upscale'). Do NOT force a strict 'borderline'/'off' when the honest "
     "answer is 'it depends'. When the fit is unambiguous, needs_clarification is false and the other two "
     "are empty strings.\n"
+    "8. WHAT HE ALREADY TOLD YOU (board #476 item 4). You may be given recent things the user SAID. "
+    "Read them for ONE purpose: to work out WHERE he is going, WHEN, and HOW FORMAL it is. If he "
+    "already named the venue ('that rooftop place', 'my cousin's wedding'), USE IT and commit to the "
+    "read — do NOT ask a question he has already answered. Rule 7's 'conditional' is for when you "
+    "GENUINELY do not know, not for when the answer is sitting in what he said.\n"
+    "9. WHAT IS NOT YOURS IN WHAT HE SAID. Those lines may also contain his PREFERENCES — what he "
+    "likes, hates, usually wears, is bored of. Preferences are ANOTHER STAGE'S JOB and they must not "
+    "touch your read: 'I hate loafers' changes nothing about whether this outfit suits a rooftop bar. "
+    "Use setting, time, company and dress code. Ignore taste. Take nothing that is not there — if the "
+    "lines say nothing about the setting, say so with an empty context_used and read the occasion "
+    "label alone.\n"
     "You always answer in strict JSON with exactly the requested keys and nothing else."
 )
+
+
+CONVERSATION_LINE_CAP = 240  # per line; a rambling turn must not crowd out the outfit
+
+
+def _conversation_section(conversation: list[str] | tuple[str, ...] | None) -> str:
+    """(e) The recent USER turns, verbatim, for the situation layer only.
+
+    Verbatim on purpose. The two alternatives were rejected in writing (see
+    evals/reasoner/SITUATION_CONTEXT_PREDICTION.md): keyword-filtering the transcript is the
+    keyword-scan-standing-in-for-judgement anti-pattern AND silently drops the line that matters when
+    the venue has a name no vocabulary knows ("the roof at 230 Fifth"); and passing everything while
+    trusting a prompt rule fails invisibly. What makes verbatim safe here is rule 9 plus the
+    context_used emit — the layer names what it took, so a preference in the room is visible per row.
+    """
+    lines = [str(line).strip()[:CONVERSATION_LINE_CAP] for line in (conversation or []) if str(line).strip()]
+    if not lines:
+        return ""
+    body = "\n".join(f"  - {line!r}" for line in lines)
+    return (
+        "\nWHAT HE ALREADY SAID (most recent last) — read ONLY for where/when/how formal. "
+        "Preferences in here are not yours (rule 9):\n" + body + "\n"
+    )
 
 
 def build_situation_prompt(
     perception: dict[str, Any],
     occasion: str | None,
     weather: str | None = None,
+    conversation: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[str, str]:
     """Return (system, user) for the occasion-fit call. Sees the garments (from perception) + the
-    occasion + weather — NOT the garment verdict, so it cannot inherit or contradict garment quality."""
+    occasion + weather + (e) what the user already said — NOT the garment verdict, so it cannot
+    inherit or contradict garment quality."""
     garments = (
         "; ".join(
             f"{g.get('role')}: {g.get('description')}"
@@ -339,7 +375,8 @@ def build_situation_prompt(
     user = (
         "OUTFIT (garments only — do NOT re-judge their quality):\n"
         f"{garments}\n\n"
-        f"Stated occasion: {occasion or '(none stated)'}{wx}\n\n"
+        f"Stated occasion: {occasion or '(none stated)'}{wx}\n"
+        f"{_conversation_section(conversation)}\n"
         "Return JSON with EXACTLY this shape:\n"
         "{\n"
         '  "occasion_fit": "on|borderline|off|conditional",\n'
@@ -347,7 +384,8 @@ def build_situation_prompt(
         '  "bridge": str,                // ONE move that fixes the fit (or the dependency, if conditional); "" when on\n'
         '  "needs_clarification": bool,  // true ONLY when occasion_fit is "conditional" (rule 7)\n'
         '  "hinges_on": str,             // the unresolved variable, e.g. "venue formality"; "" otherwise\n'
-        '  "clarifying_question": str    // the ONE question to resolve it; "" otherwise\n'
+        '  "clarifying_question": str,   // the ONE question to resolve it; "" otherwise\n'
+        '  "context_used": str           // the SETTING facts you took from what he said ("" if none/nothing given)\n'
         "}\n"
     )
     return SITUATION_SYSTEM, user

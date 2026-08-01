@@ -197,6 +197,8 @@ def _map_situation_block(d: Any) -> SituationBlock:
         needs_clarification=needs_clarification,
         hinges_on=_str(d.get("hinges_on")) if needs_clarification else "",
         clarifying_question=_str(d.get("clarifying_question")) if needs_clarification else "",
+        # (e) auditability: what the layer took from conversation, on every persisted row.
+        context_used=_str(d.get("context_used")),
     )
 
 
@@ -423,7 +425,7 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock) -> ABResult:
         # so the situation layer adds no wall-clock (board #435 §5; latency frame board #442).
         (verdict_d, verdict_run), (situation_d, situation_run) = await asyncio.gather(
             phases.run_verdict(image_bytes, subject, perception_d, b_know.prompt_text),
-            phases.run_situation(perception_d, subject.occasion, subject.weather),
+            phases.run_situation(perception_d, subject.occasion, subject.weather, subject.situational_context),
         )
         situation = _map_situation_block(situation_d)
     else:
@@ -450,7 +452,7 @@ async def rerun_situation_only(cached_ab: ABResult, subject: SubjectBlock) -> AB
     taste-blind AND occasion-blind (occasion left B's garment verdict at #467a)."""
     if subject.occasion:
         situation_d, situation_run = await phases.run_situation(
-            cached_ab.perception_d, subject.occasion, subject.weather
+            cached_ab.perception_d, subject.occasion, subject.weather, subject.situational_context
         )
         situation = _map_situation_block(situation_d)
     else:

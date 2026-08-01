@@ -64,6 +64,42 @@ def _divergence_record(score_result: dict | None, verdict: dict | None) -> dict 
     }
 
 
+SITUATIONAL_CONTEXT_TURNS = 3  # recent user turns handed to the situation layer
+
+
+def _situational_context(history: list | None, utterance: str = "") -> list[str]:
+    """(e) board #476 item 4 — the recent USER turns for the SITUATION layer, oldest first.
+
+    His own words only: Eura's replies are excluded, because her own guesses about the venue coming
+    back as evidence for the venue is a feedback loop, not context. Verbatim and unfiltered by design
+    (see evals/reasoner/SITUATION_CONTEXT_PREDICTION.md) — a keyword filter for venue words would
+    drop "the roof at 230 Fifth", and the prompt's rule 9 plus the context_used emit are what keep
+    preferences out of a layer that can move the disposition.
+
+    Pure. Empty list when there is nothing to hand over, which is exactly today's behaviour.
+    """
+    lines: list[str] = []
+    for entry in (history or [])[-SITUATIONAL_CONTEXT_TURNS:]:
+        if not isinstance(entry, dict):
+            continue
+        said = str(entry.get("user") or "").strip()
+        if said:
+            lines.append(said)
+    said_now = (utterance or "").strip()
+    if said_now:
+        lines.append(said_now)
+    # De-dupe while KEEPING ORDER: the live turn is often already the last history entry, and the same
+    # sentence twice reads to the model as emphasis.
+    seen: set[str] = set()
+    out: list[str] = []
+    for line in lines:
+        key = line.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(line)
+    return out[-SITUATIONAL_CONTEXT_TURNS:]
+
+
 def _build_fork_rating_user_msg(
     verdict: dict | None,
     user_input: str,
@@ -576,6 +612,10 @@ class RatingHandlersMixin:
                 weather=weather,
                 utterance=utterance,
                 raw_ref=RawRef(),
+                # (e) board #476 item 4: what he already said, for the SITUATION layer only. On the
+                # fire-at-frame prewarm the utterance is empty and history carries it instead; on a
+                # rating beat both are present and the de-dupe collapses them.
+                situational_context=_situational_context(getattr(self.state, "conversation_history", None), utterance),
             )
             # c2 (board #467c): PARTIAL RE-RUN. Perception (A) + the taste-blind verdict (B) are
             # occasion-INDEPENDENT — so when this re-warm is for the SAME frame as a cached A+B (e.g.
