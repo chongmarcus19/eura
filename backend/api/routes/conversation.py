@@ -21,6 +21,7 @@ from api.auth import get_current_user, rate_limiter
 from api.models import ConversationModel
 from api.schemas import ApiResponse, SendMessageRequest, StartConversationRequest
 from controller.ambient_context import refresh_ambient_if_stale
+from controller.camera_transport import receive_invocation_frame
 from controller.mira_controller import MiraController
 from services.storage.closet_db import ClosetDatabase
 
@@ -395,7 +396,19 @@ async def send_message(
                     import base64
 
                     image_bytes = base64.b64decode(attachment.data)
-                    controller.set_frame(image_bytes)
+                    # Same seam as the voice door, minus Camera Mode (board #483). A bare set_frame
+                    # here left the PREVIOUS photo's reasoner verdict in session state, and the fork
+                    # narrator's staleness guard keys on the occasion rather than the frame — so with
+                    # the fork flag on, a newly attached photo could be answered with the old read.
+                    # camera_mode=False keeps text out of the parallel/partial arm, whose reply is a
+                    # deferral that only makes sense when she speaks again a beat later.
+                    receive_invocation_frame(controller, image_bytes, camera_mode=False)
+                    # Countable on purpose: with the fork on, EVERY text photo attach now starts a
+                    # 3-call reasoner, and in text there may be no follow-up message to voice it on.
+                    # [REASONER_PREWARM] alone cannot tell a text prewarm from a voice one, so the
+                    # ratio of these lines to voiced verdicts is what says whether the text prewarm
+                    # pays for itself. Instrument before optimising.
+                    logger.info("[TEXT_DOOR] photo attached | verdict superseded | reasoner prewarmed")
                 except Exception as e:
                     logger.warning(f"Failed to process image attachment: {e}")
                     raise HTTPException(

@@ -73,8 +73,23 @@ async def settle_camera_invoke(controller, deliver: DeliverFn, *, log_tag: str =
     return "invoke_undelivered"
 
 
-def receive_invocation_frame(controller, frame_bytes: bytes, *, log_tag: str = "") -> bool:
+def receive_invocation_frame(controller, frame_bytes: bytes, *, log_tag: str = "", camera_mode: bool = True) -> bool:
     """A photo from an invocation just landed. The frame-arrival half of the transport.
+
+    `camera_mode=False` is THE TEXT DOOR (api/routes/conversation.py). An attached photo in text is
+    the same product event — he showed her a fit — but it is NOT a camera invocation: no camera
+    opened, and Camera Mode would send the rating path down the parallel/partial arm, whose reply is
+    a DEFERRAL ("Got it, brunch. Let me take a closer look."). That works in voice, where she speaks
+    again seconds later. In text, request/response, it leaves him holding a non-answer until he types
+    again. So text takes the two halves that are transport-independent — SUPERSEDE the stale verdict
+    and START the reasoner — and skips the two that are camera-specific (Camera Mode, and the
+    "shown" camera-trail event, which records that she asked and a camera answered; neither happened).
+
+    The supersede is why this is a FIX and not just plumbing: the text door previously called a bare
+    `set_frame`, so a verdict computed for a PREVIOUS photo stayed in session state. The fork
+    narrator's staleness guard keys on the OCCASION, not the frame, so with the fork flag on, a new
+    text-attached photo could be answered with the previous photo's read — and the text path never
+    re-warms, so it would not self-correct.
 
     `settle_camera_invoke` extracted the "did her ask reach a phone?" half. This is its mirror —
     what happens when the phone answers with an actual photo — and it was still inlined in two
@@ -109,10 +124,11 @@ def receive_invocation_frame(controller, frame_bytes: bytes, *, log_tag: str = "
     # this throws, we lose speculative scoring and nothing else. Folding the two together cost the
     # photo the first time I wrote it, and test_spawn_invocation_frame_sets_rate_me_photo_even_when_
     # ingest_disabled caught it — the frame must land no matter what else fails.
-    try:
-        controller.set_camera(True)
-    except Exception:
-        logger.debug(f"{prefix}could not enter Camera Mode (no speculative scoring)", exc_info=True)
+    if camera_mode:
+        try:
+            controller.set_camera(True)
+        except Exception:
+            logger.debug(f"{prefix}could not enter Camera Mode (no speculative scoring)", exc_info=True)
 
     try:
         controller.set_frame(frame_bytes)
@@ -122,20 +138,22 @@ def receive_invocation_frame(controller, frame_bytes: bytes, *, log_tag: str = "
         # cannot survive: `if not current_frame: if not camera_active -> coach blind, else -> return
         # the "no_frame" ERROR`. Leaving the flag on after the photo failed to land would turn a
         # graceful blind coach into an error message, which is a worse turn than the one we started
-        # with.
-        try:
-            controller.set_camera(False)
-        except Exception:
-            logger.debug(f"{prefix}could not leave Camera Mode after a failed set_frame", exc_info=True)
+        # with. (No-op on the text door, which never entered it.)
+        if camera_mode:
+            try:
+                controller.set_camera(False)
+            except Exception:
+                logger.debug(f"{prefix}could not leave Camera Mode after a failed set_frame", exc_info=True)
         return False
 
     # They actually showed her something — the event that closes the loop: she asked, a camera
     # opened, a photo came back. Recorded SEPARATELY from set_frame: folded into the try above, a
     # broken trail would log "set_frame failed" and send someone hunting a photo bug that isn't there.
-    try:
-        controller.state.record_camera_event("shown")
-    except Exception:
-        logger.debug(f"{prefix}invocation frame: could not record 'shown' on the trail", exc_info=True)
+    if camera_mode:
+        try:
+            controller.state.record_camera_event("shown")
+        except Exception:
+            logger.debug(f"{prefix}invocation frame: could not record 'shown' on the trail", exc_info=True)
 
     # SUPERSEDE the previous outfit's reasoner verdict (fork flag-ON gate; fable review of #470). A new
     # invocation frame is a NEW look — a stale fork verdict must never be voiced for it. Clearing it here

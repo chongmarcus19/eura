@@ -1988,6 +1988,10 @@ class MiraController(
             # normal turn today (nothing populates it), so the fork route stays on the prod path and
             # coaching is byte-identical — the plumbing is inert until a verdict actually flows.
             "verdict": getattr(self.state, "get_verdict", lambda: None)(),
+            # The photo that verdict was computed for (board #484 Q1). The narrator compares it to
+            # the frame in hand and falls back to prod on a mismatch. getattr-guarded like the line
+            # above: bare SimpleNamespace mocks in older tests have neither method.
+            "verdict_frame_hash": getattr(self.state, "get_verdict_frame_hash", lambda: None)(),
             "camera_active": self.camera_active,
             # Camera capability, as reported by the phone. She has no other way to know whether she
             # CAN look, or whether they've already told her no — and offering a look that can't

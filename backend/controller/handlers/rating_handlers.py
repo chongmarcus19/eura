@@ -100,6 +100,26 @@ def _situational_context(history: list | None, utterance: str = "") -> list[str]
     return out[-SITUATIONAL_CONTEXT_TURNS:]
 
 
+def _verdict_matches_frame(verdict_frame_hash: str | None, current_frame_hash: str | None) -> bool:
+    """Is the held verdict's photo the photo she is looking at right now? (board #484 Q1.)
+
+    The occasion-keyed staleness guard in _build_fork_rating_user_msg catches a verdict computed for
+    a DIFFERENT OCCASION. It cannot catch one computed for a different PHOTO at the same occasion —
+    which is exactly what the text door produced by setting a frame without superseding. Superseding
+    at every door fixes the reachable instances; this fixes the class, so a future path that lands a
+    frame without clearing the verdict degrades to prod rather than voicing the wrong outfit's read.
+
+    FAIL-OPEN WHEN EITHER SIDE IS UNKNOWN, deliberately. The eura_mcp harness seam and the
+    inject_verdict tool write verdicts with no frame at all, and the Visual-QA MMS reroute will too;
+    treating "no fingerprint" as "wrong photo" would silently switch those paths to prod and the
+    harness would go on looking green while measuring the wrong arm. Every real prewarm stamps a
+    hash, so the reachable class is closed; an unstamped verdict is a KNOWN gap, not a hidden one.
+    """
+    if not verdict_frame_hash or not current_frame_hash:
+        return True
+    return verdict_frame_hash == current_frame_hash
+
+
 def _build_fork_rating_user_msg(
     verdict: dict | None,
     user_input: str,
@@ -644,7 +664,10 @@ class RatingHandlersMixin:
             if self.state.current_frame is not frame:
                 logger.info("[REASONER_PREWARM] stage=prewarm | discarded=frame_superseded")
                 return
-            self.state.set_verdict(artifact_to_dict(art))
+            # Stamp the photo's fingerprint alongside the verdict (board #484 Q1) so the narrator can
+            # refuse it for a different photo. `fh` is this frame's hash, computed above for the c2
+            # partial-re-run cache — the same identity, reused rather than recomputed.
+            self.state.set_verdict(artifact_to_dict(art), frame_hash=fh)
             # TIMING (P4.1): wall-clock to the READY verdict is the seamlessness metric — did the
             # background reasoner beat the user's next beat? Per-phase latency_ms is the diagnostic
             # (B/situation run in parallel, so the sum exceeds the wall-clock; verdict is the long pole).
@@ -1155,7 +1178,13 @@ class RatingHandlersMixin:
             # so prod behaviour is byte-identical — the fork is the ONLY path this changes.
             from prompts.eura_coaching_fork import fork_active
 
-            if fork_active(coaching_ctx):
+            # FRAME IDENTITY (board #484 Q1): a verdict computed for a different PHOTO must not be
+            # voiced for this one. The occasion guard inside the builder cannot see photo identity —
+            # same occasion, different outfit reads as fresh to it.
+            _frame_ok = _verdict_matches_frame(coaching_ctx.get("verdict_frame_hash"), self._frame_hash())
+            if not _frame_ok:
+                logger.info("[REASONER_DIVERGENCE] fork skipped | reason=verdict_is_for_another_frame")
+            if _frame_ok and fork_active(coaching_ctx):
                 _fork_msg = _build_fork_rating_user_msg(
                     coaching_ctx.get("verdict"), user_input, occasion, analysis_mode, occasion_known
                 )

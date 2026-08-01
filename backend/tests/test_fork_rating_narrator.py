@@ -160,6 +160,6 @@ def test_narrator_gates_on_fork_active_and_is_additive():
     """The narrator override is gated on fork_active and applied AFTER the prod user_msg is built,
     so flag-off / verdict-absent leaves prod byte-identical."""
     src = inspect.getsource(rh.RatingHandlersMixin._narrate_rating_coaching)
-    assert "if fork_active(coaching_ctx):" in src
+    assert "fork_active(coaching_ctx)" in src
     assert "_build_fork_rating_user_msg(" in src
     assert "if _fork_msg:" in src

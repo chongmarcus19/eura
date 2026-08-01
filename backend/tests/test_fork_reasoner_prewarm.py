@@ -23,8 +23,11 @@ class _State:
         self.session_id = "s1"
         self.verdict = "UNSET"
 
-    def set_verdict(self, v):
+    def set_verdict(self, v, frame_hash=None):
+        # frame_hash added at board #484 Q1 — the prewarm stamps the photo's fingerprint alongside
+        # the verdict so the narrator can refuse it for a different photo.
         self.verdict = v
+        self.verdict_frame_hash = frame_hash
 
 
 def _fake_self(frame=b"jpgbytes"):

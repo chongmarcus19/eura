@@ -139,6 +139,15 @@ class SessionState:
     """When latest_verdict was captured. Observability only — the verdict does NOT age out on this
     (unlike cv_context_timestamp). Kept so a stale-perception audit can compare it to the read."""
 
+    latest_verdict_frame_hash: str | None = None
+    """Fingerprint of the PHOTO latest_verdict was computed for (board #484 Q1). The verdict is
+    session-lived and invalidated by explicit signal, so its identity has to travel with it: the
+    narrator compares this to the frame it is actually looking at and refuses a verdict computed for
+    a different photo. Superseding at every door closes the reachable INSTANCES of that bug; this
+    closes the CLASS, so a future path that sets a frame without superseding degrades to prod
+    instead of voicing the wrong outfit's read. None when the writer had no frame (the eura_mcp
+    harness seam, inject_verdict) — see _verdict_matches_frame for why that is allowed."""
+
     last_rating: dict | None = None
     """
     Most recent outfit rating result.
@@ -493,16 +502,20 @@ class SessionState:
         self.latest_cv_context = cv_context
         self.cv_context_timestamp = datetime.now()
 
-    def set_verdict(self, verdict: dict | None):
+    def set_verdict(self, verdict: dict | None, frame_hash: str | None = None):
         """Store (or clear) the reasoner verdict artifact for the outfit in play (board #381).
 
         Mirrors set_cv_context, but the verdict is SESSION-LIVED — get_verdict does NOT age it. A
         new camera read supersedes it by calling this with the fresh verdict (or None if none was
         computed); session timeout clears it via clear_temporary_state. Pass None to invalidate.
         The harness seam (eura_mcp) and the later Visual-QA MMS reroute both write through here — one
-        code path, so the harness exercises exactly what prod will."""
+        code path, so the harness exercises exactly what prod will.
+
+        frame_hash identifies the PHOTO this verdict describes (board #484 Q1); pass it whenever the
+        writer has one. Clearing (verdict=None) clears it too — a cleared verdict has no photo."""
         self.latest_verdict = verdict
         self.verdict_timestamp = datetime.now()
+        self.latest_verdict_frame_hash = frame_hash if verdict is not None else None
 
     def get_verdict(self) -> dict | None:
         """The verdict artifact to feed coaching THIS turn, or None. SESSION-LIVED: unlike
@@ -511,6 +524,10 @@ class SessionState:
         than no verdict, so invalidation is by explicit signal (new read / change-of-clothes at the
         reroute / timeout), never by a clock."""
         return self.latest_verdict
+
+    def get_verdict_frame_hash(self) -> str | None:
+        """The fingerprint of the photo get_verdict()'s artifact was computed for, or None."""
+        return self.latest_verdict_frame_hash
 
     # ---- camera trail ----
     _CAMERA_EVENTS_MAX = 60
@@ -599,6 +616,7 @@ class SessionState:
         # described is no longer in play (board #381).
         self.latest_verdict = None
         self.verdict_timestamp = None
+        self.latest_verdict_frame_hash = None
         self.last_rating = None
         self.last_suggested_outfit = None
         self.last_suggested_items = []
