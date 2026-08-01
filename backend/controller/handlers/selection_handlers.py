@@ -26,6 +26,57 @@ logger = logging.getLogger(__name__)
 class SelectionHandlersMixin:
     """Mixin providing selection/rejection/complementary handler methods for MiraController."""
 
+    async def _fork_improvement_answer(self, user_input: str) -> dict | None:
+        """Y2 (fable review, board #497): answer "what would you change?" from the FORK's ranked fix
+        when the fork owns the read for the outfit in hand.
+
+        Returns a handler result, or None to fall through to the prod-scorer path (flag off, no
+        verdict, a verdict for a different photo, or nothing voiceable in it).
+
+        Gated exactly like the rating narrator and the d2 chat path — flag on, verdict present, photo
+        fingerprint matching the frame in hand (#484 Q1). The frame guard matters here for the same
+        reason it does on a follow-up: there is no level or fix in this reply to look wrong, so a read
+        for the previous outfit would answer confidently and invisibly.
+
+        Voiced through the SAME selection narrator prod uses, so the register, density and persona are
+        untouched (#438) — only the brain behind the answer changes.
+        """
+        try:
+            from prompts.eura_coaching_fork import fork_active
+            from prompts.reasoner_advisor import FOLLOW_UP_RULE, render_advisor_block
+
+            from .rating_handlers import _verdict_matches_frame
+
+            coaching_ctx = await self._build_coaching_context(user_input)
+            if not fork_active(coaching_ctx):
+                return None
+            frame_hash = self._frame_hash() if hasattr(self, "_frame_hash") else None
+            if not _verdict_matches_frame(coaching_ctx.get("verdict_frame_hash"), frame_hash):
+                logger.info("[REASONER_IMPROVEMENTS] skipped | reason=verdict_is_for_another_frame")
+                return None
+
+            verdict = coaching_ctx.get("verdict") or {}
+            fixes = ((verdict.get("fit_block") or {}).get("fixes")) or []
+            top = fixes[0] if fixes and isinstance(fixes[0], dict) else {}
+            handed = (top.get("fix") or "").strip()
+            block = render_advisor_block(verdict)
+            if not handed or not block:
+                # Nothing broken (a clean 'yes' with no fixes) is a REAL answer, but it is prod's
+                # branch below that phrases it, and prod's phrasing does not contradict a fork read
+                # that found nothing either. Fall through rather than invent a second wording.
+                return None
+
+            logger.info("[REASONER_IMPROVEMENTS] answered from the fork's ranked fix")
+            response = await self._narrate_selection_coaching(
+                f"The one thing I'd change: {handed}",
+                user_input,
+                {"kind": "improvements", "issues": [handed], "held_read": block, "rule": FOLLOW_UP_RULE},
+            )
+            return {"response": response, "data": [handed]}
+        except Exception:
+            logger.debug("fork improvement answer skipped", exc_info=True)
+            return None
+
     async def _narrate_selection_coaching(
         self,
         base_response: str,
@@ -61,6 +112,16 @@ class SelectionHandlersMixin:
                 issue_text = "; ".join(str(i) for i in issues[:3]) or "no specific issues"
                 data_line = f"Rating feedback to translate: {issue_text}."
                 length_hint = "1 sentence, under 25 words. Pick the ONE most important fix. Never list more than one."
+                # Y2 (board #497): on a FORK turn the caller hands over the held read and the
+                # follow-up rule, so this answer comes from the same brain that gave the verdict he is
+                # following up on — and, like every other fork surface, declines to invent when the
+                # read does not cover what he asked.
+                _held = structured.get("held_read")
+                if _held:
+                    data_line = f"{data_line}\n\nWHAT YOU ALREADY WORKED OUT ABOUT THIS OUTFIT:\n{_held}"
+                    _rule = structured.get("rule")
+                    if _rule:
+                        data_line = f"{data_line}\n\n{_rule}"
             elif kind == "complementary":
                 items = structured.get("items", [])
                 seed = structured.get("seed") or "the piece they mentioned"
@@ -483,6 +544,18 @@ class SelectionHandlersMixin:
 
         Uses rating from context if available, otherwise rates first.
         """
+
+        # Y2 (fable review, board #497): THE FORK OWNS THIS ANSWER WHEN IT OWNS THE READ.
+        #
+        # Everything below sources `improvements` from the PROD scorer's last_rating. On a fork turn
+        # that is a different brain answering the follow-up to the fork's own verdict — and they
+        # disagree in a specific direction: prod is a yes-machine whose improvements skew cosmetic,
+        # where the fork's fix is the one thing C ranked as mattering. "Almost — take the hem up an
+        # inch" followed by "I'd add a watch" is not a second opinion, it is a contradiction the user
+        # has no way to resolve. It also loses its data source entirely when the scorer is deleted.
+        _fork_answer = await self._fork_improvement_answer(user_input)
+        if _fork_answer is not None:
+            return _fork_answer
 
         # Check if rating was just done
         if "rate_outfit" in context and context["rate_outfit"]["data"]:

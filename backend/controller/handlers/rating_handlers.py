@@ -23,6 +23,19 @@ logger = logging.getLogger(__name__)
 
 _WHY_KEYWORDS = ("why", "explain", "teach", "how come", "tell me more")
 
+# ⚠ PROPOSED WORDING — board #492 asked for it to be brought, not invented silently. Ruling pending.
+#
+# What she says when the fork was engaged and the read did not come through. Written to three
+# constraints: (1) her register — short, warm, no apology spiral, no jargon; (2) it must not imply the
+# OUTFIT is the problem, because nothing was read; (3) it has to leave the user somewhere to go, so
+# it ends in the retry. Alternatives considered: "My read didn't land — try me again with that
+# photo?" and "Something glitched while I was looking at that. Send it again?"
+#
+# Lives here rather than at a call site because two paths need it: the synchronous text turn (board
+# #488) and the narration-failure fallback (Y3, board #497) — and because a ruling on the wording
+# should be a one-line change, not a hunt.
+FORK_READ_FAILED_LINE = "That didn't come through on my end — send it again?"
+
 
 def _prod_disposition_from_score(score) -> str:
     """Map prod's numeric score onto the fork's disposition vocabulary, for divergence MEASUREMENT
@@ -39,6 +52,19 @@ def _prod_disposition_from_score(score) -> str:
     return "no"
 
 
+def _prod_read_failed(score_result: dict | None) -> bool:
+    """Did the prod scorer ERROR rather than form an opinion? (fable review, board #497.)
+
+    It signals failure in-band — score 0 plus a reasoning string that starts "Error during analysis"
+    — because it never raises. Keyed on BOTH: a legitimate 0 with a real reasoning line would still
+    be an opinion, and the marker alone could in principle accompany a salvaged score.
+    """
+    if not isinstance(score_result, dict):
+        return True
+    reasoning = str(score_result.get("reasoning") or "")
+    return reasoning.startswith("Error during analysis") and not score_result.get("score")
+
+
 def _divergence_record(score_result: dict | None, verdict: dict | None) -> dict | None:
     """F4 (fable flag-ON review; board #463 = MEASURE FIRST, no bounded wait). When the fork voices a
     verdict, compare its disposition to what the one-call prod scorer said for the SAME frame. The
@@ -53,6 +79,14 @@ def _divergence_record(score_result: dict | None, verdict: dict | None) -> dict 
         return None
     fork_disp = (verdict.get("derived") or {}).get("disposition")
     if not fork_disp:
+        return None
+    # DIVERGENCE POLLUTION (fable review, board #497). score_outfit_from_photo NEVER RAISES — on any
+    # error it returns {"score": 0, "reasoning": "Error during analysis: ..."} (methods/rating.py:402).
+    # A score of 0 maps to prod_disposition "no", so every prod-side FAILURE was being logged as a
+    # genuine disagreement, inflating the very rate the Aug-7 delete-the-scorer decision rests on.
+    # A failed read is not an opinion: drop the record rather than count it as one.
+    if _prod_read_failed(score_result):
+        logger.info("[REASONER_DIVERGENCE] skipped | reason=prod_scorer_errored (not a disagreement)")
         return None
     prod_disp = _prod_disposition_from_score((score_result or {}).get("score"))
     return {
@@ -1213,11 +1247,31 @@ class RatingHandlersMixin:
             )
             narrated = (result.get("response", "") if isinstance(result, dict) else str(result)).strip().strip('"')
             if not narrated or len(narrated) < 10:
-                return base_response
+                return self._rating_narration_fallback(base_response)
             return narrated
         except Exception as e:
             logger.warning(f"Rating coaching narration failed, using template fallback: {e}")
+            return self._rating_narration_fallback(base_response)
+
+    def _rating_narration_fallback(self, base_response: str) -> str:
+        """Y3 (fable review, board #497): what she says when the narration call itself fails.
+
+        `base_response` is format_rating_response over the PROD scorer's result, and on a rate_outfit
+        turn it leads with "X out of 10". Returning it from a FORK turn broke two settled invariants
+        on one shared failure path: the spoken line carried a number (#394 §6 / #404 — the score is
+        ~3 points of run-to-run noise, so speaking it is a correctness bug), and on text the turn
+        quietly became the prod read despite the no-fallback rule (#488). It also narrates `score: 0`
+        once the prod scorer is deleted, because that is what it returns on error rather than raising.
+
+        So: on a fork turn, never the scored template. Text gets the same failure line the rest of
+        that path uses; voice gets a scoreless graceful line, because on voice a silent beat is worse
+        than an honest one and there IS a next beat to recover on. Prod turns are untouched.
+        """
+        if not getattr(self, "_last_narration_used_fork", False):
             return base_response
+        if getattr(self, "modality", "voice") == "text":
+            return FORK_READ_FAILED_LINE
+        return "Give me another second on that one — my read didn't come together."
 
     async def _coach_rating_blind(self, user_input: str, analysis_mode: bool) -> dict:
         """The user asked for a read and we have no photo yet.

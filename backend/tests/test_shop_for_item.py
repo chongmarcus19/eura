@@ -31,6 +31,7 @@ from controller.handlers.chat_handlers import (
     _extract_offered_garment,
     _parse_shop_budget,
 )
+from controller.handlers.selection_handlers import SelectionHandlersMixin
 from controller.intent_classifier import _try_regex_fast_path
 from eura_mcp import build_loop
 
@@ -296,6 +297,11 @@ def _fake_self():
     s = types.SimpleNamespace()
     s.user_id = "test_user"
     s.modality = "voice"
+    # Y2 (fable review, board #497): _handle_improvement_suggestions now asks the FORK first. Bind
+    # the real method rather than stubbing it — with the fork flag off (the default here) it returns
+    # None through its own gates and these tests keep exercising the prod path they are about. A
+    # lambda would go stale the way this file's _build_coaching_context stub once did.
+    s._fork_improvement_answer = lambda ui, _s=s: SelectionHandlersMixin._fork_improvement_answer(_s, ui)
     s.db = types.SimpleNamespace(
         get_taste_identity=lambda uid: {"synthesized_anchor": "rugged heritage", "confidence": 0.7}
     )

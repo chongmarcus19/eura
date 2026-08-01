@@ -93,12 +93,17 @@ FORK_POINTER_REWRITES: dict[str, str] = {}
 def coaching_fork_enabled() -> bool:
     """True iff the fork feature flag is on. Default OFF.
 
-    SCOPE FOR v1 (board #463 F7, Marcus ruling — option b): when this flag is ON, the fork engages
-    only on the VOICE / MMS camera path. The text door (api/routes/conversation.py) attaches photos
-    via a bare set_frame — no Camera Mode, no reasoner pre-warm — so text-attached photos always get
-    the PROD brain even with the flag on. That is intentional for the first flip (voice-first product,
-    text is lower traffic, we are not widening the surface before TestFlight). Routing the text attach
-    through receive_invocation_frame so text also gets the fork is a FAST-FOLLOW after the flip, not v1.
+    SCOPE: BOTH DOORS. This docstring used to say the text door always got the PROD brain, which was
+    true at the first flip (board #463 F7) and became FALSE at board #483/#488, when the text attach
+    was routed through receive_invocation_frame and the text rating turn began running the fork
+    synchronously. It sat here wrong long enough for a review to catch it (#497) — anyone auditing
+    flag scope was reading a lie about which surfaces the flag governs.
+
+    The two doors differ in SHAPE, not in whether the fork engages:
+      VOICE — two-beat. The reasoner is pre-warmed at frame arrival and the considered read is voiced
+        on a later beat; a failure just means the fork sits that beat out.
+      TEXT  — synchronous. The turn waits for the fork and answers once, complete; there is no later
+        beat and no fallback, so a failure is a failed turn that says so.
     """
     return os.getenv("EURA_COACHING_FORK_ENABLED", "0").strip().lower() in _TRUTHY
 
