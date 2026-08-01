@@ -145,13 +145,17 @@ def test_prewarm_discards_when_frame_superseded(monkeypatch):
         def set_verdict(self, v):
             seen["verdict"] = v
 
-    me = SimpleNamespace(state=_St(), user_id="u")
+    me = SimpleNamespace(state=_St(), user_id="u", _frame_hash=lambda f=None: "HA")
 
-    async def fake_run(**kw):
-        me.state.current_frame = b"frameB"  # a NEW outfit arrived while the reasoner ran
-        return SimpleNamespace(derived=SimpleNamespace(disposition="yes"))
+    async def fake_run_ab(image_bytes, subject):
+        me.state.current_frame = b"frameB"  # a NEW outfit arrived while A+B ran
+        return SimpleNamespace()
 
-    monkeypatch.setattr(reasoner_mod, "run_outfit_photo", fake_run)
+    async def fake_run_c(ab, **kw):
+        return SimpleNamespace(derived=SimpleNamespace(disposition="yes"), phase_runs=[])
+
+    monkeypatch.setattr(reasoner_mod, "run_ab", fake_run_ab)
+    monkeypatch.setattr(reasoner_mod, "run_c", fake_run_c)
     monkeypatch.setattr(reasoner_mod, "artifact_to_dict", lambda a: {"x": 1})
     asyncio.run(RatingHandlersMixin._fire_background_reasoner(me, "a night out", "how's this"))
     assert seen["verdict"] == "UNSET"  # F1: stale verdict NOT set — a newer frame superseded it
@@ -161,14 +165,15 @@ def test_prewarm_discards_when_frame_superseded(monkeypatch):
 def test_prewarm_skips_when_already_inflight(monkeypatch):
     ran = {"n": 0}
 
-    async def fake_run(**kw):
+    async def fake_run_ab(image_bytes, subject):
         ran["n"] += 1
-        return SimpleNamespace(derived=SimpleNamespace(disposition="yes"))
+        return SimpleNamespace()
 
-    monkeypatch.setattr(reasoner_mod, "run_outfit_photo", fake_run)
+    monkeypatch.setattr(reasoner_mod, "run_ab", fake_run_ab)
     me = SimpleNamespace(
         state=SimpleNamespace(current_frame=b"f", set_verdict=lambda v: None),
         user_id="u",
+        _frame_hash=lambda f=None: "H",
         _reasoner_prewarm_inflight=True,  # one is already running
     )
     asyncio.run(RatingHandlersMixin._fire_background_reasoner(me, "x", "y"))

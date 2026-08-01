@@ -15,13 +15,15 @@ See planning/REASONING_MULTIPLEXER_SCHEMA.md for the frozen contract.
 from __future__ import annotations
 
 from .persistence import read_artifacts, store_artifact
-from .pipeline import run_ab, run_c, run_outfit_photo, run_taste_fit
+from .pipeline import ABResult, rerun_situation_only, run_ab, run_c, run_outfit_photo, run_taste_fit
 from .schema import VerdictArtifact, artifact_to_dict
 
 __all__ = [
+    "ABResult",
     "VerdictArtifact",
     "artifact_to_dict",
     "read_artifacts",
+    "rerun_situation_only",
     "run_ab",
     "run_c",
     "run_outfit_photo",

@@ -438,6 +438,36 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock) -> ABResult:
     return ABResult(perception_d, perception, verdict_d, verdict, situation, perception_run, verdict_run, situation_run)
 
 
+async def rerun_situation_only(cached_ab: ABResult, subject: SubjectBlock) -> ABResult:
+    """Partial re-run (c2, board #467c): the frame/outfit is UNCHANGED but the occasion was refined
+    (defer-and-ask resolved 'a night out' -> 'a night out — a cocktail bar'). Perception (A) and the
+    taste-blind verdict (B) are occasion-INDEPENDENT, so REUSE them — the ~35s A+B — and re-run ONLY
+    the situation layer for the new occasion. The caller then run_c()'s for the resolved occasion.
+
+    Returns a fresh ABResult carrying the cached perception + verdict and the NEW situation, so
+    derive_disposition_from_verdict recomputes correctly at the join. Only situation is a live call
+    (~3s); A+B are not recomputed. Reusing B for a new occasion is sound precisely because B is
+    taste-blind AND occasion-blind (occasion left B's garment verdict at #467a)."""
+    if subject.occasion:
+        situation_d, situation_run = await phases.run_situation(
+            cached_ab.perception_d, subject.occasion, subject.weather
+        )
+        situation = _map_situation_block(situation_d)
+    else:
+        situation = SituationBlock(occasion_fit="on", what_clashes="", bridge="")
+        situation_run = PhaseRun("situation", SITUATION_MODEL, SITUATION_PROMPT_VERSION, 0, 0, 0)
+    return ABResult(
+        cached_ab.perception_d,
+        cached_ab.perception,
+        cached_ab.verdict_d,
+        cached_ab.verdict,
+        situation,
+        cached_ab.perception_run,
+        cached_ab.verdict_run,
+        situation_run,
+    )
+
+
 async def run_c(
     ab: ABResult,
     *,

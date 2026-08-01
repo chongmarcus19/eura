@@ -539,7 +539,7 @@ class RatingHandlersMixin:
         self._reasoner_prewarm_inflight = True
         t0 = time.monotonic()
         try:
-            from services.reasoner import artifact_to_dict, run_outfit_photo
+            from services.reasoner import artifact_to_dict, rerun_situation_only, run_ab, run_c
             from services.reasoner.schema import RawRef, SubjectBlock
 
             subject = SubjectBlock(
@@ -551,11 +551,25 @@ class RatingHandlersMixin:
                 utterance=utterance,
                 raw_ref=RawRef(),
             )
-            art = await run_outfit_photo(
+            # c2 (board #467c): PARTIAL RE-RUN. Perception (A) + the taste-blind verdict (B) are
+            # occasion-INDEPENDENT — so when this re-warm is for the SAME frame as a cached A+B (e.g.
+            # defer-and-ask refined the occasion, garments unchanged), reuse them and re-run ONLY the
+            # situation layer for the new occasion (~12s: situation + C), instead of a fresh ~42s
+            # pipeline. Keyed on frame hash; a new outfit (hash miss) forces a full run + re-cache.
+            fh = self._frame_hash(frame)
+            cached = getattr(self, "_reasoner_ab_cache", None)
+            partial = bool(cached and fh and cached[0] == fh)
+            if partial:
+                ab = await rerun_situation_only(cached[1], subject)
+            else:
+                ab = await run_ab(frame, subject)
+                if fh:
+                    self._reasoner_ab_cache = (fh, ab)
+            art = await run_c(
+                ab,
                 session_id=str(getattr(self.state, "session_id", "prewarm")),
                 turn_index=0,
-                image_bytes=frame,
-                subject=subject,
+                base_subject=subject,
                 user_id=self.user_id,
             )
             # F1 (fable): a NEWER frame arrived while we ran (fire-and-forget race). Do NOT resurrect
@@ -571,8 +585,8 @@ class RatingHandlersMixin:
             elapsed_ms = int((time.monotonic() - t0) * 1000)
             phase_ms = {r.phase: r.latency_ms for r in (getattr(art, "phase_runs", None) or [])}
             logger.info(
-                f"[REASONER_PREWARM] stage=prewarm | ready_ms={elapsed_ms} | "
-                f"disposition={art.derived.disposition} | phase_ms={phase_ms}"
+                f"[REASONER_PREWARM] stage=prewarm | mode={'partial' if partial else 'full'} | "
+                f"ready_ms={elapsed_ms} | disposition={art.derived.disposition} | phase_ms={phase_ms}"
             )
         except Exception as e:
             elapsed_ms = int((time.monotonic() - t0) * 1000)
