@@ -492,6 +492,33 @@ class RatingHandlersMixin:
         except Exception as e:
             logger.warning(f"Background deep scoring failed (next turn re-runs vision): {e}")
 
+    def prewarm_reasoner_from_frame(self) -> None:
+        """Fire-at-frame-arrival (board #470): start the background reasoner the MOMENT a photo lands
+        (from camera_transport.receive_invocation_frame), not on the first rating beat — so its
+        considered verdict is ready ~10-20s sooner, before the user has even asked for a rating.
+
+        Fork-gated + fire-and-forget; never blocks (the head-start IS the point). Fires with the
+        best-known occasion (fsm.occasion, or None if unstated); the rating turn's re-warm gate
+        corrects it if the user names a different occasion later, so this is a strict improvement over
+        firing only on the rating beat. Synchronous + no running loop (sim/test) -> no-op; the rating
+        turn warms it the old way. Never raises: a prewarm miss must not cost the frame.
+        """
+        try:
+            from prompts.eura_coaching_fork import coaching_fork_enabled
+
+            if not coaching_fork_enabled() or not self.state.current_frame:
+                return
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return  # no event loop (sync caller) — the rating turn will warm it
+            occasion = getattr(self.fsm, "occasion", None) if getattr(self, "fsm", None) else None
+            task = loop.create_task(self._fire_background_reasoner(occasion, "", None))
+            if hasattr(self, "_pending_bg_tasks"):
+                self._pending_bg_tasks.append(task)
+        except Exception:
+            logger.debug("reasoner prewarm-on-frame skipped", exc_info=True)
+
     async def _fire_background_reasoner(self, occasion: str | None, utterance: str, weather: str | None = None) -> None:
         """P4.1 async (board #442/#450): run the REASONER (A+B+C+situation) in the BACKGROUND off the
         same frame, and stash its verdict via set_verdict when done. The live turn already returned a

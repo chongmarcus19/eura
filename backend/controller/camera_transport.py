@@ -146,6 +146,16 @@ def receive_invocation_frame(controller, frame_bytes: bytes, *, log_tag: str = "
         controller.state.set_verdict(None)
     except Exception:
         logger.debug(f"{prefix}invocation frame: could not clear the stale verdict", exc_info=True)
+
+    # FIRE-AT-FRAME-ARRIVAL (board #470): kick the background reasoner off THIS frame now, so its
+    # considered verdict is ready a beat or two before the user's rating turn instead of only starting
+    # then. Fork-gated + fire-and-forget inside the controller hook; a SEPARATE try because the
+    # head-start is an optimisation and landing the photo is the product — a prewarm miss must not
+    # cost the frame. Ordered AFTER the supersede so it warms for the NEW look, not the cleared one.
+    try:
+        controller.prewarm_reasoner_from_frame()
+    except Exception:
+        logger.debug(f"{prefix}invocation frame: reasoner prewarm-on-frame skipped", exc_info=True)
     return True
 
 
