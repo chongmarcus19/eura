@@ -297,6 +297,11 @@ def _fake_self():
     s = types.SimpleNamespace()
     s.user_id = "test_user"
     s.modality = "voice"
+    # (d2) board #478: the handlers now ask a sibling mixin method for the held reasoner read. Bind
+    # the REAL method rather than stubbing it to "" — with the fork flag off (the default here) it
+    # returns "" through its own gates, so these tests keep exercising real behaviour instead of
+    # acquiring another stub that goes stale the way the _build_coaching_context one did.
+    s._fork_followup_context = lambda ctx, _s=s: ChatHandlersMixin._fork_followup_context(_s, ctx)
     # Y2 (fable review, board #497): _handle_improvement_suggestions now asks the FORK first. Bind
     # the real method rather than stubbing it — with the fork flag off (the default here) it returns
     # None through its own gates and these tests keep exercising the prod path they are about. A
@@ -890,6 +895,11 @@ def _narration_capture_self(monkeypatch):
     s = types.SimpleNamespace()
     s.modality = "voice"
     s.persona_llm = types.SimpleNamespace(analyze_with_text_async=_narrate)
+    # (d2) board #478: the handlers now ask a sibling mixin method for the held reasoner read. Bind
+    # the REAL method rather than stubbing it to "" — with the fork flag off (the default here) it
+    # returns "" through its own gates, so these tests keep exercising real behaviour instead of
+    # acquiring another stub that goes stale the way the _build_coaching_context one did.
+    s._fork_followup_context = lambda ctx, _s=s: ChatHandlersMixin._fork_followup_context(_s, ctx)
 
     async def _bcc(user_input):
         # A DICT, like the real _build_coaching_context (mira_controller). It used to return "",

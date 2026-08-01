@@ -254,6 +254,20 @@ def render_advisor_block(verdict: dict[str, Any] | None) -> str:
 
 # The selection rule that turns the block above from a data dump into coaching's job. Named apart
 # from the renderer because it is the BOUNDARY (#478 Q2) in prompt form, not a projection of data.
+FOLLOW_UP_RULE = (
+    "HOW TO USE THE READ ABOVE — this is a FOLLOW-UP, not a new read:\n"
+    "- You ALREADY gave him this read. Do NOT deliver it again, do not re-rate the outfit, do not "
+    "re-open with the level. He is asking one thing; answer that one thing.\n"
+    "- Answer it FROM the read above. That is what it is for — the colour question from the colour "
+    "line, 'why not?' from what is breaking, 'what about the fit?' from the fit line.\n"
+    "- IF THE READ DOES NOT COVER WHAT HE ASKED, SAY SO AND OFFER ANOTHER LOOK. Do not reason your "
+    "way to an answer about a garment nobody assessed, and do not soften it into a general truth "
+    "about that kind of garment. 'I didn't get a good look at the shoes — show me again?' is the "
+    "right answer and it is not a failure.\n"
+    "- Nothing above is a script. Most of it will not be said."
+)
+
+
 CHOOSE_RULE = (
     "HOW TO USE THE READ ABOVE — this part is YOURS:\n"
     "- START by asking what he actually wanted to know. If he asked something specific, ANSWER THAT "
@@ -269,3 +283,21 @@ CHOOSE_RULE = (
     "or a strength that is not in the read above. The thinking is done — you are choosing and "
     "saying, not re-deciding."
 )
+
+
+def render_followup_context(verdict: dict | None) -> str:
+    """(d2) board #478 Q1 — the held read, rendered for a FOLLOW-UP coaching turn.
+
+    The gap this closes: the verdict is SESSION-LIVED, but chat handlers inject no verdict content at
+    all. So on beat 3 — "why not?", "what about the shoes?" — the fork prompt is active and she has a
+    full structured read sitting in session state, and she answers from nothing. That is not a
+    weaker answer than the rating turn's; it is a DIFFERENT KIND of answer, because a model with no
+    material and a question in front of it produces plausible material.
+
+    Returns "" when there is nothing to hand over, so the caller appends nothing and the turn is
+    exactly today's. Never raises — a follow-up must not die because an artifact was malformed.
+    """
+    block = render_advisor_block(verdict)
+    if not block:
+        return ""
+    return f"\n\nWHAT YOU ALREADY WORKED OUT ABOUT THE OUTFIT HE IS WEARING:\n{block}\n\n{FOLLOW_UP_RULE}\n"

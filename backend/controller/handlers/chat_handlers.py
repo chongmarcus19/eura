@@ -558,6 +558,40 @@ def _purchase_fallback_line(products: list | None) -> str:
 class ChatHandlersMixin:
     """Mixin providing chat/question handler methods for MiraController."""
 
+    def _fork_followup_context(self, coaching_ctx: dict | None) -> str:
+        """(d2) board #478 Q1 — the held reasoner read, for a FOLLOW-UP chat turn.
+
+        The verdict is SESSION-LIVED, but chat handlers have never injected any verdict content. So
+        on beat 3 — "why not?", "what about the shoes?" — the fork prompt was already active and a
+        full structured read was sitting in session state, and she answered from nothing. A model
+        with no material and a question in front of it does not answer worse; it invents.
+
+        Gated exactly like the rating narrator: flag on, verdict present, and the verdict's photo
+        fingerprint matching the frame in hand (#484 Q1), so a read for a previous outfit never
+        answers a question about this one. Returns "" when any gate fails — the turn is then exactly
+        what it is today. Never raises: a follow-up must not die on a malformed artifact.
+        """
+        try:
+            from prompts.eura_coaching_fork import fork_active
+            from prompts.reasoner_advisor import render_followup_context
+
+            from .rating_handlers import _verdict_matches_frame
+
+            if not fork_active(coaching_ctx):
+                return ""
+            ctx = coaching_ctx or {}
+            frame_hash = self._frame_hash() if hasattr(self, "_frame_hash") else None
+            if not _verdict_matches_frame(ctx.get("verdict_frame_hash"), frame_hash):
+                logger.info("[REASONER_FOLLOWUP] skipped | reason=verdict_is_for_another_frame")
+                return ""
+            block = render_followup_context(ctx.get("verdict"))
+            if block:
+                logger.info("[REASONER_FOLLOWUP] held read injected into a chat turn")
+            return block
+        except Exception:
+            logger.debug("fork follow-up context skipped", exc_info=True)
+            return ""
+
     async def _handle_general_chat(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: Greetings, thanks, casual conversation"""
         params = params or {}  # tolerate a None params (mirrors _handle_shop_for_item's guard)
@@ -663,8 +697,12 @@ class ChatHandlersMixin:
             user_context_block=self._get_taste_context_block(),
             coaching_context=coaching_ctx,
         )
+        # (d2): if she has a held read for the outfit he is wearing, hand it over. A follow-up like
+        # "why not?" lands here, and answering it from nothing is where confabulation starts.
+        _held_read = self._fork_followup_context(coaching_ctx)
         user_msg = (
-            f'The user just said: "{user_input[:2000]}"\n\n'
+            f'The user just said: "{user_input[:2000]}"\n'
+            f"{_held_read}\n"
             "Respond naturally and briefly (1 sentence max).\n"
             "- If they're asking about themselves (their name, who they are, "
             "what you remember about them): answer from the known_facts block "
@@ -806,9 +844,13 @@ Top colors: {color_summary}.
                 user_context_block=combined_context,
                 coaching_context=coaching_ctx,
             )
+            # (d2): the held read, when there is one for the frame in hand. "what about the shoes?"
+            # classifies as a fashion question — and it is exactly the turn that used to invent.
+            _held_read = self._fork_followup_context(coaching_ctx)
             if needs_closet:
                 user_msg = (
-                    f'The user asked: "{user_input[:2000]}"\n\n'
+                    f'The user asked: "{user_input[:2000]}"\n'
+                    f"{_held_read}\n"
                     "Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). "
                     "Focus on practical, actionable tips.\n"
                     "When relevant, reference what's actually in their closet \u2014 suggest pairings with items they own, or note gaps they could fill.\n"
@@ -817,7 +859,8 @@ Top colors: {color_summary}.
                 )
             else:
                 user_msg = (
-                    f'The user asked: "{user_input[:2000]}"\n\n'
+                    f'The user asked: "{user_input[:2000]}"\n'
+                    f"{_held_read}\n"
                     "Provide helpful, accurate fashion advice. Be conversational and concise (2-4 sentences). "
                     "Focus on practical, actionable tips.\n\n"
                     "Your response:"
