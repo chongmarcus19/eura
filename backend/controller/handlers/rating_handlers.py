@@ -17,6 +17,7 @@ from controller.response_formatter import (
 )
 from controller.session_state import ConversationFlow
 from methods.rating import score_outfit_from_photo
+from prompts.reasoner_advisor import CHOOSE_RULE, render_advisor_block
 
 logger = logging.getLogger(__name__)
 
@@ -70,9 +71,21 @@ def _build_fork_rating_user_msg(
     analysis_mode: bool,
     occasion_known: bool,
 ) -> str | None:
-    """Slice 3A + amendment (board #383/#384/#388; amended #394 §6 / #405): the FORK rating narrator's
-    user message. She VOICES the reasoner's handed verdict — a LEVEL IN WORDS (from the disposition),
-    the why, and the ONE ranked fix — and NEVER speaks a numeric score.
+    """Slice 3A + amendments (board #383/#384/#388; amended #394 §6 / #405; (d) at #476/#477/#478):
+    the FORK rating narrator's user message. She VOICES the reasoner's read — a LEVEL IN WORDS (from
+    the disposition) plus the structured reasoning behind it — and NEVER speaks a numeric score.
+
+    (d) REASONER-AS-ADVISOR: this used to project FIVE scalars out of the artifact (disposition,
+    judgment, whats_carrying_it, fixes[0].fix, situation.bridge) and hand coaching one pre-chosen
+    sentence — so a user who asked about something else got the pre-chosen sentence anyway. Now
+    render_advisor_block carries B's mechanical read, the situation occasion read and C's taste read
+    with its RANKED fixes, and CHOOSE_RULE hands coaching the choice: coaching is the only layer
+    holding conversation history, taste identity and his actual words. The BOUNDARY is CD-ratified at
+    #478 Q2 — the reasoner owns the substance (level, break existence/severity, occasion read, fix
+    content, no fabrication), coaching owns the delivery (what leads, how much, wording, whether to
+    name an alternative). This EVOLVES #438 rather than undoing it: the voice, density and persona
+    still coach exactly like prod. The GUARDS below are unchanged — a malformed or occasion-stale
+    verdict still returns None and the caller keeps the prod message.
 
     Amendment: the score is dropped from speech. It is not merely unstylist-like (#394 §6) — it is
     unreliable, ~3 points of run-to-run noise on a 10-point scale (#404), so a spoken number is a
@@ -100,17 +113,12 @@ def _build_fork_rating_user_msg(
     _cur_occasion = occasion if occasion_known else None
     if ((verdict.get("subject") or {}).get("occasion")) != _cur_occasion:
         return None
-    vb = verdict.get("verdict_block") or {}
     fb = verdict.get("fit_block") or {}
-    inner = vb.get("verdict") or {}
-    strength = (vb.get("whats_carrying_it") or "").strip()
-    breaks = vb.get("breaks") or []
     fixes = fb.get("fixes") or []
 
-    why = (inner.get("judgment") or "").strip()
-    if not why and breaks:
-        b0 = breaks[0] if isinstance(breaks[0], dict) else {}
-        why = (b0.get("what") or "").strip()  # provisional until Cluster R supplies the real why (#405)
+    # (d): the READ itself — B's judgment, whats_carrying_it, the mechanics, the breaks — is no longer
+    # hand-picked into scalars here. render_advisor_block carries all of it and coaching chooses; what
+    # stays local is only what the GUARDS below key on (the top fix, the situation signal).
     handed_fix = ""
     if fixes:
         top = fixes[0] if isinstance(fixes[0], dict) else {}
@@ -127,7 +135,6 @@ def _build_fork_rating_user_msg(
     occasion_driven = occasion_fit in ("borderline", "off", "conditional")
     if occasion_driven and bridge and not handed_fix:
         handed_fix = bridge
-        why = why or what_clashes
 
     # LEVEL IN WORDS from the three ruled branches (#394 §6). No number, ever.
     level_map = {
@@ -166,8 +173,7 @@ def _build_fork_rating_user_msg(
             extra = ""
         body = (
             f"{level_line}\n"
-            f"- LEAD with what's carrying it (this is the top of the scale): {strength[:200]}\n"
-            f"- Why it works: {why[:250]}"
+            "- LEAD with what's carrying it (this is the top of the scale)."
             f"{extra}\n"
             "- Do NOT invent a problem. Agreement is the correct answer here."
         )
@@ -178,21 +184,38 @@ def _build_fork_rating_user_msg(
             return None  # F5 (fable): occasion-driven no/almost with NOTHING to voice (blank bridge AND
             # blank clashes) is malformed -> prod fallback, not "be direct" with zero content to fabricate from
         if handed_fix:
+            # DEFAULT, not instruction. Behaviour sim (ADVISOR_PREDICTION axis 1): phrased as the fix
+            # to voice, this line sits above the read and outranks it — asked "am I warm enough", she
+            # voiced the hem fix and never touched the layering read that answered the question. The
+            # fixes are still the reasoner's; which one, and whether the answer is a fix at all when
+            # he asked something else, is coaching's (#478 Q2).
             fix_line = (
-                "- The ONE fix to hand him — ALREADY CHOSEN. Voice it; do not pick a different one or add a "
-                f"second: {handed_fix[:200]}"
+                "- The fixes below are ALREADY CHOSEN and RANKED by the brain: do not invent a different "
+                "one and never stack two. If his question does not point somewhere else in the read, the "
+                f"one to voice is the top-ranked: {handed_fix[:200]}"
             )
         else:  # occasion 'off' with nothing that bridges it — voice the mismatch, invent no garment fix
             fix_line = (
                 f"- The OCCASION is the issue, not the clothes: {what_clashes[:200]}. Be direct and kind; "
                 "do NOT invent a garment fix — the outfit itself is fine."
             )
-        body = (
-            f"{level_line}\n"
-            f"- Why (voice this reason, don't compute your own): {(why or what_clashes)[:250]}\n"
-            f"- What's carrying it: {strength[:200]}\n"
-            f"{fix_line}"
-        )
+        body = f"{level_line}\n{fix_line}"
+
+    # (d) REASONER-AS-ADVISOR (board #476/#477/#478): the full structured reasoning — B's mechanical
+    # read, the situation occasion read, C's taste read with its RANKED fixes — instead of the five
+    # scalars this narrator used to project. Coaching holds the conversation history, the taste
+    # identity and his actual words, so coaching chooses what to lead with; the reasoner still owns
+    # the substance (#478 Q2 boundary, rendered as CHOOSE_RULE). Empty block (a verdict carrying
+    # nothing renderable) keeps the branch body alone rather than emitting a hollow header.
+    advisor = render_advisor_block(verdict)
+    if not advisor:
+        # Nothing renderable at all — a 'yes' whose verdict_block and fit_block are both empty passes
+        # every guard above and would instruct her to "lead with what's carrying it" without ever
+        # naming it, i.e. invent one. Prod fallback instead; the fork never degrades below prod.
+        # (Unreachable for almost/no: those guards already require a fix or a clash, both of which
+        # render.)
+        return None
+    body = f"{body}\n\n{advisor}\n\n{CHOOSE_RULE}"
 
     occasion_rule = ""
     if occasion_known:
@@ -205,15 +228,18 @@ def _build_fork_rating_user_msg(
     return (
         f'User said: "{user_input[:400]}"\n'
         f"Occasion context: {occasion}\n\n"
-        "THE VERDICT — voice it, do not re-derive it:\n"
+        "THE REASONER'S READ — the thinking is already done. You are the voice, not the judge:\n"
         f"{body}\n\n"
         f"{length_hint}\n"
         "STRICT RULES:\n"
         "- NEVER speak a numeric score, a digit, or a rating number. Convey the level in words only.\n"
-        "- The verdict above is ANALYTICAL prose. Do NOT parrot its wording and do NOT use clinical or "
-        "schema vocabulary ('execution', 'proportion', 'silhouette_balance', 'formality_alignment'). Say "
-        "it the way Eura would to a friend.\n"
-        "- Voice the handed level, reason and fix. Do not compute your own or add a second fix.\n"
+        "- The read above is ANALYTICAL prose. Do NOT parrot its wording and do NOT use clinical or "
+        "schema vocabulary ('execution', 'silhouette_balance', 'formality_alignment', 'occasion fit', "
+        "'mechanical read', 'minor'/'major', 'on-lane'). Naming a mechanic in plain English is fine — "
+        "'the proportions are off', 'the layering is thin' — but never as a label with a status "
+        "attached. Say it the way Eura would to a friend.\n"
+        "- Say ONE thing about the outfit. You are choosing from the read, not summarising it — a spoken "
+        "list is a failure even when every item on it is true.\n"
         "- Never say 'what's working here' or 'the weak spot' — template leakage.\n"
         f"{occasion_rule}"
         "- Respond as Eura, plain text, no preamble, no quotes."

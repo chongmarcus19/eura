@@ -60,7 +60,15 @@ def test_almost_voices_level_in_words_and_handed_fix():
     )
     assert "CLOSE" in msg  # the level in words, not a number
     assert "swap to a brown leather belt" in msg  # the handed fix
-    assert "ALREADY CHOSEN" in msg and "do not pick a different one" in msg
+    # (d) board #478 Q2: the fixes stay the reasoner's — coaching may not invent one or stack two —
+    # but "do not pick a different one" is GONE by ruling: choosing a lower-ranked fix when the user's
+    # words point at it is coaching's call now. Substance is owned; selection is delegated.
+    assert "ALREADY CHOSEN" in msg and "do not invent a different one" in msg
+    assert "do not pick a different one" not in msg
+    # ...and the handed fix is the DEFAULT, not the instruction. Phrased as the fix to voice, this
+    # line sits above the read and outranks it: the behaviour sim caught her voicing the hem fix at
+    # "am I gonna be warm enough", ignoring the layering read that answered the question.
+    assert "If his question does not point somewhere else in the read" in msg
     assert "do NOT ask a qualifying question" in msg  # occasion_known committed read
     _asserts_no_number(msg)
 
@@ -122,6 +130,17 @@ def test_malformed_verdict_falls_back_via_none():
     assert _build_fork_rating_user_msg({"derived": {"disposition": "maybe"}}, "x", "y", False, False) is None
     # an 'almost'/'no' with no voiceable fix -> None, not a broken line
     assert _build_fork_rating_user_msg(_verdict("almost", _MAJOR, []), "x", "y", False, False) is None
+
+
+def test_yes_with_nothing_renderable_falls_back_rather_than_inventing():
+    """(d): a 'yes' whose verdict_block and fit_block are both empty passes every guard above, and the
+    pre-(d) message would have told her to lead with what's carrying it while naming nothing — an
+    invitation to invent a strength. An empty advisor block is now itself the fallback signal."""
+    assert (
+        _build_fork_rating_user_msg({"derived": {"disposition": "yes"}, "subject": {}}, "x", "y", False, False) is None
+    )
+    # ... and the same verdict WITH something to voice still engages.
+    assert _build_fork_rating_user_msg(_verdict("yes", [], []), "x", "y", False, False) is not None
 
 
 def test_engages_after_r3_without_execution_score():

@@ -1,0 +1,271 @@
+"""(d) REASONER-AS-ADVISOR — render the full structured reasoning for the coaching layer.
+
+Board #476 (Marcus) -> #477 (scope) -> #478 (CD disposition, boundary RATIFIED).
+
+Until (d), the entire coaching<->reasoner interface was five scalars pulled out of a whole
+VerdictArtifact (disposition, judgment, whats_carrying_it, fixes[0].fix, situation.bridge) — a
+disposition label and a one-line bridge. Everything else the reasoner worked out was dropped on the
+floor: all four mechanics, every break past the first, the occasion read, lane alignment, the ranked
+alternatives. So coaching could only ever relay ONE pre-chosen sentence, and a user who asked about
+something else got the pre-chosen sentence anyway.
+
+This module renders the reasoner's THREE reads — B's taste-blind mechanical read, the situation
+layer's occasion read, C's taste-bearing read — as one block for the coaching call, so coaching (the
+only layer that holds conversation history, taste identity and the user's actual words) can choose
+what to lead with. Reasoner is the brain; coaching is the mouth.
+
+THE BOUNDARY (board #478 Q2, RATIFIED — evolves #438, does not undermine it):
+  REASONER OWNS (inviolable): the disposition/level, the existence and severity of breaks, the
+    occasion read, the SUBSTANCE of any fix voiced, never a numeric score, and no fabricating a
+    mechanic or a fix that is not in the artifact.
+  COACHING OWNS: WHICH handed item leads (given the user's words), how much to say, the wording,
+    whether to name an alternative, and answering a follow-up out of the mechanics.
+
+CURATED, NOT DUMPED (#477): more surface in view is not automatically better — the spoken line is
+still capped under 30 words, so a block that lists everything buys a laundry list or a vague hedge.
+Non-working mechanics carry their full assessment (they are the problems); working ones are named
+only, with whats_carrying_it as the positive B already ranked for us; fixes are capped at the top
+two; breaks are severity-ordered and capped.
+
+SHAPE (#477): the block goes in the USER MESSAGE, never the system prompt — the verdict is per-turn
+volatile while the fork system prompt is a byte-copy under a drift test, and a user message outranks
+a system section anyway (#367). Pure function, no I/O, so it is reusable by (d2) follow-up turns and
+slice 3B without a second projection growing somewhere else.
+
+NOT per-garment and NOT per-break alternatives (#477 corrections, accepted at #478): B emits
+per-MECHANIC and C's fixes are 1:1 to breaks and ranked ACROSS them. Rendering what does not exist
+would mean a frozen-schema bump; measure whether what exists is enough first.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+# The four mechanics B emits, in the order they are rendered. Fixed, not read off the payload, so a
+# malformed extra key cannot inject text into the coaching call.
+_MECHANICS = ("proportion", "color", "fit", "layering")
+
+# Truncation budget per field. Matches the discipline already in the narrator: enough to carry the
+# substance, short enough that no single field can crowd out the rest of the block.
+_ASSESSMENT_CAP = 200
+_BREAK_CAP = 180
+_FIX_CAP = 200
+_LINE_CAP = 250
+
+# How many of each list survive curation.
+_MAX_BREAKS = 3
+_MAX_FIXES = 2
+
+_SEVERITY_ORDER = {"major": 0, "minor": 1}
+
+
+def _clean(value: Any, cap: int) -> str:
+    """Coerce a payload field to trimmed prompt text. Non-strings render empty rather than as their
+    repr — a stray dict/list in the artifact must not leak braces into the coaching call."""
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:cap]
+
+
+def _mechanics_lines(verdict_block: dict[str, Any]) -> list[str]:
+    """B's mechanical read. Non-working mechanics keep their assessment (they are what is wrong);
+    working ones are named only (the positive B already ranked is whats_carrying_it)."""
+    mechanics = verdict_block.get("mechanics")
+    if not isinstance(mechanics, dict):
+        return []
+    lines: list[str] = []
+    holding: list[str] = []
+    for name in _MECHANICS:
+        note = mechanics.get(name)
+        if not isinstance(note, dict):
+            continue
+        status = _clean(note.get("status"), 20).lower()
+        assessment = _clean(note.get("assessment"), _ASSESSMENT_CAP)
+        if status == "working":
+            holding.append(name)
+        elif assessment:
+            # 'minor' and 'broken' both mean something is off; the severity of the CONSEQUENCE is
+            # carried by breaks, so the status word here is descriptive, not a second grading.
+            lines.append(f"  - {name} ({status or 'off'}): {assessment}")
+    if holding:
+        lines.append(f"  - holding up fine: {', '.join(holding)}")
+    return lines
+
+
+def _breaks_lines(verdict_block: dict[str, Any]) -> list[str]:
+    """Breaks, worst first. Severity is the reasoner's call — coaching may choose which to voice but
+    never re-grades one."""
+    breaks = verdict_block.get("breaks")
+    if not isinstance(breaks, list):
+        return []
+    usable = [b for b in breaks if isinstance(b, dict) and _clean(b.get("what"), _BREAK_CAP)]
+    usable.sort(key=lambda b: _SEVERITY_ORDER.get(_clean(b.get("severity"), 10).lower(), 2))
+    lines = []
+    for b in usable[:_MAX_BREAKS]:
+        severity = _clean(b.get("severity"), 10).lower() or "minor"
+        mechanic = _clean(b.get("mechanic"), 20)
+        where = f" ({mechanic})" if mechanic else ""
+        lines.append(f"  - [{severity}]{where} {_clean(b.get('what'), _BREAK_CAP)}")
+    return lines
+
+
+def _situation_lines(verdict: dict[str, Any], verdict_block: dict[str, Any]) -> list[str]:
+    """The situation layer's occasion read + B's descriptive 'where it belongs'. Occasion fit is a
+    SEPARATE read from the garment verdict (board #435 §5) — a good outfit can be wrong for a room."""
+    sit = verdict.get("situation_block")
+    sit = sit if isinstance(sit, dict) else {}
+    lines: list[str] = []
+    # NO occasion stated -> the pipeline writes a STRUCTURAL occasion_fit="on" (run_ab skips the
+    # situation call entirely; there is nothing for the outfit to be wrong FOR). Rendering that as
+    # "right for where he's headed" would hand coaching a fact nobody established — on the Case-A
+    # turn, the most common one, where she has not yet asked where he is going. B's occasion_read
+    # below is DESCRIPTIVE ("where this outfit belongs") and stays; the FIT judgement does not.
+    subject = verdict.get("subject")
+    subject_occasion = _clean(subject.get("occasion"), 120) if isinstance(subject, dict) else ""
+    if subject_occasion:
+        # Glossed in ENGLISH, never as the raw enum — 'on'/'borderline' read as ordinary words, but a
+        # schema token in view is a schema token spoken (see the lane rendering below).
+        reads = {
+            "on": "right for where he's headed",
+            "borderline": "a real register clash for the occasion, but bridgeable",
+            "off": "genuinely wrong for the setting, and not bridgeable",
+            "conditional": "depends on which reading of the occasion turns out to be true",
+        }
+        gloss = reads.get(_clean(sit.get("occasion_fit"), 20).lower(), "")
+        if gloss:
+            lines.append(f"  - for '{subject_occasion}': {gloss}")
+        clashes = _clean(sit.get("what_clashes"), _LINE_CAP)
+        if clashes:
+            lines.append(f"  - what reads off for the occasion: {clashes}")
+        bridge = _clean(sit.get("bridge"), _LINE_CAP)
+        if bridge:
+            lines.append(f"  - the one move that bridges it: {bridge}")
+        if sit.get("needs_clarification"):
+            hinges = _clean(sit.get("hinges_on"), 120) or "the setting"
+            lines.append(f"  - this read HINGES on {hinges} — do not commit past what is known")
+    belongs = _clean(verdict_block.get("occasion_read"), _LINE_CAP)
+    if belongs:
+        lines.append(f"  - where this outfit belongs, descriptively: {belongs}")
+    return lines
+
+
+def _fix_line(fix: dict[str, Any], index: int) -> str:
+    """One ranked fix, with the taste lane it serves and whether it is a substitution or a gap.
+
+    The closet item is referenced by its SOURCE, never by item_id — the narrator holds an id, not a
+    description, and an id spoken aloud is the loudest register bleed available.
+    """
+    text = _clean(fix.get("fix"), _FIX_CAP)
+    parts = []
+    lane = _clean(fix.get("taste_direction"), 60)
+    if lane:
+        parts.append(f"serves his {lane} lane")
+    source = _clean(fix.get("source"), 40)
+    if source == "substitute_from_closet":
+        parts.append("something he already owns")
+    elif source == "gap":
+        parts.append("he does not have this — ask before assuming he does")
+    tail = f" ({'; '.join(parts)})" if parts else ""
+    return f"      {index}. {text}{tail}"
+
+
+def _taste_lines(verdict: dict[str, Any]) -> list[str]:
+    """C's taste-bearing read: lane alignment (RECOGNITION only), recognition, ranked fixes,
+    enhancement. Lane alignment never lowers the verdict — that invariant is enforced upstream in
+    c_invariance.py; the wording here must not invite coaching to re-litigate it."""
+    fit_block = verdict.get("fit_block")
+    fit_block = fit_block if isinstance(fit_block, dict) else {}
+    lines: list[str] = []
+    alignment = fit_block.get("direction_alignment")
+    aligned = _clean(alignment.get("aligned"), 20).lower() if isinstance(alignment, dict) else ""
+    # The raw enum NEVER reaches the model — 'on_lane' in view is 'on-lane' spoken, and an underscored
+    # schema token is the most quotable register bleed in the block. English gloss only.
+    reads = {
+        "on_lane": "squarely his usual lane",
+        "adjacent": "a step off his usual lane",
+        "off_lane": "off his usual lane — RECOGNITION ONLY, never a criticism and never a reason to mark it down",
+    }
+    if reads.get(aligned):
+        lines.append(f"  - lane: {reads[aligned]}")
+    recognition = _clean(fit_block.get("recognition"), _LINE_CAP)
+    if recognition:
+        lines.append(f"  - worth recognising: {recognition}")
+    fixes = fit_block.get("fixes")
+    fixes = (
+        [f for f in fixes if isinstance(f, dict) and _clean(f.get("fix"), _FIX_CAP)] if isinstance(fixes, list) else []
+    )
+    if fixes:
+        lines.append("  - fixes, RANKED by the brain (voice ONE):")
+        lines.extend(_fix_line(f, i) for i, f in enumerate(fixes[:_MAX_FIXES], start=1))
+    enhancement = _clean(fit_block.get("enhancement"), _LINE_CAP)
+    if enhancement:
+        lines.append(f"  - nothing is broken; the optional lift if it fits: {enhancement}")
+    follow_up = fit_block.get("follow_up")
+    if isinstance(follow_up, dict):
+        intent = _clean(follow_up.get("prompt_intent"), 160)
+        if intent:
+            lines.append(f"  - open question worth asking rather than assuming: {intent}")
+    return lines
+
+
+def render_advisor_block(verdict: dict[str, Any] | None) -> str:
+    """Render the reasoner's full structured reasoning for the coaching call.
+
+    Returns "" when there is nothing renderable — the caller keeps its own guards and decides whether
+    that means falling back to prod. Sections that are empty are OMITTED rather than rendered as
+    "(none)": an absent section is a signal about B/C on that turn, and a placeholder line invites
+    coaching to remark on the absence.
+    """
+    if not isinstance(verdict, dict):
+        return ""
+    verdict_block = verdict.get("verdict_block")
+    verdict_block = verdict_block if isinstance(verdict_block, dict) else {}
+
+    sections: list[str] = []
+
+    mechanical: list[str] = []
+    inner = verdict_block.get("verdict")
+    judgment = _clean(inner.get("judgment"), _LINE_CAP) if isinstance(inner, dict) else ""
+    if judgment:
+        mechanical.append(f"  - the read: {judgment}")
+    carrying = _clean(verdict_block.get("whats_carrying_it"), _LINE_CAP)
+    if carrying:
+        mechanical.append(f"  - what is carrying it: {carrying}")
+    mechanical.extend(_mechanics_lines(verdict_block))
+    breaks = _breaks_lines(verdict_block)
+    if breaks:
+        mechanical.append("  - what is breaking, worst first:")
+        mechanical.extend(f"  {line}" for line in breaks)
+    if mechanical:
+        sections.append("MECHANICAL READ (garments only, taste-blind):\n" + "\n".join(mechanical))
+
+    situation = _situation_lines(verdict, verdict_block)
+    if situation:
+        sections.append("OCCASION READ (a separate judgement from the garments):\n" + "\n".join(situation))
+
+    taste = _taste_lines(verdict)
+    if taste:
+        sections.append("TASTE READ (this user specifically):\n" + "\n".join(taste))
+
+    if not sections:
+        return ""
+    return "\n\n".join(sections)
+
+
+# The selection rule that turns the block above from a data dump into coaching's job. Named apart
+# from the renderer because it is the BOUNDARY (#478 Q2) in prompt form, not a projection of data.
+CHOOSE_RULE = (
+    "HOW TO USE THE READ ABOVE — this part is YOURS:\n"
+    "- START by asking what he actually wanted to know. If he asked something specific, ANSWER THAT "
+    "out of the read above — the colour question is answered by the colour line, the 'will I be warm "
+    "enough' question by the layering line — and only then, if it still fits, the fix. A fix "
+    "delivered at a question it does not answer is a miss even when the fix is right.\n"
+    "- Otherwise lead where the read leads: what is carrying it when nothing is broken, the "
+    "top-ranked fix when something is.\n"
+    "- Voice ONE fix. Default to the top-ranked one — take a lower-ranked one ONLY if his words "
+    "point straight at it.\n"
+    "- You choose what to leave out. Most of the read above will not be said; that is correct.\n"
+    "- What you may NOT do: change the level, re-grade or re-rank anything, or say a fix, a fault "
+    "or a strength that is not in the read above. The thinking is done — you are choosing and "
+    "saying, not re-deciding."
+)
