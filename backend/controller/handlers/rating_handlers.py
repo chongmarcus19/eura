@@ -617,6 +617,20 @@ class RatingHandlersMixin:
             # === OCCASION RESOLUTION (must run BEFORE deep-read check) ===
             occasion, user_provided_occasion = self._resolve_occasion(params)
 
+            # === DEFER-AND-ASK (c1, board #467c) ===
+            # If the reasoner's held verdict is CONDITIONAL (situation.needs_clarification — the outfit
+            # is right for one reading of the occasion and wrong for another; e.g. green_linen for "a
+            # night out": fine at a beach bar, underdressed at a cocktail lounge), don't commit a
+            # verdict — ASK the venue question and defer. The answer routes back
+            # (pending_clarification='rating_venue') with a refined occasion, which the re-warm gate
+            # re-runs the reasoner for, so C can give the venue-tailored fix. Checked here so it covers
+            # BOTH the deep-read cache-hit path and the main path with one gate.
+            _venue_gate = await self._venue_clarification_gate(
+                user_input, occasion, user_provided_occasion, analysis_mode
+            )
+            if _venue_gate is not None:
+                return _venue_gate
+
             # === DEEP-READ CONSUMPTION PATH (reviewer C1 + R4) ===
             # If the parallel/pre-emptive architecture's background scoring
             # already completed and matches the current frame + occasion,
@@ -819,6 +833,89 @@ class RatingHandlersMixin:
             "response": response_text,
             "data": {"partial_read": True, "deep_scoring_pending": True},
         }
+
+    async def _venue_clarification_gate(
+        self, user_input: str, occasion: str, occasion_known: bool, analysis_mode: bool
+    ) -> dict | None:
+        """Defer-and-ask for a CONDITIONAL occasion read (c1, board #467c).
+
+        When the reasoner's held verdict carries situation.needs_clarification — the outfit is right
+        for one reading of the stated occasion and wrong for another (green_linen for "a night out":
+        fine at a beach bar, underdressed at an upscale lounge) — she should NOT commit a verdict.
+        She voices a brief positive + the situation's own clarifying_question, and defers: the answer
+        routes back via pending_clarification='rating_venue' with a refined occasion, which the
+        existing re-warm gate re-runs the reasoner for (so C gives the venue-tailored fix).
+
+        Returns the clarification response dict, or None when defer-and-ask does not apply (fork off /
+        no verdict / not conditional / verdict computed for a different occasion / already asked this
+        frame / no question to ask). None -> the caller proceeds with the normal read.
+        """
+        from prompts.eura_coaching_fork import coaching_fork_enabled
+
+        if not coaching_fork_enabled():
+            return None
+        verdict = self.state.get_verdict()
+        if not isinstance(verdict, dict):
+            return None
+        sit = verdict.get("situation_block") or {}
+        if not sit.get("needs_clarification"):
+            return None
+        # Only defer on a verdict computed for THIS occasion (F2-style identity), so a stale
+        # conditional verdict from a prior occasion can't trigger the wrong question.
+        _cur = occasion if occasion_known else None
+        if ((verdict.get("subject") or {}).get("occasion")) != _cur:
+            return None
+        clarifying_q = (sit.get("clarifying_question") or "").strip()
+        if not clarifying_q:
+            return None  # nothing to ask -> fall through to the normal conditional read (voices the bridge)
+        # Never ask twice for the same frame — a stubbornly-conditional read must not loop the ask.
+        fh = self._frame_hash()
+        if fh and self.fsm is not None and self.fsm.in_session_state.get("venue_asked_frame") == fh:
+            return None
+
+        from controller.eura_persona import get_system_prompt
+
+        try:
+            coaching_ctx = await self._build_coaching_context(user_input)
+            system_msg = get_system_prompt(
+                "rating",
+                self.modality,
+                user_context_block=self._get_taste_context_block(),
+                coaching_context=coaching_ctx,
+            )
+            hinges = (sit.get("hinges_on") or "the setting").strip()
+            gate_prompt = (
+                f'User said: "{user_input[:400]}"\n'
+                f"The outfit is genuinely good, but whether it fits '{occasion}' DEPENDS on {hinges}. "
+                "Give a SHORT warm positive about the outfit (under 12 words), then ask this ONE "
+                f'clarifying question in your own voice: "{clarifying_q}". Do NOT give a verdict, a '
+                "level, or a score yet — the real read comes after they answer. 2 sentences max, "
+                "under 30 words total."
+            )
+            result = await self.persona_llm.analyze_with_text_async(
+                prompt=gate_prompt, max_tokens=90, temperature=0.7, system_message=system_msg
+            )
+            response_text = (result.get("response", "") if isinstance(result, dict) else str(result)).strip().strip('"')
+            if not response_text or len(response_text) < 8:
+                response_text = f"Love the look — {clarifying_q}"
+        except Exception as e:
+            logger.warning(f"Venue clarification narration failed, using fallback question: {e}")
+            response_text = f"Love the look — {clarifying_q}"
+
+        # Route the answer back to rating with the ORIGINAL (conditional) occasion + resume flags.
+        # clarification._handle_clarification_response('rating_venue') refines the occasion with the
+        # answer, and _rate_or_analyze_outfit's re-warm gate re-runs the reasoner for it.
+        self.state.pending_clarification = "rating_venue"
+        self.state.original_request = user_input
+        self.state.clarification_context = {
+            "occasion": occasion,
+            "resume_handler": "rating",
+            "resume_analysis_mode": analysis_mode,
+        }
+        if fh and self.fsm is not None:
+            self.fsm.in_session_state["venue_asked_frame"] = fh
+        self.state.set_flow(ConversationFlow.RATING)
+        return {"response": response_text, "data": {"awaiting": "rating_venue", "type": "clarification"}}
 
     async def _ask_rating_occasion_gate(self, user_input: str, params: dict, analysis_mode: bool) -> dict:
         """Camera-on rating gate: partial read + occasion question.

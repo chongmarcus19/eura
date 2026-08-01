@@ -35,6 +35,16 @@ class ClarificationMixin:
             ],
             "priority": 0,
         },
+        "rating_venue": {
+            # c1 (board #467c): populated at runtime by the venue-clarification gate — the question is
+            # the situation stage's own clarifying_question ("casual bar or somewhere with a dress
+            # code?"). Defaults here are the fallback if that question is missing.
+            "questions": [
+                "Where's this for — casual or somewhere with a dress code?",
+                "What kind of place are you headed to?",
+            ],
+            "priority": 0,
+        },
         "occasion": {
             "questions": [
                 "What's the occasion?",
@@ -248,6 +258,17 @@ class ClarificationMixin:
             if self.fsm is not None:
                 self.fsm.occasion = occasion
             logger.info(f"Rating occasion captured: {occasion}")
+        elif field == "rating_venue":
+            # c1 (board #467c): the reasoner asked a venue-formality question because the read was
+            # CONDITIONAL for the stated occasion. REFINE the original occasion with the answer
+            # (e.g. "a night out" + "a cocktail bar") so the re-warm gate re-runs situation + C for
+            # the specific setting — the read stops being conditional and C gives the tailored fix.
+            original_occasion = (existing_params.get("occasion") or "casual").strip()
+            answer = user_input.strip()
+            existing_params["occasion"] = f"{original_occasion} — {answer}" if answer else original_occasion
+            if self.fsm is not None:
+                self.fsm.occasion = existing_params["occasion"]
+            logger.info(f"Rating venue captured -> occasion refined to: {existing_params['occasion']}")
 
         # Clear clarification state
         self.state.pending_clarification = None
