@@ -17,12 +17,16 @@ pipeline can be unit-tested without a network.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from services.fashion.rejection_lexicon import rejected_names
 from services.mart.harness.domains import (
+    _alnum_phrase,
+    _matches_name_set,
     classify_domain,
     classify_source,
     domain_of,
@@ -30,6 +34,8 @@ from services.mart.harness.domains import (
     normalize_tokens,
     parse_price,
 )
+
+logger = logging.getLogger(__name__)
 
 # A search function: (query, brands, max_results, start, max_price=None) -> raw rows.
 # max_price is an optional budget cap honored at the source. Defaults to the real
@@ -642,7 +648,57 @@ def _source_class(p: Any) -> str:
     return classify_source(_src_of(p), _url_of(p), _brand_of(p), _title_of(p))
 
 
-def _retailer_rank(p: Any) -> int:
+def _brand_price_min(p: Any) -> float | None:
+    """The curated graph's ENTRY price for this product's brand, or None when the brand is
+    off-graph / unpriced.
+
+    Resolves the brand for itself rather than reading `p.brand`, because inside the engine the
+    brand is still SerpAPI's raw retailer-as-brand value — `runner.run_spec` only rewrites it via
+    `resolve_brand` AFTER the engine returns. Reading `p.brand` here would look up "Huckberry"
+    instead of "Taylor Stitch" and silently never match.
+    """
+    try:
+        from services.fashion.brand_graph import _normalize_lookup_key, get_brand_graph
+        from services.mart.harness.brands import resolve_brand
+
+        g = get_brand_graph()
+        key = _normalize_lookup_key(resolve_brand(p))
+        rec = g.brands.get(key) or g.brands.get(g.aliases.get(key, ""))
+        pmin = (rec or {}).get("price_min")
+        return float(pmin) if isinstance(pmin, (int, float)) else None
+    except Exception:  # graph optional throughout this module; degrade to "no lift"
+        return None
+
+
+def _lift_discount_rank(p: Any, ceiling: float | None) -> bool:
+    """Marcus D1 — should this discount-tier product SKIP its demotion for this user?
+
+    "A stylist does not lead with Nordstrom Rack, but a user on a tight budget should not have
+    quality product hidden from them." So the demote lifts exactly when the off-price listing is
+    the user's only route to the brand:
+
+      1. the user's ceiling sits at or below the brand's ENTRY price (they cannot reach it at full
+         price — this is the condition Marcus stated), AND
+      2. the listing itself is within the ceiling (otherwise a $340 Rack item gets promoted for an
+         $80 user, which inverts the rationale), AND
+      3. the brand is on the curated graph with a real price and the product carries a real price.
+         Off-graph or unpriced -> NO lift. A missing price must never read as affordable.
+
+    Condition 2 is belt-and-braces rather than a hole being plugged: `need_generator` stamps
+    `constraints["budget_max"]`, so `_apply_constraint_filter` already drops over-budget items. But
+    that filter has a `min_results=3` backfill that re-admits the cheapest violations, and a
+    promotion rule must not depend on an upstream filter with a documented hole.
+    """
+    if ceiling is None:
+        return False
+    price = p.get("price_amount") if isinstance(p, dict) else getattr(p, "price_amount", None)
+    if not isinstance(price, (int, float)) or price > ceiling:
+        return False
+    entry = _brand_price_min(p)
+    return entry is not None and ceiling <= entry
+
+
+def _retailer_rank(p: Any, *, lift: bool = False) -> int:
     """CD #210/#212/#233/#240 retailer/source-quality DEMOTION: prefer brand-direct / clean
     retailers, then value/outlet lines, then curated resale, then mixed marketplaces. 0 =
     clean, 1 = value / outlet-factory line, 2 = curated resale (Grailed/The RealReal —
@@ -650,18 +706,32 @@ def _retailer_rank(p: Any) -> int:
     (amazon/etsy/...), 4 = low_credibility (real-but-untrusted retailers / SHEIN — demoted
     below marketplace, NEVER dropped; CD Pass A), 5 = junk resale / junk (floor-backfill only;
     junk resale is dropped upstream by `_apply_source_quality`). A tie-break BELOW taste;
-    never itself a drop."""
-    if _OUTLET_RE.search(_src_of(p)):  # 'Banana Republic Factory', '... Outlet' — discount line
-        return 1
+    never itself a drop.
+
+    R3 Pass B (Step 15): `outlet`, `off_price` and `mass` are now real `classify_source` tiers and
+    share rank 1 — the discount band. Before this they were rank 0, i.e. Kohl's sorted level with
+    taylorstitch.com, which is Problem 10. `lift` (Marcus D1) suppresses that demotion for a user
+    the discount listing genuinely serves; the caller decides, via `_lift_discount_rank`."""
+    cls = _source_class(p)
+    discount = cls in ("outlet", "off_price", "mass")
+    if discount and lift:
+        return 0  # D1: the user can't reach this brand at full price — don't hide the one they can
+    # Fallback for the arbitrary '<Brand> Factory' / '... Outlet' strings no name set can
+    # enumerate. Kept below the tier check so a lifted outlet isn't re-demoted by the regex.
+    if not discount and _OUTLET_RE.search(_src_of(p)):
+        return 0 if lift else 1
     return {
         "ok": 0,
         "value": 1,
+        "outlet": 1,
+        "off_price": 1,
+        "mass": 1,
         "curated_resale": 2,
         "marketplace": 3,
         "low_credibility": 4,
         "junk_resale": 5,
         "junk": 5,
-    }.get(_source_class(p), 0)
+    }.get(cls, 0)
 
 
 def _is_junk_resale(p: Any) -> bool:
@@ -671,7 +741,9 @@ def _is_junk_resale(p: Any) -> bool:
     return _source_class(p) == "junk_resale"
 
 
-def _apply_source_quality(products: list[Any], *, min_results: int = 3, allow_backfill: bool = True) -> list[Any]:
+def _apply_source_quality(
+    products: list[Any], *, min_results: int = 3, allow_backfill: bool = True, ceiling: float | None = None
+) -> list[Any]:
     """CD #233 item 1 / #240 — source-quality stage, applied on the feed / shop / look paths.
 
     Two moves, in order:
@@ -696,15 +768,90 @@ def _apply_source_quality(products: list[Any], *, min_results: int = 3, allow_ba
     path when taste-reorder is off) still get the penalty; on the feed, the later
     graph_prefer reorder re-applies retailer_rank as its own tie-break, so this is stable
     and consistent, only the junk-resale DROP is net-new there.
+
+    `ceiling` (R3 Pass B, Step 15 / Marcus D1) is the user's resolved per-need budget ceiling. It
+    ONLY ever un-demotes a discount-tier item the user can't otherwise reach. Default None => no
+    lift => byte-identical to the shipped behavior, which is what keeps the shop path, the look
+    resolver and the frozen A/B configs untouched by this change.
     """
     clean = [p for p in products if not _is_junk_resale(p)]
     if allow_backfill and len(clean) < min_results:
         dropped = [p for p in products if _is_junk_resale(p)]
         clean = clean + dropped[: max(0, min_results - len(clean))]
-    return sorted(clean, key=_retailer_rank)
+    return sorted(clean, key=lambda p: _retailer_rank(p, lift=_lift_discount_rank(p, ceiling)))
 
 
-def _apply_taste_sourcing(products: list[Product], spec: Any, graph: Any) -> list[Product]:
+def _is_known_brand_term(term: str) -> bool:
+    """True if `term` names a brand the curated graph knows (slug / full_name / alias). Used only
+    to tell a CONCRETE rejection that happened to match nothing in this pool from an ABSTRACT one
+    that can never match anything — without that, both read as 'matched: 0' and the acceptance
+    criterion cannot distinguish 'no offender today' from 'not enforceable, ever'."""
+    try:
+        from services.fashion.brand_graph import _normalize_lookup_key, get_brand_graph
+
+        g = get_brand_graph()
+        key = _normalize_lookup_key(term)
+        return key in g.brands or key in g.aliases
+    except Exception:  # graph optional everywhere else in this module; stay consistent
+        return False
+
+
+def _parse_taste_tags(term: str) -> set[str]:
+    """Graph taste tags a term resolves to. Thin wrapper so the drop/demote split reads in one
+    line and the brand_gate import stays lazy (this module is imported by the gate)."""
+    from services.mart.harness.brand_gate import _parse_taste
+
+    return _parse_taste(term)
+
+
+def _names_a_brand(term: str) -> bool:
+    """True when a declared rejection points at a NAMED thing — the lexicon expands it, or it is
+    itself a brand the curated graph knows. Those hard-drop. A term that resolves only to taste
+    tags is a POSTURE and demotes instead (CD board #7, option 2)."""
+    return bool(rejected_names([term]).get(term, {}).get("names")) or _is_known_brand_term(term)
+
+
+def _drop_trace(
+    matched: dict[str, int], exact: frozenset[str], expansions: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Per ORIGINAL rejection term: what it expanded to, how it was matched, how many NAME HITS it
+    scored, and whether it is ENFORCEABLE AT ALL.
+
+    `matched` counts name hits, not distinct products — one H&M listing matches both "h m" and
+    "hm" and counts twice. The number is a diagnostic for "did this term bite at all" (0 vs >0),
+    which is what the acceptance criterion reads; `dropped` alongside it is the product count.
+
+    Keyed by the user's term rather than by the expanded names, because the acceptance criterion is
+    about the user's rejections — an expansion table keyed by `old navy` cannot answer "did
+    'fast fashion' resolve". A term at `matched: 0` is the row to read, not one to filter out.
+
+    `resolved` is mechanism-level, deliberately NOT "did it drop something": a rejection is
+    enforceable if the lexicon expands it, or it names a graph brand, or it resolves to a taste
+    direction. Only a term that is none of those is the Problem 7 failure."""
+    from services.mart.harness.brand_gate import _parse_taste
+
+    out: dict[str, dict[str, Any]] = {}
+    for term, exp in expansions.items():
+        norm = _alnum_phrase(term)
+        names = [_alnum_phrase(m) for m in exp["names"]]
+        hits = matched.get(norm, 0) + sum(matched.get(n, 0) for n in names)
+        out[term] = {
+            "matched": hits,
+            "expanded_to": exp["names"],
+            "match_mode": "word_bounded" if (norm in exact or names) else "substring",
+            "resolved": bool(exp["resolved"] or _parse_taste(term) or _is_known_brand_term(term)),
+        }
+    return out
+
+
+def _apply_taste_sourcing(
+    products: list[Product],
+    spec: Any,
+    graph: Any,
+    *,
+    counters: dict[str, Any] | None = None,
+    ceiling: float | None = None,
+) -> list[Product]:
     """Reorder graph-first, then on-taste, then clean-retailer-first; drop explicit
     rejections. Stable otherwise (equal items keep their original order), so the underlying
     engine ranking is preserved where nothing distinguishes two results.
@@ -716,22 +863,118 @@ def _apply_taste_sourcing(products: list[Product], spec: Any, graph: Any) -> lis
     toward = signals.get("toward") or []
     away = signals.get("away") or []
     drop = signals.get("drop") or []
+    drop_exact_raw = signals.get("drop_exact") or []  # word-bounded rejections (R3 Pass B, Step 14a)
+    # DROP vs DEMOTE for a declared rejection (CD, board #7, option 2). The split is semantic:
+    # "I reject this BRAND" is unambiguous, so it drops; "I reject this POSTURE" is fuzzy, so it
+    # demotes. It exists because pruning on a taste tag was measured doing real damage — `trendy`
+    # resolves to `fashion-forward`, a design-led tag, and enforcing it as a drop cut Todd Snyder,
+    # Our Legacy, A.P.C. and Acne Studios from a quality-first persona.
+    # Only a term that resolves to a TASTE TAG and names nothing concrete is a posture. Three
+    # classes exist, not two, and the third is the one the roster actually declares:
+    #   named (lexicon row / graph brand)      -> DROP    "no Uniqlo", "no fast fashion"
+    #   taste-tag, unnamed                     -> DEMOTE  "no trendy"
+    #   neither — a literal attribute word     -> DROP    "no logos", "tight", "slim fits"
+    # The third keeps its word-bounded literal drop: it cannot over-prune the pool (the pool is
+    # only pruned via tags), and demoting it would silently turn every attribute rejection on the
+    # roster into a no-op. All three still report `resolved` honestly.
+    demote_terms = [t for t in drop_exact_raw if _parse_taste_tags(t) and not _names_a_brand(t)]
+    drop_exact = [t for t in drop_exact_raw if t not in demote_terms]
 
     # Hard-drop explicitly-rejected brands (CD #207 D2 — only the negative-signal list is a
     # hard block; `away` is a demotion below). Never drop to empty: keep the original list
     # if a rejection somehow matched everything (a thin slot is better than nothing).
-    if drop:
+    # R3 Pass B (Step 14b) — resolve ABSTRACT rejections ("fast fashion", "trendy") to the concrete
+    # brands and merchants they mean. Expanded HERE, at the point of use, rather than in
+    # Mart.mart_signals: this covers every caller (the standalone feed, the look resolver, a direct
+    # build_blended_feed on a plain profile) instead of only Mart-constructed ones, and it keeps
+    # the ledger projection free of derived data it would otherwise persist. With an unauthored
+    # (empty) lexicon every expansion is empty and this whole block is today's behavior.
+    # Posture terms are included in the TRACE (so "trendy" still reports resolved) but contribute
+    # no names, so they add nothing to the drop sets below.
+    _all_rejections = [*drop, *drop_exact, *demote_terms]
+    expansions = rejected_names(_all_rejections) if _all_rejections else {}
+    # Runs whenever ANY rejection is present, not just a dropping one: a posture-only rejection
+    # takes no products, and without this the counter would be absent entirely — unreadable as
+    # "applied but demoting" versus "never ran".
+    if _all_rejections:
         drop_norms = [n for d in drop if (n := normalize_tokens(d))]
-        kept = [
-            p
-            for p in products
-            if not any(n in normalize_tokens(f"{_brand_of(p)} {_title_of(p)} {_src_of(p)}") for n in drop_norms)
-        ]
-        products = kept or products
+        # `drop` keeps its shipped SUBSTRING semantics — it holds terms the user typed at a
+        # specific card, and changing an R2 matcher is not this pass's job. `drop_exact` (declared
+        # rejections, Step 14a) and every lexicon-expanded name are matched WORD-BOUNDED via the
+        # same `_matches_name_set` machinery `classify_source` uses, because they carry authored,
+        # name-shaped terms where a substring test misfires: a declared "tight" would otherwise
+        # drop "Watertight Shell Jacket", and an expanded "cos" would drop "Cosy Merino Crew".
+        exact_norms = frozenset(n for d in drop_exact if (n := _alnum_phrase(d)))
+        # Expanded names, split by how far they may be matched. A brand whose name is an ordinary
+        # English word (`gap`, `cos`, `next`) is `source_only`: source + brand fields, never the
+        # title, or "Anti-Gap Waistband Chino" dies for a Gap rejection. Same escape hatch
+        # domains._SOURCE_ONLY_CURATED_RESALE uses for "GOAT" the marketplace vs "goat" the leather.
+        # Names are normalized with `_alnum_phrase`, the SAME transform `_matches_name_set` applies
+        # to the fields it compares against. `normalize_tokens` (lowercase + collapse whitespace)
+        # is not enough: it leaves punctuation in, so the display name "H&M" stays "h&m" while the
+        # title "H&M Regular Fit Tee" normalizes to "h m regular fit tee" — and they never meet.
+        # Measured: H&M was the ONLY item to survive a feed that rejected fast fashion, while the
+        # trace still read `resolved: true, matched: 2`. Same class for "A.P.C." and "Levi's".
+        expanded_any: set[str] = set()
+        expanded_src: set[str] = set()
+        for exp in expansions.values():
+            target = expanded_src if exp["match"] == "source_only" else expanded_any
+            target.update(n for m in exp["names"] if (n := _alnum_phrase(m)))
+        # R3 Pass B (I1). Same keep/drop decision as before for `drop` — only the bookkeeping is
+        # new. The acceptance criterion is "every rejection term in the ledger resolves", and these
+        # terms never touch brand_gate, so instrumenting only the gate would let the criterion pass
+        # VACUOUSLY for this entire half of the ledger.
+        matched: dict[str, int] = dict.fromkeys(
+            [*drop_norms, *sorted(exact_norms), *sorted(expanded_any | expanded_src)], 0
+        )
+        kept: list[Product] = []
+        for p in products:
+            hay = normalize_tokens(f"{_brand_of(p)} {_title_of(p)} {_src_of(p)}")
+            hits = [n for n in drop_norms if n in hay]
+            all_fields = (_src_of(p), _brand_of(p), _title_of(p))
+            src_fields = (_src_of(p), _brand_of(p))
+            hits += [n for n in (exact_norms | expanded_any) if _matches_name_set(all_fields, frozenset({n}))]
+            hits += [n for n in expanded_src if _matches_name_set(src_fields, frozenset({n}))]
+            for n in hits:
+                matched[n] += 1
+            if not hits:
+                kept.append(p)
+        # SHIP SHORT (R3 Pass B, Marcus M1). This used to be `kept or products` — a rejection that
+        # matched EVERY candidate silently re-admitted every one of them, which is Problem 7
+        # recurring through a different door: the user's rejection is honoured right up until it is
+        # the only thing standing between them and an empty slot, and then it is discarded.
+        #
+        # The need now yields NOTHING and the slot ships short. Precedent is `allow_backfill=False`
+        # on look roles: no pick beats a junk pick. The underfill interaction with Pass C Problem 12
+        # is accepted deliberately — Problem 12 accounts for this as a constraint, not the reverse.
+        #
+        # `floor_fired` keeps its name and now means "a rejection emptied this need, and it shipped
+        # short" — the event is still recorded, only the response changed. build_feed already
+        # handles an empty need (covered=False, short_reasons.zero_need), so this degrades into
+        # existing attribution rather than a new failure mode.
+        floor_fired = bool(products) and not kept
+        if counters is not None:
+            counters["taste_sourcing"] = {
+                "drop_resolution": _drop_trace(matched, exact_norms, expansions),
+                "dropped": len(products) - len(kept),
+                "floor_fired": floor_fired,
+                # Posture rejections do not appear above — they demote rather than drop, so they
+                # take no products and would read as `matched: 0`, i.e. indistinguishable from a
+                # rejection that failed to resolve. Named separately so the acceptance run can see
+                # they were applied (CD board #7, option 2).
+                "demoted_terms": list(demote_terms),
+            }
+        if floor_fired:
+            logger.warning(
+                "taste_sourcing: rejection matched every candidate — shipping short (%d dropped)", len(products)
+            )
+        products = kept
 
     idx = _graph_brand_index(graph) if graph is not None else []
     toward_tags, toward_raw = _resolve_taste_tags(toward)
-    away_tags, away_raw = _resolve_taste_tags(away)
+    # Posture rejections join the demote channel (CD board #7, option 2) — a declared "no trendy"
+    # sinks fashion-forward items below everything else instead of cutting those brands outright.
+    away_tags, away_raw = _resolve_taste_tags([*away, *demote_terms])
 
     def _key(i: int) -> tuple[bool, int, int, int]:
         p = products[i]
@@ -748,7 +991,7 @@ def _apply_taste_sourcing(products: list[Product], spec: Any, graph: Any) -> lis
         if (dirs & away_tags) or any(t in hay for t in away_raw):
             taste -= 1  # DEMOTE (dial-down), not dropped — CD #207 D2
         # graph-first, then on-taste, then clean-retailer-first (CD #210), then stable.
-        return (not in_graph, -taste, _retailer_rank(p), i)
+        return (not in_graph, -taste, _retailer_rank(p, lift=_lift_discount_rank(p, ceiling)), i)
 
     return [products[i] for i in sorted(range(len(products)), key=_key)]
 
@@ -921,9 +1164,22 @@ def run_spec_through_engine(
     # Grailed) + retailer-rank demote of factory/outlet + mixed marketplaces. Runs BEFORE
     # graph_prefer so the graph-first reorder sorts the resale-free set; on non-feed callers
     # it stands alone (the shop/look paths invoke `_apply_source_quality` directly).
+    # R3 Pass B (Step 15 / Marcus D1) — the ceiling the discount-tier lift is keyed on. REUSED from
+    # the gate's own resolution (`counters["brand_gate"]["budget_ceiling"]`) rather than derived a
+    # second time: two independent ceilings for one need is exactly how a demote and a lift end up
+    # disagreeing about the same product. Falls back to the shared resolver when the gate did not
+    # run for this spec (open intent, gate_mode=none).
+    lift_ceiling: float | None = None
+    if cfg.source_quality or cfg.graph_prefer:
+        gate_dbg = (counters or {}).get("brand_gate") or {}
+        lift_ceiling = gate_dbg.get("budget_ceiling")
+        if lift_ceiling is None:
+            from services.mart.harness.brand_gate import resolve_budget_ceiling
+
+            lift_ceiling = resolve_budget_ceiling(spec, graph=_safe_graph())
     if cfg.source_quality:
         before = products
-        products = _apply_source_quality(products)
+        products = _apply_source_quality(products, ceiling=lift_ceiling)
         if counters is not None:
             counters["source_quality"] = _stage_counter(before, products)
     # CD #207 P0-A/P0-C: taste-aware sourcing — graph-brand-first reorder + away-demote +
@@ -931,7 +1187,7 @@ def run_spec_through_engine(
     # build_feed surfaces is then graph-sourced + on-taste. Reads spec.user_context signals.
     if cfg.graph_prefer:
         before_order = [p.product_id for p in products]
-        products = _apply_taste_sourcing(products, spec, _safe_graph())
+        products = _apply_taste_sourcing(products, spec, _safe_graph(), counters=counters, ceiling=lift_ceiling)
         if counters is not None:
             counters["graph_prefer"] = {
                 "reordered": [p.product_id for p in products] != before_order,

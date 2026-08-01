@@ -532,9 +532,15 @@ async def grade_taste(
         data = json.loads(content)
         score = max(0.0, min(1.0, float(data.get("score"))))
         per_item = data.get("per_item", []) or []
-        # Hard gate (CD): a wrong-garment / wrong-audience item is garbage regardless
-        # of taste. garment_correct_rate = share of judged items that are OK; a missing
-        # flag is treated as OK (lenient). aggregate() multiplies the overall by it.
+        # SCORE MULTIPLIER, NOT A FILTER (CD board #11). This has been called a "hard gate" since
+        # it landed, and the name is wrong in the way that matters: nothing is removed here. A
+        # wrong-garment / wrong-audience item still SHIPS — `aggregate()` just multiplies the
+        # overall by garment_correct_rate, so the need scores badly while the item survives.
+        # The only thing that actually REMOVES a wrong-gender item is `engine._apply_gender_filter`
+        # (a title-token regex with a min_results=3 backfill floor), and it is a different
+        # mechanism in a different module. Two things shared one name across every doc in this
+        # workstream, which is how a "gate" nobody could find kept being assumed to be doing work.
+        # garment_correct_rate = share of judged items that are OK; a missing flag reads as OK.
         judged = per_item or [{}] * len(products[:top_k])
         ok = sum(1 for it in judged if it.get("garment_ok", True) is not False)
         garment_rate = ok / len(judged) if judged else 1.0
@@ -601,10 +607,11 @@ def aggregate(axes: list[AxisResult], intent: str) -> dict[str, Any]:
             denom += w
             used[axis_name] = a.score
     overall = (num / denom) if denom else None
-    # HARD GATE (CD): wrong-garment / wrong-audience products are garbage regardless of
-    # any axis. The taste judge flags them per-item; multiply the overall by the share
-    # of garment-correct items (a missing rate => 1.0, no gate). Not a weighted axis —
-    # a hard floor: an all-wrong-garment result set scores 0.
+    # SCORE MULTIPLIER, NOT A FILTER (CD board #11). A wrong-garment / wrong-audience result set
+    # scores 0 — and still ships every one of its items. This multiplies the overall by the share
+    # of garment-correct items (a missing rate => 1.0, no effect); it is not a weighted axis and it
+    # is not a gate. Removal of wrong-gender items happens only in `engine._apply_gender_filter`.
+    # The historical name "garment/audience hard-gate" conflated the two.
     taste = by_name.get("taste_alignment")
     garment_rate = (taste.detail or {}).get("garment_correct_rate") if taste and taste.applicable else None
     if overall is not None and garment_rate is not None:

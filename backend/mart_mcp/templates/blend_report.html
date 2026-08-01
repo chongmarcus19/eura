@@ -32,6 +32,8 @@ a{color:#3a6ea5;text-decoration:none}
 .delta{font-family:ui-monospace,monospace;font-size:12px}
 .delta .new{color:#5b8a72}.delta .drop{color:#c0683f}
 .results{margin:4px 0 0;padding-left:16px}.results li{font-size:12px;color:#444;margin:2px 0}
+.rej{margin:6px 0 10px;font-size:12px;color:#555}.rej summary{cursor:pointer;color:#a86}
+.rej .elim{color:#c0683f;font-weight:600}.rej li{margin:3px 0}
 </style>
 $personas
 <!--PERSONA-->
@@ -39,7 +41,7 @@ $personas
 <div class='prof'><b>Taste:</b> $taste</div>
 <div class='prof'><b>Prefers:</b> $prefers &nbsp;·&nbsp; <b>Avoids:</b> $avoids</div>
 <div class='prof'><b>Owns:</b> $owns</div>
-$chat<div class='judge'><b>Blend</b> — $summary$flag</div>
+$chat<div class='judge'><b>Blend</b> — $summary$flag</div>$rejections
 $looks$standalone
 </div>
 <!--/PERSONA-->
@@ -56,5 +58,5 @@ $looks$standalone
 <div class='standalone-head'>Standalone pieces Eura pulled</div><div class='grid'>$cards</div>
 <!--/STANDALONE-->
 <!--CARD-->
-<div class='card'>$img<div class='body'><span class='origin $origin'>$origin</span><div class='title'><a href='$url' target='_blank'>$title</a></div><div class='meta'>$meta</div></div></div>
+<div class='card'>$img<div class='body'><span class='origin $origin'>$origin</span><div class='title'><a href='$url' target='_blank'>$title</a></div><div class='meta'>$meta$source</div></div></div>
 <!--/CARD-->

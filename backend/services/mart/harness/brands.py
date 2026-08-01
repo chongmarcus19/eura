@@ -125,15 +125,65 @@ KNOWN_RETAILERS: frozenset[str] = frozenset(
 )
 
 
+# Source tiers that are BY DEFINITION a retailer rather than a brand. Derived from
+# `classify_source` instead of copied into KNOWN_RETAILERS, because two hand-maintained lists of
+# "this name is a merchant" drift — and they had: Grailed sat in `CURATED_RESALE_NAMES` and NOT in
+# KNOWN_RETAILERS, so a Koio sneaker sold through Grailed resolved to brand="Grailed" (CD board #9,
+# defect 3). Deriving it means every merchant added to a tier is covered here for free.
+#
+# `value` / `low_credibility` / `junk` are deliberately EXCLUDED: Shein, Romwe and Temu are the
+# brand as well as the seller, so the source IS the right answer there.
+_RETAILER_TIERS: frozenset[str] = frozenset(
+    {"junk_resale", "curated_resale", "marketplace", "off_price", "mass", "outlet"}
+)
+
+
 def _is_known_retailer(source: str) -> bool:
-    """True if `source` is a known multi-brand retailer display-name (so the brand must be
-    recovered from the title). Exact match, or the segment before a " - " sub-store suffix
-    ("Walmart - Affordable Family Clothing" -> "walmart"). Case-insensitive, never substring."""
+    """True if `source` is a multi-brand retailer display-name (so the brand must be recovered from
+    the title). Exact match against KNOWN_RETAILERS, or the segment before a " - " sub-store suffix
+    ("Walmart - Affordable Family Clothing" -> "walmart"). Case-insensitive, never substring.
+
+    Falls back to the shared source-tier classification, so a merchant the tier system already
+    recognizes (Grailed, StockX, Nordstrom Rack, Kohl's...) counts as a retailer without needing a
+    second entry here."""
     norm = source.strip().lower()
     if not norm:
         return False
     base = norm.split(" - ", 1)[0].strip()
-    return norm in KNOWN_RETAILERS or base in KNOWN_RETAILERS
+    if norm in KNOWN_RETAILERS or base in KNOWN_RETAILERS:
+        return True
+    from services.mart.harness.domains import classify_source
+
+    # Source-only classification — brand/title are deliberately not passed, or a product title
+    # containing a merchant word could label the source a retailer.
+    return classify_source(source, "", "", "") in _RETAILER_TIERS
+
+
+def _brand_from_domain(source: str) -> str:
+    """A brand-direct host IS the brand: bonobos.com -> "Bonobos". Resolved through the curated
+    graph so the canonical `full_name` comes back, and '' when no label matches.
+
+    This runs BEFORE the title guess on the bare-domain path, because the title guess is a
+    heuristic over product copy and the host is a fact. Without it, "The Original Chino - Straight
+    Fit" from bonobos.com resolved to "The Original" — a product line read as a brand (CD board #9,
+    defect 3). Each label is tried so subdomain hosts (us.puma.com, int.bape.com, www2.hm.com)
+    resolve to the brand rather than to "us"/"int"/"www2".
+    """
+    from services.fashion.brand_graph import _normalize_lookup_key, get_brand_graph
+
+    try:
+        g = get_brand_graph()
+    except Exception:  # graph optional; caller falls through to the title guess
+        return ""
+    host = _COUNTRY_SUFFIX.sub("", source.strip().lower())
+    for label in host.split("."):
+        key = _normalize_lookup_key(label)
+        if not key or key in ("www", "shop", "store", "com", "co", "net", "org", "us", "uk"):
+            continue
+        rec = g.brands.get(key) or g.brands.get(g.aliases.get(key, ""))
+        if rec:
+            return str(rec.get("full_name") or rec.get("brand") or "").strip()
+    return ""
 
 
 def _brand_from_title(title: str) -> str:
@@ -237,6 +287,11 @@ def resolve_brand(p: Any) -> str:
             if guess:
                 return guess
         elif _looks_like_domain(source):
+            # The HOST first — it is a fact about who sells this, where the title guess is a
+            # heuristic over marketing copy (CD board #9, defect 3).
+            from_host = _brand_from_domain(source)
+            if from_host:
+                return from_host
             guess = _brand_from_title(title)
             if guess:
                 return guess

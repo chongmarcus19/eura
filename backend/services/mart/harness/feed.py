@@ -238,6 +238,13 @@ async def build_feed(
                 "eliminated_by_zero_fit": gate.get("eliminated_by_zero_fit") or [],
                 "substitutions": gate.get("substitutions") or [],
                 "floors": floors,
+                # R3 Pass B (I1) — the Problem 7 acceptance instrument, BOTH halves of the ledger:
+                # `away` terms resolve in the gate, `drop` terms resolve post-fetch in
+                # _apply_taste_sourcing, and a criterion that reads only one of them passes
+                # vacuously for the other. Bounded (a handful of terms), unlike the `diagnostics`-
+                # gated per-candidate arrays, so this is safe in the persisted mart_state ledger.
+                "rejection_resolution": gate.get("rejection_resolution") or {},
+                "taste_sourcing": counters.get("taste_sourcing") or {},
                 # D0 diagnostics — cheap scalars, always on (bounded: one fit word, 1-2 rule ids).
                 "fit_default": rules.get("fit_default"),
                 "rules_applied": rules.get("applied") or [],
@@ -320,20 +327,30 @@ async def build_feed(
     # Board #133: resolve real retailer links (+ footwear thumbnails) on ONLY the
     # final assembled items. Post-select decoration — selection/scoring already done
     # above, so this never touches the gate measurement. Token-gated + graceful.
-    link_calls = 0
+    # R3 Pass B (Step 17). `link_calls` used to be assigned INSIDE `if resolver:`, so 0 conflated
+    # three unrelated states: resolution disabled, no API key, and a pool carrying no tokens. That
+    # ambiguity is not hypothetical — 36 consecutive drops on disk read `link_calls=0` and were
+    # read as evidence that retailer-link enrichment was dead feed-wide, when in fact the harness
+    # tool simply defaults `resolve_links=False` for cost. Count the tokens unconditionally and
+    # report the two gating states separately, so the number means one thing.
+    final_products = [c["product"] for c in feed]
+    tokened = sum(1 for p in final_products if (p.get("immersive_token") or "").strip())
+    resolver = None
     if resolve_links and feed:
         from services.mart.retailer_links import default_link_resolver, resolve_retailer_links
 
-        final_products = []
+        # `category` is stamped ONLY on this path — it exists for the footwear thumbnail heuristic
+        # and nothing else reads it. Counting tokens above needs no mutation, so keeping the
+        # setdefault inside the resolve branch leaves the resolve_links=False path (the harness
+        # default, and every frozen-fixture run) writing nothing to the product dicts, exactly as
+        # before this change.
         for c in feed:
-            prod = c["product"]
-            prod.setdefault("category", c["category"])  # for the footwear heuristic
-            final_products.append(prod)
+            c["product"].setdefault("category", c["category"])
         resolver = link_resolver or default_link_resolver()
         if resolver:
-            # one Immersive Product API call per tokened final item — the added cost.
-            link_calls = sum(1 for p in final_products if (p.get("immersive_token") or "").strip())
             await resolve_retailer_links(final_products, resolver=resolver)
+    # One Immersive call per tokened item, but only when resolution actually ran.
+    link_calls = tokened if (resolve_links and resolver) else 0
 
     # CD Pass C (P6 phase 1) — WHY a feed shipped short, attributed per stage. `thin` only
     # trips below FEED_MIN, so a 6-of-7 feed was previously invisible. Instrument before
@@ -367,6 +384,14 @@ async def build_feed(
         "needs_covered": sum(1 for r in per_need_rows if r["covered"]),
         "serp_calls": serp_calls,  # SerpAPI search calls this feed cost (track over time)
         "link_calls": link_calls,  # board #133: extra Immersive API calls (retailer-link enrichment)
+        # R3 Pass B (Step 17): what `link_calls=0` actually MEANS. `links_enabled` is the caller's
+        # flag (the harness tool defaults it OFF for cost; prod passes True), `link_resolver` is
+        # whether a resolver existed at all (no SerpAPI key -> None), and `tokened_items` is how
+        # many finals could have been resolved. Reading link telemetry without these three is what
+        # made a cost default look like a dead subsystem.
+        "links_enabled": bool(resolve_links),
+        "link_resolver": resolver is not None,
+        "tokened_items": tokened,
         "queries": all_queries,  # the actual searches Eura fired
         "origins": {
             o: sum(1 for c in feed if c.get("origin") == o)

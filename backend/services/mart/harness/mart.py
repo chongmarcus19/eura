@@ -582,11 +582,33 @@ class Mart:
 
     def mart_signals(self) -> dict[str, list[str]]:
         """The reshape ledger as the SEARCH-rerank contract (CD #207 P0-A/P0-C):
-        toward = boost/graph-prefer, away = demote, drop = hard reject."""
+        toward = boost/graph-prefer, away = demote, drop = hard reject.
+
+        R3 Pass B (Step 14a) — a fourth key, `drop_exact`, carries the profile's DECLARED
+        rejections, which were not previously represented here at all. This was a hole, not a
+        refinement: the ledger buckets are all populated by in-mart gestures, so a rejection the
+        user stated up front (Richard's profile literally reads
+        `rejections: ["fast fashion", "trendy"]`) reached ONLY the need-generator AVOID prompt line
+        and never the search path at all. The gate saw no away terms and no drop terms, so the
+        Problem 7 acceptance criterion — "every rejection term resolves" — would have passed
+        against an EMPTY ledger while the feed kept shipping the rejected thing.
+
+        `drop_exact` is a SEPARATE key from `drop` because it is matched WORD-BOUNDED, while `drop`
+        keeps its shipped substring semantics. That split is load-bearing, not tidiness: the roster
+        declares rejections like "tight", and a substring test drops "Watertight Shell Jacket" on a
+        persona who only ever said they dislike tight clothes.
+
+        What a declared rejection then DOES — drop or demote — is decided at the point of use, not
+        here: `_apply_taste_sourcing` drops a term that names a brand and demotes one that only
+        resolves to a taste posture (CD board #7). This method just reports the ledger honestly.
+        `_clean_term` normalizes on the way in, the same choke point the counted buckets use
+        (board #6 P1)."""
+        declared = [t for r in (self.profile.get("rejections") or []) if (t := _clean_term(r))]
         return {
             "toward": _dedup(list(self.toward) + [t for t, c in self.interest.items() if c >= INTEREST_THRESHOLD]),
             "away": _dedup(list(self.away)),
             "drop": _dedup(list(self.hard_rejections)),
+            "drop_exact": _dedup(declared),
         }
 
     def state_view(self) -> dict[str, Any]:

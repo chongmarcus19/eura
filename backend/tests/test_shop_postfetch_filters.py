@@ -217,10 +217,16 @@ def test_resolve_brand_title_guess_on_domain_source():
 
 def test_resolve_brand_keeps_clean_source():
     # A non-domain source that is not a known multi-brand retailer is left untouched (board #19
-    # discipline) — no title guessing. (Huckberry became a known retailer in R2 Pass D2, so this
-    # uses Grailed, which is deliberately not on the recovery list.)
-    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Grailed")
-    assert rec._resolve_brand(p) == "Grailed"
+    # discipline) — no title guessing.
+    #
+    # The example was "Grailed" until R3 Pass B (CD board #9, defect 3). Grailed sat in domains'
+    # CURATED_RESALE_NAMES but not in brands' KNOWN_RETAILERS — two hand-maintained lists of "this
+    # name is a merchant" that had drifted — so a Koio sneaker sold through Grailed resolved to
+    # brand="Grailed". `_is_known_retailer` now derives from the shared source tiers, which makes
+    # Grailed a retailer and this a bad illustration of the rule. The RULE is unchanged; only the
+    # example moved to a source that is genuinely neither a domain nor a merchant.
+    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Sunspel Atelier")
+    assert rec._resolve_brand(p) == "Sunspel Atelier"
 
 
 def test_resolve_brand_domain_source_but_lowercase_title_falls_back():

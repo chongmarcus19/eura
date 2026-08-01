@@ -190,6 +190,45 @@ class SearchService:
                 return []
         return []  # unreachable; satisfies the type checker
 
+    @staticmethod
+    def _pick_best_store(stores: list[dict[str, Any]]) -> str:
+        """The store link to send the user to, chosen by SOURCE TIER rather than by position.
+
+        SerpAPI orders `stores` with "Best price" first, so taking `stores[0]` — which is what this
+        did — systematically routes to the cheapest merchant, which is frequently the least
+        trustworthy one. Evidence from drops already on disk: `evejewelrycreations.com`,
+        `footballerzkicks.com`, `newtonjames.com`, and one that resolved to `winniemodo.com`, a
+        storefront already on the `KNOWN_DROPSHIP` blocklist.
+
+        Ranked by the SAME `classify_source`/`_retailer_rank` the feed already uses, so "good
+        merchant" means one thing across the product. Position is the tie-break, which makes this a
+        no-op for the single-store responses that are the common case. Costs nothing: the full
+        `stores` list is already in the response.
+        """
+        from services.mart.harness.domains import domain_of, is_known_dropship
+        from services.mart.harness.engine import _retailer_rank
+
+        best: tuple[int, int, str] | None = None
+        for i, store in enumerate(stores):
+            link = (store.get("link") or "").strip()
+            if not link:
+                continue
+            name = store.get("name") or ""
+            # `name` is the merchant display name; `link` carries the real host. Both are fed to
+            # the classifier, exactly as the feed does for a product row.
+            rank = _retailer_rank({"source": name, "product_url": link, "brand": "", "title": ""})
+            # KNOWN_DROPSHIP is a SEPARATE hard override from the tier ladder (see
+            # engine._is_scam) — `classify_source` returns "ok" for a scam storefront, so ranking
+            # on tier alone would let one WIN. It was the literal first store in a Dev drop already
+            # on disk (`winniemodo.com`). Ranked below junk rather than skipped outright, so a
+            # response whose only store is a scam still yields a link instead of silently
+            # returning the Google interstitial.
+            if is_known_dropship(name, domain_of(link)):
+                rank = 9
+            if best is None or (rank, i) < (best[0], best[1]):
+                best = (rank, i, link)
+        return best[2] if best else ""
+
     def resolve_immersive(self, token: str) -> dict[str, Any] | None:
         """Resolve an immersive_product_page_token to the real retailer link + thumbnails.
 
@@ -214,12 +253,15 @@ class SearchService:
                 data = response.json()
                 pr = data.get("product_results") or {}
                 stores = pr.get("stores") or []
-                link = ""
-                for store in stores:
-                    candidate = (store.get("link") or "").strip()
-                    if candidate:
-                        link = candidate
-                        break
+                # R3 Pass B (Step 17). Flagged so this shared resolver — feed, shop and looks all
+                # call it — has ONE flip-back if link quality regresses. Off => the original
+                # first-store-with-a-link behavior, byte for byte.
+                import utils.config as _cfg
+
+                if getattr(_cfg, "EURA_MART_BEST_STORE", True):
+                    link = self._pick_best_store(stores)
+                else:
+                    link = next((c for s in stores if (c := (s.get("link") or "").strip())), "")
                 thumbnails = [t for t in (pr.get("thumbnails") or []) if isinstance(t, str) and t]
                 if not link and not thumbnails:
                     return None

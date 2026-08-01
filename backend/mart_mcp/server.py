@@ -159,7 +159,9 @@ async def preview_mart(
     this user's Mart" — seed a persona, pick a need, see the real pictures + how it scores.
 
     gender: per-account attribute, "men" or "women" (default "men" for the men-first
-    launch). Drives the gendered search + the garment hard-gate audience; other values
+    launch). Drives the gendered search, the `_apply_gender_filter` title-token filter (the only
+    thing that REMOVES a wrong-gender item), and the audience the grader's garment_ok flag scores
+    against — a score multiplier, not a filter, so an item it marks wrong still ships. Other values
     are ignored. intent: 'open' (any source) or 'vouched' (taste fit). with_taste runs
     the LLM taste judge (degrades gracefully — scores show n/a — with no LLM key).
     """
@@ -564,13 +566,106 @@ def _load_blend_template() -> dict[str, Any]:
     return _blend_template_cache
 
 
+def _rejection_rollup(r: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], int]:
+    """Aggregate the Problem 7 acceptance counters across a drop's Needs.
+
+    R3 Pass B closes a gap CD hit certifying the pass: the adopted PRIMARY criterion is mechanism-
+    firing (`rejection_resolution`, `drop_resolution`, `floor_fired`, `demoted_terms`), all four
+    reached the per-need row and the persisted ledger — and NONE of them rendered anywhere in the
+    report. The instrument built to certify the pass was invisible to the person certifying it.
+
+    Aggregated per TERM rather than per Need because a rejection is a property of the user, not of
+    a slot: the same term is evaluated by all seven Needs and a reviewer wants one row per thing
+    the user rejected. Returns (per-term rollup, count of needs whose pool a rejection emptied).
+    """
+    per_need = ((r.get("standalone_diag") or {}).get("per_need")) or r.get("per_need") or []
+
+    def _row(term: str) -> dict[str, Any]:
+        return terms.setdefault(
+            term, {"resolved": False, "excluded": set(), "matched": 0, "demoted": False, "expanded": []}
+        )
+
+    terms: dict[str, dict[str, Any]] = {}
+    emptied = 0
+    for pn in per_need:
+        for term, res in (pn.get("rejection_resolution") or {}).items():
+            row = _row(term)
+            row["resolved"] = row["resolved"] or bool(res.get("resolved"))
+            row["excluded"].update(res.get("brands_excluded") or [])
+        ts = pn.get("taste_sourcing") or {}
+        for term, d in (ts.get("drop_resolution") or {}).items():
+            row = _row(term)
+            row["resolved"] = row["resolved"] or bool(d.get("resolved"))
+            row["matched"] += int(d.get("matched") or 0)
+            row["expanded"] = row["expanded"] or list(d.get("expanded_to") or [])
+        for term in ts.get("demoted_terms") or []:
+            _row(term)["demoted"] = True
+        if ts.get("floor_fired"):
+            emptied += 1
+    return terms, emptied
+
+
+def _rejection_line(r: dict[str, Any]) -> str:
+    """One-line verdict per rejection term, for the summary a reviewer reads without expanding.
+    `✗ NOT ENFORCEABLE` is the Problem 7 failure and is the whole reason this is on the face of
+    the report rather than only inside the panel."""
+    terms, emptied = _rejection_rollup(r)
+    if not terms:
+        return ""
+    bits = []
+    for term, row in terms.items():
+        if not row["resolved"]:
+            bits.append(f"{term} ✗ NOT ENFORCEABLE")
+            continue
+        how = "demoted" if row["demoted"] else (f"dropped {row['matched']}" if row["matched"] else "no offender")
+        if row["excluded"]:
+            how += f", pool -{len(row['excluded'])}"
+        bits.append(f"{term} ✓ {how}")
+    tail = f" · {emptied} need(s) emptied" if emptied else ""
+    return " · rejections {" + " | ".join(bits) + "}" + tail
+
+
+def _rejection_panel(r: dict[str, Any]) -> str:
+    """The expandable detail behind `_rejection_line` — per term, what it resolved to and what it
+    actually did on both halves of the ledger (gate pool exclusion + post-fetch drop/demote)."""
+    import html as _html  # module-local elsewhere in this file; keep the convention
+
+    terms, emptied = _rejection_rollup(r)
+    if not terms:
+        return ""
+    rows = []
+    for term, row in terms.items():
+        verdict = "resolved" if row["resolved"] else "NOT ENFORCEABLE — resolves to nothing"
+        detail = [f"<b>{_html.escape(term)}</b> — {verdict}"]
+        if row["demoted"]:
+            detail.append("posture → demoted (not dropped)")
+        if row["matched"]:
+            detail.append(f"post-fetch name hits: {row['matched']}")
+        if row["excluded"]:
+            detail.append("pool excluded: " + _html.escape(", ".join(sorted(row["excluded"]))))
+        if row["expanded"]:
+            detail.append("expands to: " + _html.escape(", ".join(row["expanded"][:10])))
+        cls = "" if row["resolved"] else " class='elim'"
+        rows.append(f"<li{cls}>{' · '.join(detail)}</li>")
+    if emptied:
+        rows.append(f"<li class='elim'>{emptied} need(s) shipped short — a rejection emptied the pool</li>")
+    return (
+        "<details class='rej'><summary><b>Rejections — did they actually fire?</b></summary>"
+        f"<ul>{''.join(rows)}</ul></details>"
+    )
+
+
 def _blend_stat_line(r: dict[str, Any]) -> str:
     """CD Pass A observability: link-resolution + source-tier line for the report summary, so
     'all google (unresolved)' is never again ambiguous between resolution-OFF and resolution-
     FAILING. `resolved` = cards carrying a real retailer_url; `link_calls` = Immersive lookups
     the enrichment actually fired (from standalone_meta). The source-tier histogram (via the
     shared classify_source) surfaces how many low_credibility / unclassified ('ok') sources
-    rode in — the instrument-first baseline for a future unknown-source demote."""
+    rode in — the instrument-first baseline for a future unknown-source demote.
+
+    R3 Pass B (Step 17): this docstring's promise was not kept — `link_calls=0` could mean
+    resolution was off, that there was no API key, or that nothing carried a token, and 36 drops of
+    it were misread as a dead subsystem. The gating states are now printed alongside the count."""
     from services.mart.harness.domains import classify_source
 
     cards = list(r.get("items", []) or [])
@@ -578,7 +673,15 @@ def _blend_stat_line(r: dict[str, Any]) -> str:
         cards.extend(le.get("items", []) or [])
     total = len(cards)
     resolved = sum(1 for it in cards if it.get("retailer_url"))
-    link_calls = (r.get("standalone_meta") or {}).get("link_calls")
+    meta = r.get("standalone_meta") or {}
+    link_calls = meta.get("link_calls")
+    if link_calls == 0 and "links_enabled" in meta:
+        why = (
+            "resolution OFF"
+            if not meta.get("links_enabled")
+            else ("no resolver / API key" if not meta.get("link_resolver") else "no tokened items")
+        )
+        link_calls = f"0 — {why}, {meta.get('tokened_items', 0)} tokened"
     tiers: dict[str, int] = {}
     for it in cards:
         tier = classify_source(
@@ -589,7 +692,7 @@ def _blend_stat_line(r: dict[str, Any]) -> str:
         )
         tiers[tier] = tiers.get(tier, 0) + 1
     tier_str = ", ".join(f"{k} {v}" for k, v in sorted(tiers.items()))
-    return f"links {resolved}/{total} resolved (link_calls={link_calls}) · sources {{{tier_str}}}"
+    return f"links {resolved}/{total} resolved (link_calls={link_calls}) · sources {{{tier_str}}}" + _rejection_line(r)
 
 
 def _blend_report_html(results: list[dict[str, Any]]) -> str:
@@ -613,12 +716,24 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
         meta = (f"{_html.escape(label)} · " if label else "") + (
             f"{_html.escape(str(it.get('brand') or '?'))} · {_html.escape(str(it.get('price') or '?'))}{badge}"
         )
+        # R3 Pass B (I2) — persist the merchant SOURCE per item. The card carried brand, price and
+        # the resolved retailer host, but never `source` — the field the source-tier gate actually
+        # acts on. So "which merchant leaked into which drop" was unanswerable off disk, and the
+        # Pass B tiering scan could only report per-drop tier COUNTS. Same class of gap as #18.
+        #
+        # Rendered as a span INSIDE the meta div, deliberately. `_parse_report` splits on the
+        # literal "<div class='card'>" and regexes "<div class='meta'>(.*?)</div>" — an attribute
+        # on either opening tag silently breaks parsing of EVERY report already on disk. A span is
+        # invisible to both (`</span>` is not `</div>`), and `data-source` makes it greppable.
+        src = str(it.get("source") or "").strip()
+        source_tag = f" · <span class='src' data-source='{_html.escape(src)}'>{_html.escape(src)}</span>" if src else ""
         return t["CARD"].substitute(
             img=img_tag,
             origin=_html.escape(origin),
             url=_html.escape(str(it.get("url") or "#")),
             title=_html.escape(str(it.get("title") or "")),
             meta=meta,
+            source=source_tag,
         )
 
     personas: list[str] = []
@@ -681,6 +796,7 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
                 # Empty for the plain blended_feed tool, filled by mart_surface.
                 chat=r.get("chat_html", ""),
                 summary=summary,
+                rejections=_rejection_panel(r),
                 flag=flag,
                 looks="".join(looks_html),
                 standalone=standalone,
@@ -1680,6 +1796,10 @@ def _parse_report(html_text: str) -> list[dict[str, Any]]:
             origin = re.search(r"<span class='origin (\w+)'>", c)
             title = re.search(r"<div class='title'><a href='([^']*)'[^>]*>(.*?)</a>", c, re.DOTALL)
             meta = re.search(r"<div class='meta'>(.*?)</div>", c, re.DOTALL)
+            # R3 Pass B (I2). Additive: reports written before this ship no data-source and simply
+            # read back as "" — old artifacts stay parseable, which is the whole point of putting
+            # the span inside meta rather than attributing the card div.
+            src = re.search(r"data-source='([^']*)'", c)
             items.append(
                 {
                     "img": img.group(1) if img else None,
@@ -1687,6 +1807,7 @@ def _parse_report(html_text: str) -> list[dict[str, Any]]:
                     "url": title.group(1) if title else "",
                     "title": _strip(title.group(2)) if title else "",
                     "meta": _strip(meta.group(1)) if meta else "",
+                    "source": _html.unescape(src.group(1)) if src else "",
                 }
             )
         serp_m = re.search(r"Queries Eura fired — (\d+) SerpAPI", head)
@@ -1694,6 +1815,10 @@ def _parse_report(html_text: str) -> list[dict[str, Any]]:
         # 'why these brands' diag list (board #107) don't bleed into each other.
         q_block = re.search(r"<details class='queries'>(.*?)</details>", head, re.DOTALL)
         d_block = re.search(r"<details class='diag'>(.*?)</details>", head, re.DOTALL)
+        # R3 Pass B: the rejection panel is its OWN class, not 'diag' — the comment above warns
+        # that co-scoped <details> harvests bleed into each other, and the acceptance counters
+        # must not end up mixed into the 'why these brands' list.
+        rej_block = re.search(r"<details class='rej'>(.*?)</details>", head, re.DOTALL)
         personas.append(
             {
                 "name": _strip(name_m.group(1)) if name_m else "?",
@@ -1705,6 +1830,11 @@ def _parse_report(html_text: str) -> list[dict[str, Any]]:
                 else [],
                 "diag": [_strip(li) for li in re.findall(r"<li>(.*?)</li>", d_block.group(1), re.DOTALL)]
                 if d_block
+                else [],
+                # `<li>` OR `<li class='elim'>` — the unenforceable rows carry a class, and they
+                # are precisely the ones a reviewer must not miss.
+                "rejections": [_strip(li) for li in re.findall(r"<li[^>]*>(.*?)</li>", rej_block.group(1), re.DOTALL)]
+                if rej_block
                 else [],
                 "items": items,
             }
@@ -1751,6 +1881,11 @@ def view_report(name: str) -> list:
             head += "\nWhy these brands (ceiling · bias · over-ceiling · floors):\n" + "\n".join(
                 f"  - {d}" for d in per["diag"]
             )
+        # R3 Pass B — the Problem 7 PRIMARY acceptance criterion. Rendered here because the
+        # criterion is certified by a reviewer reading a report, and until now none of the four
+        # counters that certify it appeared in one.
+        if per.get("rejections"):
+            head += "\nRejections — did they actually fire?\n" + "\n".join(f"  - {x}" for x in per["rejections"])
         board.append(head)
         for i, it in enumerate(per["items"], 1):
             board.append(f"{i}. [{it['origin']}] {it['title']} | {it['meta']} | {it['url']}")

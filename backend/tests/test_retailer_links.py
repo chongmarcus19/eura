@@ -102,21 +102,41 @@ class _FakeResp:
         return self._payload
 
 
-def test_resolve_immersive_picks_first_store_link_and_thumbnails(monkeypatch):
-    payload = {
-        "product_results": {
-            "stores": [
-                {"name": "Nordstrom Rack", "link": "https://nordstromrack.com/s/boot/123"},
-                {"name": "Zappos", "link": "https://zappos.com/p/boot"},
-            ],
-            "thumbnails": ["https://gstatic/a", "https://gstatic/side", "https://gstatic/c"],
-        }
+_MULTI_STORE_PAYLOAD = {
+    "product_results": {
+        # SerpAPI orders `stores` "Best price" first, which is why the off-price merchant leads
+        # here. That ordering is the Problem 17 defect in miniature, and this fixture predates the
+        # fix: it was written to pin "take stores[0]".
+        "stores": [
+            {"name": "Nordstrom Rack", "link": "https://nordstromrack.com/s/boot/123"},
+            {"name": "Zappos", "link": "https://zappos.com/p/boot"},
+        ],
+        "thumbnails": ["https://gstatic/a", "https://gstatic/side", "https://gstatic/c"],
     }
+}
+
+
+def test_resolve_immersive_picks_the_best_store_not_the_first(monkeypatch):
+    # R3 Pass B (Step 17) — CONTRACT CHANGE, not a rewritten expectation. `stores[0]` is the
+    # cheapest merchant, not the best one; the link now goes to the highest source tier available.
     import services.mart.search_service as ss
 
-    monkeypatch.setattr(ss.requests, "get", lambda *a, **k: _FakeResp(payload))
+    monkeypatch.setattr(ss.requests, "get", lambda *a, **k: _FakeResp(_MULTI_STORE_PAYLOAD))
     svc = SearchService(api_key="x")
     out = svc.resolve_immersive("TOK")
+    assert out["link"] == "https://zappos.com/p/boot"  # clean retailer beats the off-price lead
+    assert out["thumbnails"][1] == "https://gstatic/side"
+
+
+def test_resolve_immersive_first_store_behaviour_survives_behind_the_flag(monkeypatch):
+    # `resolve_immersive` is shared by the feed, the shop and the look resolver, so the pre-Pass-B
+    # behaviour has to remain one env var away — byte-identical, including the thumbnails.
+    import services.mart.search_service as ss
+    import utils.config as cfg
+
+    monkeypatch.setattr(ss.requests, "get", lambda *a, **k: _FakeResp(_MULTI_STORE_PAYLOAD))
+    monkeypatch.setattr(cfg, "EURA_MART_BEST_STORE", False)
+    out = SearchService(api_key="x").resolve_immersive("TOK")
     assert out["link"] == "https://nordstromrack.com/s/boot/123"
     assert out["thumbnails"][1] == "https://gstatic/side"
 

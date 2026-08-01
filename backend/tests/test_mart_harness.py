@@ -1370,12 +1370,19 @@ def test_sourcing_title_keyword_fallback_for_non_graph_brand():
     assert out[0].brand == "OtherCo"  # the streetwear-titled item demoted
 
 
-def test_sourcing_drop_never_empties():
+def test_sourcing_drop_ships_short_rather_than_readmitting():
+    # CONTRACT REVERSED by Marcus M1 (R3 Pass B). This asserted "would-be-empty -> keep the
+    # original (a thin slot beats nothing)", which meant a rejection was honoured right up until it
+    # was the only thing between the user and an empty slot — and then discarded. The need now
+    # ships SHORT: no pick beats a junk pick, matching allow_backfill=False on look roles. The
+    # underfill cost is accepted deliberately and constrains Pass C Problem 12, not the reverse.
     from services.mart.harness.engine import _apply_taste_sourcing
 
+    counters: dict = {}
     products = [_prod("Noah Tee", "Noah")]
-    out = _apply_taste_sourcing(products, _spec_with_signals(drop=["Noah"]), _SOURCING_GRAPH)
-    assert len(out) == 1  # would-be-empty -> keep the original (a thin slot beats nothing)
+    out = _apply_taste_sourcing(products, _spec_with_signals(drop=["Noah"]), _SOURCING_GRAPH, counters=counters)
+    assert out == []
+    assert counters["taste_sourcing"]["floor_fired"] is True  # the event is recorded, not silent
 
 
 def test_sourced_config_registered_and_describes_flag():

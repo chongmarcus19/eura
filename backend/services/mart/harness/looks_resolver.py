@@ -164,9 +164,9 @@ def role_to_spec(
     constraint_filter never hard-drops on color (which cascaded to floor-backfill); color
     is enforced by the resolver's post-hoc re-rank instead.
 
-    `mart_signals` (toward/away/drop from the Mart ledger) rides `user_context` — the SAME
-    place a feed Need carries it — so the resolver's per-role `_apply_taste_sourcing` pass can
-    hard-drop rejected brands and demote `away` directions on this role's candidates."""
+    `mart_signals` (toward / away / drop / drop_exact from the Mart ledger) rides `user_context` —
+    the SAME place a feed Need carries it — so the resolver's per-role `_apply_taste_sourcing` pass
+    can hard-drop rejected brands and demote `away` directions on this role's candidates."""
     query = f"{color} {role.descriptor}" if color else role.descriptor
     user_context: dict[str, Any] = {"taste_identity": taste_identity, "budget_tier": tier, "gender": gender}
     if mart_signals:
@@ -206,6 +206,18 @@ def _summary(p: dict[str, Any]) -> dict[str, Any]:
         "immersive_token": p.get("immersive_token") or "",  # rides along for retailer-link enrichment (#167)
         "extensions": p.get("extensions") or [],  # structured color/material chips (#163)
     }
+
+
+# Every key `Mart.mart_signals()` emits. The reaction pass below is gated on "any signal present",
+# so a key missing from here makes the look path silently ignore that whole signal class — which is
+# exactly what happened to `drop_exact` (the profile's DECLARED rejections) in R3 Pass B: a user
+# whose only signals are declared read as signal-less, so the look path skipped rejection
+# enforcement while the standalone path enforced normally, and a drop shipped a clean standalone
+# mix beside a look full of rejected sourcing.
+#
+# Module-level so a test can IMPORT it and assert it covers every mart_signals key. That test is the
+# real guard: nothing about adding a fifth key would otherwise fail.
+SIGNAL_KEYS: tuple[str, ...] = ("toward", "away", "drop", "drop_exact")
 
 
 async def resolve_look(
@@ -268,7 +280,7 @@ async def resolve_look(
     # PRESENT so a signal-less resolve is byte-identical to today (the frozen look measurement
     # and grader tuning are untouched); the looks ship config (brand_gate_filtered_budget) has
     # no graph_prefer, so — exactly like the source-quality pass below — we invoke it here.
-    _apply_signals = bool(mart_signals and any(mart_signals.get(k) for k in ("toward", "away", "drop")))
+    _apply_signals = bool(mart_signals and any(mart_signals.get(k) for k in SIGNAL_KEYS))
     # Looks get an EXPLICIT local-merge policy (CD board id 37), read at call time so the looks A/B
     # can flip it per run. Live default is "serp_leads" (SerpAPI leads, the control); "local_leads" is
     # the A/B alternative (argued to give better set/tier coherence). Standalone uses "alternate".

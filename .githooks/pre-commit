@@ -19,11 +19,16 @@
 # Install (once, per clone):   git config core.hooksPath .githooks
 # Bypass, if you truly mean it: git commit --no-verify
 
-GUARDED='backend/services/fashion/data/brand_graph.jsonl backend/services/fashion/data/entries.jsonl'
+# rejection_lexicon.jsonl joins the guarded set on the day it is created (R3 Pass B, Step 14).
+# It is founder-authored on the same rule as the other two — CC proposes candidates, Marcus
+# ratifies — and it is MORE exposed than they are, because it is written during ordinary feature
+# work on the mart rather than by a dedicated merge tool. Guarding it from birth is the cheap
+# version; the expensive version is the 2026-07-06 leak described above.
+GUARDED='backend/services/fashion/data/brand_graph.jsonl backend/services/fashion/data/entries.jsonl backend/services/fashion/data/rejection_lexicon.jsonl'
 
 branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
 case "$branch" in
-  brand-graph-update-*|knowledge-rules-update-*) exit 0 ;;
+  brand-graph-update-*|knowledge-rules-update-*|rejection-lexicon-update-*) exit 0 ;;
 esac
 
 staged=$(git diff --cached --name-only)

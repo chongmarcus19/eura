@@ -38,6 +38,7 @@ import math
 import re
 from typing import Any
 
+from services.fashion.rejection_lexicon import rejected_brand_slugs
 from services.mart.aesthetic_vocab import AESTHETIC_VOCAB
 
 logger = logging.getLogger(__name__)
@@ -174,6 +175,13 @@ _TASTE_ALIASES: dict[str, set[str]] = {
     "relaxed": {"casual-default"},
     "outdoor": {"outdoor"},
     "athletic": {"athletic"},
+    # R3 Pass B (Marcus M3, row 2). "trendy" is a style POSTURE, not a price class or a merchant
+    # tier, so it resolves here rather than through the rejection lexicon — forcing it into a brand
+    # list would have meant authoring an arbitrary mapping. `fashion-forward` is the graph tag that
+    # carries the posture. This makes "no trendy" enforceable by the mechanism that already exists:
+    # the gate's pool exclusion, and `resolved: true` via the tag path rather than the lexicon path.
+    "trendy": {"fashion-forward"},
+    "trend-driven": {"fashion-forward"},
 }
 
 # Board R4 P3 — fold the aesthetic vocabulary's taste tags in as the SINGLE SOURCE OF TRUTH, so the
@@ -387,8 +395,44 @@ def select_brands(
     # (board #36 Q2). Threaded onto spec.user_context by the feed (need_generator) and looks
     # (looks_resolver) paths; the shop path sets mart_signals after the engine call, so this
     # no-ops there by design (shop-path gating is a separate task, board #36 Q3).
-    _away_terms = ((spec.user_context or {}).get("mart_signals") or {}).get("away") or []
+    _signals = (spec.user_context or {}).get("mart_signals") or {}
+    _away_terms = _signals.get("away") or []
+    # R3 Pass B (Step 14a/14b). `drop_exact` carries the profile's DECLARED rejections and `drop`
+    # the typed-at-a-card negatives. NEITHER prunes the pool on its taste tags — only `away` does.
+    #
+    # A declared rejection first DID prune on its tags, and the measurement killed it (CD board #7,
+    # option 2): `trendy` resolves to `fashion-forward`, which is a DESIGN-LED tag rather than a
+    # trend-chasing one, so pruning it on Richard traded Todd Snyder / Our Legacy / A.P.C. / Acne
+    # Studios for Abercrombie / Wrangler / Nike — the exact wk7 direction this pass exists to stop.
+    # The tag vocabulary cannot express "trendy", so a POSTURE rejection is a DEMOTE downstream
+    # (engine._apply_taste_sourcing) and only a NAMED brand is a drop.
+    #
+    # All three lists still resolve through the LEXICON for the slug exclusion below: naming a
+    # brand is unambiguous, so a lexicon hit prunes here regardless of which list it came from.
+    # `away` keeps its board #31 item 3a tag-based pool exclusion in full — R2-shipped, untouched.
+    _declared_terms = _signals.get("drop_exact") or []
+    _reject_terms = [*_away_terms, *_declared_terms, *(_signals.get("drop") or [])]
     away_tags = _parse_taste(" ".join(str(a) for a in _away_terms)) if _away_terms else set()
+    # Lexicon-resolved brand SLUGS — the concrete brands an abstract term ("fast fashion") actually
+    # means. This is the pre-query half of the fix: a rejected brand never enters the OR-filter, so
+    # it is never searched for. The post-fetch half (engine._apply_taste_sourcing) catches merchants
+    # and covers locally-injected rows. Empty lexicon -> empty set -> today's behavior.
+    _rejected_slugs = rejected_brand_slugs(_reject_terms) if _reject_terms else set()
+    # PER-TERM resolution trace (R3 Pass B, I1). The joined parse above is left EXACTLY as it was —
+    # this pass is diagnostics, it must not move selection — but it cannot say WHICH term produced
+    # the exclusion set, and a term resolving to NOTHING looked identical to one that worked. Every
+    # abstract rejection is that case: `_parse_taste("fast fashion")` and `_parse_taste("trendy")`
+    # both return the empty set, so the gate has nothing to prune and the term silently no-ops.
+    # Resolving each term on its own makes that visible. (Per-term is also slightly stricter than
+    # the joined parse: joining can match an alias ACROSS a term boundary — "old" + "money" reading
+    # as "old money" — which is why the union above stays the operative one.)
+    _term_tags: dict[str, set[str]] = {}
+    _term_slugs: dict[str, list[str]] = {}
+    for _a in _reject_terms:
+        _t = str(_a).strip()
+        if _t and _t not in _term_tags:
+            _term_tags[_t] = _parse_taste(_t)
+            _term_slugs[_t] = sorted(rejected_brand_slugs([_t]))
 
     debug: dict[str, Any] = {
         "category": spec.category,
@@ -407,7 +451,31 @@ def select_brands(
         "lane_purity": lane_purity,
         "eliminated_by_zero_fit": [],  # no taste overlap, while on-lane brands existed
         "eliminated_by_rejection": [],  # taste_directions overlap a rejected (away) term
+        # R3 Pass B (I1) — the ACCEPTANCE INSTRUMENT for Problem 7, and the reason it ships before
+        # the fix. `eliminated_by_rejection` above says what was cut; it cannot say that a rejection
+        # cut nothing BECAUSE IT RESOLVED TO NOTHING. `resolved: false` is that failure, named.
+        "rejection_resolution": {
+            term: {
+                "tags": sorted(tags),
+                "lexicon_brands": _term_slugs[term],
+                "brands_excluded": [],
+                "resolved": bool(tags or _term_slugs[term]),
+            }
+            for term, tags in _term_tags.items()
+        },
     }
+    # Only an `away` term can prune ON ITS TAGS — a declared posture rejection demotes downstream
+    # instead (CD board #7). Without this the attribution below lies in a specific way: `shein` is
+    # cut by the LEXICON via "fast fashion", but its taste_directions also overlap "trendy"'s tag,
+    # so the trace credited "trendy" with an exclusion it no longer performs.
+    _away_set = {str(a).strip() for a in _away_terms if str(a).strip()}
+    for _term, _res in debug["rejection_resolution"].items():
+        if not _res["resolved"]:
+            # WARN, never raise: a feed that 500s on an unenforceable rejection is worse than one
+            # that ships it. The loud failure lives in the trace, which the acceptance run reads.
+            logger.warning(
+                "brand_gate: rejection %r resolved to no taste tags and no lexicon brands — not enforced", _term
+            )
     if graph_cat is None:
         debug["reason"] = f"no graph-category mapping for {spec.category!r}"
         return [], debug
@@ -433,9 +501,17 @@ def select_brands(
         # once the field is split into taste-avoid vs category-avoid, or validated against
         # canonical categories at intake. See the board post for Pass D.
         dirs = _lower_set(rec.get("taste_directions"))
-        if away_tags and (dirs & away_tags):
-            # Rejected-taste brand — never enters the pool (hard exclusion, board #31 item 3a).
-            debug["eliminated_by_rejection"].append(rec.get("brand"))
+        _slug = rec.get("brand")
+        if (away_tags and (dirs & away_tags)) or _slug in _rejected_slugs:
+            # Rejected brand — never enters the pool (hard exclusion, board #31 item 3a). Either
+            # its taste directions overlap a rejected lane, or the lexicon named it outright.
+            debug["eliminated_by_rejection"].append(_slug)
+            # Attribute the cut to the term(s) that earned it, so the trace shows a rejection
+            # DOING something rather than merely having been present (R3 Pass B, I1).
+            for _term, _res in debug["rejection_resolution"].items():
+                by_tag = _term in _away_set and bool(dirs & _term_tags[_term])
+                if by_tag or _slug in _term_slugs[_term]:
+                    _res["brands_excluded"].append(_slug)
             continue
         # IDF-weighted taste overlap — a distinctive match outweighs casual-default.
         fit = sum(idf.get(t, 0.0) for t in (dirs & taste))
@@ -483,8 +559,8 @@ def select_brands(
                 if ceiling is not None and isinstance(pm, (int, float)) and pm > ceiling:
                     continue  # the value cousin is itself over budget -> not a substitute
                 dirs = _lower_set(rec.get("taste_directions"))
-                if away_tags and (dirs & away_tags):
-                    continue  # never substitute in a rejected-taste brand (board #31 item 3a)
+                if (away_tags and (dirs & away_tags)) or val_slug in _rejected_slugs:
+                    continue  # never substitute in a rejected brand (board #31 item 3a)
                 own_distinct = sum(idf.get(t, 0.0) for t in dirs)
                 if val_slug in pool_idx:  # already a candidate -> PROMOTE to the casualty's fit
                     i = pool_idx[val_slug]

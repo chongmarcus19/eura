@@ -195,6 +195,113 @@ CURATED_RESALE_NAMES: frozenset[str] = frozenset(
 # words. "GOAT" (the sneaker marketplace) vs "goat" (leather/animal in a title). See P8 polish.
 _SOURCE_ONLY_CURATED_RESALE: frozenset[str] = frozenset({"GOAT"})
 
+# OFF-PRICE and MASS/DEPARTMENT (R3 Pass B, Step 15 / Problem 10). Neither had ANY representation
+# before this: `classify_source` returned "ok" for Nordstrom Rack, Kohl's, Macy's and Old Navy, and
+# "ok" is rank 0 — the same rank as taylorstitch.com. That is the whole of Problem 10. Outlet had a
+# half-representation: a `\b(factory|outlet)\b` regex applied to the SOURCE string inside
+# `_retailer_rank`, which caught "Gap Factory" and nothing else ("Rack" is not "outlet").
+#
+# Three separate tiers, not one bucket, because they are different merchant classes and the
+# validation protocol's `tier_share_<tier>` metric reads `classify_source` directly — folding them
+# together would make the demote unmeasurable at exactly the granularity the protocol asks for.
+#
+# DEMOTED, never dropped (Marcus D1): a stylist doesn't LEAD with Kohl's, but a budget-constrained
+# user must still be able to reach quality product. The demotion LIFTS when the user's ceiling sits
+# below the brand's entry price — see `engine._retailer_rank`.
+#
+# NOTE: `walmart` deliberately stays in MARKETPLACE_NAMES. It already classifies there, and
+# silently moving a shipped classification is a separate call for Marcus, not a fold-in here.
+OFF_PRICE_NAMES: frozenset[str] = frozenset(
+    {
+        "nordstrom rack",
+        "tj maxx",
+        "tjmaxx",
+        "marshalls",
+        "saks off 5th",
+        "saks off fifth",
+        "rue la la",
+        "nordstromrack",
+    }
+)
+# "sierra" is SOURCE-FIELD ONLY — Sierra Designs is a real outdoor brand, so a NAME-set entry would
+# whole-word match "Sierra Designs Tent" and file a legitimate product as off-price. Same hazard and
+# same remedy as `_SOURCE_ONLY_CURATED_RESALE` ("GOAT" vs "goat").
+_SOURCE_ONLY_OFF_PRICE: frozenset[str] = frozenset({"sierra"})
+OFF_PRICE_DOMAINS: frozenset[str] = frozenset(
+    {
+        "nordstromrack.com",
+        "tjmaxx.com",
+        "marshalls.com",
+        "sierra.com",
+        "saksoff5th.com",
+        "ruelala.com",
+    }
+)
+
+# Mass / department. BOTH spellings of every possessive name are listed, and that is not
+# redundancy: `_alnum_phrase` collapses non-alphanumerics to a SPACE, so "Kohl's" normalizes to
+# "kohl s" — two tokens — while a source rendered "Kohls" normalizes to one. An entry for only the
+# apostrophe-free form silently misses every SerpAPI row that spells it with the apostrophe, which
+# is most of them. The two-token forms match as contiguous phrases, so they cannot over-match.
+MASS_NAMES: frozenset[str] = frozenset(
+    {
+        "kohls",
+        "kohl s",
+        "macys",
+        "macy s",
+        "old navy",
+        "dillards",
+        "dillard s",
+        "dicks sporting goods",
+        "dick s sporting goods",
+        "sams club",
+        "sam s club",
+        "jcpenney",
+        "costco",
+        "belk",
+    }
+)
+# "target" is SOURCE-FIELD ONLY, for the same reason as "sierra": it is an ordinary English word
+# that appears in product copy, and the brand graph carries `target_goodfellow` whose full name
+# contains it. A NAME-set entry would file Goodfellow & Co product as mass on the BRAND field.
+_SOURCE_ONLY_MASS: frozenset[str] = frozenset({"target"})
+MASS_DOMAINS: frozenset[str] = frozenset(
+    {
+        "kohls.com",
+        "macys.com",
+        "oldnavy.gap.com",
+        "oldnavy.com",
+        "dillards.com",
+        "dickssportinggoods.com",
+        "samsclub.com",
+        "target.com",
+        "jcpenney.com",
+        "costco.com",
+        "belk.com",
+    }
+)
+
+# Outlet / factory lines. Promoted from the rank-time regex to a real tier so it is visible to
+# `tier_share_<tier>` like everything else; `_OUTLET_RE` survives in the engine as the fallback for
+# the arbitrary "<Brand> Factory" strings no name set can enumerate.
+OUTLET_NAMES: frozenset[str] = frozenset(
+    {
+        "gap factory",
+        "banana republic factory",
+        "j crew factory",
+        "jcrew factory",
+        "nike factory store",
+        "adidas outlet",
+    }
+)
+OUTLET_DOMAINS: frozenset[str] = frozenset(
+    {
+        "gapfactory.com",
+        "bananarepublicfactory.gapfactory.com",
+        "factory.jcrew.com",
+    }
+)
+
 # Marketplaces that are not junk per se but mix first- and third-party sellers, so a hit
 # there is "uncertain provenance" rather than clean — DEMOTED, not dropped. Pure P2P resale
 # lives in the JUNK/CURATED_RESALE sets above; what remains is mixed 1st/3rd-party where the
@@ -260,7 +367,7 @@ def domain_of(url: str) -> str:
 
 def classify_domain(domain_or_url: str) -> str:
     """Classify a result's source by DOMAIN as 'junk', 'low_credibility', 'value',
-    'junk_resale', 'curated_resale', 'marketplace', or 'ok'.
+    'junk_resale', 'curated_resale', 'outlet', 'off_price', 'mass', 'marketplace', or 'ok'.
 
     'value' = cheap-but-real fast-fashion (Romwe/Zaful): real goods, low quality —
     recommendable with a caveat, NOT junk. 'low_credibility' = real-but-untrusted retailer
@@ -288,6 +395,15 @@ def classify_domain(domain_or_url: str) -> str:
             return "junk_resale"
         if candidate in CURATED_RESALE_DOMAINS:
             return "curated_resale"
+        # R3 Pass B (Step 15). Before MARKETPLACE so a discount host that is also a marketplace
+        # host resolves to the more specific tier; after the resale/junk checks, which are stronger
+        # signals about provenance than a price posture is.
+        if candidate in OUTLET_DOMAINS:
+            return "outlet"
+        if candidate in OFF_PRICE_DOMAINS:
+            return "off_price"
+        if candidate in MASS_DOMAINS:
+            return "mass"
         if candidate in MARKETPLACE_DOMAINS:
             return "marketplace"
     return "ok"
@@ -301,7 +417,7 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
     the source host, then the URL host, then falls back to display-name matching over
     (source, brand, title) — the same `_matches_name_set` machinery `is_value_brand` uses.
     Returns one of: 'junk', 'junk_resale', 'curated_resale', 'low_credibility', 'value',
-    'marketplace', 'ok'.
+    'outlet', 'off_price', 'mass', 'marketplace', 'ok'.
     Known-scam storefronts stay a separate hard override (`is_known_dropship`), not here.
     """
     # Source-field-ONLY overrides. Some resale merchants can't go in the NAME set because the
@@ -316,6 +432,11 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
         return "junk_resale"
     if (source or "").strip() in _SOURCE_ONLY_CURATED_RESALE:
         return "curated_resale"
+    # R3 Pass B (Step 15) — "Sierra"/"Target" as MERCHANTS, never as words in a brand or title.
+    if _matches_source_only(source, _SOURCE_ONLY_OFF_PRICE):
+        return "off_price"
+    if _matches_source_only(source, _SOURCE_ONLY_MASS):
+        return "mass"
     verdict = classify_domain(source)
     if verdict == "ok":
         verdict = classify_domain(product_url)
@@ -333,6 +454,13 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
         return "low_credibility"
     if is_value_brand(*fields):
         return "value"
+    # R3 Pass B (Step 15) — before marketplace, mirroring the classify_domain ordering above.
+    if _matches_name_set(fields, OUTLET_NAMES):
+        return "outlet"
+    if _matches_name_set(fields, OFF_PRICE_NAMES):
+        return "off_price"
+    if _matches_name_set(fields, MASS_NAMES):
+        return "mass"
     if _matches_name_set(fields, MARKETPLACE_NAMES):
         return "marketplace"
     return "ok"

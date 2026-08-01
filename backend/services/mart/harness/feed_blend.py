@@ -641,6 +641,12 @@ async def build_blended_feed(
         # build_feed's link pass runs pre-blend, so a promoted reserve's resolution is an ADDED
         # Immersive call it never counted. Sum both or the cost telemetry silently undercounts.
         "link_calls": (standalone.get("link_calls") or 0) + promoted_link_calls,
+        # R3 Pass B (Step 17) — carry build_feed's gating state through, so a `link_calls=0` on the
+        # BLEND is as legible as one on the standalone feed. Without this the blend is where the
+        # disambiguation gets lost, which is exactly the layer the reports are written from.
+        "links_enabled": bool(standalone.get("links_enabled")),
+        "link_resolver": bool(standalone.get("link_resolver")),
+        "tokened_items": standalone.get("tokened_items") or 0,
         # CD Pass C: stage attribution for a short mix, from BOTH assembly layers, plus what
         # the backfill recovered. build_feed's own losses (zero-result need, junk resale, dedup,
         # per-category cap) and the blend's (brand cap, no-repeat window) are named separately.

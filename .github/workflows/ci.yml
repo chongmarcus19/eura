@@ -34,7 +34,7 @@ jobs:
           BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
           set -euo pipefail
-          GUARDED_RE='^backend/services/fashion/data/(brand_graph|entries)\.jsonl$'
+          GUARDED_RE='^backend/services/fashion/data/(brand_graph|entries|rejection_lexicon)\.jsonl$'
           changed=$(git diff --name-only "$BASE" "$HEAD")
 
           touched=$(printf '%s\n' "$changed" | grep -E "$GUARDED_RE" || true)
@@ -44,7 +44,7 @@ jobs:
           fi
 
           case "$BRANCH" in
-            brand-graph-update-*|knowledge-rules-update-*)
+            brand-graph-update-*|knowledge-rules-update-*|rejection-lexicon-update-*)
               echo "Data-PR branch '$BRANCH' — curated data is the point here. OK."
               exit 0
               ;;

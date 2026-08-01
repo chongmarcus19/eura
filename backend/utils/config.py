@@ -290,6 +290,22 @@ EURA_SHOP_SOURCE_QUALITY = os.getenv("EURA_SHOP_SOURCE_QUALITY", "on").strip().l
     "on",
 )
 
+# EURA_MART_BEST_STORE (R3 Pass B, Step 17 / Problem 17): when the Immersive Product API returns
+# several stores for one product, pick the best by source tier instead of taking stores[0].
+# SerpAPI orders that list "Best price" first, which points at the cheapest — and therefore often
+# the greyest — merchant. Measured on drops already on disk: Theo's feed resolved to
+# evejewelrycreations.com / footballerzkicks.com / newtonjames.com, and one Dev drop resolved to
+# winniemodo.com, a storefront already on the KNOWN_DROPSHIP blocklist. Zero extra API calls — the
+# full `stores` list is already in the response we paid for.
+# FLAGGED because `resolve_immersive` is shared by the feed, the shop and the look resolver, so a
+# regression in link quality needs one flip-back rather than three reverts. DEFAULT ON.
+EURA_MART_BEST_STORE = os.getenv("EURA_MART_BEST_STORE", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # EURA_SHOP_AGE_FILTER (Problem 8 R2, FIX 1): hard-drop kids/children's items from the
 # conversational shop results by a whole-word title match on the PLURAL/possessive kids forms
 # (kids/childrens/toddler/infant/youth/boys/girls). GENDER cross-filtering is handled upstream by the
