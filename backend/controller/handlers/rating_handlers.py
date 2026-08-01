@@ -564,6 +564,77 @@ class RatingHandlersMixin:
 
         return {"response": response_text, "data": score_result}
 
+    def _has_fresh_fork_read(self, occasion: str, occasion_known: bool) -> bool:
+        """THE FORK'S OWN RATING-READY SIGNAL (board #497 R4, Option A).
+
+        The prod equivalent (_has_fresh_deep_read) asks "is there a scored result for this frame and
+        occasion?". This asks the same question of the fork's own artifact, so the delivery path
+        stops depending on a scorer that is being deleted.
+
+        Deliberately NOT a synthetic last_rating. Faking a score to satisfy a gate would put a number
+        back into the pipeline one layer below the one Y3 just removed it from — and the fork does
+        not produce a score, on purpose (#394 §6 / #404: it is ~3 points of run-to-run noise).
+
+        Three conditions, the same three the narrator itself enforces, so a read that passes here is
+        one the narrator can actually voice:
+          - the fork is on and a verdict is held;
+          - that verdict's photo is the photo in hand (#484 Q1);
+          - it was computed for the occasion THIS turn is asking about (F2).
+        """
+        try:
+            from prompts.eura_coaching_fork import coaching_fork_enabled
+
+            if not coaching_fork_enabled():
+                return False
+            verdict = self.state.get_verdict()
+            if not isinstance(verdict, dict):
+                return False
+            disposition = ((verdict.get("derived") or {}).get("disposition") or "").strip().lower()
+            if disposition not in ("yes", "almost", "no"):
+                return False  # malformed — the narrator would refuse it too
+            if not _verdict_matches_frame(self.state.get_verdict_frame_hash(), self._frame_hash()):
+                return False
+            return ((verdict.get("subject") or {}).get("occasion")) == (occasion if occasion_known else None)
+        except Exception:
+            logger.debug("fork readiness check skipped", exc_info=True)
+            return False
+
+    async def _narrate_from_fork_verdict(
+        self, user_input: str, analysis_mode: bool, occasion: str, occasion_known: bool
+    ) -> dict:
+        """Voice the fork's held verdict WITHOUT going through the prod scorer's stash (R4).
+
+        The prod delivery path (_narrate_from_stashed_rating) hands the narrator a score_result and a
+        format_rating_response template. Neither is the fork's: on a fork turn the narrator sources
+        level/why/fix from the verdict (the #384 authority swap), and the template it would fall back
+        to leads with "X out of 10" — which Y3 already had to intercept.
+
+        So this hands over the same two things in fork-shaped form: a SCORELESS base response (used
+        only if narration fails, where a number would be a correctness bug) and whatever prod read
+        happens to exist for THIS frame — passed solely so [REASONER_DIVERGENCE] keeps comparing the
+        two brains during the comparison window (#492). When the scorer is gone that argument is
+        simply empty, and nothing here changes.
+        """
+        score_result: dict = {}
+        lr = self.state.last_rating
+        if isinstance(lr, dict) and lr.get("frame_data") and self._frame_hash(lr["frame_data"]) == self._frame_hash():
+            score_result = lr  # same photo — a real comparison, not a stale one
+
+        response_text = await self._narrate_rating_coaching(
+            base_response="Let me get another look at that one.",
+            score_result=score_result,
+            user_input=user_input,
+            analysis_mode=analysis_mode,
+            occasion=occasion,
+            occasion_known=occasion_known,
+        )
+        self.state.set_flow(ConversationFlow.RATING)
+
+        # The proactive hint is keyed off prod's numeric score (F6), so it can append "this is
+        # working!" under an "almost, swap the sneakers" fork line. This path is fork-voiced by
+        # definition, so it never applies here.
+        return {"response": response_text, "data": None}
+
     def _compress_frame_for_vision(self) -> bytes:
         """Compress the current frame to 1024px max for vision API calls.
 
@@ -865,6 +936,25 @@ class RatingHandlersMixin:
             )
             if _venue_gate is not None:
                 return _venue_gate
+
+            # === FORK DELIVERY SEAM (board #497 R4, Option A) ===
+            # THE FORK'S OWN READINESS SIGNAL. Everything below this block reaches
+            # _narrate_rating_coaching — the only place a fork verdict is ever voiced — through the
+            # deep-read cache-hit branch, which requires state.last_rating, which is written
+            # EXCLUSIVELY by the prod scorer. So the fork has been riding prod's stash to reach its
+            # own delivery path. Delete the scorer (board #488/#492, before Aug 7) with no rework and
+            # _has_fresh_deep_read is False forever: every voice rating beat returns the Case-B
+            # deferral template, with a completed verdict sitting in state and no beat that ever
+            # voices it — and nothing fails loudly at the delete site.
+            #
+            # So the fork now gates on ITS OWN artifact and narrates from it. Checked BEFORE the prod
+            # stash because the fork is the product: when both reads are ready for this frame, the
+            # considered one wins.
+            if self._has_fresh_fork_read(occasion, user_provided_occasion):
+                logger.info("[REASONER_DELIVERY] fork read ready for this frame — narrating from the verdict")
+                return await self._narrate_from_fork_verdict(
+                    user_input, analysis_mode, occasion, user_provided_occasion
+                )
 
             # === DEEP-READ CONSUMPTION PATH (reviewer C1 + R4) ===
             # If the parallel/pre-emptive architecture's background scoring
