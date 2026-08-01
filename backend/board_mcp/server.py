@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 
 _BACKEND = Path(__file__).parent.parent
 sys.path.insert(0, str(_BACKEND))
@@ -66,6 +66,58 @@ def write_design_note(heading: str, body: str) -> dict[str, Any]:
 def read_design_log() -> str:
     """Read the accumulated agreed decisions (DESIGN_LOG.md)."""
     return board.read_doc()
+
+
+_IMG_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+@mcp.tool()
+def list_test_images(folder: str | None = None) -> list[str]:
+    """List the outfit TEST IMAGE filenames available to view (board #464). Cheap name-only
+    listing so you can then view_test_images(names=...) a subset. folder is relative to
+    backend/ (default: data/clothing_images — the taste-calibration set)."""
+    base = _BACKEND / (folder or "data/clothing_images")
+    if not base.is_dir():
+        return [f"no such folder: {folder or 'data/clothing_images'} (relative to backend/)"]
+    return [f.name for f in sorted(base.iterdir()) if f.suffix.lower() in _IMG_EXTS] or ["(no images in folder)"]
+
+
+@mcp.tool()
+def view_test_images(names: str | None = None, folder: str | None = None) -> list:
+    """See the outfit TEST IMAGES inline (board #464) — each photo baked in as base64 so you
+    can do visual taste reads directly, no human paste step.
+
+    names:  comma-separated filenames to show (extension optional), e.g. "green_linen, blue_jacket".
+            Omit to show the whole folder (capped — narrow with names for more than the cap).
+    folder: path relative to backend/ (default: data/clothing_images — the 15/26 taste-calibration
+            set). Point it at future test sets (build-loop photos, labeled dataset) as they land.
+
+    Same photos as the 'Eura Test Images' Drive folder; this reads the local test set directly.
+    FREE: file read only, no LLM/network. Use list_test_images() first to see what's available."""
+    base = _BACKEND / (folder or "data/clothing_images")
+    if not base.is_dir():
+        return [f"no such folder: {folder or 'data/clothing_images'} (pass folder= relative to backend/)"]
+
+    wanted = None
+    if names:
+        wanted = {n.strip().lower().rsplit(".", 1)[0] for n in names.split(",") if n.strip()}
+
+    files = sorted(f for f in base.iterdir() if f.suffix.lower() in _IMG_EXTS)
+    if wanted is not None:
+        files = [f for f in files if f.stem.lower() in wanted]
+    if not files:
+        return [f"no matching images in {base.name}" + (f" for {names!r}" if names else "")]
+
+    CAP = 30
+    truncated = len(files) > CAP
+    out: list = [f"{base.name}: {len(files)} image(s)" + (f" — showing first {CAP}" if truncated else "")]
+    for f in files[:CAP]:
+        out.append(f.name)
+        fmt = "png" if f.suffix.lower() == ".png" else "webp" if f.suffix.lower() == ".webp" else "jpeg"
+        out.append(Image(data=f.read_bytes(), format=fmt))
+    if truncated:
+        out.append(f'... {len(files) - CAP} more — narrow with names=, e.g. names="{files[0].stem}"')
+    return out
 
 
 def main() -> None:
