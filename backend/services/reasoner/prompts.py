@@ -157,10 +157,10 @@ def build_verdict_prompt(
         '  "intent": str,                         // the occasion/intent it is scored WITHIN\n'
         '  "whats_carrying_it": str,              // the single strongest element\n'
         '  "mechanics": {\n'
-        '    "proportion": {"assessment": str, "status": "working|minor|broken", "evidence": str},\n'
-        '    "color":      {"assessment": str, "status": "working|minor|broken", "evidence": str},\n'
-        '    "fit":        {"assessment": str, "status": "working|minor|broken", "evidence": str},\n'
-        '    "layering":   {"assessment": str, "status": "working|minor|broken", "evidence": str}\n'
+        '    "proportion": {"assessment": str, "status": "working|minor|broken"},\n'
+        '    "color":      {"assessment": str, "status": "working|minor|broken"},\n'
+        '    "fit":        {"assessment": str, "status": "working|minor|broken"},\n'
+        '    "layering":   {"assessment": str, "status": "working|minor|broken"}\n'
         "  },\n"
         '  "occasion_read": str,                  // descriptive "where it belongs"\n'
         '  "occasion_floor": { ... as instructed above ... },\n'
@@ -260,14 +260,13 @@ def build_fit_prompt(
         f"{knowledge_section}{utter}\n"
         "Return JSON with EXACTLY this shape:\n"
         "{\n"
-        '  "direction_alignment": {"aligned": "on_lane|adjacent|off_lane", "note": str},\n'
+        '  "direction_alignment": {"aligned": "on_lane|adjacent|off_lane"},\n'
         '  "fixes": [\n'
         "    {\n"
         '      "rank": int, "addresses_break_id": str, "fix": str,\n'
         '      "taste_direction": str,                       // the USER lane this fix serves\n'
         '      "source": "substitute_from_closet|gap",\n'
-        '      "closet_item": null | {"item_id": str},       // item_id from the matches above\n'
-        '      "consequence": str|null                        // what this change forces elsewhere\n'
+        '      "closet_item": null | {"item_id": str}        // item_id from the matches above\n'
         "    }\n"
         "  ],\n"
         '  "enhancement": str|null,      // ONLY when breaks == [] ; else null\n'

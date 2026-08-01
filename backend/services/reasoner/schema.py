@@ -106,7 +106,11 @@ class PerceptionBlock:
 class MechanicNote:
     assessment: str
     status: MechanicStatus
-    evidence: str
+    # evidence retired from B's emit contract (board #468 latency: it was a per-mechanic justification
+    # string NOTHING downstream read — C/narrator/disposition all ignore mechanics — so it was pure
+    # output-token cost on the long-pole call. assessment stays FULL-LENGTH (#346/#348 holds). Kept
+    # here (defaulted) so persisted pre-#468 artifacts still parse.
+    evidence: str = ""
 
 
 @dataclass
@@ -193,7 +197,9 @@ class DirectionAlignment:
     aligned: Aligned  # vs the user's taste_identity. off_lane is RECOGNITION ONLY (board #394 §5):
     # it NEVER lowers the disposition, never adds a break, never escalates severity — only the
     # occasion floor rejects. Enforced executably by the C-invariance control (c_invariance.py).
-    note: str
+    # note retired from C's emit contract (board #468 latency): unvoiced prose, defaulted so
+    # persisted pre-#468 artifacts still parse. `aligned` (the load-bearing label) is unchanged.
+    note: str = ""
 
 
 @dataclass
