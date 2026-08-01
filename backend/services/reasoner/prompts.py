@@ -55,7 +55,10 @@ VERDICT_SYSTEM = (
     "4. An EMPTY breaks list is a first-class answer meaning 'nothing significant is broken'. Do "
     "not invent a break to seem thorough.\n"
     "5. There is NO WORD CAP. Assessments are full-length and falsifiable, not terse and voiced.\n"
-    "6. proportion/color/fit/layering assessments describe GARMENT RELATIONSHIPS, never the body.\n\n"
+    "6. proportion/color/fit/layering assessments describe GARMENT RELATIONSHIPS, never the body.\n"
+    "7. Do NOT emit an 'occasion' break. Occasion/formality fit is judged by a SEPARATE stage, not "
+    "here — your breaks are GARMENT breaks only (proportion, color, fit, layering). A perfectly-made "
+    "outfit that is wrong for a setting has NO garment break; that is the situation stage's call.\n\n"
     "You always answer in strict JSON with exactly the requested keys and nothing else."
 )
 
@@ -161,8 +164,8 @@ def build_verdict_prompt(
         "  },\n"
         '  "occasion_read": str,                  // descriptive "where it belongs"\n'
         '  "occasion_floor": { ... as instructed above ... },\n'
-        '  "breaks": [{"id": str, "mechanic": "proportion|color|fit|layering|occasion", '
-        '"what": str, "severity": "minor|major"}],   // [] means nothing significant\n'
+        '  "breaks": [{"id": str, "mechanic": "proportion|color|fit|layering", '
+        '"what": str, "severity": "minor|major"}],   // GARMENT breaks only; [] means nothing significant\n'
         '  "verdict": {"judgment": str}\n'
         "}\n"
         "aesthetic values MUST be drawn from the vocab list; put anything else in aesthetic_note. "

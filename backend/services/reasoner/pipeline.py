@@ -298,9 +298,14 @@ def _map_fit_block(
 # the join
 # ---------------------------------------------------------------------------
 def _max_break_severity(breaks: list[Break]) -> str | None:
-    if any(b.severity == "major" for b in breaks):
+    # Occasion/formality fit is graded by the SITUATION layer, never by garment breaks (board #435,
+    # #467a). B no longer emits mechanic=='occasion' breaks, but exclude any stray one here too so a
+    # single code path enforces the invariant — occasion can NEVER double-count into the disposition
+    # cap (that double-count was capping green_linen at 'almost' regardless of the situation read).
+    garment = [b for b in breaks if b.mechanic != "occasion"]
+    if any(b.severity == "major" for b in garment):
         return "major"
-    if breaks:
+    if garment:
         return "minor"
     return None
 

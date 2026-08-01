@@ -61,7 +61,7 @@ COLLAPSE_AB = False
 
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
 PERCEPTION_PROMPT_VERSION = "perc-1"
-VERDICT_PROMPT_VERSION = "verdict-1"
+VERDICT_PROMPT_VERSION = "verdict-2"  # occasion removed from garment breaks (board #467a)
 FIT_PROMPT_VERSION = "fit-1"
 SITUATION_PROMPT_VERSION = "situation-1"
 
