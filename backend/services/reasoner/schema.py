@@ -29,7 +29,7 @@ Disposition = Literal["yes", "almost", "no"]
 #   on         = right for the stated occasion.
 #   borderline = a good outfit that reads a notch off for the occasion — BRIDGEABLE (-> almost + bridge).
 #   off         = genuinely wrong for the occasion, not bridgeable (-> no). Marcus keeps "no" for this.
-OccasionFit = Literal["on", "borderline", "off"]
+OccasionFit = Literal["on", "borderline", "off", "conditional"]
 FloorResolved = Literal["pass", "fail"]
 Aligned = Literal["on_lane", "adjacent", "off_lane"]
 FixSource = Literal["substitute_from_closet", "gap"]
@@ -248,6 +248,13 @@ class SituationBlock:
     occasion_fit: OccasionFit
     what_clashes: str  # what specifically reads off for the occasion ("" when on)
     bridge: str  # the one move that fixes the occasion fit ("" when on / not bridgeable)
+    # Conditional read + clarification signal (board #467b). When the stated occasion is AMBIGUOUS
+    # across formality levels ("a night out" = beach bar OR upscale lounge) and the outfit is right
+    # for some readings but not others, occasion_fit is "conditional" and these fire so coaching can
+    # ASK instead of guessing the strict reading (the defer-and-ask + partial re-run is board #467c).
+    needs_clarification: bool = False
+    hinges_on: str = ""  # the unresolved variable the fit depends on, e.g. "venue formality"
+    clarifying_question: str = ""  # the question to ask, e.g. "where are you headed tonight?"
 
 
 @dataclass

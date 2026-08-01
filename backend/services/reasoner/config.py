@@ -63,7 +63,7 @@ COLLAPSE_AB = False
 PERCEPTION_PROMPT_VERSION = "perc-1"
 VERDICT_PROMPT_VERSION = "verdict-2"  # occasion removed from garment breaks (board #467a)
 FIT_PROMPT_VERSION = "fit-1"
-SITUATION_PROMPT_VERSION = "situation-1"
+SITUATION_PROMPT_VERSION = "situation-2"  # conditional read + needs_clarification (board #467b)
 
 # ---------------------------------------------------------------------------
 # Occasion floor taxonomy (§8). A FLOOR taxonomy, not an occasion taxonomy: a floor exists
@@ -104,7 +104,10 @@ def derive_disposition(
     """
     if occasion_fit == "off":
         return "no"
-    if occasion_fit == "borderline" or max_break_severity == "major":
+    # 'conditional' (board #467b) = "depends on an unresolved variable" — treat as 'almost' for now so
+    # the conditional read is voiced (not a clean yes). Board #467c will intercept needs_clarification
+    # BEFORE the disposition to defer-and-ask; until then 'almost' is the safe, non-committal interim.
+    if occasion_fit in ("borderline", "conditional") or max_break_severity == "major":
         return "almost"
     return "yes"
 

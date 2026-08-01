@@ -252,6 +252,9 @@ async def run_situation(
     block.setdefault("occasion_fit", "on")
     block.setdefault("what_clashes", "")
     block.setdefault("bridge", "")
+    block.setdefault("needs_clarification", False)
+    block.setdefault("hinges_on", "")
+    block.setdefault("clarifying_question", "")
 
     phase_run = PhaseRun(
         phase="situation",

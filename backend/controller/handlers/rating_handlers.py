@@ -124,7 +124,7 @@ def _build_fork_rating_user_msg(
     occasion_fit = (sit.get("occasion_fit") or "on").strip().lower()
     bridge = (sit.get("bridge") or "").strip()
     what_clashes = (sit.get("what_clashes") or "").strip()
-    occasion_driven = occasion_fit in ("borderline", "off")
+    occasion_driven = occasion_fit in ("borderline", "off", "conditional")
     if occasion_driven and bridge and not handed_fix:
         handed_fix = bridge
         why = why or what_clashes

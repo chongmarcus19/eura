@@ -301,12 +301,21 @@ SITUATION_SYSTEM = (
     "occasion), 'borderline' (a REAL register clash that is still BRIDGEABLE — visible ATHLETIC / GYM / "
     "activewear, sweats, a fleece, or a novelty / cartoon graphic tee at a night out; OR a too-casual fit "
     "for a genuinely DRESSY occasion), 'off' (genuinely wrong and NOT bridgeable — e.g. gym shorts to a "
-    "black-tie wedding). The bar for marking DOWN a casual occasion is a genuinely-wrong REGISTER, not mild "
-    "casualness.\n"
+    "black-tie wedding), 'conditional' (see rule 7). The bar for marking DOWN a casual occasion is a "
+    "genuinely-wrong REGISTER, not mild casualness.\n"
     "5. If NO occasion is stated, occasion_fit is 'on' (nothing to be wrong for); what_clashes and bridge "
     "are empty strings.\n"
     "6. bridge is ONE concrete move (a swap or an add) that fixes the occasion fit, in plain language; "
     "empty string when 'on' or when 'off' and nothing bridges it.\n"
+    "7. CONDITIONAL FIT: when the stated occasion is AMBIGUOUS across formality levels and the outfit "
+    "is RIGHT for one reading but WRONG for another — e.g. 'a night out' could be a beach bar (where "
+    "linen shorts are perfect) OR an upscale lounge (where they fall short) — set occasion_fit to "
+    "'conditional', needs_clarification to true, hinges_on to the unresolved variable (e.g. 'venue "
+    "formality'), and clarifying_question to the ONE short question that resolves it (e.g. 'where are "
+    "you headed tonight?'). bridge states the dependency in plain language ('great for a casual/beachy "
+    "spot; dress it up for somewhere upscale'). Do NOT force a strict 'borderline'/'off' when the honest "
+    "answer is 'it depends'. When the fit is unambiguous, needs_clarification is false and the other two "
+    "are empty strings.\n"
     "You always answer in strict JSON with exactly the requested keys and nothing else."
 )
 
@@ -334,9 +343,12 @@ def build_situation_prompt(
         f"Stated occasion: {occasion or '(none stated)'}{wx}\n\n"
         "Return JSON with EXACTLY this shape:\n"
         "{\n"
-        '  "occasion_fit": "on|borderline|off",\n'
-        '  "what_clashes": str,   // what specifically reads off for the occasion; "" when on\n'
-        '  "bridge": str          // ONE move that fixes the occasion fit; "" when on or not bridgeable\n'
+        '  "occasion_fit": "on|borderline|off|conditional",\n'
+        '  "what_clashes": str,          // what specifically reads off for the occasion; "" when on\n'
+        '  "bridge": str,                // ONE move that fixes the fit (or the dependency, if conditional); "" when on\n'
+        '  "needs_clarification": bool,  // true ONLY when occasion_fit is "conditional" (rule 7)\n'
+        '  "hinges_on": str,             // the unresolved variable, e.g. "venue formality"; "" otherwise\n'
+        '  "clarifying_question": str    // the ONE question to resolve it; "" otherwise\n'
         "}\n"
     )
     return SITUATION_SYSTEM, user

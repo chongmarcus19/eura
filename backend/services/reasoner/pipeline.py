@@ -179,17 +179,24 @@ def _map_breaks(raw: Any) -> list[Break]:
     return out
 
 
-_OCCASION_FIT = {"on", "borderline", "off"}
+_OCCASION_FIT = {"on", "borderline", "off", "conditional"}
 
 
 def _map_situation_block(d: Any) -> SituationBlock:
     """Map the situation phase JSON -> SituationBlock. A bad occasion_fit defaults to 'on' so a
     malformed situation read never wrongly vetoes a good outfit (board #435 §5)."""
     d = d if isinstance(d, dict) else {}
+    occasion_fit = _one_of(d.get("occasion_fit"), _OCCASION_FIT, "on")
+    # needs_clarification only means something for a conditional read; force-false otherwise so a
+    # model that sets the flag without a conditional fit can't trigger a spurious ask (board #467b).
+    needs_clarification = bool(d.get("needs_clarification")) and occasion_fit == "conditional"
     return SituationBlock(
-        occasion_fit=_one_of(d.get("occasion_fit"), _OCCASION_FIT, "on"),
+        occasion_fit=occasion_fit,
         what_clashes=_str(d.get("what_clashes")),
         bridge=_str(d.get("bridge")),
+        needs_clarification=needs_clarification,
+        hinges_on=_str(d.get("hinges_on")) if needs_clarification else "",
+        clarifying_question=_str(d.get("clarifying_question")) if needs_clarification else "",
     )
 
 
