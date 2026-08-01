@@ -19,6 +19,7 @@ from services.mart.harness.mart_sim import (
     DEFAULT_SCRIPT,
     SCRIPTS,
     average_logs,
+    feed_quality_proxies,
     init_sim,
     run_sim,
     sim_result,
@@ -278,8 +279,37 @@ def test_average_logs_means_and_spread(tmp_path):
     assert out["runs"] == 2
     wk1 = out["weeks"][0]
     assert wk1["week"] == 1 and wk1["n_runs"] == 2
-    assert wk1["lane_alignment"] == {"mean": 0.6, "min": 0.4, "max": 0.8}
+    # board #6 P9: SD + the raw per-run values ride alongside mean/min/max. Range alone grows
+    # with N and is set by the single most extreme run, so it can't gate an acceptance criterion.
+    assert wk1["lane_alignment"] == {
+        "mean": 0.6,
+        "sd": 0.2828,  # sample SD (n-1) over [0.4, 0.8]
+        "n": 2,
+        "min": 0.4,
+        "max": 0.8,
+        "values": [0.4, 0.8],
+    }
     assert wk1["away_leak"]["mean"] == 0.4
+
+
+def test_average_logs_reports_no_sd_for_a_single_run(tmp_path):
+    # one observation has no measurable dispersion; sd must be None, never 0.0 — a 0.0 there
+    # reads as "perfectly stable" in exactly the case we know least about.
+    a = _write_log(tmp_path / "a.jsonl", [{"lane_alignment": 0.5}])
+    wk1 = average_logs([a])["weeks"][0]
+    assert wk1["lane_alignment"]["sd"] is None
+    assert wk1["lane_alignment"]["n"] == 1
+
+
+def test_average_logs_discovers_metrics_not_in_the_baseline_tuple(tmp_path):
+    # `tier_share_*` names depend on which tiers a feed actually contains, so they can't be
+    # enumerated in _AVG_METRICS ahead of time — they must be picked up from the logs.
+    a = _write_log(tmp_path / "a.jsonl", [{"tier_share_retail": 0.6, "graph_brand_share": 0.5}])
+    b = _write_log(tmp_path / "b.jsonl", [{"tier_share_retail": 0.4, "graph_brand_share": 0.9}])
+    out = average_logs([a, b])
+    assert "tier_share_retail" in out["metrics"]
+    assert out["weeks"][0]["tier_share_retail"]["mean"] == 0.5
+    assert out["weeks"][0]["graph_brand_share"]["mean"] == 0.7
 
 
 def test_average_logs_aligns_uneven_runs_and_surfaces_n_runs(tmp_path):
@@ -293,6 +323,60 @@ def test_average_logs_aligns_uneven_runs_and_surfaces_n_runs(tmp_path):
 
 def test_average_logs_empty_is_zero_runs():
     assert average_logs([])["runs"] == 0
+
+
+# --------------------------------------------------------------------------- #
+# board #6 P9 — whole-feed variance proxies
+# --------------------------------------------------------------------------- #
+
+# (match_strings, taste_directions) per brand — the shape _item_dirs indexes over. The
+# directions are the CANONICAL graph vocabulary, not the user's words: a toward term is run
+# through _parse_taste first, so 'rugged' arrives as {workwear, outdoor} (CD #223).
+_GRAPH = [(["filson"], {"workwear", "outdoor"}), (["nike"], {"sport"})]
+
+
+def _feed(*entries):
+    return {"feed": list(entries), "size": len(entries)}
+
+
+def _item(title, brand, source="brand.com"):
+    return {"type": "item", "title": title, "brand": brand, "source": source}
+
+
+def test_proxies_are_whole_feed_not_delta_scoped():
+    # the point of these three (vs lane_alignment/tag_coverage): they describe what the feed IS,
+    # so two runs off the SAME state are comparable regardless of how much churned between them.
+    feed = _feed(_item("Filson Cruiser", "Filson"), _item("Nike Tee", "Nike"), _item("Unknown Thing", "Nobody"))
+    out = feed_quality_proxies(feed, toward=["rugged"], graph_idx=_GRAPH)
+    assert out["graph_brand_share"] == round(2 / 3, 4)  # filson + nike resolve; nobody doesn't
+    assert out["onlane_brand_share"] == round(1 / 3, 4)  # only filson is in the 'rugged' lane
+
+
+def test_onlane_share_is_none_not_zero_without_a_style_direction():
+    # unmeasurable != zero on-lane. A 0.0 here would look like a catastrophically off-lane feed
+    # on week 1 of every run, and would drag any averaged acceptance criterion with it.
+    feed = _feed(_item("Filson Cruiser", "Filson"))
+    assert feed_quality_proxies(feed, toward=[], graph_idx=_GRAPH)["onlane_brand_share"] is None
+    # a COLOR term is not a style direction either (CD #223) — still unmeasurable
+    assert feed_quality_proxies(feed, toward=["earth tones"], graph_idx=_GRAPH)["onlane_brand_share"] is None
+
+
+def test_proxies_exclude_looks_and_survive_an_empty_feed():
+    # looks rotate deterministically on taste (P1-A) — counting them would damp the very
+    # wobble the variance study is trying to measure.
+    feed = _feed({"type": "look", "look_id": "L1", "taste_lane": "rugged"}, _item("Filson Cruiser", "Filson"))
+    assert feed_quality_proxies(feed, toward=["rugged"], graph_idx=_GRAPH)["graph_brand_share"] == 1.0
+    empty = feed_quality_proxies({"feed": []}, toward=["rugged"], graph_idx=_GRAPH)
+    assert empty["graph_brand_share"] is None and empty["source_tier_mix"] == {}
+
+
+def test_tier_shares_are_emitted_as_flat_scalars_that_sum_to_one():
+    feed = _feed(_item("A", "Filson"), _item("B", "Nike"))
+    out = feed_quality_proxies(feed, toward=["rugged"], graph_idx=_GRAPH)
+    flat = {k: v for k, v in out.items() if k.startswith("tier_share_")}
+    assert flat, "tier mix must also be flat scalars so average_logs can average it"
+    assert round(sum(flat.values()), 4) == 1.0
+    assert {k.removeprefix("tier_share_") for k in flat} == set(out["source_tier_mix"])
 
 
 def test_sim_fixture_persist_round_trip(tmp_path, monkeypatch):

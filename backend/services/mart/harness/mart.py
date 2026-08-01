@@ -48,6 +48,7 @@ Every LLM/search seam is injectable so the whole loop runs fully offline in test
 
 from __future__ import annotations
 
+import html as _html
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -279,6 +280,101 @@ def _dedup(items: list[str]) -> list[str]:
     return out
 
 
+# Board #6 P1. A raw card ref used to reach the ledger verbatim — HTML entity, truncation and
+# all — because an unresolvable ref is echoed straight into `terms`. A2.4 stops that at the
+# source; this is the belt-and-braces guard, and it is correct under EVERY ruling on P1, which
+# is why it lands first.
+#
+# The bound is 80, deliberately NOT a round 40. Scanning the sim logs for over-long ledger keys
+# turned up 27 hits that were all ONE legitimate string — the look palette 'earthy / muted /
+# warm — rust, faded olive, ecru, amber', 54 chars. A tighter bound would silently mangle real
+# taste terms, which is a worse failure than the pollution it prevents: a truncated palette is
+# still a plausible-looking key, so nothing would ever look wrong.
+TERM_MAX_LEN = 80
+
+
+def _match_key(s: Any) -> str:
+    """Normalize a string for CARD MATCHING — board #12, the entity-decode defect.
+
+    Applied to BOTH the incoming ref and every feed field it is compared against. Decoding only
+    the incoming ref (the obvious one-liner) fixes encoded-ref vs clean-title and leaves
+    clean-ref vs ENCODED-TITLE broken — and the feed pipeline demonstrably emits entity-encoded
+    titles, which is where the Phase 1 contamination string came from. In an app the client
+    sends back what it was rendered, so which side carries the encoding is arbitrary. Normalizing
+    both closes all four combinations for the same cost.
+
+    DELIBERATELY NOT `_clean_term`, and the two must not be merged. `_clean_term` truncates at
+    TERM_MAX_LEN because it protects the LEDGER. A match key must NEVER truncate: two long titles
+    sharing an 80-char prefix would collapse to one key and re-introduce the P2 mis-target class
+    through the back door — the exact bug this resolver was rewritten to kill."""
+    return " ".join(_html.unescape(str(s or "")).split()).lower()
+
+
+def _clean_term(term: Any) -> str:
+    """Normalize one value on its way into `toward` / `away` / `interest` / `hard_rejections`.
+
+    Decodes HTML entities, collapses whitespace, and bounds the length. Returns "" for anything
+    that survives as empty — callers must skip those rather than store a blank key.
+
+    `unescape` runs BEFORE the bound so the length is measured on what the term actually reads
+    as, not on its encoded form ('&#39;' is 5 chars encoding 1).
+
+    Bounded, unlike `_match_key` — see there for why the two stay separate."""
+    s = _html.unescape(str(term or ""))
+    s = " ".join(s.split())  # collapse newlines/runs of spaces, strip
+    return s[:TERM_MAX_LEN].strip()
+
+
+def _clean_bucket(raw: Any) -> dict[str, int]:
+    """Sanitize a counted ledger bucket coming back from persistence (board #6 P1, A2.2).
+
+    Two keys can normalize to the SAME clean key (an escaped and an unescaped copy of one term),
+    so counts are SUMMED rather than last-write-wins — dropping one would quietly lower a term
+    that had already earned its weight, and summing is the only merge that preserves the
+    'repeated signals compound' contract PROMOTE_THRESHOLD depends on."""
+    out: dict[str, int] = {}
+    for k, v in (raw or {}).items():
+        t = _clean_term(k)
+        if not t:
+            continue
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            n = 1
+        out[t] = out.get(t, 0) + n
+    return out
+
+
+def _clean_terms(raw: Any) -> list[str]:
+    """Sanitize a list-shaped ledger (hard_rejections), preserving order and de-duping."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for x in raw or []:
+        t = _clean_term(x)
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+    return out
+
+
+def _signal_card(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The signalled item's renderable record, carried ON the turn (board #6 P18).
+
+    `apply_signal` already resolves the full payload and then threw it away, so a turn kept only
+    `ref` — and `ref` is the item's BRAND, not its title. The activity panel could therefore only
+    ever say "not my style: Nautica" for a gesture on a specific Nautica tee, which is why the
+    P2 mis-targeting was invisible in every report: P2 and P18 were hiding each other.
+
+    A COPY of just the renderable fields, not the payload itself — the turn is serialized into
+    the snapshot, and holding the live feed entry would balloon the blob and alias state that
+    later regens mutate."""
+    if not payload:
+        return None
+    keys = ("title", "name", "brand", "price", "image_url", "product_url", "retailer_url", "source", "look_id")
+    card = {k: payload[k] for k in keys if payload.get(k)}
+    return card or None
+
+
 def _saved_key(payload: dict[str, Any]) -> tuple[str, str]:
     return (
         str(payload.get("title") or payload.get("name") or "").strip().lower(),
@@ -371,6 +467,10 @@ class Mart:
         # round-trip through snapshot()/load_state as JSON. Liked terminals derive from saved.
         self.drops_shown: list[list[list[str]]] = []
         self.disliked_items: list[list[str]] = []
+        # board #6 P1 case (ii): gestures on a resolvable item that could not be keyed for
+        # exclusion. Ruled "record nothing", so this is the only trace one leaves. Session-local
+        # on purpose — it is a diagnostic, not state, and must never reach the feed.
+        self.unpinnable_gestures: int = 0
 
         self.feed: dict[str, Any] | None = None
         self.dirty: bool = True
@@ -390,10 +490,15 @@ class Mart:
         view, whose `away` is filtered below the promote threshold.)"""
         if isinstance(state.get("ledger"), dict):  # a full snapshot() was handed in — use its ledger
             state = state["ledger"]
-        self.toward = dict(state.get("toward") or {})
-        self.away = dict(state.get("away") or {})
-        self.hard_rejections = list(state.get("hard_rejections") or [])
-        self.interest = dict(state.get("interest") or {})
+        # Board #6 P1, A2.2: sanitize on READ as well as on write. A write-path-only guard leaves
+        # any row written BEFORE it shipped feeding the search rerank forever, while looking
+        # fixed — and `load_state` is an external-input boundary (prod hands it a DB blob), so it
+        # has to defend itself regardless of what wrote the row. Defensive only today: measured 5
+        # users carrying mart_state, ZERO with a non-empty ledger, so there is nothing to migrate.
+        self.toward = _clean_bucket(state.get("toward"))
+        self.away = _clean_bucket(state.get("away"))
+        self.hard_rejections = _clean_terms(state.get("hard_rejections"))
+        self.interest = _clean_bucket(state.get("interest"))
         self.saved_collection = list(state.get("saved") or [])
         self.history = list(state.get("history") or [])
         self.drops_shown = [[list(k) for k in d] for d in (state.get("drops_shown") or [])]
@@ -410,6 +515,20 @@ class Mart:
             self.turn = int(state.get("turn") or 0)
         if "dirty" in state:
             self.dirty = bool(state.get("dirty"))
+
+    # -- ledger writes ------------------------------------------------------
+
+    def _bump(self, bucket: dict[str, int], term: Any) -> str:
+        """The ONE way a term enters `toward` / `away` / `interest` (board #6 P1).
+
+        Cleans via `_clean_term` and SKIPS anything that normalizes to empty rather than storing
+        a blank key. Returns the key actually stored, or "" when nothing was — so a caller can
+        build its reply from what landed instead of from what it hoped would land."""
+        t = _clean_term(term)
+        if not t:
+            return ""
+        bucket[t] = bucket.get(t, 0) + 1
+        return t
 
     # -- state projection ---------------------------------------------------
 
@@ -471,11 +590,19 @@ class Mart:
         }
 
     def state_view(self) -> dict[str, Any]:
-        """A legible snapshot of the reshape ledger (for the turn report + the delta)."""
+        """A legible snapshot of the reshape ledger (for the turn report + the delta).
+
+        `disliked` is the ITEM-level ledger (CD board id 2 / P1). It is a separate bucket from
+        away/rejected on purpose — a card negative hard-excludes the exact product and never
+        the brand (CD #229 D3) — but leaving it out of this view made a correct write look like
+        a dropped one: the surface replied "I won't show that one again" while away and rejected
+        both read empty. Rendered as "title | source" (the exclusion key) to stay legible."""
         return {
             "toward": dict(self.toward),
             "away": {t: w for t, w in self.away.items() if w < PROMOTE_THRESHOLD},
             "rejected": [t for t, w in self.away.items() if w >= PROMOTE_THRESHOLD] + list(self.hard_rejections),
+            # len==2 guard mirrors _terminal_excludes — a hydrated ledger is external input.
+            "disliked": [f"{x[0]} | {x[1]}" for x in self.disliked_items if len(x) == 2],
             "interest": dict(self.interest),
             "saved_count": len(self.saved_collection),
         }
@@ -622,38 +749,79 @@ class Mart:
 
     # -- card resolution (a ref -> taste terms + a saved payload) -----------
 
+    # Match strength, board #6 P2. Higher wins; the BEST across the whole feed wins, not the
+    # first hit in feed order. Identity beats containment, and a title beats a brand at every
+    # strength — a brand token is shared by every item of that brand, so it can only ever
+    # identify a card by accident.
+    _M_TITLE_EXACT = 100
+    _M_ID_EXACT = 95  # look_id / look name
+    _M_TITLE_SUB = 60
+    _M_SOURCE_EXACT = 40
+    _M_BRAND_EXACT = 20
+    _M_SOURCE_SUB = 15
+    _M_BRAND_SUB = 10
+
+    @staticmethod
+    def _match_score(kl: str, field: str, exact_w: int, sub_w: int) -> int:
+        if not field:
+            return 0
+        if kl == field:
+            return exact_w
+        return sub_w if (kl in field or field in kl) else 0
+
     def _resolve_card(self, ref: Any) -> tuple[str, list[str], dict[str, Any] | None]:
         """Resolve a card/look reference against the current feed. A LOOK reacts as a UNIT
         (CD #200) -> its taste_lane is the term. An item -> its brand. An unresolved ref is
-        treated as a raw brand/term so signals still work (e.g. 'not Nike')."""
+        treated as a raw brand/term so signals still work (e.g. 'not Nike').
+
+        Board #6 P2 — SCORE-AND-RANK, not first-match-wins. The old resolver ran an exact pass
+        then a forgiving substring pass, testing [title, brand, source] with `any()` inside each
+        entry, so there was no field precedence at all and the winner was whichever entry came
+        EARLIER IN FEED ORDER. The exact pass was fine; the substring pass matched `field in kl`
+        on the BRAND, so "Nautica crew" hit the Nautica linen deck short sitting at a lower
+        index. A user taps one card and a different card is silently rejected.
+
+        This is not an edge case: a real card string essentially never equals the stored title
+        verbatim, so the substring pass is the operative path in practice.
+
+        Board #12: both the ref AND every feed field go through `_match_key`, so an
+        entity-encoded string on either side still matches. Previously an encoded ref could
+        never resolve — the gesture no-opped honestly (post-A2.4) but was silently lost."""
         feed = (self.feed or {}).get("feed", []) or []
         key = ""
         if isinstance(ref, dict):
             key = str(ref.get("look_id") or ref.get("name") or ref.get("title") or ref.get("brand") or "")
         else:
             key = str(ref or "")
-        kl = key.strip().lower()
+        kl = _match_key(key)
         if not kl:
             return ("term", [], None)
 
-        # exact match first (the frontend passes a precise card id/title), then a
-        # forgiving substring pass (typed "that white sneaker", partial refs).
-        for exact in (True, False):
-            for e in feed:
-                if e.get("type") == "look":
-                    fields = [str(e.get("look_id") or "").lower(), str(e.get("name") or "").lower()]
-                    if (kl in fields) if exact else any(f and (kl in f or f in kl) for f in fields):
-                        terms = [t for t in [e.get("taste_lane"), e.get("palette")] if t]
-                        return ("look", terms or [key], e)
-                else:
-                    fields = [
-                        str(e.get("title") or "").lower(),
-                        str(e.get("brand") or "").lower(),
-                        str(e.get("source") or "").lower(),
-                    ]
-                    if (kl in fields) if exact else any(f and (kl in f or f in kl) for f in fields):
-                        return ("item", [e.get("brand") or key], e)
-        return ("term", [key], None)
+        best: tuple[int, dict[str, Any] | None] = (0, None)
+        for e in feed:
+            if e.get("type") == "look":
+                score = max(
+                    self._match_score(kl, _match_key(e.get("look_id")), self._M_ID_EXACT, self._M_TITLE_SUB),
+                    self._match_score(kl, _match_key(e.get("name")), self._M_ID_EXACT, self._M_TITLE_SUB),
+                )
+            else:
+                score = max(
+                    self._match_score(kl, _match_key(e.get("title")), self._M_TITLE_EXACT, self._M_TITLE_SUB),
+                    self._match_score(kl, _match_key(e.get("source")), self._M_SOURCE_EXACT, self._M_SOURCE_SUB),
+                    self._match_score(kl, _match_key(e.get("brand")), self._M_BRAND_EXACT, self._M_BRAND_SUB),
+                )
+            # STRICTLY greater: on a genuine tie the earlier card still wins, so a feed carrying
+            # two identical titles stays deterministic rather than drifting to the last one.
+            if score > best[0]:
+                best = (score, e)
+
+        e = best[1]
+        if e is None:
+            return ("term", [key], None)
+        if e.get("type") == "look":
+            terms = [t for t in [e.get("taste_lane"), e.get("palette")] if t]
+            return ("look", terms or [key], e)
+        return ("item", [e.get("brand") or key], e)
 
     # -- signal intake (the four signals, CD #200) --------------------------
 
@@ -664,9 +832,9 @@ class Mart:
         self.turn += 1
         fb = await classify_feedback(message, feed=self.feed, completer=self.feedback_completer)
         for t in fb.toward:
-            self.toward[t] = self.toward.get(t, 0) + 1
+            self._bump(self.toward, t)
         for t in fb.away:
-            self.away[t] = self.away.get(t, 0) + 1
+            self._bump(self.away, t)
         for t in fb.target_negative:
             self._add_hard_rejection(t)
         reply = _feedback_reply(fb.toward, fb.away + fb.target_negative)
@@ -693,18 +861,54 @@ class Mart:
         _kind, terms, payload = self._resolve_card(ref)
         ref_label = _join(terms) or str(ref)
 
+        # CASE (i), board #6 P1 — the ref matched NOTHING in the feed. Marcus's ruling, re-affirmed
+        # by CD at board #10: record nothing, on ALL THREE signals.
+        #
+        # The old fallback echoed the raw ref into the ledger as if it were a taste term, so a
+        # card string ("Levi&#39;s 501 Original Fit Jeans - Medium Stonewash - 32x3") became a
+        # direction the feed generator was asked to steer by. An invented taste term is worse
+        # than a lost gesture: it is unfalsifiable downstream and it compounds — two of them cross
+        # PROMOTE_THRESHOLD into `rejected` and hard-kill a brand nobody rejected.
+        #
+        # The positive path was the worst of the three. It replied "Saved — more X like this" over
+        # an EMPTY saved collection: the same lie as the negative's phantom suppression, but
+        # nothing reads the saved shelf yet, so nobody caught it. This is also what the three
+        # flags-on test_mart_surface failures were detecting all along.
+        if payload is None:
+            return await self._commit_turn(
+                {
+                    "turn": self.turn,
+                    "kind": signal_type,
+                    "ref": str(ref),
+                    # HARNESS/DEBUG string, not coaching copy — this surfaces in the activity
+                    # panel next to the existing utility replies, never on the voice path. The
+                    # board's acceptance criterion requires it to be distinguishable from a real
+                    # suppression, so it says what happened rather than papering over it.
+                    "reply": "" if signal_type == "interest" else "I couldn't find that card.",
+                    "unresolved": True,
+                },
+                regen_now=False,
+                dirties=False,  # nothing changed, so nothing to rebuild
+            )
+
         if signal_type == "positive":
             # CD #229 cross-cut (2): a like ships BOTH halves — the BOOST (toward, so the feed
             # makes more-like-it) AND the REMOVAL (the item goes to the saved shelf and, via
             # `_terminal_excludes` reading `saved_collection`, leaves the feed churn so it isn't
             # re-suggested). Removal without the boost would just quiet the feed — backwards.
             for t in terms:
-                self.toward[t] = self.toward.get(t, 0) + 1
-            if payload is not None:
-                self._add_saved(payload)
+                self._bump(self.toward, t)
+            self._add_saved(payload)
             reply = f"Saved — more {ref_label} like this." if terms else "Saved."
             return await self._commit_turn(
-                {"turn": self.turn, "kind": "positive", "ref": ref_label, "reply": reply}, regen_now=regen_now
+                {
+                    "turn": self.turn,
+                    "kind": "positive",
+                    "ref": ref_label,
+                    "reply": reply,
+                    "card": _signal_card(payload),
+                },
+                regen_now=regen_now,
             )
         if signal_type == "negative":
             # CD #229 D3: a gesture on a card is an ITEM dislike -> hard-exclude the EXACT item
@@ -712,30 +916,52 @@ class Mart:
             # off one tap is the 'said no to one Nike tee, never shown Nike again' failure. A look
             # reacts as a UNIT -> soft-demote its lane; an unresolved ref -> soft-demote the term.
             # Brand-level negatives come ONLY from explicit typed language (routed to `away`).
-            if _kind == "item" and payload is not None:
-                self._add_disliked(payload)
+            #
+            # Claim the suppression ONLY if it actually landed. An item can't be pinned without
+            # BOTH a title and a source (`_std_id` is the exclusion key) — CASE (ii). That path
+            # now records nothing too (CD's ruling, board #10): a title-only fallback key would
+            # be a second identity scheme colliding with the Problem 8 source-normalization work
+            # in Pass D, and case (ii) has never been observed firing. `_note_unpinnable` makes a
+            # first occurrence visible instead of silent, which is what makes the ruling cheap to
+            # revisit if it ever does.
+            if _kind == "item" and self._add_disliked(payload):
                 reply = "Got it — I won't show that one again."
+            elif _kind == "item":
+                self._note_unpinnable(payload)
+                reply = "I couldn't find that card."
             else:
+                # A LOOK reacts as a UNIT (CD #200) -> soft-demote its lane. This is the ONLY
+                # surviving path into `away` from a gesture, and it is a lane, never a brand:
+                # killing a brand off one tap is the "said no to one Nike tee, never shown Nike
+                # again" failure (CD #229 D3).
                 for t in terms:
-                    self.away[t] = self.away.get(t, 0) + 1
+                    self._bump(self.away, t)
                 reply = f"Got it, easing off {ref_label}." if terms else "Got it."
             return await self._commit_turn(
-                {"turn": self.turn, "kind": "negative", "ref": ref_label, "reply": reply}, regen_now=regen_now
+                {
+                    "turn": self.turn,
+                    "kind": "negative",
+                    "ref": ref_label,
+                    "reply": reply,
+                    "card": _signal_card(payload),
+                },
+                regen_now=regen_now,
             )
         # interest — passive, accumulate only, NO regen (CD #200: weakest signal). CD #207
         # P1-B: a tap signals the GARMENT CATEGORY (overcoat/outerwear), not the retailer —
         # the source is the least useful dimension. An item carries its category; a look
         # reacts as a UNIT (its taste_lane). Fall back to the resolved terms if no category.
         interest_terms = terms
-        if _kind == "item" and payload and payload.get("category"):
+        if _kind == "item" and payload.get("category"):
             interest_terms = [str(payload["category"])]
         for t in interest_terms:
-            self.interest[t] = self.interest.get(t, 0) + 1
+            self._bump(self.interest, t)
         turn = {
             "turn": self.turn,
             "kind": "interest",
             "ref": _join(interest_terms) or ref_label,
             "reply": "",
+            "card": _signal_card(payload),
             "changed": self.state_view(),
             "regenerated": False,
         }
@@ -776,16 +1002,14 @@ class Mart:
     def remove_saved(self, ref: Any) -> bool:
         """Manual remove / fulfilled (bought) / delisted — items leave the saved
         collection (CD #200). Returns True if something was removed."""
-        kl = str(ref.get("title") if isinstance(ref, dict) else ref or "").strip().lower()
+        kl = _match_key(ref.get("title") if isinstance(ref, dict) else ref)
         before = len(self.saved_collection)
 
         def _hit(s: dict[str, Any]) -> bool:
-            # substring-forgiving, consistent with _resolve_card (a partial ref matches).
-            fields = [
-                str(s.get("title") or "").lower(),
-                str(s.get("name") or "").lower(),
-                str(s.get("brand") or "").lower(),
-            ]
+            # substring-forgiving, consistent with _resolve_card (a partial ref matches) — and
+            # entity-normalized on both sides for the same reason (board #12): removing a saved
+            # item by an encoded ref failed identically to resolving a card by one.
+            fields = [_match_key(s.get("title")), _match_key(s.get("name")), _match_key(s.get("brand"))]
             return bool(kl) and any(f and (kl in f or f in kl) for f in fields)
 
         self.saved_collection = [s for s in self.saved_collection if not _hit(s)]
@@ -794,23 +1018,61 @@ class Mart:
     # -- internals ----------------------------------------------------------
 
     def _add_hard_rejection(self, term: str) -> None:
-        if term and term.lower() not in {r.lower() for r in self.hard_rejections}:
-            self.hard_rejections.append(term)
+        # Cleaned on the same choke point as the counted buckets (board #6 P1) — hard_rejections
+        # is a list, not a dict, but it is still a ledger the search rerank reads.
+        t = _clean_term(term)
+        if t and t.lower() not in {r.lower() for r in self.hard_rejections}:
+            self.hard_rejections.append(t)
 
-    def _add_disliked(self, payload: dict[str, Any]) -> None:
+    def _note_unpinnable(self, payload: dict[str, Any]) -> None:
+        """Record that a resolvable item could NOT be keyed for exclusion — board #6 P1 case (ii).
+
+        The ruling is "record nothing", taken because case (ii) has never been observed: zero of
+        188 standalone item keys on disk were missing a title or a source. But that count came
+        from smoke logs, not the Phase 1 runs, so the evidence is thinner than it read — and this
+        is the difference between a ruling we can revisit and a gesture that vanishes without
+        trace. Counter + warning, so a FIRST occurrence surfaces.
+
+        Deliberately not a ledger write: it must not influence the feed."""
+        self.unpinnable_gestures += 1
+        logger.warning(
+            "mart: gesture on a resolvable item that cannot be keyed for exclusion "
+            "(title=%r source=%r) — recorded nothing, board #6 P1 case (ii), count=%d",
+            (payload or {}).get("title"),
+            (payload or {}).get("source"),
+            self.unpinnable_gestures,
+        )
+
+    def _add_disliked(self, payload: dict[str, Any]) -> bool:
         """Record a gesture-disliked item as a TERMINAL exclude (CD #229 D3) — the exact
-        (title, source), never the brand. No-op if the ref can't be pinned to a concrete item."""
-        k = _std_id(payload)
-        if k[0] and k[1] and [k[0], k[1]] not in self.disliked_items:
-            self.disliked_items.append([k[0], k[1]])
+        (title, source), never the brand. No-op if the ref can't be pinned to a concrete item.
 
-    async def _commit_turn(self, turn: dict[str, Any], *, regen_now: bool) -> dict[str, Any]:
+        Returns whether the exclusion is IN FORCE — True when it landed now OR was already
+        recorded (a second tap on the same card is still an honest "won't show that again"),
+        False only when the ref has no complete (title, source) key, so the caller must not
+        claim a suppression. The already-recorded case must NOT report False: routing a
+        repeat tap into the away fallback would leak brand-level demotion out of two gestures
+        on ONE card, which is exactly the D3 failure."""
+        k = _std_id(payload)
+        if not (k[0] and k[1]):
+            return False
+        if [k[0], k[1]] not in self.disliked_items:
+            self.disliked_items.append([k[0], k[1]])
+        return True
+
+    async def _commit_turn(self, turn: dict[str, Any], *, regen_now: bool, dirties: bool = True) -> dict[str, Any]:
         """Shared tail for the regen-triggering signals (feedback/positive/negative):
         record what changed, mark dirty, and (harness) regen immediately with a delta.
         regen_now=False mirrors prod cadence (#182) — the feed dirties; the next drop
-        rebuilds it."""
+        rebuilds it.
+
+        `dirties=False` records the turn WITHOUT arming the next rebuild — for a gesture that
+        changed no state (board #6 P1 case (i)). `regen_now=False` alone is not enough: it only
+        defers the rebuild, so a no-op gesture would still make the next drop regenerate, burning
+        a SerpAPI pull and advancing the no-repeat window on the strength of nothing."""
         turn["changed"] = self.state_view()
-        self.dirty = True
+        if dirties:
+            self.dirty = True
         if regen_now:
             v0 = self.feed
             await self.regenerate()

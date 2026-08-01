@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from services.mart.harness.mart import (
     INTEREST_THRESHOLD,
     PROMOTE_THRESHOLD,
+    TERM_MAX_LEN,
     Feedback,
     Mart,
     build_feedback_prompt,
@@ -296,16 +297,484 @@ def test_regen_now_false_marks_dirty_without_rebuild():
 # --------------------------------------------------------------------------- #
 
 
+def _a_real_card(m) -> str:
+    """The title of a card actually IN the feed.
+
+    These tests used to hardcode "white sneakers". That silently became an UNMATCHED ref
+    whenever the Shopify local-index flags were on, because the local index displaces the
+    fixture card — and the assertions then failed for a reason that had nothing to do with what
+    they were testing. Worse, it hid the real defect for two board rounds: the positive path was
+    answering "Saved — more X like this" over an empty shelf (board #6 P1(b)), and that was
+    written off as flag noise. Resolving the ref from the live feed makes these tests
+    config-independent and keeps them pointed at the contract they actually assert.
+    """
+    return next(e["title"] for e in m.feed["feed"] if e.get("type") != "look")
+
+
 def test_positive_adds_affinity_saves_and_accumulates():
     # CD #207 P0-B: a gesture ACCUMULATES — state (affinity + saved) lands immediately, but
     # the feed does NOT regen per-tap (the drop folds signals in later).
     m = _mart()
-    turn = asyncio.run(m.apply_signal("positive", "white sneakers"))
+
+    async def go():
+        await m.ensure_feed()
+        ref = _a_real_card(m)
+        return await m.apply_signal("positive", ref), ref
+
+    turn, ref = asyncio.run(go())
     assert turn["kind"] == "positive" and turn["regenerated"] is False
     assert len(m.saved_collection) == 1
-    assert "white sneakers" in m.saved_collection[0]["title"]
+    assert m.saved_collection[0]["title"] == ref  # the card tapped is the card saved
     assert m.toward  # affinity strengthened on the card's brand
     assert m.dirty is True  # marked for the next drop
+
+
+# --------------------------------------------------------------------------- #
+# board #6 P1 — ledger write guard (A2.1) + read-time sanitizer (A2.2)
+# --------------------------------------------------------------------------- #
+
+# The shape observed in the Richard run: HTML entity + truncation, straight off a card string.
+_DIRTY_REF = "Levi&#39;s 501 Original Fit Jeans - Medium Stonewash - 32x3"
+# A REAL look palette from the sim logs, 54 chars. The length bound must clear it — 27 of the 27
+# over-40-char ledger keys on disk were this one legitimate string, so a round bound at 40 would
+# mangle taste terms rather than pollution, and a truncated palette still looks plausible.
+_REAL_PALETTE = "earthy / muted / warm — rust, faded olive, ecru, amber"
+
+
+def test_typed_feedback_terms_are_entity_decoded_and_bounded():
+    m = _mart(feedback_completer=_const(json.dumps({"toward": [_DIRTY_REF], "away": ["  less   flashy \n"]})))
+    asyncio.run(m.apply_feedback("whatever"))
+    (toward_key,) = m.toward
+    assert "&#39;" not in toward_key and "Levi's" in toward_key  # decoded, not stored raw
+    assert len(toward_key) <= TERM_MAX_LEN
+    assert "less flashy" in m.away  # whitespace collapsed, not a distinct key
+
+
+def test_the_length_bound_clears_a_real_look_palette():
+    m = _mart(feedback_completer=_const(json.dumps({"toward": [_REAL_PALETTE]})))
+    asyncio.run(m.apply_feedback("whatever"))
+    assert _REAL_PALETTE in m.toward  # untouched — the bound protects terms, it doesn't trim them
+    assert len(_REAL_PALETTE) > 40  # the naive bound would have cut it
+
+
+def test_a_term_that_normalizes_to_empty_is_skipped_not_stored_blank():
+    m = _mart(feedback_completer=_const(json.dumps({"toward": ["   "], "away": ["&#32;"]})))
+    asyncio.run(m.apply_feedback("whatever"))
+    assert m.toward == {} and m.away == {}  # no blank keys — a "" key matches everything downstream
+
+
+def test_load_state_sanitizes_a_ledger_written_before_the_guard():
+    # A2.2: the guard is useless on the write path alone — rows persisted before it shipped keep
+    # feeding the rerank while LOOKING fixed. load_state is also an external-input boundary.
+    m = _mart()
+    m.load_state(
+        {
+            "toward": {"Levi&#39;s 501": 3},
+            "away": {"  streetwear  ": 1},
+            "hard_rejections": ["Nike&amp;Co", "nike&amp;co", "  "],
+            "interest": {"x" * (TERM_MAX_LEN + 40): 2},
+        }
+    )
+    assert m.toward == {"Levi's 501": 3}  # decoded, count preserved
+    assert m.away == {"streetwear": 1}
+    assert m.hard_rejections == ["Nike&Co"]  # decoded, case-dedup, blank dropped
+    assert all(len(k) <= TERM_MAX_LEN for k in m.interest)
+
+
+def test_load_state_sums_counts_when_two_keys_normalize_to_one():
+    # An escaped and an unescaped copy of the same term must COMPOUND, not last-write-wins.
+    # Dropping one would silently lower a term that had already earned its weight, and
+    # PROMOTE_THRESHOLD reads these counts.
+    m = _mart()
+    m.load_state({"away": {"Levi&#39;s": 1, "Levi's": 1}})
+    assert m.away == {"Levi's": 2}
+    assert m.state_view()["rejected"] == ["Levi's"]  # summed past PROMOTE_THRESHOLD, as it should
+
+
+# --------------------------------------------------------------------------- #
+# board #12 — report wiring: one run document, no silent overwrites (B2/B3)
+# --------------------------------------------------------------------------- #
+
+
+def test_report_filenames_do_not_collide_within_one_second(tmp_path, monkeypatch):
+    # Filenames are stamped at SECOND resolution. Three offline drops landed three writes on ONE
+    # name and destroyed the first two; a live run only escaped it because SerpAPI is slower than
+    # a second. Same evidence loss as Problem 18, worse on the path the simulator runs on.
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    paths = {server._write_blend_report([{"profile": {}}], "dev") for _ in range(3)}
+    assert len(paths) == 3
+
+
+def test_three_drops_produce_ONE_run_document_named_for_the_persona(tmp_path, monkeypatch):
+    # CD's exact validation scenario (board #12): three weekly drops with report=True used to
+    # write three indistinguishable feed_report_blend_inline_<ts>.html files — the failure that
+    # made Richard's Phase 1 run unrecoverable, still live on the primary tool path.
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    mart = _seed_tool_session(server, "dev")
+    server._MART_RUNS.pop(server._session_key("dev", None, "cold", "eura_mart_looks"), None)
+
+    async def go():
+        await mart.ensure_feed()
+        out1 = await server.mart_surface(signal="positive", card=_a_real_card(mart), persona_id="dev", report=True)
+        out2 = await server.mart_surface(regen=True, persona_id="dev", report=True)
+        out3 = await server.mart_surface(regen=True, persona_id="dev", report=True)
+        return out1, out2, out3
+
+    o1, o2, o3 = asyncio.run(go())
+    assert o1["report_path"] == o2["report_path"] == o3["report_path"]  # ONE document
+    # A WEEK IS A DROP. The gesture before the first drop is a PROVISIONAL week that the drop
+    # replaces — two drops after it must read as 2 weeks, not 3, or a 3-drop slice renders as 4.
+    assert (o1["run_weeks"], o2["run_weeks"], o3["run_weeks"]) == (1, 1, 2)
+    path = Path(o3["report_path"])
+    assert path.name.startswith("feed_report_run_dev_")  # findable by WHO, not just when
+    body = path.read_text()
+    for w in (1, 2):
+        assert f"week {w}" in body
+    assert "week 3" not in body  # the gesture did not manufacture a week
+
+
+def test_reset_starts_a_new_run_document_instead_of_appending_to_the_old_one(tmp_path, monkeypatch):
+    # _MART_RUNS is keyed like _MART_SESSIONS and must be cleared by the same reset. If it is
+    # not, a fresh run's week 1 lands in the PREVIOUS run's document — the two runs silently
+    # merge into one file and the report is unreadable in exactly the way P18 exists to fix.
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    key = server._session_key("dev", None, "cold", "eura_mart_looks")
+    server._MART_RUNS.pop(key, None)
+
+    async def go():
+        _seed_tool_session(server, "dev")
+        first = await server.mart_surface(regen=True, persona_id="dev", report=True)
+        await server.mart_surface(persona_id="dev", reset=True)
+        _seed_tool_session(server, "dev")  # the tool would build a live Mart; inject the fake
+        second = await server.mart_surface(regen=True, persona_id="dev", report=True)
+        return first, second
+
+    first, second = asyncio.run(go())
+    assert first["report_path"] != second["report_path"]  # a NEW document
+    assert second["run_weeks"] == 1  # counting from one, not continuing the old run
+
+
+def test_a_gesture_on_a_LOOK_renders_its_card_in_the_report():
+    # A look reacts as a UNIT (CD #200) and is a first-class signal target, but it carries
+    # look_id/name rather than title — so the signal-card renderer has to fall back to `name` or
+    # every look gesture shows up in the activity panel as an unlabelled blank.
+    import mart_mcp.server as server
+
+    m = _mart()
+    m.feed = {
+        "feed": [{"type": "look", "look_id": "lk1", "name": "Rugged Fall", "taste_lane": "rugged-casual"}],
+        "size": 1,
+    }
+
+    async def go():
+        await m.ensure_feed()
+        m.feed = {
+            "feed": [{"type": "look", "look_id": "lk1", "name": "Rugged Fall", "taste_lane": "rugged-casual"}],
+            "size": 1,
+        }
+        return await m.apply_signal("negative", "lk1")
+
+    turn = asyncio.run(go())
+    assert turn["card"] is not None, "a look gesture must carry its card like an item gesture"
+    assert "Rugged Fall" in server._signal_card_html(turn["card"])
+
+
+def test_a_gesture_after_a_drop_does_not_erase_that_weeks_change_rate(tmp_path, monkeypatch):
+    # Drop-then-gesture is the ORDINARY pattern: the drop lands, the user reacts to it. A gesture
+    # turn carries no delta, so refreshing the week's panel used to overwrite change_rate with
+    # None and drop it from the document entirely. The ratified protocol (board #12) gates
+    # signal-persistence fixes on this report PLUS coherence and change_rate — so the acceptance
+    # instrument was quietly losing one of its two gating metrics in normal use.
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    mart = _seed_tool_session(server, "dev")
+    key = server._session_key("dev", None, "cold", "eura_mart_looks")
+    server._MART_RUNS.pop(key, None)
+
+    async def go():
+        await mart.ensure_feed()
+        await server.mart_surface(regen=True, persona_id="dev", report=True)
+        after_drop = server._MART_RUNS[key]["weeks"][-1]["change_rate"]
+        out = await server.mart_surface(signal="negative", card=_a_real_card(mart), persona_id="dev", report=True)
+        return after_drop, server._MART_RUNS[key]["weeks"][-1]["change_rate"], out
+
+    after_drop, after_gesture, out = asyncio.run(go())
+    assert after_drop is not None
+    assert after_gesture == after_drop  # preserved, not blanked
+    assert "change_rate" in Path(out["report_path"]).read_text()
+
+
+def test_the_run_document_is_written_from_week_one_not_only_at_the_end(tmp_path, monkeypatch):
+    # The tool cannot know which drop is final — a session just stops. Writing only on a "final"
+    # drop would leave an abandoned run with nothing on disk at all.
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    mart = _seed_tool_session(server, "theo")
+    server._MART_RUNS.pop(server._session_key("theo", None, "cold", "eura_mart_looks"), None)
+    out = asyncio.run(server.mart_surface(regen=True, persona_id="theo", report=True))
+    assert Path(out["report_path"]).exists() and out["run_weeks"] == 1
+    assert "week 1" in Path(out["report_path"]).read_text()
+    assert mart is not None
+
+
+def test_each_week_carries_its_own_signals_with_their_cards(tmp_path, monkeypatch):
+    # P18's acceptance: every signal traceable to the product card it was applied to.
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    mart = _seed_tool_session(server, "cole")
+    server._MART_RUNS.pop(server._session_key("cole", None, "cold", "eura_mart_looks"), None)
+
+    async def go():
+        await mart.ensure_feed()
+        ref = _a_real_card(mart)
+        out = await server.mart_surface(signal="negative", card=ref, persona_id="cole", report=True)
+        return out, ref
+
+    out, ref = asyncio.run(go())
+    body = Path(out["report_path"]).read_text()
+    assert "signal-card" in body  # the card is rendered, not just the brand label
+    assert ref in body
+
+
+# --------------------------------------------------------------------------- #
+# board #12 — entity-encoded refs must still match (B1)
+# --------------------------------------------------------------------------- #
+
+_ABER = "Abercrombie & Fitch Premium Heavyweight"
+_ABER_ENC = "Abercrombie &amp; Fitch Premium Heavyweight"
+
+
+def _one_item(m, title):
+    m.feed = {
+        "feed": [{"type": "item", "title": title, "brand": "Abercrombie", "source": "abercrombie.com"}],
+        "size": 1,
+    }
+    return m
+
+
+def test_an_entity_encoded_ref_resolves_against_a_clean_title():
+    # The reported defect: matching happened before any decoding, so an encoded ref could never
+    # resolve. Post-A2.4 it no-opped honestly instead of polluting — but the gesture was lost.
+    m = _one_item(_mart(), _ABER)
+    assert m._resolve_card(_ABER_ENC)[2]["title"] == _ABER
+
+
+def test_a_clean_ref_resolves_against_an_entity_encoded_title():
+    # The half a ref-only unescape would have missed. The feed pipeline emits encoded titles —
+    # that is where the Phase 1 contamination string came from — and in an app the client sends
+    # back what it was rendered, so which side carries the encoding is arbitrary.
+    m = _one_item(_mart(), _ABER_ENC)
+    assert m._resolve_card(_ABER)[2]["title"] == _ABER_ENC
+
+
+def test_encoded_on_both_sides_still_matches():
+    m = _one_item(_mart(), _ABER_ENC)
+    assert m._resolve_card(_ABER_ENC)[2]["title"] == _ABER_ENC
+
+
+def test_an_encoded_ref_now_lands_the_gesture_end_to_end():
+    m = _one_item(_mart(), _ABER)
+
+    async def go():
+        await m.ensure_feed()
+        _one_item(m, _ABER)
+        return await m.apply_signal("negative", _ABER_ENC)
+
+    turn = asyncio.run(go())
+    assert turn["reply"] == "Got it — I won't show that one again."
+    assert m.disliked_items == [[_ABER.lower(), "abercrombie.com"]]
+
+
+def test_the_match_key_never_truncates():
+    # _clean_term bounds at TERM_MAX_LEN to protect the LEDGER. A MATCH key must not: two long
+    # titles sharing an 80-char prefix would collapse to one key and re-introduce the P2
+    # mis-target class through the back door.
+    prefix = "Taylor Stitch The Long Haul Jacket in Heather Coffee Melange Selvage Denim Edition"
+    assert len(prefix) > TERM_MAX_LEN
+    m = _mart()
+    m.feed = {
+        "feed": [
+            {"type": "item", "title": f"{prefix} Alpha", "brand": "Taylor Stitch", "source": "ts.com"},
+            {"type": "item", "title": f"{prefix} Omega", "brand": "Taylor Stitch", "source": "ts.com"},
+        ],
+        "size": 2,
+    }
+    assert m._resolve_card(f"{prefix} Omega")[2]["title"].endswith("Omega")
+    assert m._resolve_card(f"{prefix} Alpha")[2]["title"].endswith("Alpha")
+
+
+def test_remove_saved_accepts_an_encoded_ref():
+    m = _one_item(_mart(), _ABER)
+
+    async def go():
+        await m.ensure_feed()
+        _one_item(m, _ABER)
+        await m.apply_signal("positive", _ABER)
+
+    asyncio.run(go())
+    assert len(m.saved_collection) == 1
+    assert m.remove_saved(_ABER_ENC) is True  # same defect, same surface
+
+
+# --------------------------------------------------------------------------- #
+# board #6 P18 — a signal is traceable to the card it was applied to (A2.6)
+# --------------------------------------------------------------------------- #
+
+
+def test_a_turn_carries_the_card_the_signal_was_applied_to():
+    # The turn used to keep only `ref` — which is the item's BRAND, so the activity panel read
+    # "not my style: <brand>" and every same-brand mis-target (P2) was invisible in the report.
+    m = _mart()
+
+    async def go():
+        await m.ensure_feed()
+        ref = _a_real_card(m)
+        return await m.apply_signal("negative", ref), ref
+
+    turn, ref = asyncio.run(go())
+    assert turn["card"]["title"] == ref  # the ITEM, not just its brand
+    assert m.history[-1]["card"]["title"] == ref  # and it survives into the history the report reads
+
+
+def test_the_turn_card_is_a_copy_not_the_live_feed_entry():
+    # The turn is serialized into snapshot(); aliasing the feed entry would balloon the blob and
+    # let a later regen mutate what the report claims was shown at signal time.
+    m = _mart()
+
+    async def go():
+        await m.ensure_feed()
+        ref = _a_real_card(m)
+        return await m.apply_signal("negative", ref)
+
+    turn = asyncio.run(go())
+    entry = next(e for e in m.feed["feed"] if e.get("type") != "look")
+    assert turn["card"] is not entry
+    entry["title"] = "MUTATED AFTER THE FACT"
+    assert turn["card"]["title"] != "MUTATED AFTER THE FACT"
+
+
+def test_an_unresolved_gesture_carries_no_card():
+    m = _mart()
+    turn = asyncio.run(m.apply_signal("negative", _DIRTY_REF))
+    assert turn.get("card") is None
+
+
+def test_the_activity_panel_renders_the_signalled_card_as_a_thumbnail():
+    import mart_mcp.server as server
+
+    html = server._signal_card_html(
+        {"title": "Nautica Crew Tee", "brand": "Nautica", "price": "$45", "image_url": "https://x/y.jpg"}
+    )
+    assert "Nautica Crew Tee" in html and "$45" in html
+    assert f"width:{server._SIGNAL_THUMB_PX}px" in html  # thumbnail, not a full-size card
+    assert "data:image" not in html  # and never a second inlined data URL — that is the size blowup
+    assert server._signal_card_html(None) == ""
+
+
+def test_a_missing_price_renders_as_nothing_not_the_string_none():
+    import mart_mcp.server as server
+
+    html = server._signal_card_html({"title": "X", "brand": "Y"})  # locally-injected items often lack price
+    assert "None" not in html
+
+
+def test_the_blend_report_shows_prefers_and_avoids():
+    # R2 Problem 8: _feed_report_html rendered all three taste fields; the BLEND report — the one
+    # the 10-week persona runs use — showed taste_identity only.
+    import mart_mcp.server as server
+
+    html = server._blend_report_html(
+        [{"profile": {"taste_identity": "workwear", "preferences": ["earth tones"], "rejections": ["logos"]}}]
+    )
+    assert "earth tones" in html and "logos" in html
+
+
+def test_a_run_report_is_one_document_named_for_the_persona(tmp_path, monkeypatch):
+    # 10 weeks used to be 11 timestamp-only files, and inline runs all collapsed to
+    # feed_report_blend_inline_<ts>.html — which is why Richard's Phase 1 run was unrecoverable.
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    weeks = [{"week": w, "change_rate": 1.5, "profile": {"taste_identity": "t"}, "items": []} for w in range(1, 11)]
+    path = Path(server.write_run_report(weeks, "richard", run_id="RUN1"))
+    assert path.name == "feed_report_run_richard_RUN1.html"  # findable by WHO, not only when
+    body = path.read_text()
+    for w in range(1, 11):
+        assert f"week {w}" in body  # all ten weeks in ONE scrollable document
+    assert body.count("change_rate 1.5") == 10
+
+
+# --------------------------------------------------------------------------- #
+# board #6 P2 — card resolution targets the right card (A2.3)
+# --------------------------------------------------------------------------- #
+
+
+def _two_nautica(m):
+    """The observed feed: two same-brand items, the WRONG one earlier in feed order."""
+    m.feed = {
+        "feed": [
+            {"type": "item", "title": "Nautica Linen Deck Short", "brand": "Nautica", "source": "nautica.com"},
+            {"type": "item", "title": "Nautica Crew Tee", "brand": "Nautica", "source": "nautica.com"},
+        ],
+        "size": 2,
+    }
+    return m
+
+
+def test_a_partial_title_resolves_to_that_item_not_the_first_of_its_brand():
+    # The reported failure: thumbs-down on the crew tee rejected the deck short. The brand token
+    # is shared by both, so it can only ever identify a card by accident — the title must win.
+    m = _two_nautica(_mart())
+    asyncio.run(m.ensure_feed())
+    _two_nautica(m)
+    for ref in ("Nautica crew", "Crew Tee", "Nautica Crew Tee"):
+        _kind, _terms, payload = m._resolve_card(ref)
+        assert payload["title"] == "Nautica Crew Tee", f"{ref!r} mis-targeted to {payload['title']!r}"
+
+
+def test_the_best_match_wins_across_the_whole_feed_not_the_first_hit():
+    # Feed order must not decide. The deck short is at index 0 and still loses on a deck-short
+    # ref only if the resolver ranks; on a crew ref it must lose despite being first.
+    m = _two_nautica(_mart())
+    asyncio.run(m.ensure_feed())
+    _two_nautica(m)
+    assert m._resolve_card("Linen Deck")[2]["title"] == "Nautica Linen Deck Short"
+    assert m._resolve_card("Crew")[2]["title"] == "Nautica Crew Tee"
+
+
+def test_mis_targeting_is_fixed_on_all_three_signals_not_just_negative():
+    # _resolve_card is shared, so the bug hit positive (saved the wrong card) and interest too.
+    def fresh():
+        mm = _mart()
+        asyncio.run(mm.ensure_feed())
+        return _two_nautica(mm)
+
+    m = fresh()
+    asyncio.run(m.apply_signal("negative", "Nautica crew"))
+    assert m.disliked_items == [["nautica crew tee", "nautica.com"]]
+
+    m = fresh()
+    asyncio.run(m.apply_signal("positive", "Nautica crew"))
+    assert [s["title"] for s in m.saved_collection] == ["Nautica Crew Tee"]
+
+
+def test_a_brand_only_ref_still_resolves_so_typed_not_nike_keeps_working():
+    # Brand match survives as the LAST resort — removing it would break the "not Nike" path the
+    # forgiving pass exists for.
+    m = _two_nautica(_mart())
+    asyncio.run(m.ensure_feed())
+    _two_nautica(m)
+    kind, terms, payload = m._resolve_card("Nautica")
+    assert kind == "item" and terms == ["Nautica"] and payload is not None
 
 
 def test_negative_hard_excludes_the_item_not_the_brand():
@@ -319,6 +788,110 @@ def test_negative_hard_excludes_the_item_not_the_brand():
     assert not m.hard_rejections  # the brand is UNtouched
     assert not m.saved_collection
     assert m.dirty is True
+
+
+# --------------------------------------------------------------------------- #
+# board #6 P1 case (i) — an unmatched card writes NOTHING, on all three signals (A2.4)
+# --------------------------------------------------------------------------- #
+
+
+def test_case_i_unmatched_card_writes_to_no_ledger_on_any_signal():
+    # The board's acceptance criterion, verbatim: a gesture on an unmatched card string produces
+    # no change to toward, away, disliked or interest. An invented taste term is worse than a
+    # lost gesture — it is unfalsifiable downstream AND it compounds past PROMOTE_THRESHOLD.
+    for sig in ("negative", "positive", "interest"):
+        m = _mart()
+        turn = asyncio.run(m.apply_signal(sig, _DIRTY_REF))
+        assert m.toward == {}, sig
+        assert m.away == {}, sig
+        assert m.interest == {}, sig
+        assert m.disliked_items == [], sig
+        assert m.hard_rejections == [], sig
+        assert m.saved_collection == [], sig
+        assert turn["unresolved"] is True, sig
+
+
+def test_the_reply_distinguishes_not_found_from_wont_show_that_again():
+    # Also the board's criterion. A harness/debug string, but it must not be the same sentence
+    # as a real suppression or the two outcomes are indistinguishable in the activity panel.
+    m = _mart()
+    missing = asyncio.run(m.apply_signal("negative", _DIRTY_REF))
+    found = asyncio.run(m.apply_signal("negative", "field jacket"))
+    assert missing["reply"] == "I couldn't find that card."
+    assert found["reply"] == "Got it — I won't show that one again."
+    assert missing["reply"] != found["reply"]
+
+
+def test_a_positive_on_an_unmatched_card_no_longer_claims_a_save():
+    # THE worst of the three, and the defect the flags-on suite was detecting all along: it
+    # answered "Saved — more X like this" over an empty saved collection.
+    m = _mart()
+    turn = asyncio.run(m.apply_signal("positive", "white sneakers that are not in this feed"))
+    assert m.saved_collection == []
+    assert "Saved" not in turn["reply"]
+
+
+def test_an_unresolved_gesture_does_not_dirty_the_feed():
+    # Nothing changed, so there is nothing to rebuild — regenerating here would burn a SerpAPI
+    # pull and advance the no-repeat window on a gesture that recorded nothing.
+    m = _mart()
+    asyncio.run(m.ensure_feed())
+    m.dirty = False
+    asyncio.run(m.apply_signal("negative", _DIRTY_REF))
+    assert m.dirty is False
+
+
+def test_negative_item_dislike_is_visible_in_the_state_view():
+    # CD board id 2 / P1: the item ledger has its own bucket in state_view. The bug report was
+    # "negative writes nothing" — it wrote to disliked_items, which the view never surfaced, so
+    # a correct write read as a dropped one (away/rejected are brand/term buckets and stay empty
+    # by design, CD #229 D3). The reply and the ledger must agree.
+    m = _mart()
+    turn = asyncio.run(m.apply_signal("negative", "field jacket"))
+    assert turn["reply"] == "Got it — I won't show that one again."
+    state = m.state_view()
+    assert any("field jacket" in d for d in state["disliked"])  # the claim is now evidenced
+    assert state["away"] == {} and state["rejected"] == []  # brand buckets untouched (D3)
+    assert turn["changed"]["disliked"] == state["disliked"]  # the turn report carries it too
+
+
+def test_case_ii_unpinnable_item_records_nothing_but_leaves_a_trace():
+    # board #6 P1 case (ii), ruled at board #10: a resolvable item with no complete
+    # (title, source) key records NOTHING — not the exclusion, and not the old away-fallback,
+    # which leaked brand-level demotion out of a single tap (CD #229 D3). The counter is the
+    # only trace, so a first real occurrence surfaces instead of vanishing.
+    m = _mart()
+
+    async def go():
+        await m.ensure_feed()
+        for e in m.feed["feed"]:
+            if e.get("type") != "look":
+                e["source"] = ""  # resolvable by title/brand, but not keyable for exclusion
+        return await m.apply_signal("negative", "field jacket")
+
+    turn = asyncio.run(go())
+    assert not m.disliked_items  # the exclusion genuinely did not land
+    assert "won't show that one again" not in turn["reply"]  # so it is not claimed
+    assert m.away == {} and m.toward == {}  # and nothing leaks into the brand buckets
+    assert m.unpinnable_gestures == 1  # but it is counted, not silent
+
+
+def test_repeat_negative_on_one_card_never_leaks_into_brand_demotion():
+    # CD #229 D3 guard on the P2 fallback: a second tap on the SAME card is already excluded,
+    # so it must stay on the pinned path. Routing "already recorded" into the away fallback
+    # would let two gestures on ONE product cross PROMOTE_THRESHOLD and hard-reject its brand.
+    m = _mart()
+
+    async def go():
+        first = await m.apply_signal("negative", "field jacket")
+        second = await m.apply_signal("negative", "field jacket")
+        return first, second
+
+    first, second = asyncio.run(go())
+    assert first["reply"] == second["reply"] == "Got it — I won't show that one again."
+    assert len(m.disliked_items) == 1  # deduped, not re-appended
+    assert m.away == {} and not m.hard_rejections  # the brand survived two taps
+    assert m.state_view()["rejected"] == []
 
 
 def test_commit_drop_folds_accumulated_signals_and_returns_delta():
@@ -347,7 +920,7 @@ def test_interest_accumulates_and_does_not_regen():
     async def go():
         await m.ensure_feed()
         before = m.feed
-        turn = await m.apply_signal("interest", "white sneakers")
+        turn = await m.apply_signal("interest", _a_real_card(m))
         return turn, before
 
     turn, before = asyncio.run(go())
@@ -394,12 +967,15 @@ def test_saved_collection_dedups_and_removes():
     m = _mart()
 
     async def go():
-        await m.apply_signal("positive", "white sneakers")
-        await m.apply_signal("positive", "white sneakers")  # same card -> no dup
+        await m.ensure_feed()
+        ref = _a_real_card(m)
+        await m.apply_signal("positive", ref)
+        await m.apply_signal("positive", ref)  # same card -> no dup
+        return ref
 
-    asyncio.run(go())
+    ref = asyncio.run(go())
     assert len(m.saved_collection) == 1
-    assert m.remove_saved("white sneakers") is True
+    assert m.remove_saved(ref) is True
     assert m.saved_collection == []
 
 
@@ -571,12 +1147,13 @@ def _seed_tool_session(server, persona_id, *, feedback_completer=None, need_comp
 def test_tool_feedback_then_positive_are_stateful():
     import mart_mcp.server as server
 
-    _seed_tool_session(server, "dev", feedback_completer=_const(json.dumps({"away": ["streetwear"]})))
+    mart = _seed_tool_session(server, "dev", feedback_completer=_const(json.dumps({"away": ["streetwear"]})))
 
     async def go():
         await server.mart_surface(feedback="less streetwear", persona_id="dev")
         await server.mart_surface(feedback="less streetwear", persona_id="dev")  # compounds
-        return await server.mart_surface(signal="positive", card="white sneakers", persona_id="dev")
+        # Resolve the card off the LIVE feed, not a hardcoded title (see _a_real_card).
+        return await server.mart_surface(signal="positive", card=_a_real_card(mart), persona_id="dev")
 
     out = asyncio.run(go())
     assert out["signal"] == "positive"

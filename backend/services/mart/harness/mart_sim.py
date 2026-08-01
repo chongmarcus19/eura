@@ -249,8 +249,70 @@ def taste_alignment(
     }
 
 
+def feed_quality_proxies(
+    feed: dict[str, Any] | None, *, toward: list[str], graph_idx: GraphIndex | None
+) -> dict[str, Any]:
+    """The board #6 P9 VARIANCE proxies — deliberately WHOLE-FEED, not delta-scoped.
+
+    `lane_alignment` / `tag_coverage` (taste_alignment, above) measure only the items that are
+    NEW this week. That is the right shape for a convergence read, and the wrong shape for a
+    variance study: they move with how MUCH churned as well as with how good it is, so a week
+    with 2 new items and a week with 9 are not comparable readings. These three describe what
+    the feed IS, independent of what changed, which is what "run the same state N times and
+    measure the spread" needs.
+
+      onlane_brand_share  share of standalone items whose graph taste_directions intersect the
+                          user's established STYLE direction. None when no style direction has
+                          been expressed yet (not 0 — unmeasurable is not "zero on-lane").
+      graph_brand_share   share of standalone items whose brand resolves in the curated graph
+                          at all (vs open-web / keyword-only). The feed's provenance quality.
+      tier_share_<tier>   source-tier mix, one scalar per tier, via `classify_source` — the
+                          SAME authoritative tier the sourcing stage acts on (CD #240), so the
+                          metric and the mechanism can't drift apart.
+
+    Shares are over standalone items only: looks rotate deterministically on taste (P1-A) and
+    would spuriously stabilise exactly the number we're trying to measure the wobble of."""
+    from services.mart.harness.domains import classify_source
+
+    items = _standalone(feed)
+    n = len(items)
+    if not n:
+        return {"onlane_brand_share": None, "graph_brand_share": None, "source_tier_mix": {}}
+
+    toward_tags, _ = _resolve_taste_tags(_style_terms(toward or []))
+    in_graph = on_lane = 0
+    tiers: dict[str, int] = {}
+    for e in items:
+        ig, dirs = _item_dirs(e, graph_idx or [])
+        if ig:
+            in_graph += 1
+        if toward_tags and (dirs & toward_tags):
+            on_lane += 1
+        tier = classify_source(
+            source=str(e.get("source") or ""),
+            product_url=str(e.get("product_url") or ""),
+            brand=str(e.get("brand") or ""),
+            title=str(e.get("title") or ""),
+        )
+        tiers[tier] = tiers.get(tier, 0) + 1
+
+    out: dict[str, Any] = {
+        # None, not 0.0 — "no style direction expressed yet" is unmeasurable, not zero on-lane.
+        "onlane_brand_share": round(on_lane / n, 4) if toward_tags else None,
+        "graph_brand_share": round(in_graph / n, 4),
+        "source_tier_mix": {k: round(v / n, 4) for k, v in sorted(tiers.items())},
+    }
+    # flat scalars too, so average_logs can average the tier mix without special-casing a dict
+    for k, v in tiers.items():
+        out[f"tier_share_{k}"] = round(v / n, 4)
+    return out
+
+
 def _week_metrics(
-    delta: dict[str, Any], ledger_before: int, ledger_after: int, feed: dict[str, Any] | None
+    delta: dict[str, Any],
+    ledger_before: int,
+    ledger_after: int,
+    feed: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """Per-week measures derived from the v->v delta + state. carry_over_pct = how much of
     last week's feed survived (rises as taste settles); taste_drift = new terms this week;
@@ -384,6 +446,8 @@ async def step_week(state: dict[str, Any], week_no: int, actions: list[dict[str,
             prev_feed, mart.feed, toward=signals["toward"], away=signals["away"], graph_idx=state.get("graph_idx")
         )
     )
+    # board #6 P9: whole-feed quality proxies, the variance-study read (see feed_quality_proxies).
+    metrics.update(feed_quality_proxies(mart.feed, toward=signals["toward"], graph_idx=state.get("graph_idx")))
     rec = {
         "week": week_no,
         "actions": actions,
@@ -434,7 +498,44 @@ def write_sim_log(records: list[dict[str, Any]], path: str | Path) -> str:
     return str(p)
 
 
-_AVG_METRICS = ("change_rate", "carry_over_pct", "lane_alignment", "away_leak", "tag_coverage", "feed_coherence")
+_AVG_METRICS = (
+    "change_rate",
+    "carry_over_pct",
+    "lane_alignment",
+    "away_leak",
+    "tag_coverage",
+    "feed_coherence",
+    # board #6 P9 variance proxies (whole-feed — see feed_quality_proxies)
+    "onlane_brand_share",
+    "graph_brand_share",
+)
+
+
+def _dispersion(vals: list[float]) -> dict[str, Any]:
+    """mean / SD / n / raw values for one metric at one week across runs.
+
+    SD, not range (board #6 P9 review): range grows with N and is set by whichever single run
+    was most extreme, so "spread" is not comparable between a 3-run and a 5-run arm and one
+    outlier defines it. `sd` is the SAMPLE standard deviation (n-1) — the population form would
+    understate dispersion at N=5, which is the direction that flatters a variance claim.
+    n < 2 -> sd is None, never 0.0: one observation has no measurable dispersion, and reporting
+    0.0 there would read as "perfectly stable" in exactly the case we know least about.
+    `values` is retained so the protocol can compute effect sizes and the minimum detectable
+    effect without re-reading every log."""
+    n = len(vals)
+    mean = sum(vals) / n
+    if n < 2:
+        sd: float | None = None
+    else:
+        sd = (sum((v - mean) ** 2 for v in vals) / (n - 1)) ** 0.5
+    return {
+        "mean": round(mean, 4),
+        "sd": round(sd, 4) if sd is not None else None,
+        "n": n,
+        "min": round(min(vals), 4),
+        "max": round(max(vals), 4),
+        "values": [round(v, 4) for v in vals],
+    }
 
 
 def average_logs(paths: list[str | Path]) -> dict[str, Any]:
@@ -442,9 +543,13 @@ def average_logs(paths: list[str | Path]) -> dict[str, Any]:
     smooths the SerpAPI week-level variance a single live run has (lane/away wobble +/-0.2-0.5).
 
     Each log must be an INDEPENDENT LIVE run: replay is deterministic, so averaging replays of
-    one fixture is a no-op (identical runs). Aligns logs by week index and reports mean + spread
-    (min/max) per metric over the runs that reached that week — so a partial/short run just
-    contributes fewer weeks (surfaced as n_runs), never silently dropped."""
+    one fixture is a no-op (identical runs). Aligns logs by week index and reports mean + SD +
+    the raw per-run values per metric over the runs that reached that week — so a partial/short
+    run just contributes fewer weeks (surfaced as n_runs), never silently dropped.
+
+    Metric names are the _AVG_METRICS baseline UNION any other numeric metric present in the
+    logs, so a new proxy (e.g. the per-tier `tier_share_*` scalars, whose names depend on which
+    tiers a feed actually contains) is picked up without editing a tuple here."""
     runs: list[dict[int, dict[str, Any]]] = []
     for p in paths:
         weeks: dict[int, dict[str, Any]] = {}
@@ -457,16 +562,20 @@ def average_logs(paths: list[str | Path]) -> dict[str, Any]:
         if weeks:
             runs.append(weeks)
     if not runs:
-        return {"runs": 0, "weeks": []}
+        return {"runs": 0, "weeks": [], "metrics": []}
+
+    # bool is an int subclass — exclude it, a flag averaged into a "share" is a silent lie.
+    def _num(v: Any) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    discovered = {k for r in runs for wk in r.values() for k, v in wk.items() if _num(v)}
+    names = list(_AVG_METRICS) + sorted(discovered - set(_AVG_METRICS))
+
     rows: list[dict[str, Any]] = []
     for wk in sorted({w for r in runs for w in r}):
         row: dict[str, Any] = {"week": wk, "n_runs": sum(1 for r in runs if wk in r)}
-        for m in _AVG_METRICS:
-            vals = [v for r in runs if wk in r and isinstance((v := r[wk].get(m)), (int, float))]
-            row[m] = (
-                {"mean": round(sum(vals) / len(vals), 4), "min": round(min(vals), 4), "max": round(max(vals), 4)}
-                if vals
-                else None
-            )
+        for m in names:
+            vals = [v for r in runs if wk in r and _num(v := r[wk].get(m))]
+            row[m] = _dispersion(vals) if vals else None
         rows.append(row)
-    return {"runs": len(runs), "weeks": rows}
+    return {"runs": len(runs), "weeks": rows, "metrics": names}

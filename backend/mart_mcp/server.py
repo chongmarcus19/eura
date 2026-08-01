@@ -670,6 +670,12 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
                 name=_html.escape(str(who.get("name") or who.get("persona_id") or "inline profile")),
                 tier=_html.escape(str(who.get("tier") or "")),
                 taste=_html.escape(prof.get("taste_identity") or prof.get("taste") or ""),
+                # R2 Problem 8, folded in here per board #8: _feed_report_html has rendered
+                # prefers/avoids all along, but the BLEND report — the one the 10-week persona
+                # runs use — showed taste_identity only. Judging a feed against a taste you can't
+                # see is the same class of gap as judging a signal against a card you can't see.
+                prefers=_html.escape(", ".join(prof.get("preferences", []) or []) or "—"),
+                avoids=_html.escape(", ".join(prof.get("rejections", []) or []) or "—"),
                 owns=_html.escape(", ".join(prof.get("owns", []) or [])),
                 # Phase 2: the chat panel above the feed (the MART surface = chat + feed).
                 # Empty for the plain blended_feed tool, filled by mart_surface.
@@ -681,6 +687,54 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
             )
         )
     return t["DOC"].substitute(personas="".join(personas))
+
+
+# Board #6 P18(d), size budget. Measured over the 158 existing reports: mean 656 KB, max 6.4 MB,
+# and 28 SINGLE-week documents already exceed 1 MB. A 10-week document repeats that per week, so
+# signal cards are THUMBNAILS — capped in CSS, and never a second full-size data-URL image. The
+# combined document is open_report-only by construction; it is not expected to survive view_report
+# or any inline path, and saying so here is cheaper than discovering it at validation.
+_SIGNAL_THUMB_PX = 64
+
+
+def _signal_card_html(card: dict[str, Any] | None) -> str:
+    """The product card a signal was APPLIED TO, rendered inline with the gesture (board #6 P18).
+
+    Before this, a turn carried only `ref` — and `ref` is the item's BRAND, so the panel read
+    "👎 not my style: Nautica" for a gesture on a specific Nautica tee. Every same-brand
+    mis-target (P2) was therefore invisible in the report, which is how P2 and P18 hid each
+    other. Judging whether a signal was sensible now needs no cross-reference to a data log.
+    """
+    import html as _html
+
+    if not card:
+        return ""
+    title = str(card.get("title") or card.get("name") or "")
+    img = str(card.get("image_url") or "")
+    # Thumbnail only, and lazy — see _SIGNAL_THUMB_PX. Remote src by design: this markup is for
+    # the combined multi-week document, where inlining a data URL per signal is what blows it up.
+    thumb = (
+        f"<img src='{_html.escape(img)}' alt='' loading='lazy' "
+        f"style='width:{_SIGNAL_THUMB_PX}px;height:{_SIGNAL_THUMB_PX}px;object-fit:cover;"
+        f"border-radius:4px;flex:0 0 auto'>"
+        if img
+        else f"<div style='width:{_SIGNAL_THUMB_PX}px;height:{_SIGNAL_THUMB_PX}px;background:#f4f2ef;"
+        f"border-radius:4px;flex:0 0 auto'></div>"
+    )
+    meta = " · ".join(
+        _html.escape(str(x))
+        for x in (card.get("brand"), card.get("price"), card.get("source"))
+        if x  # a missing price/source is common on locally-injected items; don't render "None"
+    )
+    url = str(card.get("retailer_url") or card.get("product_url") or "")
+    link = f" · <a href='{_html.escape(url)}'>open</a>" if url else ""
+    return (
+        "<div class='extra signal-card' style='display:flex;gap:10px;align-items:center;margin-top:6px'>"
+        f"{thumb}"
+        f"<div><div><b>{_html.escape(title)}</b></div>"
+        f"<div style='font-size:11px;color:#666'>{meta}{link}</div></div>"
+        "</div>"
+    )
 
 
 def _activity_panel_html(history: list[dict[str, Any]]) -> str:
@@ -700,13 +754,13 @@ def _activity_panel_html(history: list[dict[str, Any]]) -> str:
     for h in history:
         kind = str(h.get("kind") or "feedback")
         action = str(h.get("message") or "") if kind == "feedback" else f"{glyph.get(kind, kind)}: {h.get('ref') or ''}"
-        extra = ""
+        extra = _signal_card_html(h.get("card"))
         if h.get("delta"):
             d = h["delta"]
             # entry key = (type, title|look_id, [source]); k[1] is the human-readable name.
             new = ", ".join(k[1] for k in d.get("new_items", []) if len(k) > 1) or "—"
             drop = ", ".join(k[1] for k in d.get("dropped_items", []) if len(k) > 1) or "—"
-            extra = (
+            extra += (
                 f"<div class='extra delta'>feed regenerated · kept {d.get('kept')} · "
                 f"<span class='new'>new {d.get('new')}: {_html.escape(new)}</span> · "
                 f"<span class='drop'>dropped {d.get('dropped')}: {_html.escape(drop)}</span> · "
@@ -723,15 +777,81 @@ def _activity_panel_html(history: list[dict[str, Any]]) -> str:
     return t["CHAT"].substitute(turns="".join(turns))
 
 
+def _unique_path(directory: Path, stem: str, suffix: str = ".html") -> Path:
+    """A path that does not already exist — board #12, B2.
+
+    Report filenames are stamped at SECOND resolution with no uniqueness guard, so two writes
+    inside one second silently destroyed the first. Three consecutive offline drops produced
+    three writes to ONE filename; a live run only escaped it because SerpAPI made the drops
+    slower than a second apart. Same evidence-loss failure as Problem 18 in different clothes,
+    and worse on the fast path the simulator actually runs on."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{stem}{suffix}"
+    n = 2
+    while path.exists():
+        path = directory / f"{stem}-{n}{suffix}"
+        n += 1
+    return path
+
+
+def _run_stamp() -> str:
+    """A stable id for one run's document, fixed when the run starts."""
+    import datetime
+
+    return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
 def _write_blend_report(results: list[dict[str, Any]], name: str) -> str:
     """Write a blended-feed report to evals/ (matches the feed_report_* glob the viewing
     tools use) and return the path."""
     import datetime
 
     ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = _BACKEND.parent / "evals" / f"feed_report_blend_{name}_{ts}.html"
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = _unique_path(_BACKEND.parent / "evals", f"feed_report_blend_{name}_{ts}")
     path.write_text(_blend_report_html(results), encoding="utf-8")
+    return str(path)
+
+
+def write_run_report(weeks: list[dict[str, Any]], persona: str, *, run_id: str = "") -> str:
+    """ONE scrollable document for a WHOLE multi-week run — board #6 P18.
+
+    A 10-week run used to produce 11 standalone files with timestamp-only names, and inline
+    profile runs ALL saved as `feed_report_blend_inline_<ts>.html`, so personas were
+    indistinguishable. That is not only a reviewing cost: it is why Richard's Phase 1 run could
+    not be re-read off disk when the P9 baseline needed rebuilding — 33 inline files, no way to
+    tell which were his.
+
+    `_blend_report_html` already accepted a LIST, so this is a caller change, not a rewrite.
+    Each entry is one week, labelled with its week number and change_rate via the `who` block the
+    renderer already prints.
+
+    OPEN_REPORT ONLY (P18(d)). Ten weeks of feed grids is far past what any inline path carries —
+    28 SINGLE-week reports on disk already exceed 1 MB and the largest is 6.4 MB. Signal cards
+    are thumbnails for the same reason. Do not route this through view_report.
+
+    `persona` names the file, so a run is findable by WHO it was rather than only when it ran.
+    """
+    import datetime
+
+    slug = "".join(c if c.isalnum() or c in "-_" else "-" for c in (persona or "inline")).strip("-") or "inline"
+    stamped: list[dict[str, Any]] = []
+    for i, wk in enumerate(weeks):
+        w = dict(wk)
+        who = dict(w.get("who") or {})
+        cr = w.get("change_rate")
+        who["tier"] = f"week {w.get('week', i)}" + (f" · change_rate {cr}" if cr is not None else "")
+        w["who"] = who
+        stamped.append(w)
+
+    ts = run_id or datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = _BACKEND.parent / "evals" / f"feed_report_run_{slug}_{ts}.html"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # OVERWRITES ON PURPOSE — do NOT route this through _unique_path. A run's document is
+    # rewritten in place on every drop so it is always current: week 1 lands a file, week 2
+    # rewrites the same file with two sections, and so on. Uniquifying here would put each week
+    # in its own file and reinstate exactly the Problem 18 sprawl this exists to remove. The
+    # stable `run_id` is what makes the overwrite addressable.
+    path.write_text(_blend_report_html(stamped), encoding="utf-8")
     return str(path)
 
 
@@ -969,6 +1089,10 @@ async def blended_feed(
 # ---------------------------------------------------------------------------
 
 _MART_SESSIONS: dict[str, Any] = {}
+# Board #12 B3: accumulated week payloads per mart session, so `report=True` can write ONE run
+# document instead of a fresh single-week file per drop. Keyed like _MART_SESSIONS and cleared
+# by the same `reset`, so a run's lifetime is exactly its session's.
+_MART_RUNS: dict[str, dict[str, Any]] = {}
 
 
 def _session_key(persona_id: str, profile: dict[str, Any] | None, tier: str, set_id: str) -> str:
@@ -1099,6 +1223,7 @@ async def mart_surface(
         key = _session_key(persona_id, profile, tier, set_id)
         if reset:
             _MART_SESSIONS.pop(key, None)
+            _MART_RUNS.pop(key, None)  # a fresh session starts a fresh run document
         mart = _MART_SESSIONS.get(key)
         if mart is None:
             if look_ids:
@@ -1149,8 +1274,53 @@ async def mart_surface(
             feed["saved"] = mart.saved_collection
             _embed_images([it for le in feed.get("looks", []) for it in le.get("items", [])])
             _embed_images(feed.get("items", []))
-            path = _write_blend_report([feed], who.get("persona_id") or "inline")
+
+            # Board #12 B3: accumulate weeks and write ONE run document, instead of a fresh
+            # single-week file per drop. write_run_report existed and was tested but was NOT
+            # reachable from here — so the primary tool path still produced the indistinguishable
+            # feed_report_blend_inline_<ts>.html sprawl that made Richard's Phase 1 run
+            # unrecoverable.
+            #
+            # Rewritten on EVERY drop, not on a "final" one: the tool cannot know which drop is
+            # last (a session just stops), so a final-drop trigger would leave an abandoned run
+            # with nothing written at all. This way the document is always current.
+            run = _MART_RUNS.setdefault(key, {"weeks": [], "run_id": _run_stamp()})
+            feed["change_rate"] = ((turn or {}).get("delta") or {}).get("change_rate")
+            feed["profile"] = prof  # so the run doc shows the taste it was generated under
+            # A WEEK IS A DROP. Gestures accumulate INTO the current week (CD #207 P0-B) rather
+            # than starting one, or a session with 4 gestures and 3 drops would render as 7
+            # "weeks" — and a 3-drop slice has to read as 3 weeks.
+            #
+            # Reporting before the first drop still has to put something on disk (a session can
+            # be abandoned), so the pre-drop state is held as a PROVISIONAL week that the first
+            # drop replaces rather than appends after. Net: entries == drops, once any drop has
+            # happened.
+            if regen:
+                if run.get("provisional"):
+                    run["weeks"][-1] = feed
+                    run["provisional"] = False
+                else:
+                    run["weeks"].append(feed)
+            elif run["weeks"]:
+                # Refresh the current week's panel in place — but CARRY THE DROP'S change_rate.
+                # A gesture turn has no delta, so overwriting blindly set change_rate back to
+                # None and erased it from the document. That matters more than it looks: the
+                # ratified protocol (board #12) gates signal-persistence fixes on this report
+                # PLUS coherence and change_rate, and drop-then-gesture is the ordinary usage
+                # pattern — so the acceptance instrument was silently losing one of its two
+                # gating metrics in normal use.
+                feed["change_rate"] = run["weeks"][-1].get("change_rate")
+                run["weeks"][-1] = feed
+            else:
+                run["weeks"].append(feed)
+                run["provisional"] = True
+            for i, w in enumerate(run["weeks"], start=1):
+                w["week"] = i
+            path = write_run_report(
+                run["weeks"], who.get("persona_id") or who.get("name") or "inline", run_id=run["run_id"]
+            )
             view["report_path"] = path
+            view["run_weeks"] = len(run["weeks"])
             if show:
                 import webbrowser
 
