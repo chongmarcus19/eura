@@ -126,6 +126,10 @@ def _me(frame_hash="H1"):
         ),
         user_id="u",
         _frame_hash=lambda f=None: frame_hash,
+        # Compression is a passthrough here (board #513): these tests are about PIPELINE ROUTING —
+        # partial vs full re-run, verdict stashing — not about image bytes. A passthrough keeps the
+        # frame identity they assert on intact while satisfying the call.
+        _compress_frame_for_vision=lambda f=None: f,
     )
     # R2 (board #497): the entry points are thin coordinators over _run_verdict_once now. Bind BOTH
     # so these doubles exercise the real delegation — a wrapper that stopped calling through would

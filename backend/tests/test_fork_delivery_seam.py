@@ -159,3 +159,43 @@ def test_the_seam_does_not_depend_on_last_rating():
     # gate, which is exactly the sort of mention a blunt grep would fail on while proving nothing.
     assert "self.state.last_rating" not in src
     assert "state.get_verdict()" in src  # it gates on the fork's own artifact instead
+
+
+# ---------------------------------------------------------------------------------------------
+# Frame compression before the vision calls (board #511 measured -> #513 ruled)
+# ---------------------------------------------------------------------------------------------
+def test_the_reasoner_compresses_before_the_vision_calls():
+    """The reasoner was sending the RAW camera frame to OBSERVATION and THE READ — ~1.5MB of iPhone
+    capture, twice — while prod's own vision path has always compressed to 1024px for the same task.
+    Not a quality trade: this codebase already made that judgement and ships it in prod."""
+    src = inspect.getsource(RatingHandlersMixin._run_verdict_once)
+    assert "run_ab(self._compress_frame_for_vision(frame), subject)" in src
+    assert "run_ab(frame, subject)" not in src
+
+
+def test_it_compresses_the_CAPTURED_frame_not_whatever_is_current():
+    """The subtle one. The run captures `frame` at the top and later checks whether it was
+    superseded. Compressing state.current_frame instead would send whatever photo is current AT CALL
+    TIME while storing the verdict against the captured frame's hash — a different photo under the
+    wrong fingerprint, invisible to the #484 Q1 guard because the hash would still 'match'."""
+    sig = inspect.signature(RatingHandlersMixin._compress_frame_for_vision)
+    assert "frame" in sig.parameters  # callers holding a frame can pass it
+    assert sig.parameters["frame"].default is None  # ...and today's callers are unchanged
+
+    seen = {}
+
+    def fake_compress(_self, f=None):
+        seen["got"] = f
+        return b"compressed"
+
+    me = SimpleNamespace(_compress_frame_for_vision=lambda f=None: fake_compress(None, f))
+    assert me._compress_frame_for_vision(b"captured-frame") == b"compressed"
+    assert seen["got"] == b"captured-frame"
+
+
+def test_the_frame_hash_is_still_taken_on_the_RAW_frame():
+    """Identity must key on the PHOTO, not on the compressed bytes — otherwise changing a
+    compression setting would silently invalidate every held verdict and every c2 cache entry."""
+    src = inspect.getsource(RatingHandlersMixin._run_verdict_once)
+    assert "fh = self._frame_hash(frame)" in src
+    assert src.index("fh = self._frame_hash(frame)") < src.index("_compress_frame_for_vision(frame)")

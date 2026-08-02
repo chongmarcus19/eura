@@ -634,14 +634,20 @@ class RatingHandlersMixin:
         # definition, so it never applies here.
         return {"response": response_text, "data": None}
 
-    def _compress_frame_for_vision(self) -> bytes:
+    def _compress_frame_for_vision(self, frame: bytes | None = None) -> bytes:
         """Compress the current frame to 1024px max for vision API calls.
 
         iPhone frames are 4032×3024. Resizing to 1024px preserves fashion
         detail while cutting upload bytes ~16×. Falls back to the original
         frame if compression fails (corrupt image, OOM, etc.).
         """
-        frame = self.state.current_frame
+        # `frame` explicit (board #513): the reasoner CAPTURES the frame at the top of its run and
+        # checks later whether it was superseded. Re-reading state.current_frame here would compress
+        # whatever photo is current AT CALL TIME — so a photo landing mid-run would be sent to the
+        # vision calls while the verdict was stored against the captured frame's hash. Different
+        # photo, wrong fingerprint, and the #484 Q1 guard would have no way to see it. Callers that
+        # hold a frame pass it; callers that do not get today's behaviour.
+        frame = frame if frame is not None else self.state.current_frame
         if not frame:
             return frame
         try:
@@ -849,7 +855,22 @@ class RatingHandlersMixin:
             if partial:
                 ab = await rerun_situation_only(cached[1], subject)
             else:
-                ab = await run_ab(frame, subject)
+                # COMPRESS BEFORE THE VISION CALLS (board #511/#513). The reasoner was sending the
+                # RAW camera frame to both OBSERVATION and THE READ — a 4032x3024 iPhone capture,
+                # ~1.5MB, uploaded twice — while prod's own vision path has always compressed to
+                # 1024px for the SAME task. This is not a quality trade: _compress_frame_for_vision's
+                # own docstring records the judgement ("resizing to 1024px preserves fashion detail"),
+                # and prod has shipped it all along. The reasoner simply never inherited it.
+                #
+                # Measured (#511, n=2): ~2s, effectively all of it inside OBSERVATION. THE READ is
+                # generation-bound, so the payload disappears inside it — the win is real but small,
+                # and it is NOT the answer to latency (THE READ is ~65% of the wall clock).
+                #
+                # The FRAME HASH is taken on the RAW frame above, deliberately: it identifies the
+                # PHOTO, and it is what the c2 partial-re-run cache and the narrator's photo-identity
+                # guard (#484 Q1) key on. Hashing the compressed bytes would make identity depend on
+                # compression settings, so a tweak here would silently invalidate every held verdict.
+                ab = await run_ab(self._compress_frame_for_vision(frame), subject)
                 if fh:
                     self._reasoner_ab_cache = (fh, ab)
             art = await run_c(
