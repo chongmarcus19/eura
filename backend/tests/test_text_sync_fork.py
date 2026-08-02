@@ -52,6 +52,10 @@ def _me(*, inflight=None):
     # exercised rather than mocked away (board #488 — voice swallows failures here, text does not).
     me._compute_and_store_verdict = lambda *a, **kw: RatingHandlersMixin._compute_and_store_verdict(me, *a, **kw)
     me._run_verdict_once = lambda *a, **kw: RatingHandlersMixin._run_verdict_once(me, *a, **kw)
+    # Real, not stubbed (board #494): the run compresses the frame it CAPTURED. Leaving this off the
+    # double raised AttributeError inside the run — which the voice path swallows, so tests here went
+    # red and the sibling F1 test went quietly VACUOUS while still reporting green.
+    me._compress_frame_for_vision = lambda *a, **kw: RatingHandlersMixin._compress_frame_for_vision(me, *a, **kw)
     return me
 
 

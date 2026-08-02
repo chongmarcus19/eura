@@ -146,6 +146,9 @@ def test_prewarm_discards_when_frame_superseded(monkeypatch):
             seen["verdict"] = v
 
     me = SimpleNamespace(state=_St(), user_id="u", _frame_hash=lambda f=None: "HA")
+    # Without this the run raised AttributeError, the voice path swallowed it, and this test still
+    # asserted "UNSET" — passing green while proving nothing about F1 (board #494).
+    me._compress_frame_for_vision = lambda *a, **kw: RatingHandlersMixin._compress_frame_for_vision(me, *a, **kw)
 
     async def fake_run_ab(image_bytes, subject):
         me.state.current_frame = b"frameB"  # a NEW outfit arrived while A+B ran
@@ -205,6 +208,7 @@ def test_prewarm_joins_the_run_already_in_flight(monkeypatch):
     )
     me._compute_and_store_verdict = lambda *a, **kw: RatingHandlersMixin._compute_and_store_verdict(me, *a, **kw)
     me._run_verdict_once = lambda *a, **kw: RatingHandlersMixin._run_verdict_once(me, *a, **kw)
+    me._compress_frame_for_vision = lambda *a, **kw: RatingHandlersMixin._compress_frame_for_vision(me, *a, **kw)
 
     async def two_callers():
         first = asyncio.ensure_future(RatingHandlersMixin._fire_background_reasoner(me, "x", "y"))
