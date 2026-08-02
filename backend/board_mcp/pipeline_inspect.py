@@ -1,0 +1,201 @@
+"""Stage-by-stage inspection of the reasoner (board #517).
+
+Turns the pipeline from a black box into a debugger: seed a profile, show an outfit, and see what
+EACH LAYER actually produced. When the coaching is wrong, this says WHICH LAYER to tune.
+
+TWO DESIGN RULES, both about not lying to the person reading the output:
+
+1. IT SHOWS WHAT THE REAL PIPELINE PRODUCED. Stages are read off ONE run of the real run_ab/run_c,
+   never re-implemented here. A debugger that re-derives the stages can drift from prod and then
+   confidently show you something production never did — which is worse than no debugger.
+
+2. ONE RUN SERVES EVERY STAGE. run_ab produces OBSERVATION, THE READ and THE ROOM together (THE
+   ROOM runs parallel to THE READ), so inspecting all three costs one ~35s run, not three. The
+   cache is keyed on (image, occasion, weather, conversation) — everything that can change what the
+   layers see. Change any of them and it re-runs, because a stale answer to a changed question is
+   the one thing a debugger must never do.
+
+THE TASTE is keyed additionally on user_id: it is the only layer that knows who he is, so the same
+photo genuinely produces different output per person. That is the diet property, visible here.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+_BACKEND = Path(__file__).resolve().parent.parent
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
+_CACHE_TTL = 1800  # a calibration sitting; long enough to inspect all five stages unhurried
+_ab_cache: dict[tuple, tuple[float, Any]] = {}
+_art_cache: dict[tuple, tuple[float, Any]] = {}
+
+
+def load_image(name: str, folder: str | None = None) -> bytes:
+    """Drive first, local fallback. Drive is the shared library (#516) so CD and Marcus inspect the
+    SAME photo; local keeps this working with no credentials."""
+    try:
+        from board_mcp.drive_images import fetch_image, list_images
+
+        stem = name.lower().rsplit(".", 1)[0]
+        for img in list_images(folder):
+            if img["name"].lower().rsplit(".", 1)[0] == stem:
+                return fetch_image(img["id"])
+    except Exception:
+        pass  # fall through to local — a missing credential should not block inspection
+    base = _BACKEND / (folder or "data/clothing_images")
+    for f in base.iterdir() if base.is_dir() else []:
+        if f.stem.lower() == name.lower().rsplit(".", 1)[0]:
+            return f.read_bytes()
+    raise FileNotFoundError(f"no image named {name!r} in Drive or {base}")
+
+
+async def _run_ab(image: bytes, occasion: str | None, weather: str | None, said: list[str] | None):
+    """OBSERVATION + THE READ + THE ROOM, from ONE real pipeline run. Cached."""
+    from services.reasoner import run_ab
+    from services.reasoner.schema import RawRef, SubjectBlock
+
+    key = (hash(image), occasion, weather, tuple(said or ()))
+    hit = _ab_cache.get(key)
+    if hit and time.time() - hit[0] < _CACHE_TTL:
+        return hit[1]
+    subject = SubjectBlock(
+        subject_type="worn_outfit",
+        provenance="camera",
+        occasion=occasion,
+        weather=weather,
+        raw_ref=RawRef(),
+        situational_context=list(said or ()),
+    )
+    ab = await run_ab(image, subject)
+    _ab_cache[key] = (time.time(), (ab, subject))
+    return ab, subject
+
+
+async def _run_full(image: bytes, user_id: str, occasion: str | None, weather: str | None, said: list[str] | None):
+    """...then THE TASTE and THE CALL, for THIS user. Cached per user, since that is the one input
+    that legitimately changes the answer for the same photo."""
+    from services.reasoner import run_c
+
+    key = (hash(image), user_id, occasion, weather, tuple(said or ()))
+    hit = _art_cache.get(key)
+    if hit and time.time() - hit[0] < _CACHE_TTL:
+        return hit[1]
+    ab, subject = await _run_ab(image, occasion, weather, said)
+    art = await run_c(ab, session_id="inspect", turn_index=0, base_subject=subject, user_id=user_id)
+    _art_cache[key] = (time.time(), art)
+    return art
+
+
+def _phase_ms(art, phase: str) -> str:
+    for r in getattr(art, "phase_runs", None) or []:
+        if r.phase == phase:
+            return f"{r.latency_ms}ms"
+    return "?"
+
+
+def render_observation(ab) -> dict[str, Any]:
+    """What she SEES. Taste-blind, judgement-free — if there is an opinion in here, that is a bug."""
+    p = ab.perception_d
+    return {
+        "stage": "OBSERVATION (was: A / perception)",
+        "owns": "what is on the body — no opinion",
+        "garments": p.get("garments"),
+        "palette": p.get("palette"),
+        "framing": p.get("framing"),
+    }
+
+
+def render_read(ab) -> dict[str, Any]:
+    """What she THINKS about the clothes as clothes — GOOD AND BAD (board #517).
+
+    Deliberately leads with the positive fields. Break count is ONE signal, not the measure of a
+    read: a stylist saying "the proportions are carrying this, the palette is cohesive, the fit is a
+    touch boxy but it works" has given a rich read with zero breaks.
+    """
+    v = ab.verdict_d
+    return {
+        "stage": "THE READ (was: B / verdict)",
+        "owns": "the clothes as clothes — what works AND what does not",
+        "judgment": (v.get("verdict") or {}).get("judgment"),
+        "whats_carrying_it": v.get("whats_carrying_it"),
+        "direction_read": v.get("direction_read"),
+        "aesthetic": v.get("aesthetic"),
+        "intent": v.get("intent"),
+        "mechanics": v.get("mechanics"),
+        "breaks": v.get("breaks"),
+        "occasion_read_descriptive": v.get("occasion_read"),
+        "occasion_floor": v.get("occasion_floor"),
+    }
+
+
+def render_room(ab) -> dict[str, Any]:
+    """Does it suit WHERE HE IS GOING. Never judges garment quality — a good outfit can be wrong
+    for a room, and that is a context mismatch, not a flaw."""
+    s = ab.situation
+    return {
+        "stage": "THE ROOM (was: situation)",
+        "owns": "occasion / setting / weather fit",
+        "occasion_fit": s.occasion_fit,
+        "what_clashes": s.what_clashes,
+        "bridge": s.bridge,
+        "needs_clarification": s.needs_clarification,
+        "hinges_on": s.hinges_on,
+        "clarifying_question": s.clarifying_question,
+        "context_used": s.context_used,
+    }
+
+
+def render_taste(art) -> dict[str, Any]:
+    """Does it suit HIM. The only layer that knows who he is — run the same photo against two
+    user_ids and this is the layer that should differ."""
+    f = art.fit_block
+    if f is None:
+        return {"stage": "THE TASTE", "error": "no fit block produced"}
+    return {
+        "stage": "THE TASTE (was: C / fit)",
+        "owns": "does it suit THIS person — ranked fixes, lane alignment",
+        "direction_alignment": {"aligned": f.direction_alignment.aligned},
+        "fixes": [
+            {
+                "rank": x.rank,
+                "fix": x.fix,
+                "addresses_break_id": x.addresses_break_id,
+                "taste_direction": x.taste_direction,
+                "source": x.source,
+            }
+            for x in f.fixes
+        ],
+        "enhancement": f.enhancement,
+        "recognition": f.recognition,
+        "follow_up": ({"kind": f.follow_up.kind, "prompt_intent": f.follow_up.prompt_intent} if f.follow_up else None),
+    }
+
+
+def render_call(art) -> dict[str, Any]:
+    """yes / almost / no. NOT a model — arithmetic at the join, from THE ROOM's occasion fit and the
+    worst break severity in THE READ. Shown with its inputs so a surprising verdict is traceable to
+    the layer that caused it rather than argued about."""
+    room = art.situation_block
+    breaks = (art.verdict_block.breaks if art.verdict_block else []) or []
+    worst = "major" if any(b.severity == "major" for b in breaks) else ("minor" if breaks else "none")
+    return {
+        "stage": "THE CALL (was: derived disposition)",
+        "owns": "the final verdict — derived, never emitted by a model",
+        "call": art.derived.disposition,
+        "derived_from": {
+            "occasion_fit (THE ROOM)": room.occasion_fit if room else None,
+            "worst_break_severity (THE READ)": worst,
+            "break_count": len(breaks),
+        },
+        "timings": {
+            "OBSERVATION": _phase_ms(art, "perception"),
+            "THE READ": _phase_ms(art, "verdict"),
+            "THE ROOM": _phase_ms(art, "situation"),
+            "THE TASTE": _phase_ms(art, "fit"),
+        },
+    }

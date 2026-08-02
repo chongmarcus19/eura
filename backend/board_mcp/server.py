@@ -34,6 +34,15 @@ sys.path.insert(0, str(_BACKEND))
 with contextlib.redirect_stdout(sys.stderr):
     from board_mcp import board
 
+    # Load backend/.env. An MCP server is launched by the CLIENT, not from a shell, so it inherits
+    # none of the developer's exported environment — without this the Drive tools and every
+    # pipeline stage fail on missing credentials, and that reads as a code fault rather than the
+    # config one it is.
+    with contextlib.suppress(ImportError):
+        from dotenv import load_dotenv
+
+        load_dotenv(_BACKEND / ".env")
+
 mcp = FastMCP("eura-board")
 
 
@@ -199,6 +208,149 @@ def view_drive_images(names: str | None = None, folder: str | None = None) -> li
     if truncated:
         out.append(f'... {len(imgs) - CAP} more — narrow with names="{imgs[0]["name"]}"')
     return out
+
+
+# ---------------------------------------------------------------------------
+# Pipeline inspection (board #517) — the reasoner, stage by stage.
+#
+# Each tool returns the FULL structured artifact for one layer, not a summary, because the point is
+# to see what the layer ACTUALLY emitted. The five run off ONE cached pipeline run per
+# (image, occasion, weather, conversation[, user_id]) — so inspecting all five costs one ~35s run,
+# and the stages you compare are guaranteed to come from the SAME run rather than from separate ones
+# that happened to be asked the same question.
+# ---------------------------------------------------------------------------
+
+
+def _inspect_err(e: Exception) -> dict[str, Any]:
+    return {"error": f"{type(e).__name__}: {e}"}
+
+
+@mcp.tool()
+async def inspect_observation(image: str, folder: str | None = None) -> dict[str, Any]:
+    """OBSERVATION (was A / perception) — what Eura SEES. Garments, palette, framing.
+
+    Taste-blind and judgement-free by design: an opinion appearing in this output is a bug, not a
+    feature. Start here when the coaching is wrong — if she misread the clothes, nothing downstream
+    can be right, and no amount of tuning THE READ will fix it.
+
+    image:  filename from list_drive_images() (extension optional).
+    folder: Drive folder name or id; defaults to the Eura Test Images set.
+    """
+    try:
+        from board_mcp.pipeline_inspect import _run_ab, load_image, render_observation
+
+        ab, _ = await _run_ab(load_image(image, folder), None, None, None)
+        return render_observation(ab)
+    except Exception as e:
+        return _inspect_err(e)
+
+
+@mcp.tool()
+async def inspect_read(image: str, occasion: str | None = None, folder: str | None = None) -> dict[str, Any]:
+    """THE READ (was B / verdict) — what Eura THINKS about the clothes as clothes.
+
+    Taste-blind: this is craft judgement, not preference. Returns the full block — what's carrying
+    it, the direction and aesthetic read, all four mechanics, and any breaks.
+
+    Read it whole, not by break count (#517). Zero breaks is not zero opinion — a stylist saying
+    "the proportions are doing the work here, palette is cohesive" has given a rich read with nothing
+    to fix. Judge it on whether the read is USEFUL and TRUE of the photo.
+
+    occasion: what he says he's dressing for. THE READ only uses it descriptively (it does not own
+              occasion fit — THE ROOM does), but passing it keeps parity with a real turn.
+    """
+    try:
+        from board_mcp.pipeline_inspect import _run_ab, load_image, render_read
+
+        ab, _ = await _run_ab(load_image(image, folder), occasion, None, None)
+        return render_read(ab)
+    except Exception as e:
+        return _inspect_err(e)
+
+
+@mcp.tool()
+async def inspect_room(
+    image: str,
+    occasion: str | None = None,
+    weather: str | None = None,
+    said: str | None = None,
+    folder: str | None = None,
+) -> dict[str, Any]:
+    """THE ROOM (was situation) — does it suit WHERE HE IS GOING.
+
+    Owns occasion, setting and weather fit, and owns the decision to ASK rather than guess. Runs
+    parallel to THE READ, so it is free on the wall clock.
+
+    Watch two things: whether needs_clarification fires when the occasion is genuinely unknown (that
+    is the defer-and-ask path), and whether context_used shows it actually reading `said` rather than
+    ignoring it.
+
+    weather: e.g. "8C and raining".
+    said:    what he said earlier this conversation, one turn per line — this is the (e) input.
+    """
+    try:
+        from board_mcp.pipeline_inspect import _run_ab, load_image, render_room
+
+        lines = [ln.strip() for ln in (said or "").splitlines() if ln.strip()]
+        ab, _ = await _run_ab(load_image(image, folder), occasion, weather, lines)
+        return render_room(ab)
+    except Exception as e:
+        return _inspect_err(e)
+
+
+@mcp.tool()
+async def inspect_taste(
+    image: str,
+    user_id: str,
+    occasion: str | None = None,
+    weather: str | None = None,
+    said: str | None = None,
+    folder: str | None = None,
+) -> dict[str, Any]:
+    """THE TASTE (was C / fit) — does it suit HIM. Ranked fixes, lane alignment, recognition.
+
+    The ONLY layer that knows who he is: it resolves his taste identity and closet from the DB, so
+    user_id is required and is not optional decoration. The sharpest calibration move available is
+    to run the SAME photo against two user_ids — everything upstream should be identical and this
+    layer should differ. If it doesn't, taste is not reaching the output.
+
+    Requires DB access and costs a full upstream run (~35s) the first time per photo+context.
+    """
+    try:
+        from board_mcp.pipeline_inspect import _run_full, load_image, render_taste
+
+        lines = [ln.strip() for ln in (said or "").splitlines() if ln.strip()]
+        art = await _run_full(load_image(image, folder), user_id, occasion, weather, lines)
+        return render_taste(art)
+    except Exception as e:
+        return _inspect_err(e)
+
+
+@mcp.tool()
+async def inspect_call(
+    image: str,
+    user_id: str,
+    occasion: str | None = None,
+    weather: str | None = None,
+    said: str | None = None,
+    folder: str | None = None,
+) -> dict[str, Any]:
+    """THE CALL — the final yes / almost / no, WITH the inputs that produced it.
+
+    Not a model: it is arithmetic at the join, from THE ROOM's occasion_fit and the worst break
+    severity in THE READ. Shown with its inputs so a surprising verdict points at the layer that
+    caused it instead of starting an argument about the verdict itself.
+
+    Also returns per-stage timings from the real run — the honest latency breakdown.
+    """
+    try:
+        from board_mcp.pipeline_inspect import _run_full, load_image, render_call
+
+        lines = [ln.strip() for ln in (said or "").splitlines() if ln.strip()]
+        art = await _run_full(load_image(image, folder), user_id, occasion, weather, lines)
+        return render_call(art)
+    except Exception as e:
+        return _inspect_err(e)
 
 
 def main() -> None:
