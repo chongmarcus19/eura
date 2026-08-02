@@ -23,7 +23,18 @@ production") — an app left in Testing mode expires its refresh tokens every
 import json
 import sys
 
-SCOPES = ["https://www.googleapis.com/auth/drive.file"]
+# BOTH scopes, and the pairing is load-bearing (board #516):
+#   drive.file     — CREATE and UPLOAD. The Visual-QA pipeline uploads outfit photos with THIS TOKEN
+#                    (visual_qa_service._drive_creds), so dropping it would silently kill those
+#                    uploads: the token would still authenticate and every write would 403.
+#   drive.readonly — READ anything in the account, including folders MADE BY HAND in the browser.
+#                    drive.file alone reaches only app-created files, which is why photos dragged
+#                    into Drive were invisible to the board viewer.
+# Re-minting with readonly ALONE would trade one capability for the other. Ask for both.
+SCOPES = [
+    "https://www.googleapis.com/auth/drive.file",
+    "https://www.googleapis.com/auth/drive.readonly",
+]
 FOLDER_NAME = "Eura Visual QA (pipeline)"
 
 
@@ -43,7 +54,11 @@ def main() -> int:
     print("A browser will open — LOG IN AS THE MIRA ACCOUNT and approve.")
     print('(If Google warns the app is unverified: Advanced -> "Go to ... (unsafe)" -> Allow.)')
     flow = InstalledAppFlow.from_client_secrets_file(client_secret_path, SCOPES)
-    creds = flow.run_local_server(port=0)
+    # prompt="consent" FORCES a new refresh token (board #516). Google issues one only on the FIRST
+    # approval otherwise, so RE-MINTING to widen scopes returns none and sends you to revoke the app
+    # at myaccount.google.com — which breaks the live pipeline until you finish. With this, a re-mint
+    # is safe and repeatable: the old token keeps working until you swap it in.
+    creds = flow.run_local_server(port=0, prompt="consent")
 
     if not creds.refresh_token:
         print(
@@ -53,14 +68,32 @@ def main() -> int:
         return 1
 
     drive = build("drive", "v3", credentials=creds, cache_discovery=False)
-    folder = (
+    # REUSE the folder if it exists (board #516). This created one unconditionally, so re-running —
+    # which widening scopes requires — left a DUPLICATE "Eura Visual QA (pipeline)" in Drive and
+    # printed a new id. Pasting that id into VISUAL_QA_DRIVE_FOLDER_ID would point the pipeline at an
+    # empty folder and orphan every photo already uploaded. Idempotent now.
+    existing = (
         drive.files()
-        .create(
-            body={"name": FOLDER_NAME, "mimeType": "application/vnd.google-apps.folder"},
-            fields="id,webViewLink",
+        .list(
+            q=(f"mimeType='application/vnd.google-apps.folder' and trashed=false and name='{FOLDER_NAME}'"),
+            fields="files(id,webViewLink)",
+            pageSize=1,
         )
         .execute()
+        .get("files", [])
     )
+    if existing:
+        folder = existing[0]
+        print(f"Reusing the existing {FOLDER_NAME!r} folder - id unchanged, nothing orphaned.")
+    else:
+        folder = (
+            drive.files()
+            .create(
+                body={"name": FOLDER_NAME, "mimeType": "application/vnd.google-apps.folder"},
+                fields="id,webViewLink",
+            )
+            .execute()
+        )
     # Anyone-with-link viewer on the folder: cofounder + Sheet previews work without
     # per-file permission calls (files inherit).
     drive.permissions().create(fileId=folder["id"], body={"type": "anyone", "role": "reader"}).execute()

@@ -120,6 +120,87 @@ def view_test_images(names: str | None = None, folder: str | None = None) -> lis
     return out
 
 
+@mcp.tool()
+def list_drive_images(folder: str | None = None) -> list[str]:
+    """List outfit photos in a GOOGLE DRIVE folder (board #516) — the SHARED library.
+
+    The point of Drive over the local set: any machine can seed it. Marcus or CD drops photos into
+    the folder in a browser and they are immediately available here, without a commit, a repo, or a
+    local path. That is what makes calibration possible across machines.
+
+    folder: a Drive folder NAME ("Eura Test Images") or id. Defaults to EURA_TEST_IMAGES_FOLDER_ID,
+            else "Eura Test Images". Call with no argument first to see what is there.
+    """
+    try:
+        from board_mcp.drive_images import list_images
+
+        imgs = list_images(folder)
+    except Exception as e:
+        return [f"drive unavailable: {e}"]
+    if not imgs:
+        return ["(folder is empty — or the scope cannot see its contents)"]
+    return [f"{i['name']}  ({i['modified'][:10]})" for i in imgs]
+
+
+@mcp.tool()
+def list_drive_folders() -> list[str]:
+    """List the Drive folders this credential can SEE (board #516).
+
+    Exists as a DIAGNOSTIC, not a convenience: under the drive.file scope only app-created folders
+    are visible, so a folder you can see in the browser but not here means the SCOPE is too narrow,
+    not that the folder is missing. That failure is otherwise silent and very confusing.
+    """
+    try:
+        from board_mcp.drive_images import list_folders
+
+        fs = list_folders()
+    except Exception as e:
+        return [f"drive unavailable: {e}"]
+    return [f"{f['name']}  ({f['id']})" for f in fs] or ["(no folders visible to this credential)"]
+
+
+@mcp.tool()
+def view_drive_images(names: str | None = None, folder: str | None = None) -> list:
+    """See outfit photos from GOOGLE DRIVE inline (board #516) — the shared, seedable library.
+
+    Same visual-read purpose as view_test_images, but sourced from Drive so the image set is not
+    tied to one machine's disk. Use list_drive_images() first, then narrow with names=.
+
+    names:  comma-separated filenames (extension optional). Omit to show the folder, capped.
+    folder: Drive folder name or id; defaults to the Eura Test Images set.
+    """
+    try:
+        from board_mcp.drive_images import fetch_image, list_images
+
+        imgs = list_images(folder)
+    except Exception as e:
+        return [f"drive unavailable: {e}"]
+    if not imgs:
+        return ["(folder is empty — or the scope cannot see its contents)"]
+
+    if names:
+        wanted = {n.strip().lower().rsplit(".", 1)[0] for n in names.split(",") if n.strip()}
+        imgs = [i for i in imgs if i["name"].lower().rsplit(".", 1)[0] in wanted]
+        if not imgs:
+            return [f"no image in that folder matches {names!r}"]
+
+    CAP = 30
+    truncated = len(imgs) > CAP
+    out: list = [f"{len(imgs)} image(s) from Drive" + (f" — showing first {CAP}" if truncated else "")]
+    for i in imgs[:CAP]:
+        try:
+            data = fetch_image(i["id"])
+        except Exception as e:
+            out.append(f"{i['name']}: could not download ({e})")
+            continue
+        fmt = "png" if i["mime"].endswith("png") else "webp" if i["mime"].endswith("webp") else "jpeg"
+        out.append(i["name"])
+        out.append(Image(data=data, format=fmt))
+    if truncated:
+        out.append(f'... {len(imgs) - CAP} more — narrow with names="{imgs[0]["name"]}"')
+    return out
+
+
 def main() -> None:
     mcp.run()
 
