@@ -91,7 +91,13 @@ FORK_POINTER_REWRITES: dict[str, str] = {}
 
 
 def coaching_fork_enabled() -> bool:
-    """True iff the fork feature flag is on. Default OFF.
+    """True iff reasoned coaching is on. Default OFF.
+
+    NAMING (board #505): "fork" retires as a name — it describes a branch that is meant to disappear,
+    and giving it a permanent noun would enshrine a distinction we are trying to erase. The flag is
+    EURA_REASONED_COACHING; the coaching path itself gets no new noun, because when this is permanent
+    there is nothing left to distinguish. The function keeps its name until Tier 2 (post-Aug-7), so
+    this change is env-var-only and touches no call site.
 
     SCOPE: BOTH DOORS. This docstring used to say the text door always got the PROD brain, which was
     true at the first flip (board #463 F7) and became FALSE at board #483/#488, when the text attach
@@ -105,7 +111,19 @@ def coaching_fork_enabled() -> bool:
       TEXT  — synchronous. The turn waits for the fork and answers once, complete; there is no later
         beat and no fallback, so a failure is a failed turn that says so.
     """
-    return os.getenv("EURA_COACHING_FORK_ENABLED", "0").strip().lower() in _TRUTHY
+    # BOTH NAMES ARE READ, AND THAT IS DELIBERATE (board #505 naming ruling).
+    #
+    # EURA_REASONED_COACHING is the name going forward: "fork" describes which BRANCH you are on,
+    # which stops being a meaningful thing to say the day this is permanent. But the OLD name is what
+    # is currently set on the Railway deploy, and this flag being ON is the whole product right now.
+    # Reading only the new name would have silently turned the reasoner off in prod at the next
+    # deploy — a rename that ships as an outage. So: new name wins if set, old name still works, and
+    # the old one can be deleted from Railway once the new one is in.
+    for var in ("EURA_REASONED_COACHING", "EURA_COACHING_FORK_ENABLED"):
+        val = os.getenv(var)
+        if val is not None:
+            return val.strip().lower() in _TRUTHY
+    return False
 
 
 def verdict_present(coaching_context: dict | None) -> bool:

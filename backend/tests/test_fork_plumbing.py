@@ -270,3 +270,32 @@ def test_stripped_sections_registry_names_resolve_to_real_sections():
     split and any later whole-block strip."""
     for name in ecf.FORK_STRIPPED_SECTIONS:
         assert name in ecs._PROMPT_SECTIONS, f"declared drop-key {name!r} is not a real prod section"
+
+
+def test_the_flag_rename_cannot_ship_as_an_outage(monkeypatch):
+    """Board #505 renames the flag to EURA_REASONED_COACHING ("fork" describes a branch that is meant
+    to disappear). But the OLD name is what is set on the Railway deploy TODAY, and this flag being on
+    IS the product — so reading only the new name would have switched the reasoner off at the next
+    deploy, with nothing failing loudly to explain it.
+
+    Both names are honoured; the new one wins when both are set, so the old var can be deleted from
+    Railway after the new one lands, in either order, with no window where coaching goes dark.
+    """
+    from prompts.eura_coaching_fork import coaching_fork_enabled
+
+    monkeypatch.delenv("EURA_REASONED_COACHING", raising=False)
+    monkeypatch.delenv("EURA_COACHING_FORK_ENABLED", raising=False)
+    assert coaching_fork_enabled() is False
+
+    monkeypatch.setenv("EURA_COACHING_FORK_ENABLED", "1")  # today's prod
+    assert coaching_fork_enabled() is True
+
+    monkeypatch.setenv("EURA_REASONED_COACHING", "1")  # both set, mid-migration
+    assert coaching_fork_enabled() is True
+
+    monkeypatch.setenv("EURA_REASONED_COACHING", "0")  # the new name is authoritative
+    assert coaching_fork_enabled() is False
+
+    monkeypatch.delenv("EURA_COACHING_FORK_ENABLED")  # old var deleted, new one alone
+    monkeypatch.setenv("EURA_REASONED_COACHING", "1")
+    assert coaching_fork_enabled() is True

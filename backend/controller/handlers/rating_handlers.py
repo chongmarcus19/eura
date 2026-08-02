@@ -24,17 +24,16 @@ logger = logging.getLogger(__name__)
 
 _WHY_KEYWORDS = ("why", "explain", "teach", "how come", "tell me more")
 
-# ⚠ PROPOSED WORDING — board #492 asked for it to be brought, not invented silently. Ruling pending.
+# APPROVED WORDING (board #492 asked for it to be brought rather than invented; ruled at #505).
 #
-# What she says when the fork was engaged and the read did not come through. Written to three
-# constraints: (1) her register — short, warm, no apology spiral, no jargon; (2) it must not imply the
-# OUTFIT is the problem, because nothing was read; (3) it has to leave the user somewhere to go, so
-# it ends in the retry. Alternatives considered: "My read didn't land — try me again with that
-# photo?" and "Something glitched while I was looking at that. Send it again?"
+# What she says when reasoned coaching was engaged and the read did not come through. Written to
+# three constraints, all of which the ruling cited: (1) her register — short, warm, no apology
+# spiral, no jargon; (2) it must not imply the OUTFIT is the problem, because nothing was read;
+# (3) it has to leave the user somewhere to go, so it ends in the retry. It also does not reveal an
+# internal failure — "my end" is as much as she owes him.
 #
-# Lives here rather than at a call site because two paths need it: the synchronous text turn (board
-# #488) and the narration-failure fallback (Y3, board #497) — and because a ruling on the wording
-# should be a one-line change, not a hunt.
+# Lives here rather than at a call site because two paths need it: the synchronous text turn (#488)
+# and the narration-failure fallback (Y3, #497).
 FORK_READ_FAILED_LINE = "That didn't come through on my end — send it again?"
 
 
