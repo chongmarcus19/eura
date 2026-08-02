@@ -35,10 +35,18 @@ Aligned = Literal["on_lane", "adjacent", "off_lane"]
 FixSource = Literal["substitute_from_closet", "gap"]
 # Cluster R (#377 §2) — the reject-versus-steer gate, three branches by design:
 #   direct = B's occasion_floor resolved "fail". Taste-blind, B OWNS it, fires regardless of taste.
-#   steer  = floor passes AND C found a taste divergence worth steering on. C owns it.
-#   agree  = floor passes AND no divergence. Neither reject nor steer — and this branch is the whole
+#   steer  = floor passes AND there is an EXECUTION problem inside the outfit he chose. C owns it.
+#   agree  = floor passes AND it executes. Neither reject nor steer — and this branch is the whole
 #            point of there being three: agreement has to be a real answer she can reach, not the
 #            absence of an objection.
+#
+# MARCUS RULED (#522), and this SUPERSEDES #377's original wording of branch 2: a TASTE DIVERGENCE IS
+# NOT A STEER. #377 defined steer as "C finds a taste divergence worth steering on"; the product rule
+# is that Eura NEVER redirects someone back toward their lane. He can wear what he wants. Taste tells
+# her HOW to coach, not WHETHER the choice is allowed — same outfit, two profiles, different advice
+# and identical acceptance. So an off-lane outfit that EXECUTES is "agree", and the departure is
+# acknowledged through `recognition` ("this is different for you and it is working"), never through a
+# fix. Steer is reserved for execution problems INSIDE what he already picked.
 Register = Literal["direct", "steer", "agree"]
 PhrasingTier = Literal["reference", "hedge", "suggest"]
 PhaseName = Literal["perception", "verdict", "situation", "fit"]

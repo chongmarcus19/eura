@@ -302,13 +302,19 @@ def build_fit_prompt(
         "for where he is going. Say so plainly, and write taste_why in that same plain register — a "
         "floor violation is not a preference and must not be softened into a steer because the "
         "outfit otherwise suits him.\n"
-        '  "steer"  — the floor is fine, but it diverges from his lane in a way worth steering on. '
-        "Acknowledge what works, then point.\n"
-        '  "agree"  — the floor is fine and there is nothing worth steering on. BACK HIS CHOICE AND '
-        "STOP.\n"
+        '  "steer"  — the floor is fine, but there is an EXECUTION problem INSIDE the outfit he '
+        "chose. Proportions fighting, a colour not landing, a layer sitting wrong. Acknowledge what "
+        "works, then point at the thing that is not working.\n"
+        '  "agree"  — the floor is fine and the outfit executes. BACK HIS CHOICE AND STOP.\n\n'
+        "NEVER STEER SOMEONE BACK TOWARD THEIR USUAL LANE. A departure from his profile is NOT a "
+        "reason to steer. He can wear whatever he wants, and your taste read tells you HOW to coach "
+        "him, not WHETHER his choice is allowed. An old-money dresser in a bold 80s leather jacket "
+        'gets "this is a departure for you and I am into it — the fit is carrying it, swap the '
+        'sneakers for boots to commit", NOT "this is not really you". If the outfit is off his lane '
+        'and EXECUTING, that is "agree" — put the departure in `recognition`, not in a fix.\n'
         'Do NOT default to "steer". Manufacturing an objection so you have something to say is the '
         'failure this field exists to prevent — "agree" is a real answer and you should reach it '
-        "whenever the outfit is genuinely working."
+        "whenever the outfit is genuinely working, however far from his usual it is."
     )
     return FIT_SYSTEM, user
 

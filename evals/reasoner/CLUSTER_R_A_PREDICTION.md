@@ -113,3 +113,35 @@ right), or it is anchoring on breaks and the taste-divergence trigger is inert. 
 these.** This is the first thing to check on the x-ray sweep, and it matters before commit B: if
 `steer` is really break-driven, then stripping `disagreement_register` hands the steer branch a
 trigger that never fires on pure taste grounds.
+
+---
+
+# RULING — Marcus, board #522: the open question is closed, reading (a)
+
+> The user should be able to wear whatever they want even if it goes outside their style recognized
+> by Eura. Eura can comment that it is a departure from their norm but she should NEVER redirect
+> someone away from what they chose just because it does not match their profile.
+>
+> ACKNOWLEDGE the departure. COACH the execution. NEVER steer someone back to their lane.
+
+**The 1:1 break/steer correlation is CORRECT PRODUCT BEHAVIOUR, not the inert-trigger bug I feared.**
+Reading (a) was right: she judged those divergences not worth steering on, and that restraint is the
+product.
+
+`steer` is for **execution problems inside the outfit he chose** — proportions fighting, a colour not
+landing. `agree` covers an off-lane outfit that executes, and the departure is acknowledged through
+`recognition`, which already existed in the schema for exactly this: *"this is different for you and
+it is working."* Taste tells Eura HOW to coach, not WHETHER the choice is allowed.
+
+## This made a live defect in commit A, fixed before merge
+
+The ruling SUPERSEDES #377 §2's wording of branch 2 ("C finds a taste divergence worth steering on"),
+and my prompt had encoded that wording literally: *"steer — the floor is fine, but it diverges from
+his lane in a way worth steering on."* That is the prohibited behaviour, stated as an instruction. It
+did not fire in the n=6 probe because she anchored on breaks — but the instruction was live and could
+have. Corrected in the prompt and the schema comment, and pinned by a test that fails if the old
+wording returns.
+
+Worth noting the near-miss: the probe's clean 1:1 correlation looked like evidence the trigger was
+inert. It was actually evidence she was ignoring a bad instruction. Same observation, opposite
+diagnosis, and only the founder ruling separated them.

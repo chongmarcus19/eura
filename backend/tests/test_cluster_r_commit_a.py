@@ -422,3 +422,31 @@ def test_that_render_is_not_vacuously_empty():
     from prompts.reasoner_advisor import render_advisor_block
 
     assert render_advisor_block(_artifact_dict(True)).strip() != ""
+
+
+# --- Marcus's #522 ruling: taste divergence is NOT a steer -------------------
+
+
+def test_the_fit_prompt_forbids_steering_someone_back_to_their_lane():
+    """Marcus ruled at #522, superseding #377's wording of branch 2: Eura NEVER redirects someone
+    back toward their usual lane. He can wear what he wants; taste tells her HOW to coach, not
+    WHETHER the choice is allowed.
+
+    The pre-ruling prompt said steer fires when the outfit "diverges from his lane in a way worth
+    steering on" — literally the prohibited behaviour. It happened not to fire (she anchored on
+    breaks) but the instruction was live. This pins the corrected contract so a future edit cannot
+    reintroduce it quietly.
+    """
+    from services.reasoner.prompts import build_fit_prompt
+
+    _, user = build_fit_prompt(
+        {"direction_read": "d", "breaks": [], "mechanics": {}, "occasion_floor": {"resolved": "pass"}},
+        closet_matches=[],
+        taste_identity_text="old money",
+    )
+    assert "NEVER STEER SOMEONE BACK TOWARD THEIR USUAL LANE" in user
+    assert "EXECUTION problem INSIDE the outfit he chose" in user
+    # the departure has a home, and it is not a fix
+    assert "`recognition`" in user
+    # the old rule must be gone, not merely contradicted further down
+    assert "diverges from his lane in a way worth steering on" not in user
