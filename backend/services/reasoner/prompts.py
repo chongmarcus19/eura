@@ -166,6 +166,12 @@ def build_verdict_prompt(
         '  "occasion_floor": { ... as instructed above ... },\n'
         '  "breaks": [{"id": str, "mechanic": "proportion|color|fit|layering", '
         '"what": str, "severity": "minor|major"}],   // GARMENT breaks only; [] means nothing significant\n'
+        '  "mechanical_why": str,                 // ONE SENTENCE, 30 WORDS MAX — this field is the '
+        "one exception to hard rule 5's no-word-cap; it is a single causal clause a stylist would "
+        "say out loud, not an assessment. The PHYSICAL mechanism behind this "
+        "read — texture against texture, colour temperature, how a layer sits, where a line breaks. "
+        'The CAUSE, not the conclusion: not "the proportions work" but "the tucked shirt gives a '
+        'clean break so the trouser reads long". Taste-blind — never the wearer, never his lane.\n'
         '  "verdict": {"judgment": str}\n'
         "}\n"
         "aesthetic values MUST be drawn from the vocab list; put anything else in aesthetic_note. "
@@ -204,6 +210,12 @@ FIT_SYSTEM = (
 def _fit_verdict_digest(verdict_block: dict[str, Any]) -> str:
     """The taste-blind verdict, rendered for C. Includes breaks (with ids) so fixes are targeted."""
     vb = verdict_block
+    # RAW model output, not the validated dataclass — run_fit is handed ab.verdict_d. Every other
+    # read here is a flat .get() that survives any type; the floor is the one NESTED read, so it
+    # needs the same isinstance guard _map_occasion_floor uses. A model emitting a bare
+    # "occasion_floor": "pass" would otherwise raise AttributeError and take the whole C phase down.
+    floor = vb.get("occasion_floor")
+    floor_resolved = floor.get("resolved") if isinstance(floor, dict) else None
     breaks = vb.get("breaks") or []
     if breaks:
         breaks_txt = "\n".join(
@@ -218,6 +230,12 @@ def _fit_verdict_digest(verdict_block: dict[str, Any]) -> str:
         f"  intent scored within: {vb.get('intent')}\n"
         f"  whats_carrying_it: {vb.get('whats_carrying_it')}\n"
         f"  occasion_read: {vb.get('occasion_read')}\n"
+        # Cluster R: C could not previously see the FLOOR, only the descriptive occasion_read. So on
+        # a floor violation it wrote steer-voiced prose ("the outfit is not broken, so the steer is
+        # forward-looking") while the join forced register="direct" — branch and prose disagreeing.
+        # C needs the floor to REACH "direct" itself; the join override then only has to be a
+        # backstop rather than the sole mechanism.
+        f"  occasion_floor (FORMALITY gate, pass/fail): {floor_resolved}\n"
         f"  breaks:\n{breaks_txt}"
     )
 
@@ -271,9 +289,26 @@ def build_fit_prompt(
         "  ],\n"
         '  "enhancement": str|null,      // ONLY when breaks == [] ; else null\n'
         '  "recognition": str|null,      // "this is different for you and it is working"\n'
-        '  "follow_up": null | {"kind": "ownership|occasion", "prompt_intent": str}\n'
+        '  "follow_up": null | {"kind": "ownership|occasion", "prompt_intent": str},\n'
+        '  "taste_why": str,             // ONE SENTENCE, 30 WORDS MAX — a clause she could say out '
+        "loud, not a paragraph. Why the direction you point him in suits "
+        "THIS person over the alternative. His lane, not general theory. Empty string when register "
+        'is "agree" and you have nothing to hold.\n'
+        '  "register": "direct|steer|agree"   // see the rule below\n'
         "}\n"
-        "Fixes must be [] when there are no breaks. Rank fixes best-first."
+        "Fixes must be [] when there are no breaks. Rank fixes best-first.\n\n"
+        "REGISTER — how much you push, and it has THREE settings, not two:\n"
+        '  "direct" — occasion_floor above is "fail". The outfit falls BELOW the formality minimum '
+        "for where he is going. Say so plainly, and write taste_why in that same plain register — a "
+        "floor violation is not a preference and must not be softened into a steer because the "
+        "outfit otherwise suits him.\n"
+        '  "steer"  — the floor is fine, but it diverges from his lane in a way worth steering on. '
+        "Acknowledge what works, then point.\n"
+        '  "agree"  — the floor is fine and there is nothing worth steering on. BACK HIS CHOICE AND '
+        "STOP.\n"
+        'Do NOT default to "steer". Manufacturing an objection so you have something to say is the '
+        'failure this field exists to prevent — "agree" is a real answer and you should reach it '
+        "whenever the outfit is genuinely working."
     )
     return FIT_SYSTEM, user
 

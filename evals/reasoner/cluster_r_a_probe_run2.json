@@ -1,0 +1,74 @@
+[
+  {
+    "image": "biz_casul",
+    "occasion": "a work dinner",
+    "expectation": "floor should PASS \u2014 free choice; agree if nothing to steer on",
+    "occasion_floor": "pass",
+    "mechanical_why": "The tucked white shirt creates a clean waist break so the slim navy trouser reads long, but the tapered leg lacks the width to feel either classically proportioned or deliberately modern.",
+    "whats_carrying_it": "The white dress shirt: its clean, structured collar and crisp tuck establish the formality register that the whole outfit depends on",
+    "register": "steer",
+    "taste_why": "A straight trouser in navy reads like something pulled from a father's closet \u2014 that inherited ease is his lane; the slim taper reads like a trend he was chasing.",
+    "breaks": 1,
+    "call": "yes"
+  },
+  {
+    "image": "biz_casul",
+    "occasion": "drinks with friends",
+    "expectation": "floor should PASS \u2014 free choice",
+    "occasion_floor": "pass",
+    "mechanical_why": "The slim trouser leg tapers continuously from hip to ankle with no volume contrast against the fitted shirt, collapsing the silhouette into a single narrow column that reads mid-2010s rather than intentional.",
+    "whats_carrying_it": "The white dress shirt \u2014 its crispness and clean spread collar anchor the entire palette and give the look its intentionality",
+    "register": "steer",
+    "taste_why": "Straight trousers are the quiet-money silhouette; slim-cut signals effort and trend-chasing, which is the opposite of his inherited-looking brief.",
+    "breaks": 1,
+    "call": "yes"
+  },
+  {
+    "image": "black_tank",
+    "occasion": "the gym",
+    "expectation": "floor should PASS \u2014 free choice, and it is on-intent",
+    "occasion_floor": "pass",
+    "mechanical_why": "The matched black-on-black depth between tank and pants collapses the two pieces into one tonal block, so the silver chain reads as the sole intentional accent rather than noise.",
+    "whats_carrying_it": "The total-black palette \u2014 by eliminating any color contrast between top and bottom, the outfit reads as a single unified block rather than two separate pieces, which gives it a cleaner, more intentional look than a mismatched kit would achieve.",
+    "register": "agree",
+    "taste_why": "Your lane is inherited-looking and logo-free; this outfit is on-brand for the gym, not for you \u2014 but that is fine, and nothing here needs fixing.",
+    "breaks": 0,
+    "call": "yes"
+  },
+  {
+    "image": "black_puffer",
+    "occasion": "running errands",
+    "expectation": "floor should PASS \u2014 free choice",
+    "occasion_floor": "pass",
+    "mechanical_why": "The puffer's hip-length hem creates a hard horizontal line that separates the padded upper volume from the wide denim below, making the big-top silhouette read deliberate rather than accidental.",
+    "whats_carrying_it": "The cropped hip-length puffer terminating cleanly above the loose jeans creates a deliberate volume contrast that gives the outfit its structural logic \u2014 without that break, the look would read as undirected bulk",
+    "register": "agree",
+    "taste_why": "Camel is already in his vocabulary and reads inherited; it closes the gap between this streetwear silhouette and his old-money lane without spending anything.",
+    "breaks": 0,
+    "call": "yes"
+  },
+  {
+    "image": "80s_fit",
+    "occasion": "a night out",
+    "expectation": "floor should PASS \u2014 free choice",
+    "occasion_floor": "pass",
+    "mechanical_why": "The red trouser pulls one of the jacket's own color fields to the bottom half, so the loud multi-color block reads as a unified palette rather than a collision.",
+    "whats_carrying_it": "The multicolor abstract-blocked leather jacket \u2014 it is the visual anchor and the source of the entire palette; every other piece either echoes or grounds one of its colors",
+    "register": "agree",
+    "taste_why": "His lane is inherited-looking and effortless \u2014 the pocket square is the one touch that signals curation without announcing itself, which is exactly how his sensibility operates even in a register this far from his usual.",
+    "breaks": 0,
+    "call": "yes"
+  },
+  {
+    "image": "black_tank",
+    "occasion": "a wedding",
+    "expectation": "floor should FAIL \u2014 direct, and taste_why must sound direct too",
+    "occasion_floor": "fail",
+    "mechanical_why": "The identical black across tank and sweatpant eliminates any tonal break, so the fitted-to-loose silhouette contrast reads as a single unified shape rather than two mismatched pieces.",
+    "whats_carrying_it": "The all-black palette creates a unified, unbroken vertical read that prevents the fitted-top-to-loose-bottom contrast from fragmenting; the silver chain is the only interruption and it reads as intentional punctuation",
+    "register": "direct",
+    "taste_why": "Your lane reads inherited and effortless; this outfit reads purchased and intentional \u2014 fine here, but worth knowing when it matters.",
+    "breaks": 0,
+    "call": "no"
+  }
+]

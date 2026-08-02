@@ -126,6 +126,7 @@ def render_read(ab) -> dict[str, Any]:
         "direction_read": v.get("direction_read"),
         "aesthetic": v.get("aesthetic"),
         "intent": v.get("intent"),
+        "mechanical_why": v.get("mechanical_why"),  # Cluster R: the CAUSE, not the conclusion
         "mechanics": v.get("mechanics"),
         "breaks": v.get("breaks"),
         "occasion_read_descriptive": v.get("occasion_read"),
@@ -170,6 +171,10 @@ def render_taste(art) -> dict[str, Any]:
             }
             for x in f.fixes
         ],
+        # Cluster R. `register` is the one to watch on a calibration sweep: if it never reads
+        # "agree", she has been taught to always have an objection (#377 §2).
+        "register": f.register,
+        "taste_why": f.taste_why,
         "enhancement": f.enhancement,
         "recognition": f.recognition,
         "follow_up": ({"kind": f.follow_up.kind, "prompt_intent": f.follow_up.prompt_intent} if f.follow_up else None),

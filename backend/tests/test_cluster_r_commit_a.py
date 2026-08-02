@@ -1,0 +1,424 @@
+"""Cluster R commit A — the causal WHY is EMITTED, and nothing consumes it yet (board #377 §3).
+
+#377 bisected reason-for-decline into two commits specifically so the confabulation failure becomes
+impossible BY CONSTRUCTION rather than prevented by remembering to do things in order:
+
+  A (this one) — THE READ emits the mechanical why, THE TASTE emits the taste why and the branch.
+                 NO coaching prompt site changes. ZERO behaviour delta.
+  B (next)     — strip the three sites that improvise a reason, now that the real one exists.
+
+So the two most important tests here assert that NOTHING HAPPENED: the rendered coaching prompt is
+unchanged and no coaching path reads the new fields. #377 is explicit that a behaviour change on
+this commit is itself the finding — "something is reading the new fields that should not be, and we
+find that on a commit with no other content in it."
+"""
+
+import dataclasses
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from services.reasoner import schema as S
+from services.reasoner.pipeline import _apply_floor_override, _map_fit_block
+
+
+def _floor(resolved):
+    return S.OccasionFloor(resolved=resolved, for_occasion="a wedding", conditional=None)
+
+
+def _situation(occasion_fit="on", **kw):
+    return S.SituationBlock(occasion_fit=occasion_fit, what_clashes="", bridge="", **kw)
+
+
+def _verdict(floor_resolved="pass", mechanical_why="the tuck gives a clean break"):
+    note = S.MechanicNote(assessment="fine", status="working")
+    return S.VerdictBlock(
+        direction_read="smart casual",
+        aesthetic=["classic"],
+        intent="drinks",
+        whats_carrying_it="the palette",
+        mechanics=S.Mechanics(proportion=note, color=note, fit=note, layering=note),
+        occasion_read="reads business-adjacent",
+        occasion_floor=_floor(floor_resolved),
+        verdict=S.VerdictInner(judgment="clean"),
+        mechanical_why=mechanical_why,
+    )
+
+
+# --- the emission itself ----------------------------------------------------
+
+
+def test_the_read_carries_the_mechanical_why():
+    assert _verdict().mechanical_why == "the tuck gives a clean break"
+
+
+def test_the_taste_carries_the_taste_why_and_the_branch():
+    fit = _map_fit_block(
+        {
+            "direction_alignment": {"aligned": "on_lane"},
+            "fixes": [],
+            "taste_why": "the softer shoulder is closer to how he actually dresses",
+            "register": "steer",
+        },
+        match_by_id={},
+        has_breaks=False,
+        knowledge_fired=[],
+        knowledge_considered=0,
+        min_score_applied=0.0,
+    )
+    assert fit.taste_why == "the softer shoulder is closer to how he actually dresses"
+    assert fit.register == "steer"
+
+
+@pytest.mark.parametrize("bad", [None, "", "push", "maybe", 3, {"register": "steer"}])
+def test_an_unusable_register_falls_back_to_agree_not_steer(bad):
+    """The default direction is the whole point. A model that omitted the field has told us nothing,
+    and manufacturing an objection out of a missing value is exactly the nitpicking failure #377 §2
+    named. Defaulting to "steer" would make the safest-looking bug the loudest one."""
+    fit = _map_fit_block(
+        {"direction_alignment": {"aligned": "on_lane"}, "fixes": [], "register": bad},
+        match_by_id={},
+        has_breaks=False,
+        knowledge_fired=[],
+        knowledge_considered=0,
+        min_score_applied=0.0,
+    )
+    assert fit.register == "agree"
+
+
+@pytest.mark.parametrize("shouty", ["STEER", "Direct", " agree "])
+def test_a_recognisable_register_is_normalised_rather_than_discarded(shouty):
+    """ "STEER" plainly means steer. Discarding it would silently downgrade a real judgement to
+    "agree" — the same enum-normalising every other field in this module already does."""
+    fit = _map_fit_block(
+        {"direction_alignment": {"aligned": "on_lane"}, "fixes": [], "register": shouty},
+        match_by_id={},
+        has_breaks=False,
+        knowledge_fired=[],
+        knowledge_considered=0,
+        min_score_applied=0.0,
+    )
+    assert fit.register == shouty.strip().lower()
+
+
+def test_all_three_branches_survive_the_mapping():
+    """#377 §2: a two-branch rule teaches her to always have an objection. If any branch cannot get
+    through the mapping, the three-branch design is dead on arrival regardless of the prompt."""
+    seen = set()
+    for want in ("direct", "steer", "agree"):
+        fit = _map_fit_block(
+            {"direction_alignment": {"aligned": "on_lane"}, "fixes": [], "register": want},
+            match_by_id={},
+            has_breaks=False,
+            knowledge_fired=[],
+            knowledge_considered=0,
+            min_score_applied=0.0,
+        )
+        seen.add(fit.register)
+    assert seen == {"direct", "steer", "agree"}
+
+
+# --- P6: branch 1 belongs to THE READ ---------------------------------------
+
+
+@pytest.mark.parametrize("emitted", ["agree", "steer", "direct"])
+def test_a_failed_floor_forces_direct_whatever_the_taste_said(emitted):
+    """A formality violation is taste-blind and THE READ owns it "regardless of taste" (#377 §2).
+    THE TASTE must not be able to soften it into a steer because the outfit happens to suit him — a
+    great outfit below the floor is still below the floor."""
+    fit = S.FitBlock(direction_alignment=S.DirectionAlignment(aligned="on_lane"), register=emitted)
+    _apply_floor_override(fit, _verdict(floor_resolved="fail"))
+    assert fit.register == "direct"
+
+
+@pytest.mark.parametrize("emitted", ["agree", "steer"])
+def test_a_passing_floor_leaves_the_taste_branch_alone(emitted):
+    """The override is a floor guard, not a general rewrite. If it also fired on a passing floor it
+    would erase the taste layer's judgement entirely."""
+    fit = S.FitBlock(direction_alignment=S.DirectionAlignment(aligned="on_lane"), register=emitted)
+    _apply_floor_override(fit, _verdict(floor_resolved="pass"))
+    assert fit.register == emitted
+
+
+def test_an_unresolved_floor_does_not_force_direct():
+    """With no occasion stated the floor resolves to None and is evaluated per-bucket instead. That
+    is not a violation, and treating it as one would make her blunt on every occasion-less turn."""
+    fit = S.FitBlock(direction_alignment=S.DirectionAlignment(aligned="on_lane"), register="agree")
+    _apply_floor_override(fit, _verdict(floor_resolved=None))
+    assert fit.register == "agree"
+
+
+def test_the_override_tolerates_a_missing_block():
+    _apply_floor_override(None, _verdict("fail"))  # must not raise
+    fit = S.FitBlock(direction_alignment=S.DirectionAlignment(aligned="on_lane"), register="agree")
+    _apply_floor_override(fit, None)
+    assert fit.register == "agree"
+
+
+# --- P1 / P2: the commit must change NOTHING downstream ----------------------
+
+
+def test_no_coaching_path_reads_the_new_fields():
+    """P2, enforced structurally. Commit A is additive: the render receives context it ignores. The
+    moment a coaching site reads these, the strip in commit B has silently already begun — and #377
+    wants that caught here, on a commit with no other content in it.
+
+    Greps the coaching surface rather than the whole tree, because the reasoner and the x-ray SHOULD
+    reference them and this must not fail on those.
+    """
+    root = Path(__file__).parent.parent
+    surface = [
+        root / "prompts" / "eura_coaching_system.py",
+        root / "prompts" / "reasoner_advisor.py",
+        root / "controller" / "eura_persona.py",
+        *(root / "controller" / "handlers").glob("*.py"),
+    ]
+    offenders = [
+        f.name
+        for f in surface
+        if f.exists() and any(k in f.read_text(encoding="utf-8") for k in ("mechanical_why", "taste_why", ".register"))
+    ]
+    assert offenders == [], f"commit A must not be consumed anywhere yet; found in {offenders}"
+
+
+def test_the_three_strip_sites_are_still_intact():
+    """Commit B strips these. If one has already gone, the commits have been interleaved and the
+    ordering guarantee — that a strip can never precede its emission — is gone."""
+    root = Path(__file__).parent.parent
+    coaching = (root / "prompts" / "eura_coaching_system.py").read_text(encoding="utf-8")
+    persona = (root / "controller" / "eura_persona.py").read_text(encoding="utf-8")
+    assert '"reasoning_moments"' in coaching
+    assert '"disagreement_register"' in coaching
+    assert "_OPINION_HOLD_22" in persona
+
+
+def test_the_new_fields_round_trip_through_json():
+    """The artifact persists to JSONB and the offline harness reads fields off the dict directly. A
+    field that does not survive to_dict() is invisible to every downstream reader of this work."""
+    from services.reasoner import artifact_to_dict
+
+    art = S.VerdictArtifact(
+        artifact_id="a",
+        session_id="s",
+        turn_index=0,
+        created_ts="2026-08-02T00:00:00Z",
+        endpoint="outfit_photo",
+        subject=S.SubjectBlock(subject_type="worn_outfit", provenance="camera", raw_ref=S.RawRef()),
+        diet_audit=S.DietAudit(),
+        derived=S.DerivedBlock(disposition="yes"),
+        verdict_block=_verdict(mechanical_why="the twill weight holds the line"),
+        fit_block=S.FitBlock(
+            direction_alignment=S.DirectionAlignment(aligned="on_lane"),
+            taste_why="closer to his lane",
+            register="agree",
+        ),
+    )
+    d = artifact_to_dict(art)
+    assert d["verdict_block"]["mechanical_why"] == "the twill weight holds the line"
+    assert d["fit_block"]["taste_why"] == "closer to his lane"
+    assert d["fit_block"]["register"] == "agree"
+
+
+def test_the_fields_are_optional_so_old_artifacts_still_construct():
+    """verdict_artifacts holds rows written before this commit. Making either field required would
+    break every read of the existing table."""
+    v = S.VerdictBlock(
+        direction_read="d",
+        aesthetic=[],
+        intent="i",
+        whats_carrying_it="w",
+        mechanics=S.Mechanics(
+            proportion=S.MechanicNote(assessment="", status="working"),
+            color=S.MechanicNote(assessment="", status="working"),
+            fit=S.MechanicNote(assessment="", status="working"),
+            layering=S.MechanicNote(assessment="", status="working"),
+        ),
+        occasion_read="o",
+        occasion_floor=_floor("pass"),
+        verdict=S.VerdictInner(judgment="j"),
+    )
+    assert v.mechanical_why == ""
+    f = S.FitBlock(direction_alignment=S.DirectionAlignment(aligned="on_lane"))
+    assert f.taste_why == "" and f.register == "agree"
+    assert {fl.name for fl in dataclasses.fields(S.FitBlock)} >= {"taste_why", "register"}
+
+
+# --- the prompts actually ask for it ----------------------------------------
+
+
+def test_the_verdict_prompt_asks_for_the_mechanism_not_the_conclusion():
+    from services.reasoner.prompts import build_verdict_prompt
+
+    _, user = build_verdict_prompt(
+        S.SubjectBlock(subject_type="worn_outfit", provenance="camera", occasion="a wedding"),
+        {"garments": [], "palette": [], "framing": {}},
+        "",
+    )
+    assert "mechanical_why" in user
+    assert "Taste-blind" in user  # THE READ never sees the wearer, and the field must not smuggle him in
+
+
+def test_the_fit_prompt_names_all_three_registers_and_warns_off_the_default():
+    from services.reasoner.prompts import build_fit_prompt
+
+    _, user = build_fit_prompt(
+        {"direction_read": "d", "breaks": [], "mechanics": {}, "whats_carrying_it": "w"},
+        closet_matches=[],
+        taste_identity_text="old money",
+    )
+    assert "taste_why" in user
+    for branch in ('"direct"', '"steer"', '"agree"'):
+        assert branch in user
+    assert 'Do NOT default to "steer"' in user
+
+
+# --- regressions found by the pre-PR gate ------------------------------------
+
+
+@pytest.mark.parametrize("floor", ["pass", None, {"resolved": "fail"}, [], 0, {"resolved": None}])
+def test_the_fit_digest_survives_a_malformed_floor(floor):
+    """run_fit is handed ab.verdict_d — the RAW model JSON, not the validated dataclass. Every other
+    read in the digest is a flat .get() that survives any type; the floor is the only NESTED read.
+    A model emitting a bare "occasion_floor": "pass" raised AttributeError and took the entire C
+    phase down with it — a crash introduced by this commit and caught before it shipped."""
+    from services.reasoner.prompts import build_fit_prompt
+
+    _, user = build_fit_prompt(
+        {"direction_read": "d", "breaks": [], "mechanics": {}, "occasion_floor": floor},
+        closet_matches=[],
+        taste_identity_text="old money",
+    )
+    assert "occasion_floor (FORMALITY gate" in user
+
+
+def test_the_digest_reports_the_floor_when_it_is_well_formed():
+    """The guard must not swallow the real value — C needs the floor to reach "direct" itself."""
+    from services.reasoner.prompts import build_fit_prompt
+
+    _, user = build_fit_prompt(
+        {"direction_read": "d", "breaks": [], "mechanics": {}, "occasion_floor": {"resolved": "fail"}},
+        closet_matches=[],
+        taste_identity_text="old money",
+    )
+    assert "occasion_floor (FORMALITY gate, pass/fail): fail" in user
+
+
+def test_taste_fit_leaves_register_at_its_documented_default():
+    """The taste_fit endpoint has no verdict block and its prompt asks for neither field, so register
+    is a CONSTANT "agree" there rather than a judgement. Pinned so the constant is known rather than
+    discovered by a commit-B consumer reading it as "she has no objection"."""
+    from services.reasoner.prompts import build_taste_fit_prompt
+
+    subject = S.SubjectBlock(subject_type="product_record", provenance="product_library")
+    _, user = build_taste_fit_prompt(subject, taste_identity_text="old money")
+    assert "register" not in user and "taste_why" not in user
+
+
+# --- the wiring, not just the function ---------------------------------------
+
+
+def _ab_result(floor="fail"):
+    from services.reasoner.pipeline import ABResult
+
+    v = _verdict(floor_resolved=floor)
+    return ABResult(
+        perception_d={"garments": [], "palette": [], "framing": {}},
+        perception=S.PerceptionBlock(garments=[], palette=[], framing=S.Framing(read_confidence="high")),
+        verdict_d={"occasion_floor": {"resolved": floor}, "breaks": []},
+        verdict=v,
+        situation=_situation("on"),
+        perception_run=S.PhaseRun(
+            phase="perception", model="m", prompt_version="v", latency_ms=1, tokens_in=0, tokens_out=0
+        ),
+        verdict_run=S.PhaseRun(phase="verdict", model="m", prompt_version="v", latency_ms=1, tokens_in=0, tokens_out=0),
+        situation_run=S.PhaseRun(
+            phase="situation", model="m", prompt_version="v", latency_ms=1, tokens_in=0, tokens_out=0
+        ),
+    )
+
+
+@pytest.mark.parametrize("floor,expected", [("fail", "direct"), ("pass", "steer")])
+def test_run_c_actually_applies_the_floor_override(monkeypatch, floor, expected):
+    """The unit tests above prove _apply_floor_override WORKS. This proves it is CALLED — delete the
+    line in run_c and those tests all still pass while the guarantee is gone. That is the exact
+    shape of bug this codebase has shipped before (a green test proving nothing)."""
+    import asyncio
+
+    from services.reasoner import pipeline as P
+
+    async def fake_run_fit(*a, **kw):
+        # C emits "steer" every time; only the join may turn it into "direct"
+        return {"direction_alignment": {"aligned": "on_lane"}, "fixes": [], "register": "steer"}, S.PhaseRun(
+            phase="fit", model="m", prompt_version="v", latency_ms=1, tokens_in=0, tokens_out=0
+        )
+
+    monkeypatch.setattr(P.phases, "run_fit", fake_run_fit)
+    monkeypatch.setattr(P, "resolve_taste_identity", lambda t, u: None)
+    monkeypatch.setattr(P, "retrieve_closet_matches", lambda u, g: [])
+    monkeypatch.setattr(P, "render_taste_identity", lambda t: "")
+    monkeypatch.setattr(
+        P,
+        "fire_knowledge",
+        lambda ctx, phase: type("K", (), {"prompt_text": "", "fired": [], "considered": 0, "min_score_applied": 0.0})(),
+    )
+
+    art = asyncio.run(
+        P.run_c(
+            _ab_result(floor),
+            session_id="s",
+            turn_index=0,
+            base_subject=S.SubjectBlock(subject_type="worn_outfit", provenance="camera", raw_ref=S.RawRef()),
+            user_id="u",
+        )
+    )
+    assert art.fit_block.register == expected
+
+
+# --- P1, behaviourally: the coaching render is byte-identical ----------------
+
+
+def _artifact_dict(with_new_fields: bool):
+    from services.reasoner import artifact_to_dict
+
+    art = S.VerdictArtifact(
+        artifact_id="a",
+        session_id="s",
+        turn_index=0,
+        created_ts="2026-08-02T00:00:00Z",
+        endpoint="outfit_photo",
+        subject=S.SubjectBlock(subject_type="worn_outfit", provenance="camera", raw_ref=S.RawRef()),
+        diet_audit=S.DietAudit(),
+        derived=S.DerivedBlock(disposition="almost"),
+        verdict_block=_verdict(
+            mechanical_why="the tuck gives a clean break so the trouser reads long" if with_new_fields else ""
+        ),
+        situation_block=_situation("on"),
+        fit_block=S.FitBlock(
+            direction_alignment=S.DirectionAlignment(aligned="on_lane"),
+            taste_why="a straight leg reads inherited rather than bought" if with_new_fields else "",
+            register="steer" if with_new_fields else "agree",
+        ),
+    )
+    return artifact_to_dict(art)
+
+
+def test_the_coaching_render_is_byte_identical_with_and_without_the_new_fields():
+    """P1 proven by BEHAVIOUR rather than by grepping for identifiers. #377: commit A means "the
+    render receives context it ignores". If a future edit teaches the advisor to read either field,
+    this fails loudly — which is the finding commit A exists to surface, on a commit with no other
+    content in it."""
+    from prompts.reasoner_advisor import render_advisor_block, render_followup_context
+
+    assert render_advisor_block(_artifact_dict(True)) == render_advisor_block(_artifact_dict(False))
+    assert render_followup_context(_artifact_dict(True)) == render_followup_context(_artifact_dict(False))
+
+
+def test_that_render_is_not_vacuously_empty():
+    """Guard on the guard: if render_advisor_block returned "" for both inputs the test above would
+    pass while proving nothing. This is the mistake that made a fork test vacuous earlier today."""
+    from prompts.reasoner_advisor import render_advisor_block
+
+    assert render_advisor_block(_artifact_dict(True)).strip() != ""

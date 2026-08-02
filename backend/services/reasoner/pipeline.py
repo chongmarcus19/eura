@@ -72,6 +72,7 @@ _SEVERITY = {"minor", "major"}
 _READ_CONF = {"high", "medium", "low"}
 _ALIGNED = {"on_lane", "adjacent", "off_lane"}
 _FIX_SOURCE = {"substitute_from_closet", "gap"}
+_REGISTER = {"direct", "steer", "agree"}  # Cluster R (#377 §2) — reject / steer / agree
 
 
 # ---------------------------------------------------------------------------
@@ -229,6 +230,7 @@ def _map_verdict_block(
             judgment=_str(v.get("judgment")),
         ),
         breaks=_map_breaks(d.get("breaks")),
+        mechanical_why=_str(d.get("mechanical_why")),
         counterfactual_delta=None,
         knowledge_fired=knowledge_fired,
         knowledge_considered=knowledge_considered,
@@ -300,7 +302,24 @@ def _map_fit_block(
         knowledge_fired=knowledge_fired,
         knowledge_considered=knowledge_considered,
         min_score_applied=min_score_applied,
+        taste_why=_str(d.get("taste_why")),
+        register=_one_of(d.get("register"), _REGISTER, "agree"),
     )
+
+
+def _apply_floor_override(fit: FitBlock | None, verdict: VerdictBlock | None) -> None:
+    """Cluster R (#377 §2): branch 1 belongs to THE READ, not THE TASTE.
+
+    "direct" fires when the occasion FLOOR resolves fail — a formality violation, taste-blind, and
+    THE READ owns it "regardless of taste". C emits the register per #377, but C is the taste layer
+    and must not be able to soften a floor violation into a steer because the outfit happens to suit
+    him. A great outfit below the floor is still below the floor. Enforced here, at the join, so the
+    ownership is structural rather than a rule C is asked to remember.
+    """
+    if fit is None or verdict is None:
+        return
+    if (verdict.occasion_floor.resolved if verdict.occasion_floor else None) == "fail":
+        fit.register = "direct"
 
 
 # ---------------------------------------------------------------------------
@@ -525,6 +544,7 @@ async def run_c(
         verdict_inputs=VERDICT_INPUTS_V1,
         fit_inputs=FIT_INPUTS_V1,
     )
+    _apply_floor_override(fit, ab.verdict)
     return VerdictArtifact(
         artifact_id=str(uuid.uuid4()),
         session_id=session_id,
