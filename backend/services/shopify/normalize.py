@@ -434,6 +434,13 @@ def row_to_feed_dict(row: dict[str, Any]) -> dict[str, Any]:
         "reviews": None,
         "extensions": [c.title() for c in colors],
         "immersive_token": "",  # brand-direct URL is already final — retailer-link enrichment no-ops
+        # R3 Pass C (C6, Marcus R2). Stock status EXISTS on `local_products` and was dropped here,
+        # at the feed boundary — so no candidate anywhere in the pipeline knew whether it was still
+        # buyable. Carried through on its own merits. It does NOT make labelled re-introduction
+        # shippable: that needs price history and seasonality too, and neither exists anywhere
+        # (engine.Product carries fifteen fields and none of the three), which is why R2 put
+        # re-introduction out of scope this round.
+        "available": row.get("available"),
         # F2 (CD board id 28): the direct brand URL IS the destination, so mirror it into
         # retailer_url. SerpAPI leaves retailer_url None until enrichment; local fills it here so
         # the iOS card reads retailer_url uniformly and local cards don't render dead links.

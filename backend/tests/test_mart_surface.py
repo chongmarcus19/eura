@@ -767,14 +767,67 @@ def test_mis_targeting_is_fixed_on_all_three_signals_not_just_negative():
     assert [s["title"] for s in m.saved_collection] == ["Nautica Crew Tee"]
 
 
-def test_a_brand_only_ref_still_resolves_so_typed_not_nike_keeps_working():
-    # Brand match survives as the LAST resort — removing it would break the "not Nike" path the
-    # forgiving pass exists for.
+def test_a_brand_only_ref_still_resolves_when_it_names_exactly_one_card():
+    # Brand match survives as the LAST resort — removing it outright would break the forgiving pass.
+    # UNAMBIGUOUS case: one Nautica card in the feed, so the brand names exactly one thing.
+    m = _mart()
+    asyncio.run(m.ensure_feed())
+    m.feed = {
+        "feed": [
+            {"type": "item", "title": "Nautica Crew Tee", "brand": "Nautica", "source": "nautica.com"},
+            {"type": "item", "title": "Taylor Stitch Oxford", "brand": "Taylor Stitch", "source": "ts.com"},
+        ],
+        "size": 2,
+    }
+    kind, terms, payload = m._resolve_card("Nautica")
+    assert kind == "item" and terms == ["Nautica"] and payload["title"] == "Nautica Crew Tee"
+
+
+def test_a_brand_ref_that_names_two_cards_resolves_to_nothing():
+    """R3 Pass C (C4). This REPLACES the old assertion that a brand ref against `_two_nautica`
+    resolved to an item — CD's ruling, on the 19.5 evidence.
+
+    A bare brand scores identically against every card of that brand, so the old strictly-greater
+    tie-break handed the gesture to whichever card sat first in feed order. Replaying Richard's
+    10-drop arc through this resolver, that turned four "Nautica" taps into ONE tee exclusion and
+    one sport-coat mis-target, while the activity panel read "not my style: Nautica" four times.
+    Deterministic-looking, and a coin flip in substance. An ambiguous ref now identifies nothing."""
     m = _two_nautica(_mart())
     asyncio.run(m.ensure_feed())
     _two_nautica(m)
     kind, terms, payload = m._resolve_card("Nautica")
-    assert kind == "item" and terms == ["Nautica"] and payload is not None
+    assert kind == "ambiguous" and payload is None and terms == ["Nautica"]
+
+
+def test_an_ambiguous_gesture_changes_no_state_and_says_which_nothing_it_was():
+    m = _two_nautica(_mart())
+    asyncio.run(m.ensure_feed())
+    _two_nautica(m)
+    was_dirty = m.dirty
+    turn = asyncio.run(m.apply_signal("negative", "Nautica"))
+    assert turn["unresolved"] is True and turn["ambiguous"] is True
+    assert "more than one card" in turn["reply"]
+    assert m.disliked_items == [] and not m.hard_rejections and not m.away  # D3: no brand-level leak
+    # A no-op must not ARM the next drop either — otherwise it burns a SerpAPI pull and advances
+    # the no-repeat window on the strength of nothing (the `dirties=False` contract).
+    assert m.dirty is was_dirty
+
+    # ...and the miss is distinguishable from a ref that matched no card at all.
+    missing = asyncio.run(m.apply_signal("negative", "a product that is not in this feed"))
+    assert missing["unresolved"] is True and "ambiguous" not in missing
+    assert "couldn't find" in missing["reply"]
+
+
+def test_an_identity_ref_pins_the_exact_card_even_when_the_brand_is_ambiguous():
+    """The contract prod inherits: a real card tap carries identity, so it never needs matching."""
+    m = _two_nautica(_mart())
+    asyncio.run(m.ensure_feed())
+    _two_nautica(m)
+    kind, _terms, payload = m._resolve_card({"title": "Nautica Crew Tee", "source": "nautica.com"})
+    assert kind == "item" and payload["title"] == "Nautica Crew Tee"
+    # Entity-encoded on either side still pins it (C3's shared normalizer under C4's identity path).
+    _k, _t, enc = m._resolve_card({"title": "Nautica  Crew  Tee", "source": "NAUTICA.com"})
+    assert enc["title"] == "Nautica Crew Tee"
 
 
 def test_negative_hard_excludes_the_item_not_the_brand():

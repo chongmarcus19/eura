@@ -29,6 +29,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from services.mart.harness.identity import product_identity
 from services.sim.harness.render import DEFAULT_REPORT_DIR, _card, _e, bake_images
 
 BrandClassifier = Callable[[str, str], str]
@@ -169,7 +170,10 @@ def _count_matches(feed: dict[str, Any] | None, term: str) -> int:
 
 
 def _identity(it: dict[str, Any]) -> tuple[str, str]:
-    return ((it.get("title") or "").strip().lower(), (it.get("source") or "").strip().lower())
+    """R3 Pass C (C3): one shared normalizer across every identity site — see
+    `services.mart.harness.identity`. This one resolves a delta key back to a full item record for
+    the report, so drifting from the others renders blanks rather than raising."""
+    return product_identity(it)
 
 
 def _feed_index(feed: dict[str, Any] | None) -> dict[tuple[str, str], dict[str, Any]]:

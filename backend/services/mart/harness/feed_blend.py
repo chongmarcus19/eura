@@ -39,6 +39,7 @@ import re
 from typing import Any
 
 from services.mart.garment_vocab import canonical_garment
+from services.mart.harness.identity import product_identity
 
 logger = logging.getLogger(__name__)
 
@@ -54,11 +55,21 @@ _RESERVE_PER_NEED = 2
 LOOK_ENTRY = "look"
 ITEM_ENTRY = "item"
 
+# R3 Pass C (C2). Need categories that name MORE THAN ONE garment family, so they cannot stand in
+# for a garment key. Mirrors need_generator._CATEGORY_TERMS: every other category there maps to one
+# family (`boots` -> boot, `sneakers` -> sneaker/trainer, `knitwear` -> sweater...), and these two
+# map to ten and six respectively. Kept here rather than imported so the blend layer does not take
+# a dependency on the generator's prompt vocabulary; if a third catch-all is ever added there, the
+# cost of missing it is an over-merge, which is why the list is stated explicitly instead of derived.
+_MULTI_FAMILY_CATEGORIES: frozenset[str] = frozenset({"accessories", "jewelry"})
+
 
 def _identity(entry: dict[str, Any]) -> tuple[str, str]:
     """Dedup key shared by look-internal products and standalone items — the same
-    product can be both inside a look and surfaced as a loose piece (feed._identity)."""
-    return ((entry.get("title") or "").strip().lower(), (entry.get("source") or "").strip().lower())
+    product can be both inside a look and surfaced as a loose piece (feed._identity).
+
+    R3 Pass C (C3): one shared normalizer across every identity site — see `harness/identity`."""
+    return product_identity(entry)
 
 
 # ---------------------------------------------------------------------------
@@ -146,6 +157,34 @@ def _item_entry(item: dict[str, Any]) -> dict[str, Any]:
         # "Straight Jean" keyed '' while "Selvedge Jeans" keyed 'jeans'. Debug-level so a dup is
         # greppable after the fact, without spamming the legitimate accessory case.
         logger.debug("garment_key_empty: title=%r bypasses the per-garment cap", title)
+        # R3 Pass C (C2). Fall back to the NEED's category so the cap still has something to hold.
+        # Measured over 215 drops on disk: 27.9% carry at least one unkeyed card and 8.4% carry two
+        # or more — and only that 8.4% is a population where the cap can be defeated at all. The
+        # observed unkeyed cards are sneakers and watches whose titles are model names ("ALD / NB
+        # Made in USA 996", "Arctic Field Ice Sunray"), plus accessories with no garment noun.
+        #
+        # NAMESPACED with a `cat:` prefix on purpose. Un-namespaced, a `boots` need would collide
+        # with a real `boot` key through `_norm`'s plural rule — a merge that happens to be right
+        # sometimes, by accident, and is impossible to reason about later. Every merge this makes
+        # is a designed one, and it is greppable in a report.
+        #
+        # SCOPE, load-bearing: this key is BLEND-LAYER ONLY. It feeds `max_per_garment` and nothing
+        # else, and it is deliberately NOT routed into C5's exclusion key — see `_add_disliked`.
+        # `category` is the need label, so it can differ for the same product across drops; that is
+        # harmless for a cap evaluated within one drop and would be silent corruption for a key
+        # whose whole purpose is matching itself across drops.
+        #
+        # MULTI-FAMILY CATEGORIES ARE EXCLUDED, and that is not a hedge — it is the measured cost.
+        # The fallback only works because most need categories name ONE garment family, so two
+        # unkeyed items sharing one are genuinely the same thing. `accessories` and `jewelry` are
+        # not: need_generator._CATEGORY_TERMS defines `accessories` as belt/bag/hat/cap/beanie/
+        # scarf/sunglasses/glove/tie/sock and `jewelry` as ring/bracelet/necklace/chain/pendant/
+        # earring. Keying on those would cap a wallet against a tote — which is exactly what
+        # `test_garment_cap_never_caps_an_empty_key` has always asserted must not happen, and it
+        # caught this when the fallback was first written unconditionally.
+        cat = str(item.get("category") or "").strip().lower()
+        if cat and cat not in _MULTI_FAMILY_CATEGORIES:
+            garment = f"cat:{cat}"
     return {"type": ITEM_ENTRY, **item, "garment": garment}
 
 
@@ -451,6 +490,8 @@ async def build_blended_feed(
     resolve_links: bool = True,
     exclude: set[tuple[str, str]] | None = None,  # CD #212/#229 no-repeat window: exact ids to keep out
     soft_demote_brands: set[str] | None = None,  # CD #229 D4: prior drop's brands, soft-demoted in rotation
+    # R3 Pass C (C5): (brand, garment) families a dislike implies — sunk in rotation, never excluded.
+    demote_keys: set[tuple[str, str]] | None = None,
     # injectable seams (offline tests / A-B) ----------------------------------
     search_fn: Any = None,
     need_completer: Any = None,
@@ -579,6 +620,7 @@ async def build_blended_feed(
         # final guard below.
         exclude=exclude,
         soft_demote_brands=soft_demote_brands,
+        demote_keys=demote_keys,
         # CD Pass C (P6): carry each need's next-best products so the blend can refill a slot
         # the brand cap would otherwise delete. Free — no extra SerpAPI calls.
         reserve_per_need=_RESERVE_PER_NEED,
@@ -586,6 +628,17 @@ async def build_blended_feed(
     )
     item_entries = [_item_entry(x) for x in standalone.get("feed", [])]
     reserve_entries = [_item_entry(x) for x in standalone.get("reserves", [])]
+    # R3 Pass C (C1): how many of this drop's standalone items carry NO garment key. An empty key
+    # silently bypasses `max_per_garment` entirely, which is how a feed ships two sneakers from one
+    # drop — measured at 27.9% of 215 drops on disk carrying at least one, and 8.4% carrying two or
+    # more (the only population where the cap can actually be defeated). `_item_entry` has logged
+    # these at debug all along; nothing read the log, so the bypass was invisible on the report.
+    #
+    # C2 splits the read: `garment_key_empty` is the RESIDUAL bypass (no garment noun AND no
+    # category to fall back to), `garment_key_from_category` is how often the fallback carried the
+    # cap. C2's gate is the first number falling, and it is only legible next to the second.
+    garment_key_empty = sum(1 for e in item_entries if not e["garment"])
+    garment_key_from_category = sum(1 for e in item_entries if str(e["garment"]).startswith("cat:"))
 
     # CD #207 P1-A: looks rotate on the mart's taste signals (set by Mart.effective_profile;
     # absent for a plain profile -> neutral, so a direct build_blended_feed call is unchanged).
@@ -652,6 +705,14 @@ async def build_blended_feed(
         # per-category cap) and the blend's (brand cap, no-repeat window) are named separately.
         "short_reasons": {**(standalone.get("short_reasons") or {}), **(blend.get("short_reasons") or {})},
         "backfilled": blend.get("backfilled") or {},
+        # R3 Pass C (C1, revised) — the ALWAYS-PRESENT diagnostic block, carried up from
+        # build_feed and extended with the blend-layer garment counters. Zeros included: see
+        # build_feed's note on why these are separate from `short_reasons`.
+        "coverage": {
+            **(standalone.get("coverage") or {}),
+            "garment_key_empty": garment_key_empty,
+            "garment_key_from_category": garment_key_from_category,
+        },
     }
     if blend["thin"]:
         logger.warning(

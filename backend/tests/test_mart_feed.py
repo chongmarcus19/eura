@@ -681,7 +681,34 @@ def test_short_reasons_attributes_a_zero_result_need_and_dedup():
         build_feed(needs, "raw_serpapi", search_fn=_keyed_search(by_query), with_taste=False, max_size=10)
     )
     assert res["size"] == 1
-    assert res["short_reasons"] == {"zero_need": 1, "dedup": 1}
+    # R3 Pass C (C1): `zero_need` is retained as the SUM and split by cause. This need's search
+    # returned nothing, so it is a pool exhaustion — not M1 shipping short on a rejection.
+    assert res["short_reasons"] == {"zero_need": 1, "pool_empty": 1, "dedup": 1}
+
+
+def test_zero_need_splits_pool_empty_from_m1_ship_short():
+    """The C1 distinction M1 has needed since Pass B: a need that yields nothing because a declared
+    rejection matched every candidate (`floor_fired`) is a DIFFERENT event from a need whose pool
+    was empty, and both used to land in `zero_need` alone — so M1 shipping short as designed was
+    indistinguishable from a search that came back dry."""
+    by_query = {"a sweater": [], "a belt": [_raw("b1", "Leather Belt")]}
+    needs = [_need("knitwear", "a sweater"), _need("accessories", "a belt")]
+    res = asyncio.run(
+        build_feed(needs, "raw_serpapi", search_fn=_keyed_search(by_query), with_taste=False, max_size=10)
+    )
+    assert res["short_reasons"]["zero_need"] == 1
+    assert res["short_reasons"]["pool_empty"] == 1
+    assert "rejection_short" not in res["short_reasons"]  # sparse attribution: no rejection fired
+    # ...but the DIAGNOSTIC block still carries it as an explicit measured zero, so a reader can
+    # tell "M1 did not fire" from "M1 was never measured".
+    assert res["coverage"] == {"pool_empty": 1, "rejection_short": 0, "needs_at_pool_depth_le_1": 2}
+
+    # The covered need had exactly one candidate — the pool-depth leading indicator.
+    assert res["coverage"]["needs_at_pool_depth_le_1"] == 2
+    rows = {r["category"]: r for r in res["per_need"]}
+    assert rows["accessories"]["candidates_considered"] == 1
+    assert rows["accessories"]["candidates_excluded"] == 0
+    assert rows["knitwear"]["candidates_considered"] == 0
 
 
 def test_reserve_per_need_does_not_perturb_the_picks():

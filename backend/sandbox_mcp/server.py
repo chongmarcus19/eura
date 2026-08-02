@@ -276,11 +276,17 @@ def sandbox_feed_status(user_id: str, job_id: str) -> dict:
 
 @mcp.tool()
 async def sandbox_react(
-    user_id: str, signal: str | None = None, ref: str | None = None, feedback: str | None = None
+    user_id: str, signal: str | None = None, ref: str | dict | None = None, feedback: str | None = None
 ) -> dict:
-    """React to the feed. Either a GESTURE (signal = positive/negative/interest on a card `ref` —
-    a look_id / item title / brand) or typed `feedback` ('less streetwear, more old-money'). Writes
-    the toward/away ledger DIRECTLY (no mart_events); the drop is DEFERRED to the next feed."""
+    """React to the feed. Either a GESTURE (signal = positive/negative/interest on a card `ref`) or
+    typed `feedback` ('less streetwear, more old-money'). Writes the toward/away ledger DIRECTLY
+    (no mart_events); the drop is DEFERRED to the next feed.
+
+    `ref` is EITHER an exact identity — `{"title": ..., "source": ...}`, which is what a real card
+    tap carries — OR a look_id / item title / brand string. Prefer the identity: R3 Pass C (C4), a
+    brand-shaped string that describes several cards equally now resolves to NOTHING rather than
+    silently pinning whichever sat first in the feed, so a bare "Nautica" against two Nautica cards
+    is an honest no-op. The string form is kept so existing scripted arcs still run."""
     try:
         out = await _sandbox().react(user_id, signal=signal, ref=ref, feedback=feedback)
         _flush()

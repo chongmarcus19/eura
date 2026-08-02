@@ -112,29 +112,54 @@ def _first(feed):
 
 def test_rotate_picks_top_when_nothing_excluded():
     prods = [_raw("A", "sa", "X"), _raw("B", "sb", "Y")]
-    assert _rotate_picks(prods, 1, set(), set())[0]["title"] == "A"  # byte-identical to products[:1]
+    picks, _ = _rotate_picks(prods, 1, set(), set())
+    assert picks[0]["title"] == "A"  # byte-identical to products[:1]
 
 
 def test_rotate_picks_skips_excluded_product():
     prods = [_raw("A", "sa", "X"), _raw("B", "sb", "Y")]
-    got = _rotate_picks(prods, 1, {("a", "sa")}, set())
+    got, _ = _rotate_picks(prods, 1, {("a", "sa")}, set())
     assert got[0]["title"] == "B"  # top pick windowed out -> rotate to the next candidate
 
 
 def test_rotate_picks_soft_demotes_prior_brand():
     prods = [_raw("A", "sa", "X"), _raw("B", "sb", "Y")]
     # brand X filled this need last drop -> prefer the fresh-brand alternative (soft, not exclusion)
-    assert _rotate_picks(prods, 1, set(), {"x"})[0]["title"] == "B"
+    picks, _ = _rotate_picks(prods, 1, set(), {"x"})
+    assert picks[0]["title"] == "B"
 
 
 def test_rotate_picks_soft_demote_keeps_only_option():
     prods = [_raw("A", "sa", "X")]  # X is the ONLY on-taste option -> it still wins (soft, not a kill)
-    assert _rotate_picks(prods, 1, set(), {"x"})[0]["title"] == "A"
+    picks, _ = _rotate_picks(prods, 1, set(), {"x"})
+    assert picks[0]["title"] == "A"
 
 
 def test_rotate_picks_all_excluded_yields_empty_no_windowed_repeat():
     prods = [_raw("A", "sa", "X"), _raw("B", "sb", "Y")]
-    assert _rotate_picks(prods, 1, {("a", "sa"), ("b", "sb")}, set()) == []
+    picks, _ = _rotate_picks(prods, 1, {("a", "sa"), ("b", "sb")}, set())
+    assert picks == []
+
+
+# R3 Pass C (C1) — the rotation stats, the Problem 12 acceptance instrument.
+def test_rotate_picks_reports_pool_depth_and_exclusion():
+    prods = [_raw("A", "sa", "X"), _raw("B", "sb", "Y"), _raw("C", "sc", "Z")]
+    _, stats = _rotate_picks(prods, 1, {("a", "sa")}, set())
+    # `considered` is the pool rotation actually had; `excluded` is what the window took from it.
+    assert stats == {"considered": 3, "excluded": 1}
+
+
+def test_rotate_picks_stats_on_empty_pool():
+    _, stats = _rotate_picks([], 1, set(), set())
+    assert stats == {"considered": 0, "excluded": 0}
+
+
+def test_rotate_picks_demote_keys_param_is_inert_in_c1():
+    # C5 fills this; C1 only lands the signature so the two commits aren't two signature breaks.
+    prods = [_raw("A", "sa", "X"), _raw("B", "sb", "Y")]
+    with_arg, _ = _rotate_picks(prods, 2, set(), set(), {("x", "tee")})
+    without, _ = _rotate_picks(prods, 2, set(), set())
+    assert [p["title"] for p in with_arg] == [p["title"] for p in without] == ["A", "B"]
 
 
 # --------------------------------------------------------------------------- #

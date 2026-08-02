@@ -48,12 +48,13 @@ Every LLM/search seam is injectable so the whole loop runs fully offline in test
 
 from __future__ import annotations
 
-import html as _html
 import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
+
+from services.mart.harness.identity import collapse, normalize_key, product_identity
 
 logger = logging.getLogger(__name__)
 
@@ -210,9 +211,16 @@ async def classify_feedback(
 
 
 def _entry_key(e: dict[str, Any]) -> tuple[str, ...]:
+    """R3 Pass C (C3): one shared normalizer across every identity site — see `harness/identity`.
+
+    THE DELICATE ONE. This key drives `feed_delta`, and therefore `change_rate`, whose 1.75 default
+    is locked. Re-keying the other five sites and leaving this on `.strip().lower()` would move the
+    number for a reason unrelated to behaviour and quietly break comparability with every prior
+    measurement. Verified over the 11-drop Richard arc: 0 of 298 titles normalize differently, so
+    change_rate is unchanged on real data."""
     if e.get("type") == "look":
         return ("look", str(e.get("look_id") or e.get("name") or ""))
-    return ("item", (e.get("title") or "").strip().lower(), (e.get("source") or "").strip().lower())
+    return ("item", *product_identity(e))
 
 
 def feed_delta(v0: dict[str, Any] | None, v1: dict[str, Any] | None) -> dict[str, Any]:
@@ -306,8 +314,12 @@ def _match_key(s: Any) -> str:
     DELIBERATELY NOT `_clean_term`, and the two must not be merged. `_clean_term` truncates at
     TERM_MAX_LEN because it protects the LEDGER. A match key must NEVER truncate: two long titles
     sharing an 80-char prefix would collapse to one key and re-introduce the P2 mis-target class
-    through the back door — the exact bug this resolver was rewritten to kill."""
-    return " ".join(_html.unescape(str(s or "")).split()).lower()
+    through the back door — the exact bug this resolver was rewritten to kill.
+
+    R3 Pass C (C3): the normalization itself now lives in `harness/identity.normalize_key`, which
+    the six identity sites also use — so the key that FINDS a card and the key that PINS it are the
+    same transform by construction rather than by two copies staying in sync."""
+    return normalize_key(s)
 
 
 def _clean_term(term: Any) -> str:
@@ -319,10 +331,11 @@ def _clean_term(term: Any) -> str:
     `unescape` runs BEFORE the bound so the length is measured on what the term actually reads
     as, not on its encoded form ('&#39;' is 5 chars encoding 1).
 
-    Bounded, unlike `_match_key` — see there for why the two stay separate."""
-    s = _html.unescape(str(term or ""))
-    s = " ".join(s.split())  # collapse newlines/runs of spaces, strip
-    return s[:TERM_MAX_LEN].strip()
+    R3 Pass C (C3): shares `identity.collapse` with `_match_key` and stops there. Two differences
+    from an identity key, both deliberate: it TRUNCATES at TERM_MAX_LEN (it protects the ledger, not
+    a lookup) and it PRESERVES CASE (a ledger term is read back to the user — lowercasing would put
+    "nike" in the activity panel)."""
+    return collapse(term)[:TERM_MAX_LEN].strip()
 
 
 def _clean_bucket(raw: Any) -> dict[str, int]:
@@ -385,8 +398,13 @@ def _saved_key(payload: dict[str, Any]) -> tuple[str, str]:
 def _std_id(d: dict[str, Any]) -> tuple[str, str]:
     """Standalone item identity (title, source) — the L2 exclusion key (CD #229 D4). Matches
     feed_blend._identity and the sim's _item_id so the no-repeat window speaks one key across
-    the surface, the blend, and the simulator."""
-    return ((d.get("title") or "").strip().lower(), (d.get("source") or "").strip().lower())
+    the surface, the blend, and the simulator.
+
+    R3 Pass C (C3): that claim is now enforced rather than asserted — all six sites delegate to
+    `harness/identity.normalize_key`, which is also what `_match_key` uses. Before this, the card
+    RESOLVER unescaped entities and collapsed whitespace while this, the thing that PINS the
+    resolved card, did neither: a gesture could resolve and still fail to exclude."""
+    return product_identity(d)
 
 
 def _std_shown_ids(feed: dict[str, Any] | None) -> set[tuple[str, str]]:
@@ -467,6 +485,10 @@ class Mart:
         # round-trip through snapshot()/load_state as JSON. Liked terminals derive from saved.
         self.drops_shown: list[list[list[str]]] = []
         self.disliked_items: list[list[str]] = []
+        # R3 Pass C (C5): the (brand, garment) families a dislike implies — a SOFT demote in
+        # rotation, never an exclusion (Marcus R1). Separate from `disliked_items` because that
+        # list's [title, source] shape is persisted and guarded on length.
+        self.disliked_keys: list[list[str]] = []
         # board #6 P1 case (ii): gestures on a resolvable item that could not be keyed for
         # exclusion. Ruled "record nothing", so this is the only trace one leaves. Session-local
         # on purpose — it is a diagnostic, not state, and must never reach the feed.
@@ -503,6 +525,9 @@ class Mart:
         self.history = list(state.get("history") or [])
         self.drops_shown = [[list(k) for k in d] for d in (state.get("drops_shown") or [])]
         self.disliked_items = [list(x) for x in (state.get("disliked_items") or [])]
+        # Absent on any ledger written before C5 -> [] (the `or []` idiom every list bucket uses),
+        # so a persisted blob hydrates without a migration.
+        self.disliked_keys = [list(x) for x in (state.get("disliked_keys") or [])]
         # CD #294 fix (a) — LOAD-BEARING: restore the feed + turn + dirty so REOPENING a persisted
         # user returns the EXACT drop they left on. Without this, `feed` hydrates to None and the
         # first `ensure_feed()` REGENERATES — which burns SerpAPI/LLM AND advances the no-repeat
@@ -653,6 +678,7 @@ class Mart:
                 "history": list(self.history),
                 "drops_shown": [[list(k) for k in d] for d in self.drops_shown],
                 "disliked_items": [list(x) for x in self.disliked_items],
+                "disliked_keys": [list(x) for x in self.disliked_keys],
                 "feed": self.feed,
                 "turn": self.turn,
                 "dirty": self.dirty,
@@ -687,16 +713,41 @@ class Mart:
                 excl |= {(x[0], x[1]) for x in drop if len(x) == 2}
         return excl
 
+    def demote_keys(self) -> set[tuple[str, str]]:
+        """The `(brand, garment)` families the user has rejected an item from — R3 Pass C (C5),
+        Problem 6, under Marcus R1 DEMOTE semantics.
+
+        A dislike on one Nautica tee sinks other Nautica tees below fresh candidates; it does not
+        drop them. Demote costs nothing when the pool is deep (the item sinks, another wins the
+        slot) and nothing when the pool is thin (it still ships rather than the slot dying) — which
+        is the property that matters given the measured pool-depth cliff (see `_rotate_picks`).
+        Drop would have been cheap on the Nautica evidence (zero legitimate items removed across
+        the arc) and expensive in general: `(taylor stitch, shirt)` covers six distinct titles in
+        the corpus and `(todd snyder, shirt)` six more, so one dislike would have cost the user
+        five shirts he never rejected.
+
+        D3 is intact: this is never brand-level. `(nautica, tee)` says nothing about a Nautica
+        sport coat, and the arc confirms the separation — the four tees all key `tee`, the Linen
+        Deck Short keys `shorts`, the Brielle keys `coat`."""
+        return {(x[0], x[1]) for x in self.disliked_keys if len(x) == 2 and x[0] and x[1]}
+
     def _prior_drop_brands(self) -> set[str]:
         """Brands filling the CURRENT (about-to-be-replaced) drop's standalone slots — the soft
         brand-diversity nudge (CD #229 D4): don't fill the same need from the same brand two
         drops running when an on-taste alternative exists. Soft (a candidate reorder), never an
-        exclusion — an alternative wins only if one exists."""
+        exclusion — an alternative wins only if one exists.
+
+        Normalized with `normalize_key`, the SAME transform `_rotate_picks` applies to a candidate's
+        brand before testing membership. This set is produced here and consumed there, so the two
+        must agree: built with a bare `.strip().lower()`, an entity-encoded or double-spaced brand
+        ("A&amp;F", "Taylor  Stitch") would land in the set in a form the candidate side can never
+        match, and the demote would silently stop firing for exactly the brands whose names carry
+        punctuation."""
         out: set[str] = set()
         for e in (self.feed or {}).get("feed", []) or []:
             if e.get("type") == "look":
                 continue
-            b = (e.get("brand") or "").strip().lower()
+            b = normalize_key(e.get("brand"))
             if b:
                 out.add(b)
         return out
@@ -743,6 +794,9 @@ class Mart:
             resolve_links=self.resolve_links,
             exclude=excl,
             soft_demote_brands=soft_demote_brands,
+            # CD Pass C (C5): (brand, garment) families the user rejected an item from — a SOFT
+            # sink in rotation, never an exclusion (R1). Same channel shape as soft_demote_brands.
+            demote_keys=self.demote_keys(),
             search_fn=self.search_fn,
             need_completer=self.need_completer,
             grade_completer=self.grade_completer,
@@ -808,8 +862,31 @@ class Mart:
 
         Board #12: both the ref AND every feed field go through `_match_key`, so an
         entity-encoded string on either side still matches. Previously an encoded ref could
-        never resolve — the gesture no-opped honestly (post-A2.4) but was silently lost."""
+        never resolve — the gesture no-opped honestly (post-A2.4) but was silently lost.
+
+        R3 Pass C (C4), two changes:
+
+        (1) A ref carrying a real IDENTITY — `(title, source)` — short-circuits the whole
+            score-and-rank pass. A caller that knows which card was tapped should not have its
+            intent re-derived from a display string.
+
+        (2) A STRING ref that TIES across several cards now resolves to NOTHING. The old
+            strictly-greater rule kept the first card in feed order, which reads as deterministic
+            and is actually a coin flip: replaying Richard's arc through this resolver, his four
+            "Nautica" taps produced ONE tee exclusion and one sport-coat mis-target, because a bare
+            brand ref scores identically against every card of that brand. That is the P2
+            mis-target class surviving for brand-shaped refs. An ambiguous ref is now an honest
+            no-op the activity panel shows, not a silent guess."""
         feed = (self.feed or {}).get("feed", []) or []
+
+        # (1) Identity ref — exact, unambiguous, and the contract prod will inherit.
+        if isinstance(ref, dict) and ref.get("title") and ref.get("source"):
+            want = product_identity(ref)
+            for e in feed:
+                if e.get("type") != "look" and product_identity(e) == want:
+                    return ("item", [e.get("brand") or ref.get("title")], e)
+            return ("term", [str(ref.get("title"))], None)
+
         key = ""
         if isinstance(ref, dict):
             key = str(ref.get("look_id") or ref.get("name") or ref.get("title") or ref.get("brand") or "")
@@ -820,6 +897,7 @@ class Mart:
             return ("term", [], None)
 
         best: tuple[int, dict[str, Any] | None] = (0, None)
+        ties = 0
         for e in feed:
             if e.get("type") == "look":
                 score = max(
@@ -832,14 +910,23 @@ class Mart:
                     self._match_score(kl, _match_key(e.get("source")), self._M_SOURCE_EXACT, self._M_SOURCE_SUB),
                     self._match_score(kl, _match_key(e.get("brand")), self._M_BRAND_EXACT, self._M_BRAND_SUB),
                 )
-            # STRICTLY greater: on a genuine tie the earlier card still wins, so a feed carrying
-            # two identical titles stays deterministic rather than drifting to the last one.
             if score > best[0]:
                 best = (score, e)
+                ties = 1
+            elif score and score == best[0]:
+                ties += 1
 
         e = best[1]
         if e is None:
             return ("term", [key], None)
+        # (2) Ambiguous — the ref describes several cards equally well, so it identifies none of
+        # them. Reported as unresolved rather than resolved-to-the-first.
+        if ties > 1:
+            logger.info("mart: ambiguous ref %r matched %d cards equally — resolving to nothing", key, ties)
+            # A distinct KIND, not just "term": `payload is None` already routes this to the
+            # unresolved branch, but the panel must be able to say WHICH kind of nothing happened —
+            # "no such card" and "that named four cards" are different user-facing facts.
+            return ("ambiguous", [key], None)
         if e.get("type") == "look":
             terms = [t for t in [e.get("taste_lane"), e.get("palette")] if t]
             return ("look", terms or [key], e)
@@ -897,6 +984,11 @@ class Mart:
         # nothing reads the saved shelf yet, so nobody caught it. This is also what the three
         # flags-on test_mart_surface failures were detecting all along.
         if payload is None:
+            # R3 Pass C (C4): two different nothings. "No such card" is a miss; "that named several
+            # cards equally" is an AMBIGUOUS ref, which used to silently resolve to whichever card
+            # sat earliest in the feed. Both change no state, and the panel now says which.
+            _amb = _kind == "ambiguous"
+            miss = "That matched more than one card — tap the one you mean." if _amb else "I couldn't find that card."
             return await self._commit_turn(
                 {
                     "turn": self.turn,
@@ -906,8 +998,11 @@ class Mart:
                     # panel next to the existing utility replies, never on the voice path. The
                     # board's acceptance criterion requires it to be distinguishable from a real
                     # suppression, so it says what happened rather than papering over it.
-                    "reply": "" if signal_type == "interest" else "I couldn't find that card.",
+                    "reply": "" if signal_type == "interest" else miss,
                     "unresolved": True,
+                    # Named separately so a report can count mis-targets that WOULD have happened,
+                    # which is the measurement 19.5 had to be reconstructed by hand to get.
+                    **({"ambiguous": True} if _amb else {}),
                 },
                 regen_now=False,
                 dirties=False,  # nothing changed, so nothing to rebuild
@@ -1065,6 +1160,27 @@ class Mart:
             self.unpinnable_gestures,
         )
 
+    def _demote_key(self, payload: dict[str, Any]) -> tuple[str, str]:
+        """The `(brand, garment)` a disliked item implies — C5's variant-aware demote key.
+
+        BOTH FIELDS ARE ITEM-INTRINSIC, and that is the whole design constraint. `garment` is
+        computed from `canonical_garment(title)` HERE, deliberately NOT read off `payload["garment"]`
+        — a blend feed entry carries a `garment` field, and since C2 that field may hold the
+        `cat:<need.category>` fallback. `category` is the label of whichever NEED retrieved the
+        item, so it can differ for the same product next drop. Keying on it would make the demote
+        key fail to match ITSELF across drops — 19.3's cross-path identity instability re-entering
+        through the one mechanism whose entire purpose is persistence.
+
+        A title does not change across drops, so this key is stable. An item whose title carries no
+        garment noun yields `(brand, "")`, which matches nothing: a no-op you can count, rather than
+        a silent mismatch you cannot."""
+        from services.mart.garment_vocab import canonical_garment
+
+        return (
+            normalize_key(payload.get("brand")),
+            canonical_garment(str(payload.get("title") or "")),
+        )
+
     def _add_disliked(self, payload: dict[str, Any]) -> bool:
         """Record a gesture-disliked item as a TERMINAL exclude (CD #229 D3) — the exact
         (title, source), never the brand. No-op if the ref can't be pinned to a concrete item.
@@ -1080,6 +1196,13 @@ class Mart:
             return False
         if [k[0], k[1]] not in self.disliked_items:
             self.disliked_items.append([k[0], k[1]])
+        # R3 Pass C (C5): the variant-aware demote key, in its OWN bucket. `disliked_items` rows are
+        # persisted and guarded by `len(x) == 2` in both `_terminal_excludes` and `state_view`, so
+        # widening them would break a hydrated ledger; a separate list hydrates to [] on a legacy
+        # blob with no migration, exactly as `drops_shown` does.
+        brand, garment = self._demote_key(payload)
+        if brand and garment and [brand, garment] not in self.disliked_keys:
+            self.disliked_keys.append([brand, garment])
         return True
 
     async def _commit_turn(self, turn: dict[str, Any], *, regen_now: bool, dirties: bool = True) -> dict[str, Any]:

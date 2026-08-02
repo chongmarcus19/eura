@@ -443,6 +443,49 @@ def test_build_blended_feed_opts_into_the_garment_cap():
     assert blend["standalone_meta"]["short_reasons"]["garment_cap"] == 1
 
 
+_UNKEYED_NEEDS = json.dumps(
+    [
+        # a title with no garment noun -> C2's fallback; `sneakers` is single-family so it fires
+        {"category": "sneakers", "query": "ALD / NB Made in USA 996", "intent": "open", "origin": "gap", "r": "a"},
+        # `accessories` is MULTI-family -> the fallback must NOT fire, leaving a residual empty key
+        {"category": "accessories", "query": "Leather Wallet", "intent": "open", "origin": "gap", "r": "b"},
+    ]
+)
+
+
+def test_c1_c2_counters_are_computed_by_the_orchestrator_not_just_the_helper():
+    """R3 Pass C. The C1/C2 counters were only ever asserted against hand-built dicts, so nothing
+    pinned the WIRING from `_item_entry` through `build_blended_feed` into `standalone_meta` —
+    which is the path the report actually reads. Deleting either line would have gone unnoticed.
+
+    Also pins C2's split read: `garment_key_from_category` counts where the fallback carried the
+    cap, `garment_key_empty` counts the residual bypass. The gate for C2 is the second number
+    falling, and it is only legible next to the first."""
+    blend = asyncio.run(
+        build_blended_feed(
+            _PROFILE,
+            [],
+            looks_count=0,
+            standalone_count=3,
+            config="raw_serpapi",
+            with_taste=False,
+            grade_looks=False,
+            resolve_links=False,
+            use_vision=False,
+            search_fn=_query_search,
+            need_completer=_fake_completer(_UNKEYED_NEEDS),
+        )
+    )
+    cov = blend["standalone_meta"]["coverage"]
+    garments = sorted(it["garment"] for it in blend["items"])
+    # single-family category carried the cap; multi-family one deliberately did not
+    assert garments == ["", "cat:sneakers"]
+    assert cov["garment_key_from_category"] == 1
+    assert cov["garment_key_empty"] == 1
+    # build_feed's half of the diagnostic block is carried up too, not replaced
+    assert "needs_at_pool_depth_le_1" in cov and "pool_empty" in cov
+
+
 # --- blended-feed HTML report (harness view) ------------------------------------
 
 
@@ -719,6 +762,74 @@ def test_item_entry_stamps_the_garment_family():
     assert _prod_item_entry({"title": "A&F Merino Crew Sweater"})["garment"] == "sweater"
     assert _prod_item_entry({"title": "Leather Wallet"})["garment"] == ""
     assert _prod_item_entry({})["garment"] == ""
+
+
+# --- R3 Pass C (C2): the empty-key fallback --------------------------------------#
+
+
+def test_item_entry_falls_back_to_the_need_category_when_no_garment_noun():
+    # The measured population: sneakers and watches whose titles are model names. Nothing in
+    # "ALD / NB Made in USA 996" is a garment noun, so the cap had no key to hold.
+    e = _prod_item_entry({"title": "ALD / NB Made in USA 996", "category": "sneakers"})
+    assert e["garment"] == "cat:sneakers"
+
+
+def test_category_fallback_is_namespaced_so_it_cannot_collide_with_a_real_garment():
+    # Un-namespaced, a `boots` category would fold onto the real `boot` key via the plural rule —
+    # a merge that is right by accident. `cat:` keeps every merge a designed one.
+    keyed = _prod_item_entry({"title": "Red Wing Blacksmith Boots for Men", "category": "boots"})
+    unkeyed = _prod_item_entry({"title": "Red Wing Blacksmith", "category": "boots"})
+    assert keyed["garment"] == "boot"
+    assert unkeyed["garment"] == "cat:boots"
+    assert keyed["garment"] != unkeyed["garment"]  # Problem 13 is NOT closed by this commit
+
+
+def test_category_fallback_does_not_touch_a_title_that_already_keys():
+    assert _prod_item_entry({"title": "Merino Crew Sweater", "category": "sneakers"})["garment"] == "sweater"
+
+
+def test_no_category_leaves_the_key_empty_rather_than_inventing_one():
+    assert _prod_item_entry({"title": "ALD / NB Made in USA 996"})["garment"] == ""
+    assert _prod_item_entry({"title": "ALD / NB Made in USA 996", "category": "  "})["garment"] == ""
+
+
+def test_fallback_closes_the_cap_bypass_for_two_unkeyed_items_of_one_category():
+    # The 8.4% case: two model-name sneakers from one need used to BOTH ship because '' == ''
+    # bypasses the cap. Now the second is capped and a different garment takes the slot.
+    items = [
+        _g_item("ALD / NB Made in USA 996", 0.95, "ALD", "n1", "sneakers"),
+        _g_item("ALD / New Balance 475", 0.93, "ALD2", "n1", "sneakers"),
+        _g_item("Taylor Stitch Chore Jacket", 0.91, "Taylor Stitch", "n2", "outerwear"),
+    ]
+    out = assemble_blend([], items, looks_count=0, standalone_count=3, max_per_garment=1)
+    assert [it["title"] for it in out["items"]] == ["ALD / NB Made in USA 996", "Taylor Stitch Chore Jacket"]
+    assert out["short_reasons"]["garment_cap"] == 1
+
+
+def test_fallback_keeps_different_categories_apart():
+    # The false-merge boundary. A pocket square and a sneaker are both unkeyed, and both shipped in
+    # one real drop on disk — they must NOT collapse into each other.
+    items = [
+        _g_item("Suitshop Men's Linen Pocket Square", 0.95, "Suitshop", "n1", "accessories"),
+        _g_item("New Balance Gator", 0.93, "New Balance", "n2", "sneakers"),
+    ]
+    out = assemble_blend([], items, looks_count=0, standalone_count=3, max_per_garment=1)
+    assert len(out["items"]) == 2
+    assert "garment_cap" not in out["short_reasons"]
+
+
+def test_multi_family_categories_never_become_a_garment_key():
+    """The measured cost of the fallback, and why `accessories`/`jewelry` are excluded from it.
+
+    need_generator._CATEGORY_TERMS defines `accessories` across ten unrelated families (belt, bag,
+    hat, cap, beanie, scarf, sunglasses, glove, tie, sock) and `jewelry` across six. Keying on
+    either would cap a wallet against a tote — a genuine over-merge, caught by
+    `test_garment_cap_never_caps_an_empty_key` when the fallback was first written unconditionally.
+    Every OTHER category names one family, which is what makes the fallback safe there."""
+    assert _prod_item_entry({"title": "Leather Wallet", "category": "accessories"})["garment"] == ""
+    assert _prod_item_entry({"title": "Signet Ring", "category": "jewelry"})["garment"] == ""
+    # ...while the single-family categories still carry the cap.
+    assert _prod_item_entry({"title": "New Balance Gator", "category": "sneakers"})["garment"] == "cat:sneakers"
 
 
 def test_assemble_blend_caps_per_garment_across_brands():

@@ -28,6 +28,7 @@ from typing import Any
 
 from services.mart.harness.domains import normalize_tokens
 from services.mart.harness.engine import _graph_brand_index, _resolve_taste_tags
+from services.mart.harness.identity import product_identity
 from services.mart.harness.mart import NO_REPEAT_WINDOW, Mart
 
 # An interaction is one of:
@@ -66,19 +67,32 @@ SCRIPTS: dict[str, list[Week]] = {"default": DEFAULT_SCRIPT, "8week": DEFAULT_SC
 
 
 def _item_id(e: dict[str, Any]) -> tuple[str, str]:
-    return ((e.get("title") or "").strip().lower(), (e.get("source") or "").strip().lower())
+    """R3 Pass C (C3): one shared normalizer across every identity site — see `harness/identity`.
+    The simulator MUST key exactly as the surface it measures, or it stops measuring it."""
+    return product_identity(e)
 
 
 def _ref_for_action(feed: dict[str, Any] | None, action: dict[str, Any]) -> Any:
     """The card a gesture targets: an explicit `card` literal, else the feed entry at
-    `card_index` (wrapped), resolved to a look_id / title / brand the Mart can match."""
+    `card_index` (wrapped).
+
+    R3 Pass C (C4): a card_index gesture now yields a STRUCTURED ref — `{title, source}` — instead
+    of a bare title. The simulator generates the data every mart conclusion is reasoned from, so it
+    is the last place that should be re-deriving intent from a display string. `source` was already
+    on the entry (build_feed's `_flat` carries it), so this costs nothing but the dict.
+
+    Looks keep their `look_id`: a look reacts as a UNIT and its id is already unambiguous."""
     if action.get("card"):
         return action["card"]
     entries = (feed or {}).get("feed", []) or []
     if not entries:
         return ""
     e = entries[action.get("card_index", 0) % len(entries)]
-    return e.get("look_id") or e.get("title") or e.get("brand") or ""
+    if e.get("look_id"):
+        return e["look_id"]
+    if e.get("title") and e.get("source"):
+        return {"title": e["title"], "source": e["source"]}
+    return e.get("title") or e.get("brand") or ""
 
 
 async def _apply_action(mart: Mart, action: dict[str, Any], current_feed: dict[str, Any] | None) -> None:

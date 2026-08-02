@@ -17,8 +17,10 @@ import asyncio
 import logging
 from typing import Any
 
+from services.mart.garment_vocab import canonical_garment
 from services.mart.harness import runner
 from services.mart.harness.engine import SearchFn, _is_junk_resale
+from services.mart.harness.identity import normalize_key, product_identity
 from services.mart.harness.specs import ProductSpec
 
 logger = logging.getLogger(__name__)
@@ -28,8 +30,10 @@ FEED_MAX = 10
 
 
 def _identity(p: dict[str, Any]) -> tuple[str, str]:
-    """Dedup key: the same product can be returned by two different Needs."""
-    return ((p.get("title") or "").strip().lower(), (p.get("source") or "").strip().lower())
+    """Dedup key: the same product can be returned by two different Needs.
+
+    R3 Pass C (C3): one shared normalizer across every identity site — see `harness/identity`."""
+    return product_identity(p)
 
 
 def _rotate_picks(
@@ -37,21 +41,54 @@ def _rotate_picks(
     per_need: int,
     exclude: set[tuple[str, str]],
     soft_demote_brands: set[str],
-) -> list[dict[str, Any]]:
+    demote_keys: set[tuple[str, str]] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """L1 rotation (CD #229): from a need's RANKED candidates pick the top `per_need` NOT in
     `exclude` — the need slot persists, its product rotates. `soft_demote_brands` (prior drop's
     brands) sinks below fresh-brand candidates of equal rank (stable, soft). If EVERY candidate is
     excluded the need yields nothing this drop (the slot stays empty rather than force a windowed
     repeat) — with a real candidate pool + an N-week window that's rare; the window resurfaces the
-    product a drop or two later. Both empty -> byte-identical to `products[:per_need]`."""
+    product a drop or two later. Both empty -> byte-identical to `products[:per_need]`.
+
+    Returns `(picks, stats)`. R3 Pass C (C1): `stats` carries the two numbers that decide whether a
+    short feed was the window's doing or the pool's — `considered` (how deep this need's ranked pool
+    actually was) and `excluded` (how much of it the no-repeat window took). Measured offline, a need
+    loses its slot ONLY when the exclusion covers its ENTIRE ranked list: at 50% excluded, every pool
+    depth from 1 to 10 still ships 7/7 needs covered. Underfill from exclusion is a CLIFF on pool
+    depth, not a slope on exclusion-set size — so the exclusion-set size that was the suspected root
+    cause of Problem 12 is the wrong variable, and `considered` is the right one.
+
+    `demote_keys` (R3 Pass C, C5) is the Problem 6 mechanism: `(brand, canonical_garment)` families
+    the user has rejected an item from. A matching candidate SINKS below fresh ones and is never
+    removed — Marcus R1. It rides the same stable-boolean sort key `soft_demote_brands` already
+    uses, ordered FIRST because a rejected variant is a stronger signal than "this brand filled the
+    slot last week". Empty/None -> byte-identical to before.
+
+    Demote, not drop, is what makes this safe next to the pool-depth cliff above: when a need's pool
+    is one candidate deep, a drop would delete the slot, and a demote still ships it."""
     if not products:
-        return []
+        return [], {"considered": 0, "excluded": 0}
     ranked = products
-    if soft_demote_brands:
-        ranked = sorted(products, key=lambda p: (p.get("brand") or "").strip().lower() in soft_demote_brands)
+    if soft_demote_brands or demote_keys:
+        keys = demote_keys or set()
+        brands = soft_demote_brands or set()
+
+        def _sink(p: dict[str, Any]) -> tuple[bool, bool]:
+            brand = normalize_key(p.get("brand"))
+            # `canonical_garment` on the raw title, NOT a stamped field — the same item-intrinsic
+            # rule the ledger writes with (`Mart._demote_key`), so the key matches itself. Candidates
+            # here are engine dicts and carry no `garment` field at all, which is the other half of
+            # why the blend layer was the wrong place for this.
+            variant_rejected = bool(keys) and (brand, canonical_garment(str(p.get("title") or ""))) in keys
+            return (variant_rejected, brand in brands)
+
+        ranked = sorted(products, key=_sink)
+    excluded = 0
     if exclude:
-        ranked = [p for p in ranked if _identity(p) not in exclude]
-    return ranked[:per_need]
+        kept = [p for p in ranked if _identity(p) not in exclude]
+        excluded = len(ranked) - len(kept)
+        ranked = kept
+    return ranked[:per_need], {"considered": len(products), "excluded": excluded}
 
 
 def _flat(p: dict[str, Any]) -> dict[str, Any]:
@@ -92,6 +129,7 @@ async def build_feed(
     link_resolver: Any = None,
     exclude: set[tuple[str, str]] | None = None,
     soft_demote_brands: set[str] | None = None,
+    demote_keys: set[tuple[str, str]] | None = None,
     max_concurrency: int = 8,
     reserve_per_need: int = 0,
     diagnostics: bool = False,
@@ -137,6 +175,7 @@ async def build_feed(
     serp_calls = 0
     exclude = exclude or set()
     soft_demote_brands = soft_demote_brands or set()
+    demote_keys = demote_keys or set()
 
     # Needs are INDEPENDENT (`exclude`/`soft_demote_brands` are read-only inputs; every result
     # is accumulated below, in need order), so run them CONCURRENTLY. Serially this was one
@@ -168,7 +207,9 @@ async def build_feed(
         # One ranked slice, split: the first `per_need` are the feed's picks, the rest are
         # reserves. Ranking already applied the no-repeat window + brand soft-demote, so a
         # reserve inherits both for free.
-        ranked = _rotate_picks(res["products"], per_need + max(0, reserve_per_need), exclude, soft_demote_brands)
+        ranked, rot_stats = _rotate_picks(
+            res["products"], per_need + max(0, reserve_per_need), exclude, soft_demote_brands, demote_keys
+        )
         picks = ranked[:per_need]
         counters = res.get("counters") or {}
         fired = counters.get("queries") or []
@@ -229,6 +270,12 @@ async def build_feed(
                 "overall": res["aggregate"]["overall"],
                 "n_results": res["n_results"],
                 "covered": bool(picks),
+                # R3 Pass C (C1). `n_results` counts what the SEARCH returned; these count what
+                # ROTATION had left to choose from after the post-fetch stages and the no-repeat
+                # window. A need with n_results=12 and considered=1 is one bad pull away from
+                # shipping short, and nothing on the report could previously say so.
+                "candidates_considered": rot_stats["considered"],
+                "candidates_excluded": rot_stats["excluded"],
                 "serp_calls": counters.get("search_calls", 0),
                 "fired_queries": [q.get("query") for q in fired],
                 "ceiling": gate.get("budget_ceiling"),
@@ -355,11 +402,24 @@ async def build_feed(
     # CD Pass C (P6 phase 1) — WHY a feed shipped short, attributed per stage. `thin` only
     # trips below FEED_MIN, so a 6-of-7 feed was previously invisible. Instrument before
     # optimizing: this lands (and is read) before the reserve-pick backfill changes selection.
-    zero_need = sum(1 for r in per_need_rows if not r["covered"])
+    # R3 Pass C (C1) — SPLIT `zero_need`. An uncovered need has two completely different causes and
+    # they were one number: M1 ship-short (a declared rejection matched every candidate, so the need
+    # yields nothing BY DESIGN — `taste_sourcing.floor_fired`) versus a genuine pool exhaustion. M1
+    # has been ratified since Pass B and has never once been observable on a report, because both
+    # landed in the same bucket. `zero_need` is kept as their sum so no existing reader breaks.
+    uncovered = [r for r in per_need_rows if not r["covered"]]
+    rejection_short = sum(1 for r in uncovered if (r.get("taste_sourcing") or {}).get("floor_fired"))
+    pool_empty = len(uncovered) - rejection_short
+    # How many needs were one candidate away from shipping short — the leading indicator for the
+    # pool-depth cliff `_rotate_picks` documents. Counted over COVERED needs too: a need that
+    # shipped on its last surviving candidate is the interesting case, not the one that already died.
+    needs_at_pool_depth_le_1 = sum(1 for r in per_need_rows if (r.get("candidates_considered") or 0) <= 1)
     short_reasons = {
         k: v
         for k, v in (
-            ("zero_need", zero_need),
+            ("zero_need", len(uncovered)),
+            ("pool_empty", pool_empty),
+            ("rejection_short", rejection_short),
             ("junk_resale", drop_junk),
             ("dedup", drop_dedup),
             ("category_cap", drop_cat),
@@ -378,6 +438,24 @@ async def build_feed(
         "size": len(feed),
         "thin": len(feed) < FEED_MIN,  # coverage-gap signal (per board #45)
         "short_reasons": short_reasons,  # stage attribution when size < expected
+        # R3 Pass C (C1, revised) — DIAGNOSTIC COUNTERS, ALWAYS PRESENT, ZEROS INCLUDED.
+        #
+        # Deliberately NOT folded into `short_reasons`. That map is sparse stage ATTRIBUTION —
+        # a reason that did not happen is not a reason, and permanent zeros there would make a
+        # perfectly full feed read as if four things went wrong. These are measurements, which is
+        # a different thing, and a measurement of zero is a result.
+        #
+        # The distinction this exists to preserve: a counter suppressed at zero cannot be told
+        # apart from a counter that was never computed. RUN 2 reads the pool_empty and
+        # garment_key rates over five drops, so a clean arm would have rendered nothing and been
+        # indistinguishable from a broken instrument — the Pass B failure mode wearing a new hat.
+        # Key PRESENCE is what separates the two: a report written before this block simply has
+        # no `coverage`, and the renderer stays silent rather than inventing a zero.
+        "coverage": {
+            "pool_empty": pool_empty,
+            "rejection_short": rejection_short,
+            "needs_at_pool_depth_le_1": needs_at_pool_depth_le_1,
+        },
         "categories": sorted({c["category"] for c in feed}),
         "mean_item_score": round(sum(scores) / len(scores), 4) if scores else None,
         "needs_total": len(needs),

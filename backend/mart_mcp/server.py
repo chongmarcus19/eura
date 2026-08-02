@@ -655,6 +655,65 @@ def _rejection_panel(r: dict[str, Any]) -> str:
     )
 
 
+def _short_line(r: dict[str, Any]) -> str:
+    """R3 Pass C (C1) — WHY the mix shipped short, ON THE FACE of the report.
+
+    `short_reasons` and `backfilled` have been computed by build_feed/assemble_blend, merged into
+    `standalone_meta` and PERSISTED since Pass C phase 1 — and rendered nowhere. Zero of the 158+
+    reports on disk contain either string, and `server.py` referenced neither key. That is the exact
+    Pass B failure mode CD flagged: an instrument the reviewer cannot see in the artifact they
+    actually read does not certify a pass.
+
+    Own CSS class on the summary line, following `_rejection_line` — deliberately NOT `diag`, and
+    deliberately not an attribute on the card or meta opening tags (`_parse_report` splits on the
+    literal card div and regexes the meta div; an attribute there silently breaks every report
+    already on disk).
+
+    Returns MARKUP, which is why it is appended in `_blend_report_html` OUTSIDE the `_html.escape`
+    that wraps `_blend_stat_line` — that line is plain text by construction (it carries user-derived
+    rejection terms and must stay escaped). Every value interpolated here is escaped individually.
+
+    `pool_empty` and `rejection_short` are printed even though they sum to `zero_need`, because the
+    whole point of the split is that a deliberate M1 ship-short and a pool exhaustion are different
+    events that looked identical."""
+    import html as _html  # module-local elsewhere in this file; keep the convention
+
+    meta = r.get("standalone_meta") or r
+    reasons = meta.get("short_reasons") or {}
+    backfilled = meta.get("backfilled") or {}
+    coverage = meta.get("coverage")
+
+    def _kv(d: dict[str, Any]) -> str:
+        return ", ".join(f"{_html.escape(str(k))} {_html.escape(str(v))}" for k, v in d.items())
+
+    bits: list[str] = []
+    # DIAGNOSTIC COUNTERS — rendered whenever they were COMPUTED, zeros included. A counter
+    # suppressed at zero is indistinguishable from a counter that never ran, and RUN 2 exists to
+    # read exactly these rates across five drops: a clean arm must say "0", not go quiet. Presence
+    # of the `coverage` key is the computed/not-computed signal, so a report written before this
+    # block still renders nothing rather than a fabricated zero.
+    if coverage is not None:
+        labels = (
+            ("pool_empty", "pool empty"),
+            ("rejection_short", "rejection short"),
+            ("needs_at_pool_depth_le_1", "needs at pool depth ≤1"),
+            ("garment_key_empty", "no garment key"),
+            ("garment_key_from_category", "garment key from category"),
+        )
+        shown = [f"{label} {int(coverage.get(key) or 0)}" for key, label in labels if key in coverage]
+        if shown:
+            bits.append("coverage {" + ", ".join(shown) + "}")
+    # STAGE ATTRIBUTION — stays sparse. A reason that did not happen is not a reason, and
+    # permanent zeros here would make a full feed read as though four things went wrong.
+    if reasons:
+        bits.append("short {" + _kv(reasons) + "}")
+    if backfilled:
+        bits.append("backfilled {" + _kv(backfilled) + "}")
+    if not bits:
+        return ""
+    return " · <span class='short'>" + " · ".join(bits) + "</span>"
+
+
 def _blend_stat_line(r: dict[str, Any]) -> str:
     """CD Pass A observability: link-resolution + source-tier line for the report summary, so
     'all google (unresolved)' is never again ambiguous between resolution-OFF and resolution-
@@ -779,6 +838,10 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
             f"ratio {r.get('ratio')} (looks {r.get('looks_included')}/{r.get('looks_requested')} · "
             f"pieces {r.get('standalone_included')}) · size {r.get('size')} thin={r.get('thin')} · "
             f"origins {_html.escape(str(r.get('origins')))} · {_html.escape(_blend_stat_line(r))}"
+            # R3 Pass C (C1): markup, appended OUTSIDE the escape above. `_blend_stat_line` stays
+            # plain text because it carries user-derived rejection terms; `_short_line` escapes its
+            # own values and returns a `.short` span.
+            f"{_short_line(r)}"
         )
         personas.append(
             t["PERSONA"].substitute(
@@ -871,6 +934,18 @@ def _activity_panel_html(history: list[dict[str, Any]]) -> str:
         kind = str(h.get("kind") or "feedback")
         action = str(h.get("message") or "") if kind == "feedback" else f"{glyph.get(kind, kind)}: {h.get('ref') or ''}"
         extra = _signal_card_html(h.get("card"))
+        # R3 Pass C (C4) — WHAT THE REF RESOLVED TO, and whether the tap changed anything. The
+        # 19.5 mis-target read (four "Nautica" taps -> one tee exclusion, one sport-coat
+        # mis-target) could only be reconstructed by replaying refs by hand against the resolver.
+        # A gesture that resolved shows its card above; one that did not now says which kind of
+        # nothing it was, instead of leaving a turn that reads like a suppression.
+        if h.get("unresolved"):
+            why = (
+                "ref named more than one card — no state changed"
+                if h.get("ambiguous")
+                else "ref matched no card — no state changed"
+            )
+            extra += f"<div class='extra noop'>⊘ {_html.escape(why)}</div>"
         if h.get("delta"):
             d = h["delta"]
             # entry key = (type, title|look_id, [source]); k[1] is the human-readable name.
@@ -1298,7 +1373,11 @@ async def mart_surface(
     the NEXT drop. Fire `regen=True` to commit the accumulated signals into a fresh feed.
 
     `card` is a look_id / item title / brand visible in the current feed (a LOOK reacts as
-    a UNIT). The session is STATEFUL across calls (keyed by persona/profile + set_id) so
+    a UNIT). R3 Pass C (C4): a ref that describes SEVERAL cards equally well — a bare brand
+    against two cards of that brand — now resolves to NOTHING and records a visible no-op,
+    instead of silently pinning whichever card sat first in the feed. Pass an exact identity
+    (`{"title": ..., "source": ...}`) when you know which card was tapped; that path skips
+    matching entirely. The session is STATEFUL across calls (keyed by persona/profile + set_id) so
     signals compound — call repeatedly to simulate a user shaping their feed. Build params
     apply only at session CREATION; `reset=True` rebuilds. `regen_now` controls the FEEDBACK
     path cadence (#182): True = immediate harness regen; False = only mark dirty (prod

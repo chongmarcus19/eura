@@ -420,6 +420,60 @@ async def test_richard_end_to_end_through_build_feed(lexicon_with_fast_fashion):
     assert row["taste_sourcing"]["floor_fired"] is False
 
 
+@pytest.mark.asyncio
+async def test_m1_ship_short_is_attributed_as_rejection_short_not_pool_empty(lexicon_with_fast_fashion):
+    """R3 Pass C (C1) — the distinction M1 has needed since Pass B, end to end.
+
+    An uncovered need has two unrelated causes and they were ONE number. M1 ship-short (a declared
+    rejection matched every candidate, so the need yields nothing BY DESIGN) looked identical on a
+    report to a search that simply came back dry. M1 has been ratified since Pass B and has never
+    once been observable, because both landed in `zero_need`.
+
+    Here EVERY candidate is fast fashion, which Richard rejects, so `floor_fired` trips and the need
+    ships short deliberately. That must read `rejection_short`, never `pool_empty` — the pool was
+    full."""
+    from services.mart.harness.feed import build_feed
+    from services.mart.harness.mart import Mart
+
+    richard = {"gender": "men", "taste_identity": "refined casual", "rejections": ["fast fashion"]}
+    signals = Mart(richard, looks=[]).mart_signals()
+    need = ProductSpec(
+        spec_id="gen_tees_0",
+        intent="vouched",
+        query="crew tee",
+        category="tees",
+        constraints={},
+        user_context={**richard, "mart_signals": signals},
+    )
+
+    def search_fn(query, brands, max_results, start, max_price=None, **kw):
+        # A FULL pool — three real results — every one of them a rejected merchant.
+        return [
+            {"title": "Old Navy Everyday Crew", "brand": "Old Navy", "source": "Old Navy", "price": "$15"},
+            {"title": "H&M Regular Fit Tee", "brand": "H&M", "source": "H&M", "price": "$12"},
+            {"title": "Shein Cotton Tee", "brand": "Shein", "source": "Shein", "price": "$8"},
+        ]
+
+    res = await build_feed(
+        [need], "brand_gate_filtered_sourced", search_fn=search_fn, with_taste=False, resolve_links=False
+    )
+
+    assert res["feed"] == []  # M1: the need ships short rather than re-admitting the rejection
+    row = res["per_need"][0]
+    assert row["covered"] is False
+    assert row["taste_sourcing"]["floor_fired"] is True
+
+    reasons = res["short_reasons"]
+    assert reasons["zero_need"] == 1  # retained as the SUM, so nothing that reads it breaks
+    assert reasons["rejection_short"] == 1  # deliberate, and now visible as such
+    assert "pool_empty" not in reasons  # the pool was full — mislabelling this was the whole bug
+
+    # And it reaches the report face, which is the only place a reviewer would see it.
+    from mart_mcp.server import _short_line
+
+    assert "rejection_short 1" in _short_line({"standalone_meta": {"short_reasons": reasons}})
+
+
 def test_a_missing_lexicon_changes_nothing(monkeypatch, tmp_path):
     # The file ships absent until Marcus authors it, so "no lexicon" must be exactly today's
     # behaviour rather than an error or an empty feed.
@@ -660,6 +714,102 @@ def test_reports_without_counters_still_parse():
     r = {"who": {"name": "x"}, "profile": {}, "looks": [], "looks_included": 0, "origins": {}, "items": []}
     parsed = _parse_report(_blend_report_html([r]))[0]
     assert parsed["rejections"] == []
+
+
+# ------------------------------------------------------------------------------------
+# R3 Pass C (C1) — the SAME verification gap, one layer over. `short_reasons` and
+# `backfilled` were computed, merged into standalone_meta and persisted since Pass C
+# phase 1, and rendered nowhere: zero of the 158+ reports on disk carry either string.
+# ------------------------------------------------------------------------------------
+
+
+def _short_result(**meta):
+    return {
+        "who": {"name": "richard"},
+        "profile": {},
+        "looks": [],
+        "looks_included": 0,
+        "origins": {},
+        "items": [],
+        "standalone_meta": meta,
+    }
+
+
+def test_short_reasons_and_pool_depth_render_on_the_report_face():
+    from mart_mcp.server import _blend_report_html, _short_line
+
+    r = _short_result(
+        short_reasons={"zero_need": 2, "pool_empty": 1, "rejection_short": 1, "brand_cap": 3},
+        backfilled={"reserve": 1},
+        coverage={
+            "pool_empty": 1,
+            "rejection_short": 1,
+            "needs_at_pool_depth_le_1": 4,
+            "garment_key_empty": 2,
+            "garment_key_from_category": 3,
+        },
+    )
+    line = _short_line(r)
+    # Both halves of the split must be legible, not just their sum — that is the whole point.
+    assert "pool empty 1" in line and "rejection short 1" in line
+    assert "zero_need 2" in line and "brand_cap 3" in line
+    assert "backfilled {reserve 1}" in line
+    assert "needs at pool depth ≤1 4" in line
+    assert "no garment key 2" in line and "garment key from category 3" in line
+
+    html = _blend_report_html([r])
+    assert "class='short'" in html
+    assert "pool empty 1" in html  # reached the document, not just the helper
+
+
+def test_a_clean_drop_still_renders_every_counter_as_an_explicit_zero():
+    """CD's RUN 2 blocker. A counter suppressed at zero cannot be told apart from a counter that
+    was never computed — and RUN 2 exists to read the pool_empty and garment_key rates across five
+    drops, so a clean arm would have rendered NOTHING and looked exactly like a broken instrument.
+    That is the Pass B failure mode in a new form."""
+    from mart_mcp.server import _short_line
+
+    clean = _short_result(
+        short_reasons={},  # nothing went wrong — sparse attribution stays empty, correctly
+        backfilled={},
+        coverage={
+            "pool_empty": 0,
+            "rejection_short": 0,
+            "needs_at_pool_depth_le_1": 0,
+            "garment_key_empty": 0,
+            "garment_key_from_category": 0,
+        },
+    )
+    line = _short_line(clean)
+    assert "pool empty 0" in line
+    assert "rejection short 0" in line
+    assert "no garment key 0" in line
+    # A drop with nothing to report says so, rather than going quiet.
+    assert "short {" not in line and "backfilled {" not in line
+
+
+def test_a_report_predating_the_counters_renders_no_fabricated_zero():
+    """The other half of the same honesty: key PRESENCE is the computed/not-computed signal, so a
+    result carrying no `coverage` block must stay silent rather than invent zeros."""
+    from mart_mcp.server import _short_line
+
+    assert _short_line(_short_result()) == ""
+    assert _short_line({"who": {}, "profile": {}}) == ""
+
+
+def test_short_panel_does_not_break_report_parsing():
+    # Same contract the rejection panel had to honour: `_parse_report` splits on the literal card
+    # div and regexes the meta div, so nothing here may touch either opening tag.
+    from mart_mcp.server import _blend_report_html, _parse_report
+
+    r = _short_result(short_reasons={"pool_empty": 1}, garment_key_empty=1)
+    r["items"] = [{"title": "A Tee", "brand": "B", "price": "$10", "source": "b.com"}]
+    parsed = _parse_report(_blend_report_html([r]))[0]
+    assert parsed["diag"] == []  # must not bleed into the 'why these brands' harvest
+    assert parsed["rejections"] == []  # nor into the rejection panel
+    assert len(parsed["items"]) == 1  # the card contract is intact
+    # And it survives the round trip a reviewer actually makes — the summary line reads back.
+    assert "pool_empty 1" in parsed["judge"]
 
 
 @pytest.mark.asyncio

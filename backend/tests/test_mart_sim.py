@@ -392,3 +392,60 @@ def test_sim_fixture_persist_round_trip(tmp_path, monkeypatch):
     server._load_sim_fixture()
     assert server._SIM_FIXTURE["search"] == {"q": [{"title": "x"}]}
     assert server._SIM_FIXTURE["need"] == {"p": "[]"}
+
+
+# --------------------------------------------------------------------------------------
+# R3 Pass C (C4) — the simulator's ref contract. `_ref_for_action` had no coverage at all,
+# and C4 changed what it emits: the sim generates the data every mart conclusion is
+# reasoned from, so a silent break here is expensive and invisible.
+# --------------------------------------------------------------------------------------
+
+
+def _entry(title, brand, source, **kw):
+    return {"type": "item", "title": title, "brand": brand, "source": source, **kw}
+
+
+def test_ref_for_action_emits_a_structured_identity_not_a_bare_title():
+    from services.mart.harness.mart_sim import _ref_for_action
+
+    feed = {"feed": [_entry("Nautica Men's Crewneck T-Shirt", "Nautica", "macys.com")]}
+    assert _ref_for_action(feed, {"card_index": 0}) == {
+        "title": "Nautica Men's Crewneck T-Shirt",
+        "source": "macys.com",
+    }
+
+
+def test_ref_for_action_disambiguates_two_cards_of_one_brand():
+    """The whole point of C4. Under the old bare-title ref both taps still resolved, but a
+    brand-shaped ref would have tied; an identity ref cannot tie by construction."""
+    from services.mart.harness.mart import Mart
+    from services.mart.harness.mart_sim import _ref_for_action
+
+    feed = {
+        "feed": [
+            _entry("Nautica Linen Deck Short", "Nautica", "nautica.com"),
+            _entry("Nautica Crew Tee", "Nautica", "nautica.com"),
+        ]
+    }
+    m = Mart({"gender": "men"}, looks=[], with_taste=False)
+    m.feed = feed
+    for idx, expected in ((0, "Nautica Linen Deck Short"), (1, "Nautica Crew Tee")):
+        _kind, _terms, payload = m._resolve_card(_ref_for_action(feed, {"card_index": idx}))
+        assert payload["title"] == expected
+
+
+def test_ref_for_action_keeps_look_id_for_a_look_and_honours_an_explicit_card():
+    from services.mart.harness.mart_sim import _ref_for_action
+
+    looks = {"feed": [{"type": "look", "look_id": "old_money", "name": "Old Money"}]}
+    assert _ref_for_action(looks, {"card_index": 0}) == "old_money"
+    # an explicit literal still wins, so existing scripts are untouched
+    assert _ref_for_action(looks, {"card": "Filson"}) == "Filson"
+
+
+def test_ref_for_action_falls_back_when_the_entry_has_no_source():
+    from services.mart.harness.mart_sim import _ref_for_action
+
+    feed = {"feed": [_entry("Sourceless Tee", "Brand", "")]}
+    assert _ref_for_action(feed, {"card_index": 0}) == "Sourceless Tee"
+    assert _ref_for_action({"feed": []}, {"card_index": 0}) == ""

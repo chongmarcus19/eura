@@ -250,6 +250,14 @@ def test_row_to_feed_dict_matches_serpapi_shape():
     assert fd["immersive_token"] == ""  # retailer-link enrichment no-ops
     assert fd["extensions"] == ["Grey"]  # colors ride here for palette scoring
     assert fd["product_url"].startswith(TAYLOR_STITCH.store_url)
+    # R3 Pass C (C6): stock status existed on the row and was dropped at this boundary, so no
+    # candidate downstream could know whether it was still buyable.
+    assert fd["available"] == row["available"]
+
+
+def test_available_survives_when_the_row_lacks_it():
+    # Defensive: a row written before `available` was normalized carries no key -> None, not KeyError.
+    assert row_to_feed_dict({"brand": "X", "shopify_id": 1, "title": "T", "price_cents": 100})["available"] is None
 
 
 def test_feed_dict_priceless_is_empty_string():
