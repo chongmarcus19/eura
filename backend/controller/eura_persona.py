@@ -924,10 +924,16 @@ def get_system_prompt(
         # path THE TASTE emits taste_why, so the mandate would have her invent a SECOND, different
         # reason for the same opinion, and the two would not have to agree.
         #
-        # Gated on fork_active, NOT on whether this particular turn carries a verdict, because the
-        # fork prompt is deliberately turn-invariant (#392 §2) and a per-turn gate here would make
-        # the assembled prompt vary within the fork — the property that keeps the strip audit
-        # readable. Prod is untouched: with the flag off this fires exactly as it does today.
+        # Gated on fork_active, which is `flag on AND verdict present` — so this IS per-turn, and
+        # that is correct HERE even though the fork BODY is turn-invariant (#392 §2). The two are
+        # different surfaces: #392 constrains the assembled section body, while this is a TAIL
+        # injected afterwards, and the codebase's own tail-suppression predicate (fork_strips_tail)
+        # is defined on fork_active for exactly this reason.
+        #
+        # Per-turn is also the behaviour we want. No verdict means no reason has been worked out, so
+        # the mandate to state one is the only thing she has and it still fires. With a verdict, the
+        # taste why exists and the mandate would have her invent a competing one.
+        # Prod is untouched: with the flag off, fork_active is False and this fires exactly as today.
         _fork_reasoned = False
         try:
             from prompts.eura_coaching_fork import fork_active

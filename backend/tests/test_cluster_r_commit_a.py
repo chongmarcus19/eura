@@ -431,7 +431,12 @@ def test_the_stance_is_english_never_the_raw_enum():
 
     rendered = render_advisor_block(_artifact_dict(True))
     assert "stance:" in rendered
-    assert "register" not in rendered.lower()
+    # Assert the SCHEMA KEY never appears as a labelled field, not that the word "register" is
+    # absent — "register" is ordinary fashion vocabulary and THE READ emits it in real prose
+    # ("a register this far from his usual"), so a blanket ban would false-positive on live data.
+    assert "register:" not in rendered.lower()
+    # and the value is rendered as an instruction, never as a bare token
+    assert "stance: steer\n" not in rendered and not rendered.rstrip().endswith("stance: steer")
     # Marcus #522 must survive into the prompt, not just the schema comment
     agreeing = _artifact_dict(True)
     agreeing["fit_block"]["register"] = "agree"
