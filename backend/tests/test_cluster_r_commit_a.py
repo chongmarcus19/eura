@@ -477,3 +477,75 @@ def test_the_fit_prompt_forbids_steering_someone_back_to_their_lane():
     assert "`recognition`" in user
     # the old rule must be gone, not merely contradicted further down
     assert "diverges from his lane in a way worth steering on" not in user
+
+
+# --- commit B: the _OPINION_HOLD_22 gate, and the safety property it sits on -------------
+#
+# The existing byte-identity tests in test_fork_plumbing use a context with NO pushback and NO
+# conversation history, so _OPINION_HOLD_22 never fires in them and they CANNOT see this gate at
+# all. These carry a real pushback context so they can.
+
+_PUSHBACK_CTX = {
+    "transcript": "nah I'll keep the hoodie",
+    "modality": "text",
+    "recent_conversation": "Eura: You could try the blazer instead — want to?",
+}
+_A_VERDICT = {"artifact_id": "v", "verdict_block": {"verdict": {"judgment": "solid"}}}
+
+
+def _prompt(ctx):
+    import controller.eura_persona as ep
+
+    return ep.get_system_prompt("rating", "text", coaching_context=dict(ctx))
+
+
+def test_opinion_hold_still_fires_on_a_prod_pushback_turn(monkeypatch):
+    """Prod is untouched by Cluster R. If this stops firing, the strip leaked out of the fork and
+    every non-fork user lost opinion maintenance."""
+    for v in ("EURA_REASONED_COACHING", "EURA_COACHING_FORK_ENABLED"):
+        monkeypatch.delenv(v, raising=False)
+    assert "OPINION HOLD:" in _prompt(_PUSHBACK_CTX)
+
+
+def test_opinion_hold_is_suppressed_on_a_reasoned_pushback_turn(monkeypatch):
+    """The point of the gate: THE TASTE emitted taste_why, so the mandate to state a reason would
+    have her invent a SECOND one that need not agree with it."""
+    monkeypatch.setenv("EURA_REASONED_COACHING", "1")
+    assert "OPINION HOLD:" not in _prompt({**_PUSHBACK_CTX, "verdict": _A_VERDICT})
+
+
+def test_opinion_hold_still_fires_with_the_flag_on_but_NO_verdict(monkeypatch):
+    """The branch that makes the gate correct rather than merely convenient. fork_active is
+    `flag AND verdict_present`, so a flagged turn with no verdict is NOT reasoned — no reason has
+    been worked out, the mandate is all she has, and suppressing it there would leave her with
+    nothing to say. This is the case my first comment claimed did not exist."""
+    monkeypatch.setenv("EURA_REASONED_COACHING", "1")
+    assert "OPINION HOLD:" in _prompt(_PUSHBACK_CTX)
+
+
+def test_the_flag_off_prompt_is_byte_identical_on_a_pushback_turn(monkeypatch):
+    """THE fork safety property, exercised on the context the gate actually touches. The existing
+    byte-identity tests cannot fail on this gate because OPINION HOLD never fires in their fixture;
+    a regression here would ship a prod-visible prompt change under a fork-only commit."""
+    for v in ("EURA_REASONED_COACHING", "EURA_COACHING_FORK_ENABLED"):
+        monkeypatch.delenv(v, raising=False)
+    baseline = _prompt(_PUSHBACK_CTX)
+    assert _prompt({**_PUSHBACK_CTX, "verdict": _A_VERDICT}) == baseline, "verdict must be inert with the flag off"
+
+
+# --- commit B: the advisor's new lines must not raise on malformed payloads ---------------
+
+
+@pytest.mark.parametrize("junk", [{"a": 1}, ["steer"], 7, None, "", "STEER!!"])
+def test_the_new_advisor_lines_survive_a_malformed_payload(junk):
+    """verdict_artifacts holds rows written by an LLM. _clean() coerces non-strings to "" precisely
+    so a stray dict cannot leak braces into the coaching call; the stance lookup has to inherit that
+    rather than raise on .lower() or render a repr."""
+    from prompts.reasoner_advisor import render_advisor_block
+
+    art = _artifact_dict(True)
+    art["fit_block"]["register"] = junk
+    art["fit_block"]["taste_why"] = junk
+    art["verdict_block"]["mechanical_why"] = junk
+    out = render_advisor_block(art)  # must not raise
+    assert "{" not in out and "[" not in out, "a non-string payload leaked its repr into the prompt"
