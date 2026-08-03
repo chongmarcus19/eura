@@ -33,6 +33,21 @@ OccasionFit = Literal["on", "borderline", "off", "conditional"]
 FloorResolved = Literal["pass", "fail"]
 Aligned = Literal["on_lane", "adjacent", "off_lane"]
 FixSource = Literal["substitute_from_closet", "gap"]
+# Cluster R (#377 §2) — the reject-versus-steer gate, three branches by design:
+#   direct = B's occasion_floor resolved "fail". Taste-blind, B OWNS it, fires regardless of taste.
+#   steer  = floor passes AND there is an EXECUTION problem inside the outfit he chose. C owns it.
+#   agree  = floor passes AND it executes. Neither reject nor steer — and this branch is the whole
+#            point of there being three: agreement has to be a real answer she can reach, not the
+#            absence of an objection.
+#
+# MARCUS RULED (#522), and this SUPERSEDES #377's original wording of branch 2: a TASTE DIVERGENCE IS
+# NOT A STEER. #377 defined steer as "C finds a taste divergence worth steering on"; the product rule
+# is that Eura NEVER redirects someone back toward their lane. He can wear what he wants. Taste tells
+# her HOW to coach, not WHETHER the choice is allowed — same outfit, two profiles, different advice
+# and identical acceptance. So an off-lane outfit that EXECUTES is "agree", and the departure is
+# acknowledged through `recognition` ("this is different for you and it is working"), never through a
+# fix. Steer is reserved for execution problems INSIDE what he already picked.
+Register = Literal["direct", "steer", "agree"]
 PhrasingTier = Literal["reference", "hedge", "suggest"]
 PhaseName = Literal["perception", "verdict", "situation", "fit"]
 PhaseScope = Literal["mechanics", "taste", "brand"]
@@ -188,6 +203,11 @@ class VerdictBlock:
     verdict: VerdictInner
     aesthetic_note: str | None = None
     breaks: list[Break] = field(default_factory=list)  # [] is a FIRST-CLASS output
+    # Cluster R commit A (#377 §3): the MECHANICAL why — one clause naming the PHYSICAL mechanism
+    # behind this read. Taste-blind, like everything else B emits. Three coaching prompt sites
+    # currently tell the model to INVENT this ("generate your own reason from the actual pieces");
+    # emitting it first is what makes commit B's strip incapable of producing a confabulated reason.
+    mechanical_why: str = ""
     counterfactual_delta: CounterfactualDelta | None = None
     knowledge_fired: list[KnowledgeFired] = field(default_factory=list)  # mechanics-scoped
     knowledge_considered: int = 0
@@ -240,6 +260,19 @@ class FitBlock:
     enhancement: str | None = None  # fires ONLY when breaks == []
     recognition: str | None = None
     follow_up: FollowUpHint | None = None
+    # Cluster R commit A (#377 §3): the TASTE why — one clause, why the recommended direction suits
+    # THIS person over the alternative. What disagreement_register and _OPINION_HOLD_22 invent today.
+    taste_why: str = ""
+    # ...and the branch decision (#377 §2). `agree` is the one that matters: a two-branch rule
+    # teaches her to always have an objection, which is the nitpicking failure the doctrine warns
+    # about. Forced to "direct" at the join when B's floor fails — branch 1 is B's, not C's.
+    #
+    # ENDPOINT CAVEAT: only meaningful on `outfit_photo`. The `taste_fit` endpoint has NO verdict
+    # block and its prompt does not ask for either field, so both stay at their defaults there —
+    # register reads "agree" for every taste_fit artifact regardless of what she thinks. Cluster R is
+    # scoped to outfit coaching (#377), so that is out of scope rather than a bug; a consumer must
+    # gate on `artifact.endpoint` and not read a constant as a judgement.
+    register: Register = "agree"
     knowledge_fired: list[KnowledgeFired] = field(default_factory=list)  # taste + brand scoped
     knowledge_considered: int = 0
     min_score_applied: float = 0.0

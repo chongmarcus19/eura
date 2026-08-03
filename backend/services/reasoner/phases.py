@@ -196,6 +196,12 @@ async def _call_fit(system: str, user: str) -> tuple[dict[str, Any], PhaseRun]:
     if "direction_alignment" not in fit_block:
         raw = result.get("response", fit_block)
         raise ReasonerError(f"fit call did not return a fit_block: {str(raw)[:300]!r}")
+    # Cluster R commit A. Defaulting register to "agree" rather than "steer" is deliberate: a model
+    # that omits the field has told us nothing, and inventing an objection out of a missing value is
+    # exactly the nitpicking failure #377 §2 named.
+    fit_block.setdefault("taste_why", "")
+    if fit_block.get("register") not in ("direct", "steer", "agree"):
+        fit_block["register"] = "agree"
 
     phase_run = PhaseRun(
         phase="fit",

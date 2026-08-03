@@ -61,8 +61,8 @@ COLLAPSE_AB = False
 
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
 PERCEPTION_PROMPT_VERSION = "perc-1"
-VERDICT_PROMPT_VERSION = "verdict-3"  # +#467a occasion; +#468 dropped mechanics.evidence (latency)
-FIT_PROMPT_VERSION = "fit-2"  # #468 dropped consequence + direction_alignment.note (latency)
+VERDICT_PROMPT_VERSION = "verdict-4"  # +Cluster R A: mechanical_why (the causal WHY, additive)
+FIT_PROMPT_VERSION = "fit-3"  # +Cluster R A: taste_why + register (three-branch gate, additive)
 SITUATION_PROMPT_VERSION = "situation-3"  # + conversation context & context_used emit (board #476 (e))
 
 # ---------------------------------------------------------------------------

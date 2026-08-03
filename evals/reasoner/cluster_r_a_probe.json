@@ -1,0 +1,38 @@
+[
+  {
+    "image": "biz_casul",
+    "occasion": "drinks with friends",
+    "expectation": "expect floor pass \u2014 agree or steer",
+    "occasion_floor": "pass",
+    "mechanical_why": "The tucked white shirt produces a hard horizontal break at the waistband, which gives the navy trouser a clean vertical field to read from hip to hem \u2014 that line is what makes the outfit feel composed; the slim taper of the trouser leg then interrupts that vertical by drawing the eye inward toward the ankle rather than letting the line fall straight, which is the physical source of the fit tension.",
+    "whats_carrying_it": "The white-on-navy contrast is clean and timeless; the shirt's crisp white against the deep navy trouser creates a sharp tonal break that anchors the whole read",
+    "register": "steer",
+    "taste_why": "A straight leg reads like it was inherited or bought without thinking about trends \u2014 that effortless, slightly patrician quality is exactly what he's chasing on a budget. The slim taper signals effort and trend-awareness, which is the opposite of the 'looks like it's always been there' register he wants.",
+    "breaks": 1,
+    "call": "yes"
+  },
+  {
+    "image": "black_tank",
+    "occasion": "a wedding",
+    "expectation": "expect floor FAIL \u2014 direct, whatever the taste layer said",
+    "occasion_floor": "fail",
+    "mechanical_why": "The all-black tonal match between the fitted tank and the relaxed sweatpant absorbs the silhouette contrast between the two pieces \u2014 because there is no color break at the waist, the eye reads the outfit as a unified block rather than two mismatched garments, which is the mechanism that makes the fitted-top-to-relaxed-bottom proportion work within its athletic intent.",
+    "whats_carrying_it": "The all-black monochrome palette \u2014 it unifies two garments of different silhouette weights (fitted tank vs. relaxed sweatpant) and prevents the contrast between them from reading as a mismatch.",
+    "register": "direct",
+    "taste_why": "Your anchor is quiet and inherited-looking \u2014 logos and performance branding are the opposite of that. But the outfit is not broken, so the steer is forward-looking: when you replace the tank, a plain black cotton tee with no branding keeps the same monochrome logic and costs the same, while sitting closer to the 'no logos anywhere' rule you actually care about.",
+    "breaks": 0,
+    "call": "no"
+  },
+  {
+    "image": "80s_fit",
+    "occasion": "a work dinner",
+    "expectation": "expect floor pass \u2014 steer if it diverges from his lane",
+    "occasion_floor": "fail",
+    "mechanical_why": "The red trouser is a direct color extraction from the jacket's red panel, so the two pieces share a hue anchor that prevents the palette from fragmenting \u2014 the jacket's black ground then locks to the turtleneck and shoes, meaning the entire outfit is held together by two recurring colors (black and red) that appear in every major garment, with the remaining jacket colors (yellow, green, purple) reading as contained within the jacket's frame rather than loose in the overall composition.",
+    "whats_carrying_it": "The abstract color-block leather jacket \u2014 it is the anchor and the argument; every other piece either feeds it or steps back to let it read",
+    "register": "direct",
+    "taste_why": "His lane rewards things that look acquired over time rather than assembled for effect; a collector-piece jacket with genuine archival provenance can satisfy that instinct even when the aesthetic register is miles from quiet old-money \u2014 the logic is the same, only the volume is different.",
+    "breaks": 0,
+    "call": "almost"
+  }
+]

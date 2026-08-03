@@ -919,7 +919,34 @@ def get_system_prompt(
         # turn-specific directive.
         _eura_prior = _eura_turns(_recent)
         _user_msg_22 = (coaching_context or {}).get("transcript") or ""
-        if _eura_prior and has_pushback_pattern(_user_msg_22) and has_suggestion_language(_eura_prior[-1]):
+        # Cluster R commit B: this mandate — "state why your original pick was stronger before moving
+        # on" — is the third site that asks her to compose a reason from nothing. On the reasoned
+        # path THE TASTE emits taste_why, so the mandate would have her invent a SECOND, different
+        # reason for the same opinion, and the two would not have to agree.
+        #
+        # Gated on fork_active, which is `flag on AND verdict present` — so this IS per-turn, and
+        # that is correct HERE even though the fork BODY is turn-invariant (#392 §2). The two are
+        # different surfaces: #392 constrains the assembled section body, while this is a TAIL
+        # injected afterwards, and the codebase's own tail-suppression predicate (fork_strips_tail)
+        # is defined on fork_active for exactly this reason.
+        #
+        # Per-turn is also the behaviour we want. No verdict means no reason has been worked out, so
+        # the mandate to state one is the only thing she has and it still fires. With a verdict, the
+        # taste why exists and the mandate would have her invent a competing one.
+        # Prod is untouched: with the flag off, fork_active is False and this fires exactly as today.
+        _fork_reasoned = False
+        try:
+            from prompts.eura_coaching_fork import fork_active
+
+            _fork_reasoned = fork_active(coaching_context or {})
+        except Exception:
+            pass  # a broken import must never silently change prompt assembly
+        if (
+            not _fork_reasoned
+            and _eura_prior
+            and has_pushback_pattern(_user_msg_22)
+            and has_suggestion_language(_eura_prior[-1])
+        ):
             prompt = prompt.replace("User said:", _OPINION_HOLD_22 + "\n\n" + "User said:", 1)
             try:  # instrument fire rate — matches the [WEATHER_16_1] idiom above
                 import logging as _logging
