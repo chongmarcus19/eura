@@ -2272,3 +2272,292 @@ class TestReviewTasteIdentity:
         host.llm_client.analyze_with_text_async.return_value = "not a dict"
         result = await host._review_taste_identity("u1", 5)
         assert result is None
+
+
+# ---------------------------------------------------------------------------
+# R3 Pass D (P-D10) — formation was not reading taste_signals.
+# ---------------------------------------------------------------------------
+
+
+def test_formation_prompt_receives_taste_signals():
+    """The defect, pinned. Measured on a real session: `preference_facts: []` while
+    `taste_signals` held five signals all saying minimalist. Every taste-bearing field the
+    formation prompt rendered was empty, so the identity it synthesized went generic and the
+    tags resolved to the junk-drawer tag — neither a model failure, just the only answer that
+    record supported."""
+    from controller.taste_context import _build_identity_extraction_prompt
+
+    row = {
+        "occasion": None,
+        "outcome": None,
+        "preference_facts": [],
+        "life_facts": [],
+        "what_worked": [],
+        "taste_signals": [
+            {"signal": "prefers clean lines and neutral palette", "direction": "positive"},
+            {"signal": "prefers understated styles", "direction": "positive"},
+        ],
+    }
+    prompt = _build_identity_extraction_prompt([row], [], None, 1)
+    assert "prefers clean lines and neutral palette" in prompt
+    assert "prefers understated styles" in prompt
+
+
+def test_negative_signals_keep_their_direction_and_are_not_inverted():
+    """Direction is load-bearing. The distiller folds soft rejections into `taste_signals` as
+    negatives, so a naive join would render "dislikes flashy" as something a model reads as a
+    preference FOR flashy — an inversion worse than the starved prompt this fixes."""
+    from controller.taste_context import _build_identity_extraction_prompt, _fmt_taste_signals
+
+    signals = [
+        {"signal": "dislikes flashy or try-hard styles", "direction": "negative"},
+        # Both encodings coexist in real rows: a positive preference for an ABSENCE.
+        {"signal": "prefers no logos or loud colors", "direction": "positive"},
+    ]
+    rendered = _fmt_taste_signals(signals)
+    assert rendered == ("dislikes flashy or try-hard styles (negative); prefers no logos or loud colors (positive)")
+    prompt = _build_identity_extraction_prompt(
+        [
+            {
+                "occasion": None,
+                "outcome": None,
+                "preference_facts": [],
+                "life_facts": [],
+                "what_worked": [],
+                "taste_signals": signals,
+            }
+        ],
+        [],
+        None,
+        1,
+    )
+    assert "dislikes flashy or try-hard styles (negative)" in prompt
+
+
+def test_both_identity_prompts_render_taste_signals_through_one_function():
+    """Formation and review read the same column; two hand-written joins is how they would come
+    to describe it differently, and the difference that matters is direction."""
+    from controller.taste_context import _build_identity_review_prompt, _fmt_taste_signals
+
+    signals = [{"signal": "dislikes oversized tops", "direction": "negative"}]
+    review = _build_identity_review_prompt(
+        {"synthesized_anchor": "x", "user_phrasing": []},
+        [{"session_id": "s1", "taste_signals": signals, "preference_facts": []}],
+    )
+    assert _fmt_taste_signals(signals) in review
+
+
+def test_malformed_taste_signals_never_raise():
+    """This runs inside `_extract_taste_identity`, whose whole contract is graceful degradation.
+    A bad row must render as nothing, not take the identity write down with it."""
+    from controller.taste_context import _fmt_taste_signals
+
+    assert _fmt_taste_signals(None) == ""
+    assert _fmt_taste_signals("not a list") == ""
+    assert _fmt_taste_signals([{"signal": ""}, {}, None]) == ""
+    assert _fmt_taste_signals(["bare string"]) == "bare string"
+    assert _fmt_taste_signals([{"signal": "no direction given"}]) == "no direction given"
+
+
+# ---------------------------------------------------------------------------
+# R3 Pass D (P-D1) — the resolved-tag round trip. `upsert_taste_identity` rebuilds
+# `merged` from an explicit key list, so a key missing from either branch is ERASED on
+# the next write, silently. That is the trap these pin.
+# ---------------------------------------------------------------------------
+
+
+class TestResolvedTasteTagsRoundTrip:
+    """Borrows TestUpsertMixedPolicy's fake-connection harness by DELEGATION, not inheritance —
+    subclassing re-runs all 13 of its tests under a second name for no added coverage."""
+
+    _h = TestUpsertMixedPolicy()
+
+    def _mk_db(self, existing):
+        return self._h._mk_db(existing)
+
+    def _payload(self, captured):
+        return self._h._payload(captured)
+
+    def test_tags_survive_a_write(self):
+        db, captured = self._mk_db(None)
+        db.upsert_taste_identity(
+            "u1",
+            {
+                "synthesized_anchor": "a",
+                "user_phrasing": ["x"],
+                "confidence": 0.85,
+                "resolved_taste_tags": ["minimalist", "classic"],
+                "tag_confidence": 0.8,
+            },
+        )
+        got = self._payload(captured)
+        assert got["resolved_taste_tags"] == ["minimalist", "classic"]
+        assert got["tag_confidence"] == 0.8
+
+    def test_tags_are_preserved_not_erased_by_a_lower_confidence_write(self):
+        """THE TRAP. The preserve branch rebuilds `merged` from scratch; a key absent there is
+        wiped on every weaker write, which would look like the resolver silently regressing."""
+        existing = {
+            "synthesized_anchor": "strong",
+            "confidence": 0.85,
+            "resolved_taste_tags": ["minimalist"],
+            "tag_confidence": 0.8,
+        }
+        db, captured = self._mk_db(existing)
+        db.upsert_taste_identity("u1", {"synthesized_anchor": "weak", "confidence": 0.40})
+        got = self._payload(captured)
+        assert got["synthesized_anchor"] == "strong"  # the existing monotonic guard
+        assert got["resolved_taste_tags"] == ["minimalist"]  # ...and the tags rode with it
+        assert got["tag_confidence"] == 0.8
+
+    def test_a_legacy_identity_without_tags_does_not_crash_or_invent_them(self):
+        """Every row written before P-D1 has neither key. The gate reads that as no resolution
+        and answers with the Constraint 3 fallback, so `None` must survive as `None`."""
+        db, captured = self._mk_db({"synthesized_anchor": "legacy", "confidence": 0.7})
+        db.upsert_taste_identity("u1", {"synthesized_anchor": "legacy2", "confidence": 0.9})
+        got = self._payload(captured)
+        assert got["resolved_taste_tags"] is None
+        assert got["tag_confidence"] is None
+
+
+class TestCleanTasteTags:
+    """Code owns the vocabulary check, never the model — a tag outside the graph cannot open a
+    gate keyed on the graph, so admitting one stores a value guaranteed to match nothing while
+    reading downstream as a successful resolution."""
+
+    def test_validates_dedupes_and_case_folds(self):
+        from controller.taste_context import _clean_taste_tags
+
+        tags, conf = _clean_taste_tags(
+            {"resolved_taste_tags": ["Minimalist", "classic", "minimalist"], "tag_confidence": 0.8}
+        )
+        assert tags == ["minimalist", "classic"]
+        assert conf == 0.8
+
+    def test_drops_invented_tags_and_zeroes_confidence_when_nothing_survives(self):
+        from controller.taste_context import _clean_taste_tags
+
+        # "techwear" is the Kai case: a real aesthetic, not a graph tag.
+        assert _clean_taste_tags({"resolved_taste_tags": ["techwear"], "tag_confidence": 0.9}) == ([], 0.0)
+
+    def test_garbage_never_raises(self):
+        from controller.taste_context import _clean_taste_tags
+
+        # Runs inside `_extract_taste_identity`, whose contract is graceful degradation.
+        for bad in ({}, {"resolved_taste_tags": "nope", "tag_confidence": "x"}, {"resolved_taste_tags": [1, None]}):
+            assert _clean_taste_tags(bad) == ([], 0.0)
+
+    def test_caps_at_four(self):
+        from controller.taste_context import _clean_taste_tags
+
+        allten = ["classic", "casual-default", "streetwear", "creative", "workwear", "outdoor", "minimalist"]
+        tags, _ = _clean_taste_tags({"resolved_taste_tags": allten, "tag_confidence": 0.9})
+        assert len(tags) == 4  # a gate opened on everything is not a gate
+
+
+class TestTasteVocabulary:
+    def test_falls_back_to_the_known_ten_never_to_empty(self, monkeypatch):
+        """An empty vocabulary would make the validator reject EVERY tag — P-D1 through a new
+        door, and silent."""
+        from services.fashion import brand_graph
+
+        monkeypatch.setattr(brand_graph, "get_brand_graph", lambda: (_ for _ in ()).throw(RuntimeError("no graph")))
+        vocab = brand_graph.taste_direction_vocabulary()
+        assert "minimalist" in vocab and "streetwear" in vocab
+        assert len(vocab) == 10
+
+    def test_agrees_with_the_gate_s_own_tag_set(self):
+        """Two definitions of one vocabulary drift; `brand_gate._GRAPH_TAGS` is left alone because
+        it sits on the frozen A/B path, so this pins them together instead."""
+        from services.fashion.brand_graph import taste_direction_vocabulary
+        from services.mart.harness.brand_gate import _GRAPH_TAGS
+
+        assert set(taste_direction_vocabulary()) == _GRAPH_TAGS
+
+
+class TestReviewResolvesTagsEachCycle:
+    """R3 Pass D (P-D1). Tags re-resolve on every review rather than freezing at session 3, and
+    how they combine mirrors what each branch does to the ANCHOR — a facet added keeps what was
+    there, a direction replaced does not."""
+
+    def _host(self, existing_identity, signal_rows):
+        return TestReviewTasteIdentity()._host(existing_identity, signal_rows)
+
+    _EXISTING = {
+        "synthesized_anchor": "preppy",
+        "confidence": 0.65,
+        "set_at_session": 3,
+        "resolved_taste_tags": ["prep"],
+        "tag_confidence": 0.6,
+    }
+    _ROWS = [{"session_id": "s4", "taste_signals": [{"signal": "leaning workwear", "direction": "positive"}]}]
+
+    @pytest.mark.asyncio
+    async def test_confirm_unions_rather_than_replacing(self):
+        """A tag earned earlier is not un-earned by a later session that simply did not
+        re-evidence it — the same reasoning that makes user_phrasing accumulate."""
+        host = self._host(self._EXISTING, self._ROWS)
+        host.llm_client.analyze_with_text_async.return_value = {
+            "change_type": "confirm",
+            "change_summary": "steady",
+            "evidence_session_ids": [],
+            "resolved_taste_tags": ["classic"],
+            "tag_confidence": 0.9,
+        }
+        result = await host._review_taste_identity("u1", 5)
+        assert result["resolved_taste_tags"] == ["prep", "classic"]
+        assert result["tag_confidence"] == 0.9  # the stronger of the two
+
+    @pytest.mark.asyncio
+    async def test_accepted_drift_replaces_the_tag_set_with_the_anchor(self):
+        """The anchor was just rewritten. Carrying the old direction's tags forward would keep
+        steering the feed at the taste the user demonstrably moved away from."""
+        host = self._host(self._EXISTING, self._ROWS)
+        host.llm_client.analyze_with_text_async.return_value = {
+            "change_type": "drift",
+            "change_summary": "moved to workwear",
+            "divergent_direction": "workwear",
+            "evidence_session_ids": ["s4", "s5"],
+            "updated_identity": {"synthesized_anchor": "workwear-leaning"},
+            "resolved_taste_tags": ["workwear"],
+            "tag_confidence": 0.75,
+        }
+        host._fetch_signals_since_identity_set = MagicMock(
+            return_value=[{"session_id": "s4", "taste_signals": []}, {"session_id": "s5", "taste_signals": []}]
+        )
+        result = await host._review_taste_identity("u1", 5)
+        assert result["change_type"] == "drift"
+        assert result["resolved_taste_tags"] == ["workwear"]  # replaced, not unioned
+        assert result["tag_confidence"] == 0.75
+
+    @pytest.mark.asyncio
+    async def test_blocked_drift_leaves_tags_alone_exactly_as_it_leaves_the_anchor(self):
+        """A single-session experiment rewrites nothing. Tags must follow the anchor's rule or a
+        one-off would re-steer the feed while the anchor correctly refused to move."""
+        host = self._host(self._EXISTING, self._ROWS)  # ONE evidence session -> two-strike blocks
+        host.llm_client.analyze_with_text_async.return_value = {
+            "change_type": "drift",
+            "change_summary": "maybe workwear",
+            "divergent_direction": "workwear",
+            "evidence_session_ids": ["s4"],
+            "updated_identity": {"synthesized_anchor": "workwear-leaning"},
+            "resolved_taste_tags": ["workwear"],
+            "tag_confidence": 0.9,
+        }
+        result = await host._review_taste_identity("u1", 5)
+        assert result["change_type"] == "experiment"
+        assert result["synthesized_anchor"] == "preppy"  # unchanged, the existing rule
+        assert result["resolved_taste_tags"] == ["prep"]  # ...and the tags held with it
+        assert result["tag_confidence"] == 0.6
+
+    @pytest.mark.asyncio
+    async def test_a_review_that_resolves_nothing_does_not_wipe_existing_tags(self):
+        """The model returning no tags is not evidence the user lost their taste."""
+        host = self._host(self._EXISTING, self._ROWS)
+        host.llm_client.analyze_with_text_async.return_value = {
+            "change_type": "confirm",
+            "change_summary": "steady",
+            "evidence_session_ids": [],
+        }
+        result = await host._review_taste_identity("u1", 5)
+        assert result["resolved_taste_tags"] == ["prep"]

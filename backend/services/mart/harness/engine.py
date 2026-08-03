@@ -1093,7 +1093,17 @@ def run_spec_through_engine(
     # (incl. the locked frozen fixtures, where an empty call simply misses) byte-identical;
     # the voice path passes requery_below=3 to also backfill 1-2 item results (board P2/P6).
     # The brand_match config has its own attribution-driven requery -> skip.
-    if brands and not cfg.brand_match and len(products) < requery_below and allow_requery:
+    # R3 Pass D (P-D5): count SERPAPI rows only. The threshold asks "did the vouched-brand query
+    # come back thin", and locally-injected rows are not an answer to that question — they were
+    # never searched for. Counting them let 1+ surviving local rows hold a ZERO-result gated
+    # SerpAPI call above the threshold and SUPPRESS this fallback entirely, so the need shipped on
+    # at most 4 local candidates instead of a full open-web pull — straight onto the pool-depth
+    # cliff Pass C named as the real fill ceiling. Dormant until P-D1 opened the gate; live now,
+    # which is why the two ship together.
+    from services.shopify.feed_hook import is_local_product  # local import: same convention as brand_gate above
+
+    _serp_count = sum(1 for p in products if not is_local_product(p))
+    if brands and not cfg.brand_match and _serp_count < requery_below and allow_requery:
         thin = bool(products)  # distinguish a thin (1-2) backfill from a genuine empty
         q_fb = _gender_query(spec.query, gender)
         raw2 = search_fn(q_fb, None, cfg.max_results, 0, max_price=cap) or []

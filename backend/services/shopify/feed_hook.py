@@ -37,6 +37,24 @@ def is_enabled() -> bool:
     return bool(getattr(config, "SHOPIFY_LOCAL_INDEX_ENABLED", False))
 
 
+# Local rows are minted with this `product_id` prefix (normalize.row_to_feed_dict). It is the
+# only provenance marker a candidate carries once merged into the engine's pool.
+_LOCAL_ID_PREFIX = "shopify_"
+
+
+def is_local_product(p: Any) -> bool:
+    """True when `p` (a Product object or a raw dict) came from the local index.
+
+    R3 Pass D (P-D5). ONE definition, deliberately: this test was written by hand in
+    `runner.py` and P-D5 needed a second site in `engine.py`, which is exactly the
+    producer/consumer pair that drifts — one side changes the prefix, the other keeps matching
+    the old one, and the mismatch reads as "no local rows" rather than as an error. Same class as
+    the brand-set bug 02ae1b77 fixed.
+    """
+    pid = p.get("product_id") if isinstance(p, dict) else getattr(p, "product_id", "")
+    return str(pid or "").startswith(_LOCAL_ID_PREFIX)
+
+
 # Merge policy — which source LEADS the merged list, chosen EXPLICITLY per surface (CD board id
 # 37), never inferred from spec_id shape. Because ties are near-universal (74% measured) and the
 # engine's final tiebreak is list index, the leader wins the pick, so this is a policy, not a knob.
@@ -91,16 +109,27 @@ def augment_search_fn(
     def _augmented(query, brands, max_results, offset=0, *, max_price=None, **kwargs):
         rows = base_fn(query, brands, max_results, offset, max_price=max_price, **kwargs) or []
         budget = min([b for b in (ceiling, max_price) if b is not None], default=None)
+        # R3 Pass D (P-D2): the counters sub-dict IS the trace. `query_local_products` accumulates
+        # matched / lane_gated / tier straight onto it, so the WHY travels with the WHAT instead of
+        # living in a second structure that could drift out of step with `injected`.
+        c = counters.setdefault("shopify_local", {"injected": 0}) if counters is not None else None
         try:
-            local = query_local_products(spec, gender=gender, max_price=budget, limit=_INJECT_CAP)
+            local = query_local_products(spec, gender=gender, max_price=budget, limit=_INJECT_CAP, trace=c)
         except Exception as e:  # additive path — never break search on a local error
             logger.warning("shopify_local injection failed (skipping): %s", e)
+            # R3 Pass D (P-D2). The swallow STAYS — local is additive and must never break search
+            # — but it no longer swallows silently. This handler catches programming errors as
+            # readily as transient ones (it caught a signature mismatch during this very change,
+            # and turned it into a clean-looking `injected: 0`), which is the same
+            # indistinguishable-zero that let P-D1 run for a round. A failed injection and an
+            # empty index now say different things on the report.
+            if c is not None:
+                c["error"] = type(e).__name__
             local = []
         # Instrumentation (spec §11): record injected (0 when nothing matched) BEFORE the early
         # return, so every need that runs the wrap reports a uniform {injected, survived} shape —
         # the runner always sets survived (CD board id 18, defect 7).
-        if counters is not None:
-            c = counters.setdefault("shopify_local", {"injected": 0})
+        if c is not None:
             c["injected"] = c.get("injected", 0) + len(local)
         if not local:
             return rows

@@ -35,7 +35,13 @@ def _norm(s: Any) -> str:
     return _PUNCT.sub("", str(s or "").lower())
 
 
-def select_looks_for_taste(looks: list[Any], taste_identity: str, *, limit: int = MART_LOOK_CANDIDATES) -> list[Any]:
+def select_looks_for_taste(
+    looks: list[Any],
+    taste_identity: str,
+    *,
+    limit: int = MART_LOOK_CANDIDATES,
+    tags: list[str] | None = None,
+) -> list[Any]:
     """Pick the candidate looks that match the user's stated taste.
 
     WHY THIS EXISTS: `assemble_blend` ranks looks by `mart_signals.toward/away` — which are EMPTY
@@ -51,18 +57,51 @@ def select_looks_for_taste(looks: list[Any], taste_identity: str, *, limit: int 
     knowledge layer's taste vocabulary when that lands.
 
     No match (or no taste) -> fall back to ALL looks, so a user with an unrecognized taste string
-    still gets a look rather than a silently look-less drop."""
+    still gets a look rather than a silently look-less drop.
+
+    R3 Pass D (P-D9): `tags` — the user's resolved brand-graph taste tags — are consulted FIRST,
+    matched against the look's `taste_lane`. The lexical string match stays underneath as the
+    fallback, for the same reason the lane gate keeps its tier 2: the roster resolves through it
+    today and dropping it would move every prior measurement.
+
+    WHY: the string match is the SAME mechanism P-D1 fixed one layer down — lexically matching a
+    user's natural-language taste against a fixed vocabulary, and falling back to everything for
+    anyone who does not phrase their taste in it. Measured: jules ("intentional simplicity —
+    taste without announcement") matched no look name, fell back to ALL, and the `limit` cap then
+    truncated `minimalist_smart_casual` — the correct look, which sorts fourth — out of the
+    candidate list BEFORE ranking ever ran. The remaining three then ordered by set_coherence,
+    which is taste-agnostic, and a streetwear look won on grader quality alone. That is precisely
+    the failure this function's own docstring says it exists to prevent, reappearing through the
+    fallback.
+
+    THE CAP IS NOT REMOVED, THE ORDER IS FIXED. Tag matches lead the candidate list, so a look
+    that sorted fourth now survives the cut; the cap still bounds the resolve cost at `limit`,
+    which is what it is for. Removing the truncation instead would grow the resolved-candidate
+    count and change the cost profile for every persona, including the ones that are already
+    correct.
+
+    Byte-identical when `tags` is absent or matches nothing: the tag pass contributes an empty
+    list and the lexical result is returned exactly as before."""
     if not looks:
         return []
+
+    def _lane_of(lk: Any) -> str:
+        return _norm(getattr(lk, "taste_lane", ""))
+
+    # Tier 1 — resolved tags against the look's LANE only, not its id/name. A lane is the look's
+    # own taste claim; ids and names carry incidental words ("fall", "weekend") that would match
+    # a tag by accident.
+    wanted = {_norm(t) for t in (tags or []) if isinstance(t, str) and _norm(t)}
+    tag_matched = [lk for lk in looks if wanted and any(t in _lane_of(lk) for t in wanted)]
+
     tokens = [n for t in _WORD.split(str(taste_identity or "").lower()) if len(n := _norm(t)) >= 3]
-    if not tokens:
-        return looks[:limit]
 
     def _matches(lk: Any) -> bool:
         text = "".join(_norm(getattr(lk, k, "")) for k in ("taste_lane", "look_id", "name"))
         return any(t in text for t in tokens)
 
-    matched = [lk for lk in looks if _matches(lk)]
+    lexical = [lk for lk in looks if _matches(lk)] if tokens else []
+    matched = tag_matched + [lk for lk in lexical if lk not in tag_matched]
     return (matched or looks)[:limit]
 
 
@@ -108,7 +147,15 @@ def build_mart(
             profile = {**profile, "calendar_season": season}
 
     if looks is None:
-        looks = select_looks_for_taste(get_look_set(MART_LOOK_SET), profile.get("taste_identity", ""))
+        # R3 Pass D (P-D9): the resolved tags reach look SELECTION here. They already reached look
+        # RESOLUTION (roles fill from the tag-gated item pool), which is why Richard's look
+        # improved without this — but selection itself was still purely lexical, so a user whose
+        # taste string matches no look name never got the right look into the candidate list.
+        looks = select_looks_for_taste(
+            get_look_set(MART_LOOK_SET),
+            profile.get("taste_identity", ""),
+            tags=profile.get("resolved_taste_tags"),
+        )
     return Mart(
         profile,
         looks=looks,

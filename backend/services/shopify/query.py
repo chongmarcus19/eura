@@ -43,10 +43,34 @@ def query_local_products(
     gender: str | None = None,
     max_price: float | None = None,
     limit: int = _DEFAULT_LIMIT,
+    trace: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Local candidates for `spec`, in SerpAPI dict shape. [] on no-match / any error."""
+    """Local candidates for `spec`, in SerpAPI dict shape. [] on no-match / any error.
+
+    `trace` (R3 Pass D, P-D2) accumulates WHY this need injected what it did. Optional and
+    additive — every existing caller is unchanged, and with it absent this function behaves
+    byte-identically.
+
+    It exists because `injected: 0` has three completely different causes that were one number:
+    the need names no garment, the index holds nothing matching, or the LANE GATE dropped rows
+    that existed. Pass D found the third one running on every Richard need for a full round, and
+    nothing on the report could tell it from the second. `matched` is what the SQL found before
+    the gate; `lane_gated` is what the gate took.
+
+    WHAT `matched` IS, EXACTLY, because it is a depth reading and reads as a volume one (CD, id 8).
+    It is POST budget-ceiling, gender, category and explicit-colour — every one of those is a SQL
+    predicate above. It is PRE lane-gate, PRE colorway-dedup and PRE the caller's `limit`, so it
+    is NOT a count of injectable products: colorway variants of one product each count, and only
+    `_INJECT_CAP` distinct products per need can ever enter the pool regardless. Measured on
+    Richard, 676 matched rows collapse to 389 distinct products, of which at most 4 per need are
+    injected. It is also FLOORED by `_SQL_FETCH_CAP` — a need that saturates reports 200 and means
+    "at least 200". So a large `matched` says the pool behind those few slots is DEEP (the injected
+    ones were selected, not scraped together); it does not say that many products were lost.
+    """
     category = canonical_garment(getattr(spec, "query", "") or "")
     if not category:
+        # No garment family — a real cause of injected:0, and distinct from an empty index.
+        _bump(trace, "no_garment_key", 1)
         return []  # no garment family to match — don't inject an untargeted dump
 
     where = ["available = TRUE", "canonical_category = %s"]
@@ -82,33 +106,128 @@ def query_local_products(
         logger.warning("query_local_products failed (returning []): %s", e)
         return []
 
-    rows = _lane_gate(rows, spec)
+    _bump(trace, "matched", len(rows))
+    rows = _lane_gate(rows, spec, trace=trace)
     return [row_to_feed_dict(r) for r in _dedup_colorways(rows, limit)]
 
 
-def _lane_gate(rows: list[dict[str, Any]], spec: Any) -> list[dict[str, Any]]:
-    """CD board id 43 (fork A): keep only local rows whose brand's taste_directions overlap the
-    persona's taste lane. Off (default) -> pass through, so the flag flip is a pure add. On -> a
-    persona whose taste resolves to NO graph tag (e.g. a taste vocabulary the aesthetic aliases
-    don't cover, or a lane the index doesn't serve like techwear) gets [] rather than a forced
-    off-lane dump — the conservative anti-regression default, since in_graph would otherwise float
-    any vouched brand to the top regardless of fit."""
+def _bump(trace: dict[str, Any] | None, key: str, amount: int) -> None:
+    """Accumulate a counter on the optional trace. Accumulates rather than assigns because the
+    engine's requery fallbacks call the wrapped search_fn a SECOND time for the same need, and a
+    per-need total that silently reflected only the last call would be a worse instrument than
+    none. No-op when `trace` is None."""
+    if trace is not None:
+        trace[key] = trace.get(key, 0) + amount
+
+
+TAG_CONFIDENCE_FLOOR = 0.5
+"""Below this, `resolved_taste_tags` is treated as no resolution and the gate falls through.
+
+PROVISIONAL, and instrumented rather than inherited (CD review M2). 0.5 is migration 032's
+PROMPT-INCLUSION threshold, which is a different job from a retrieval gate — reused as a starting
+value only. `tag_confidence` rides on the per-need trace so the number can be re-set from the
+observed distribution instead of from precedent.
+"""
+
+
+def _lane_gate(rows: list[dict[str, Any]], spec: Any, *, trace: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Keep only local rows whose brand's taste_directions overlap the user's taste lane.
+
+    THREE TIERS, worst-last (R3 Pass D, P-D1 — ratified design, DESIGN_LOG entry 3):
+
+      1. `tags`        pre-resolved `resolved_taste_tags` from the extraction, at or above
+                       TAG_CONFIDENCE_FLOOR. Resolution happens where the evidence is (what the
+                       user said, showed, saved and rejected), not here against a string.
+      2. `parse_taste` the R2 substring matcher over the natural-language identity. SCAFFOLDING
+                       WITH AN EXIT — see the removal condition below.
+      3. `none`        no lane resolved -> NO LANE RESTRICTION (Constraint 3).
+
+    TIER 3 IS THE FIX. It used to return `[]`, and that one line is what made the local index
+    inert on every Richard need for a full round: his taste resolves to no graph tag, so the gate
+    discarded 545 matching rows per drop and the feed could not tell that from an empty index.
+    Failing OPEN is correct here and the asymmetry is deliberate — every brand in this index is
+    founder-vouched by construction, so unfiltered local supply is still better than the
+    mass-retail open web sitting beside it, and silence is the worst available outcome for the
+    user the index exists to serve. It also covers the genuinely uncovered lane (techwear, Kai):
+    no amount of resolution creates supply that isn't there, so restricting adds nothing.
+
+    Off (flag) -> pass through unchanged, so the flag flip stays a pure add.
+
+    TIER 2'S REMOVAL CONDITION, stated so it does not become permanent by default (CD review M1):
+    it exists ONLY to hold byte-identical comparability with Phase 1, both Pass B validations and
+    Pass C RUN 2, whose personas resolve through it. Delete it once every roster persona carries
+    `resolved_taste_tags` and a re-baseline run has been taken. Keeping it is not free — it is the
+    matcher that produced P-D1, and while it is here the roster keeps being validated through it.
+    """
     import utils.config as config
 
     if not getattr(config, "SHOPIFY_LANE_GATE_ENABLED", False):
+        _set_tier(trace, "off")
         return rows
+
+    uc = getattr(spec, "user_context", None) or {}
+    toward, tier = _resolve_lane(uc, trace=trace)
+    _set_tier(trace, tier)
+
+    if not toward:
+        # Constraint 3 — degrade to gender + budget + category, which the SQL above already
+        # applied. `lane_unresolved` still fires: it is the P-D1 signal and it is still worth
+        # seeing, but it now marks a FALLBACK rather than a zeroing. Nothing is gated, so
+        # `lane_gated` stays 0 and the two counters cannot be confused.
+        if trace is not None and rows:
+            trace["lane_unresolved"] = True
+        return rows
+
+    bmap = _brand_taste_map()
+    # ANY-OF over the tag union (Constraint 1). A user is not one aesthetic, and the per-need
+    # taste rerank still sorts within whatever this admits — so a wider gate buys wider supply at
+    # the same relevance, not worse relevance.
+    kept = [r for r in rows if (bmap.get((r.get("brand") or "").strip().lower(), set()) & toward)]
+    _bump(trace, "lane_gated", len(rows) - len(kept))
+    return kept
+
+
+def _resolve_lane(uc: dict[str, Any], *, trace: dict[str, Any] | None = None) -> tuple[set[str], str]:
+    """Resolve the user's lane to graph tags, returning (tags, tier). See `_lane_gate`."""
+    from services.fashion.brand_graph import taste_direction_vocabulary
+
+    vocab = set(taste_direction_vocabulary())
+    raw = uc.get("resolved_taste_tags")
+    if isinstance(raw, (list, tuple, set)):
+        # Re-validated HERE as well as at write time, because this dict reaches us from the
+        # harness and the REST door too, not only from a row `_clean_taste_tags` wrote.
+        tags = {t.strip().lower() for t in raw if isinstance(t, str)} & vocab
+        conf = uc.get("tag_confidence")
+        conf = float(conf) if isinstance(conf, (int, float)) else 1.0
+        if trace is not None and tags:
+            trace["tag_confidence"] = conf
+            # WHICH tags, not just that there were some. `tier: tags` says the resolver ran; it
+            # cannot say whether it ran CORRECTLY, and picking the right tags is the entire fix.
+            # An instrument that cannot show the resolution cannot certify the resolver — the
+            # same class as the counters P-D2 rendered and the `lane_zeroed` name P-D1 killed.
+            trace["tags"] = sorted(tags)
+        if tags and conf >= TAG_CONFIDENCE_FLOOR:
+            return tags, "tags"
 
     from services.mart.harness.brand_gate import _parse_taste
 
-    uc = getattr(spec, "user_context", None) or {}
-    toward = _parse_taste(uc.get("taste_identity") or "")
-    if not toward:
-        # No confirmable taste lane -> don't force local. Zeroes techwear/unresolved personas.
-        return []
+    parsed = _parse_taste(uc.get("taste_identity") or "")
+    return (parsed, "parse_taste") if parsed else (set(), "none")
 
-    bmap = _brand_taste_map()
-    kept = [r for r in rows if (bmap.get((r.get("brand") or "").strip().lower(), set()) & toward)]
-    return kept
+
+# Tier precedence for the per-need read, worst-last: a need whose gate resolved on one search
+# call and fell through on the requery is reported at its WEAKER tier, because the weaker one is
+# the finding. `off` never competes — the flag is per-run, not per-call.
+_TIER_RANK = {"off": 0, "tags": 1, "parse_taste": 2, "none": 3}
+
+
+def _set_tier(trace: dict[str, Any] | None, tier: str) -> None:
+    """Record which resolver opened the lane gate, keeping the weakest tier seen for this need."""
+    if trace is None:
+        return
+    current = trace.get("tier")
+    if current is None or _TIER_RANK.get(tier, 0) > _TIER_RANK.get(current, 0):
+        trace["tier"] = tier
 
 
 _BRAND_TASTE_MAP: dict[str, set[str]] | None = None
@@ -119,20 +238,25 @@ def _brand_taste_map() -> dict[str, set[str]]:
     the graph's canonical `full_name` as `brand`, so this matches on that; a brand with no graph
     entry (e.g. Alex Mill) maps to no tags and is gated out — correct, it carries no lane signal."""
     global _BRAND_TASTE_MAP
-    if _BRAND_TASTE_MAP is None:
-        m: dict[str, set[str]] = {}
-        try:
-            from services.fashion.brand_graph import get_brand_graph
+    if _BRAND_TASTE_MAP is not None:
+        return _BRAND_TASTE_MAP
+    m: dict[str, set[str]] = {}
+    try:
+        from services.fashion.brand_graph import get_brand_graph
 
-            for rec in getattr(get_brand_graph(), "brands", {}).values():
-                name = (rec.get("full_name") or "").strip().lower()
-                if name:
-                    m[name] = {
-                        str(t).strip().lower() for t in (rec.get("taste_directions") or []) if isinstance(t, str)
-                    }
-        except Exception as e:  # offline / no graph -> empty map -> gate zeroes local (fail-closed)
-            logger.warning("_brand_taste_map: brand graph unavailable (%s); lane gate will drop all local", e)
-        _BRAND_TASTE_MAP = m
+        for rec in getattr(get_brand_graph(), "brands", {}).values():
+            name = (rec.get("full_name") or "").strip().lower()
+            if name:
+                m[name] = {str(t).strip().lower() for t in (rec.get("taste_directions") or []) if isinstance(t, str)}
+    except Exception as e:
+        # R3 Pass D (P-D6). Return the empty map WITHOUT caching it. Caching here meant one
+        # unlucky first call — a graph unreadable for a moment at process start — dropped 100% of
+        # local rows for every persona for the LIFETIME of the process, and it was
+        # indistinguishable from an honest lane miss. A transient failure must not become a
+        # permanent one, and the retry costs a file read.
+        logger.warning("_brand_taste_map: brand graph unavailable (%s); not caching, will retry", e)
+        return m
+    _BRAND_TASTE_MAP = m
     return _BRAND_TASTE_MAP
 
 

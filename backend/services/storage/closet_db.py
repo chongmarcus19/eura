@@ -828,6 +828,14 @@ class ClosetDatabase:
         without that they'd be silently dropped on every write (product-review
         v3 rebuilds `merged` from an explicit key list).
 
+        R3 Pass D (P-D1): `resolved_taste_tags` / `tag_confidence` join the
+        whitelist for exactly that reason and track the SCALAR branch. THE
+        WHITELIST IS THE TRAP HERE — `merged` is rebuilt from an explicit key
+        list, so a new key is not "left unchanged" when omitted, it is ERASED on
+        every subsequent write, silently and with no error. Any future field
+        must be added to BOTH branches or it will appear to work until the
+        second write.
+
         FOR UPDATE lock prevents concurrent extraction/session-start races
         from silently overwriting each other's merges.
 
@@ -893,6 +901,12 @@ class ClosetDatabase:
                     "last_reviewed_at_session": incoming.get(
                         "last_reviewed_at_session", existing.get("last_reviewed_at_session")
                     ),
+                    # R3 Pass D (P-D1): the brand-graph taste tags the extraction resolved, and how
+                    # confident it was. They track the SCALAR branch because they are derived from
+                    # the same synthesis that produced the anchor — a weak extraction must not
+                    # overwrite a strong one's tags any more than it overwrites its anchor.
+                    "resolved_taste_tags": incoming.get("resolved_taste_tags", existing.get("resolved_taste_tags")),
+                    "tag_confidence": incoming.get("tag_confidence", existing.get("tag_confidence")),
                 }
             else:
                 merged = {
@@ -905,6 +919,11 @@ class ClosetDatabase:
                     "change_type": existing.get("change_type"),
                     "change_summary": existing.get("change_summary"),
                     "last_reviewed_at_session": existing.get("last_reviewed_at_session"),
+                    # Preserved, not dropped — see the note in the take_incoming branch. `merged` is
+                    # rebuilt from an explicit key list, so a key absent HERE is erased on every
+                    # lower-confidence write, not merely left unchanged.
+                    "resolved_taste_tags": existing.get("resolved_taste_tags"),
+                    "tag_confidence": existing.get("tag_confidence"),
                 }
             merged["user_phrasing"] = merged_phrasing
             # pending_experiments: cross-review carrier, independent of the

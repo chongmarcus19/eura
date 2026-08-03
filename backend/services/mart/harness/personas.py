@@ -17,7 +17,7 @@ first design). Gender = the shopping gender (men/women), the prod `gender_prefer
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -30,17 +30,31 @@ class Persona:
     rejections: list[str]
     owns_warm: list[str]  # the full closet (returning user)
     owns_cold: list[str]  # 2-3 items (session-1 user — the week-1 test)
+    # R3 Pass D (P-D1): the brand-graph tags a real extraction resolved for this user. In prod
+    # these live on users.taste_identity; a persona declares them so the harness can exercise the
+    # lane gate's tier 1 at all. EMPTY on every pre-existing persona ON PURPOSE — they then take
+    # tier 2 (`_parse_taste`) exactly as before, so Phase 1, both Pass B validations and Pass C
+    # RUN 2 stay byte-identical.
+    resolved_taste_tags: list[str] = field(default_factory=list)
+    tag_confidence: float = 0.0
 
     def profile(self, tier: str = "cold") -> dict:
         """The need-generator's input — the real coaching-model struct. tier='cold'
         (default, the harder/more-important test) or 'warm'."""
-        return {
+        p = {
             "gender": self.gender,
             "taste_identity": self.taste_identity,
             "preferences": list(self.preferences),
             "rejections": list(self.rejections),
             "owns": list(self.owns_cold if tier == "cold" else self.owns_warm),
         }
+        # Emitted only when declared, so a tag-less persona's profile dict is unchanged down to
+        # its keys — `_session_key` hashes this dict, and a new key on every persona would land
+        # every existing run on a different session.
+        if self.resolved_taste_tags:
+            p["resolved_taste_tags"] = list(self.resolved_taste_tags)
+            p["tag_confidence"] = self.tag_confidence
+        return p
 
 
 _PERSONAS: dict[str, Persona] = {
@@ -106,6 +120,40 @@ _PERSONAS: dict[str, Persona] = {
             rejections=["logos", "fussy"],
             owns_warm=["black trousers", "white tee", "trench coat", "white sneakers", "silk blouse"],
             owns_cold=["white tee", "white sneakers", "black trousers"],
+        ),
+        # R3 Pass D (P-D1) — THE FORWARD PIN, and the only persona here whose taste string was
+        # not written by us.
+        #
+        # Every other roster taste_identity was authored in the brand graph's own tag vocabulary
+        # ("streetwear", "workwear", "minimalist"), so the lane gate opened for them BY
+        # CONSTRUCTION and the harness could not detect the failure class P-D1 exists to fix —
+        # 8 of 10 sweep personas resolve, and they resolve because of how we wrote them. Richard,
+        # the one profile phrased the way a person actually talks, is the only one that caught it,
+        # and he caught it by accident.
+        #
+        # This string is the verbatim output of a REAL extraction run (eura-profile-injection,
+        # user test_extraction_check, session 2, confidence 0.4) over a conversation where the
+        # user said "clean and put together but nothing too flashy", "good fabrics, interesting
+        # textures, earth tones", and named Taylor Stitch and Corridor. Neither CD nor CC wrote
+        # it — sourcing it from the live path is the whole point, since either of us would have
+        # written it in vocabulary we already know and reproduced the circularity one level down.
+        # Marcus authored it as-is (CD board id 12). FOUNDER-AUTHORED: do not edit the string.
+        #
+        # `_parse_taste` returns EMPTY on it — none of its words are graph tags — while the taste
+        # itself is squarely on a lane the index serves well (Taylor Stitch, Sunspel, Drake's,
+        # Alex Mill, Corridor). That gap is exactly what tier 1 closes, which is why this persona
+        # is the pin for "resolution WORKS" rather than for the fallback.
+        Persona(
+            persona_id="jules",
+            name="Jules",
+            gender="men",
+            taste_identity="intentional simplicity - taste without announcement",
+            preferences=["good fabrics", "interesting textures", "earth tones"],
+            rejections=["flashy"],
+            owns_warm=["oatmeal crewneck", "olive chore coat", "grey tee", "brown boots", "dark denim"],
+            owns_cold=["grey tee", "dark denim", "brown boots"],
+            resolved_taste_tags=["minimalist", "workwear", "casual-default"],
+            tag_confidence=0.7,
         ),
     ]
 }

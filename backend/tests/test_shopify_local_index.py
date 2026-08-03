@@ -285,7 +285,7 @@ def test_f1_c2_augment_applies_budget_ceiling_and_cap(monkeypatch):
 
     seen = {}
 
-    def fake_query(spec, *, gender=None, max_price=None, limit=None):
+    def fake_query(spec, *, gender=None, max_price=None, limit=None, trace=None):
         seen["max_price"] = max_price
         seen["limit"] = limit
         return []
@@ -788,9 +788,453 @@ def test_lane_gate_drops_off_lane_brand(monkeypatch):
     assert _lane_gate([_row("Noah")], _spec_taste("minimalist")) == []
 
 
-def test_lane_gate_unresolved_taste_zeroes_local(monkeypatch):
+def test_lane_gate_unresolved_taste_degrades_to_unrestricted(monkeypatch):
+    """THE KAI PIN (R3 Pass D, Constraint 3).
+
+    This test used to assert the opposite — that an unresolved lane injects NOTHING — and that
+    assertion was P-D1: Richard's taste resolves to no graph tag, so the gate discarded 545
+    matching rows on every need for a full round. Inverted rather than deleted, because the
+    intent it encoded (an unresolved lane is a real state that must be handled deliberately)
+    survives; only the correct answer changed.
+
+    Kai is the case where no amount of resolution creates supply — techwear brands are not in the
+    index — so failing OPEN costs nothing and failing closed costs everything. Every brand here is
+    founder-vouched, so unfiltered local supply still beats the mass-retail open web beside it.
+    """
     from services.shopify.query import _lane_gate
 
     monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
-    # "techwear" resolves to NO graph tag -> no confirmable lane -> inject nothing (the Kai case).
-    assert _lane_gate([_row("Taylor Stitch"), _row("Noah")], _spec_taste("techwear urban ninja")) == []
+    rows = [_row("Taylor Stitch"), _row("Noah")]
+    trace: dict = {}
+    kept = _lane_gate(rows, _spec_taste("techwear urban ninja"), trace=trace)
+
+    assert kept == rows  # no lane restriction — NOT []
+    assert trace["tier"] == "none"
+    assert trace["lane_unresolved"] is True
+    assert trace.get("lane_gated", 0) == 0  # nothing was gated, so the counter must not claim it
+
+
+# ---------------------------------------------------------------------------
+# R3 Pass D (P-D2) — the instrument. These pin the DISTINCTIONS, not the counts:
+# `injected: 0` had three causes and rendered as one silent zero for a full round.
+# ---------------------------------------------------------------------------
+
+
+def test_trace_separates_an_unresolved_lane_from_an_empty_index(monkeypatch):
+    """The distinction that survives P-D1. Before the fix an unresolved lane DISCARDED every
+    matching row and read identically to an empty index; now it falls through instead. The
+    counter still has to tell the two apart — `lane_unresolved` marks the fallback, and it fires
+    only when rows actually existed to fall through with."""
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    rows = [_row("Taylor Stitch"), _row("Noah")]
+    unresolved: dict = {}
+    assert _lane_gate(rows, _spec_taste("techwear"), trace=unresolved) == rows
+    assert unresolved["lane_unresolved"] is True
+    assert unresolved.get("lane_gated", 0) == 0  # fell through — nothing was gated
+    assert unresolved["tier"] == "none"
+
+    # An index that genuinely had nothing: also [], and NOT flagged — there was nothing to lose.
+    empty: dict = {}
+    assert _lane_gate([], _spec_taste("techwear"), trace=empty) == []
+    assert empty.get("lane_unresolved") is None
+
+
+def test_trace_records_which_tier_opened_the_gate(monkeypatch):
+    """CD review M1: tier is recorded, not inferred. Today `parse_taste` is the only resolver —
+    a drop reading 100% parse_taste IS the finding, so it has to be visible."""
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    t: dict = {}
+    _lane_gate([_row("Taylor Stitch")], _spec_taste("workwear rugged"), trace=t)
+    assert t["tier"] == "parse_taste"
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", False)
+    off: dict = {}
+    _lane_gate([_row("Noah")], _spec_taste("minimalist"), trace=off)
+    assert off["tier"] == "off"
+
+
+def test_trace_keeps_the_weaker_tier_across_a_requery(monkeypatch):
+    """The engine's fallbacks call the wrapped search_fn a second time for one need. A need that
+    resolved once and fell through once is reported at the weaker tier — the weaker one is the
+    finding, and last-write-wins would hide it half the time."""
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    t: dict = {}
+    # Call 1 resolves via tier 2 and gates Noah off a workwear lane; call 2 resolves nothing.
+    _lane_gate([_row("Taylor Stitch"), _row("Noah")], _spec_taste("workwear"), trace=t)
+    _lane_gate([_row("Taylor Stitch")], _spec_taste("techwear"), trace=t)
+    assert t["tier"] == "none"  # the weaker of the two, not the last one written
+    assert t["lane_gated"] == 1  # accumulated from call 1, not overwritten by call 2's zero
+
+
+def test_swallowed_injection_error_is_recorded_not_silent(monkeypatch):
+    """The fail-safe stays — local must never break search — but a swallowed error must not look
+    like an empty index. This handler catches programming errors too: it caught a signature
+    mismatch while P-D2 was being written and turned it into a clean-looking `injected: 0`."""
+    import services.shopify.query as q
+    from services.shopify.feed_hook import augment_search_fn
+
+    def boom(spec, **kw):
+        raise RuntimeError("index unreachable")
+
+    monkeypatch.setattr(config, "SHOPIFY_LOCAL_INDEX_ENABLED", True)
+    monkeypatch.setattr(q, "query_local_products", boom)
+    counters: dict = {}
+    aug = augment_search_fn(lambda *a, **k: [], _spec(), counters=counters)
+    assert aug("q", None, 10, 0) == []  # search still works
+    assert counters["shopify_local"]["error"] == "RuntimeError"
+    assert counters["shopify_local"]["injected"] == 0
+
+
+def test_rollup_renders_a_measured_zero_and_stays_absent_when_never_computed():
+    """Presence is the computed/not-computed signal (the C1 contract). A flag-OFF drop must
+    render nothing rather than a fabricated zero; a flag-ON drop that injected nothing must
+    render `injected 0` — that zero is the entire Pass D finding."""
+    from mart_mcp.server import _short_line
+    from services.mart.harness.feed import _local_rollup
+
+    rows = [
+        {
+            "shopify_local": {
+                "injected": 0,
+                "survived": 0,
+                "matched": 12,
+                "lane_gated": 12,
+                "lane_unresolved": True,
+                "tier": "none",
+            }
+        },
+        {"shopify_local": {"injected": 0, "survived": 0, "matched": 0, "lane_gated": 0, "tier": "none"}},
+    ]
+    roll = _local_rollup(rows)
+    assert roll == {
+        "injected": 0,
+        "survived": 0,
+        "matched": 12,
+        "lane_gated": 12,
+        # RENAMED from `lane_zeroed` with P-D1: the gate can no longer zero a lane, so a counter
+        # named for zeroing would describe a behaviour the code cannot perform.
+        "lane_unresolved": 1,
+        "no_garment_key": 0,
+        "needs": 2,
+        "tiers": {"none": 2},
+    }
+
+    html = _short_line({"standalone_meta": {"shopify_local": roll}})
+    assert "injected 0" in html  # the measured zero renders
+    assert "lane-unresolved 1 of 2" in html
+    assert "tier {none 2}" in html
+    assert "class='short'" in html  # own CSS class on the summary line, not diag
+
+    # Never computed (flag off) -> the key is absent -> nothing rendered, no invented zero.
+    assert "local {" not in _short_line({"standalone_meta": {}})
+
+
+def test_report_instrument_never_touches_the_card_or_meta_opening_tags():
+    """`_parse_report` splits on the literal card div and regexes the meta div. An attribute on
+    either opening tag silently breaks every report already on disk."""
+    from mart_mcp.server import _short_line
+    from services.mart.harness.feed import _local_rollup
+
+    html = _short_line(
+        {
+            "standalone_meta": {
+                "shopify_local": _local_rollup(
+                    [
+                        {
+                            "shopify_local": {
+                                "injected": 1,
+                                "survived": 1,
+                                "matched": 4,
+                                "lane_gated": 3,
+                                "tier": "parse_taste",
+                            }
+                        }
+                    ]
+                )
+            }
+        }
+    )
+    assert "<div class='card'" not in html
+    assert "<div class='meta'" not in html
+
+
+# ---------------------------------------------------------------------------
+# R3 Pass D (P-D1) — the three pins. Each tests a DIFFERENT thing and they are
+# not interchangeable; see CD board id 10 / DESIGN_LOG entry 3.
+# ---------------------------------------------------------------------------
+
+
+def _spec_tags(tags, conf=0.7, taste="intentional simplicity - taste without announcement"):
+    """A spec carrying PRE-RESOLVED tags — the tier-1 input, which no harness persona could
+    carry before CD review B2 (need_generator built user_context as three fixed keys)."""
+    spec = _spec_taste(taste)
+    spec.user_context["resolved_taste_tags"] = list(tags)
+    spec.user_context["tag_confidence"] = conf
+    return spec
+
+
+def test_forward_pin_resolution_works_on_a_user_language_taste(monkeypatch):
+    """THE FORWARD PIN (Jules). A taste written the way a person actually talks, on a lane the
+    index serves well. `_parse_taste` cannot bridge it; pre-resolved tags can.
+
+    Tier 1 execution is ASSERTED, not inferred from a good-looking feed — without that this
+    would silently be a second Kai pin, which is the hole CD caught in review (B2).
+    """
+    from services.mart.harness.brand_gate import _parse_taste
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    anchor = "intentional simplicity - taste without announcement"
+    assert _parse_taste(anchor) == set()  # the gap this pin exists for
+
+    rows = [_row("Taylor Stitch"), _row("Noah")]  # TS is classic/creative/outdoor/prep; Noah streetwear
+    trace: dict = {}
+    kept = _lane_gate(rows, _spec_tags(["minimalist", "workwear", "casual-default"], taste=anchor), trace=trace)
+
+    assert trace["tier"] == "tags"  # TIER 1 FIRED — the assertion the pin exists for
+    assert [r["brand"] for r in kept] == ["Taylor Stitch"]  # a real lane decision, not a pass-through
+
+
+def test_regression_pin_richard_no_longer_loses_a_stocked_lane(monkeypatch):
+    """THE REGRESSION PIN (Richard). The observed failure: a vocabulary miss on a lane the index
+    serves well — measured gate-OFF, his chino need returns Drake's x3 under ceiling. He resolves
+    to nothing, so he lands on the Constraint 3 fallback and keeps his supply."""
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    richard = "refined casual, quality-first, investment dressing, elevated basics, premium fabrics"
+    rows = [_row("Drake's"), _row("Sunspel"), _row("Taylor Stitch")]
+    trace: dict = {}
+
+    assert _lane_gate(rows, _spec_taste(richard), trace=trace) == rows  # was [] — this is P-D1
+    assert trace["tier"] == "none"
+
+
+def test_tier_2_still_resolves_so_the_existing_roster_is_unmoved(monkeypatch):
+    """Tier 2 is scaffolding held for byte-identical comparability with Phase 1 / Pass B / Pass C
+    RUN 2. A persona carrying no tags must take it and behave exactly as before."""
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    trace: dict = {}
+    kept = _lane_gate([_row("Noah"), _row("Drake's")], _spec_taste("streetwear, baggy fits"), trace=trace)
+    assert trace["tier"] == "parse_taste"
+    assert [r["brand"] for r in kept] == ["Noah"]
+
+
+def test_low_confidence_tags_fall_through_rather_than_steer(monkeypatch):
+    """`tag_confidence` below the floor is treated as no resolution. A thin resolution must not
+    narrow supply on evidence too weak to trust — the floor is PROVISIONAL (CD review M2) and is
+    instrumented on the trace so it can be set from data."""
+    from services.shopify.query import TAG_CONFIDENCE_FLOOR, _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    rows = [_row("Noah"), _row("Drake's")]
+    trace: dict = {}
+    kept = _lane_gate(rows, _spec_tags(["minimalist"], conf=TAG_CONFIDENCE_FLOOR - 0.1, taste="zzz"), trace=trace)
+    assert kept == rows
+    assert trace["tier"] == "none"
+
+
+def test_out_of_vocabulary_tags_never_steer_the_gate(monkeypatch):
+    """The gate re-validates against the graph vocabulary even though the writer already did:
+    this dict also arrives from the harness and the REST door, not only from a validated row.
+    An invented tag matches no brand, so admitting one would silently zero the lane."""
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    rows = [_row("Noah"), _row("Drake's")]
+    trace: dict = {}
+    assert _lane_gate(rows, _spec_tags(["techwear", "gorpcore"], taste="zzz"), trace=trace) == rows
+    assert trace["tier"] == "none"  # not "tags" — nothing survived validation
+
+
+def test_any_of_union_admits_both_lanes(monkeypatch):
+    """Constraint 1: tags are a UNION and the gate opens on ANY of them. A user who likes quiet
+    tailoring AND wants streetwear pieces gets both; requiring all would box them into one."""
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    rows = [_row("Noah"), _row("Drake's")]  # streetwear/creative vs classic/prep
+    kept = _lane_gate(rows, _spec_tags(["streetwear", "classic"], taste="zzz"))
+    assert {r["brand"] for r in kept} == {"Noah", "Drake's"}
+
+
+def test_persona_profile_carries_tags_only_when_declared():
+    """B2's harness half. A tag-less persona's profile dict must be unchanged DOWN TO ITS KEYS —
+    `_session_key` hashes it, so a new key on every persona would land every existing run on a
+    different session and move every prior measurement."""
+    from services.mart.harness.personas import get_persona
+
+    assert set(get_persona("dev").profile()) == {"gender", "taste_identity", "preferences", "rejections", "owns"}
+    jules = get_persona("jules").profile()
+    assert jules["resolved_taste_tags"] == ["minimalist", "workwear", "casual-default"]
+    assert jules["tag_confidence"] == 0.7
+    # The founder-authored string, verbatim (CD board id 12) — this assertion is the guard.
+    assert jules["taste_identity"] == "intentional simplicity - taste without announcement"
+
+
+# ---------------------------------------------------------------------------
+# R3 Pass D — P-D6 (fail-closed cache) and P-D5 (requery suppression).
+# ---------------------------------------------------------------------------
+
+
+def test_brand_taste_map_does_not_cache_an_empty_map_on_failure(monkeypatch):
+    """P-D6. A graph unreadable for one moment at process start must not drop 100% of local rows
+    for the LIFETIME of the process — a transient failure becoming a permanent one, and
+    indistinguishable from an honest lane miss."""
+    import services.shopify.query as q
+
+    monkeypatch.setattr(q, "_BRAND_TASTE_MAP", None)
+    calls = {"n": 0}
+
+    def _boom():
+        calls["n"] += 1
+        raise RuntimeError("graph unreadable")
+
+    monkeypatch.setattr("services.fashion.brand_graph.get_brand_graph", _boom)
+    assert q._brand_taste_map() == {}
+    assert q._BRAND_TASTE_MAP is None  # NOT cached — the whole point
+    assert q._brand_taste_map() == {}
+    assert calls["n"] == 2  # it retried rather than serving a poisoned cache
+
+
+def test_is_local_product_is_the_single_provenance_definition():
+    """P-D5. Two hand-written prefix tests are how a producer and a consumer drift apart; the
+    mismatch then reads as 'no local rows' rather than as an error (cf. 02ae1b77)."""
+    from services.shopify.feed_hook import is_local_product
+
+    assert is_local_product({"product_id": "shopify_taylor_stitch_123"})
+    assert not is_local_product({"product_id": "serp_abc"})
+    assert not is_local_product({})
+
+    class _P:
+        product_id = "shopify_noah_9"
+
+    assert is_local_product(_P())
+
+
+def test_local_rows_do_not_suppress_the_empty_gate_requery(monkeypatch):
+    """P-D5. The threshold asks 'did the VOUCHED-BRAND query come back thin'. Local rows are not
+    an answer — they were never searched for. Counting them let a zero-result gated SerpAPI call
+    look non-empty, suppressing the open-web fallback and stranding the need on <=4 local
+    candidates: the pool-depth cliff Pass C named as the real fill ceiling."""
+    import services.shopify.query as q
+    from services.mart.harness.engine import run_spec_through_engine
+
+    monkeypatch.setattr(config, "SHOPIFY_LOCAL_INDEX_ENABLED", True)
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", False)
+    local_row = {
+        "shopify_id": 1,
+        "brand": "Taylor Stitch",
+        "title": "The Democratic Chino",
+        "price_cents": 12000,
+        "colors": [],
+        "product_url": "https://taylorstitch.com/p",
+        "currency": "USD",
+    }
+    monkeypatch.setattr(q, "query_local_products", lambda spec, **kw: [row_to_feed_dict(local_row)])
+
+    queries: list = []
+
+    def _search(query, brands, max_results, offset=0, *, max_price=None, **kw):
+        queries.append(brands)
+        return [] if brands else [_raw_serp(i) for i in range(5)]  # gated call empty, open web full
+
+    def _raw_serp(i):
+        return {
+            "product_id": f"serp_{i}",
+            "title": f"Chino {i}",
+            "brand": "Bonobos",
+            "price": "$90.00",
+            "source": "Bonobos",
+            "product_url": "https://bonobos.com/p",
+            "image_url": "",
+            "extensions": [],
+        }
+
+    spec = _spec(query="mens chinos")
+    spec.user_context["mart_signals"] = {}
+    from services.shopify.feed_hook import augment_search_fn
+
+    run_spec_through_engine(spec, "brand_gate_filtered_sourced", augment_search_fn(_search, spec))
+
+    # The gated call returned zero SERPAPI rows, so the open-web fallback MUST have fired even
+    # though a local row was sitting in the merged pool.
+    assert None in queries, f"open-web requery never fired; calls={queries}"
+
+
+def test_report_names_which_tags_resolved_not_merely_that_some_did(monkeypatch):
+    """CD board id 14. `tier {tags 7}` is the complete visible output of a fix whose premise is
+    that the model picks the RIGHT tags — so the report could show the resolver ran and not
+    whether it ran correctly. An instrument that cannot show the resolution cannot certify the
+    resolver."""
+    from mart_mcp.server import _short_line
+    from services.mart.harness.feed import _local_rollup
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    trace: dict = {}
+    _lane_gate([_row("Taylor Stitch")], _spec_tags(["minimalist", "workwear"]), trace=trace)
+    assert trace["tags"] == ["minimalist", "workwear"]  # recorded at the resolver
+
+    html = _short_line({"standalone_meta": {"shopify_local": _local_rollup([{"shopify_local": trace}])}})
+    assert "tags {minimalist, workwear} @ 0.70" in html  # ...and named on the report
+    assert "class='short'" in html
+    assert "<div class='card'" not in html and "<div class='meta'" not in html
+
+
+def test_tags_are_absent_not_empty_when_tier_1_did_not_resolve(monkeypatch):
+    """Presence is the computed signal. A tier-2 drop must render no `tags {}` — an empty list
+    would read as 'resolved to nothing', which is a different fact from 'never resolved'."""
+    from mart_mcp.server import _short_line
+    from services.mart.harness.feed import _local_rollup
+    from services.shopify.query import _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    trace: dict = {}
+    _lane_gate([_row("Noah")], _spec_taste("streetwear"), trace=trace)
+    roll = _local_rollup([{"shopify_local": trace}])
+    assert "tags" not in roll
+    assert "tags {" not in _short_line({"standalone_meta": {"shopify_local": roll}})
+
+
+def test_a_need_with_no_garment_noun_reads_not_run_not_a_fourth_tier():
+    """Richard's `unknown 1` (CD board id 14). The gate never ran for that need —
+    `query_local_products` returns before it when the query names no garment — so it is not a
+    resolution state. It is already counted as `no_garment_key`, which now also renders."""
+    from mart_mcp.server import _short_line
+    from services.mart.harness.feed import _local_rollup
+
+    rows = [
+        {"shopify_local": {"injected": 0, "no_garment_key": 1}},  # never reached the gate
+        {"shopify_local": {"injected": 3, "tier": "none", "lane_unresolved": True, "matched": 9}},
+    ]
+    roll = _local_rollup(rows)
+    assert roll["tiers"] == {"not_run": 1, "none": 1}
+    assert roll["no_garment_key"] == 1
+    html = _short_line({"standalone_meta": {"shopify_local": roll}})
+    assert "no-garment-key 1" in html
+    assert "not_run 1" in html
+    assert "unknown" not in html
+
+
+def test_below_floor_tags_render_as_not_used(monkeypatch):
+    """A near-miss resolution is worth seeing, but `tags {...}` beside `tier {none}` reads as
+    though the tags steered the gate. They did not."""
+    from mart_mcp.server import _short_line
+    from services.mart.harness.feed import _local_rollup
+    from services.shopify.query import TAG_CONFIDENCE_FLOOR, _lane_gate
+
+    monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
+    trace: dict = {}
+    _lane_gate([_row("Noah")], _spec_tags(["minimalist"], conf=TAG_CONFIDENCE_FLOOR - 0.2, taste="zzz"), trace=trace)
+    html = _short_line({"standalone_meta": {"shopify_local": _local_rollup([{"shopify_local": trace}])}})
+    assert "tags {minimalist} @ 0.30 (below floor — not used)" in html
+    assert "tier {none 1}" in html

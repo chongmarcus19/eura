@@ -231,3 +231,110 @@ def test_persisted_drop_is_served_without_rebuild():
         assert [i["product_id"] for i in d2["items"]] == [i["product_id"] for i in d1["items"]]
 
     asyncio.run(go())
+
+
+# ---------------------------------------------------------------------------
+# R3 Pass D (P-D9) — look selection was purely lexical, so a user-language taste
+# string fell back to ALL looks and the cap truncated the right one out.
+# ---------------------------------------------------------------------------
+
+
+def test_resolved_tags_lead_selection_when_the_string_matches_nothing():
+    """The measured failure: jules ("intentional simplicity - taste without announcement")
+    matched no look name, fell back to ALL, and the cap truncated minimalist_smart_casual — the
+    correct look, which sorts fourth — out BEFORE ranking. The remaining three then ordered by
+    set_coherence, which is taste-agnostic, and a streetwear look won on grader quality."""
+    anchor = "intentional simplicity - taste without announcement"
+
+    # Today, without tags: no lexical match -> fall back to all -> capped -> right look GONE.
+    assert _ids(select_looks_for_taste(_LOOK_SET, anchor, limit=3)) == [
+        "old_money_weekend",
+        "streetwear_everyday",
+        "rugged_casual_fall",
+    ]
+
+    # With the resolved tags: the lane match leads and survives the cap.
+    assert _ids(select_looks_for_taste(_LOOK_SET, anchor, limit=3, tags=["minimalist", "workwear"])) == [
+        "minimalist_smart_casual"
+    ]
+
+
+def test_tags_reorder_before_the_cap_rather_than_removing_it():
+    """The cap bounds resolve cost and stays. What changes is WHO survives it — a tag-matched
+    look that sorted last now leads. Removing the truncation instead would grow the resolved
+    candidate count for every persona, including the ones already correct."""
+    picked = select_looks_for_taste(_LOOK_SET, "streetwear, sneakers, hype", limit=2, tags=["minimalist"])
+    assert _ids(picked) == ["minimalist_smart_casual", "streetwear_everyday"]  # tag first, lexical second
+    assert len(picked) <= 2  # cap intact
+
+
+def test_selection_is_byte_identical_when_no_tags_are_carried():
+    """Every pre-existing persona carries no resolved tags, so their candidate lists — and every
+    measurement taken on them — must not move."""
+    for taste in (
+        "refined casual, quality-first, investment dressing, elevated basics, premium fabrics",
+        "streetwear, baggy fits, bold but intentional",
+        "rugged-casual menswear, muted earthy tones, considered not fussy",
+        "old-money prep, tailored ivy, quiet luxury",
+    ):
+        assert _ids(select_looks_for_taste(_LOOK_SET, taste)) == _ids(
+            select_looks_for_taste(_LOOK_SET, taste, tags=None)
+        ), taste
+    # An empty / unmatchable tag list must also change nothing.
+    assert _ids(select_looks_for_taste(_LOOK_SET, "streetwear", tags=[])) == ["streetwear_everyday"]
+    assert _ids(select_looks_for_taste(_LOOK_SET, "streetwear", tags=["athletic"])) == ["streetwear_everyday"]
+
+
+def test_tags_match_the_lane_only_not_the_id_or_name():
+    """A lane is the look's own taste claim. Ids and names carry incidental words ("fall",
+    "weekend", "casual") that would match a tag by accident and steer selection on a coincidence."""
+    look = _Look("autumn_workwear_weekend", "rugged-casual fall", "Workwear Weekend")
+    assert _ids(select_looks_for_taste([look], "zzz", tags=["workwear"])) == ["autumn_workwear_weekend"]  # fallback
+    # ...i.e. it fell back to ALL rather than tag-MATCHING: the tag is in the id/name, not the lane.
+    assert _ids(select_looks_for_taste([look, _LOOK_SET[3]], "zzz", tags=["workwear"])) == [
+        "autumn_workwear_weekend",
+        "minimalist_smart_casual",
+    ]
+
+
+def test_every_call_site_of_select_looks_for_taste_passes_tags():
+    """REGISTRY TEST (CD board id 20), modelled on C3's identity-key registry.
+
+    P-D9 was fixed on one door, self-review found a second, and the acceptance gate ran on a
+    third construction path. A hand-maintained list of doors cannot catch the door nobody
+    enumerated — so this walks the AST of the whole backend and asserts that EVERY call to
+    `select_looks_for_taste` passes `tags`. A fourth caller cannot be added silently; it either
+    joins the contract or fails here.
+
+    Enumerated at the time of writing: `mart_factory.build_mart` (REST feed, and only when the
+    caller does NOT pass looks explicitly) and `feed_blend.build_blended_feed` (harness, mart_mcp
+    blended_feed AND mart_surface, mart_sim, sandbox — every path that hands Mart a look set).
+    """
+    import ast
+
+    backend = Path(__file__).parent.parent
+    skip = {".venv", ".venv311", "__pycache__", "node_modules", "tests"}
+    missing, found = [], 0
+    for py in backend.rglob("*.py"):
+        if any(part in skip for part in py.parts):
+            continue
+        try:
+            tree = ast.parse(py.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", None)
+            if name != "select_looks_for_taste":
+                continue
+            found += 1
+            if not any(kw.arg == "tags" for kw in node.keywords):
+                missing.append(f"{py.relative_to(backend)}:{node.lineno}")
+
+    assert found >= 2, f"expected at least the two known call sites, found {found}"
+    assert not missing, (
+        "select_looks_for_taste called without `tags` — a look-selection door that ignores "
+        f"resolved taste tags: {missing}"
+    )

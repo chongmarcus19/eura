@@ -11,6 +11,7 @@ from datetime import datetime
 
 # Import shared bare-rejection set from canonical source
 from methods.rejection_extractor import BARE_REJECTIONS as _BARE_REJECTIONS
+from services.fashion.brand_graph import taste_direction_vocabulary
 from services.taste.confidence import SOURCE_CONVERSATION, SOURCE_REJECTION
 from utils.prompt_guard import sanitize_for_prompt
 
@@ -725,6 +726,12 @@ class TasteContextMixin:
             else:
                 confidence = 0.40
 
+            # R3 Pass D (P-D1): the brand-graph tags this identity resolves to, validated
+            # code-side against the real vocabulary. Absent/unparseable -> ([], 0.0), which the
+            # lane gate reads as "no resolution" and answers with the Constraint 3 fallback
+            # (gender + budget + category, no lane restriction) rather than silence.
+            taste_tags, tag_confidence = _clean_taste_tags(result)
+
             payload = {
                 "practical": practical,
                 "aspirational": aspirational,
@@ -733,6 +740,8 @@ class TasteContextMixin:
                 "user_phrasing": phrasing,
                 "set_at_session": session_count,
                 "confidence": confidence,
+                "resolved_taste_tags": taste_tags,
+                "tag_confidence": tag_confidence,
             }
 
             wrote = await asyncio.to_thread(self.db.upsert_taste_identity, user_id, payload)
@@ -758,6 +767,19 @@ class TasteContextMixin:
 
         Note: distilled_sessions uses `distilled_at` (see migration 029),
         NOT `created_at` — double-check against migrations before renaming.
+
+        R3 Pass D (P-D10): `taste_signals` is selected here. It was not, and it is where the
+        distiller puts preference DIRECTION ("prefers clean lines and neutral palette",
+        "dislikes flashy styles") plus the soft rejections it folds in as negatives. So the
+        formation prompt could receive a row whose every taste-bearing field was empty while the
+        row itself held five signals — measured, on a real session: `preference_facts: []`,
+        `taste_signals`: five, all saying minimalist. The identity synthesized from that record
+        drifted generic and the tags resolved to `casual-default`, and neither was a model
+        failure: it was the only answer that record supported.
+
+        The REVIEW reader (`_fetch_signals_since_identity_set`) has always selected this column,
+        sixty lines below. Two readers of one table disagreeing about what counts as taste
+        evidence is the whole defect.
         """
         try:
             with self.db.get_connection() as conn:
@@ -765,7 +787,7 @@ class TasteContextMixin:
                 cursor.execute(
                     """
                     SELECT occasion, outcome, preference_facts, life_facts,
-                           what_worked
+                           what_worked, taste_signals
                     FROM distilled_sessions
                     WHERE user_id = %s
                     ORDER BY distilled_at DESC
@@ -938,6 +960,13 @@ class TasteContextMixin:
 
             existing_conf = float(existing.get("confidence") or 0.0)
             pending = [p for p in (existing.get("pending_experiments") or []) if isinstance(p, dict)]
+            # R3 Pass D (P-D1). Re-resolved every review, so tags track taste as it evolves
+            # rather than freezing at whatever session 3 happened to see. `reviewed_tags` is what
+            # this review resolved; how it combines with the existing set depends on change_type
+            # below, and that mirrors what each branch does to the ANCHOR — a facet added keeps
+            # what was there, a direction replaced does not.
+            reviewed_tags, reviewed_tag_conf = _clean_taste_tags(result)
+            existing_tags = [t for t in (existing.get("resolved_taste_tags") or []) if isinstance(t, str)]
 
             # Base payload: existing scalars unchanged. Confirm/expand/blocked-drift
             # all keep the anchor; only an ACCEPTED drift overwrites it below.
@@ -952,15 +981,31 @@ class TasteContextMixin:
                 "change_summary": change_summary,
                 "last_reviewed_at_session": session_count,
                 "pending_experiments": pending,
+                # Base = unchanged, matching the anchor. Each branch below overrides as needed.
+                "resolved_taste_tags": existing_tags,
+                "tag_confidence": existing.get("tag_confidence") or 0.0,
             }
+
+            # UNION for the branches that KEEP the anchor. A review that confirms or expands is
+            # adding evidence to a standing identity, so a tag earned earlier is not un-earned by
+            # a later session that simply did not re-evidence it — the same reasoning that makes
+            # `user_phrasing` accumulate rather than replace.
+            def _union_tags() -> list[str]:
+                merged = list(existing_tags)
+                merged += [t for t in reviewed_tags if t not in merged]
+                return merged[:4]
 
             if change_type == "confirm":
                 payload["change_type"] = "confirm"
                 payload["confidence"] = min(0.95, round(existing_conf + 0.05, 4))
+                payload["resolved_taste_tags"] = _union_tags()
+                payload["tag_confidence"] = max(float(existing.get("tag_confidence") or 0.0), reviewed_tag_conf)
             elif change_type == "expand":
                 # A new facet, not a contradiction. v1 keeps the anchor and
                 # confidence; user_phrasing accumulates (upsert dedupes).
                 payload["change_type"] = "expand"
+                payload["resolved_taste_tags"] = _union_tags()
+                payload["tag_confidence"] = max(float(existing.get("tag_confidence") or 0.0), reviewed_tag_conf)
             else:  # drift
                 # TWO-STRIKE, in code. A divergence earns the anchor only when
                 # it spans >= 2 distinct sessions, counting sessions recorded in
@@ -990,6 +1035,14 @@ class TasteContextMixin:
                     payload["set_at_session"] = session_count
                     payload["change_type"] = "drift"
                     payload["pending_experiments"] = surviving_pending[:5]
+                    # REPLACE, not union — the anchor was just rewritten, and carrying the old
+                    # direction's tags forward would keep steering the feed at the taste the user
+                    # demonstrably moved away from. Only an ACCEPTED drift does this; a blocked
+                    # one falls through to the base payload and leaves the tags alone, exactly as
+                    # it leaves the anchor alone.
+                    if reviewed_tags:
+                        payload["resolved_taste_tags"] = reviewed_tags
+                        payload["tag_confidence"] = reviewed_tag_conf
                 else:
                     # BLOCKED — a single-session experiment (or the model gave no
                     # replacement anchor). Record it so a recurrence at a later
@@ -1021,6 +1074,36 @@ class TasteContextMixin:
         except Exception as e:
             logger.warning(f"Taste identity review failed (non-fatal): {e}")
             return None
+
+
+def _clean_taste_tags(result: dict) -> tuple[list[str], float]:
+    """Validate the model's `resolved_taste_tags` / `tag_confidence` against the real vocabulary.
+
+    R3 Pass D (P-D1). CODE owns the vocabulary check, the model never does — the same
+    ground-truth discipline `_review_taste_identity` already applies to `evidence_session_ids`,
+    where a hallucinated id contributes nothing. A tag outside the graph's vocabulary cannot
+    open a lane gate keyed on that vocabulary, so admitting one would store a value guaranteed
+    to match nothing and read, downstream, as "this user resolved" when they did not.
+
+    Deduped and order-stable, capped at 4. Returns ([], 0.0) for anything unparseable — an
+    absent resolution, which the gate handles as the documented Constraint 3 fallback.
+    """
+    vocab = set(taste_direction_vocabulary())
+    raw = result.get("resolved_taste_tags")
+    tags: list[str] = []
+    if isinstance(raw, list):
+        for t in raw:
+            if not isinstance(t, str):
+                continue
+            tag = t.strip().lower()
+            if tag in vocab and tag not in tags:
+                tags.append(tag)
+    try:
+        conf = max(0.0, min(1.0, float(result.get("tag_confidence"))))
+    except (TypeError, ValueError):
+        conf = 0.0
+    # No surviving tags means no resolution, whatever the model claimed about its confidence.
+    return (tags[:4], conf if tags else 0.0)
 
 
 def _same_direction(a: str | None, b: str | None) -> bool:
@@ -1075,6 +1158,36 @@ def _unwrap_llm_json_response(result: dict) -> dict:
     return parsed if isinstance(parsed, dict) else result
 
 
+def _fmt_taste_signals(v) -> str:
+    """Render `distilled_sessions.taste_signals` for a prompt, DIRECTION INTACT.
+
+    ONE renderer, shared by the formation and review prompts (R3 Pass D, P-D10). It was nested
+    inside the review builder; formation now needs the same column, and a second hand-written
+    join is how the two would come to describe one column differently.
+
+    The direction is load-bearing and dropping it INVERTS MEANING. The distiller emits
+    `{"signal": ..., "direction": "positive"|"negative"}` and folds soft rejections in as
+    negatives, so a naive `"; ".join(signal)` turns "dislikes flashy or try-hard styles" into
+    something a model reads as a preference FOR flashy. That would be worse than the starved
+    prompt this fixes. Note the two encodings coexist in real rows — "prefers no logos or loud
+    colors" ships as direction=positive (a positive preference for absence) while "dislikes
+    flashy" ships as negative — which is exactly why the direction is printed verbatim rather
+    than interpreted here.
+    """
+    if not isinstance(v, list):
+        return ""
+    parts = []
+    for s in v:
+        if isinstance(s, dict):
+            sig = str(s.get("signal") or "").strip()
+            direction = str(s.get("direction") or "").strip()
+            if sig:
+                parts.append(f"{sig} ({direction})" if direction else sig)
+        elif s is not None:
+            parts.append(str(s))
+    return "; ".join(parts)
+
+
 def _build_identity_review_prompt(existing_identity: dict, signal_rows: list[dict]) -> str:
     """Compose the identity-REVIEW prompt. Pure function — unit-testable without
     any controller/LLM fixture.
@@ -1091,20 +1204,6 @@ def _build_identity_review_prompt(existing_identity: dict, signal_rows: list[dic
     make that uncountable.
     """
 
-    def _fmt_signals(v) -> str:
-        if not isinstance(v, list):
-            return ""
-        parts = []
-        for s in v:
-            if isinstance(s, dict):
-                sig = str(s.get("signal") or "").strip()
-                direction = str(s.get("direction") or "").strip()
-                if sig:
-                    parts.append(f"{sig} ({direction})" if direction else sig)
-            elif s is not None:
-                parts.append(str(s))
-        return "; ".join(parts)
-
     def _fmt_facts(v) -> str:
         if isinstance(v, list):
             return "; ".join(str(x) for x in v if x is not None)
@@ -1119,7 +1218,7 @@ def _build_identity_review_prompt(existing_identity: dict, signal_rows: list[dic
     session_blocks = []
     for r in signal_rows:
         sid = str(r.get("session_id") or "unknown")
-        signals_str = _fmt_signals(r.get("taste_signals")) or "(no taste signals)"
+        signals_str = _fmt_taste_signals(r.get("taste_signals")) or "(no taste signals)"
         facts_str = _fmt_facts(r.get("preference_facts")) or "(no preference facts)"
         session_blocks.append(f"Session id={sid}\n  taste_signals: {signals_str}\n  preference_facts: {facts_str}")
     signals_rendered = "\n".join(session_blocks) if session_blocks else "(no new signal)"
@@ -1154,7 +1253,8 @@ def _build_identity_review_prompt(existing_identity: dict, signal_rows: list[dic
         '     "aspirational": "<6-10 words, internal label>",\n'
         '     "emotional": "<6-10 words, internal label>",\n'
         '     "user_phrasing": ["<the user\'s own words for the new direction>"]\n'
-        "  }\n"
+        "  },\n"
+        f"{_taste_tag_schema_lines()}"
         "}\n\n"
         "RULES:\n"
         "- confirm: the new signal is consistent with the current direction. "
@@ -1168,7 +1268,53 @@ def _build_identity_review_prompt(existing_identity: dict, signal_rows: list[dic
         "anchor (a color preference on top of a fit preference). Anchor stays.\n"
         "- evidence_session_ids must be session ids that appear ABOVE. Do not "
         "invent ids. If you cannot cite two distinct sessions, it is not drift.\n"
+        f"{_taste_tag_rules()}"
+        "- resolve the tags against the identity AS IT STANDS AFTER this review — "
+        "for drift that means the NEW direction, not the old one.\n"
         "- No preamble, no explanation, JSON only."
+    )
+
+
+def _taste_tag_schema_lines() -> str:
+    """The two P-D1 output fields, appended to the JSON schema of BOTH identity prompts.
+
+    Named the same and described the same in both places on purpose: formation and review
+    write the same two keys, so a divergence in wording is a divergence in what gets stored.
+    """
+    vocab = ", ".join(taste_direction_vocabulary())
+    return (
+        '  "resolved_taste_tags": ["<0-4 tags from this EXACT list, no others: '
+        f'{vocab}>"],\n'
+        '  "tag_confidence":      <0.0-1.0 — how well the evidence actually supports '
+        "those tags. Low is a correct answer.>\n"
+    )
+
+
+def _taste_tag_rules() -> str:
+    """The Constraint 2 instruction: INFER the tags from signals, never from self-description.
+
+    R3 Pass D (P-D1). The lane gate used to resolve taste by token-matching the user's
+    natural-language identity against these tag words, and it returned NOTHING for anyone who
+    did not happen to phrase their taste in the vocabulary — which is nearly everyone, because
+    the string it reads is an LLM-written sentence, not a tag list. Resolution moves HERE, where
+    the model can read what the user said, showed, saved and rejected and answer the only
+    question that matters: which of these tags describe the space this person operates in.
+
+    The question is deliberately NOT "what aesthetic is this user". Users do not name their
+    aesthetic — they say they want something that looks expensive but not flashy, they show a
+    camp collar and suede chelseas, they reject an H&M overshirt. That is the input.
+    """
+    return (
+        "- resolved_taste_tags: INFER these from the evidence — what the user said, "
+        "showed, saved and rejected. Do NOT look for the user naming an aesthetic; "
+        "they almost never do. Ask instead: which of these tags describe the space "
+        "this person operates in? Brands they like are strong evidence.\n"
+        "- Use ONLY tags from the list given. Never invent one, never reword one. "
+        "An empty array is correct when the evidence genuinely supports no tag — a "
+        "wrong tag is worse than none.\n"
+        "- tag_confidence reports how well the evidence supports the tags, NOT how "
+        "confident you feel. Thin evidence means a low number, and a low number is "
+        "used correctly downstream.\n"
     )
 
 
@@ -1188,17 +1334,26 @@ def _build_identity_extraction_prompt(
             return v
         return ""
 
+    # R3 Pass D (P-D10): `taste_signals` is rendered LAST and on its own line, because it is the
+    # densest taste evidence in the row and it was absent entirely. Direction is preserved
+    # verbatim by `_fmt_taste_signals` — see that function on why dropping it inverts rejections.
     distilled_summary = (
         "\n".join(
             f"- Session {i + 1}: occasion={r.get('occasion') or 'unknown'}, "
             f"outcome={r.get('outcome') or 'unknown'}, "
             f"preferences=[{_fmt_list(r.get('preference_facts'))}], "
             f"life_context=[{_fmt_list(r.get('life_facts'))}], "
-            f"what_worked=[{_fmt_list(r.get('what_worked'))}]"
+            f"what_worked=[{_fmt_list(r.get('what_worked'))}]\n"
+            f"    taste_signals: {_fmt_taste_signals(r.get('taste_signals')) or '(none)'}"
             for i, r in enumerate(distilled_rows)
         )
         or "(no distilled sessions yet)"
     )
+    # Sanitized like every other user-derived block in these two prompts (the review path does the
+    # same to its signal rendering, and the consultation transcript is guarded below). This region
+    # was unguarded while it carried only preference_facts; P-D10 widens it with `taste_signals`,
+    # which is distilled from what the user SAID, so the injection surface grows with it.
+    distilled_summary = sanitize_for_prompt(distilled_summary, max_len=3000)
 
     convo_text = (
         sanitize_for_prompt(
@@ -1247,7 +1402,8 @@ def _build_identity_extraction_prompt(
         '  "aspirational":        "<6-10 words — internal label: what '
         "they're reaching for>\",\n"
         '  "emotional":           "<6-10 words — internal label: how they '
-        'want to feel in their clothes>"\n'
+        'want to feel in their clothes>",\n'
+        f"{_taste_tag_schema_lines()}"
         "}\n\n"
         "EXTRACTION PRIORITIES (in order):\n"
         "1. user_phrasing is PRIMARY. Pull the user's actual sentences or "
@@ -1270,5 +1426,6 @@ def _build_identity_extraction_prompt(
         "list, not an adjective triple, not a framework fill-in.\n"
         "- Keep each internal register field to one sentence, natural "
         "English, no lists.\n"
+        f"{_taste_tag_rules()}"
         "- No preamble, no explanation, JSON only."
     )

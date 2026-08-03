@@ -335,3 +335,47 @@ def get_brand_graph() -> BrandGraph:
     if _singleton is None:
         _singleton = BrandGraph()
     return _singleton
+
+
+# Fallback vocabulary — the ten values the graph carries today. Used ONLY when the graph is
+# unreachable, so a prompt still names a real vocabulary and a validator still rejects invented
+# tags rather than accepting anything. Deliberately NOT the primary source: the graph is.
+_TASTE_DIRECTION_FALLBACK: tuple[str, ...] = (
+    "athletic",
+    "casual-default",
+    "classic",
+    "creative",
+    "fashion-forward",
+    "minimalist",
+    "outdoor",
+    "prep",
+    "streetwear",
+    "workwear",
+)
+
+
+def taste_direction_vocabulary() -> list[str]:
+    """The distinct `taste_directions` values the brand graph actually carries, sorted.
+
+    R3 Pass D (P-D1). ONE definition, because this vocabulary is about to have two consumers
+    that must not drift: the extraction prompt (which tells the model what it may choose from)
+    and the code-side validator (which drops anything the model returns outside it). If those
+    two disagree, the model is offered a tag and then silently stripped of it — a failure that
+    looks exactly like the model ignoring instructions.
+
+    Read from the graph rather than hardcoded so the vocabulary tracks the data. Falls back to
+    the ten known values if the graph is unreachable — never to an empty list, which would make
+    the validator reject every tag and reproduce P-D1 through a new door.
+    """
+    try:
+        tags = {
+            str(t).strip().lower()
+            for rec in getattr(get_brand_graph(), "brands", {}).values()
+            for t in (rec.get("taste_directions") or [])
+            if isinstance(t, str) and str(t).strip()
+        }
+        if tags:
+            return sorted(tags)
+    except Exception as e:  # offline / unreadable graph — fall back, never return empty
+        logger.warning("taste_direction_vocabulary: brand graph unavailable (%s); using fallback", e)
+    return list(_TASTE_DIRECTION_FALLBACK)

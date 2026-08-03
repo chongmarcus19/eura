@@ -87,8 +87,11 @@ async def run_spec(
     if _local_on:
         # Instrumentation (spec §11): how many injected local candidates survived the
         # per-need pipeline (gender/constraint/fit/source-quality/grader) into this result.
-        _survived = sum(1 for p in products if str(getattr(p, "product_id", "")).startswith("shopify_"))
-        counters.setdefault("shopify_local", {})["survived"] = _survived
+        # R3 Pass D (P-D5): via the shared `is_local_product` rather than a second hand-written
+        # prefix test — see that function for why the duplicate was the risk.
+        from services.shopify.feed_hook import is_local_product
+
+        counters.setdefault("shopify_local", {})["survived"] = sum(1 for p in products if is_local_product(p))
 
     if resolve_brands:
         # Mirrors recommend.py's per-product brand fix; Product is a non-frozen dataclass, so

@@ -644,7 +644,15 @@ def _rejection_panel(r: dict[str, Any]) -> str:
         if row["excluded"]:
             detail.append("pool excluded: " + _html.escape(", ".join(sorted(row["excluded"]))))
         if row["expanded"]:
-            detail.append("expands to: " + _html.escape(", ".join(row["expanded"][:10])))
+            # R3 Pass D (§7 ride-along). This join was capped at ten and the cap cost three rounds
+            # of misreading: `fast fashion` expands to SIXTEEN names and the panel stopped at
+            # index 10, hiding hm / zara / forever 21 / boohoo / primark / fashion nova. Those
+            # six ARE expanded and ARE enforced word-bounded in _apply_taste_sourcing — the
+            # render was short, not the expansion. A panel whose job is "what did this term
+            # actually resolve to" must not answer with a truncated prefix; the whole point is
+            # to tell an unenforceable term from an enforced one, and a cap makes those two
+            # look the same from item eleven onward.
+            detail.append("expands to: " + _html.escape(", ".join(row["expanded"])))
         cls = "" if row["resolved"] else " class='elim'"
         rows.append(f"<li{cls}>{' · '.join(detail)}</li>")
     if emptied:
@@ -703,6 +711,51 @@ def _short_line(r: dict[str, Any]) -> str:
         shown = [f"{label} {int(coverage.get(key) or 0)}" for key, label in labels if key in coverage]
         if shown:
             bits.append("coverage {" + ", ".join(shown) + "}")
+    # R3 Pass D (P-D2) — the local-index read. Same contract as `coverage`: rendered whenever the
+    # block is PRESENT (the feature ran), zeros included. `injected 0` is not an absence of news,
+    # it is the entire Pass D finding, and it reached the persisted ledger for a full round while
+    # rendering nowhere. `lane-zeroed` is the number that separates "the index had nothing" from
+    # "the gate discarded rows that existed" — the two causes P-D1 was invisible between.
+    local = meta.get("shopify_local")
+    if local is not None:
+        shown = [
+            f"injected {int(local.get('injected') or 0)}",
+            f"survived {int(local.get('survived') or 0)}",
+            f"matched {int(local.get('matched') or 0)}",
+            f"lane-gated {int(local.get('lane_gated') or 0)}",
+        ]
+        if local.get("lane_unresolved"):
+            # Only when non-zero: this is stage ATTRIBUTION, not a measurement — a permanent
+            # "lane-unresolved 0" next to four real counters would read as a fifth thing that went
+            # wrong on a perfectly healthy drop. Same split `short_reasons` keeps from `coverage`.
+            # Post-P-D1 this counts needs that fell through to the Constraint 3 fallback, not
+            # needs that were zeroed — the gate can no longer zero anything.
+            shown.append(f"lane-unresolved {int(local['lane_unresolved'])} of {int(local.get('needs') or 0)}")
+        if local.get("no_garment_key"):
+            # Computed since P-D2 and rendered nowhere until now — one of the three causes of
+            # `injected: 0`, and the one that produces a `not_run` tier. Attribution, so non-zero
+            # only.
+            shown.append(f"no-garment-key {int(local['no_garment_key'])}")
+        tiers = local.get("tiers") or {}
+        if tiers:
+            shown.append("tier {" + ", ".join(f"{k} {v}" for k, v in sorted(tiers.items())) + "}")
+        # WHICH tags the resolver picked. `tier {tags 7}` says the resolver RAN; picking the right
+        # tags is the entire fix, so a report that cannot name them cannot certify it (CD id 14).
+        # Rendered only when tier 1 produced something — absent on a tier-2/3 drop, so presence
+        # stays the computed signal rather than an empty list read as "resolved to nothing".
+        if local.get("tags"):
+            conf = local.get("tag_confidence")
+            conf_str = f" @ {float(conf):.2f}" if isinstance(conf, (int, float)) else ""
+            # Tags are recorded whenever the resolver produced any, INCLUDING below the confidence
+            # floor — that near-miss is worth seeing. But then no need actually used them, and
+            # `tags {...}` sitting beside `tier {none}` reads as though they steered. Say which.
+            used = " (below floor — not used)" if not tiers.get("tags") else ""
+            shown.append("tags {" + ", ".join(str(t) for t in local["tags"]) + "}" + conf_str + used)
+        if local.get("errors"):
+            # Attribution, so non-zero only — and loud, because a swallowed injection error is
+            # otherwise indistinguishable from an index that legitimately held nothing.
+            shown.append("ERRORS " + ", ".join(local["errors"]))
+        bits.append("local {" + ", ".join(_html.escape(s) for s in shown) + "}")
     # STAGE ATTRIBUTION — stays sparse. A reason that did not happen is not a reason, and
     # permanent zeros here would make a full feed read as though four things went wrong.
     if reasons:

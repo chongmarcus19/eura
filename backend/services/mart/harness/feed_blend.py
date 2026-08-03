@@ -549,7 +549,10 @@ async def build_blended_feed(
         from services.mart.harness.looks import filter_looks_by_gender
         from services.mart.mart_factory import select_looks_for_taste
 
-        looks = select_looks_for_taste(looks, taste_identity)
+        # R3 Pass D (P-D9): tags travel through BOTH doors or the convergence this block exists to
+        # create is broken again. `build_mart` passes them too; a fix on only one door means the
+        # harness/MCP drop and the REST feed disagree about the same user's looks.
+        looks = select_looks_for_taste(looks, taste_identity, tags=profile.get("resolved_taste_tags"))
         looks = filter_looks_by_gender(looks, gender)
 
     # --- origin 3: resolve (+ grade) the candidate looks, concurrently --------
@@ -713,6 +716,12 @@ async def build_blended_feed(
             "garment_key_empty": garment_key_empty,
             "garment_key_from_category": garment_key_from_category,
         },
+        # R3 Pass D (P-D2) — carried up UNCHANGED from build_feed, and conditionally, so the
+        # key's PRESENCE keeps meaning "the local index ran for this drop". Merging it into
+        # `coverage` was the alternative and is wrong: `coverage` is always-present by contract,
+        # and folding a sometimes-present block inside it would force either a fabricated zero
+        # or a ragged shape on the one structure whose regularity is the point.
+        **({"shopify_local": standalone["shopify_local"]} if standalone.get("shopify_local") else {}),
     }
     if blend["thin"]:
         logger.warning(

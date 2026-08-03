@@ -91,6 +91,59 @@ def _rotate_picks(
     return ranked[:per_need], {"considered": len(products), "excluded": excluded}
 
 
+def _local_rollup(per_need_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """R3 Pass D (P-D2): the feed-level local-index read, summed from the per-need traces.
+
+    `lane_unresolved` is the number the whole instrument exists for: needs whose taste resolved
+    to no lane at all. Before P-D1 that meant the gate returned NOTHING even though the index
+    held matching rows, which is the one cause of `injected: 0` indistinguishable from "the index
+    is empty". Since P-D1 it means the need fell through to the Constraint 3 fallback — still
+    worth seeing (it is how many users the tag resolution failed to reach) but no longer a
+    zeroing. RENAMED from `lane_zeroed` with the fix that made that name a lie: a counter naming
+    a behaviour the code can no longer perform is the stale instrument this pass exists to kill.
+
+    `tiers` counts needs by which resolver opened the gate (CD review M1). Reported as a
+    histogram rather than a single value because needs within one drop can differ, and because a
+    drop reading 100% `parse_taste` is itself the finding — it says every need went through the
+    substring matcher that P-D1 replaces.
+    """
+    rows = [r["shopify_local"] for r in per_need_rows if "shopify_local" in r]
+    tiers: dict[str, int] = {}
+    # `not_run` is NOT a fourth resolver tier — it is a need whose query names no garment noun, so
+    # `query_local_products` returned before the gate was ever reached and no tier was set. It is
+    # already counted as `no_garment_key`; naming it `unknown` invited it to be read as a
+    # resolution state nobody could account for (CD board id 14).
+    for t in (str(r.get("tier") or "not_run") for r in rows):
+        tiers[t] = tiers.get(t, 0) + 1
+    # The resolved tags themselves, unioned across needs. Constant within a drop today (one
+    # user_context per drop), but unioned rather than assumed so a future per-need resolution
+    # does not silently report only the last one.
+    resolved: list[str] = []
+    for r in rows:
+        for t in r.get("tags") or []:
+            if t not in resolved:
+                resolved.append(t)
+    confidences = [float(r["tag_confidence"]) for r in rows if isinstance(r.get("tag_confidence"), (int, float))]
+    # A swallowed injection error reads as `injected: 0` at every layer above it. Surfaced by
+    # NAME (the exception type, not a message) so it is greppable and carries no user data.
+    errors = sorted({str(r["error"]) for r in rows if r.get("error")})
+    return {
+        **({"errors": errors} if errors else {}),
+        # Present only when the tag resolver actually produced something, so key presence stays
+        # the computed/not-computed signal and a tier-2 drop renders no fabricated empty list.
+        **({"tags": sorted(resolved)} if resolved else {}),
+        **({"tag_confidence": max(confidences)} if confidences else {}),
+        "injected": sum(int(r.get("injected") or 0) for r in rows),
+        "survived": sum(int(r.get("survived") or 0) for r in rows),
+        "matched": sum(int(r.get("matched") or 0) for r in rows),
+        "lane_gated": sum(int(r.get("lane_gated") or 0) for r in rows),
+        "lane_unresolved": sum(1 for r in rows if r.get("lane_unresolved")),
+        "no_garment_key": sum(int(r.get("no_garment_key") or 0) for r in rows),
+        "needs": len(rows),
+        "tiers": tiers,
+    }
+
+
 def _flat(p: dict[str, Any]) -> dict[str, Any]:
     return {
         # product_id is what the APP keys bookmarks (mart_bookmarks PK), analytics, and
@@ -456,6 +509,18 @@ async def build_feed(
             "rejection_short": rejection_short,
             "needs_at_pool_depth_le_1": needs_at_pool_depth_le_1,
         },
+        # R3 Pass D (P-D2) — the local-index read, aggregated from the per-need rows. Same
+        # presence-is-the-signal contract as `coverage` above: the key exists ONLY when the
+        # feature actually ran (the flag is off -> no per-need row carries it -> absent here ->
+        # the renderer stays silent rather than printing a fabricated zero).
+        #
+        # This block is the whole Pass D finding made visible. `injected: 0` reached the per-need
+        # row and the persisted ledger from the day the local index shipped, and rendered
+        # NOWHERE — so the local path was inert on the control profile for a full round and no
+        # report a reviewer read could say so. The counters below split the three causes that
+        # were previously one silent zero: no garment key in the need, nothing in the index, or
+        # the lane gate discarding rows that existed (`lane_zeroed`).
+        **({"shopify_local": _local_rollup(per_need_rows)} if any("shopify_local" in r for r in per_need_rows) else {}),
         "categories": sorted({c["category"] for c in feed}),
         "mean_item_score": round(sum(scores) / len(scores), 4) if scores else None,
         "needs_total": len(needs),

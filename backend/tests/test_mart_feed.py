@@ -11,11 +11,28 @@ import asyncio
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import utils.config as config
 from services.mart.harness.feed import build_feed
 from services.mart.harness.personas import get_persona, list_personas
 from services.mart.harness.specs import ProductSpec
+
+
+@pytest.fixture(autouse=True)
+def _no_local_index(monkeypatch):
+    """Keep this module's candidate pool HERMETIC — `_keyed_search` is the only source.
+
+    Every test here builds an exact `by_query` fixture and asserts exact feed sizes, so a second
+    candidate source makes the assertions depend on whatever is in `local_products` today. The
+    flag is ON in backend/.env, and until R3 Pass D the lane gate happened to discard every local
+    row for these taste-less specs — so the pollution was real but invisible, and it surfaced the
+    moment P-D1 made the gate fall through instead of zeroing. Tests that WANT the local index
+    live in test_shopify_local_index.py.
+    """
+    monkeypatch.setattr(config, "SHOPIFY_LOCAL_INDEX_ENABLED", False)
 
 
 def _raw(pid, title, source="brand.com", price="$80.00"):
@@ -353,9 +370,16 @@ def test_personas_are_the_buildloop_roster_with_cold_warm_tiers():
     # the canonical build-loop roster is 4 mens personas; CD Pass C (C2) added `ava` (womens)
     # so the gender-filtered look path (all authored looks are mens -> zero looks for her) is
     # validatable end-to-end.
-    assert ids == {"marcus", "dev", "theo", "cole", "ava"}
+    # R3 Pass D (P-D1) added `jules` — the forward pin for tag resolution, and the only roster
+    # taste string NOT authored by us (it is live extraction output, founder-authored per CD
+    # board id 12). He exists because every other persona's taste was written in the brand
+    # graph's own vocabulary, so the lane gate opened for them by construction and the harness
+    # could not detect the failure class P-D1 fixes.
+    assert ids == {"marcus", "dev", "theo", "cole", "ava", "jules"}
     assert get_persona("ava").gender == "women"  # the only womens persona
-    assert {get_persona(p).gender for p in ("marcus", "dev", "theo", "cole")} == {"men"}
+    assert {get_persona(p).gender for p in ("marcus", "dev", "theo", "cole", "jules")} == {"men"}
+    # Only jules carries pre-resolved tags; the rest must stay on tier 2 so prior runs are unmoved.
+    assert [p for p in ids if get_persona(p).resolved_taste_tags] == ["jules"]
     theo = get_persona("theo")
     cold = theo.profile("cold")
     warm = theo.profile("warm")

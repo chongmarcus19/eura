@@ -50,6 +50,14 @@ _SIM_META: dict[str, dict[str, Any]] = {
     # feed). She flows into the sim roster too; give her a deliberate slug/occasion rather than
     # letting her fall through to the mens-flavored defaults.
     "ava": {"slug": "test_sim_minimal_w", "occasion": "brunch", "unowned": ["a wrap dress", "ankle boots"]},
+    # R3 Pass D (P-D1): Jules is the forward pin for tag resolution and flows into the sim roster
+    # like Ava did. Given a deliberate slug/occasion rather than left to fall through to defaults,
+    # for the same reason Ava was — an unnamed persona silently inherits another's shape.
+    "jules": {
+        "slug": "test_sim_quiet",
+        "occasion": "weekend",
+        "unowned": ["a real overcoat", "leather boots"],
+    },
 }
 
 # Confidence to seed the taste anchor at for the ONBOARDED variant. Matches personas.md (0.7);
