@@ -161,27 +161,28 @@ def test_the_override_tolerates_a_missing_block():
 # --- P1 / P2: the commit must change NOTHING downstream ----------------------
 
 
-def test_no_coaching_path_reads_the_new_fields():
-    """P2, enforced structurally. Commit A is additive: the render receives context it ignores. The
-    moment a coaching site reads these, the strip in commit B has silently already begun — and #377
-    wants that caught here, on a commit with no other content in it.
+def test_the_reason_reaches_coaching_through_the_advisor_and_nowhere_else():
+    """COMMIT B UPDATED THIS. It asserted the opposite — that NOTHING read the new fields — which was
+    the correct contract while commit A stood alone and the strip had not happened. Commit B is the
+    strip, so the fields are now consumed, and inverting the assertion is the intended lifecycle of
+    this test rather than a weakened one.
 
-    Greps the coaching surface rather than the whole tree, because the reasoner and the x-ray SHOULD
-    reference them and this must not fail on those.
+    What it still guarantees is the part that matters: consumption happens in ONE place. The advisor
+    block is the single seam between reasoner and coaching (#477 SHAPE), so a second reader appearing
+    in a handler or in the prod prompt means the projection has grown a second home — the exact drift
+    (d) was built to end.
     """
     root = Path(__file__).parent.parent
-    surface = [
-        root / "prompts" / "eura_coaching_system.py",
-        root / "prompts" / "reasoner_advisor.py",
-        root / "controller" / "eura_persona.py",
+    keys = ("mechanical_why", "taste_why")
+    advisor = (root / "prompts" / "reasoner_advisor.py").read_text(encoding="utf-8")
+    assert all(k in advisor for k in keys), "the advisor must carry the reason — that is commit B"
+
+    must_not_read = [
+        root / "prompts" / "eura_coaching_system.py",  # PROD prompt: untouched by the fork, always
         *(root / "controller" / "handlers").glob("*.py"),
     ]
-    offenders = [
-        f.name
-        for f in surface
-        if f.exists() and any(k in f.read_text(encoding="utf-8") for k in ("mechanical_why", "taste_why", ".register"))
-    ]
-    assert offenders == [], f"commit A must not be consumed anywhere yet; found in {offenders}"
+    offenders = [f.name for f in must_not_read if f.exists() and any(k in f.read_text(encoding="utf-8") for k in keys)]
+    assert offenders == [], f"the reason must reach coaching only via the advisor block; found in {offenders}"
 
 
 def test_the_three_strip_sites_are_still_intact():
@@ -405,15 +406,36 @@ def _artifact_dict(with_new_fields: bool):
     return artifact_to_dict(art)
 
 
-def test_the_coaching_render_is_byte_identical_with_and_without_the_new_fields():
-    """P1 proven by BEHAVIOUR rather than by grepping for identifiers. #377: commit A means "the
-    render receives context it ignores". If a future edit teaches the advisor to read either field,
-    this fails loudly — which is the finding commit A exists to surface, on a commit with no other
-    content in it."""
+def test_the_coaching_render_now_carries_the_reason():
+    """COMMIT B INVERTED THIS TOO. Under commit A alone the render was byte-identical with and
+    without the fields, because nothing consumed them. Commit B is the point at which it must
+    differ — a render that still ignored them would mean the strip removed the invented reason and
+    put nothing in its place, which is the confabulation gap #377 §3 ordered the commits to prevent.
+    """
     from prompts.reasoner_advisor import render_advisor_block, render_followup_context
 
-    assert render_advisor_block(_artifact_dict(True)) == render_advisor_block(_artifact_dict(False))
-    assert render_followup_context(_artifact_dict(True)) == render_followup_context(_artifact_dict(False))
+    with_fields = render_advisor_block(_artifact_dict(True))
+    without = render_advisor_block(_artifact_dict(False))
+    assert with_fields != without
+    assert "WHY, physically:" in with_fields
+    assert "why that direction suits him:" in with_fields
+    # the follow-up render feeds beat-3 turns ("why not?"), which need the reason just as much
+    assert render_followup_context(_artifact_dict(True)) != render_followup_context(_artifact_dict(False))
+
+
+def test_the_stance_is_english_never_the_raw_enum():
+    """P5. `_taste_lines` already documents this failure mode for `on_lane`: a schema token in view is
+    a schema token spoken, and it is the most quotable thing in the block. "steer" and "agree" are
+    ordinary words, which makes the leak MORE likely to sound plausible, not less."""
+    from prompts.reasoner_advisor import render_advisor_block
+
+    rendered = render_advisor_block(_artifact_dict(True))
+    assert "stance:" in rendered
+    assert "register" not in rendered.lower()
+    # Marcus #522 must survive into the prompt, not just the schema comment
+    agreeing = _artifact_dict(True)
+    agreeing["fit_block"]["register"] = "agree"
+    assert "NEVER steer him back toward his usual lane" in render_advisor_block(agreeing)
 
 
 def test_that_render_is_not_vacuously_empty():

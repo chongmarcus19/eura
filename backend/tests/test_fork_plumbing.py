@@ -90,18 +90,40 @@ def test_founder_coaching_rules_are_byte_present_in_the_fork():
         assert fragment in fork, f"founder coaching rule {label!r} is missing from the fork prompt"
 
 
-def test_fork_prompt_equals_prod_prompt_while_no_slice_is_active():
-    """With slice 1 reverted and no other strip declared, the fork's SYSTEM prompt is byte-identical
-    to prod's — per board #438 the fork changes only the BRAIN (the narrator voices the reasoner
-    verdict); the coaching prompt, persona, phrasing and verbosity stay exactly prod. This is the
-    strongest form of the P0.1 property and it fails loudly the moment a slice lands, which is the
-    point: a slice must be a deliberate registry edit, never a drift."""
+def test_fork_prompt_differs_from_prod_ONLY_by_the_declared_rewrites():
+    """Per board #438 the fork changes only the BRAIN; the coaching prompt, persona, phrasing and
+    verbosity stay exactly prod. This used to assert byte-identity because no slice was active, and
+    its docstring promised it would "fail loudly the moment a slice lands" — CLUSTER R COMMIT B is
+    that slice, so the assertion is now the same property one level up: UNDO the declared rewrites
+    and prod must come back exactly.
+
+    That keeps the guarantee that matters (no UNDECLARED drift) while allowing the deliberate
+    registry edit. A slice still cannot sneak in: anything not in FORK_REASON_REWRITES /
+    FORK_STRIPPED_SECTIONS / FORK_POINTER_REWRITES fails here.
+    """
     for ctx in (
         dict(_BASE_CTX),
         {**_BASE_CTX, "camera_active": True, "occasion": "date night", "weather": "58F"},
         {**_BASE_CTX, "modality": "voice", "current_state": "coaching_active"},
     ):
-        assert ecf.build_coaching_prompt_fork(dict(ctx)) == ecs.build_coaching_prompt(dict(ctx))
+        fork = ecf.build_coaching_prompt_fork(dict(ctx))
+        for old, new in ecf.FORK_REASON_REWRITES.items():
+            fork = fork.replace(new, old)
+        for old, new in ecf.FORK_POINTER_REWRITES.items():
+            fork = fork.replace(new, old)
+        assert fork == ecs.build_coaching_prompt(dict(ctx))
+
+
+def test_every_declared_rewrite_actually_fires():
+    """A rewrite whose anchor no longer matches prod's text is DEAD — it would silently stop applying
+    while the registry still claims the slice is active. That is the worst failure mode available
+    here, because the audit would read as done while the fork prompt reverted to prod's wording."""
+    fork = ecf.build_coaching_prompt_fork(dict(_BASE_CTX))
+    prod = ecs.build_coaching_prompt(dict(_BASE_CTX))
+    for old, new in ecf.FORK_REASON_REWRITES.items():
+        assert old in prod, f"anchor no longer present in prod, rewrite is dead: {old[:60]!r}"
+        assert new in fork, f"replacement missing from the fork body: {new[:60]!r}"
+        assert old not in fork, f"prod wording survived the rewrite: {old[:60]!r}"
 
 
 def test_fork_keeps_all_non_stripped_sections():

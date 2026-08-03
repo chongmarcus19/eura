@@ -919,7 +919,28 @@ def get_system_prompt(
         # turn-specific directive.
         _eura_prior = _eura_turns(_recent)
         _user_msg_22 = (coaching_context or {}).get("transcript") or ""
-        if _eura_prior and has_pushback_pattern(_user_msg_22) and has_suggestion_language(_eura_prior[-1]):
+        # Cluster R commit B: this mandate — "state why your original pick was stronger before moving
+        # on" — is the third site that asks her to compose a reason from nothing. On the reasoned
+        # path THE TASTE emits taste_why, so the mandate would have her invent a SECOND, different
+        # reason for the same opinion, and the two would not have to agree.
+        #
+        # Gated on fork_active, NOT on whether this particular turn carries a verdict, because the
+        # fork prompt is deliberately turn-invariant (#392 §2) and a per-turn gate here would make
+        # the assembled prompt vary within the fork — the property that keeps the strip audit
+        # readable. Prod is untouched: with the flag off this fires exactly as it does today.
+        _fork_reasoned = False
+        try:
+            from prompts.eura_coaching_fork import fork_active
+
+            _fork_reasoned = fork_active(coaching_context or {})
+        except Exception:
+            pass  # a broken import must never silently change prompt assembly
+        if (
+            not _fork_reasoned
+            and _eura_prior
+            and has_pushback_pattern(_user_msg_22)
+            and has_suggestion_language(_eura_prior[-1])
+        ):
             prompt = prompt.replace("User said:", _OPINION_HOLD_22 + "\n\n" + "User said:", 1)
             try:  # instrument fire rate — matches the [WEATHER_16_1] idiom above
                 import logging as _logging

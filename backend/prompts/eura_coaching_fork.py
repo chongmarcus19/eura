@@ -89,6 +89,51 @@ FORK_STRIPPED_SECTIONS: set[str] = set()
 # again. It comes back with P3.1 only if the mechanics/rules split removes the referenced heading.
 FORK_POINTER_REWRITES: dict[str, str] = {}
 
+# ---------------------------------------------------------------------------
+# CLUSTER R COMMIT B (board #377 §3, ordered #520, semantics ruled at #522).
+# ---------------------------------------------------------------------------
+# #377 names CLAUSES, not sections: "reasoning_moments' JUDGMENT CLAUSE, disagreement_register's
+# REASON CONTENT plus branch gate, and _OPINION_HOLD_22's MANDATE". That distinction is the whole
+# design, and SLICE 1 IS THE PRECEDENT FOR WHY: styling_knowledge was stripped WHOLE, turned out to
+# be a mixed bundle of B-duplicated mechanics AND founder coaching rules B cannot supply, and had to
+# be reverted as a correctness bug (#442 §1 -> #444 decision 1).
+#
+# Both of these sections are mixed bundles too:
+#   reasoning_moments      — the invent-a-reason mandate (goes) + the DELIVERY DISCIPLINE (stays):
+#                            one clause INSIDE the pick, never appended, never a lesson, twice a
+#                            conversation then drop. The reasoner supplies the reason's CONTENT; it
+#                            has nothing to say about how a sentence is shaped.
+#   disagreement_register  — the composed "[your pick] would've been [reason]" (goes) + the BACKOFF
+#                            behaviour and the ACKNOWLEDGMENT form (stay). CD ruled at #522 that the
+#                            "plausible, not your first pick" lines stay as acknowledgment.
+#
+# So this is surgical text replacement on the assembled fork body — same mechanism and same
+# never-touches-prod property as the pointer rewrites above, applied for a different reason, hence a
+# separate map so the intent stays legible in the history.
+#
+# TURN-INVARIANT, deliberately: the fork body is assembled identically on EVERY fork-active turn,
+# including chat turns carrying no verdict (the #392 §2 constraint recorded above). So each
+# replacement must be sound whether or not a worked-out reason is present this turn — "if a reason
+# has been worked out for you, say that one" is true either way, where "say the reason above" would
+# orphan itself on a bare chat turn.
+FORK_REASON_REWRITES: dict[str, str] = {
+    # reasoning_moments' judgment clause. Keeps the shape instruction, drops the mandate to compose a
+    # reason from scratch — which on a verdict turn directly contradicts CHOOSE_RULE's "do not say a
+    # fix, a fault or a strength that is not in the read above".
+    "These examples show the shape, not the content. Don't repeat them. Generate your own reason "
+    "from the actual pieces in front of you.": "These examples show the shape, not the content. Don't repeat them. "
+    "IF A REASON HAS ALREADY BEEN WORKED OUT FOR YOU THIS TURN, SAY THAT ONE — in your own words, "
+    "but do not compose a different one because it scans better. Only when no reason has been handed "
+    "to you do you build one from the pieces in front of you.",
+    # disagreement_register's reason content. The acknowledge-then-steer FORM stays; what changes is
+    # where the "why" comes from. Marcus #522: never redirect him back toward his usual lane.
+    "If their idea is plausible — not wrong, just not your first pick — acknowledge it can work, "
+    "then say why you'd go a different way.": "If their idea is plausible — not wrong, just not your first pick — acknowledge it can work, "
+    "then say why you'd go a different way, USING THE REASON YOU WERE GIVEN rather than inventing "
+    "one. And a choice being unlike his usual style is NOT a reason to go a different way — say it "
+    "is a departure, mean it, and help him wear it well.",
+}
+
 
 def coaching_fork_enabled() -> bool:
     """True iff reasoned coaching is on. Default OFF.
@@ -215,6 +260,8 @@ def build_coaching_prompt_fork(context: dict, *, disable_knowledge_injection: bo
     prompt_body = "\n\n---\n\n".join(_PROMPT_SECTIONS[s] for s in sections if s in _PROMPT_SECTIONS)
     for _fork_old, _fork_new in FORK_POINTER_REWRITES.items():  # FORK-STRIP pointer-orphan rewrite
         prompt_body = prompt_body.replace(_fork_old, _fork_new)  # FORK-STRIP pointer-orphan rewrite
+    for _fork_old, _fork_new in FORK_REASON_REWRITES.items():  # FORK-STRIP Cluster R commit B
+        prompt_body = prompt_body.replace(_fork_old, _fork_new)  # FORK-STRIP Cluster R commit B
 
     # Product-review v3: the taste_identity section has two inline tokens
     # ({synthesized_anchor} and {user_phrasing}) that we substitute ONLY

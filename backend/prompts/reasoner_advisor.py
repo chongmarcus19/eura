@@ -190,6 +190,27 @@ def _taste_lines(verdict: dict[str, Any]) -> list[str]:
     recognition = _clean(fit_block.get("recognition"), _LINE_CAP)
     if recognition:
         lines.append(f"  - worth recognising: {recognition}")
+    # Cluster R commit B: the TASTE why, replacing the invented one. disagreement_register and
+    # _OPINION_HOLD_22 both told her to compose "[your pick] would've been [reason]" out of nothing;
+    # this is the real reason, so those blocks come out on a reasoned turn.
+    taste_why = _clean(fit_block.get("taste_why"), _LINE_CAP)
+    if taste_why:
+        lines.append(f"  - why that direction suits him: {taste_why}")
+    # The STANCE. Glossed to English like `lane` above — a bare "steer" is the most quotable register
+    # bleed in the block. Marcus ruled at #522 that a departure from his lane is NEVER a reason to
+    # redirect him, so `agree` carries that instruction explicitly rather than leaving it to be
+    # inferred from an absence.
+    stances = {
+        "direct": "BE DIRECT — this is under the formality floor for where he is going. Say so plainly; "
+        "that is not a matter of preference.",
+        "steer": "STEER — the floor is fine, but something inside the outfit is not executing. "
+        "Acknowledge what works, then point at that.",
+        "agree": "AGREE — back his choice. If this is a departure from his usual, SAY SO AND MEAN IT, "
+        "then help him execute it well. NEVER steer him back toward his usual lane.",
+    }
+    stance = stances.get(_clean(fit_block.get("register"), 20).lower())
+    if stance:
+        lines.append(f"  - stance: {stance}")
     fixes = fit_block.get("fixes")
     fixes = (
         [f for f in fixes if isinstance(f, dict) and _clean(f.get("fix"), _FIX_CAP)] if isinstance(fixes, list) else []
@@ -231,6 +252,12 @@ def render_advisor_block(verdict: dict[str, Any] | None) -> str:
     carrying = _clean(verdict_block.get("whats_carrying_it"), _LINE_CAP)
     if carrying:
         mechanical.append(f"  - what is carrying it: {carrying}")
+    # Cluster R commit B: the MECHANICAL why — the physical cause, not the conclusion. This is the
+    # reason `reasoning_moments` used to tell her to compose out of the pieces in front of her; it is
+    # now worked out upstream, so that block comes out on a reasoned turn.
+    mechanical_why = _clean(verdict_block.get("mechanical_why"), _LINE_CAP)
+    if mechanical_why:
+        mechanical.append(f"  - WHY, physically: {mechanical_why}")
     mechanical.extend(_mechanics_lines(verdict_block))
     breaks = _breaks_lines(verdict_block)
     if breaks:
@@ -279,6 +306,10 @@ CHOOSE_RULE = (
     "- Voice ONE fix. Default to the top-ranked one — take a lower-ranked one ONLY if his words "
     "point straight at it.\n"
     "- You choose what to leave out. Most of the read above will not be said; that is correct.\n"
+    "- THE REASON IS GIVEN TO YOU. If you say why, say the why above ('WHY, physically' for the "
+    "garments, 'why that direction suits him' for the taste) in your own words. Do NOT compose a "
+    "different reason because it scans better — a reason that sounds right and was not worked out is "
+    "the one failure this whole read exists to prevent.\n"
     "- What you may NOT do: change the level, re-grade or re-rank anything, or say a fix, a fault "
     "or a strength that is not in the read above. The thinking is done — you are choosing and "
     "saying, not re-deciding."
