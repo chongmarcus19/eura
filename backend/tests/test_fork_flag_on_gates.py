@@ -100,7 +100,10 @@ def _install(monkeypatch, situation_flag):
     async def fake_verdict(image_bytes, subject, perception, mechanics_knowledge_text=""):
         return _verdict(), PhaseRun("verdict", "m", "v", 0, 0, 0)
 
-    async def fake_situation(perception, occasion, weather=None, conversation=None):
+    async def fake_situation(perception, occasion, weather=None, conversation=None, setting_facts=None, **_):
+        # **_ deliberately: this double exists to assert the situation phase RAN, not to pin its
+        # arity. Every added input has broken it once (conversation at (e), setting_facts at #530),
+        # each time failing a test about something else entirely.
         situation_flag["called"] = True
         return {"occasion_fit": "off", "what_clashes": "x", "bridge": ""}, PhaseRun("situation", "m", "s", 0, 0, 0)
 
@@ -149,6 +152,10 @@ def test_prewarm_discards_when_frame_superseded(monkeypatch):
     # Without this the run raised AttributeError, the voice path swallowed it, and this test still
     # asserted "UNSET" — passing green while proving nothing about F1 (board #494).
     me._compress_frame_for_vision = lambda *a, **kw: RatingHandlersMixin._compress_frame_for_vision(me, *a, **kw)
+    # #530: bound REAL, not stubbed. The double has no _ensure_tier1_loaded, so the real method's
+    # except-Exception path runs and returns {} — which is the resilience being asserted: a
+    # memory failure must never take down a reasoner run, it just means THE ROOM asks.
+    me._setting_facts_for_reasoner = lambda *a, **kw: RatingHandlersMixin._setting_facts_for_reasoner(me)
 
     async def fake_run_ab(image_bytes, subject):
         me.state.current_frame = b"frameB"  # a NEW outfit arrived while A+B ran
@@ -209,6 +216,10 @@ def test_prewarm_joins_the_run_already_in_flight(monkeypatch):
     me._compute_and_store_verdict = lambda *a, **kw: RatingHandlersMixin._compute_and_store_verdict(me, *a, **kw)
     me._run_verdict_once = lambda *a, **kw: RatingHandlersMixin._run_verdict_once(me, *a, **kw)
     me._compress_frame_for_vision = lambda *a, **kw: RatingHandlersMixin._compress_frame_for_vision(me, *a, **kw)
+    # #530: bound REAL, not stubbed. The double has no _ensure_tier1_loaded, so the real method's
+    # except-Exception path runs and returns {} — which is the resilience being asserted: a
+    # memory failure must never take down a reasoner run, it just means THE ROOM asks.
+    me._setting_facts_for_reasoner = lambda *a, **kw: RatingHandlersMixin._setting_facts_for_reasoner(me)
 
     async def two_callers():
         first = asyncio.ensure_future(RatingHandlersMixin._fire_background_reasoner(me, "x", "y"))

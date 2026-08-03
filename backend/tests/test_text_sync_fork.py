@@ -56,6 +56,10 @@ def _me(*, inflight=None):
     # double raised AttributeError inside the run — which the voice path swallows, so tests here went
     # red and the sibling F1 test went quietly VACUOUS while still reporting green.
     me._compress_frame_for_vision = lambda *a, **kw: RatingHandlersMixin._compress_frame_for_vision(me, *a, **kw)
+    # #530: bound REAL, not stubbed. The double has no _ensure_tier1_loaded, so the real method's
+    # except-Exception path runs and returns {} — which is the resilience being asserted: a
+    # memory failure must never take down a reasoner run, it just means THE ROOM asks.
+    me._setting_facts_for_reasoner = lambda *a, **kw: RatingHandlersMixin._setting_facts_for_reasoner(me)
     return me
 
 

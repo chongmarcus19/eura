@@ -91,6 +91,15 @@ class SubjectBlock:
     # never reaches B (VERDICT_INPUTS_V1 is unchanged) and never reaches C. Optional with a default,
     # so every persisted pre-(e) artifact still parses.
     situational_context: list[str] = field(default_factory=list)
+    # Board #530 item 3: the SETTING facts Eura already knows about him, so THE ROOM can use what he
+    # told her in a previous session instead of asking again. SITUATION-ONLY, same as the field
+    # above — never reaches B or C.
+    #
+    # An ALLOWLIST, never the whole known_facts blob. known_facts also carries name, pronouns,
+    # relationship_status and body_notes: none of those bear on whether an outfit suits a ROOM, and
+    # body_notes in particular is about his body, which the reasoner is forbidden to judge. Passing
+    # the blob would widen the diet by accident every time distillation learns a new key.
+    setting_facts: dict[str, str] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------

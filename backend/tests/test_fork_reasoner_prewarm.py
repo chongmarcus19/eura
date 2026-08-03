@@ -30,12 +30,20 @@ class _State:
         self.verdict_frame_hash = frame_hash
 
 
+async def _no_setting_facts():
+    """No tier-1 memory in these fixtures — THE ROOM gets nothing and asks, which is the
+    pre-#530 behaviour these routing tests were written against."""
+    return {}
+
+
 def _fake_self(frame=b"jpgbytes"):
     me = SimpleNamespace(state=_State(frame), user_id="u1", _frame_hash=lambda f=None: "H")
     # Compression is a passthrough here (board #513): these tests are about PIPELINE ROUTING —
     # partial vs full re-run, verdict stashing — not about image bytes. A passthrough keeps the
     # frame identity they assert on intact while satisfying the call.
     me._compress_frame_for_vision = lambda f=None: f
+    # #530: no tier-1 memory in this fixture, so THE ROOM simply gets nothing and asks.
+    me._setting_facts_for_reasoner = _no_setting_facts
     # _fire_background_reasoner is now a thin failure-swallowing wrapper around the shared core
     # (board #488: text takes the same core but does NOT swallow). Bind the core onto the double so
     # the delegation itself is exercised — a wrapper that silently stopped calling it would otherwise

@@ -187,7 +187,7 @@ def _stub_phases(monkeypatch, seen: dict):
             "verdict": {"judgment": "j"},
         }, PhaseRun("verdict", "m", "v", 1, 1, 1)
 
-    async def fake_situation(perception, occasion, weather=None, conversation=None):
+    async def fake_situation(perception, occasion, weather=None, conversation=None, setting_facts=None, **_):
         seen["conversation"] = conversation
         seen["called"] = seen.get("called", 0) + 1
         return {"occasion_fit": "on", "context_used": "rooftop, evening"}, PhaseRun("situation", "m", "v", 1, 1, 1)

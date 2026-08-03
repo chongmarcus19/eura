@@ -21,7 +21,7 @@ def test_rerun_situation_only_reuses_ab_reruns_situation(monkeypatch):
     from services.reasoner import pipeline as P
     from services.reasoner.schema import PhaseRun, RawRef, SubjectBlock
 
-    async def fake_situation(perception_d, occasion, weather, conversation=None):
+    async def fake_situation(perception_d, occasion, weather, conversation=None, setting_facts=None, **_):
         assert occasion == "a night out — a cocktail bar"  # re-run for the REFINED occasion
         return (
             {
@@ -67,7 +67,7 @@ def test_rerun_situation_only_no_occasion_skips_call_uses_structural_on(monkeypa
 
     called = {"situation": False}
 
-    async def fake_situation(perception_d, occasion, weather, conversation=None):
+    async def fake_situation(perception_d, occasion, weather, conversation=None, setting_facts=None, **_):
         called["situation"] = True
         return ({}, None)
 
@@ -115,6 +115,11 @@ def _stub_reasoner(monkeypatch, calls):
     monkeypatch.setattr(reasoner_mod, "artifact_to_dict", lambda a: {"d": a.derived.disposition})
 
 
+async def _no_setting_facts():
+    """The routing fixtures carry no memory; THE ROOM simply gets nothing and asks."""
+    return {}
+
+
 def _me(frame_hash="H1"):
     me = SimpleNamespace(
         state=SimpleNamespace(
@@ -130,6 +135,10 @@ def _me(frame_hash="H1"):
         # partial vs full re-run, verdict stashing — not about image bytes. A passthrough keeps the
         # frame identity they assert on intact while satisfying the call.
         _compress_frame_for_vision=lambda f=None: f,
+        # #530: stubbed rather than bound, for the same reason compression is a passthrough here —
+        # these tests are about PIPELINE ROUTING (partial vs full re-run), not memory. An empty dict
+        # is the honest value: no tier-1 memory exists in this fixture.
+        _setting_facts_for_reasoner=_no_setting_facts,
     )
     # R2 (board #497): the entry points are thin coordinators over _run_verdict_once now. Bind BOTH
     # so these doubles exercise the real delegation — a wrapper that stopped calling through would

@@ -103,6 +103,13 @@ _SPECIFICITY_RE = re.compile(
 # minus. Number is captured; the unit token is required so bare counts don't false-match.
 _TEMP_RE = re.compile(r"(-?\d+)\s*(?:°\s*F|degrees?|fahrenheit|F)\b", re.I)
 
+# CELSIUS (board #530 item 2). The ambient producer always writes Fahrenheit, so this never fired on
+# the resolved path — but `weather` is ALSO free text a caller can pass straight through
+# (rating_handlers reads params.get("weather", ...)), and the visual-QA / MMS and x-ray paths do
+# exactly that. "9C and windy" parsed as nothing, so every cold-weather rule was silent on it.
+# `°C` or `C` with a word boundary; "C" alone is safe here because the unit token is required.
+_TEMP_C_RE = re.compile(r"(-?\d+(?:\.\d+)?)\s*(?:°\s*C|celsius|centigrade|C)\b", re.I)
+
 
 # Pass 22 — soft-rejection ("pushback") in the CURRENT user message. Deliberately
 # narrow: false negatives are cheaper than false positives here. Must NOT match
@@ -198,14 +205,86 @@ def has_vague_camera_suggest(text: str) -> bool:
 def extract_temperature_f(text: str) -> int | None:
     """Pull a Fahrenheit integer from a session-context weather string (Pass 16.1).
 
-    Handles the rendered "58°F, clear" / "58°F" forms plus "58F", "58 degrees",
-    and negatives ("0°F", "-5°F"). Returns the FIRST match's int (the rendered
-    format leads with the temp), or None when absent/unparseable — so the default
-    "mild"/"unknown" strings safely yield no temperature. Pure, no I/O."""
+    Handles the rendered "58°F, clear" / "58°F" forms plus "58F", "58 degrees", negatives
+    ("0°F", "-5°F"), and — since board #530 — CELSIUS ("9C and windy", "9°C"), converted.
+    Returns None when there is no temperature at all, so a descriptive-only string like the
+    production default "mild" still yields nothing here; see weather_band() for those.
+
+    WHY CELSIUS MATTERS: the ambient producer always writes Fahrenheit, so on the resolved path
+    this was never wrong. But `weather` is also FREE TEXT a caller passes through
+    (`params.get("weather", ...)`), which is what the MMS and harness paths do — and a Celsius
+    string parsed as no-temperature, which silently disabled every cold-weather rule rather than
+    failing loudly. Fahrenheit is tried FIRST because "9°F" must never be read as Celsius.
+
+    Pure, no I/O."""
     if not text or not isinstance(text, str):
         return None
     m = _TEMP_RE.search(text)
-    return int(m.group(1)) if m else None
+    if m:
+        return int(m.group(1))
+    m = _TEMP_C_RE.search(text)
+    if m:
+        return round(float(m.group(1)) * 9 / 5 + 32)
+    return None
+
+
+# Descriptive weather words -> a representative °F (board #530 item 2).
+#
+# THESE NUMBERS ARE FOUNDER-TUNABLE AND DELIBERATELY IN ONE TABLE. CD deferred the cold-weather
+# THRESHOLD question to Marcus and Wahab post-Monday (#530), and "what temperature is 'cold'" is
+# that same question wearing a different hat — 'cold' in Miami is not 'cold' in Chicago. So this is
+# plumbing that makes the words legible, NOT a ruling on where the tiers should sit; tuning it is a
+# one-table edit rather than a hunt through the codebase.
+#
+# Each value sits mid-band for its word rather than at an edge, so a vague word cannot trip the most
+# aggressive tier: "cold" maps to 47°F, inside the 45-49 band, NOT below 45 where the
+# scarf/gloves/beanie prescription lives. A word should never be as loud as a measurement.
+_WEATHER_BANDS: dict[str, int] = {
+    "freezing": 30,
+    "frigid": 30,
+    "snowy": 34,
+    "cold": 47,
+    "chilly": 52,
+    "cool": 58,
+    "crisp": 58,
+    "mild": 68,
+    "temperate": 68,
+    "warm": 78,
+    "hot": 88,
+    "scorching": 95,
+    "sweltering": 95,
+}
+_WEATHER_BAND_RE = re.compile(r"\b(" + "|".join(sorted(_WEATHER_BANDS, key=len, reverse=True)) + r")\b", re.I)
+
+
+def weather_band_f(text: str) -> int | None:
+    """A representative °F for a DESCRIPTIVE weather string ("mild", "cold and windy") — separate
+    from extract_temperature_f so a guess is never mistaken for a measurement at the call site.
+
+    Returns None when no descriptive word is present. A real temperature in the same string always
+    wins: callers should try extract_temperature_f first. Pure, no I/O."""
+    if not text or not isinstance(text, str):
+        return None
+    m = _WEATHER_BAND_RE.search(text)
+    return _WEATHER_BANDS[m.group(1).lower()] if m else None
+
+
+def resolve_temperature_f(text: str) -> tuple[int | None, str]:
+    """The one call a consumer should use: (temperature_f, source) where source is
+    "measured" | "descriptive" | "unknown".
+
+    Returning the SOURCE rather than a bare int is the point. A caller that wants to hold a
+    deterministic guarantee (the sub-45°F accessory prescription exists because warmth accessories
+    went 0/4 across Round 6 cold scenes) can require "measured"; a caller that just wants a hint can
+    take either. Collapsing both into an int would make a guess indistinguishable from a reading,
+    which is how the thresholds would end up firing on vocabulary."""
+    measured = extract_temperature_f(text)
+    if measured is not None:
+        return measured, "measured"
+    described = weather_band_f(text)
+    if described is not None:
+        return described, "descriptive"
+    return None, "unknown"
 
 
 def count_vague_garment_mentions(text: str) -> int:

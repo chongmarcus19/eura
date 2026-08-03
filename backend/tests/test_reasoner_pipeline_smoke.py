@@ -73,7 +73,7 @@ def _install_stubs(monkeypatch, verdict_block, occasion_fit="on"):
         assert perception is _PERCEPTION and image_bytes
         return verdict_block, PhaseRun("verdict", "claude-sonnet-4-6", "verdict-1", 1200, 900, 320)
 
-    async def fake_situation(perception, occasion, weather=None, conversation=None):
+    async def fake_situation(perception, occasion, weather=None, conversation=None, setting_facts=None, **_):
         # board #435 §5: occasion-fit is a SEPARATE signal; it never sees B's verdict.
         clashes = "" if occasion_fit == "on" else "reads off for the occasion"
         bridge = "" if occasion_fit != "borderline" else "layer something with more weight"
@@ -175,7 +175,7 @@ def test_ab_once_c_per_profile_tier2_invariant(monkeypatch):
         ]
     )
 
-    async def fake_situation(perception, occasion, weather=None, conversation=None):
+    async def fake_situation(perception, occasion, weather=None, conversation=None, setting_facts=None, **_):
         return {"occasion_fit": "on", "what_clashes": "", "bridge": ""}, PhaseRun(
             "situation", "claude-sonnet-4-6", "situation-1", 500, 300, 60
         )

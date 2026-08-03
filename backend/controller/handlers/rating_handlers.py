@@ -134,6 +134,28 @@ def _situational_context(history: list | None, utterance: str = "") -> list[str]
     return out[-SITUATIONAL_CONTEXT_TURNS:]
 
 
+# Board #530 item 3 — the known_facts keys THE ROOM is allowed to see. An ALLOWLIST, never the blob.
+#
+# known_facts also holds name, pronouns, relationship_status and body_notes. None of those bear on
+# whether an outfit suits a ROOM: body_notes is about his body (which the reasoner may never judge),
+# and the rest is identity. Passing the whole dict would widen the diet silently every time
+# distillation learns a new key — the failure would be a leak nobody chose.
+#
+# occupation -> what his workplace expects. location -> local climate and dress norms. Both are
+# facts about the ROOM, not about his taste, which is the line the situation layer sits on.
+_SETTING_FACT_KEYS = ("occupation", "location")
+
+
+def _setting_facts(known_facts: dict | None) -> dict[str, str]:
+    """The allowlisted setting facts, non-empty values only. Pure."""
+    out: dict[str, str] = {}
+    for key in _SETTING_FACT_KEYS:
+        value = (known_facts or {}).get(key)
+        if value and str(value).strip():
+            out[key] = str(value).strip()
+    return out
+
+
 def _verdict_matches_frame(verdict_frame_hash: str | None, current_frame_hash: str | None) -> bool:
     """Is the held verdict's photo the photo she is looking at right now? (board #484 Q1.)
 
@@ -819,6 +841,20 @@ class RatingHandlersMixin:
             if getattr(self, "_reasoner_run_task", None) is task:
                 self._reasoner_run_task = None
 
+    async def _setting_facts_for_reasoner(self) -> dict[str, str]:
+        """The allowlisted setting facts for THE ROOM (#530 item 3), from tier-1 memory.
+
+        Loads tier-1 if it is not up yet rather than reading whatever happens to be cached: the
+        prewarm can be the FIRST thing that runs in a session, and a verdict that asks about his job
+        because memory had not loaded yet would be worse than the small read. Failure is non-fatal —
+        no facts means THE ROOM asks, which is exactly today's behaviour.
+        """
+        try:
+            await self._ensure_tier1_loaded()
+        except Exception as e:  # memory must never take down a reasoner run
+            logger.debug("[REASONER_SETTING_FACTS] tier1 load failed, proceeding without: %s", e)
+        return _setting_facts((getattr(self, "_tier1_memory", None) or {}).get("known_facts"))
+
     async def _run_verdict_once(
         self, frame: bytes, occasion: str | None, utterance: str, weather: str | None = None, *, stage: str = "prewarm"
     ) -> bool:
@@ -843,6 +879,11 @@ class RatingHandlersMixin:
                 # fire-at-frame prewarm the utterance is empty and history carries it instead; on a
                 # rating beat both are present and the de-dupe collapses them.
                 situational_context=_situational_context(getattr(self.state, "conversation_history", None), utterance),
+                # #530 item 3: what he told her in EARLIER sessions, so THE ROOM stops asking about
+                # his workplace once it knows. Tier-1 memory is session-cached, so this is one DB
+                # read per session at worst — and it happens on the background prewarm, never on the
+                # path that produces the spoken reply.
+                setting_facts=await self._setting_facts_for_reasoner(),
             )
             # c2 (board #467c): PARTIAL RE-RUN. Perception (A) + the taste-blind verdict (B) are
             # occasion-INDEPENDENT — so when this re-warm is for the SAME frame as a cached A+B (e.g.

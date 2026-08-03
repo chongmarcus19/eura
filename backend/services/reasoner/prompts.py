@@ -367,6 +367,17 @@ SITUATION_SYSTEM = (
     "Use setting, time, company and dress code. Ignore taste. Take nothing that is not there — if the "
     "lines say nothing about the setting, say so with an empty context_used and read the occasion "
     "label alone.\n"
+    "10. WORK OCCASIONS AND WHAT YOU ALREADY KNOW (board #530). You may also be given SETTING FACTS "
+    "he gave in EARLIER sessions — his occupation, where he lives. Treat those exactly like rule 8: "
+    "USE THEM AND COMMIT. If you know he is a software engineer and the occasion is the office, you "
+    "know roughly what that room expects; read it and do NOT ask.\n"
+    "    When the occasion IS work and you do NOT know how formal HIS workplace is — no occupation "
+    "on file and nothing in what he said — that is the genuine 'conditional' case rule 7 describes. "
+    "Set needs_clarification, put 'workplace formality' in hinges_on, and ask ONE plain question "
+    "('is your office more casual, or do people dress it up?'). ONE. Then whatever comes back, the "
+    "next read commits — this is not a probing session and a rushed user deserves an answer.\n"
+    "    An occupation tells you about the ROOM, never about his taste. 'Construction' means the "
+    "site expects durable and unfussy; it does not mean he likes workwear.\n"
     "You always answer in strict JSON with exactly the requested keys and nothing else."
 )
 
@@ -394,15 +405,29 @@ def _conversation_section(conversation: list[str] | tuple[str, ...] | None) -> s
     )
 
 
+def _setting_facts_section(setting_facts: dict[str, str] | None) -> str:
+    """Board #530 item 3 — what Eura ALREADY KNOWS about his setting, from earlier sessions.
+
+    Rendered as facts rather than as context so the not-re-asking rule has something concrete to
+    point at: "he told you he is a software engineer" is checkable, "context" is not.
+    """
+    usable = {k: str(v).strip() for k, v in (setting_facts or {}).items() if v and str(v).strip()}
+    if not usable:
+        return ""
+    lines = "\n".join(f"  - {k.replace('_', ' ')}: {v}" for k, v in sorted(usable.items()))
+    return f"\nWHAT HE HAS ALREADY TOLD YOU (from earlier sessions — do NOT ask again):\n{lines}\n"
+
+
 def build_situation_prompt(
     perception: dict[str, Any],
     occasion: str | None,
     weather: str | None = None,
     conversation: list[str] | tuple[str, ...] | None = None,
+    setting_facts: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     """Return (system, user) for the occasion-fit call. Sees the garments (from perception) + the
-    occasion + weather + (e) what the user already said — NOT the garment verdict, so it cannot
-    inherit or contradict garment quality."""
+    occasion + weather + (e) what the user already said + (#530) the setting facts he gave in
+    earlier sessions — NOT the garment verdict, so it cannot inherit or contradict garment quality."""
     garments = (
         "; ".join(
             f"{g.get('role')}: {g.get('description')}"
@@ -417,6 +442,7 @@ def build_situation_prompt(
         "OUTFIT (garments only — do NOT re-judge their quality):\n"
         f"{garments}\n\n"
         f"Stated occasion: {occasion or '(none stated)'}{wx}\n"
+        f"{_setting_facts_section(setting_facts)}"
         f"{_conversation_section(conversation)}\n"
         "Return JSON with EXACTLY this shape:\n"
         "{\n"
