@@ -549,3 +549,38 @@ def test_the_new_advisor_lines_survive_a_malformed_payload(junk):
     art["verdict_block"]["mechanical_why"] = junk
     out = render_advisor_block(art)  # must not raise
     assert "{" not in out and "[" not in out, "a non-string payload leaked its repr into the prompt"
+
+
+# --- board #536 bug 3: taste_why must never be licensed-empty -----------------
+
+
+def test_the_prompt_requires_taste_why_even_when_agreeing():
+    """CD saw taste_why come back empty on a real run (#536 bug 3). The cause was my own contract:
+    it said "empty string when register is agree and you have nothing to hold", which made the field
+    AMBIGUOUS — "nothing to hold" and "the model forgot" were indistinguishable, and neither could be
+    told from a genuine miss. Backing a choice has a reason too, so the field is now always required.
+    """
+    from services.reasoner.prompts import build_fit_prompt
+
+    _, user = build_fit_prompt(
+        {"direction_read": "d", "breaks": [], "mechanics": {}}, closet_matches=[], taste_identity_text="old money"
+    )
+    assert "ALWAYS FILL THIS" in user
+    assert "Empty string when register" not in user, "the permissive clause must be gone, not merely contradicted"
+
+
+def test_an_empty_taste_why_is_never_synthesised_from_neighbouring_fields():
+    """The other fix CD proposed was deriving taste_why from enhancement/recognition. That is
+    MANUFACTURING a reason out of adjacent text, and removing exactly that is what Cluster R commit B
+    was for. An absent reason stays absent: the advisor omits the line, so coaching says nothing
+    rather than something invented.
+    """
+    from prompts.reasoner_advisor import render_advisor_block
+
+    art = _artifact_dict(True)
+    art["fit_block"]["taste_why"] = ""
+    art["fit_block"]["enhancement"] = "a leather strap watch would finish it"
+    art["fit_block"]["recognition"] = "this is a stretch for you and it lands"
+    out = render_advisor_block(art)
+    assert "why that direction suits him:" not in out, "an absent reason must not be back-filled"
+    assert "a leather strap watch" in out, "...but the real enhancement still renders"

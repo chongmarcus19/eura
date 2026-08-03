@@ -200,6 +200,22 @@ async def _call_fit(system: str, user: str) -> tuple[dict[str, Any], PhaseRun]:
     # that omits the field has told us nothing, and inventing an objection out of a missing value is
     # exactly the nitpicking failure #377 §2 named.
     fit_block.setdefault("taste_why", "")
+    # Board #536 bug 3: an empty taste_why is now a PROMPT MISS, not a licensed state. The contract
+    # used to permit "" on an agree turn, which made the field ambiguous — "nothing to hold" and "the
+    # model forgot" looked identical and neither was distinguishable from the other. The prompt now
+    # requires it always, so log the misses rather than papering over them.
+    #
+    # DELIBERATELY NOT SYNTHESISED from enhancement/recognition, which was the other option on the
+    # table. Composing a reason out of adjacent fields is manufacturing one, and removing exactly
+    # that is what Cluster R commit B was for. An absent reason must stay visibly absent — the
+    # advisor already omits the line, so coaching says nothing rather than something invented.
+    if not str(fit_block.get("taste_why") or "").strip():
+        import logging as _logging
+
+        _logging.getLogger(__name__).info(
+            "[REASONER_TASTE_WHY] empty | register=%s | the prompt asked for it and the model skipped it",
+            fit_block.get("register"),
+        )
     if fit_block.get("register") not in ("direct", "steer", "agree"):
         fit_block["register"] = "agree"
 

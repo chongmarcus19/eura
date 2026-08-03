@@ -292,8 +292,9 @@ def build_fit_prompt(
         '  "follow_up": null | {"kind": "ownership|occasion", "prompt_intent": str},\n'
         '  "taste_why": str,             // ONE SENTENCE, 30 WORDS MAX — a clause she could say out '
         "loud, not a paragraph. Why the direction you point him in suits "
-        "THIS person over the alternative. His lane, not general theory. Empty string when register "
-        'is "agree" and you have nothing to hold.\n'
+        "THIS person over the alternative. His lane, not general theory. ALWAYS FILL THIS, including "
+        'on "agree" — backing his choice has a reason too, and it is the reason she would say out '
+        'loud: "nothing here fights his lane", "the proportions already read like him". Never empty.\n'
         '  "register": "direct|steer|agree"   // see the rule below\n'
         "}\n"
         "Fixes must be [] when there are no breaks. Rank fixes best-first.\n\n"
