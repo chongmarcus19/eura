@@ -226,12 +226,25 @@ def _inspect_err(e: Exception) -> dict[str, Any]:
 
 
 @mcp.tool()
-async def inspect_observation(image: str, folder: str | None = None) -> dict[str, Any]:
+async def inspect_observation(
+    image: str,
+    occasion: str | None = None,
+    weather: str | None = None,
+    said: str | None = None,
+    folder: str | None = None,
+) -> dict[str, Any]:
     """OBSERVATION (was A / perception) — what Eura SEES. Garments, palette, framing.
 
     Taste-blind and judgement-free by design: an opinion appearing in this output is a bug, not a
     feature. Start here when the coaching is wrong — if she misread the clothes, nothing downstream
     can be right, and no amount of tuning THE READ will fix it.
+
+
+    PASS THE SAME occasion/weather/said YOU WILL PASS TO THE OTHER STAGES. This stage's own
+    output barely depends on them — but the underlying run is SHARED across all five tools and
+    KEYED on them, so calling this bare and then another stage with an occasion pays for TWO
+    full runs and compares two different runs. Matching arguments is what makes the stages
+    comparable, which is the entire point of the tool.
 
     image:  filename from list_drive_images() (extension optional).
     folder: Drive folder name or id; defaults to the Eura Test Images set.
@@ -239,14 +252,21 @@ async def inspect_observation(image: str, folder: str | None = None) -> dict[str
     try:
         from board_mcp.pipeline_inspect import _run_ab, load_image, render_observation
 
-        ab, _ = await _run_ab(load_image(image, folder), None, None, None)
+        lines = [ln.strip() for ln in (said or "").splitlines() if ln.strip()]
+        ab, _ = await _run_ab(load_image(image, folder), occasion, weather, lines)
         return render_observation(ab)
     except Exception as e:
         return _inspect_err(e)
 
 
 @mcp.tool()
-async def inspect_read(image: str, occasion: str | None = None, folder: str | None = None) -> dict[str, Any]:
+async def inspect_read(
+    image: str,
+    occasion: str | None = None,
+    weather: str | None = None,
+    said: str | None = None,
+    folder: str | None = None,
+) -> dict[str, Any]:
     """THE READ (was B / verdict) — what Eura THINKS about the clothes as clothes.
 
     Taste-blind: this is craft judgement, not preference. Returns the full block — what's carrying
@@ -262,7 +282,8 @@ async def inspect_read(image: str, occasion: str | None = None, folder: str | No
     try:
         from board_mcp.pipeline_inspect import _run_ab, load_image, render_read
 
-        ab, _ = await _run_ab(load_image(image, folder), occasion, None, None)
+        lines = [ln.strip() for ln in (said or "").splitlines() if ln.strip()]
+        ab, _ = await _run_ab(load_image(image, folder), occasion, weather, lines)
         return render_read(ab)
     except Exception as e:
         return _inspect_err(e)
