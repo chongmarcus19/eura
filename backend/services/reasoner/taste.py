@@ -31,6 +31,73 @@ class TasteResolutionError(RuntimeError):
     FAIL LOUD instead of defaulting to NULL."""
 
 
+def _read_taste_identity(user_id: str) -> Any:
+    """Read taste_identity, retrying ONCE on a dead connection (board #539).
+
+    THE FAILURE: CD's first inspect_call of a session died with "server closed the connection
+    unexpectedly"; the retry worked. The reasoner is unusually exposed to this — it is the one
+    caller that reaches the DB after ~40s of pure LLM work, and from a process that can sit idle for
+    many minutes between calls.
+
+    WHY A RETRY AND NOT A LIVENESS CHECK, since "just retry" deserves an argument:
+
+    The connection is killed by something we do not control — Railway's proxy, a Postgres restart, a
+    failover, a network blip. NONE of those correlate with idle time, so no threshold prevents them;
+    a probe against the live pool reconnected cleanly at 25s, 45s, 120s, 240s and 300s idle, which
+    falsified the idle-reaping theory outright (board #543). "Make the connection not die" is not
+    an available option.
+
+    That leaves detect-before-use or recover-on-failure. Detect-before-use means validating on every
+    checkout, which by closet_db's own docstring costs 5-15ms on EVERY DB call in the product,
+    including the voice path trimmed to ~30s over an entire campaign — real latency everywhere to
+    catch something rare. Recover-on-failure costs nothing until it happens.
+
+    For a READ-ONLY, IDEMPOTENT query against a networked DB behind a proxy, retry-once IS the
+    designed behaviour. It is a band-aid only if it is silent, which is why the log below is loud.
+
+    RETRY ONLY ON A CONNECTION-LEVEL ERROR, never on a missing row. resolve_taste_identity is
+    FAIL-LOUD by design (#356): a user_id that resolves to nothing MUST raise rather than silently
+    become a no-taste run, because masking that is the exact bug the guard exists for. A blanket
+    retry-on-Exception would blur the two, so the except clause names the psycopg2 transport errors
+    and nothing else.
+
+    SCOPE, checked rather than assumed: this is the only DB access ON A LIVE TURN that can raise.
+    The reasoner touches the DB in exactly three places —
+      taste.py            (here)            raises, and is the one run_c cannot proceed without
+      retriever.py        closet matches    documented "never raises", swallows everything
+      persistence.py      store/read        OFFLINE ONLY — store_artifact and read_artifacts are
+                                            called from scripts/reasoner_{run,run1,harness}.py and
+                                            from no live path, so a dead connection there fails a
+                                            harness run, not a user's turn
+    So fixing it here covers the x-ray AND production, since run_c is the prod path too.
+    closet_db.py is untouched.
+
+    """
+    from psycopg2 import InterfaceError, OperationalError
+
+    from services.storage.closet_db import ClosetDatabase
+
+    try:
+        return ClosetDatabase().get_taste_identity(user_id)
+    except (OperationalError, InterfaceError) as e:
+        # LOUD ON PURPOSE (Marcus, board #542-544). The objection to a retry is that it HIDES the
+        # problem, and that objection is right about a silent one. This logs at WARNING every single
+        # time it fires, with the phase and the error, so the recovery is visible in the logs rather
+        # than absorbed. Recovered AND observable, not recovered and forgotten.
+        #
+        # If this line shows up often, the transient is not transient and the answer is upstream —
+        # that is a finding, and it is one we currently have no way to make because the failure
+        # leaves no trace at all today.
+        logger.warning(
+            "[REASONER_DB_RETRY] the taste read hit a dead connection and is retrying ONCE | "
+            "%s: %s | if you are seeing this repeatedly the pool needs attention, not this retry",
+            type(e).__name__,
+            e,
+        )
+        # The pool discards a connection that errored on checkout, so the retry gets a fresh one.
+        return ClosetDatabase().get_taste_identity(user_id)
+
+
 def resolve_taste_identity(inline: Any = None, user_id: str | None = None) -> Any:
     """Resolve taste per the #350 precedence, FAIL-LOUD per #356.
 
@@ -46,9 +113,7 @@ def resolve_taste_identity(inline: Any = None, user_id: str | None = None) -> An
 
     if user_id:
         try:
-            from services.storage.closet_db import ClosetDatabase
-
-            taste = ClosetDatabase().get_taste_identity(user_id)
+            taste = _read_taste_identity(user_id)
         except Exception as e:  # DB/connection failure on a SPECIFIED profile is a hard error.
             raise TasteResolutionError(
                 f"failed to read taste_identity for user_id={user_id!r}: {type(e).__name__}: {e}"
