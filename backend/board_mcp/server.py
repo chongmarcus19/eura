@@ -73,9 +73,15 @@ def _warm_pipeline_imports() -> None:
 
         t0 = time.time()
         try:
-            with contextlib.redirect_stdout(sys.stderr):
-                from board_mcp import pipeline_inspect  # noqa: F401
-                from services.reasoner import run_ab  # noqa: F401
+            # NO contextlib.redirect_stdout HERE. It mutates the PROCESS-GLOBAL sys.stdout, and
+            # stdout is the MCP protocol channel. Holding the redirect on this thread sent the main
+            # thread's `initialize` reply to stderr instead -- the client waited 60s for a response
+            # that was sitting in the log file, then dropped the server as disconnected. That is
+            # what "eura-board is completely gone" was. The module-level redirect above is safe
+            # because it runs single-threaded before serving starts; this one was not.
+            from board_mcp import pipeline_inspect  # noqa: F401
+            from services.reasoner import run_ab  # noqa: F401
+
             print(f"[eura-board] pipeline imports warm in {time.time() - t0:.1f}s", file=sys.stderr, flush=True)
         except Exception as exc:  # never take the server down for a warm-up
             print(
