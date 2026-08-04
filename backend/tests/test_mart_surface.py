@@ -278,7 +278,10 @@ def test_repeated_feedback_compounds_to_hard_avoid():
     async def go():
         await m.apply_feedback("less streetwear")
         eff1 = m.effective_profile()
-        await m.apply_feedback("less streetwear")
+        # R3 validation item 3: DIFFERENT text on purpose. Two byte-identical sends is the board-21
+        # event, and the duplicate guard now makes the second inert — so the compounding this test
+        # is about would be asserted against a call that did nothing.
+        await m.apply_feedback("really, less streetwear")
         return eff1, m.effective_profile()
 
     eff1, eff2 = asyncio.run(go())
@@ -1212,7 +1215,8 @@ def test_tool_feedback_then_positive_are_stateful():
 
     async def go():
         await server.mart_surface(feedback="less streetwear", persona_id="dev")
-        await server.mart_surface(feedback="less streetwear", persona_id="dev")  # compounds
+        # R3 validation item 3: DIFFERENT text on purpose — see the duplicate guard.
+        await server.mart_surface(feedback="honestly, less streetwear", persona_id="dev")  # compounds
         # Resolve the card off the LIVE feed, not a hardcoded title (see _a_real_card).
         return await server.mart_surface(signal="positive", card=_a_real_card(mart), persona_id="dev")
 

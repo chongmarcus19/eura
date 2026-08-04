@@ -1137,6 +1137,17 @@ def _activity_panel_html(history: list[dict[str, Any]]) -> str:
                 else "ref matched no card — no state changed"
             )
             extra += f"<div class='extra noop'>⊘ {_html.escape(why)}</div>"
+        # R3 validation item 3 — a duplicate has to be VISIBLE. Board id 21's arm 3 carried two
+        # identical feedback turns and the only way to see it was to read the raw panel text; the
+        # numbers it produced (a promotion, a doubled magnitude, a burned drop) all read as a
+        # classifier result instead. Same noop treatment as an unresolved ref, one door over.
+        if h.get("duplicate"):
+            why = (
+                "identical to the previous message — ledger unchanged, rebuild resumed"
+                if h.get("resumed")
+                else "identical to the previous message — ledger unchanged, nothing rebuilt"
+            )
+            extra += f"<div class='extra noop'>⊘ {_html.escape(why)}</div>"
         if h.get("delta"):
             d = h["delta"]
             # entry key = (type, title|look_id, [source]); k[1] is the human-readable name.

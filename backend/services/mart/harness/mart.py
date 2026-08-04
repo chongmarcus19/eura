@@ -881,6 +881,9 @@ class Mart:
         # exclusion. Ruled "record nothing", so this is the only trace one leaves. Session-local
         # on purpose — it is a diagnostic, not state, and must never reach the feed.
         self.unpinnable_gestures: int = 0
+        # R3 validation item 3: the last typed message, SESSION-LOCAL and never persisted (see
+        # `snapshot`) so a later session's deliberate repeat is not mistaken for a retry.
+        self._last_feedback: str | None = None
 
         self.feed: dict[str, Any] | None = None
         self.dirty: bool = True
@@ -1496,6 +1499,44 @@ class Mart:
         specific typed dislike is a hard avoid (matching the explicit-negative gesture)."""
         await self.ensure_feed()  # need the feed for brand context + a v0 for the delta
         self.turn += 1
+        # R3 validation, CD board id 23 item 3 — THE DUPLICATE GUARD.
+        #
+        # Board id 21's arm 3 sent this message twice and nothing said so. The waste was not the
+        # cost of the call: two `strong` dial-downs summed to the elimination floor, the count door
+        # promoted on the second bump, and the first rebuild's seven picks were recorded as a drop
+        # and excluded from the second by the no-repeat window. A duplicate is not a duplicate
+        # result — it is a doubled magnitude and a burned drop.
+        #
+        # The window is SESSION-LOCAL and RECENCY-BASED, per CD's constraint: it is not persisted
+        # (see `snapshot`), so reopening the app and repeating yourself lands, and any intervening
+        # gesture or drop clears it. No wall clock is involved — a time-based window would make a
+        # run a function of when it was executed, which board id 1 §9 rules out for this harness.
+        if message == self._last_feedback:
+            logger.warning("mart: duplicate feedback %r within one turn window — ledger unchanged", message[:60])
+            resumed = self.dirty  # the previous attempt wrote the ledger and never finished its rebuild
+            return await self._commit_turn(
+                {
+                    "turn": self.turn,
+                    "kind": "feedback",
+                    "message": message,
+                    # HARNESS/DEBUG string, not coaching copy — same treatment as the unresolved-ref
+                    # reply above. The board's ask was that a duplicate be DETECTABLE, so it says
+                    # what happened rather than echoing the original reply and looking like a
+                    # second, successful nudge.
+                    "reply": "You just said that — I already have it. Nothing changed.",
+                    "duplicate": True,
+                    # A retry can arrive because the FIRST call died inside the rebuild, after the
+                    # ledger was written (the writes below precede `_commit_turn`). Anthropic serves
+                    # `need_generation` and `feed_judge`, so an auth/credit/rate failure lands
+                    # exactly there. Blocking that retry outright would leave the ledger saying
+                    # "less rugged workwear" over a feed still full of it — a silent wrong state,
+                    # which is worse than the duplicate. So: never re-write the ledger, but DO
+                    # finish the rebuild the first attempt owed.
+                    **({"resumed": True} if resumed else {}),
+                },
+                regen_now=regen_now and resumed,
+                dirties=False,  # nothing changed, so nothing new to rebuild
+            )
         fb = await classify_feedback(message, feed=self.feed, completer=self.feedback_completer)
         # R3 Pass E: typed feedback carries MAGNITUDE, and the magnitude is what makes spoken
         # language outrank taps without a priority rule.
@@ -1516,6 +1557,10 @@ class Mart:
             # A typed SPECIFIC negative is the existing "immediate avoid" bucket — explicit
             # language, not an accumulated lean — so it takes the elimination level by ASSIGNMENT.
             self._score(t, W_ELIMINATION, assign=True)
+        # The ledger is now written. Arm the guard HERE, before the rebuild, not after it — the
+        # rebuild is the part that fails (it is the only part that calls out to Anthropic), and a
+        # guard armed after it would miss the exact retry it exists to catch.
+        self._last_feedback = message
         reply = _feedback_reply(fb.toward, fb.away + fb.target_negative)
         return await self._commit_turn(
             {"turn": self.turn, "kind": "feedback", "message": message, "reply": reply}, regen_now=regen_now
@@ -1536,6 +1581,7 @@ class Mart:
         if signal_type not in SIGNALS:
             raise ValueError(f"signal_type must be one of {SIGNALS}, got {signal_type!r}")
         await self.ensure_feed()
+        self._last_feedback = None  # an intervening gesture closes the duplicate window (item 3)
         self.turn += 1
         _kind, terms, payload = self._resolve_card(ref)
         ref_label = _join(terms) or str(ref)
@@ -1691,6 +1737,7 @@ class Mart:
         replaces the per-tap regen. A no-op-cheap fast path when nothing is dirty (the feed
         is already current) still returns an honest empty delta against itself."""
         await self.ensure_feed()  # make sure there's a v0 to diff against
+        self._last_feedback = None  # the user has seen a new drop — repeating themselves is meant (item 3)
         self.turn += 1
         v0 = self.feed
         await self.regenerate(exclude=exclude)
