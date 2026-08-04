@@ -5,6 +5,10 @@
     "gender": "men",
     "taste_lane": "rugged-casual fall",
     "palette": "earthy / muted / warm — rust, faded olive, ecru, amber",
+    "taste_tags": [
+      "outdoor",
+      "workwear"
+    ],
     "roles": [
       {
         "slot": "outer",
@@ -65,6 +69,10 @@
     "gender": "men",
     "taste_lane": "old-money / heritage",
     "palette": "muted neutrals — oatmeal, cream, stone, with a navy anchor",
+    "taste_tags": [
+      "classic",
+      "prep"
+    ],
     "roles": [
       {
         "slot": "mid",
@@ -125,6 +133,9 @@
     "gender": "men",
     "taste_lane": "streetwear",
     "palette": "washed tonal neutrals — faded black, bone, grey",
+    "taste_tags": [
+      "streetwear"
+    ],
     "roles": [
       {
         "slot": "mid",
@@ -185,6 +196,9 @@
     "gender": "men",
     "taste_lane": "minimalist / clean",
     "palette": "monochrome — charcoal, grey, white, with a navy option",
+    "taste_tags": [
+      "minimalist"
+    ],
     "roles": [
       {
         "slot": "mid",

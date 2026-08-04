@@ -118,6 +118,7 @@ def look_to_feed_entry(resolved: dict[str, Any], grade: dict[str, Any] | None = 
         "look_id": resolved.get("look_id"),
         "name": resolved.get("name"),
         "taste_lane": resolved.get("taste_lane"),
+        "taste_tags": resolved.get("taste_tags") or [],  # R3 Pass F: what the taste sort reads
         "palette": resolved.get("palette"),
         "silhouette": resolved.get("silhouette"),
         "eura_pov": resolved.get("eura_pov"),
@@ -193,11 +194,27 @@ def _item_entry(item: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _look_rank(le: dict[str, Any]) -> tuple[bool, float]:
+def _look_coherence(le: dict[str, Any]) -> float:
+    """The look's QUALITY term, in [0, 1] — grader coherence, else mean role score, else 0.0.
+
+    R3 Pass F (item 5) replaced `_look_rank`, which returned `(is_none, -score)` so an ungraded look
+    sorted last regardless of anything else. Under a SUMMED key that leading bool would rank
+    grade-presence above taste, which is backwards, so an absent score reads as 0.0 instead.
+    Reachable only in theory: both quantities are per-look and uniformly present or absent
+    (`grade_looks` is on or off for a whole build, and `set_score` is always emitted), so a mixed
+    set does not occur in production — but a test pins the equivalence rather than trusting the
+    argument."""
     sc = le.get("set_coherence")
     if sc is None:
         sc = le.get("set_score")
-    return (sc is None, -(sc or 0.0))
+    return float(sc or 0.0)
+
+
+def _look_rank_tiebreak(le: dict[str, Any]) -> bool:
+    """Ungraded-and-unscored looks sort last among exact ties — the residue of `_look_rank`'s
+    None-handling, kept so a look carrying no quality signal never wins a coin-flip against one
+    that does."""
+    return le.get("set_coherence") is None and le.get("set_score") is None
 
 
 def _item_rank(it: dict[str, Any]) -> tuple[bool, float]:
@@ -213,18 +230,98 @@ def _norm(s: Any) -> str:
     return _PUNCT.sub("", str(s or "").lower())
 
 
-def _look_taste_bucket(le: dict[str, Any], toward_n: list[str], away_n: list[str]) -> int:
-    """CD #207 P1-A: a look reacts to taste signals AS A UNIT. 0 = matches a `toward`
-    direction (lead), 2 = matches an `away` direction (sink), 1 = neutral. Matched on the
-    look's taste_lane / id / name / palette so 'more old-money' surfaces old_money_weekend."""
-    text = "".join(_norm(le.get(k)) for k in ("taste_lane", "look_id", "name", "palette"))
-    is_toward = any(t and t in text for t in toward_n)
-    is_away = any(a and a in text for a in away_n)
-    if is_toward and not is_away:
-        return 0
-    if is_away and not is_toward:
-        return 2
-    return 1
+# R3 Pass F (item 5) — how much a taste signal is worth against a look's QUALITY.
+#
+# `set_coherence` is in [0, 1], so the largest quality advantage one look can hold over another is
+# 1.0. At weight 2.0 a score of -5 (a spoken hard direction, "less rugged workwear") contributes
+# exactly -1.0 — it cancels a perfect quality advantage, and no more. That makes the calibration
+# arguable rather than arbitrary: -1 (one card tap) tilts by 0.2, -3 (a soft spoken preference)
+# tilts by 0.6 and can still lose to a much better-resolved look, -5 always sinks below a neutral
+# look, and -10 (an elimination) sinks by 2.0, which nothing can recover.
+LOOK_TASTE_WEIGHT = 2.0
+
+# The COLD term: at first drop the score ledger is empty by construction, so the warm term above is
+# 0.0 for every look and ordering collapses to quality — which is taste-blind and identical for
+# every user. That is Problem 15(a), and no amount of ledger work fixes it, because there is no
+# ledger yet. This scores the user's resolved taste tags against the look's own tags instead.
+LOOK_COLD_WEIGHT = 0.5
+
+# THE POSITIVE SIDE IS CAPPED; THE NEGATIVE SIDE IS NOT. Sinking an off-lane look costs nothing —
+# the worst case is a correct look ordered below another correct look. LEADING with a look costs
+# the whole surface: at looks_count=1 the leading look IS the drop. An uncapped positive is the
+# Pass E monopoly shape (a scored brand winning every need's top slot) ported to looks.
+LOOK_POSITIVE_CAP = 0.5
+
+
+def _look_taste_score(le: dict[str, Any], tag_scores: dict[str, float], cold_tags: set[str]) -> float:
+    """How much this look's LANE is worth to this user, as a term added to `set_coherence`.
+
+    Replaces the 0/1/2 bucket (CD #207 P1-A). Two things were wrong with the bucket and both
+    mattered. It was an integer in the FIRST position of the sort tuple, so it outranked quality
+    lexicographically and any away hit at any magnitude beat every quality consideration. And it
+    matched free text — `taste_lane + look_id + name + PALETTE` — so it responded to a look's
+    COLOUR: `away=['navy']` sank Old-Money Weekend and Minimalist Smart-Casual outright, an axis the
+    prompt path deliberately keeps separate (#173, CD #223/#225 Part C) and the look path never got.
+    Reading graph tags instead forecloses that by construction — 'navy' is not a taste direction,
+    so it cannot reach this function at all.
+
+    WARM term: max-magnitude across the look's tags, never a sum (G8, ratified). Brands carry 2.42
+    taste directions on average and looks carry 1-2; summing would rank on BREADTH, so a two-tag
+    look would sink twice as hard as a one-tag look on the same signal.
+
+    COLD term: tag overlap as a fraction of the look's own tags, so a look that IS the user's lane
+    outranks one that merely touches it.
+
+    THE COVERAGE GATE. A positive term applies only when every required role resolved. Otherwise
+    the look can still be SUNK but never LIFTED — `min(taste, 0)`. Without this, lane match buys
+    more than quality can defend: `set_coherence` is the mean of role coverage, palette cohesion
+    and budget fit (`looks_grader`), so coverage is only a THIRD of it, and a look missing two of
+    five roles trails a complete one by ~0.2 — which even a capped +0.5 would overcome. A
+    half-empty look is not a mediocre artifact, it is a visibly broken one."""
+    tags = [str(t).strip().lower() for t in (le.get("taste_tags") or []) if str(t).strip()]
+    if not tags:
+        return 0.0
+    lane = [tag_scores[t] for t in tags if t in tag_scores]
+    warm = max(lane, key=abs) if lane else 0.0
+    cold = (len(cold_tags & set(tags)) / len(tags)) if cold_tags else 0.0
+    taste = LOOK_TASTE_WEIGHT * (max(-10.0, min(10.0, warm)) / 10.0) + LOOK_COLD_WEIGHT * cold
+    if le.get("complete") is False:
+        return min(taste, 0.0)
+    return min(taste, LOOK_POSITIVE_CAP)
+
+
+# R3 Pass F (item 5b). The magnitude at which a look's lane counts as ELIMINATED — the -10
+# elimination weight run through `LOOK_TASTE_WEIGHT`, minus a hair for float comparison.
+_LOOK_ELIMINATED_AT = -(LOOK_TASTE_WEIGHT * 0.999)
+
+
+def _serve_nothing(ranked: list[tuple[dict[str, Any], float]]) -> bool:
+    """Should this drop lead with NO look at all? R3 Pass F (item 5b), flag-gated, default OFF.
+
+    G9 is ratified — tags demote, they never drop — and `[:looks_count]` is a ceiling, so the sort
+    alone always ships SOMETHING. For a user with one candidate that is a real failure: say "stop
+    showing me workwear", get -10 on `workwear`, and Rugged-Casual Fall arrives anyway because it
+    is the only look that survived selection. A silently ignored elimination is the most
+    user-visible thing this pass could leave behind.
+
+    This is not a G9 violation and not a lane elimination: no brand is dropped, nothing is
+    persisted as blocked, and the predicate is recomputed from the live score every drop, so a
+    later positive brings the look straight back. It is M1 — shipping short beats shipping
+    something the user explicitly asked not to see — applied to the look half of the feed. The
+    standalone mix is untouched and still fills the drop.
+
+    ALL-OR-NOTHING, AND THAT IS THE CONSERVATIVE READING OF G9, NOT AN OVERSIGHT. It fires only
+    when EVERY look that would have shipped is eliminated. In the MIXED case — one acceptable look,
+    one eliminated, looks_count 2 — the acceptable look leads and the eliminated one still ships
+    behind it. Dropping it instead would be a tag ELIMINATING a lane, which G9 forbids outright;
+    serving zero when there is no acceptable lane left is a different act, and it is M1. If the
+    mixed case should also stop shipping the eliminated look, that is a ruling to take, not a
+    behaviour to infer here."""
+    import utils.config as _config
+
+    if not getattr(_config, "EURA_MART_LOOK_SERVE_NOTHING", False):
+        return False
+    return all(score <= _LOOK_ELIMINATED_AT for _, score in ranked)
 
 
 def _reserve_rank(it: dict[str, Any]) -> tuple[bool, float, int]:
@@ -354,8 +451,8 @@ def assemble_blend(
     looks_count: int = BLEND_LOOKS_DEFAULT,
     standalone_count: int = BLEND_STANDALONE_DEFAULT,
     dedup: bool = True,
-    toward: list[str] | None = None,
-    away: list[str] | None = None,
+    tag_scores: dict[str, float] | None = None,
+    cold_tags: list[str] | None = None,
     max_per_brand: int = 2,
     exclude: set[tuple[str, str]] | None = None,
     reserves: list[dict[str, Any]] | None = None,
@@ -366,9 +463,13 @@ def assemble_blend(
     """Blend already-transformed look containers + standalone items to the configured
     ratio. Looks LEAD, then loose pieces (best score first) — the stylist order from CD #189.
 
-    CD #207 P1-A: looks ROTATE on taste — a `toward` direction boosts a matching look into
-    the feed, an `away` direction sinks it (set-coherence orders within a taste bucket), so
-    'more old-money' surfaces old_money_weekend instead of the same two looks every drop.
+    R3 Pass F (item 5): looks ROTATE on taste, and taste is now a MAGNITUDE. `tag_scores` is the
+    continuous ledger (`Mart.mart_scores()["tag"]`, decayed at read time) and `cold_tags` is the
+    user's `resolved_taste_tags` — the cold-start channel, which matters because on a first drop
+    the ledger is empty by construction. Both are matched against the look's OWN `taste_tags`, in
+    the brand graph's vocabulary. This replaces the `toward`/`away` free-text lists, which could
+    not tell a -3 from a -10 (the legacy buckets store presence, not weight) and which matched a
+    look's PALETTE, so 'less navy' sank two whole looks.
     CD #207 P2-A: cap the standalone mix at `max_per_brand` per brand (default 2) so one
     saved brand can't FLOOD the feed (affinity is a nudge, not a floodgate). `dedup` drops a
     standalone item already inside a selected look.
@@ -394,11 +495,35 @@ def assemble_blend(
     Defaults keep every existing caller byte-identical: no reserves, no backfill, no garment cap.
     Pure + deterministic; the orchestrator and the simulator both call it."""
     exclude = exclude or set()
-    toward_n = [n for t in (toward or []) if (n := _norm(t))]
-    away_n = [n for a in (away or []) if (n := _norm(a))]
-    looks = sorted(look_entries, key=lambda le: (_look_taste_bucket(le, toward_n, away_n), *_look_rank(le)))[
+    # R3 Pass F (item 5): the taste term was computed inside the sort key and DISCARDED, so the one
+    # quantity that decides which look leads was unreadable off the report. Compute it once, keep
+    # it, sort on it.
+    scores = {str(k).strip().lower(): float(v) for k, v in (tag_scores or {}).items()}
+    cold = {str(t).strip().lower() for t in (cold_tags or []) if str(t).strip()}
+    # SCORED PER ENTRY, CARRIED POSITIONALLY. Deliberately not a {look_id: score} dict used as the
+    # sort's lookup: two entries sharing a look_id — or two carrying none — collapse to one key, and
+    # then BOTH sort on whichever was computed last. Measured on this branch before the fix: an
+    # eliminated look at -10 read as 0.0 and led the feed. Reachable from `blended_feed(look_ids=…)`
+    # with a repeated id, from a hand-edited set file (look_id uniqueness is not enforced anywhere),
+    # and from any caller building entries without one. A silent zero in the one mechanism this pass
+    # exists to make trustworthy is exactly the class of defect it was opened to remove.
+    scored = [(le, round(_look_taste_score(le, scores, cold), 4)) for le in look_entries]
+    # ONE SUMMED KEY, not a lexicographic tuple. Taste and quality are now commensurable — a -3
+    # tilts and can lose to a much better-resolved look, a -10 sinks regardless. The old tuple made
+    # any taste hit, at any magnitude, beat every quality difference.
+    #
+    # The sort REORDERS and never filters, and `[:looks_count]` is a ceiling, so a sunk look still
+    # ships when it is the only candidate — G9 ("tags demote, never drop") and R1 hold structurally
+    # here rather than by convention. `_serve_nothing` below is the one exception, and it is gated.
+    ranked = sorted(scored, key=lambda p: (-(_look_coherence(p[0]) + p[1]), _look_rank_tiebreak(p[0])))[
         : max(0, looks_count)
     ]
+    looks = [le for le, _ in ranked]
+    if looks and _serve_nothing(ranked):
+        looks = []
+    # The REPORT view. Lossy when two entries share a look_id, which is acceptable here and is not
+    # acceptable above: a duplicate id makes one report row ambiguous, but it made the SORT wrong.
+    buckets = {str(le.get("look_id") or ""): s for le, s in scored}
 
     in_looks: set[tuple[str, str]] = set()
     for le in looks:
@@ -477,6 +602,9 @@ def assemble_blend(
         "thin": len(feed) < target,  # short of the requested blend (coverage signal)
         "short_reasons": short_reasons,  # CD Pass C: which stage cost the standalone mix a slot
         "backfilled": backfilled,  # CD Pass C: slots recovered ({} when backfill is off)
+        # R3 Pass F (item 1): the taste bucket per CANDIDATE look (not just the chosen ones) — the
+        # losers are the half of the decision the report never showed.
+        "look_buckets": buckets,
         "feed": feed,
         "looks": looks,
         "items": chosen,
@@ -556,17 +684,25 @@ async def build_blended_feed(
     # semantics on purpose:
     #   - taste: falls back to ALL looks on no match (a taste-adjacent look beats no look);
     #   - gender: NO fall-back (a wrong-gender look is worse than no look) -> [] means the blend
-    #     runs standalone-only (looks_count effectively 0). Idempotent with build_mart's pre-filter.
+    #     runs standalone-only (looks_count effectively 0).
     # looks_count stays a CEILING: if the taste filter leaves 1 candidate, the feed carries 1 look.
+    look_trace: dict[str, Any] = {}
     if looks:
         from services.mart.harness.looks import filter_looks_by_gender
         from services.mart.mart_factory import select_looks_for_taste
 
-        # R3 Pass D (P-D9): tags travel through BOTH doors or the convergence this block exists to
-        # create is broken again. `build_mart` passes them too; a fix on only one door means the
-        # harness/MCP drop and the REST feed disagree about the same user's looks.
-        looks = select_looks_for_taste(looks, taste_identity, tags=profile.get("resolved_taste_tags"))
+        # R3 Pass F (item 4, defect N5): GENDER FIRST, then taste. The order used to be reversed,
+        # which is inert on today's four all-mens looks and wrong the moment the pool is mixed:
+        # the candidate cap would consume looks of the wrong gender before the gender filter saw
+        # them, and the taste filter's fallback would fall back to EVERYONE's looks rather than to
+        # this user's. Ava is unchanged — the gender filter empties her pool and the `if not looks`
+        # guard in `select_looks_for_taste` returns [] either way.
         looks = filter_looks_by_gender(looks, gender)
+        # R3 Pass F (item 1): this is now the SINGLE narrowing point — `build_mart` hands over the
+        # whole set — so `look_trace` describes the real pool rather than an already-narrowed one.
+        # Allocated per build, never on the Mart: a Mart lives across a whole arc, so a trace it
+        # owned would render week 0's numbers on week 7's report.
+        looks = select_looks_for_taste(looks, taste_identity, tags=profile.get("resolved_taste_tags"), trace=look_trace)
 
     # --- origin 3: resolve (+ grade) the candidate looks, concurrently --------
     async def _resolve_one(look: Any) -> dict[str, Any]:
@@ -584,9 +720,13 @@ async def build_blended_feed(
             use_vision=use_vision,
             vision_fn=vision_fn,
             # CD #207 P0-C for looks: the same reaction signals that rotate WHICH looks appear
-            # (assemble_blend toward/away below) now also shape each look's PIECES — a rejected
+            # (assemble_blend's taste sort below) now also shape each look's PIECES — a rejected
             # brand is dropped from the role candidates instead of surviving into the set.
             mart_signals=profile.get("mart_signals") or {},
+            # R3 Pass F (item 7, defect N1): and so does the CONTINUOUS ledger. Without this a
+            # look resolved its roles with empty brand/tag scores, so an eliminated brand could
+            # still ship as a look piece while the standalone half of the same drop dropped it.
+            mart_scores=profile.get("mart_scores") or {},
         )
         grade = None
         if grade_looks:
@@ -656,9 +796,10 @@ async def build_blended_feed(
     garment_key_empty = sum(1 for e in item_entries if not e["garment"])
     garment_key_from_category = sum(1 for e in item_entries if str(e["garment"]).startswith("cat:"))
 
-    # CD #207 P1-A: looks rotate on the mart's taste signals (set by Mart.effective_profile;
-    # absent for a plain profile -> neutral, so a direct build_blended_feed call is unchanged).
-    signals = profile.get("mart_signals") or {}
+    # R3 Pass F (item 5): looks rotate on the CONTINUOUS ledger (`mart_scores`, set by
+    # Mart.effective_profile) plus the cold-start tag overlap. Absent for a plain profile -> both
+    # terms are 0.0 and ordering is pure quality, so a direct build_blended_feed call is unchanged.
+    scores = profile.get("mart_scores") or {}
     blend = assemble_blend(
         look_entries,
         item_entries,
@@ -666,8 +807,8 @@ async def build_blended_feed(
         standalone_count=standalone_count,
         dedup=dedup,
         exclude=exclude,
-        toward=signals.get("toward"),
-        away=signals.get("away"),
+        tag_scores=scores.get("tag"),
+        cold_tags=profile.get("resolved_taste_tags"),
         reserves=reserve_entries,
         backfill=True,  # CD Pass C: the brand cap displaces an item, it never deletes a slot
         # R2 Pass A: one item per garment family in the standalone mix. Production opts in here;
@@ -695,6 +836,9 @@ async def build_blended_feed(
     blend["profile"] = profile
     blend["looks_requested"] = looks_count
     blend["looks_available"] = len(look_entries)
+    # R3 Pass F (item 1). `looks_available` counts what SURVIVED selection; it says nothing about
+    # what the selector saw or why it cut. This is the missing half.
+    blend["look_selection"] = look_trace
     blend["origins"] = {
         "looks": blend["looks_included"],
         **{

@@ -25,6 +25,20 @@ MART_BUDGET_TIER = "accessible"
 # Candidate looks handed to the engine. Every candidate is fully RESOLVED (a SerpAPI sweep per
 # role) before `assemble_blend` trims to `looks_count`, so this bounds the wasted resolve cost.
 MART_LOOK_CANDIDATES = 3
+# R3 Pass F (item 3, defect N3). The ceiling for the FALLBACK branch — the one that reaches for
+# every look because the user's taste resolved to nothing.
+#
+# It is separate, and it is a LITERAL rather than "however many looks exist", for one measured
+# reason: the fallback used to share `MART_LOOK_CANDIDATES`, so it truncated by FILE ORDER and
+# therefore excluded the SAME look on every drop forever. kai ("techwear") lost
+# `minimalist_smart_casual` — element 3 of 4 — before ranking ever ran. That is the P-D9 defect
+# surviving on the branch P-D9 did not fix.
+#
+# "No basis to choose" is not a licence to choose by array index, so the fallback stops truncating
+# at the pool we have today. It stays a literal so that authoring a fifth look is a deliberate
+# cost decision (a candidate is ~5 SerpAPI calls plus a grader call) rather than an automatic one —
+# kai is a permanent fallback persona until a techwear look exists.
+MART_LOOK_FALLBACK_CANDIDATES = 4
 
 _WORD = re.compile(r"[,\s/]+")
 _PUNCT = re.compile(r"[^a-z0-9]+")
@@ -35,21 +49,128 @@ def _norm(s: Any) -> str:
     return _PUNCT.sub("", str(s or "").lower())
 
 
+def _look_id(lk: Any) -> str:
+    return str(getattr(lk, "look_id", "") or "")
+
+
+def _token_hits(lk: Any, tokens: list[str]) -> int:
+    """How many of the user's taste tokens this look matches — the tier-2 relevance score."""
+    text = "".join(_norm(getattr(lk, k, "")) for k in ("taste_lane", "look_id", "name"))
+    return sum(1 for t in tokens if t in text)
+
+
+def _select(
+    looks: list[Any], taste_identity: str, limit: int, tags: list[str] | None
+) -> tuple[list[Any], dict[str, Any]]:
+    """The ONE implementation of candidate selection, returning both the looks and the trace.
+
+    R3 Pass F (item 1): `select_looks_for_taste` and `explain_look_selection` are both thin
+    wrappers over this, so the trace can never describe a different computation than the one that
+    actually ran. Reporting the selection from a second, parallel implementation is the same shape
+    as the paired-implementation defect this pass keeps finding — a report that agrees with itself
+    and disagrees with production."""
+    if not looks:
+        return [], {
+            "pool_size": 0,
+            "tier1_tags": [],
+            "tier1_matched": [],
+            "tokens": [],
+            "lexical_matched": [],
+            "fell_back": False,
+            "truncated": [],
+            "candidates": [],
+        }
+
+    # Tier 1 — the user's resolved graph tags against the look's OWN graph tags. R3 Pass F (item 6)
+    # made this a set intersection; it used to substring-match the tags against the free-text
+    # `taste_lane`, which meant only two of the ten graph tags could ever hit a look (`streetwear`
+    # and `minimalist` happen to appear verbatim in a lane string; `workwear`, `outdoor`, `classic`,
+    # `prep` and the rest hit nothing). Measured effect of the switch: jules
+    # ([minimalist, workwear, casual-default]) now also matches rugged_casual_fall on `workwear`
+    # and carries two candidates instead of one — a selector with somewhere to move.
+    #
+    # A look with no `taste_tags` (an ad-hoc fixture, never an authored one — the file loader
+    # requires them) simply matches nothing here and falls through to tier 2, as before.
+    wanted = {_norm(t) for t in (tags or []) if isinstance(t, str) and _norm(t)}
+    tag_matched = [lk for lk in looks if wanted & {_norm(t) for t in (getattr(lk, "taste_tags", None) or [])}]
+
+    tokens = [n for t in _WORD.split(str(taste_identity or "").lower()) if len(n := _norm(t)) >= 3]
+
+    def _matches(lk: Any) -> bool:
+        text = "".join(_norm(getattr(lk, k, "")) for k in ("taste_lane", "look_id", "name"))
+        return any(t in text for t in tokens)
+
+    lexical = [lk for lk in looks if _matches(lk)] if tokens else []
+    # R3 Pass F (item 3): rank the matched list before truncating it. Tier-1 tag hits still lead
+    # (a resolved tag is a stronger claim than an incidental word), and within tier 2 a look that
+    # matched THREE of the user's tokens outranks one that matched a single shared adjective —
+    # Richard's whole lane read is the token "casual", which hits a rugged-workwear look and a
+    # minimalist look equally. Stable, so equal-scoring looks keep their authored order.
+    lexical = sorted(lexical, key=lambda lk: -_token_hits(lk, tokens))
+    matched = tag_matched + [lk for lk in lexical if lk not in tag_matched]
+    # THE FALLBACK GETS ITS OWN CEILING (N3). `matched` is ordered by relevance above, so cutting
+    # it at `limit` cuts the least relevant. The fallback has no relevance order at all, so cutting
+    # it at `limit` cuts by array index — which is how the same look was excluded every drop.
+    ordered = matched or looks
+    candidates = ordered[: (limit if matched else MART_LOOK_FALLBACK_CANDIDATES)]
+    return candidates, {
+        "pool_size": len(looks),
+        "tier1_tags": sorted(wanted),
+        "tier1_matched": [_look_id(lk) for lk in tag_matched],
+        "tokens": tokens,
+        "lexical_matched": [_look_id(lk) for lk in lexical],
+        # The fallback branch is the one that reaches for ALL looks because nothing matched — the
+        # state a reader cannot otherwise distinguish from a successful lane read (Pass F, F4.1).
+        "fell_back": not matched,
+        "truncated": [_look_id(lk) for lk in ordered[len(candidates) :]],
+        "candidates": [_look_id(lk) for lk in candidates],
+    }
+
+
+def explain_look_selection(
+    looks: list[Any],
+    taste_identity: str,
+    *,
+    limit: int = MART_LOOK_CANDIDATES,
+    tags: list[str] | None = None,
+) -> dict[str, Any]:
+    """The selection trace, JSON-safe (look IDs, never Look objects) — R3 Pass F item 1.
+
+    Pure and side-effect free. Before this, NOTHING recorded how many looks the selector saw,
+    which tier resolved, or which looks the candidate cap truncated: a reviewer read
+    "Rugged-Casual Fall · set-coherence 0.83" off the report and could not tell a lane read from a
+    fallback. Every look number in the Pass F Step 0 report had to be traced off control flow."""
+    return _select(looks, taste_identity, limit, tags)[1]
+
+
 def select_looks_for_taste(
     looks: list[Any],
     taste_identity: str,
     *,
     limit: int = MART_LOOK_CANDIDATES,
     tags: list[str] | None = None,
+    trace: dict[str, Any] | None = None,
 ) -> list[Any]:
     """Pick the candidate looks that match the user's stated taste.
 
-    WHY THIS EXISTS: `assemble_blend` ranks looks by `mart_signals.toward/away` — which are EMPTY
-    for a cold user, because they only accumulate from likes/feedback. So without this, a first
-    drop orders looks purely by `set_coherence` (grader quality, taste-agnostic) and an old-money
-    user leads with a Streetwear look. That is the deferred "toward-signal vocab gap" (plan §3.8);
-    this is the app-door mitigation, deliberately kept OUT of the engine so `assemble_blend` and
-    the frozen A/B measurement are untouched.
+    `trace` (R3 Pass F item 1): an OUT-parameter — when a dict is passed it is `update`d with the
+    `explain_look_selection` payload for this call. It must be allocated PER BUILD, never per
+    `Mart`: a `Mart` is long-lived across an arc (`ensure_feed` returns a stored feed as-is and
+    `_commit_turn` regenerates), so a trace owned by the Mart would render week 0's `pool_size`
+    and `fell_back` on week 7's report — a true number about the wrong drop, which is the exact
+    failure class this instrumentation exists to kill.
+
+    WHY THIS EXISTS: this is the CANDIDATE FILTER — it decides which looks get resolved at all, and
+    therefore which ones `assemble_blend` can possibly order. It bounds resolve cost (a candidate is
+    a SerpAPI sweep per role plus a grader call) and it is the only stage that can act on a taste
+    string, as opposed to on resolved tags.
+
+    It used to be the ONLY taste-bearing stage for a cold user: `assemble_blend` ranked on the
+    `mart_signals.toward/away` lists, which are empty until likes accumulate, so a first drop
+    ordered purely by `set_coherence` — grader quality, identical for every user — and an old-money
+    user could lead with a Streetwear look. R3 Pass F closed that at the ordering layer too
+    (`cold_tags`, scored against each look's own `taste_tags`), so this is no longer the last line
+    of defence. It is still the first.
 
     Lexical, not semantic: each whitespace/comma/slash-separated token of `taste_identity` is
     normalized and matched against the look's lane/id/name. Crude, but it correctly leads
@@ -82,27 +203,10 @@ def select_looks_for_taste(
 
     Byte-identical when `tags` is absent or matches nothing: the tag pass contributes an empty
     list and the lexical result is returned exactly as before."""
-    if not looks:
-        return []
-
-    def _lane_of(lk: Any) -> str:
-        return _norm(getattr(lk, "taste_lane", ""))
-
-    # Tier 1 — resolved tags against the look's LANE only, not its id/name. A lane is the look's
-    # own taste claim; ids and names carry incidental words ("fall", "weekend") that would match
-    # a tag by accident.
-    wanted = {_norm(t) for t in (tags or []) if isinstance(t, str) and _norm(t)}
-    tag_matched = [lk for lk in looks if wanted and any(t in _lane_of(lk) for t in wanted)]
-
-    tokens = [n for t in _WORD.split(str(taste_identity or "").lower()) if len(n := _norm(t)) >= 3]
-
-    def _matches(lk: Any) -> bool:
-        text = "".join(_norm(getattr(lk, k, "")) for k in ("taste_lane", "look_id", "name"))
-        return any(t in text for t in tokens)
-
-    lexical = [lk for lk in looks if _matches(lk)] if tokens else []
-    matched = tag_matched + [lk for lk in lexical if lk not in tag_matched]
-    return (matched or looks)[:limit]
+    candidates, payload = _select(looks, taste_identity, limit, tags)
+    if trace is not None:
+        trace.update(payload)
+    return candidates
 
 
 def build_mart(
@@ -125,10 +229,11 @@ def build_mart(
     `resolve_links=True` (vs the Mart default False) so the app's feed carries real retailer
     URLs — the buy links the client opens.
 
-    When `looks` is not supplied, the app look set is loaded and narrowed to the candidates that
-    match the profile's `taste_identity` (see `select_looks_for_taste` — a cold user has no
-    `mart_signals`, so the engine alone would order looks taste-blind). Callers that pass `looks`
-    explicitly (the `mart_mcp` tools, tests) are unaffected."""
+    When `looks` is not supplied, the app look set is loaded WHOLE and handed to the engine;
+    `build_blended_feed` is the single point that narrows it to the taste candidates (R3 Pass F
+    item 1 — this door used to narrow too, redundantly, which made the candidate pool
+    unobservable). Callers that pass `looks` explicitly (the `mart_mcp` tools, tests) are
+    unaffected."""
     from services.mart.harness.looks import get_look_set
     from services.mart.harness.mart import Mart
 
@@ -147,15 +252,17 @@ def build_mart(
             profile = {**profile, "calendar_season": season}
 
     if looks is None:
-        # R3 Pass D (P-D9): the resolved tags reach look SELECTION here. They already reached look
-        # RESOLUTION (roles fill from the tag-gated item pool), which is why Richard's look
-        # improved without this — but selection itself was still purely lexical, so a user whose
-        # taste string matches no look name never got the right look into the candidate list.
-        looks = select_looks_for_taste(
-            get_look_set(MART_LOOK_SET),
-            profile.get("taste_identity", ""),
-            tags=profile.get("resolved_taste_tags"),
-        )
+        # R3 Pass F (item 1): this door NO LONGER narrows. It used to call `select_looks_for_taste`
+        # here, and `build_blended_feed` then called it AGAIN on the already-narrowed list — an
+        # idempotent no-op, so it was invisible, but it made the pool unobservable: a trace taken
+        # at the second call reports `pool_size=3` for a 4-look set, which is a true number about
+        # the wrong pool. One narrowing point, in `build_blended_feed`, is what lets the selection
+        # trace mean what it says.
+        #
+        # Safe because nothing reads the narrowed list except `build_blended_feed`: `Mart.looks` has
+        # exactly one reader (mart.py, the `build_blended_feed` call), and the two calls were
+        # already pinned as idempotent. What changes is that `Mart.looks` now holds the full set.
+        looks = get_look_set(MART_LOOK_SET)
     return Mart(
         profile,
         looks=looks,

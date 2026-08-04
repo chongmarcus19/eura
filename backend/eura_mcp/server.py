@@ -814,6 +814,77 @@ async def end_session(user_id: str) -> dict:
     return {"distilled": True}
 
 
+@mcp.tool()
+async def resolve_taste_tags(user_id: str) -> dict:
+    """Run the SHIPPED tag resolution over a user who already has a taste identity (R3 Pass F, N4).
+
+    THE PROBLEM THIS OPENS A DOOR FOR. Tag resolution is dispatched from one place —
+    `mira_controller._dispatch_taste_identity` — behind a session-count gate: formation at
+    sessions 1-3, cadence review at >3 and every 5th. A persona SEEDED with a taste identity has
+    no distilled sessions, so it satisfies neither branch and its `resolved_taste_tags` stays
+    null forever. Dev is the proof it is a path problem and not a vocabulary one: his taste
+    string contains the literal graph tag `streetwear` and he still resolves to null.
+
+    This calls `_review_taste_identity`, unchanged, with the gate bypassed. Nothing about the
+    resolution logic is reimplemented here — the whole point is to measure what the shipped
+    function says, so a new resolver would answer a different question than the one asked.
+
+    WHY THE REVIEW PATH AND NOT FORMATION. `_extract_taste_identity` SYNTHESISES an identity from
+    scratch and overwrites practical / aspirational / emotional / synthesized_anchor. Run against
+    a seeded persona it would destroy the authored taste string — and those strings are pinned
+    (board id 1 §10: jules's is founder-authored and must not be edited, richard's is reused
+    byte-identical). The review path preserves the anchor and re-resolves the tags against it,
+    which is exactly and only what N4 needs.
+
+    WHAT IT CANNOT DO, AND THIS IS THE PART TO READ BEFORE RUNNING IT. Resolution infers tags from
+    EVIDENCE — what the user said, showed, saved and rejected — and P-D1 deliberately moved it
+    there, away from matching the taste string against the vocabulary, because the string is an
+    LLM-written sentence and almost nobody phrases their taste in graph tags. So a persona with an
+    identity but NO distilled sessions since it was set has nothing to infer from, and
+    `_review_taste_identity` returns early without resolving. That is the shipped function
+    answering honestly, not a failure of this tool — and `ran: False` with
+    `reason: "no signal since the identity was set"` is what you will see. To get a resolution,
+    the persona needs at least one `end_session` after the identity was seeded.
+
+    Returns the post-call identity so a caller can tell the three outcomes apart: resolved to
+    tags, resolved to explicitly nothing, or never ran.
+    """
+    uuid = slug_to_uuid(user_id)
+    controller = _send_pool().get(uuid, "voice")
+    try:
+        before = await asyncio.to_thread(_db.get_taste_identity, uuid)
+        if not before or not (before.get("synthesized_anchor") or "").strip():
+            return {"ran": False, "reason": "no formed taste identity to resolve", "resolved_taste_tags": None}
+        count = await asyncio.to_thread(_db.count_distilled_sessions, uuid)
+        # session_count is reporting-only inside the review path (it stamps the review clock and
+        # logs); the resolution itself reads the identity + the signal rows since it was set.
+        await controller._review_taste_identity(user_id=uuid, session_count=count)
+        after = await asyncio.to_thread(_db.get_taste_identity, uuid) or {}
+        tags = after.get("resolved_taste_tags")
+        return {
+            # `ran` is about whether resolution actually happened, NOT whether it found tags — an
+            # empty list from a real run is a MEASUREMENT and must not read as a failure.
+            "ran": tags is not None,
+            "reason": (
+                "resolved"
+                if tags
+                else (
+                    "resolved to no tag — the evidence supports none"
+                    if tags == []
+                    else "no signal since the identity was set; run end_session first"
+                )
+            ),
+            "resolved_taste_tags": tags,
+            "tag_confidence": after.get("tag_confidence"),
+            "distilled_sessions": count,
+            "taste_identity": after.get("synthesized_anchor"),
+            # Proof the authored string survived — the anchor is pinned for these personas.
+            "anchor_unchanged": after.get("synthesized_anchor") == before.get("synthesized_anchor"),
+        }
+    except Exception as e:  # a harness door must report its failure, never raise into the client
+        return {"ran": False, "reason": f"{type(e).__name__}: {e}", "resolved_taste_tags": None}
+
+
 def main() -> None:
     mcp.run()
 

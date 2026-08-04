@@ -73,6 +73,7 @@ def _look(roles=None, palette="earthy warm rust olive"):
             "look_id": "test_look",
             "name": "Test",
             "taste_lane": "rugged-casual",
+            "taste_tags": ["outdoor", "workwear"],  # R3 Pass F item 6: required in a set FILE
             "palette": palette,
             "roles": roles
             or [
@@ -956,3 +957,101 @@ def test_resolve_look_source_quality_off_keeps_resale():
         )
     )
     assert res["roles"][0]["product"]["source"] == "poshmark.com"  # engine-first, not dropped
+
+
+# ---------------------------------------------------------------------------
+# R3 Pass F (item 7, defect N1) — the continuous ledger reaches look ROLES.
+# ---------------------------------------------------------------------------
+
+
+def test_an_eliminated_brand_does_not_ship_inside_a_look():
+    """N1: `role_to_spec` built `user_context` with taste_identity / budget_tier / gender /
+    mart_signals and NOT `mart_scores` — the key `engine._apply_taste_sourcing` actually reads. So
+    inside a look, brand_scores and tag_scores were both empty, the elimination predicate could
+    never fire, and `_taste_tier` degenerated to the shipped ternary.
+
+    The user-visible shape of that: the standalone half of a drop correctly dropped a brand the
+    user had eliminated, while the look half shipped it as a piece of an outfit."""
+    lk = _look(roles=_BOOT_ROLE)
+    # The brand rides in the TITLE, as it does in real SerpAPI rows — `brand` there is the
+    # retailer, which is why `_score_slug` resolves through `resolve_brand` rather than reading it.
+    fake = _fake_search(
+        [
+            _raw("Timberland 6-inch premium boot", brand="Nordstrom"),
+            _raw("Red Wing iron ranger boot", brand="Nordstrom"),
+        ]
+    )
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            mart_scores={"brand": {"timberland": -10.0}, "tag": {}},
+        )
+    )
+    assert "Red Wing" in res["roles"][0]["product"]["title"], "an eliminated brand must not ship as a look piece"
+
+
+def test_a_scores_only_ledger_still_opens_the_taste_sourcing_gate():
+    """THE TRAP THIS PASS WAS TOLD TO EXPECT. `_apply_signals` tested `mart_signals` alone, so a
+    user whose ledger is scores-only — everything typed, nothing in the legacy free-text buckets —
+    read as signal-less. The pass would never run and item 7's whole wiring would report a clean
+    zero indistinguishable from working correctly.
+
+    Same class as the `drop_exact` hole the SIGNAL_KEYS comment documents, one level up."""
+    lk = _look(roles=_BOOT_ROLE)
+    fake = _fake_search(
+        [
+            _raw("Timberland 6-inch premium boot", brand="Nordstrom"),
+            _raw("Red Wing iron ranger boot", brand="Nordstrom"),
+        ]
+    )
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            mart_signals={},  # EMPTY — the whole point
+            mart_scores={"brand": {"timberland": -10.0}},
+        )
+    )
+    assert "Red Wing" in res["roles"][0]["product"]["title"]
+
+
+def test_role_specs_carry_both_taste_channels():
+    """The wiring itself, at the seam: whatever the engine reads has to be ON the spec."""
+    lk = _look(roles=_BOOT_ROLE)
+    spec = role_to_spec(
+        lk,
+        lk.roles[0],
+        taste_identity="x",
+        tier="accessible",
+        mart_signals={"away": ["streetwear"]},
+        mart_scores={"tag": {"workwear": -5.0}},
+    )
+    assert spec.user_context["mart_signals"] == {"away": ["streetwear"]}
+    assert spec.user_context["mart_scores"] == {"tag": {"workwear": -5.0}}
+
+
+def test_the_look_carries_its_taste_tags_through_resolution():
+    """R3 Pass F (item 6): `assemble_blend` orders on the look's graph tags, so they have to
+    survive resolution. Without this the blend would fall back to matching the free-text lane —
+    the N2 defect the tags exist to remove."""
+    lk = _look(roles=_BOOT_ROLE)
+    res = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=_fake_search([_raw("boot")]),
+            with_taste=False,
+        )
+    )
+    assert res["taste_tags"] == ["outdoor", "workwear"]

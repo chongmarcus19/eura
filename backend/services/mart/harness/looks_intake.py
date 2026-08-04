@@ -52,6 +52,9 @@ _LOOK_FIELD_ORDER: tuple[str, ...] = (
     "name",
     "taste_lane",
     "palette",
+    # R3 Pass F (item 6): without this in the order, `to_look_record` would silently DROP the
+    # authored tags on the way to disk and every new look would fail the loader's gate.
+    "taste_tags",
     "silhouette",
     "occasion",
     "season",
@@ -194,8 +197,11 @@ def build_look_generation_prompt(taste_lane: str, count: int = 1, set_id: str = 
     canonical category from the controlled vocab, HER OWN POV per role and for the
     look, existing look_ids to avoid duplicating. The POV is required — a look without
     Eura's opinion is just a generic outfit any model could emit (CD note A)."""
+    from services.mart.harness.looks import taste_vocabulary
+
     slots = ", ".join(LAYER_DISPLAY_ORDER)
     cats = ", ".join(sorted(CANONICAL_CATEGORIES))
+    tags = ", ".join(sorted(taste_vocabulary()))
     existing = sorted(_existing_look_ids(set_id))
     avoid = ", ".join(existing) if existing else "(none yet)"
     return (
@@ -206,6 +212,9 @@ def build_look_generation_prompt(taste_lane: str, count: int = 1, set_id: str = 
         '  "look_id": lowercase_snake_case slug (e.g. "rugged_casual_fall")\n'
         '  "name": short display name (e.g. "Rugged-Casual Fall")\n'
         f'  "taste_lane": "{taste_lane}"\n'
+        f'  "taste_tags": 1-3 of [{tags}] — this lane translated into the brand graph\'s\n'
+        "      vocabulary. REQUIRED. This is the only field taste selection and taste ordering\n"
+        "      read; a look without it is invisible to both, however good its lane text is.\n"
         '  "palette": the shared palette band ALL roles sit in (e.g. "earthy / muted / warm")\n'
         '  "silhouette": the overall silhouette in one phrase (e.g. "relaxed top, tapered bottom")\n'
         '  "occasion": optional, when it is worn\n'

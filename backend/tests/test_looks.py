@@ -46,6 +46,9 @@ def _candidate(look_id="rugged_casual_fall", **over):
         "look_id": look_id,
         "name": "Rugged-Casual Fall",
         "taste_lane": "rugged-casual fall",
+        # R3 Pass F (item 6): the lane in brand-graph vocabulary. Required on any look that lands
+        # in an official set file — it is the only field taste selection and taste ordering read.
+        "taste_tags": ["outdoor", "workwear"],
         "palette": "earthy / muted / warm",
         "silhouette": "relaxed top, tapered bottom",
         "roles": [
@@ -437,3 +440,80 @@ def test_pr_worktree_always_cleaned_up(tmp_path):
     open_look_pr(runner=run, repo_root=tmp_path, stamp="T")
     cmds = [" ".join(c) for c in run.calls]
     assert any("worktree remove --force" in c for c in cmds)
+
+
+# ---------------------------------------------------------------------------
+# R3 Pass F (item 6) — taste_tags: the lane in brand-graph vocabulary.
+# ---------------------------------------------------------------------------
+
+
+def test_taste_tags_must_be_real_graph_taste_directions():
+    """The vocabulary gap this field closes: `taste_lane` was free text, so a look could claim any
+    lane at all and the brand side — a locked 10-tag vocabulary — would never hear it. An
+    unresolvable tag reaches no brand and moves no score, so it fails loudly at construction."""
+    from services.mart.harness.looks import Look, taste_vocabulary
+
+    with pytest.raises(ValueError, match="taste_tags"):
+        Look(look_id="x", name="X", taste_lane="whatever", palette="p", taste_tags=["gorpcore"])
+
+    # Every real graph tag is accepted, and normalized to lowercase on the way in.
+    for tag in taste_vocabulary():
+        assert Look(look_id="x", name="X", taste_lane="l", palette="p", taste_tags=[tag.upper()]).taste_tags == [tag]
+
+
+def test_the_vocabulary_comes_from_the_graph_not_the_brand_gate_copy():
+    """`brand_gate._GRAPH_TAGS` is a hardcoded literal DUPLICATE of the real vocabulary, kept only
+    because the frozen A/B path depends on it. Reading the copy here would make looks a third
+    consumer of a duplicate and turn a latent drift into a live one."""
+    from services.fashion.brand_graph import taste_direction_vocabulary
+    from services.mart.harness.looks import taste_vocabulary
+
+    assert taste_vocabulary() == frozenset(taste_direction_vocabulary())
+
+
+def test_an_authored_look_file_requires_taste_tags_but_an_adhoc_look_does_not(tmp_path):
+    """Two tiers, deliberately. The FILE loader is where authoring happens, so that is where the
+    field is mandatory; ad-hoc `Look(...)` construction (fixtures, a one-off MCP look) stays legal
+    without tags and simply carries no lane signal."""
+    from services.mart.harness.looks import Look, load_looks_file
+
+    assert Look(look_id="x", name="X", taste_lane="l", palette="p").taste_tags == []
+
+    rec = _candidate()
+    rec.pop("taste_tags")
+    path = tmp_path / "looks.json"
+    path.write_text(json.dumps([rec]), encoding="utf-8")
+    with pytest.raises(ValueError, match="taste_tags is required"):
+        load_looks_file(path)
+
+
+def test_validate_look_reports_taste_tags_the_same_way_the_dataclass_does():
+    """The linter mirrors the dataclass gate — the same way slot and canonical_category are
+    checked in both — so intake can grade a candidate without constructing a Look."""
+    assert validate_look(_candidate())["errors"] == []
+    assert any("taste_tags" in e for e in validate_look(_candidate(taste_tags=["nonsense"]))["errors"])
+    missing = dict(_candidate())
+    missing.pop("taste_tags")
+    assert any("taste_tags" in e for e in validate_look(missing)["errors"])
+
+
+def test_the_four_shipped_looks_cover_the_lanes_they_claim():
+    """The authored mapping, pinned. If a lane's tags change, this is the test that says so."""
+    from services.mart.harness.looks import get_look_set
+
+    assert {lk.look_id: lk.taste_tags for lk in get_look_set("eura_mart_looks")} == {
+        "rugged_casual_fall": ["outdoor", "workwear"],
+        "old_money_weekend": ["classic", "prep"],
+        "streetwear_everyday": ["streetwear"],
+        "minimalist_smart_casual": ["minimalist"],
+    }
+
+
+def test_intake_carries_taste_tags_to_disk_and_asks_for_them():
+    """`to_look_record` filters by an explicit field-order list, so a field absent from that list
+    is silently DROPPED on the way to disk — and every new look would then fail the loader gate."""
+    from services.mart.harness.looks_intake import build_look_generation_prompt, to_look_record
+
+    assert to_look_record(_candidate())["taste_tags"] == ["outdoor", "workwear"]
+    prompt = build_look_generation_prompt("techwear")
+    assert "taste_tags" in prompt and "workwear" in prompt

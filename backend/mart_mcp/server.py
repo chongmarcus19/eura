@@ -849,6 +849,44 @@ def _blend_stat_line(r: dict[str, Any]) -> str:
     return f"links {resolved}/{total} resolved (link_calls={link_calls}) · sources {{{tier_str}}}" + _rejection_line(r)
 
 
+def _look_selection_line(r: dict[str, Any]) -> str:
+    """R3 Pass F (item 1): how look SELECTION resolved, in the persona summary.
+
+    Before this the report showed the winners and nothing else — "Rugged-Casual Fall ·
+    set-coherence 0.83" — so a lane read and a fallback rendered identically, and every look
+    number in the Pass F Step 0 report had to be traced off control flow instead of read.
+
+    Plain text appended INSIDE the existing `$summary` slot. No new `string.Template` slot: a
+    missing key makes `substitute` raise, and an explicit key list is what silently dropped the
+    `standalone_meta` rollup in Pass E."""
+    import html as _html
+
+    t = r.get("look_selection") or {}
+    if not t:
+        return ""
+    how = (
+        "FELL BACK (no lane match)"
+        if t.get("fell_back")
+        else ("tier1 tags" if t.get("tier1_matched") else "tier2 lexical")
+    )
+    bits = [f"pool {t.get('pool_size', '?')}", f"via {how}"]
+    if t.get("tier1_matched"):
+        bits.append(f"tag-matched {', '.join(t['tier1_matched'])}")
+    if t.get("lexical_matched"):
+        bits.append(f"token-matched {', '.join(t['lexical_matched'])}")
+    if t.get("truncated"):
+        bits.append(f"CUT BY CAP {', '.join(t['truncated'])}")
+    buckets = r.get("look_buckets") or {}
+    if buckets:
+        bits.append("taste " + ", ".join(f"{k}={v:+.2f}" for k, v in sorted(buckets.items())))
+    # R3 Pass F (defect N6): a drop that served ZERO looks because SELECTION produced none was
+    # silent — `looks_note` only fires when the look FILE is empty, so an empty looks half read
+    # exactly like a standalone-only config. Say it.
+    if t.get("candidates") and not r.get("looks_included"):
+        bits.append("SERVED NO LOOK (every candidate eliminated, or gender-filtered out)")
+    return f" · <span class='looksel'>looks: {_html.escape(' | '.join(bits))}</span>"
+
+
 def _blend_report_html(results: list[dict[str, Any]]) -> str:
     """Fill the blend report template with the structured blend data: each LOOK as a folder-
     container (header + its product cards), then the standalone pieces. Card markup matches the
@@ -902,10 +940,15 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
                 _card(it, "look", label=f"{le.get('name') or ''} · {it.get('slot') or ''}")
                 for it in (le.get("items", []) or [])
             )
+            # R3 Pass F (item 1): the taste bucket rides here, in the EXISTING $sub slot. It is the
+            # first element of the sort key — the thing that decided this look led — and until now
+            # it was computed inside a lambda and thrown away.
+            bkt = (r.get("look_buckets") or {}).get(str(le.get("look_id") or ""))
             sub = (
                 f"{_html.escape(str(le.get('taste_lane') or ''))} · palette "
                 f"{_html.escape(str(le.get('palette') or ''))} · set-coherence {g.get('set_coherence')} · "
                 f"judge {j.get('score_10', 'n/a')} · {le.get('covered')}/{le.get('role_total')} roles"
+                + (f" · taste {bkt}" if bkt is not None else "")
             )
             flags_html = (
                 f"<div class='flags'>flags: {_html.escape('; '.join(str(x) for x in flags))}</div>" if flags else ""
@@ -936,7 +979,7 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
             # R3 Pass C (C1): markup, appended OUTSIDE the escape above. `_blend_stat_line` stays
             # plain text because it carries user-derived rejection terms; `_short_line` escapes its
             # own values and returns a `.short` span.
-            f"{_short_line(r)}"
+            f"{_short_line(r)}{_look_selection_line(r)}"
         )
         personas.append(
             t["PERSONA"].substitute(

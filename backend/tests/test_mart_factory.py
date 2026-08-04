@@ -24,9 +24,11 @@ from services.mart.mart_factory import (
     MART_BUDGET_TIER,
     MART_CONFIG,
     MART_LOOK_CANDIDATES,
+    MART_LOOK_FALLBACK_CANDIDATES,
     MART_LOOKS_COUNT,
     MART_STANDALONE_COUNT,
     build_mart,
+    explain_look_selection,
     select_looks_for_taste,
 )
 
@@ -98,17 +100,18 @@ def _offline_mart(**kw):
 
 
 class _Look:
-    """Minimal Look stand-in — select_looks_for_taste only reads taste_lane/look_id/name."""
+    """Minimal Look stand-in — select_looks_for_taste reads taste_lane/look_id/name/taste_tags."""
 
-    def __init__(self, look_id, taste_lane, name=""):
+    def __init__(self, look_id, taste_lane, name="", taste_tags=()):
         self.look_id, self.taste_lane, self.name = look_id, taste_lane, name
+        self.taste_tags = list(taste_tags)
 
 
 _LOOK_SET = [
-    _Look("old_money_weekend", "old-money / heritage", "Old Money Weekend"),
-    _Look("streetwear_everyday", "streetwear", "Streetwear Everyday"),
-    _Look("rugged_casual_fall", "rugged-casual fall", "Rugged-Casual Fall"),
-    _Look("minimalist_smart_casual", "minimalist / clean", "Minimalist Smart Casual"),
+    _Look("old_money_weekend", "old-money / heritage", "Old Money Weekend", ["classic", "prep"]),
+    _Look("streetwear_everyday", "streetwear", "Streetwear Everyday", ["streetwear"]),
+    _Look("rugged_casual_fall", "rugged-casual fall", "Rugged-Casual Fall", ["outdoor", "workwear"]),
+    _Look("minimalist_smart_casual", "minimalist / clean", "Minimalist Smart Casual", ["minimalist"]),
 ]
 
 
@@ -133,9 +136,63 @@ def test_select_looks_is_normalization_insensitive():
 
 def test_select_looks_falls_back_to_all_when_nothing_matches():
     # An unrecognized taste string must not yield a silently look-less drop.
-    assert _ids(select_looks_for_taste(_LOOK_SET, "cyberpunk goblincore")) == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
-    assert _ids(select_looks_for_taste(_LOOK_SET, "")) == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
+    assert _ids(select_looks_for_taste(_LOOK_SET, "cyberpunk goblincore")) == _ids(_LOOK_SET)
+    assert _ids(select_looks_for_taste(_LOOK_SET, "")) == _ids(_LOOK_SET)
     assert select_looks_for_taste([], "old-money") == []
+
+
+def test_the_fallback_does_not_truncate_by_file_order(monkeypatch):
+    """R3 Pass F (item 3, defect N3) — THE REGRESSION THIS PASS EXISTS TO FIX ON THIS BRANCH.
+
+    P-D9 fixed truncation-by-file-order on the MATCHED branch and left the FALLBACK branch alone,
+    so a persona whose taste resolves to nothing (kai, "techwear" — a lane no authored look
+    covers) lost the SAME look on every drop forever: the pool's 4th element, cut before ranking
+    ran. It was invisible because nothing recorded which looks the cap ate.
+
+    The fallback means "no basis to choose". Choosing by array index is not a basis."""
+    trace = {}
+    got = select_looks_for_taste(
+        _LOOK_SET, "techwear, dark futuristic, utilitarian, technical fabrics, urban ninja", trace=trace
+    )
+    assert trace["fell_back"] is True
+    assert _ids(got) == _ids(_LOOK_SET), "every look must survive a no-basis fallback"
+    assert trace["truncated"] == [], "nothing may be cut by file position"
+
+    # And the ceiling is still a ceiling — a pool larger than the fallback cap is bounded.
+    many = [_Look(f"lane_{i}", f"lane {i}") for i in range(9)]
+    assert len(select_looks_for_taste(many, "techwear")) == MART_LOOK_FALLBACK_CANDIDATES
+
+
+def test_the_fallback_fix_is_inert_for_personas_that_actually_match():
+    """CD asked to confirm the N3 fix does not move anyone else. It does not: jules resolves via
+    tier 1 and dev/richard via tier 2, and none of the three ever reached the cap."""
+    jules = select_looks_for_taste(
+        _LOOK_SET,
+        "intentional simplicity - taste without announcement",
+        tags=["minimalist", "workwear", "casual-default"],
+    )
+    richard = select_looks_for_taste(
+        _LOOK_SET, "refined casual, quality-first, investment dressing, elevated basics, premium fabrics"
+    )
+    dev = select_looks_for_taste(_LOOK_SET, "streetwear, baggy fits, bold but intentional")
+    assert _ids(dev) == ["streetwear_everyday"]
+    assert _ids(richard) == ["rugged_casual_fall", "minimalist_smart_casual"]
+    # jules gains a second candidate from the tier-1 switch (item 6), NOT from the cap fix.
+    assert set(_ids(jules)) == {"rugged_casual_fall", "minimalist_smart_casual"}
+
+
+def test_tier1_matches_graph_tags_not_the_free_text_lane():
+    """R3 Pass F (item 6). Tier 1 used to substring-match resolved tags against `taste_lane`, so
+    only `streetwear` and `minimalist` — the two tags that happen to appear verbatim in a lane
+    string — could ever hit. `workwear`, `outdoor`, `classic`, `prep` and the rest hit nothing,
+    which is why a user asking for less rugged workwear moved no look."""
+    trace = {}
+    select_looks_for_taste(_LOOK_SET, "", tags=["workwear"], trace=trace)
+    assert trace["tier1_matched"] == ["rugged_casual_fall"], "a tag absent from the lane TEXT must still match"
+    for tag in ("classic", "prep", "outdoor", "minimalist", "streetwear"):
+        t = {}
+        select_looks_for_taste(_LOOK_SET, "", tags=[tag], trace=t)
+        assert t["tier1_matched"], f"graph tag {tag!r} reaches no look"
 
 
 def test_select_looks_caps_candidates():
@@ -146,26 +203,70 @@ def test_select_looks_caps_candidates():
 
 
 def test_select_looks_ignores_short_noise_tokens():
-    # 1-2 char tokens ("a", "of") must not match everything.
-    assert _ids(select_looks_for_taste(_LOOK_SET, "a of in")) == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
+    # 1-2 char tokens ("a", "of") must not match everything -> the no-basis fallback.
+    assert _ids(select_looks_for_taste(_LOOK_SET, "a of in")) == _ids(_LOOK_SET)
 
 
 def test_select_looks_is_idempotent():
-    # CD Pass C: build_blended_feed re-applies this filter, but production's build_mart already
-    # narrowed the set once. Re-filtering the SAME taste must be a no-op (matched looks all still
-    # match) — otherwise the prod double-application would drift.
+    # CD Pass C: re-filtering the SAME taste must be a no-op (matched looks all still match).
+    # The prod double-application is gone as of Pass F item 1, but idempotence is still the
+    # property that made collapsing it safe, so it stays pinned.
     for taste in ("old-money prep", "streetwear hype", "cyberpunk goblincore", ""):
         once = select_looks_for_taste(_LOOK_SET, taste)
         assert _ids(select_looks_for_taste(once, taste)) == _ids(once), taste
 
 
+def test_the_trace_describes_this_build_not_the_first_one():
+    """R3 Pass F (item 1), the staleness trap.
+
+    A `Mart` is LONG-LIVED across an arc — `ensure_feed` returns a stored drop as-is and
+    `_commit_turn` regenerates — and the Pass E C1 probe deliberately drove five drops through one
+    Mart so the ledger could accumulate. A trace owned by the Mart, or written once and kept, would
+    therefore render week 0's `pool_size` and `fell_back` on week 7's report: a true number about
+    the wrong drop, which is precisely what this instrumentation exists to prevent.
+
+    So the trace is an out-parameter allocated per build, and it must fully describe the call it
+    was passed to — never merge with, or defer to, an earlier one."""
+    trace = {}
+    select_looks_for_taste(_LOOK_SET, "streetwear hype", trace=trace)
+    assert trace["candidates"] == ["streetwear_everyday"]
+    assert trace["fell_back"] is False
+
+    # Reusing the SAME dict for a different selection must overwrite it, not preserve the first.
+    select_looks_for_taste(_LOOK_SET, "cyberpunk goblincore", trace=trace)
+    assert trace["fell_back"] is True, "a second build must not inherit the first build's verdict"
+    assert trace["candidates"] == _ids(_LOOK_SET)
+    assert trace["pool_size"] == 4
+
+
+def test_explain_look_selection_matches_what_selection_actually_did():
+    """The trace and the selection are two views of ONE computation (`_select`). Reporting from a
+    parallel implementation is the paired-implementation defect in miniature: a report that agrees
+    with itself and disagrees with production."""
+    for taste, tags in (
+        ("intentional simplicity - taste without announcement", ["minimalist", "workwear", "casual-default"]),
+        ("refined casual, quality-first, investment dressing, elevated basics", None),
+        ("techwear, dark futuristic, utilitarian, urban ninja", None),
+        ("streetwear, baggy fits, bold but intentional", None),
+    ):
+        explained = explain_look_selection(_LOOK_SET, taste, tags=tags)
+        assert explained["candidates"] == _ids(select_looks_for_taste(_LOOK_SET, taste, tags=tags)), taste
+
+
 # --- the WIRING: build_mart's default path is what actually runs in prod ------------------
-def test_build_mart_default_path_narrows_the_look_set_by_taste(monkeypatch):
+def test_build_mart_default_path_hands_over_the_whole_set(monkeypatch):
+    """R3 Pass F (item 1): this door NO LONGER narrows — `build_blended_feed` is the single
+    narrowing point.
+
+    It used to narrow here and then `build_blended_feed` narrowed the same list again. The second
+    pass was idempotent, so the redundancy was invisible; what it cost was OBSERVABILITY. A
+    selection trace taken at the second call reports `pool_size=3` for a four-look set — a true
+    number about the wrong pool, which is the failure class this pass has now hit six times."""
     import services.mart.harness.looks as looks_mod
 
     monkeypatch.setattr(looks_mod, "get_look_set", lambda set_id: list(_LOOK_SET))
     mart = build_mart({"gender": "men", "taste_identity": "old-money prep, quiet luxury"})
-    assert _ids(mart.looks) == ["old_money_weekend"], "the app door must hand the engine on-taste looks"
+    assert _ids(mart.looks) == _ids(_LOOK_SET), "the whole pool reaches the engine; the blend narrows it"
 
 
 def test_build_mart_with_explicit_looks_does_not_narrow_or_read_the_set(monkeypatch):
@@ -186,7 +287,7 @@ def test_build_mart_without_taste_identity_still_yields_candidate_looks(monkeypa
 
     monkeypatch.setattr(looks_mod, "get_look_set", lambda set_id: list(_LOOK_SET))
     mart = build_mart({"gender": "men"})  # no taste_identity at all
-    assert len(mart.looks) == MART_LOOK_CANDIDATES, "a taste-less profile must not lose looks entirely"
+    assert mart.looks, "a taste-less profile must not lose looks entirely"
 
 
 def test_factory_stamps_canonical_config():
@@ -246,16 +347,21 @@ def test_resolved_tags_lead_selection_when_the_string_matches_nothing():
     set_coherence, which is taste-agnostic, and a streetwear look won on grader quality."""
     anchor = "intentional simplicity - taste without announcement"
 
-    # Today, without tags: no lexical match -> fall back to all -> capped -> right look GONE.
-    assert _ids(select_looks_for_taste(_LOOK_SET, anchor, limit=3)) == [
-        "old_money_weekend",
-        "streetwear_everyday",
-        "rugged_casual_fall",
-    ]
+    # Without tags there is still no lexical match, so this is the no-basis fallback. R3 Pass F
+    # (item 3) changed what that costs: the fallback no longer truncates, so the right look is at
+    # least PRESENT — but it is present alongside three off-lane looks, in file order, with no
+    # basis to rank them. Not losing the look is not the same as choosing it.
+    assert _ids(select_looks_for_taste(_LOOK_SET, anchor, limit=3)) == _ids(_LOOK_SET)
 
-    # With the resolved tags: the lane match leads and survives the cap.
+    # With the resolved tags: the lane matches lead and survive the cap, and the off-lane looks are
+    # gone. R3 Pass F (item 6) widened what "lane match" means — tier 1 now intersects the look's
+    # OWN graph tags instead of substring-searching its free-text lane, so `workwear` reaches
+    # rugged_casual_fall (tags [outdoor, workwear]) where before it reached nothing at all. jules
+    # therefore carries TWO candidates, which is the difference between a selector that can move
+    # and one that cannot.
     assert _ids(select_looks_for_taste(_LOOK_SET, anchor, limit=3, tags=["minimalist", "workwear"])) == [
-        "minimalist_smart_casual"
+        "rugged_casual_fall",
+        "minimalist_smart_casual",
     ]
 
 
@@ -297,24 +403,45 @@ def test_tags_match_the_lane_only_not_the_id_or_name():
     ]
 
 
-def test_every_call_site_of_select_looks_for_taste_passes_tags():
-    """REGISTRY TEST (CD board id 20), modelled on C3's identity-key registry.
+# R3 Pass F (item 2): the registry generalized from ONE function to the whole look taste-read
+# surface. `callee -> (required kwargs, minimum call sites)`.
+#
+# Every entry is a door where a taste channel enters the look path. The failure this catches is
+# always the same: a second call site is added, nobody remembers the kwarg, and the new door
+# silently ignores a whole class of signal. That has now happened five times on this project and
+# the fifth was found inside the fix for the fourth.
+#
+# The minimum-call-site floor matters as much as the kwarg check — a door that DISAPPEARS (a
+# refactor that inlines a call) is just as invisible as one that is added.
+_LOOK_TASTE_DOORS: dict[str, tuple[tuple[str, ...], int]] = {
+    # P-D9: resolved graph tags reach look SELECTION. One prod call site since Pass F item 1
+    # collapsed build_mart's redundant narrowing.
+    "select_looks_for_taste": (("tags",), 1),
+    # CD #207 P0-C + Pass F item 7: reaction signals AND the continuous ledger reach look ROLE
+    # resolution, so a look's pieces respect the same rejections and eliminations the standalone
+    # half does.
+    "_resolve_look": (("mart_signals", "mart_scores"), 1),
+    # Pass F item 5: look ORDERING reads the score ledger and the cold-start tags — not the legacy
+    # free-text toward/away lists, which could not tell a -3 from a -10.
+    "assemble_blend": (("tag_scores", "cold_tags"), 1),
+}
 
-    P-D9 was fixed on one door, self-review found a second, and the acceptance gate ran on a
-    third construction path. A hand-maintained list of doors cannot catch the door nobody
-    enumerated — so this walks the AST of the whole backend and asserts that EVERY call to
-    `select_looks_for_taste` passes `tags`. A fourth caller cannot be added silently; it either
-    joins the contract or fails here.
 
-    Enumerated at the time of writing: `mart_factory.build_mart` (REST feed, and only when the
-    caller does NOT pass looks explicitly) and `feed_blend.build_blended_feed` (harness, mart_mcp
-    blended_feed AND mart_surface, mart_sim, sandbox — every path that hands Mart a look set).
-    """
+def test_every_look_taste_door_passes_its_channel():
+    """REGISTRY TEST (CD board id 20, extended R3 Pass F item 2), modelled on C3's identity-key
+    registry.
+
+    P-D9 was fixed on one door, self-review found a second, and the acceptance gate ran on a third
+    construction path. A hand-maintained list of doors cannot catch the door nobody enumerated — so
+    this walks the AST of the whole backend and asserts every call to a registered callee passes
+    its required kwargs. A new caller cannot be added silently: it either joins the contract or
+    fails here."""
     import ast
 
     backend = Path(__file__).parent.parent
     skip = {".venv", ".venv311", "__pycache__", "node_modules", "tests"}
-    missing, found = [], 0
+    missing: list[str] = []
+    found: dict[str, int] = dict.fromkeys(_LOOK_TASTE_DOORS, 0)
     for py in backend.rglob("*.py"):
         if any(part in skip for part in py.parts):
             continue
@@ -327,14 +454,14 @@ def test_every_call_site_of_select_looks_for_taste_passes_tags():
                 continue
             fn = node.func
             name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", None)
-            if name != "select_looks_for_taste":
+            if name not in _LOOK_TASTE_DOORS:
                 continue
-            found += 1
-            if not any(kw.arg == "tags" for kw in node.keywords):
-                missing.append(f"{py.relative_to(backend)}:{node.lineno}")
+            required, _ = _LOOK_TASTE_DOORS[name]
+            found[name] += 1
+            passed = {kw.arg for kw in node.keywords}
+            if absent := [k for k in required if k not in passed]:
+                missing.append(f"{py.relative_to(backend)}:{node.lineno} {name}() missing {absent}")
 
-    assert found >= 2, f"expected at least the two known call sites, found {found}"
-    assert not missing, (
-        "select_looks_for_taste called without `tags` — a look-selection door that ignores "
-        f"resolved taste tags: {missing}"
-    )
+    for name, (_, floor) in _LOOK_TASTE_DOORS.items():
+        assert found[name] >= floor, f"expected >= {floor} call site(s) of {name}, found {found[name]}"
+    assert not missing, "a look taste-read door that ignores its channel:\n  " + "\n  ".join(missing)

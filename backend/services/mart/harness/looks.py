@@ -55,6 +55,22 @@ _LOOK_SETS: dict[str, str] = {DEFAULT_SET: "eura_mart_looks.json"}
 _VALID_STATUS = ("drafted", "approved")
 
 
+def taste_vocabulary() -> frozenset[str]:
+    """The brand graph's taste-direction vocabulary — the ONLY legal values for `Look.taste_tags`.
+
+    Sourced from `brand_graph.taste_direction_vocabulary()`, which derives the vocabulary from the
+    graph data (with a ten-value fallback if the graph is unreachable). NOT from
+    `brand_gate._GRAPH_TAGS`: that is a hardcoded literal COPY, kept alive only because the frozen
+    A/B path depends on it and held to the real vocabulary by a pin test. Reading the copy here
+    would make looks a third consumer of a duplicate and turn a latent drift into a live one.
+
+    Called lazily (never at import) so loading a look set does not pull the brand graph in as a
+    module-import dependency."""
+    from services.fashion.brand_graph import taste_direction_vocabulary
+
+    return frozenset(taste_direction_vocabulary())
+
+
 @dataclass
 class Role:
     """One slot in a Look. slot + canonical_category are the brand-resolution and
@@ -106,6 +122,20 @@ class Look:
     taste_lane: str  # e.g. "rugged-casual fall" — the adaptable template key
     palette: str  # shared palette band (earthy / muted / warm) — the co-constraint param
     roles: list[Role] = field(default_factory=list)
+    # R3 Pass F (item 6) — THE LANE, IN THE BRAND GRAPH'S VOCABULARY.
+    #
+    # `taste_lane` above is free text and always has been, while the brand side speaks a locked
+    # 10-tag vocabulary. Measured in Pass F: those two vocabularies crossed in exactly TWO places
+    # (`streetwear`, `minimalist`). Eight of ten graph tags reached no look at all — a user saying
+    # "less rugged workwear" writes {outdoor: -5, workwear: -5} and moved nothing — while the terms
+    # that DID move looks (`casual`, `clean`, `navy`, `grey`) resolve to no tag and so carry no
+    # signal. This field is the bridge, and it is what look SELECTION and look ORDERING both read.
+    #
+    # Authored per look, not derived: a lane->tag function would be another hardcoded alias table,
+    # which is exactly the shape (`brand_gate._parse_taste`) that Pass E found wanting one layer
+    # down. Validated against the graph vocabulary in `__post_init__` so an unresolvable lane
+    # cannot enter silently.
+    taste_tags: list[str] = field(default_factory=list)
     gender: str = "men"  # "men" | "women" — the shopping gender this look is authored for (CD Pass C).
     #                      Defaults to "men" so pre-Pass-C data (which had no gender) reads as the
     #                      men-first launch set; the blend gender-filters the look pool against it.
@@ -123,6 +153,12 @@ class Look:
             raise ValueError("Look requires a non-empty look_id")
         if self.status not in _VALID_STATUS:
             raise ValueError(f"look {self.look_id}: status must be one of {_VALID_STATUS}, got {self.status!r}")
+        self.taste_tags = [str(t).strip().lower() for t in (self.taste_tags or []) if str(t).strip()]
+        if bad := [t for t in self.taste_tags if t not in taste_vocabulary()]:
+            raise ValueError(
+                f"look {self.look_id}: taste_tags {bad} are not brand-graph taste directions "
+                f"{sorted(taste_vocabulary())} — an unresolvable lane reaches no brand and moves no score"
+            )
 
     # --- convenience accessors -------------------------------------------------
     def slots(self) -> list[str]:
@@ -168,6 +204,17 @@ def validate_look(record: dict[str, Any]) -> dict[str, list[str]]:
     status = record.get("status", "drafted")
     if status not in _VALID_STATUS:
         errors.append(f"status {status!r} not in {_VALID_STATUS}")
+
+    # R3 Pass F (item 6): mirror the dataclass gate in the linter, the same way slot and
+    # canonical_category are checked in both places — so the intake layer can grade a candidate
+    # without constructing the dataclass and still see the same error.
+    tags = record.get("taste_tags")
+    if not tags:
+        errors.append("missing required field 'taste_tags' (the lane in brand-graph tag vocabulary)")
+    elif not isinstance(tags, list):
+        errors.append("taste_tags must be a list of brand-graph taste directions")
+    elif bad := [t for t in tags if str(t).strip().lower() not in taste_vocabulary()]:
+        errors.append(f"taste_tags {bad} are not brand-graph taste directions {sorted(taste_vocabulary())}")
 
     roles = record.get("roles")
     if roles is not None:
@@ -262,7 +309,18 @@ def load_looks_file(path: str | Path) -> list[Look]:
     looks: list[Look] = []
     for i, rec in enumerate(data):
         try:
-            looks.append(Look.from_dict(rec))
+            lk = Look.from_dict(rec)
+            # R3 Pass F (item 6): the AUTHORING gate. `Look.__post_init__` rejects an unresolvable
+            # tag; this additionally requires the field to be present at all — but only for looks
+            # loaded from an official set file, which is where authoring happens. Ad-hoc `Look(...)`
+            # construction (fixtures, MCP callers building a one-off) stays legal without tags, and
+            # simply carries no lane signal.
+            if not lk.taste_tags:
+                raise ValueError(
+                    f"look {lk.look_id}: taste_tags is required — a look whose lane does not "
+                    "resolve to brand-graph tags is invisible to taste selection and ordering"
+                )
+            looks.append(lk)
         except (ValueError, TypeError) as e:
             raise ValueError(f"{p.name}[{i}]: {e}") from e
     return looks

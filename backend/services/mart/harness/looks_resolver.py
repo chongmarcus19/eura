@@ -155,6 +155,7 @@ def role_to_spec(
     currency: str = "USD",
     color: str | None = None,
     mart_signals: dict[str, Any] | None = None,
+    mart_scores: dict[str, Any] | None = None,
 ) -> ProductSpec:
     """Turn one Look role into a vouched ProductSpec the existing engine resolves.
 
@@ -171,6 +172,14 @@ def role_to_spec(
     user_context: dict[str, Any] = {"taste_identity": taste_identity, "budget_tier": tier, "gender": gender}
     if mart_signals:
         user_context["mart_signals"] = mart_signals
+    # R3 Pass F (item 7, defect N1): the CONTINUOUS ledger rides here too. `engine._apply_taste_
+    # sourcing` reads `spec.user_context["mart_scores"]` — a Need has carried it since Pass E, a
+    # look role never did. So inside a look `brand_scores` and `tag_scores` were both empty, the
+    # elimination predicate could not fire, and `_taste_tier` degenerated to the shipped ternary:
+    # a brand the user had explicitly eliminated still shipped as a look's piece while the
+    # standalone half of the same drop correctly dropped it.
+    if mart_scores:
+        user_context["mart_scores"] = mart_scores
     return ProductSpec(
         spec_id=f"{look.look_id}__{role.slot}_{role.canonical_category}",
         query=query,
@@ -238,6 +247,7 @@ async def resolve_look(
     vision_fn: Any = None,
     source_quality: bool = True,
     mart_signals: dict[str, Any] | None = None,
+    mart_scores: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve every role of a Look to a real product, IN PARALLEL, and assemble the
     SET. Returns per-role resolution (pick + score + coverage + the color it constrained
@@ -272,6 +282,7 @@ async def resolve_look(
             currency=currency,
             color=tc,
             mart_signals=mart_signals,
+            mart_scores=mart_scores,
         )
         for role, tc in zip(look.roles, target_colors)
     ]
@@ -280,7 +291,14 @@ async def resolve_look(
     # PRESENT so a signal-less resolve is byte-identical to today (the frozen look measurement
     # and grader tuning are untouched); the looks ship config (brand_gate_filtered_budget) has
     # no graph_prefer, so — exactly like the source-quality pass below — we invoke it here.
-    _apply_signals = bool(mart_signals and any(mart_signals.get(k) for k in SIGNAL_KEYS))
+    # R3 Pass F (item 7): the gate now opens for EITHER channel. It used to test `mart_signals`
+    # alone, and that is the same silent-zero trap the SIGNAL_KEYS comment above describes, one
+    # class up: a user whose ledger is scores-only — every signal typed, nothing in the legacy
+    # free-text buckets — reads as signal-less, so `_apply_taste_sourcing` never runs and the whole
+    # of item 7's wiring reports a clean zero that is indistinguishable from working correctly.
+    _apply_signals = bool(mart_signals and any(mart_signals.get(k) for k in SIGNAL_KEYS)) or bool(
+        (mart_scores or {}).get("brand") or (mart_scores or {}).get("tag")
+    )
     # Looks get an EXPLICIT local-merge policy (CD board id 37), read at call time so the looks A/B
     # can flip it per run. Live default is "serp_leads" (SerpAPI leads, the control); "local_leads" is
     # the A/B alternative (argued to give better set/tier coherence). Standalone uses "alternate".
@@ -405,6 +423,10 @@ async def resolve_look(
         "look_id": look.look_id,
         "name": look.name,
         "taste_lane": look.taste_lane,
+        # R3 Pass F (item 6): the lane in graph vocabulary rides through to the feed entry, because
+        # `assemble_blend` orders on it. Without this the blend would fall back to matching the
+        # free-text lane, which is the N2 defect the tags exist to remove.
+        "taste_tags": list(getattr(look, "taste_tags", None) or []),
         "palette": look.palette,
         "silhouette": look.silhouette,
         "eura_pov": look.eura_pov,

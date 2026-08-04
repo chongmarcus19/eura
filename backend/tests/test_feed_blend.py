@@ -109,15 +109,27 @@ def test_look_to_feed_entry_omits_uncovered_but_counts_them():
 # --- assemble: the pure blend ---------------------------------------------------
 
 
-def _look_entry(look_id, coherence, item_titles):
+# R3 Pass F (item 6): the look's lane in brand-graph vocabulary — what the taste sort reads.
+_LOOK_TAGS = {
+    "rugged_casual_fall": ["outdoor", "workwear"],
+    "old_money_weekend": ["classic", "prep"],
+    "streetwear_everyday": ["streetwear"],
+    "minimalist_smart_casual": ["minimalist"],
+}
+
+
+def _look_entry(look_id, coherence, item_titles, *, complete=True, palette=""):
     return {
         "type": LOOK_ENTRY,
         "look_id": look_id,
         "name": look_id,
+        "taste_tags": _LOOK_TAGS.get(look_id, []),
+        "palette": palette,
         "set_coherence": coherence,
         "set_score": coherence,
         "covered": len(item_titles),
         "role_total": len(item_titles),
+        "complete": complete,
         "items": [{"title": t, "source": "x.com"} for t in item_titles],
     }
 
@@ -230,12 +242,14 @@ def _fake_completer(content):
     return _fn
 
 
-def _look(look_id, lane="rugged-casual"):
+def _look(look_id, lane="rugged-casual", tags=("outdoor", "workwear"), gender="men"):
     return Look.from_dict(
         {
             "look_id": look_id,
             "name": look_id,
             "taste_lane": lane,
+            "taste_tags": list(tags),
+            "gender": gender,
             "palette": "earthy warm",
             "roles": [
                 {
@@ -550,6 +564,48 @@ def test_blend_report_round_trips_through_the_view_parser():
     assert origins == {"look", "gap"}
 
 
+def test_the_selection_trace_reaches_the_rendered_html():
+    """R3 Pass F (item 1) + F4.3: ASSERT ON THE RENDERED HTML, NOT THE RETURNED DICT.
+
+    A counter that reaches the result dict and dies at the render is indistinguishable from a
+    mechanism that never fired, and this project has now shipped that five times — most recently
+    inside the fix for the fourth, when `standalone_meta`'s explicit key list silently dropped the
+    rollup. The dict is not the deliverable; the line a reviewer reads is."""
+    from mart_mcp.server import _blend_report_html, _parse_report
+
+    r = _report_result()
+    r["look_selection"] = {
+        "pool_size": 4,
+        "tier1_tags": [],
+        "tier1_matched": [],
+        "tokens": ["techwear"],
+        "lexical_matched": [],
+        "fell_back": True,
+        "truncated": [],
+        "candidates": ["rugged_casual_fall", "old_money_weekend"],
+    }
+    r["look_buckets"] = {"rugged_casual_fall": -1.0, "old_money_weekend": 0.0}
+    html = _blend_report_html([r])
+    assert "pool 4" in html
+    assert "FELL BACK" in html, "the state a reviewer cannot otherwise distinguish from a lane read"
+    assert "rugged_casual_fall=-1.00" in html, "the taste term that decided the order must be legible"
+
+    # ...and the new markup must not break the parser every report on disk goes through.
+    parsed = _parse_report(html)
+    assert len(parsed[0]["items"]) == 2
+
+
+def test_a_selection_produced_zero_look_drop_is_not_silent():
+    """R3 Pass F (defect N6): `looks_note` fires only when the look FILE is empty, so a drop that
+    selected candidates and then served none read exactly like a standalone-only configuration."""
+    from mart_mcp.server import _blend_report_html
+
+    r = _report_result()
+    r["looks"], r["looks_included"] = [], 0
+    r["look_selection"] = {"pool_size": 4, "candidates": ["streetwear_everyday"], "fell_back": False}
+    assert "SERVED NO LOOK" in _blend_report_html([r])
+
+
 def test_blend_report_carries_the_marcus_looks_flag():
     from mart_mcp.server import _LOOKS_EMPTY_NOTE, _blend_report_html
 
@@ -592,19 +648,219 @@ def _branded_item(title, score, brand):
 
 
 def test_assemble_blend_rotates_looks_toward_signal():
-    # CD #207 P1-A: 'more old-money' boosts old_money_weekend over a higher-coherence look.
+    # R3 Pass F (item 5): a POSITIVE lane score boosts a look over a higher-coherence one.
     looks = [_look_entry("rugged_casual_fall", 0.9, ["A1"]), _look_entry("old_money_weekend", 0.5, ["B1"])]
     base = assemble_blend(looks, [], looks_count=1, standalone_count=0)
     assert base["looks"][0]["look_id"] == "rugged_casual_fall"  # neutral -> coherence wins
-    out = assemble_blend(looks, [], looks_count=1, standalone_count=0, toward=["old-money"])
-    assert out["looks"][0]["look_id"] == "old_money_weekend"  # toward boosts it in
+    out = assemble_blend(looks, [], looks_count=1, standalone_count=0, tag_scores={"prep": 5.0})
+    assert out["looks"][0]["look_id"] == "old_money_weekend"
 
 
 def test_assemble_blend_sinks_away_looks():
-    # CD #207 P1-A: an `away` direction sinks a matching look even at higher coherence.
+    # R3 Pass F (item 5): a NEGATIVE lane score sinks a look even at higher coherence.
     looks = [_look_entry("streetwear_everyday", 0.9, ["A1"]), _look_entry("old_money_weekend", 0.5, ["B1"])]
-    out = assemble_blend(looks, [], looks_count=1, standalone_count=0, away=["streetwear"])
+    out = assemble_blend(looks, [], looks_count=1, standalone_count=0, tag_scores={"streetwear": -5.0})
     assert out["looks"][0]["look_id"] == "old_money_weekend"
+
+
+# ---------------------------------------------------------------------------
+# R3 Pass F — the look taste key. Magnitude, colour, the quality floor, and G9.
+# ---------------------------------------------------------------------------
+
+
+def test_the_look_key_reads_magnitude_not_the_presence_of_a_key():
+    """The Pass F Step 0 finding: the legacy `away` list stored PRESENCE, so a -3, a -5 and a -10
+    on the same tag were indistinguishable to look selection — a dial-down could not be told from
+    an elimination. The score channel carries the magnitude, so the ordering must respond to it."""
+    looks = [_look_entry("streetwear_everyday", 0.90, ["A1"]), _look_entry("old_money_weekend", 0.55, ["B1"])]
+
+    def lead(score):
+        out = assemble_blend(looks, [], looks_count=1, standalone_count=0, tag_scores={"streetwear": score})
+        return out["looks"][0]["look_id"]
+
+    # -1 (one card tap) is worth 0.2 — it must NOT overturn a 0.35 coherence gap.
+    assert lead(-1.0) == "streetwear_everyday"
+    # -5 (a spoken hard direction) is worth 1.0 — the whole coherence range. It sinks.
+    assert lead(-5.0) == "old_money_weekend"
+
+
+def test_a_colour_term_cannot_sink_a_look():
+    """R3 Pass F (item 8, defect N2). The old bucket matched free text INCLUDING the look's
+    `palette`, so `away=['navy']` sank Old-Money Weekend and Minimalist Smart-Casual — a colour
+    word deciding a taste question, on a path where the prompt side deliberately keeps the two
+    axes separate (#173).
+
+    Both halves in one test, per CD: colour moves nothing, taste still moves everything."""
+    looks = [
+        _look_entry("old_money_weekend", 0.9, ["A1"], palette="muted neutrals — oatmeal, cream, navy anchor"),
+        _look_entry("streetwear_everyday", 0.5, ["B1"], palette="washed tonal neutrals — faded black, grey"),
+    ]
+    base = [le["look_id"] for le in assemble_blend(looks, [], looks_count=2, standalone_count=0)["looks"]]
+
+    # 'navy' is not a brand-graph taste direction, so it cannot key a tag score at all — the order
+    # is byte-identical to the no-signal case.
+    navy = assemble_blend(looks, [], looks_count=2, standalone_count=0, tag_scores={"navy": -10.0})
+    assert [le["look_id"] for le in navy["looks"]] == base
+    assert all(v == 0.0 for v in navy["look_buckets"].values()), "a colour term must carry no taste weight"
+
+    # ...while a real taste direction still moves the feed.
+    away = assemble_blend(looks, [], looks_count=2, standalone_count=0, tag_scores={"streetwear": -5.0})
+    assert away["look_buckets"]["streetwear_everyday"] < 0
+    assert away["looks"][-1]["look_id"] == "streetwear_everyday"
+
+
+def test_lane_contribution_is_max_magnitude_never_a_sum():
+    """G8, ratified and carried in: a look carrying two tags must not sink twice as hard as a
+    one-tag look on the same signal. Summing ranks on BREADTH."""
+    looks = [_look_entry("rugged_casual_fall", 0.5, ["A1"])]  # tags: outdoor + workwear
+    out = assemble_blend(looks, [], looks_count=1, standalone_count=0, tag_scores={"outdoor": -5.0, "workwear": -5.0})
+    assert out["look_buckets"]["rugged_casual_fall"] == -1.0  # not -2.0
+
+
+def test_a_broken_look_can_be_sunk_but_never_lifted():
+    """R3 Pass F (item 5), the quality floor. `set_coherence` is the mean of role coverage,
+    palette cohesion and budget fit, so coverage is only a THIRD of it — a look missing required
+    roles trails a complete one by far less than a lane match is worth. At looks_count=1 the
+    leading look IS the drop, and a half-empty look is a visibly broken artifact, not a mediocre
+    one. This is the Pass E monopoly shape, refused on the look surface."""
+    broken = _look_entry("streetwear_everyday", 0.62, ["A1"], complete=False)
+    whole = _look_entry("old_money_weekend", 0.80, ["B1", "B2"])
+    out = assemble_blend([broken, whole], [], looks_count=1, standalone_count=0, tag_scores={"streetwear": 10.0})
+    assert out["looks"][0]["look_id"] == "old_money_weekend", "lane match must not lift an incomplete look"
+    assert out["look_buckets"]["streetwear_everyday"] == 0.0
+
+    # ...but the same look is still SINKABLE — the floor is one-directional.
+    sunk = assemble_blend([broken, whole], [], looks_count=2, standalone_count=0, tag_scores={"streetwear": -10.0})
+    assert sunk["look_buckets"]["streetwear_everyday"] == -2.0
+
+
+def test_the_positive_contribution_is_capped():
+    """An unbounded positive is what let one scored brand take 4 of 7 standalone slots in Pass E.
+    A +10 must not buy more than half the quality range."""
+    out = assemble_blend(
+        [_look_entry("old_money_weekend", 0.5, ["A1"])],
+        [],
+        looks_count=1,
+        standalone_count=0,
+        tag_scores={"classic": 10.0},
+    )
+    assert out["look_buckets"]["old_money_weekend"] == 0.5
+
+
+def test_an_eliminated_lane_still_ships_when_it_is_the_only_candidate():
+    """G9 and R1, ratified: tags DEMOTE and never drop, and looks_count is a ceiling — the sort
+    reorders, it never filters. A user with one candidate still gets it, by default."""
+    looks = [_look_entry("streetwear_everyday", 0.9, ["A1"])]
+    out = assemble_blend(looks, [], looks_count=1, standalone_count=0, tag_scores={"streetwear": -10.0})
+    assert [le["look_id"] for le in out["looks"]] == ["streetwear_everyday"]
+
+
+def test_serve_nothing_honours_an_elimination_when_the_flag_is_on(monkeypatch):
+    """R3 Pass F (item 5b), the other side of the test above. Under G9 the sort alone can never
+    honour "stop showing me workwear" for a user whose only candidate IS workwear. Flag-gated and
+    default OFF because a look-less drop is a product call, not an engineering one."""
+    import utils.config as _config
+
+    looks = [_look_entry("streetwear_everyday", 0.9, ["A1"]), _look_entry("old_money_weekend", 0.8, ["B1"])]
+
+    monkeypatch.setattr(_config, "EURA_MART_LOOK_SERVE_NOTHING", True, raising=False)
+    both_gone = assemble_blend(
+        looks, [], looks_count=2, standalone_count=0, tag_scores={"streetwear": -10.0, "classic": -10.0, "prep": -10.0}
+    )
+    assert both_gone["looks"] == [], "every candidate eliminated -> lead with no look (M1 ship-short)"
+
+    # ONE acceptable look is enough to keep leading with a look.
+    one_ok = assemble_blend(looks, [], looks_count=2, standalone_count=0, tag_scores={"streetwear": -10.0})
+    assert [le["look_id"] for le in one_ok["looks"]] == ["old_money_weekend", "streetwear_everyday"]
+
+    # ...and with the flag OFF (the shipped default) the eliminated look still ships.
+    monkeypatch.setattr(_config, "EURA_MART_LOOK_SERVE_NOTHING", False, raising=False)
+    assert assemble_blend(
+        looks, [], looks_count=2, standalone_count=0, tag_scores={"streetwear": -10.0, "classic": -10.0, "prep": -10.0}
+    )["looks"], "default OFF: nothing changes until Marcus signs off"
+
+
+def test_cold_start_ordering_is_user_dependent():
+    """PROBLEM 15(a). At cold start the score ledger is EMPTY by construction, so no amount of
+    ledger work reaches a first drop: ordering collapsed to `set_coherence`, which is the mean of
+    a look's own coverage, palette and budget fit and takes the user as no input at all. Every
+    persona got the same order, and Rugged-Casual Fall led because it grades well and sits first
+    in the file.
+
+    The cold term scores the user's resolved tags against the look's own tags — available at first
+    drop, because it needs no history."""
+    looks = [_look_entry("rugged_casual_fall", 0.90, ["A1"]), _look_entry("minimalist_smart_casual", 0.80, ["B1"])]
+    cold = assemble_blend(looks, [], looks_count=2, standalone_count=0)
+    assert [le["look_id"] for le in cold["looks"]] == ["rugged_casual_fall", "minimalist_smart_casual"]
+
+    minimal = assemble_blend(looks, [], looks_count=2, standalone_count=0, cold_tags=["minimalist"])
+    assert minimal["looks"][0]["look_id"] == "minimalist_smart_casual", "a first drop must read the user's lane"
+
+    # A partial overlap is worth less than a whole one: rugged_casual_fall carries TWO tags, so
+    # matching one of them is half a lane, and it must not beat an exact single-tag match.
+    partial = assemble_blend(looks, [], looks_count=2, standalone_count=0, cold_tags=["workwear", "minimalist"])
+    assert partial["look_buckets"]["minimalist_smart_casual"] > partial["look_buckets"]["rugged_casual_fall"]
+
+
+def test_the_taste_score_reaches_the_sort_even_when_look_ids_collide():
+    """The score must be carried POSITIONALLY, not looked up by look_id.
+
+    Keying the sort on a {look_id: score} dict collapses two entries that share an id — or two that
+    carry none — so both sort on whichever was computed last. Measured before the fix: an
+    eliminated look at -10 read as 0.0 and led the feed. Reachable from
+    `blended_feed(look_ids=[x, x])`, from a hand-edited set file (look_id uniqueness is enforced
+    nowhere), and from any caller building entries without an id.
+
+    A silent zero in the mechanism this pass exists to make trustworthy is the whole failure class
+    the pass was opened on."""
+    for lid in ("dup", None):
+        sunk = _look_entry(lid, 0.9, ["A1"])
+        sunk["taste_tags"] = ["streetwear"]
+        other = _look_entry(lid, 0.2, ["B1"])
+        other["taste_tags"] = ["minimalist"]
+        out = assemble_blend([sunk, other], [], looks_count=2, standalone_count=0, tag_scores={"streetwear": -10.0})
+        order = [le["set_coherence"] for le in out["looks"]]
+        assert order == [0.2, 0.9], f"look_id={lid!r}: the eliminated look must still sink, id or no id"
+
+
+def test_an_untagged_look_carries_no_lane_signal_rather_than_a_wrong_one():
+    """Every look entry written before Pass F, and every ad-hoc Look built without tags, arrives
+    here with `taste_tags` absent. It must score exactly 0.0 — neither lifted nor sunk — so a
+    persisted pre-Pass-F feed and a mock entry both order on quality alone, as they did before."""
+    bare = _look_entry("rugged_casual_fall", 0.5, ["A1"])
+    bare["taste_tags"] = []
+    out = assemble_blend(
+        [bare], [], looks_count=1, standalone_count=0, tag_scores={"workwear": -10.0}, cold_tags=["workwear"]
+    )
+    assert out["look_buckets"]["rugged_casual_fall"] == 0.0
+
+
+def test_quality_falls_back_to_set_score_when_the_grader_did_not_run():
+    """grade_looks=False is a live configuration — the offline factory path uses it — so
+    `set_coherence` is None and `set_score` (mean role score) is the quality term. If that fallback
+    broke, ungraded runs would order on taste alone and every offline measurement would move."""
+    hi = _look_entry("old_money_weekend", 0.9, ["A1"])
+    lo = _look_entry("streetwear_everyday", 0.2, ["B1"])
+    for le in (hi, lo):
+        le["set_coherence"] = None  # grader off; set_score survives
+    out = assemble_blend([lo, hi], [], looks_count=2, standalone_count=0)
+    assert [le["look_id"] for le in out["looks"]] == ["old_money_weekend", "streetwear_everyday"]
+
+    # ...and taste still moves it, which proves quality is being READ, not defaulted to 0.
+    sunk = assemble_blend([lo, hi], [], looks_count=2, standalone_count=0, tag_scores={"classic": -5.0})
+    assert sunk["looks"][0]["look_id"] == "streetwear_everyday"
+
+
+def test_an_ungraded_look_sorts_by_taste_not_behind_every_graded_look():
+    """R3 Pass F (item 5): the old key led with `set_coherence is None`, so grade-PRESENCE
+    outranked taste entirely. Under a summed key an absent score reads as 0.0. Mixed-None does not
+    occur in production (grade_looks is on or off for a whole build, and set_score is always
+    emitted) — pinned rather than argued."""
+    graded = _look_entry("old_money_weekend", 0.30, ["A1"])
+    ungraded = _look_entry("streetwear_everyday", 0.30, ["B1"])
+    ungraded["set_coherence"] = ungraded["set_score"] = None
+    out = assemble_blend([graded, ungraded], [], looks_count=2, standalone_count=0, tag_scores={"streetwear": 5.0})
+    assert out["looks"][0]["look_id"] == "streetwear_everyday"
 
 
 def test_assemble_blend_caps_per_brand():
@@ -1142,3 +1398,86 @@ def test_blend_report_falls_back_to_taste_key_for_inline_profiles():
     r["profile"] = {"taste": "quiet-luxury minimalist", "owns": ["loafers"]}
     html = _blend_report_html([r])
     assert "quiet-luxury minimalist" in html
+
+
+# ---------------------------------------------------------------------------
+# R3 Pass F — the seams, exercised through build_blended_feed rather than the
+# pure blend. These are the paths where a wiring mistake reads as a clean zero.
+# ---------------------------------------------------------------------------
+
+
+def _pass_f_feed(profile, looks, **kw):
+    return asyncio.run(
+        build_blended_feed(
+            profile,
+            looks,
+            looks_count=kw.pop("looks_count", 2),
+            standalone_count=1,
+            config="raw_serpapi",
+            look_config="raw_serpapi",
+            with_taste=False,
+            grade_looks=False,
+            resolve_links=False,
+            use_vision=False,
+            search_fn=_query_search,
+            need_completer=_fake_completer(_NEEDS_PAYLOAD),
+            **kw,
+        )
+    )
+
+
+def test_gender_filters_before_the_candidate_cap():
+    """R3 Pass F (item 4, defect N5). The gender filter used to run AFTER taste selection, so the
+    candidate cap could consume looks of the wrong gender before the filter ever saw them.
+
+    Inert on the four shipped all-mens looks, which is why it survived — so this pins it on a
+    MIXED pool, where it is not inert. Five womens looks lead the list; under the old ordering the
+    fallback cap (4) would fill entirely from them and the mens user would end up with ZERO looks
+    from a pool that contains two he can wear."""
+    pool = [_look(f"w_{i}", lane="womens lane", tags=["classic"], gender="women") for i in range(5)]
+    pool += [_look("m_a", tags=["outdoor"]), _look("m_b", tags=["workwear"])]
+
+    blend = _pass_f_feed({"gender": "men", "taste_identity": "nothing that matches"}, pool)
+    assert blend["look_selection"]["pool_size"] == 2, "the selector must see the MENS pool, post-filter"
+    assert [le["look_id"] for le in blend["looks"]] == ["m_a", "m_b"]
+    assert blend["looks_included"] == 2, "a mens user must not be starved by womens looks eating the cap"
+
+
+def test_the_selection_trace_and_the_taste_term_survive_a_real_build():
+    """The carry path end to end. Both quantities are computed deep inside the blend and have to
+    reach the result dict the report renders from — a counter that dies on the way is
+    indistinguishable from a mechanism that never fired, which is the trap this pass was opened on
+    and has now hit six times."""
+    looks = [_look("rugged_casual_fall", tags=["outdoor", "workwear"]), _look("mini", tags=["minimalist"])]
+    # Tags that touch BOTH looks, so both survive selection and the ORDERING is what is on trial.
+    profile = {
+        "gender": "men",
+        "taste_identity": "unmatchable phrasing",
+        "resolved_taste_tags": ["minimalist", "workwear"],
+    }
+    blend = _pass_f_feed(profile, looks)
+    trace = blend["look_selection"]
+    assert trace["pool_size"] == 2
+    assert trace["tier1_matched"] == ["rugged_casual_fall", "mini"], "resolved tags must reach selection"
+    assert trace["fell_back"] is False
+    # The cold-start term, as a fraction of each look's OWN lane: `mini` is a 1-of-1 match and
+    # `rugged_casual_fall` a 1-of-2, so being the user's lane outranks merely touching it — and it
+    # does so on a FIRST drop, with an empty ledger, which is the whole of Problem 15(a).
+    assert blend["look_buckets"]["mini"] == 0.5
+    assert blend["look_buckets"]["rugged_casual_fall"] == 0.25
+    assert blend["looks"][0]["look_id"] == "mini"
+
+
+def test_a_warm_ledger_sinks_a_look_through_the_full_build():
+    """The Marcus wk4 case, end to end: "less rugged workwear" resolves to {outdoor, workwear} at
+    -5, and the rugged look must sink. Before Pass F this exact signal moved NO look — the away
+    term never matched the lane text and the tags reached nothing."""
+    looks = [_look("rugged_casual_fall", tags=["outdoor", "workwear"]), _look("mini", tags=["minimalist"])]
+    profile = {
+        "gender": "men",
+        "taste_identity": "unmatchable phrasing",
+        "mart_scores": {"brand": {}, "tag": {"outdoor": -5.0, "workwear": -5.0}},
+    }
+    blend = _pass_f_feed(profile, looks)
+    assert blend["look_buckets"]["rugged_casual_fall"] == -1.0  # max-magnitude, not summed to -2.0
+    assert blend["looks"][0]["look_id"] == "mini", "the demoted lane must not lead"

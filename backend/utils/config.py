@@ -472,3 +472,20 @@ EURA_MART_DISABLE_SCORE_DECAY = os.getenv("EURA_MART_DISABLE_SCORE_DECAY", "").s
     "yes",
     "on",
 )
+
+# EURA_MART_LOOK_SERVE_NOTHING (R3 Pass F, item 5b): lead a drop with NO look when every surviving
+# look candidate sits in a lane the user has ELIMINATED.
+#
+# G9 is ratified — tags demote, never drop — and the look count is a ceiling, so the sort always
+# ships something. For a user with a single candidate that means saying "stop showing me workwear"
+# and receiving the workwear look anyway, because it is the only one left. This is M1 (ship short
+# rather than ship what was not asked for) applied to the look half; the standalone mix still fills
+# the drop, nothing is persisted as blocked, and a later positive brings the look back.
+#
+# DEFAULT OFF pending founder sign-off: it makes a drop visibly thinner, which is a product call.
+EURA_MART_LOOK_SERVE_NOTHING = os.getenv("EURA_MART_LOOK_SERVE_NOTHING", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
