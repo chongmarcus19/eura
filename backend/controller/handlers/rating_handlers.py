@@ -585,6 +585,23 @@ class RatingHandlersMixin:
 
         return {"response": response_text, "data": score_result}
 
+    def _fork_ready(self, ready: bool, reason: str, detail: str = "") -> bool:
+        """Log the fork-readiness outcome AND record it on the turn's metrics.
+
+        Recorded, not just logged, because "was this Eura's reasoner or the old prod scorer?" is a
+        question a GRADER has to answer per row, and _narrate_from_fork_verdict returns
+        {"data": None} — indistinguishable downstream from a prod narration. Grading the old path
+        believing it is the new one is the silent way a QA sheet stops measuring what it claims to.
+
+        fork_off is recorded but NOT logged: it is the steady state when the fork is off, not an event.
+        """
+        if reason != "fork_off":
+            logger.info(f"[FORK_READY] {'yes' if ready else 'no=' + reason}{' | ' + detail if detail else ''}")
+        metrics = getattr(self, "_pipeline_metrics", None)
+        if isinstance(metrics, dict):
+            metrics["fork_ready"] = reason
+        return ready
+
     def _has_fresh_fork_read(self, occasion: str, occasion_known: bool) -> bool:
         """THE FORK'S OWN RATING-READY SIGNAL (board #497 R4, Option A).
 
@@ -612,25 +629,21 @@ class RatingHandlersMixin:
             # logs and we could not answer how often the considered read is actually reached — the
             # same trap #497 called out ten lines down, where one line covered three situations.
             if not coaching_fork_enabled():
-                return False  # not logged: the steady state when the fork is off, not an event
+                return self._fork_ready(False, "fork_off")
             verdict = self.state.get_verdict()
             if not isinstance(verdict, dict):
-                logger.info("[FORK_READY] no=not_ready | verdict still computing or absent")
-                return False
+                return self._fork_ready(False, "not_ready", "verdict still computing or absent")
             disposition = ((verdict.get("derived") or {}).get("disposition") or "").strip().lower()
             if disposition not in ("yes", "almost", "no"):
-                logger.info(f"[FORK_READY] no=malformed | disposition={disposition!r}")
-                return False  # malformed — the narrator would refuse it too
+                # malformed — the narrator would refuse it too
+                return self._fork_ready(False, "malformed", f"disposition={disposition!r}")
             if not _verdict_matches_frame(self.state.get_verdict_frame_hash(), self._frame_hash()):
-                logger.info("[FORK_READY] no=frame_mismatch | verdict is for a superseded photo")
-                return False
+                return self._fork_ready(False, "frame_mismatch", "verdict is for a superseded photo")
             want = occasion if occasion_known else None
             got = (verdict.get("subject") or {}).get("occasion")
             if got != want:
-                logger.info(f"[FORK_READY] no=occasion_mismatch | verdict_for={got!r} turn_wants={want!r}")
-                return False
-            logger.info("[FORK_READY] yes | fork narrates this turn")
-            return True
+                return self._fork_ready(False, "occasion_mismatch", f"verdict_for={got!r} turn_wants={want!r}")
+            return self._fork_ready(True, "yes", "fork narrates this turn")
         except Exception:
             logger.debug("fork readiness check skipped", exc_info=True)
             return False

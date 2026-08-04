@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,10 +27,35 @@ AUTH_TOKEN = "test-auth-token"
 WEBHOOK_URL = "https://example.test/api/visual-qa/ingest"
 WAHAB = "+15550000001"
 
-# Sheet layout (CD #341d): A-D intake, E-H Call 1, I-R Call 2, S-W founder review.
+# Sheet layout: A-D intake, E-G the turn, H-S the five stages, T-U provenance, V-Z founder review.
+# Call 2 (the independent gpt-4o eval) was removed entirely — Pre-Verdict is the blind control now.
 COL = {name: i for i, name in enumerate(visual_qa_service.SHEET_COLUMNS)}
-CALL2_START = COL["Verdict"]
 PRE_VERDICT = COL["Pre-Verdict"]
+
+# A REASONER ARTIFACT as the sheet receives it: the object the coaching was built from.
+_ARTIFACT = {
+    "derived": {"disposition": "almost"},
+    "perception": {"garments": [{"role": "top", "description": "navy overshirt"}]},
+    "verdict_block": {
+        "direction_read": "relaxed workwear",
+        "whats_carrying_it": "the overshirt's drape",
+        "mechanical_why": "the hem breaks the vertical line",
+        "breaks": [{"mechanic": "fit", "severity": "minor", "what": "trouser hems pool"}],
+    },
+    "situation_block": {"occasion_fit": "on", "what_clashes": "", "bridge": ""},
+    "fit_block": {
+        "direction_alignment": "adjacent",
+        "recognition": "this is a step off your usual lane and it lands",
+        "register": "direct",
+        "fixes": [{"fix": "swap for loafers", "taste_direction": "rugged casual"}],
+    },
+    "phase_runs": [
+        {"phase": "perception", "model": "gpt-4o", "latency_ms": 4000},
+        {"phase": "verdict", "model": "gpt-5.6-terra", "latency_ms": 12000},
+        {"phase": "situation", "model": "claude-sonnet-4-6", "latency_ms": 2000},
+        {"phase": "fit", "model": "gpt-5.6-terra", "latency_ms": 5000},
+    ],
+}
 
 
 def _sign(url: str, params: dict[str, str], token: str = AUTH_TOKEN) -> str:
@@ -168,33 +194,17 @@ def _run(coro):
     return asyncio.new_event_loop().run_until_complete(coro)
 
 
-STRUCTURED_RESULT = {
-    "verdict": "almost",
-    "what_breaks": "graphic tee undercuts it",
-    "fix": "swap for a plain heavyweight pocket tee",
-    "execution_score": 7,
-    "read_confidence": "high",
-    "direction_read": "relaxed workwear",
-    "whats_carrying_it": "boot-to-jean interaction",
-    "occasion_read": "casual weekend / errands",
-    "taste_directions": ["rugged casual", "americana"],
-    "proportion_note": "boxy top half over a straight leg",
-}
-
-
 class TestProcessInboundMms:
     def _fakes(
         self,
         rows,
         *,
         eval_result=None,
-        structured_result=STRUCTURED_RESULT,
         fail_eval=False,
-        fail_structured=False,
         fail_upload=False,
         fail_download=False,
     ):
-        seen = {"eval_prompts": [], "structured_prompts": []}
+        seen = {"eval_prompts": []}
 
         async def downloader(url):
             if fail_download:
@@ -212,23 +222,16 @@ class TestProcessInboundMms:
                 raise RuntimeError("eval boom")
             return eval_result or {
                 "response": "Clean fit — swap the sneakers for loafers.",
-                "score": 7.5,
-                "vision_read": "Navy overshirt, white tee.\nStrengths: proportion",
                 "intent": "rate_outfit",
                 "knowledge_count": 3,
+                "fork_ready": "yes",
+                "verdict": _ARTIFACT,
             }
-
-        async def structured(image, question):
-            seen["structured_prompts"].append(question)
-            if fail_structured:
-                raise RuntimeError("structured boom")
-            return structured_result
 
         fakes = {
             "downloader": downloader,
             "uploader": uploader,
             "evaluator": evaluator,
-            "structured": structured,
             "appender": rows.append,
             "seeder": lambda: visual_qa_service.QA_USER_ID,
         }
@@ -248,17 +251,26 @@ class TestProcessInboundMms:
         assert row[COL["Sender"]] == "wahab"
         assert row[COL["Image"]].startswith("https://drive.test/")
         assert row[COL["Sender Note"]] == "date night"
-        assert row[COL["Score"]] == 7.5
-        assert "Navy overshirt" in row[COL["Vision Read"]]
         assert "loafers" in row[COL["Eura's Take"]]
         assert row[COL["Knowledge Fired"]] == "3 entries (intent: rate_outfit)"
-        # Call 2 block, in STRUCTURED_EVAL_FIELDS order
-        assert row[COL["Verdict"]] == "almost"
-        assert row[COL["What Breaks"]] == "graphic tee undercuts it"
-        assert row[COL["Fix"]] == "swap for a plain heavyweight pocket tee"
-        assert row[COL["Execution Score"]] == 7
-        assert row[COL["Read Confidence"]] == "high"
-        assert row[COL["Taste Directions"]] == "rugged casual, americana"
+        # WHICH BRAIN SPOKE — the column that stops the sheet grading the prod scorer by accident
+        assert row[COL["Fork Narrated?"]] == "yes"
+        assert row[COL["The Call"]] == "almost"
+        # the five stages, straight off the artifact the coaching was built from
+        assert "navy overshirt" in row[COL["Observation"]]
+        assert row[COL["Read: Direction"]] == "relaxed workwear"
+        assert "drape" in row[COL["Read: What's Carrying It"]]
+        assert row[COL["Read: Breaks"]] == "[minor] fit: trouser hems pool"
+        assert "vertical line" in row[COL["Read: Mechanical Why"]]
+        assert row[COL["Room: Occasion Fit"]] == "on"
+        assert row[COL["Taste: Alignment"]] == "adjacent"
+        assert "step off your usual lane" in row[COL["Taste: Recognition"]]
+        assert row[COL["Taste: Fix"]] == "swap for loafers (-> rugged casual)"
+        assert row[COL["Taste: Register"]] == "direct"
+        # models are recorded per row: a graded read is only interpretable against what read it
+        assert "verdict=gpt-5.6-terra" in row[COL["Models + Latency"]]
+        # THE ROOM is parallel — critical path is NOT the sum of the four (4+12+2+5=23)
+        assert "critical~17.0s" in row[COL["Models + Latency"]]
         # Founder block: pre-verdict empty (no delimiter), review cells blank
         assert row[PRE_VERDICT:] == ["", "", "", "", ""]
 
@@ -274,9 +286,8 @@ class TestProcessInboundMms:
             )
         )
         (row,) = rows
-        # Only the utterance reaches both calls and column D; the pre-verdict never does.
+        # Only the utterance reaches the turn and column D; the pre-verdict never does.
         assert seen["eval_prompts"] == ["how's this for a wedding?"]
-        assert seen["structured_prompts"] == ["how's this for a wedding?"]
         assert row[COL["Sender Note"]] == "how's this for a wedding?"
         assert row[PRE_VERDICT] == "no - jacket too long"
 
@@ -327,11 +338,14 @@ class TestProcessInboundMms:
 
     def test_knowledge_none_renders_none(self):
         rows = []
-        result = {"response": "ok", "score": None, "vision_read": "", "intent": None, "knowledge_count": None}
+        result = {"response": "ok", "intent": None, "knowledge_count": None, "fork_ready": "not_ready"}
         fakes, _ = self._fakes(rows, eval_result=result)
         _run(visual_qa_service.process_inbound_mms(sender="wahab", media=[("https://t/m0", "image/jpeg")], **fakes))
         assert rows[0][COL["Knowledge Fired"]] == "none"
-        assert rows[0][COL["Score"]] == ""
+        # NO artifact -> every stage cell blank, and the row says why rather than implying a read
+        assert rows[0][COL["Fork Narrated?"]] == "not_ready"
+        assert rows[0][COL["The Call"]] == ""
+        assert rows[0][COL["Read: Direction"]] == ""
 
     def test_fired_slugs_win_over_count(self):
         rows = []
@@ -347,27 +361,16 @@ class TestProcessInboundMms:
         _run(visual_qa_service.process_inbound_mms(sender="wahab", media=[("https://t/m0", "image/jpeg")], **fakes))
         assert rows[0][COL["Knowledge Fired"]] == "denim_on_denim, boot_jean_break (intent: rate_outfit)"
 
-    def test_structured_failure_degrades_to_blank_columns(self):
-        rows = []
-        fakes, _ = self._fakes(rows, fail_structured=True)
-        written = _run(
-            visual_qa_service.process_inbound_mms(sender="wahab", media=[("https://t/m0", "image/jpeg")], **fakes)
-        )
-        assert written == 1
-        assert len(rows[0]) == len(visual_qa_service.SHEET_COLUMNS)
-        assert rows[0][CALL2_START:PRE_VERDICT] == [""] * len(visual_qa_service.STRUCTURED_EVAL_FIELDS)
-        assert "loafers" in rows[0][COL["Eura's Take"]]  # Call 1 result survives
-
-    def test_structured_none_degrades_to_blank_columns(self):
-        rows = []
-        fakes, _ = self._fakes(rows, structured_result=None)
-        _run(visual_qa_service.process_inbound_mms(sender="wahab", media=[("https://t/m0", "image/jpeg")], **fakes))
-        assert rows[0][CALL2_START:PRE_VERDICT] == [""] * len(visual_qa_service.STRUCTURED_EVAL_FIELDS)
-
 
 # --------------------------------------------------------------------------- #
 # Evaluation wiring — fresh controller, prod frame path, one turn
 # --------------------------------------------------------------------------- #
+# The verdict the fake controller holds after its turn — the object evaluate_photo must read off
+# session state. Identity-checked in the test, so a reimplementation that rebuilt an equal-looking
+# artifact from a SECOND pipeline run would fail: the sheet must grade the read the user heard.
+_HELD_VERDICT = {"derived": {"disposition": "yes"}, "verdict_block": {"direction_read": "clean casual"}}
+
+
 class FakeController:
     def __init__(self, user_id, session_id, modality):
         self.user_id = user_id
@@ -375,7 +378,9 @@ class FakeController:
         self.modality = modality
         self.fsm_initialized = False
         self.frames = []
-        self._pipeline_metrics = {"intent": "rate_outfit", "knowledge_entries": 2}
+        # fork_ready is written by RatingHandlersMixin._fork_ready during a real turn
+        self._pipeline_metrics = {"intent": "rate_outfit", "knowledge_entries": 2, "fork_ready": "yes"}
+        self.state = SimpleNamespace(get_verdict=lambda: _HELD_VERDICT)
 
     def init_fsm(self):
         self.fsm_initialized = True
@@ -418,9 +423,9 @@ class TestEvaluatePhoto:
         assert c.modality == "voice"
         assert c.fsm_initialized
         assert c.frames == [b"img"]
-        assert out["score"] == 8
-        assert "Good drape" in out["vision_read"]
-        assert "Strengths: fit" in out["vision_read"]
+        # the artifact the coaching was built from, read off session state after the turn
+        assert out["verdict"] is _HELD_VERDICT
+        assert out["fork_ready"] == "yes"
         assert out["intent"] == "rate_outfit"
         assert out["knowledge_count"] == 2
         assert out["knowledge_fired"] == ["denim_on_denim", "boot_jean_break"]
@@ -531,66 +536,6 @@ class TestEnsureQaUser:
 # --------------------------------------------------------------------------- #
 # Call 2 — structured eval (fully independent, CD #341b)
 # --------------------------------------------------------------------------- #
-class TestStructuredEval:
-    def _capture_llm(self, seen, response):
-        async def llm_call(prompt, image):
-            seen.append((prompt, image))
-            return response
-
-        return llm_call
-
-    def test_prompt_carries_question_and_no_knowledge_context(self):
-        seen = []
-        _run(
-            visual_qa_service.structured_eval(
-                b"img", "is this okay for a wedding?", llm_call=self._capture_llm(seen, dict(STRUCTURED_RESULT))
-            )
-        )
-        ((prompt, image),) = seen
-        assert image == b"img"
-        assert 'The wearer asked: "is this okay for a wedding?"' in prompt
-        assert "knowledge entries" not in prompt  # full independence — no slug addendum
-
-    def test_prompt_has_fix_escape_hatch_and_body_rule(self):
-        seen = []
-        _run(visual_qa_service.structured_eval(b"img", llm_call=self._capture_llm(seen, dict(STRUCTURED_RESULT))))
-        prompt = seen[0][0]
-        assert "Do not invent a change to have something to say" in prompt
-        assert "never on the body itself" in prompt
-
-    def test_normalizes_verdict_and_directions(self):
-        raw = {**STRUCTURED_RESULT, "verdict": " Almost ", "taste_directions": "old money", "proportion_note": None}
-        out = _run(visual_qa_service.structured_eval(b"img", llm_call=self._capture_llm([], raw)))
-        assert out["verdict"] == "almost"
-        assert out["taste_directions"] == ["old money"]
-        assert out["proportion_note"] == ""
-
-    def test_invalid_verdict_blanked(self):
-        raw = {**STRUCTURED_RESULT, "verdict": "maybe"}
-        out = _run(visual_qa_service.structured_eval(b"img", llm_call=self._capture_llm([], raw)))
-        assert out["verdict"] == ""
-
-    def test_execution_score_normalized(self):
-        for raw_value, expected in [(7, 7), ("8", 8), (7.5, 7.5), (0, ""), (11, ""), ("high", ""), (None, "")]:
-            raw = {**STRUCTURED_RESULT, "execution_score": raw_value}
-            out = _run(visual_qa_service.structured_eval(b"img", llm_call=self._capture_llm([], raw)))
-            assert out["execution_score"] == expected, f"execution_score={raw_value!r}"
-
-    def test_read_confidence_validated(self):
-        for raw_value, expected in [("High", "high"), ("low", "low"), ("certain", ""), (None, "")]:
-            raw = {**STRUCTURED_RESULT, "read_confidence": raw_value}
-            out = _run(visual_qa_service.structured_eval(b"img", llm_call=self._capture_llm([], raw)))
-            assert out["read_confidence"] == expected, f"read_confidence={raw_value!r}"
-
-    def test_missing_key_returns_none(self, monkeypatch):
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-        assert _run(visual_qa_service.structured_eval(b"img")) is None
-
-    def test_non_dict_llm_result_returns_none(self):
-        out = _run(visual_qa_service.structured_eval(b"img", llm_call=self._capture_llm([], "not json")))
-        assert out is None
-
-
 class TestSheetFormulaSafety:
     def test_leading_equals_is_escaped_to_text(self):
         rows = []
@@ -609,10 +554,8 @@ class TestSheetFormulaSafety:
         )
         (row,) = rows
         assert row[COL["Eura's Take"]] == "'= a formula-looking take"
-        assert row[COL["Vision Read"]] == "'=SUM(A1)"
         assert row[COL["Sender Note"]] == "'=2+2"
         assert row[PRE_VERDICT] == "'=verdict"
-        assert row[COL["Score"]] == 6  # non-strings untouched
 
 
 class TestRouteToServiceIntegration:
@@ -632,21 +575,16 @@ class TestRouteToServiceIntegration:
             steps.append(("evaluate", prompt))
             return {
                 "response": "Solid.",
-                "score": 8,
-                "vision_read": "read",
                 "intent": "rate_outfit",
                 "knowledge_count": 1,
                 "knowledge_fired": ["denim_on_denim"],
+                "fork_ready": "yes",
+                "verdict": _ARTIFACT,
             }
-
-        async def fake_structured(image, question):
-            steps.append(("structured", question))
-            return dict(STRUCTURED_RESULT)
 
         monkeypatch.setattr(visual_qa_service, "download_twilio_media", fake_download)
         monkeypatch.setattr(visual_qa_service, "upload_qa_image", lambda img, name, mime: "https://drive.test/x")
         monkeypatch.setattr(visual_qa_service, "evaluate_photo", fake_evaluate)
-        monkeypatch.setattr(visual_qa_service, "structured_eval", fake_structured)
         monkeypatch.setattr(visual_qa_service, "ensure_qa_user", lambda: visual_qa_service.QA_USER_ID)
         monkeypatch.setattr(visual_qa_service, "append_qa_row", rows.append)
 
@@ -674,12 +612,11 @@ class TestRouteToServiceIntegration:
 
         assert ("download", "https://twilio.test/m0") in steps
         assert ("evaluate", "office fit?") in steps
-        assert ("structured", "office fit?") in steps
         (row,) = rows
         assert len(row) == len(visual_qa_service.SHEET_COLUMNS)
         assert row[COL["Sender"]] == "wahab"
         assert row[COL["Knowledge Fired"]] == "denim_on_denim (intent: rate_outfit)"
-        assert row[COL["Verdict"]] == "almost"
+        assert row[COL["The Call"]] == "almost"
         assert row[PRE_VERDICT] == "yes"
 
 

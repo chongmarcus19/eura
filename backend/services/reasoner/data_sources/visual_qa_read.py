@@ -22,25 +22,40 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# Call-2 label columns (0-based) — from services/visual_qa_service.SHEET_COLUMNS. verbatim order.
-_LABEL_COLUMNS: dict[str, int] = {
-    "verdict": 8,
-    "what_breaks": 9,
-    "fix": 10,
-    "execution_score": 11,
-    "read_confidence": 12,
-    "direction_read": 13,
-    "whats_carrying_it": 14,
-    "occasion_read": 15,
-    "taste_directions": 16,
-    "proportion_note": 17,
-    # founder review S-W
-    "founder_pre_verdict": 18,
-    "founder_agree": 19,
-    "founder_whats_wrong": 20,
-    "founder_should_have_said": 21,
-    "founder_fix_destination": 22,
-}
+
+# Label columns, DERIVED BY NAME from services.visual_qa_service.SHEET_COLUMNS.
+#
+# These used to be hardcoded 0-based indices copied from that list "verbatim order". When the sheet
+# was rebuilt on 2026-08-03 (Call 2 deleted, the five reasoner stages added), every index here went
+# stale at once and silently: nothing downstream reads .labels yet, so the reader would have gone on
+# yielding rows with founder judgments read out of the wrong columns and no error anywhere. Two
+# copies of one column order is a drift waiting to happen — so there is now one copy, and a rename
+# raises here instead of mislabeling data.
+def _label_columns() -> dict[str, int]:
+    from services.visual_qa_service import SHEET_COLUMNS
+
+    idx = {name: i for i, name in enumerate(SHEET_COLUMNS)}
+    wanted = {
+        # the founder's own judgment — the labels the instrument scores against
+        "founder_pre_verdict": "Pre-Verdict",
+        "founder_agree": "Agree?",
+        "founder_whats_wrong": "What's Wrong",
+        "founder_should_have_said": "Should Have Said",
+        "founder_fix_destination": "Fix Destination",
+        # what the pipeline said, for scoring the labels against the run that produced them
+        "fork_narrated": "Fork Narrated?",
+        "the_call": "The Call",
+        "read_direction": "Read: Direction",
+        "read_breaks": "Read: Breaks",
+        "taste_alignment": "Taste: Alignment",
+        "taste_fix": "Taste: Fix",
+    }
+    missing = [col for col in wanted.values() if col not in idx]
+    if missing:
+        raise KeyError(f"visual_qa_read expects columns absent from SHEET_COLUMNS: {missing}")
+    return {name: idx[col] for name, col in wanted.items()}
+
+
 _COL_DATE = 0
 _COL_SENDER = 1
 _COL_IMAGE = 2
@@ -119,18 +134,19 @@ def iter_sheet_rows(limit: int | None = None, download_images: bool = True) -> I
 
     creds = _google_credentials()
     service = build("sheets", "v4", credentials=creds, cache_discovery=False)
-    resp = service.spreadsheets().values().get(spreadsheetId=sheet_id, range=f"{sheet_name}!A:W").execute()
+    resp = service.spreadsheets().values().get(spreadsheetId=sheet_id, range=f"{sheet_name}!A:Z").execute()
     rows = resp.get("values", [])
     if not rows:
         return
     drive = _drive_service() if download_images else None
+    label_cols = _label_columns()
 
     # Rows are yielded in sheet order; `limit` caps how many we return (header is row 1).
     for count, (rownum, row) in enumerate(enumerate(rows[1:], start=2)):
         if limit is not None and count >= limit:
             break
         image_link = _cell(row, _COL_IMAGE)
-        labels = {name: _cell(row, idx) for name, idx in _LABEL_COLUMNS.items()}
+        labels = {name: _cell(row, idx) for name, idx in label_cols.items()}
         image_bytes = _download_image(drive, image_link) if (drive and image_link) else None
         yield LabeledRow(
             session_id=_stable_session_id(row, rownum),

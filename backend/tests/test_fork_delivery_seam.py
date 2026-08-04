@@ -31,9 +31,11 @@ _VERDICT = {
 
 
 def _me(*, verdict=_VERDICT, verdict_hash="H", frame_hash="H", last_rating=None):
-    return SimpleNamespace(
+    me = SimpleNamespace(
         modality="voice",
         _frame_hash=lambda f=None: frame_hash,
+        # readiness records its outcome here so a grader can tell a fork narration from a prod one
+        _pipeline_metrics={},
         state=SimpleNamespace(
             current_frame=b"frame",
             last_rating=last_rating,
@@ -42,6 +44,11 @@ def _me(*, verdict=_VERDICT, verdict_hash="H", frame_hash="H", last_rating=None)
             set_flow=lambda f: None,
         ),
     )
+    # BIND THE REAL METHOD, do not stub it. _has_fresh_fork_read swallows exceptions and returns
+    # False, so a double missing a collaborator reads as "fork not ready" — the double would keep
+    # asserting the right answer for the wrong reason, which is how this seam broke before.
+    me._fork_ready = RatingHandlersMixin._fork_ready.__get__(me, SimpleNamespace)
+    return me
 
 
 # ---------------------------------------------------------------------------------------------

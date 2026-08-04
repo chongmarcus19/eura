@@ -276,31 +276,46 @@ def upload_qa_image(image_bytes: bytes, filename: str, mime_type: str) -> str:
     return file.get("webViewLink", "")
 
 
-# Machine columns contiguous, human columns far right (CD #341d): evidence then
-# judgment, and export is one machine block + one human block.
+# The sheet grades THE EURA PIPELINE. Every machine column comes from the real turn — the reasoner
+# artifact the coaching was actually built from — and then the founder's blind judgment.
+#
+# WHAT WAS REMOVED, AND WHAT IT COST (founder call, 2026-08-03):
+#   - "Score" / "Vision Read" came from score_outfit_from_photo, the PROD SCORER. That path is being
+#     deleted, the fork produces no score on purpose (#394 §6 / #404: ~3 points of run-to-run
+#     noise), and grading against it meant grading noise from the system being replaced.
+#   - CALL 2, the independent gpt-4o structured eval, is gone entirely. It was a blind control whose
+#     DISAGREEMENT with Eura was the signal — but Pre-Verdict is a better control: also blind, and
+#     the actual taste authority. A generic model was never ground truth for taste.
+#     THE COST, stated so it is not rediscovered: CD's #342 doctrine (taste never moves the verdict)
+#     predicted Call 1 / Call 2 verdict CONVERGENCE with fix DIVERGENCE. That prediction now has no
+#     instrument. Restoring it is ONE column — Call 2's verdict alone — not the ten that were here.
 SHEET_COLUMNS = [
     # A-D intake
     "Date",
     "Sender",
     "Image",
     "Sender Note",
-    # E-H Call 1 (the product brain)
-    "Score",
-    "Vision Read",
+    # E-G the turn
+    "Fork Narrated?",  # yes | not_ready | frame_mismatch | occasion_mismatch | malformed | fork_off
     "Eura's Take",
+    "The Call",
+    # H-S the five stages
+    "Observation",
+    "Read: Direction",
+    "Read: What's Carrying It",
+    "Read: Breaks",
+    "Read: Mechanical Why",
+    "Room: Occasion Fit",
+    "Room: What Clashes",
+    "Room: Bridge",
+    "Taste: Alignment",
+    "Taste: Recognition",
+    "Taste: Fix",
+    "Taste: Register",
+    # T-U provenance
     "Knowledge Fired",
-    # I-R Call 2 (structured eval; order mirrors STRUCTURED_EVAL_FIELDS)
-    "Verdict",
-    "What Breaks",
-    "Fix",
-    "Execution Score",
-    "Read Confidence",
-    "Direction Read",
-    "What's Carrying It",
-    "Occasion Read",
-    "Taste Directions",
-    "Proportion Note",
-    # S-W founder review (Pre-Verdict is recorded blind at send time — see the
+    "Models + Latency",
+    # V-Z founder review (Pre-Verdict is recorded blind at send time — see the
     # PRE_VERDICT_DELIMITER split in process_inbound_mms)
     "Pre-Verdict",
     "Agree?",
@@ -308,6 +323,80 @@ SHEET_COLUMNS = [
     "Should Have Said",
     "Fix Destination",
 ]
+
+# The twelve stage cells, in sheet order. Kept beside SHEET_COLUMNS on purpose: they are one
+# contract in two halves, and a header list that drifts from the row builder silently mislabels
+# every future row.
+_ARTIFACT_CELL_COUNT = 12
+
+
+def _artifact_cells(verdict: dict | None) -> list:
+    """The reasoner artifact -> the twelve stage columns.
+
+    A missing artifact is NOT an error: it means the fork did not narrate this turn, which the
+    "Fork Narrated?" column already states. Blank stage cells beside a non-"yes" status is a
+    coherent row — filling them from a run the coaching did not come from would recreate the exact
+    confound this rewrite removes.
+    """
+    if not isinstance(verdict, dict):
+        return [""] * _ARTIFACT_CELL_COUNT
+
+    vb = verdict.get("verdict_block") or {}
+    sb = verdict.get("situation_block") or {}
+    fb = verdict.get("fit_block") or {}
+    perc = verdict.get("perception") or {}
+
+    garments = "; ".join(
+        f"{g.get('role')}: {g.get('description')}" for g in (perc.get("garments") or []) if isinstance(g, dict)
+    )
+    breaks = "; ".join(
+        f"[{b.get('severity')}] {b.get('mechanic')}: {b.get('what')}"
+        for b in (vb.get("breaks") or [])
+        if isinstance(b, dict)
+    )
+    fixes = " | ".join(
+        str(f.get("fix")) + (f" (-> {f.get('taste_direction')})" if f.get("taste_direction") else "")
+        for f in (fb.get("fixes") or [])
+        if isinstance(f, dict)
+    )
+    return [
+        garments,
+        vb.get("direction_read") or "",
+        vb.get("whats_carrying_it") or "",
+        # an EMPTY break list is a first-class answer ("nothing significant is broken"), not a
+        # missing value — blank here would read as "the stage did not run"
+        breaks or "(none)",
+        vb.get("mechanical_why") or "",
+        sb.get("occasion_fit") or "",
+        sb.get("what_clashes") or "",
+        sb.get("bridge") or "",
+        fb.get("direction_alignment") or "",
+        fb.get("recognition") or "",
+        fixes,
+        fb.get("register") or "",
+    ]
+
+
+def _models_and_latency(verdict: dict | None) -> str:
+    """Which model served each layer, and how long it took — per row, from the run itself.
+
+    Recorded because the models move (Terra shipped on THE READ and THE TASTE this week) and a
+    graded row is only interpretable against the models that produced it. A sheet full of reads
+    with no record of what read them cannot be re-read later.
+    """
+    if not isinstance(verdict, dict):
+        return ""
+    runs = [r for r in (verdict.get("phase_runs") or []) if isinstance(r, dict)]
+    if not runs:
+        return ""
+    parts = [f"{r.get('phase')}={r.get('model')} {int(r.get('latency_ms') or 0) / 1000:.1f}s" for r in runs]
+    by_phase = {r.get("phase"): int(r.get("latency_ms") or 0) for r in runs}
+    # THE READ runs BESIDE OBSERVATION and THE ROOM chains behind it, so wall clock is NOT the sum
+    # of the four — see pipeline.run_ab. Summing would overstate every row.
+    critical = max(by_phase.get("verdict", 0), by_phase.get("perception", 0) + by_phase.get("situation", 0))
+    critical += by_phase.get("fit", 0)
+    return " | ".join(parts) + f" || critical~{critical / 1000:.1f}s"
+
 
 # MMS body split (CD #341e): text before the delimiter is the utterance that reaches
 # Eura; text after it is the founder's blind pre-verdict and NEVER enters the
@@ -327,123 +416,10 @@ def append_qa_row(row: list) -> None:
     service = build("sheets", "v4", credentials=creds, cache_discovery=False)
     service.spreadsheets().values().append(
         spreadsheetId=sheet_id,
-        range=f"{sheet_name}!A:W",
+        range=f"{sheet_name}!A:Z",
         valueInputOption="USER_ENTERED",
         body={"values": [row]},
     ).execute()
-
-
-# --------------------------------------------------------------------------- #
-# Call 2 — structured eval (fixed question list, independent of the coaching turn)
-# --------------------------------------------------------------------------- #
-# Field order = Sheet column order (CD #341d: verdict/what_breaks/fix lead — they are
-# what the founder agrees or disagrees with; evidence fields follow).
-STRUCTURED_EVAL_FIELDS = [
-    "verdict",
-    "what_breaks",
-    "fix",
-    "execution_score",
-    "read_confidence",
-    "direction_read",
-    "whats_carrying_it",
-    "occasion_read",
-    "taste_directions",
-    "proportion_note",
-]
-
-_EVAL_SYSTEM = (
-    "You are a senior personal stylist doing quality-assurance review of outfit photos. "
-    "You judge the garments and the styling, never the body. You are specific and "
-    "opinionated — name pieces, colors, and interactions, not generalities. You always "
-    "answer in strict JSON with exactly the requested keys."
-)
-
-# Fully independent second read (CD #341b): no knowledge-layer context of any kind —
-# disagreement with Call 1 is the instrument, and slug names the judge can't read
-# would only invite confabulated critique.
-_EVAL_PROMPT = """Evaluate the outfit in this photo by answering a fixed question list.
-
-The wearer asked: "{question}"
-
-Answer in JSON with EXACTLY these keys:
-- "verdict": is it working? One of exactly: "yes", "almost", "no".
-- "what_breaks": the weakest element — what undercuts the direction. If nothing, say "nothing significant".
-- "fix": the single highest-leverage change — one concrete swap or adjustment, not a list. If the outfit is working, say "nothing — this is working". Do not invent a change to have something to say.
-- "execution_score": integer 1-10 — how well the outfit executes its own direction.
-- "read_confidence": one of exactly "high", "medium", "low" — how clearly you can actually see the outfit in this photo (framing, lighting, crop). Say "low" rather than guessing at garments you cannot see.
-- "direction_read": what direction is this outfit going for? Name the style intent in one sentence (e.g. "relaxed workwear — going for rugged utility").
-- "whats_carrying_it": the strongest element — the piece or interaction doing the most work.
-- "occasion_read": where this outfit belongs (e.g. "casual weekend / errands", "smart casual office", "date night").
-- "taste_directions": array of 1-3 taste directions it sits in (e.g. ["rugged casual", "americana"], ["old money"], ["streetwear"]).
-- "proportion_note": one observation about how the garments relate to each other and to the frame — lengths, breaks, volume balance of the pieces. Comment on the garment relationships only, never on the body itself.
-
-Judge from the image first and form your own view. Do not soften the verdict — "almost" means one fix away, "no" means the direction fails."""
-
-
-def _normalize_execution_score(value):
-    try:
-        score = float(value)
-    except (TypeError, ValueError):
-        return ""
-    if not 1 <= score <= 10:
-        return ""
-    return int(score) if score.is_integer() else score
-
-
-async def structured_eval(
-    image_bytes: bytes,
-    question: str = DEFAULT_PROMPT,
-    *,
-    llm_call: Callable | None = None,
-) -> dict | None:
-    """The second call per image: same photo, fixed question list, structured JSON.
-
-    Deliberately NOT MiraController, and deliberately blind to Call 1's knowledge
-    context — an independent read whose disagreement with Eura's coaching response
-    is itself signal. Returns None when no key/LLM is available (the Sheet row
-    lands with the structured columns blank).
-    """
-    if llm_call is None:
-        if not os.getenv("OPENAI_API_KEY", ""):
-            logger.warning("[VISUAL_QA] OPENAI_API_KEY not set — skipping structured eval")
-            return None
-        from services.llm import get_openai_client
-
-        client = get_openai_client(model="gpt-4o")
-
-        async def llm_call(prompt, image):
-            return await client.analyze_with_vision_async(
-                prompt,
-                [image],
-                max_tokens=700,
-                # Row-over-row comparability is the value here, not variety (CD #341a).
-                temperature=0.2,
-                response_format={"type": "json_object"},
-                system_message=_EVAL_SYSTEM,
-            )
-
-    prompt = _EVAL_PROMPT.format(question=question or DEFAULT_PROMPT)
-
-    result = await llm_call(prompt, image_bytes)
-    if not isinstance(result, dict):
-        return None
-
-    out = {}
-    for field_name in STRUCTURED_EVAL_FIELDS:
-        value = result.get(field_name)
-        if field_name == "taste_directions":
-            out[field_name] = [str(v) for v in value] if isinstance(value, list) else ([str(value)] if value else [])
-        elif field_name == "verdict":
-            verdict = str(value or "").strip().lower()
-            out[field_name] = verdict if verdict in {"yes", "almost", "no"} else ""
-        elif field_name == "read_confidence":
-            confidence = str(value or "").strip().lower()
-            out[field_name] = confidence if confidence in {"high", "medium", "low"} else ""
-        elif field_name == "execution_score":
-            out[field_name] = _normalize_execution_score(value)
-        else:
-            out[field_name] = str(value) if value is not None else ""
-    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -458,9 +434,10 @@ async def evaluate_photo(
 ) -> dict:
     """Land the frame the way prod does, ask Eura, and collect what she did.
 
-    Returns {response, score, vision_read, intent, knowledge_count, knowledge_fired}.
-    The score and vision read come from the rate handler's own score_outfit_from_photo
-    result — the production camera prompt, not a reimplementation. knowledge_fired is
+    Returns {response, verdict, fork_ready, intent, knowledge_count, knowledge_fired}.
+    `verdict` is the REASONER ARTIFACT THE COACHING WAS BUILT FROM, read off session state after
+    the turn so it is the same object the narrator voiced — not a second pipeline run, which would
+    grade a read the user never heard. knowledge_fired is
     the per-entry rule-slug list read from the turn record the selector notes into
     (ContextVar-scoped, so concurrent live voice turns can't cross-attribute).
     """
@@ -504,25 +481,25 @@ async def evaluate_photo(
         data = {}
 
     metrics = getattr(controller, "_pipeline_metrics", None) or {}
+    verdict = None
+    try:
+        held = controller.state.get_verdict()
+        if isinstance(held, dict):
+            verdict = held
+    except Exception:
+        logger.debug("[VISUAL_QA] no verdict on session state", exc_info=True)
+
     return {
         "response": (result or {}).get("response", "") if isinstance(result, dict) else str(result),
-        "score": data.get("score"),
-        "vision_read": _format_vision_read(data),
         "intent": metrics.get("intent"),
         "knowledge_count": metrics.get("knowledge_entries"),
         "knowledge_fired": knowledge_fired,
+        # WHICH BRAIN SPOKE. Without this a prod-narrated turn is indistinguishable from a fork one
+        # (_narrate_from_fork_verdict returns {"data": None}, carrying no marker), and the sheet
+        # would silently grade the old scorer while claiming to grade the reasoner.
+        "fork_ready": metrics.get("fork_ready") or "unknown",
+        "verdict": verdict,
     }
-
-
-def _format_vision_read(score_result: dict) -> str:
-    parts = []
-    if score_result.get("reasoning"):
-        parts.append(str(score_result["reasoning"]))
-    if score_result.get("strengths"):
-        parts.append("Strengths: " + "; ".join(str(s) for s in score_result["strengths"]))
-    if score_result.get("improvements"):
-        parts.append("Improvements: " + "; ".join(str(s) for s in score_result["improvements"]))
-    return "\n".join(parts)
 
 
 # --------------------------------------------------------------------------- #
@@ -536,7 +513,6 @@ async def process_inbound_mms(
     downloader: Callable[[str], Awaitable[bytes]] | None = None,
     uploader: Callable[[bytes, str, str], str] | None = None,
     evaluator: Callable[..., Awaitable[dict]] | None = None,
-    structured: Callable[..., Awaitable[dict | None]] | None = None,
     appender: Callable[[list], None] | None = None,
     seeder: Callable[[], str] | None = None,
 ) -> int:
@@ -548,7 +524,6 @@ async def process_inbound_mms(
     downloader = downloader or download_twilio_media
     uploader = uploader or upload_qa_image
     evaluator = evaluator or evaluate_photo
-    structured = structured or structured_eval
     appender = appender or append_qa_row
     seeder = seeder or ensure_qa_user
 
@@ -603,39 +578,23 @@ async def process_inbound_mms(
         if evaluation.get("intent"):
             knowledge_cell += f" (intent: {evaluation['intent']})"
 
-        # Call 2 — independent structured read of the same image (no knowledge
-        # context by design, CD #341b). Failure or a missing key degrades to blank
-        # structured columns, never loses the row.
-        eval2 = None
-        try:
-            eval2 = await structured(image, utterance or DEFAULT_PROMPT)
-        except Exception:
-            logger.exception(f"[VISUAL_QA] structured eval failed ({filename})")
-        eval2 = eval2 or {}
-        structured_cells = []
-        for f in STRUCTURED_EVAL_FIELDS:
-            value = eval2.get(f)
-            if f == "taste_directions" and value:
-                structured_cells.append(", ".join(value))
-            elif f == "execution_score":
-                structured_cells.append(value if value not in (None, "") else "")
-            else:
-                structured_cells.append(value or "")
-
+        verdict = evaluation.get("verdict")
         row = [
             # A-D intake
             now.isoformat(timespec="seconds"),
             sender,
             image_link,
             utterance,
-            # E-H Call 1
-            evaluation.get("score") if evaluation.get("score") is not None else "",
-            evaluation.get("vision_read") or "",
+            # E-G the turn
+            evaluation.get("fork_ready") or "unknown",
             evaluation.get("response") or "",
+            ((verdict or {}).get("derived") or {}).get("disposition") or "",
+            # H-S the five stages, straight off the artifact the coaching was built from
+            *_artifact_cells(verdict),
+            # T-U provenance
             knowledge_cell,
-            # I-R Call 2
-            *structured_cells,
-            # S-W founder review (Pre-Verdict recorded blind at send time)
+            _models_and_latency(verdict),
+            # V-Z founder review (Pre-Verdict recorded blind at send time)
             pre_verdict,
             "",  # Agree?
             "",  # What's Wrong
