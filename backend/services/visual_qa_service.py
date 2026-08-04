@@ -40,6 +40,10 @@ QA_USER_SLUG = "test_visual_qa"
 # it inside the harness cleanup namespace, like the sim personas.
 QA_USER_ID = str(uuid.uuid5(uuid.NAMESPACE_URL, "eura://visual-qa/test_visual_qa"))
 
+# How long to wait for the in-flight reasoner after the turn answers. ~19s typical, so this is
+# generous enough for a slow run without hanging the MMS background task forever.
+REASONER_JOIN_TIMEOUT_S = 90
+
 DEFAULT_PROMPT = "How does this look?"
 
 _GOOGLE_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
@@ -481,6 +485,29 @@ async def evaluate_photo(
         data = {}
 
     metrics = getattr(controller, "_pipeline_metrics", None) or {}
+    # WAIT FOR THE REASONER BEFORE READING ITS VERDICT.
+    #
+    # The turn answers in ~6s; the reasoner takes ~19s. That is the two-beat design working as
+    # intended on voice — fast read now, considered read on the user's next beat — but it means a
+    # QA harness that reads state the instant the turn returns reads it ~13s too early and gets
+    # nothing, every time. That is why this sheet has never carried a reasoner column: not a bug in
+    # the pipeline, a harness reading the answer before it was written.
+    #
+    # The controller parks the in-flight run on _reasoner_run_task (rating_handlers ~865). Joining it
+    # here is HARNESS-ONLY -- no product path waits, and nothing about the turn changes.
+    task = getattr(controller, "_reasoner_run_task", None)
+    if task is not None and not task.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=REASONER_JOIN_TIMEOUT_S)
+        except TimeoutError:
+            # Not fatal: the row still lands, with fork_ready saying why the stages are blank. A lost
+            # row is worse than an incomplete one -- the row IS the founder's visibility.
+            logger.warning(
+                f"[VISUAL_QA] reasoner still running after {REASONER_JOIN_TIMEOUT_S}s — stages will be blank"
+            )
+        except Exception:
+            logger.exception("[VISUAL_QA] reasoner run failed; stages will be blank")
+
     verdict = None
     try:
         held = controller.state.get_verdict()
@@ -488,6 +515,13 @@ async def evaluate_photo(
             verdict = held
     except Exception:
         logger.debug("[VISUAL_QA] no verdict on session state", exc_info=True)
+
+    # fork_ready was recorded DURING the turn, when the verdict did not exist yet. Re-ask now that
+    # the run has landed, so the column reports whether the read is USABLE rather than whether it
+    # happened to be ready 13 seconds early. Voice narration is a separate question (see below).
+    fork_ready = metrics.get("fork_ready") or "unknown"
+    if verdict and fork_ready == "not_ready":
+        fork_ready = "ready_after_turn"
 
     return {
         "response": (result or {}).get("response", "") if isinstance(result, dict) else str(result),
@@ -497,7 +531,7 @@ async def evaluate_photo(
         # WHICH BRAIN SPOKE. Without this a prod-narrated turn is indistinguishable from a fork one
         # (_narrate_from_fork_verdict returns {"data": None}, carrying no marker), and the sheet
         # would silently grade the old scorer while claiming to grade the reasoner.
-        "fork_ready": metrics.get("fork_ready") or "unknown",
+        "fork_ready": fork_ready,
         "verdict": verdict,
     }
 
