@@ -97,7 +97,7 @@ def _install(monkeypatch, situation_flag):
     async def fake_perception(image_bytes, subject):
         return dict(_PERCEPTION), PhaseRun("perception", "gpt-4o", "p", 0, 0, 0)
 
-    async def fake_verdict(image_bytes, subject, perception, mechanics_knowledge_text=""):
+    async def fake_verdict(image_bytes, subject, perception, mechanics_knowledge_text="", model=None, **_):
         return _verdict(), PhaseRun("verdict", "m", "v", 0, 0, 0)
 
     async def fake_situation(perception, occasion, weather=None, conversation=None, setting_facts=None, **_):
@@ -157,7 +157,7 @@ def test_prewarm_discards_when_frame_superseded(monkeypatch):
     # memory failure must never take down a reasoner run, it just means THE ROOM asks.
     me._setting_facts_for_reasoner = lambda *a, **kw: RatingHandlersMixin._setting_facts_for_reasoner(me)
 
-    async def fake_run_ab(image_bytes, subject):
+    async def fake_run_ab(image_bytes, subject, verdict_model=None, **_):
         me.state.current_frame = b"frameB"  # a NEW outfit arrived while A+B ran
         return SimpleNamespace()
 
@@ -182,7 +182,7 @@ def test_prewarm_joins_the_run_already_in_flight(monkeypatch):
     """
     ran = {"n": 0}
 
-    async def fake_run_ab(image_bytes, subject):
+    async def fake_run_ab(image_bytes, subject, verdict_model=None, **_):
         ran["n"] += 1
         await asyncio.sleep(0.05)  # long enough for the second caller to arrive mid-run
         return SimpleNamespace()

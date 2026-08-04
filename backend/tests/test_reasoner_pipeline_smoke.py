@@ -68,7 +68,7 @@ def _install_stubs(monkeypatch, verdict_block, occasion_fit="on"):
     async def fake_perception(image_bytes, subject):
         return _PERCEPTION, PhaseRun("perception", "gpt-4o", "perc-1", 700, 400, 150)
 
-    async def fake_verdict(image_bytes, subject, perception, mechanics_knowledge_text=""):
+    async def fake_verdict(image_bytes, subject, perception, mechanics_knowledge_text="", model=None, **_):
         # assert B is handed the perception (handrail) AND the image bytes (multimodal).
         assert perception is _PERCEPTION and image_bytes
         return verdict_block, PhaseRun("verdict", "claude-sonnet-4-6", "verdict-1", 1200, 900, 320)
@@ -162,7 +162,7 @@ def test_ab_once_c_per_profile_tier2_invariant(monkeypatch):
         calls["perception"] += 1
         return _PERCEPTION, PhaseRun("perception", "gpt-4o", "perc-1", 700, 400, 150)
 
-    async def fake_verdict(image_bytes, subject, perception, mechanics_knowledge_text=""):
+    async def fake_verdict(image_bytes, subject, perception, mechanics_knowledge_text="", model=None, **_):
         calls["verdict"] += 1
         return _verdict(floor_resolved=None, breaks=[]), PhaseRun(
             "verdict", "claude-sonnet-4-6", "verdict-1", 1200, 900, 320

@@ -433,8 +433,13 @@ def _garments_from(subject: SubjectBlock, perception: PerceptionBlock) -> list[G
     return [GarmentRef(role=g.role, description=g.description, colors=list(g.colors)) for g in perception.garments]
 
 
-async def run_ab(image_bytes: bytes, subject: SubjectBlock) -> ABResult:
-    """Phase A (gpt-4o) + Phase B (Sonnet 4.6, multimodal). Taste-blind. Run ONCE per photo."""
+async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str | None = None) -> ABResult:
+    """Phase A (gpt-4o) + Phase B (Sonnet 4.6, multimodal). Taste-blind. Run ONCE per photo.
+
+    verdict_model (board #545): override THE READ's model for an A/B probe. None = Sonnet, the
+    shipping default. THE ROOM and OBSERVATION are deliberately NOT overridable here — a probe
+    that changes two layers at once cannot attribute the difference to either.
+    """
     perception_d, perception_run = await phases.run_perception(image_bytes, subject)
     perception = _map_perception(perception_d)
 
@@ -443,7 +448,7 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock) -> ABResult:
         # B (garments) and Situation (occasion-fit) both need ONLY perception -> run them in PARALLEL,
         # so the situation layer adds no wall-clock (board #435 §5; latency frame board #442).
         (verdict_d, verdict_run), (situation_d, situation_run) = await asyncio.gather(
-            phases.run_verdict(image_bytes, subject, perception_d, b_know.prompt_text),
+            phases.run_verdict(image_bytes, subject, perception_d, b_know.prompt_text, verdict_model),
             phases.run_situation(
                 perception_d, subject.occasion, subject.weather, subject.situational_context, subject.setting_facts
             ),
@@ -454,7 +459,9 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock) -> ABResult:
         # (fork flag-ON gate; fable review): occasion_fit is 'on' STRUCTURALLY, so the "never wrongly
         # veto an unconstrained turn" safety no longer rests on the model obeying a prompt rule — and it
         # saves an LLM call. A zero PhaseRun keeps phase_runs shape stable ([perception,verdict,situation,fit]).
-        verdict_d, verdict_run = await phases.run_verdict(image_bytes, subject, perception_d, b_know.prompt_text)
+        verdict_d, verdict_run = await phases.run_verdict(
+            image_bytes, subject, perception_d, b_know.prompt_text, verdict_model
+        )
         situation = SituationBlock(occasion_fit="on", what_clashes="", bridge="")
         situation_run = PhaseRun("situation", SITUATION_MODEL, SITUATION_PROMPT_VERSION, 0, 0, 0)
     verdict = _map_verdict_block(verdict_d, b_know.fired, b_know.considered, b_know.min_score_applied)

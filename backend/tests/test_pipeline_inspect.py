@@ -166,7 +166,7 @@ def _clear_caches():
 def _run_ab_with_counter(monkeypatch):
     calls = []
 
-    async def fake_run_ab(image_bytes, subject):
+    async def fake_run_ab(image_bytes, subject, verdict_model=None, **_):
         calls.append(subject)
         return _fake_ab()
 

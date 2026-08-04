@@ -66,7 +66,7 @@ def _me(*, inflight=None):
 def _stub_reasoner(monkeypatch, *, raises=None):
     import services.reasoner as reasoner_mod
 
-    async def fake_run_ab(image_bytes, subject):
+    async def fake_run_ab(image_bytes, subject, verdict_model=None, **_):
         if raises:
             raise raises
         return SimpleNamespace(tag="ab")

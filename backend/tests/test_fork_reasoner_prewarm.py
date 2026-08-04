@@ -60,7 +60,7 @@ def _art(disposition="almost"):
 def test_prewarm_sets_verdict_on_success(monkeypatch):
     seen = {}
 
-    async def fake_run_ab(image_bytes, subject):
+    async def fake_run_ab(image_bytes, subject, verdict_model=None, **_):
         seen["image_bytes"] = image_bytes
         seen["subject"] = subject
         return SimpleNamespace(tag="ab")
@@ -87,7 +87,7 @@ def test_prewarm_sets_verdict_on_success(monkeypatch):
 def test_prewarm_no_frame_is_noop(monkeypatch):
     called = {"ran": False}
 
-    async def fake_run_ab(image_bytes, subject):
+    async def fake_run_ab(image_bytes, subject, verdict_model=None, **_):
         called["ran"] = True
         return SimpleNamespace()
 

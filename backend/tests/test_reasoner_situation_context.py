@@ -171,7 +171,7 @@ def _stub_phases(monkeypatch, seen: dict):
     async def fake_perception(image_bytes, subject):
         return _PERCEPTION, PhaseRun("perception", "m", "v", 1, 1, 1)
 
-    async def fake_verdict(image_bytes, subject, perception, knowledge_text=""):
+    async def fake_verdict(image_bytes, subject, perception, knowledge_text="", model=None, **_):
         seen["verdict_prompt_subject"] = subject
         return {
             "direction_read": "d",

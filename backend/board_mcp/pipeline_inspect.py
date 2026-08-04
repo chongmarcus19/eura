@@ -54,12 +54,23 @@ def load_image(name: str, folder: str | None = None) -> bytes:
     raise FileNotFoundError(f"no image named {name!r} in Drive or {base}")
 
 
-async def _run_ab(image: bytes, occasion: str | None, weather: str | None, said: list[str] | None):
-    """OBSERVATION + THE READ + THE ROOM, from ONE real pipeline run. Cached."""
+async def _run_ab(
+    image: bytes,
+    occasion: str | None,
+    weather: str | None,
+    said: list[str] | None,
+    verdict_model: str | None = None,
+):
+    """OBSERVATION + THE READ + THE ROOM, from ONE real pipeline run. Cached.
+
+    verdict_model is IN THE CACHE KEY (board #545): two models on the same photo are two different
+    reads, and serving one from the other's cache would silently compare a model against itself —
+    which is exactly the class of mistake that produced the false break discrepancy at #536.
+    """
     from services.reasoner import run_ab
     from services.reasoner.schema import RawRef, SubjectBlock
 
-    key = (hash(image), occasion, weather, tuple(said or ()))
+    key = (hash(image), occasion, weather, tuple(said or ()), verdict_model)
     hit = _ab_cache.get(key)
     if hit and time.time() - hit[0] < _CACHE_TTL:
         return hit[1]
@@ -71,21 +82,28 @@ async def _run_ab(image: bytes, occasion: str | None, weather: str | None, said:
         raw_ref=RawRef(),
         situational_context=list(said or ()),
     )
-    ab = await run_ab(image, subject)
+    ab = await run_ab(image, subject, verdict_model)
     _ab_cache[key] = (time.time(), (ab, subject))
     return ab, subject
 
 
-async def _run_full(image: bytes, user_id: str, occasion: str | None, weather: str | None, said: list[str] | None):
+async def _run_full(
+    image: bytes,
+    user_id: str,
+    occasion: str | None,
+    weather: str | None,
+    said: list[str] | None,
+    verdict_model: str | None = None,
+):
     """...then THE TASTE and THE CALL, for THIS user. Cached per user, since that is the one input
     that legitimately changes the answer for the same photo."""
     from services.reasoner import run_c
 
-    key = (hash(image), user_id, occasion, weather, tuple(said or ()))
+    key = (hash(image), user_id, occasion, weather, tuple(said or ()), verdict_model)
     hit = _art_cache.get(key)
     if hit and time.time() - hit[0] < _CACHE_TTL:
         return hit[1]
-    ab, subject = await _run_ab(image, occasion, weather, said)
+    ab, subject = await _run_ab(image, occasion, weather, said, verdict_model)
     art = await run_c(ab, session_id="inspect", turn_index=0, base_subject=subject, user_id=user_id)
     _art_cache[key] = (time.time(), art)
     return art

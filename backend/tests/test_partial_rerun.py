@@ -97,7 +97,7 @@ def test_rerun_situation_only_no_occasion_skips_call_uses_structural_on(monkeypa
 
 
 def _stub_reasoner(monkeypatch, calls):
-    async def fake_run_ab(image_bytes, subject):
+    async def fake_run_ab(image_bytes, subject, verdict_model=None, **_):
         calls["run_ab"] += 1
         return SimpleNamespace(tag="AB")
 

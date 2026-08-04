@@ -177,6 +177,10 @@ def view_drive_images(names: str | None = None, folder: str | None = None) -> li
 
     names:  comma-separated filenames (extension optional). Omit to show the folder, capped.
     folder: Drive folder name or id; defaults to the Eura Test Images set.
+    model: OPTIONAL override for THE READ's model (board #545) — e.g. "gpt-5.6-terra",
+           "claude-opus-4-6", "claude-haiku-4-5". Omit for the shipping default (Sonnet). The
+           provider follows from the model name. It is part of the cache key, so two models on
+           the same photo are two separate runs and never served from each other.
     """
     try:
         from board_mcp.drive_images import fetch_image, list_images
@@ -231,6 +235,7 @@ async def inspect_observation(
     occasion: str | None = None,
     weather: str | None = None,
     said: str | None = None,
+    model: str | None = None,
     folder: str | None = None,
 ) -> dict[str, Any]:
     """OBSERVATION (was A / perception) — what Eura SEES. Garments, palette, framing.
@@ -248,12 +253,16 @@ async def inspect_observation(
 
     image:  filename from list_drive_images() (extension optional).
     folder: Drive folder name or id; defaults to the Eura Test Images set.
+    model: OPTIONAL override for THE READ's model (board #545) — e.g. "gpt-5.6-terra",
+           "claude-opus-4-6", "claude-haiku-4-5". Omit for the shipping default (Sonnet). The
+           provider follows from the model name. It is part of the cache key, so two models on
+           the same photo are two separate runs and never served from each other.
     """
     try:
         from board_mcp.pipeline_inspect import _run_ab, load_image, render_observation
 
         lines = [ln.strip() for ln in (said or "").splitlines() if ln.strip()]
-        ab, _ = await _run_ab(load_image(image, folder), occasion, weather, lines)
+        ab, _ = await _run_ab(load_image(image, folder), occasion, weather, lines, model)
         return render_observation(ab)
     except Exception as e:
         return _inspect_err(e)
@@ -265,6 +274,7 @@ async def inspect_read(
     occasion: str | None = None,
     weather: str | None = None,
     said: str | None = None,
+    model: str | None = None,
     folder: str | None = None,
 ) -> dict[str, Any]:
     """THE READ (was B / verdict) — what Eura THINKS about the clothes as clothes.
@@ -283,7 +293,7 @@ async def inspect_read(
         from board_mcp.pipeline_inspect import _run_ab, load_image, render_read
 
         lines = [ln.strip() for ln in (said or "").splitlines() if ln.strip()]
-        ab, _ = await _run_ab(load_image(image, folder), occasion, weather, lines)
+        ab, _ = await _run_ab(load_image(image, folder), occasion, weather, lines, model)
         return render_read(ab)
     except Exception as e:
         return _inspect_err(e)
@@ -295,6 +305,7 @@ async def inspect_room(
     occasion: str | None = None,
     weather: str | None = None,
     said: str | None = None,
+    model: str | None = None,
     folder: str | None = None,
 ) -> dict[str, Any]:
     """THE ROOM (was situation) — does it suit WHERE HE IS GOING.
@@ -313,7 +324,7 @@ async def inspect_room(
         from board_mcp.pipeline_inspect import _run_ab, load_image, render_room
 
         lines = [ln.strip() for ln in (said or "").splitlines() if ln.strip()]
-        ab, _ = await _run_ab(load_image(image, folder), occasion, weather, lines)
+        ab, _ = await _run_ab(load_image(image, folder), occasion, weather, lines, model)
         return render_room(ab)
     except Exception as e:
         return _inspect_err(e)
@@ -326,6 +337,7 @@ async def inspect_taste(
     occasion: str | None = None,
     weather: str | None = None,
     said: str | None = None,
+    model: str | None = None,
     folder: str | None = None,
 ) -> dict[str, Any]:
     """THE TASTE (was C / fit) — does it suit HIM. Ranked fixes, lane alignment, recognition.
@@ -341,7 +353,7 @@ async def inspect_taste(
         from board_mcp.pipeline_inspect import _run_full, load_image, render_taste
 
         lines = [ln.strip() for ln in (said or "").splitlines() if ln.strip()]
-        art = await _run_full(load_image(image, folder), user_id, occasion, weather, lines)
+        art = await _run_full(load_image(image, folder), user_id, occasion, weather, lines, model)
         return render_taste(art)
     except Exception as e:
         return _inspect_err(e)
@@ -354,6 +366,7 @@ async def inspect_call(
     occasion: str | None = None,
     weather: str | None = None,
     said: str | None = None,
+    model: str | None = None,
     folder: str | None = None,
 ) -> dict[str, Any]:
     """THE CALL — the final yes / almost / no, WITH the inputs that produced it.
@@ -368,7 +381,7 @@ async def inspect_call(
         from board_mcp.pipeline_inspect import _run_full, load_image, render_call
 
         lines = [ln.strip() for ln in (said or "").splitlines() if ln.strip()]
-        art = await _run_full(load_image(image, folder), user_id, occasion, weather, lines)
+        art = await _run_full(load_image(image, folder), user_id, occasion, weather, lines, model)
         return render_call(art)
     except Exception as e:
         return _inspect_err(e)
