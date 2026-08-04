@@ -66,6 +66,7 @@ SITUATION_MODEL = "claude-sonnet-4-6"  # §5c occasion-fit; runs PARALLEL to B (
 # set this False, and phase_runs + the board note record it as a known limitation (#350).
 VERDICT_SEES_IMAGE = True
 
+
 # COLLAPSE_AB retired per #350 — A and B are now separate physical calls. Kept as an explicit
 # False so the historical seam is legible and nothing silently re-collapses them.
 COLLAPSE_AB = False

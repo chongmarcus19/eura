@@ -250,7 +250,7 @@ async def call_verdict_llm(
 async def run_verdict(
     image_bytes: bytes,
     subject: SubjectBlock,
-    perception: dict[str, Any],
+    perception: dict[str, Any] | None,
     mechanics_knowledge_text: str = "",
     model: str | None = None,
 ) -> tuple[dict[str, Any], PhaseRun]:

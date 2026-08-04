@@ -131,7 +131,7 @@ def _render_perception(perception: dict[str, Any]) -> str:
 
 def build_verdict_prompt(
     subject: SubjectBlock,
-    perception: dict[str, Any],
+    perception: dict[str, Any] | None,
     mechanics_knowledge_text: str = "",
 ) -> tuple[str, str]:
     """Return (system, user) for the Phase B Sonnet call. B ALSO receives the image (attached by
@@ -143,10 +143,19 @@ def build_verdict_prompt(
         else ""
     )
     utter = f"What the wearer said: {subject.utterance!r}\n" if subject.utterance else ""
+    # perception=None -> the SHIPPING shape: THE READ runs beside OBSERVATION, so there is no
+    # perception yet, on purpose. (Offline harnesses still pass a real one.)
+    # OMIT the handrail rather than render an empty one — _render_perception on {} emits "(none
+    # named)" with palette/read_confidence None, which reads as "the photo showed nothing" and would
+    # actively mislead the model rather than simply telling it less.
+    handrail = (
+        f"TASTE-BLIND PERCEPTION (a handrail — you also see the photo, look at it directly):\n{_render_perception(perception)}\n\n"
+        if perception is not None
+        else "No perception handrail this run — the photo is your only source. Look at it directly.\n\n"
+    )
     user = (
         f"{utter}"
-        "TASTE-BLIND PERCEPTION (a handrail — you also see the photo, look at it directly):\n"
-        f"{_render_perception(perception)}\n\n"
+        f"{handrail}"
         f"{_occasion_floor_instruction(subject.occasion)}\n"
         f"{knowledge_section}\n"
         "Return JSON with EXACTLY this shape (the verdict_block, nothing else):\n"

@@ -64,16 +64,23 @@ _FIT = {
 
 
 def _install_stubs(monkeypatch, verdict_block, occasion_fit="on"):
-    # Four calls now: A perception (gpt-4o), B verdict + Situation (both Sonnet, PARALLEL), C fit.
+    # Four calls: A perception (gpt-4o) BESIDE B verdict, then Situation behind A, then C fit.
     async def fake_perception(image_bytes, subject):
         return _PERCEPTION, PhaseRun("perception", "gpt-4o", "perc-1", 700, 400, 150)
 
     async def fake_verdict(image_bytes, subject, perception, mechanics_knowledge_text="", model=None, **_):
-        # assert B is handed the perception (handrail) AND the image bytes (multimodal).
-        assert perception is _PERCEPTION and image_bytes
+        # B is handed the IMAGE and NOT the perception. This assertion used to be the exact
+        # opposite, and it is what caught the change when THE READ moved beside OBSERVATION rather
+        # than behind it — B cannot start early while still waiting on A's output. Keep it pinned
+        # in this direction: a future edit that quietly re-serialises the pipeline fails here.
+        assert perception is None, "THE READ must not receive perception — it runs beside OBSERVATION"
+        assert image_bytes, "THE READ is multimodal; the photo is now its only source"
         return verdict_block, PhaseRun("verdict", "claude-sonnet-4-6", "verdict-1", 1200, 900, 320)
 
     async def fake_situation(perception, occasion, weather=None, conversation=None, setting_facts=None, **_):
+        # THE ROOM still receives perception — it is text-only and cannot see the photo, so it
+        # chains behind OBSERVATION. That pair is what hides inside THE READ's shadow.
+        assert perception is _PERCEPTION
         # board #435 §5: occasion-fit is a SEPARATE signal; it never sees B's verdict.
         clashes = "" if occasion_fit == "on" else "reads off for the occasion"
         bridge = "" if occasion_fit != "borderline" else "layer something with more weight"

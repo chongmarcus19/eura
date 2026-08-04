@@ -12,6 +12,7 @@ from a score (execution_score deleted, board R3). It builds the DietAudit (§2) 
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -62,7 +63,12 @@ from .taste import resolve_taste_identity
 PERCEPTION_INPUTS_V1 = ["subject", "image"]
 # B (verdict) is multimodal post-#350: it also receives the image. The image is NOT taste, so the
 # diet still holds — B never receives taste_identity or brand-graph taste edges.
-VERDICT_INPUTS_V1 = ["subject", "perception", "image", "mechanics_knowledge"]
+# NO "perception": THE READ runs BESIDE OBSERVATION, not after it, so the perception block does not
+# exist yet when THE READ is built. It sees the image instead — which is where the read came from
+# anyway (see run_ab). The DietAudit is the artifact's own record of what each phase was fed, so
+# this list has to stay honest; listing an input THE READ never receives would be a lie told by the
+# exact structure built to prevent one.
+VERDICT_INPUTS_V1 = ["subject", "image", "mechanics_knowledge"]
 FIT_INPUTS_V1 = ["verdict_block", "taste_identity", "closet_matches", "taste_brand_knowledge"]
 
 _ROLES = {"top", "bottom", "outerwear", "footwear", "headwear", "accessory", "full_body"}
@@ -307,6 +313,32 @@ def _map_fit_block(
     )
 
 
+logger = logging.getLogger(__name__)
+
+
+def _log_stage_latency(ab: ABResult, fit_run: PhaseRun) -> None:
+    """One line per pipeline run: where the wall clock actually went.
+
+    phase_runs already carries latency_ms and is persisted inside the artifact JSONB, so the data
+    existed — but only in the database, which meant answering "which layer is the tallest pole?"
+    took a throwaway script instead of a log search. THE ROOM is reported as parallel because it
+    runs inside THE READ's shadow (asyncio.gather below) and only costs wall clock when it is the
+    slower of the two; summing all four would overstate the total by however long THE ROOM took.
+    """
+    p, v, s, f = (
+        ab.perception_run.latency_ms,
+        ab.verdict_run.latency_ms,
+        ab.situation_run.latency_ms,
+        fit_run.latency_ms,
+    )
+    critical = p + max(v, s) + f
+    logger.info(
+        f"[REASONER_LATENCY] total={critical / 1000:.1f}s | observation={p}ms read={v}ms "
+        f"taste={f}ms | room={s}ms (parallel{', THE POLE' if s > v else ''}) | "
+        f"read_model={ab.verdict_run.model}"
+    )
+
+
 def _apply_floor_override(fit: FitBlock | None, verdict: VerdictBlock | None) -> None:
     """Cluster R (#377 §2): branch 1 belongs to THE READ, not THE TASTE.
 
@@ -434,36 +466,55 @@ def _garments_from(subject: SubjectBlock, perception: PerceptionBlock) -> list[G
 
 
 async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str | None = None) -> ABResult:
-    """Phase A (gpt-4o) + Phase B (Sonnet 4.6, multimodal). Taste-blind. Run ONCE per photo.
+    """Phase A (gpt-4o) + Phase B (Terra, multimodal). Taste-blind. Run ONCE per photo.
 
-    verdict_model (board #545): override THE READ's model for an A/B probe. None = Sonnet, the
-    shipping default. THE ROOM and OBSERVATION are deliberately NOT overridable here — a probe
-    that changes two layers at once cannot attribute the difference to either.
+    THE READ STARTS ON THE PHOTO IMMEDIATELY, WITH OBSERVATION BESIDE IT. Critical path is
+    max(READ, OBSERVATION + ROOM) + TASTE. Measured 17.7-21.4s against 22.8-31.4s for the old
+    OBSERVATION -> READ -> TASTE chain, n=3 each, every parallel run beating every serial one.
+
+    THE ROOM cannot move out with THE READ — it is text-only and cannot see the photo — so it chains
+    behind OBSERVATION and the pair hides in THE READ's shadow. Measured that pair is 6.3-8.8s
+    against THE READ's 11.7-16.8s. If a future model ever makes THE READ fast enough, the pair
+    becomes the pole: _log_stage_latency says so out loud rather than leaving it to be rediscovered.
+
+    THE READ PAYS BY LOSING BOTH OF ITS OBSERVATION DEPENDENCIES — the perception handrail, and the
+    perception-keyed mechanics retrieval, which falls back to the utterance and intake garments.
+    It still SEES THE PHOTO, which is where its read came from anyway: the four-model bake-off that
+    chose Terra (read_model_bakeoff.py) passed an EMPTY perception, so the hem Terra caught that
+    three other models missed was already found handrail-free. Handrail-on was never the measured
+    configuration. The controlled A/B (scripts/read_handrail_bakeoff.py) has both arms finding the
+    same break in near-identical words.
+
+    verdict_model (board #545): override THE READ's model for an A/B probe. THE ROOM and OBSERVATION
+    are deliberately NOT overridable — a probe that changes two layers at once cannot attribute the
+    difference to either.
     """
-    perception_d, perception_run = await phases.run_perception(image_bytes, subject)
-    perception = _map_perception(perception_d)
+    b_know = fire_knowledge(_b_context(subject, None), phase="verdict")
 
-    b_know = fire_knowledge(_b_context(subject, perception), phase="verdict")
-    if subject.occasion:
-        # B (garments) and Situation (occasion-fit) both need ONLY perception -> run them in PARALLEL,
-        # so the situation layer adds no wall-clock (board #435 §5; latency frame board #442).
-        (verdict_d, verdict_run), (situation_d, situation_run) = await asyncio.gather(
-            phases.run_verdict(image_bytes, subject, perception_d, b_know.prompt_text, verdict_model),
-            phases.run_situation(
-                perception_d, subject.occasion, subject.weather, subject.situational_context, subject.setting_facts
-            ),
+    async def _observe_then_room():
+        perception_d, perception_run = await phases.run_perception(image_bytes, subject)
+        if not subject.occasion:
+            # NO occasion stated -> nothing for the outfit to be wrong FOR. SKIP the situation call
+            # entirely: occasion_fit is 'on' STRUCTURALLY, so "never wrongly veto an unconstrained
+            # turn" does not rest on the model obeying a prompt rule — and it saves an LLM call. A
+            # zero PhaseRun keeps phase_runs shape stable ([perception,verdict,situation,fit]).
+            zero = PhaseRun("situation", SITUATION_MODEL, SITUATION_PROMPT_VERSION, 0, 0, 0)
+            return perception_d, perception_run, None, zero
+        situation_d, situation_run = await phases.run_situation(
+            perception_d, subject.occasion, subject.weather, subject.situational_context, subject.setting_facts
         )
-        situation = _map_situation_block(situation_d)
-    else:
-        # NO occasion stated -> nothing for the outfit to be wrong FOR. SKIP the situation call entirely
-        # (fork flag-ON gate; fable review): occasion_fit is 'on' STRUCTURALLY, so the "never wrongly
-        # veto an unconstrained turn" safety no longer rests on the model obeying a prompt rule — and it
-        # saves an LLM call. A zero PhaseRun keeps phase_runs shape stable ([perception,verdict,situation,fit]).
-        verdict_d, verdict_run = await phases.run_verdict(
-            image_bytes, subject, perception_d, b_know.prompt_text, verdict_model
-        )
-        situation = SituationBlock(occasion_fit="on", what_clashes="", bridge="")
-        situation_run = PhaseRun("situation", SITUATION_MODEL, SITUATION_PROMPT_VERSION, 0, 0, 0)
+        return perception_d, perception_run, situation_d, situation_run
+
+    (verdict_d, verdict_run), (perception_d, perception_run, situation_d, situation_run) = await asyncio.gather(
+        phases.run_verdict(image_bytes, subject, None, b_know.prompt_text, verdict_model),
+        _observe_then_room(),
+    )
+    situation = (
+        _map_situation_block(situation_d)
+        if situation_d is not None
+        else SituationBlock(occasion_fit="on", what_clashes="", bridge="")
+    )
+    perception = _map_perception(perception_d)
     verdict = _map_verdict_block(verdict_d, b_know.fired, b_know.considered, b_know.min_score_applied)
     return ABResult(perception_d, perception, verdict_d, verdict, situation, perception_run, verdict_run, situation_run)
 
@@ -561,6 +612,7 @@ async def run_c(
         fit_inputs=FIT_INPUTS_V1,
     )
     _apply_floor_override(fit, ab.verdict)
+    _log_stage_latency(ab, fit_run)
     return VerdictArtifact(
         artifact_id=str(uuid.uuid4()),
         session_id=session_id,

@@ -605,17 +605,32 @@ class RatingHandlersMixin:
         try:
             from prompts.eura_coaching_fork import coaching_fork_enabled
 
+            # Each decline says WHICH of the five it was. They are five different problems wearing
+            # one return value: not_ready is the ~23s pipeline losing the race to the user's next
+            # beat (a LATENCY cost), while frame/occasion mismatch is a LOGIC cost and fork_off is
+            # neither. Collapsed into a bare False, "the fork didn't narrate" was untriageable from
+            # logs and we could not answer how often the considered read is actually reached — the
+            # same trap #497 called out ten lines down, where one line covered three situations.
             if not coaching_fork_enabled():
-                return False
+                return False  # not logged: the steady state when the fork is off, not an event
             verdict = self.state.get_verdict()
             if not isinstance(verdict, dict):
+                logger.info("[FORK_READY] no=not_ready | verdict still computing or absent")
                 return False
             disposition = ((verdict.get("derived") or {}).get("disposition") or "").strip().lower()
             if disposition not in ("yes", "almost", "no"):
+                logger.info(f"[FORK_READY] no=malformed | disposition={disposition!r}")
                 return False  # malformed — the narrator would refuse it too
             if not _verdict_matches_frame(self.state.get_verdict_frame_hash(), self._frame_hash()):
+                logger.info("[FORK_READY] no=frame_mismatch | verdict is for a superseded photo")
                 return False
-            return ((verdict.get("subject") or {}).get("occasion")) == (occasion if occasion_known else None)
+            want = occasion if occasion_known else None
+            got = (verdict.get("subject") or {}).get("occasion")
+            if got != want:
+                logger.info(f"[FORK_READY] no=occasion_mismatch | verdict_for={got!r} turn_wants={want!r}")
+                return False
+            logger.info("[FORK_READY] yes | fork narrates this turn")
+            return True
         except Exception:
             logger.debug("fork readiness check skipped", exc_info=True)
             return False
