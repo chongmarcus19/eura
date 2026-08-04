@@ -78,10 +78,20 @@ def test_bad_env_json_degrades_to_null(monkeypatch):
 # ---------------------------------------------------------------------------
 # item 1 — three-call split, B multimodal
 # ---------------------------------------------------------------------------
-def test_three_distinct_models_and_split():
+def test_the_phases_are_separate_calls_on_separate_models():
+    """#350's actual property, restated so it survives a model change.
+
+    This used to pin the literal strings, and #553 moved THE READ and THE TASTE to gpt-5.6-terra —
+    at which point the test failed for a change it was never meant to guard. What #350 established
+    is STRUCTURAL: B is its own physical call on a model of its own, NOT collapsed into A's gpt-4o
+    vision pass, and it sees the image. Those hold whoever serves B.
+
+    The concrete model identities are pinned in test_verdict_model_override.py, where changing them
+    is a deliberate edit against the bake-off that justified it rather than a surprise here.
+    """
     assert PERCEPTION_MODEL == "gpt-4o"
-    assert VERDICT_MODEL == "claude-sonnet-4-6"  # B moved OFF gpt-4o (#350)
-    assert FIT_MODEL == "claude-sonnet-4-6"
+    assert VERDICT_MODEL != PERCEPTION_MODEL, "B moved OFF gpt-4o (#350) — that is the invariant"
+    assert FIT_MODEL, "C must have a model of its own, not fall through to a shared route"
     assert COLLAPSE_AB is False  # A and B are separate physical calls
     assert VERDICT_SEES_IMAGE is True  # B is multimodal, not a text-only judge
 

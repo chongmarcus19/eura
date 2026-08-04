@@ -37,11 +37,22 @@ def test_the_provider_follows_from_the_model_name(model, expected):
     assert phases.provider_for_model(model) == expected
 
 
-@pytest.mark.parametrize("model", ["llama-3-70b", "mistral-large", "", "gemini-2.5-flash"])
+@pytest.mark.parametrize("model", ["mistral-large", "mistral-small"])
+def test_the_shared_table_also_knows_the_other_configured_providers(model):
+    """provider_for_model moved to model_router (#549) so THE READ and THE TASTE share ONE table.
+    That table covers every provider PROVIDERS configures, not just the two the reasoner used."""
+    assert phases.provider_for_model(model) == "mistral"
+
+
+def test_gemini_routes_to_google():
+    assert phases.provider_for_model("gemini-2.5-flash") == "google"
+
+
+@pytest.mark.parametrize("model", ["llama-3-70b", "", "some-local-thing"])
 def test_an_unknown_model_RAISES_rather_than_guessing(model):
     """Defaulting to a provider would send the model somewhere it does not exist and surface as an
     auth or 404 error several frames from the actual mistake. Fail at the decision point instead."""
-    with pytest.raises(phases.ReasonerError) as e:
+    with pytest.raises(ValueError) as e:
         phases.provider_for_model(model)
     assert "cannot infer a provider" in str(e.value)
 
@@ -158,15 +169,24 @@ def test_an_empty_response_says_it_ran_out_of_tokens(monkeypatch):
     assert "spent max_tokens" in str(e.value)
 
 
-def test_THE_DEFAULT_IS_UNCHANGED(_capture):
-    """THE invariant. No model argument means Sonnet on the Anthropic path, exactly as before this
-    change. Everything else here is a probe knob; this is the line that keeps it from being a
-    behaviour change."""
+def test_no_model_argument_means_THE_CONFIGURED_DEFAULT(_capture):
+    """The durable invariant, which survives changing the default.
+
+    This used to assert "no argument means Sonnet on the Anthropic path" — correct while the override
+    was purely a probe knob, and WRONG the moment #553 made Terra the shipped model. The thing worth
+    pinning was never the specific model; it is that an omitted argument resolves to VERDICT_MODEL
+    and its matching provider, so config is the single place the default lives.
+
+    The concrete values are pinned separately in test_the_shipped_models_are_what_we_measured, where
+    a change is a deliberate edit rather than a surprise here.
+    """
     import asyncio
 
+    from services.llm.model_router import provider_for_model
+
     _, run = asyncio.run(phases.call_verdict_llm("sys", "usr", b"jpg"))
-    assert _capture["provider"] == "anthropic"
-    assert _capture["model"] == VERDICT_MODEL == "claude-sonnet-4-6"
+    assert _capture["model"] == VERDICT_MODEL
+    assert _capture["provider"] == provider_for_model(VERDICT_MODEL)
     assert run.model == VERDICT_MODEL
 
 
@@ -249,3 +269,205 @@ def test_a_repeated_complaint_surfaces_the_REAL_error_rather_than_spinning(_open
     with pytest.raises(RuntimeError, match="max_completion_tokens"):
         asyncio.run(phases.call_verdict_llm("sys", "usr", b"jpg", model="gpt-5.6-terra"))
     assert len(rej.attempts) == 2, "one adaptation, one confirmation that it did not help, then stop"
+
+
+# --- the production defaults, pinned (board #553) ----------------------------
+
+
+def test_the_shipped_models_are_what_we_measured():
+    """THE READ and THE TASTE run Terra in production as of #553. Pinned because these two constants
+    ARE the decision — a bake-off, a founder confirmation of the pooling hem on kango_fit, and a
+    prompt fix that took recognition from 0/8 to 8/8. A silent revert would undo all of it and
+    nothing else in the suite would notice."""
+    from services.reasoner.config import FIT_MODEL, SITUATION_MODEL, VERDICT_MODEL
+
+    assert VERDICT_MODEL == "gpt-5.6-terra", "THE READ: 2.5x faster AND the only model that found the hem"
+    assert FIT_MODEL == "gpt-5.6-terra", "THE TASTE: 3.5x faster, recognition 8/8 after fit-5"
+    # THE ROOM runs PARALLEL to THE READ and finishes inside its shadow, so swapping it saves ZERO
+    # wall clock (#548). If someone "completes the migration" here they pay a probe for nothing.
+    assert SITUATION_MODEL == "claude-sonnet-4-6", "THE ROOM is parallel — swapping it buys no latency"
+
+
+def test_the_shared_coaching_read_route_was_NOT_touched():
+    """THE BLAST-RADIUS GUARD, and the reason the flip used config constants instead of the route.
+
+    `coaching_read` is also the route for mira_controller.coaching_read_llm — the PRODUCTION OUTFIT
+    NARRATOR — and for THE ROOM. Neither was probed. Moving the route would have swapped the model
+    under two surfaces nobody measured, which is the kind of change that looks like a two-line config
+    edit and is not.
+    """
+    from services.llm.model_router import MODEL_ROUTES
+
+    assert MODEL_ROUTES["coaching_read"] == {"provider": "anthropic", "model": "claude-sonnet-4-6"}
+    assert MODEL_ROUTES["persona_response"]["model"] == "claude-sonnet-4-6", "the voice persona is untouched"
+
+
+@pytest.mark.parametrize(
+    "fn,constant",
+    [("_call_fit", "FIT_MODEL"), ("run_situation", "SITUATION_MODEL")],
+)
+def test_each_layer_SELECTS_by_its_own_constant_not_the_shared_route(fn, constant):
+    """The mechanism behind the guard above, and a real bug the gate caught.
+
+    THE ROOM used to SELECT via PersonaClient("coaching_read") while LABELLING its PhaseRun with
+    SITUATION_MODEL — two independent values that merely happened to agree. Move the shared route and
+    THE ROOM changes model silently while the cost graph still reports Sonnet. Worse, a test
+    asserting SITUATION_MODEL == "claude-sonnet-4-6" would still PASS while being false, which is the
+    kind of green that is worse than red.
+
+    Both layers now select by the same constant they report, so the label is true by construction.
+    """
+    import inspect
+
+    from services.reasoner import phases
+
+    src = inspect.getsource(getattr(phases, fn))
+    assert "model=" in src and constant in src, f"{fn} must select by {constant}, not the bare route"
+    assert 'PersonaClient("coaching_read")' not in src, "selecting by the bare route lets it drift"
+
+
+def test_recognition_no_longer_hands_the_model_a_ready_made_answer():
+    """fit-5 (#551). The old line ended with the literal string Terra then returned as its answer 5
+    times in 8. The field is now DESCRIBED, and both alignment values that count as a departure are
+    named — the second edit was my own wording bug, not the model's."""
+    from services.reasoner.config import FIT_PROMPT_VERSION
+    from services.reasoner.prompts import build_fit_prompt
+
+    _, user = build_fit_prompt(
+        {"direction_read": "d", "breaks": [], "mechanics": {}}, closet_matches=[], taste_identity_text="old money"
+    )
+    assert "this is different for you and it is working" not in user, "the example string must be gone"
+    assert "FABRICATION" in user, "copying an example must be named as fabrication"
+    assert "BOTH are departures" in user, "adjacent counts as a departure, not just off_lane"
+    assert FIT_PROMPT_VERSION == "fit-5"
+
+
+# --- BEHAVIOURAL: the constant actually reaches the client (a grep cannot prove this) ---
+
+
+@pytest.fixture
+def _spy_persona(monkeypatch):
+    """Capture what model PersonaClient is actually constructed with, without any network."""
+    seen = {}
+
+    class _Spy:
+        def __init__(self, task, model=None, provider=None):
+            seen.update(task=task, model=model)
+            self.model = model or "route-default"
+            self.last_call_ms = 1234
+
+        async def analyze_with_text_async(self, **kw):
+            return {
+                "direction_alignment": {"aligned": "on_lane"},
+                "fixes": [],
+                "occasion_fit": "on",
+                "what_clashes": "",
+                "bridge": "",
+                "_cache": {},
+            }
+
+        async def close(self):
+            pass
+
+    from services.reasoner import phases
+
+    monkeypatch.setattr(phases, "PersonaClient", _Spy)
+    return seen
+
+
+def test_THE_TASTE_passes_its_configured_model_to_the_client(_spy_persona):
+    """The behavioural half of the constant-not-route guard. The source grep proves the code SAYS
+    FIT_MODEL; this proves the value ARRIVES. If PersonaClient were ever constructed with model=None
+    the layer would silently fall back to the shared coaching_read route and the grep would still
+    pass."""
+    import asyncio
+
+    from services.reasoner import phases
+    from services.reasoner.config import FIT_MODEL
+
+    asyncio.run(phases.run_fit({"direction_read": "d", "breaks": [], "mechanics": {}}, "old money", []))
+    assert _spy_persona["model"] == FIT_MODEL
+
+
+def test_THE_ROOM_passes_its_configured_model_to_the_client(_spy_persona):
+    """Same, for the layer where the label/selector split was the actual bug Stage 1 found."""
+    import asyncio
+
+    from services.reasoner import phases
+    from services.reasoner.config import SITUATION_MODEL
+
+    asyncio.run(phases.run_situation({"garments": []}, "a work dinner"))
+    assert _spy_persona["model"] == SITUATION_MODEL
+
+
+def test_an_explicit_override_still_beats_the_constant(_spy_persona):
+    """The probe knob must keep working after the flip — otherwise the next bake-off silently
+    measures the new default against itself."""
+    import asyncio
+
+    from services.reasoner import phases
+
+    asyncio.run(
+        phases.run_fit({"direction_read": "d", "breaks": [], "mechanics": {}}, "old money", [], model="claude-opus-4-6")
+    )
+    assert _spy_persona["model"] == "claude-opus-4-6"
+
+
+# --- the shared adapter, tested where it now LIVES (both clients depend on it) ---
+
+
+def test_the_shared_adapter_does_not_swallow_a_rate_limit():
+    """call_openai_adaptive moved to model_router and is now used by BOTH THE READ and THE TASTE, so
+    a bug here is two layers wide. A rate limit or auth failure retried as a parameter complaint
+    would burn attempts and then report the wrong cause."""
+    import asyncio
+
+    from services.llm.model_router import call_openai_adaptive
+
+    calls = []
+
+    async def always_rate_limited(**kw):
+        calls.append(kw)
+        raise RuntimeError("429 rate limit exceeded")
+
+    with pytest.raises(RuntimeError, match="rate limit"):
+        asyncio.run(call_openai_adaptive(always_rate_limited, model="gpt-5.6-terra", max_tokens=10))
+    assert len(calls) == 1, "a non-parameter error must not be retried at all"
+
+
+def test_the_shared_adapter_answers_complaints_one_at_a_time():
+    """Terra rejects max_tokens, then temperature, one per response. Both clients rely on this."""
+    import asyncio
+
+    from services.llm.model_router import call_openai_adaptive
+
+    complaints = [
+        "Unsupported parameter: 'max_tokens' is not supported. Use 'max_completion_tokens'",
+        "Unsupported value: 'temperature' does not support 0.2 with this model",
+    ]
+    attempts = []
+
+    async def picky(**kw):
+        attempts.append(sorted(kw))
+        if complaints:
+            raise RuntimeError(complaints.pop(0))
+        return "ok"
+
+    got = asyncio.run(call_openai_adaptive(picky, model="m", max_tokens=10, temperature=0.2))
+    assert got == "ok"
+    assert len(attempts) == 3
+    assert "temperature" not in attempts[2] and "max_completion_tokens" in attempts[2]
+
+
+def test_the_xray_cache_treats_two_models_as_two_runs():
+    """Two models on one photo must never be served from each other's cache — that would compare a
+    model against itself and is the exact class of mistake that produced the false break discrepancy
+    at #536. fit_model and verdict_model are both in the key."""
+    import inspect
+
+    from board_mcp import pipeline_inspect
+
+    ab_src = inspect.getsource(pipeline_inspect._run_ab)
+    full_src = inspect.getsource(pipeline_inspect._run_full)
+    assert "verdict_model)" in ab_src, "THE READ's model must be in the A+B cache key"
+    assert "verdict_model, fit_model)" in full_src, "both models must be in the artifact cache key"

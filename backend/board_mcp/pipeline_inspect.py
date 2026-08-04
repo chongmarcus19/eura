@@ -94,17 +94,20 @@ async def _run_full(
     weather: str | None,
     said: list[str] | None,
     verdict_model: str | None = None,
+    fit_model: str | None = None,
 ):
     """...then THE TASTE and THE CALL, for THIS user. Cached per user, since that is the one input
     that legitimately changes the answer for the same photo."""
     from services.reasoner import run_c
 
-    key = (hash(image), user_id, occasion, weather, tuple(said or ()), verdict_model)
+    key = (hash(image), user_id, occasion, weather, tuple(said or ()), verdict_model, fit_model)
     hit = _art_cache.get(key)
     if hit and time.time() - hit[0] < _CACHE_TTL:
         return hit[1]
     ab, subject = await _run_ab(image, occasion, weather, said, verdict_model)
-    art = await run_c(ab, session_id="inspect", turn_index=0, base_subject=subject, user_id=user_id)
+    art = await run_c(
+        ab, session_id="inspect", turn_index=0, base_subject=subject, user_id=user_id, fit_model=fit_model
+    )
     _art_cache[key] = (time.time(), art)
     return art
 

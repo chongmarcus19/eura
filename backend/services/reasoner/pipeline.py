@@ -512,8 +512,9 @@ async def run_c(
     user_id: str | None = None,
     canonical: bool = True,
     parent_artifact_id: str | None = None,
+    fit_model: str | None = None,
 ) -> VerdictArtifact:
-    """Phase C (Sonnet 4.6, taste-bearing) for one profile, reusing the shared A+B. Assembles the
+    """Phase C (taste-bearing) for one profile, reusing the shared A+B. Assembles the
     artifact. disposition derives from B (profile-independent) so it is identical across profiles."""
     taste_identity = resolve_taste_identity(taste_identity, user_id)
 
@@ -546,7 +547,9 @@ async def run_c(
 
     taste_text = render_taste_identity(taste_identity)
     c_know = fire_knowledge(_c_context(subject, ab.verdict, taste_identity), phase="fit")
-    fit_d, fit_run = await phases.run_fit(ab.verdict_d, taste_text, closet_for_c, c_know.prompt_text, subject.utterance)
+    fit_d, fit_run = await phases.run_fit(
+        ab.verdict_d, taste_text, closet_for_c, c_know.prompt_text, subject.utterance, fit_model
+    )
     fit = _map_fit_block(
         fit_d, match_by_id, bool(ab.verdict.breaks), c_know.fired, c_know.considered, c_know.min_score_applied
     )

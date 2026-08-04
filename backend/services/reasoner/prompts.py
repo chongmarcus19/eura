@@ -288,7 +288,12 @@ def build_fit_prompt(
         "    }\n"
         "  ],\n"
         '  "enhancement": str|null,      // ONLY when breaks == [] ; else null\n'
-        '  "recognition": str|null,      // "this is different for you and it is working"\n'
+        '  "recognition": str|null,      // Write this whenever direction_alignment is "off_lane" OR '
+        '"adjacent" — BOTH are departures worth naming, a step off his lane counts. Say it '
+        "SPECIFICALLY: name the actual garments in front of you and the actual lane they depart "
+        'from. Null ONLY when alignment is "on_lane" — then there is genuinely nothing to notice. '
+        "Do NOT write a generic line that would fit any outfit and any person; that is the failure "
+        "mode this field exists to avoid.\n"
         '  "follow_up": null | {"kind": "ownership|occasion", "prompt_intent": str},\n'
         '  "taste_why": str,             // ONE SENTENCE, 30 WORDS MAX — a clause she could say out '
         "loud, not a paragraph. Why the direction you point him in suits "
@@ -297,7 +302,11 @@ def build_fit_prompt(
         'loud: "nothing here fights his lane", "the proportions already read like him". Never empty.\n'
         '  "register": "direct|steer|agree"   // see the rule below\n'
         "}\n"
-        "Fixes must be [] when there are no breaks. Rank fixes best-first.\n\n"
+        "Fixes must be [] when there are no breaks. Rank fixes best-first.\n"
+        "ANY EXAMPLE PHRASING ABOVE SHOWS THE SHAPE, NEVER THE CONTENT. Writing an example back as "
+        "your answer is a FABRICATION — it describes a generic outfit and a generic person, and this "
+        "read is about THIS outfit and THIS person. Every field must come from what is actually in "
+        "front of you.\n\n"
         "REGISTER — how much you push, and it has THREE settings, not two:\n"
         '  "direct" — occasion_floor above is "fail". The outfit falls BELOW the formality minimum '
         "for where he is going. Say so plainly, and write taste_why in that same plain register — a "

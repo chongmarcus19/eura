@@ -81,7 +81,7 @@ def _install_stubs(monkeypatch, verdict_block, occasion_fit="on"):
             "situation", "claude-sonnet-4-6", "situation-1", 500, 300, 60
         )
 
-    async def fake_fit(vb, taste_text, closet_for_c, know_text="", utterance=None):
+    async def fake_fit(vb, taste_text, closet_for_c, know_text="", utterance=None, model=None, **_):
         return dict(_FIT), PhaseRun("fit", "claude-sonnet-4-6", "fit-1", 900, 1200, 250)
 
     monkeypatch.setattr(phases_mod, "run_perception", fake_perception)
@@ -180,7 +180,7 @@ def test_ab_once_c_per_profile_tier2_invariant(monkeypatch):
             "situation", "claude-sonnet-4-6", "situation-1", 500, 300, 60
         )
 
-    async def fake_fit(vb, taste_text, closet_for_c, know_text="", utterance=None):
+    async def fake_fit(vb, taste_text, closet_for_c, know_text="", utterance=None, model=None, **_):
         calls["fit"] += 1
         return next(fit_variants), PhaseRun("fit", "claude-sonnet-4-6", "fit-1", 900, 1200, 250)
 

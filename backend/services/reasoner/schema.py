@@ -45,8 +45,9 @@ FixSource = Literal["substitute_from_closet", "gap"]
 # is that Eura NEVER redirects someone back toward their lane. He can wear what he wants. Taste tells
 # her HOW to coach, not WHETHER the choice is allowed — same outfit, two profiles, different advice
 # and identical acceptance. So an off-lane outfit that EXECUTES is "agree", and the departure is
-# acknowledged through `recognition` ("this is different for you and it is working"), never through a
-# fix. Steer is reserved for execution problems INSIDE what he already picked.
+# acknowledged through `recognition` — which names the ACTUAL garments and the ACTUAL lane they
+# depart from (fit-5, #551) — never through a fix. Steer is reserved for execution problems
+# INSIDE what he already picked.
 Register = Literal["direct", "steer", "agree"]
 PhrasingTier = Literal["reference", "hedge", "suggest"]
 PhaseName = Literal["perception", "verdict", "situation", "fit"]

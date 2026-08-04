@@ -52,7 +52,8 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
-from services.llm.model_router import PROVIDERS, get_route
+from services.llm.model_router import PROVIDERS, call_openai_adaptive, get_route
+from services.llm.model_router import provider_for_model as _provider_for_model
 from services.observability import turn_record
 
 logger = logging.getLogger(__name__)
@@ -92,11 +93,24 @@ class PersonaClient:
         )
     """
 
-    def __init__(self, task: str):
+    def __init__(self, task: str, model: str | None = None, provider: str | None = None):
+        """task picks the route; `model` OVERRIDES it for an A/B probe (board #549).
+
+        The route stays the source of truth for production — an override is something a caller asks
+        for explicitly, per call, and never a default. When `model` is given and `provider` is not,
+        the provider is inferred from the model name, so a caller says `model="gpt-5.6-terra"` and
+        does not also have to know which SDK speaks to it.
+
+        Symmetrical with call_verdict_llm's override on THE READ (#547), so both taste-bearing and
+        taste-blind layers are probed the same way rather than through two different mechanisms.
+        """
         self.task = task
         route = get_route(task)
         self.provider = route["provider"]
         self.model = route["model"]
+        if model:
+            self.model = model
+            self.provider = provider or _provider_for_model(model)
         # 2026-05-26: [PIPELINE] last coaching-call latency (ms), read by
         # MiraController for the per-turn summary line. None until first call.
         self.last_call_ms: float | None = None
@@ -455,7 +469,10 @@ class PersonaClient:
             kwargs["extra_body"] = extra
 
         try:
-            response = await self._client.chat.completions.create(**kwargs)
+            # ADAPTIVE (#549): a model override can point this at a family that rejects
+            # max_tokens / temperature / response_format. Shared with THE READ's path so both
+            # answer the same complaints the same way.
+            response = await call_openai_adaptive(self._client.chat.completions.create, **kwargs)
         except Exception as e:
             logger.error(f"PersonaClient[{self.task}] call failed: {type(e).__name__}: {e}")
             raise

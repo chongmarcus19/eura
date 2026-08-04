@@ -67,6 +67,74 @@ PROVIDERS: dict[str, dict[str, Any]] = {
 }
 
 
+# Model → provider, for ad-hoc overrides (board #547/#549). A PREFIX table rather than a lookup of
+# every model name, so a model released tomorrow works without a code change. Deliberately NARROW: an
+# unrecognised prefix RAISES rather than defaulting, because silently sending "gpt-5.6-terra" to
+# Anthropic surfaces as a confusing auth error several frames from the actual mistake.
+#
+# Lives HERE, not in the reasoner, because "which SDK speaks to this model" is exactly what this
+# module is for — and services/llm must not import from services/reasoner.
+_MODEL_PROVIDER_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("claude-", "anthropic"),
+    ("gpt-", "openai"),
+    ("o1", "openai"),
+    ("o3", "openai"),
+    ("o4", "openai"),
+    ("mistral", "mistral"),
+    ("gemini", "google"),
+)
+
+
+def provider_for_model(model: str) -> str:
+    """Which provider serves this model. Raises on an unknown prefix — see the table above."""
+    m = (model or "").strip().lower()
+    for prefix, provider in _MODEL_PROVIDER_PREFIXES:
+        if m.startswith(prefix):
+            return provider
+    raise ValueError(
+        f"cannot infer a provider for model={model!r}. Known prefixes: "
+        f"{', '.join(p for p, _ in _MODEL_PROVIDER_PREFIXES)}. Pass provider= explicitly to override."
+    )
+
+
+async def call_openai_adaptive(create_fn, **kwargs):
+    """Call an OpenAI-compatible `create()`, answering the parameter complaints newer models make.
+
+    THE PROBLEM (board #547/#549, found by running gpt-5.6-terra rather than reading docs): OpenAI's
+    newer models REJECT parameters the older ones require, and the two families are not
+    distinguishable by name in any way that stays true next quarter.
+        max_tokens        -> gpt-4o and friends; newer models demand max_completion_tokens
+        temperature != 1  -> refused outright by the reasoning models
+        response_format   -> not universally supported
+    And they refuse them ONE AT A TIME, so a single retry adapts once and dies on the next complaint.
+
+    ADAPTIVE, NOT A MODEL LIST: this reads the API's own error and answers it, so a family shipping
+    tomorrow works without a code change. A hardcoded list rots silently, which is the worse failure
+    because it looks like it is still working.
+
+    Bounded at four attempts, and if an adaptation does not change the kwargs the ORIGINAL error is
+    re-raised — the API's message is more useful than a wrapper saying "it kept rejecting things".
+    """
+    last_exc = None
+    for _ in range(4):
+        try:
+            return await create_fn(**kwargs)
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc)
+            before = dict(kwargs)
+            if "max_tokens" in msg and "max_completion_tokens" in msg:
+                kwargs["max_completion_tokens"] = kwargs.pop("max_tokens", 2000)
+            elif "temperature" in msg and ("unsupported" in msg.lower() or "does not support" in msg.lower()):
+                kwargs.pop("temperature", None)
+            elif "response_format" in msg and ("unsupported" in msg.lower() or "does not support" in msg.lower()):
+                kwargs.pop("response_format", None)
+            if kwargs == before:
+                raise
+            logger.info("[MODEL_ADAPT] %s rejected a parameter; retrying with %s", kwargs.get("model"), sorted(kwargs))
+    raise last_exc  # pragma: no cover - four distinct rejections in a row
+
+
 # ---------------------------------------------------------------------------
 # Task → model mapping
 #

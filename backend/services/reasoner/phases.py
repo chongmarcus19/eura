@@ -18,6 +18,10 @@ import time
 from typing import Any
 
 from services.llm import async_call_with_retry, get_openai_client
+
+# ONE model->provider table, shared with THE TASTE's override (board #549). Two copies would drift
+# the first time a model family shipped.
+from services.llm.model_router import call_openai_adaptive, provider_for_model
 from services.llm.persona_client import PersonaClient
 
 from .config import (
@@ -101,33 +105,6 @@ async def run_perception(image_bytes: bytes, subject: SubjectBlock) -> tuple[dic
     return perception, run
 
 
-# Model -> provider, for the verdict override (board #545). A PREFIX table rather than a lookup of
-# every model name, so a model released tomorrow works without a code change. Deliberately NARROW:
-# an unrecognised prefix RAISES rather than defaulting, because silently sending "gpt-5.6-terra" to
-# Anthropic produces a confusing auth/model error four frames away from the actual mistake.
-# `provider=` on the call escapes the heuristic entirely for anything exotic.
-_MODEL_PROVIDER_PREFIXES: tuple[tuple[str, str], ...] = (
-    ("claude-", "anthropic"),
-    ("gpt-", "openai"),
-    ("o1", "openai"),
-    ("o3", "openai"),
-    ("o4", "openai"),
-)
-
-
-def provider_for_model(model: str) -> str:
-    """Which SDK speaks to this model. Raises on an unknown prefix — see the table above."""
-    m = (model or "").strip().lower()
-    for prefix, provider in _MODEL_PROVIDER_PREFIXES:
-        if m.startswith(prefix):
-            return provider
-    raise ReasonerError(
-        f"cannot infer a provider for model={model!r}. Known prefixes: "
-        f"{', '.join(p for p, _ in _MODEL_PROVIDER_PREFIXES)}. "
-        f"Pass provider= explicitly to override."
-    )
-
-
 async def _verdict_via_anthropic(system: str, user: str, image_bytes: bytes, model: str) -> tuple[str, int, int, int]:
     """Anthropic multimodal. Returns (text, latency_ms, tokens_in, tokens_out)."""
     from anthropic import AsyncAnthropic
@@ -200,29 +177,7 @@ async def _verdict_via_openai(system: str, user: str, image_bytes: bytes, model:
         "temperature": 0.2,
         "response_format": {"type": "json_object"},
     }
-    # BOUNDED LOOP, not a single retry: gpt-5.6-terra rejected max_tokens, and then rejected
-    # temperature on the very next attempt. A model family can refuse several parameters and it
-    # refuses them ONE AT A TIME, so one adaptation is not enough. Capped at len(kwargs) so a
-    # persistent 400 cannot spin.
-    resp = None
-    for _ in range(4):
-        try:
-            resp = await async_call_with_retry(client.async_client, **kwargs)
-            break
-        except Exception as exc:
-            msg = str(exc)
-            before = dict(kwargs)
-            if "max_tokens" in msg and "max_completion_tokens" in msg:
-                kwargs["max_completion_tokens"] = kwargs.pop("max_tokens", 2000)
-            elif "temperature" in msg and ("unsupported" in msg.lower() or "does not support" in msg.lower()):
-                kwargs.pop("temperature", None)
-            elif "response_format" in msg and ("unsupported" in msg.lower() or "does not support" in msg.lower()):
-                kwargs.pop("response_format", None)
-            if kwargs == before:
-                raise  # not a parameter complaint we know how to answer — surface it
-            logger.info("[REASONER_MODEL_ADAPT] %s rejected a parameter; retrying with %s", model, sorted(kwargs))
-    if resp is None:
-        raise ReasonerError(f"{model} kept rejecting parameters after 4 attempts; last kwargs={sorted(kwargs)}")
+    resp = await call_openai_adaptive(lambda **kw: async_call_with_retry(client.async_client, **kw), **kwargs)
 
     latency_ms = int((time.monotonic() - t0) * 1000)
     text = resp.choices[0].message.content or ""
@@ -311,9 +266,17 @@ async def run_verdict(
     return await call_verdict_llm(system, user, image_bytes, model=model)
 
 
-async def _call_fit(system: str, user: str) -> tuple[dict[str, Any], PhaseRun]:
-    """Shared Sonnet fit-call core (used by both the outfit_photo and taste_fit paths)."""
-    client = PersonaClient("coaching_read")  # Sonnet 4.6, no 150-token cap (unlike persona_response)
+async def _call_fit(system: str, user: str, model: str | None = None) -> tuple[dict[str, Any], PhaseRun]:
+    """Shared fit-call core (used by both the outfit_photo and taste_fit paths).
+
+    `model` overrides the route for an A/B probe (board #549), symmetrical with THE READ's
+    override. None = the coaching_read route, i.e. Sonnet, unchanged.
+    """
+    # FIT_MODEL, not the bare coaching_read route: that route is ALSO used by
+    # mira_controller.coaching_read_llm (the prod outfit narrator) and by THE ROOM. Routing THE
+    # TASTE through its own config constant means changing this layer's model cannot silently swap
+    # the model under two surfaces nobody probed.
+    client = PersonaClient("coaching_read", model=model or FIT_MODEL)  # no 150-token cap
     try:
         result = await client.analyze_with_text_async(
             prompt=user,
@@ -355,7 +318,7 @@ async def _call_fit(system: str, user: str) -> tuple[dict[str, Any], PhaseRun]:
 
     phase_run = PhaseRun(
         phase="fit",
-        model=FIT_MODEL,
+        model=client.model,
         prompt_version=FIT_PROMPT_VERSION,
         latency_ms=latency_ms,
         tokens_in=int(cache.get("input", 0) or 0),
@@ -370,8 +333,11 @@ async def run_fit(
     closet_matches: list[dict[str, Any]],
     taste_brand_knowledge_text: str = "",
     utterance: str | None = None,
+    model: str | None = None,
 ) -> tuple[dict[str, Any], PhaseRun]:
-    """The serial Sonnet fit call (outfit_photo path). Sees B's breaks -> fixes are targeted."""
+    """The serial fit call (outfit_photo path). Sees B's breaks -> fixes are targeted.
+
+    `model` overrides the route for an A/B probe (board #549). None = Sonnet, unchanged."""
     system, user = build_fit_prompt(
         verdict_block,
         taste_identity_text,
@@ -379,7 +345,7 @@ async def run_fit(
         taste_brand_knowledge_text,
         utterance,
     )
-    return await _call_fit(system, user)
+    return await _call_fit(system, user, model)
 
 
 async def run_situation(
@@ -395,7 +361,12 @@ async def run_situation(
     quality. Runs PARALLEL to B (both need only perception). A parse miss defaults to
     occasion_fit='on' — a malformed situation read must never wrongly veto a good outfit."""
     system, user = build_situation_prompt(perception, occasion, weather, conversation, setting_facts)
-    client = PersonaClient("coaching_read")  # Sonnet; parallel to B so no added wall-clock
+    # SITUATION_MODEL, not the bare route — same reasoning as _call_fit above. This PhaseRun is
+    # LABELLED with SITUATION_MODEL, so selecting by route meant the label and the truth were two
+    # independent values that merely happened to agree: move the shared coaching_read route and
+    # THE ROOM would silently change model while the cost graph still said Sonnet. Selecting by
+    # the same constant makes the label true by construction.
+    client = PersonaClient("coaching_read", model=SITUATION_MODEL)  # parallel to B, no added wall-clock
     try:
         result = await client.analyze_with_text_async(
             prompt=user, system_message=system, max_tokens=400, temperature=0.2

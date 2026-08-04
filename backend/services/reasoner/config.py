@@ -47,8 +47,19 @@ SCHEMA_VERSION = "1.0"
 #   C fit        -> Sonnet 4.6.
 # ---------------------------------------------------------------------------
 PERCEPTION_MODEL = "gpt-4o"
-VERDICT_MODEL = "claude-sonnet-4-6"
-FIT_MODEL = "claude-sonnet-4-6"
+# THE READ — gpt-5.6-terra as of board #549/#553. 2.5x faster than Sonnet (10.6s vs 25.3s) AND
+# BETTER: on the four-photo bake-off it was the ONLY model to find a fault, catching a pooling
+# trouser hem on kango_fit that Sonnet, Luna and Haiku all called flawless. Marcus and CD
+# confirmed the hem by eye (#549). Every mechanical gate held 4/4 — JSON contract, all four
+# mechanics, aesthetic vocab, distinct mechanical_why, taste-blind with zero wearer leaks.
+VERDICT_MODEL = "gpt-5.6-terra"
+# THE TASTE — gpt-5.6-terra as of #553. 3.5x faster (2.5s vs 8.7s) with recognition at 8/8 after
+# the fit-5 prompt fix; it was 0/8 before, copying the prompt's own example verbatim (#550/#551).
+# READ BY _call_fit DIRECTLY, not via the coaching_read route — that route is shared with
+# mira_controller.coaching_read_llm (the prod narrator) and THE ROOM, and neither was probed.
+FIT_MODEL = "gpt-5.6-terra"
+# THE ROOM stays SONNET on purpose (#548): it runs PARALLEL to THE READ and finishes in ~2.5s,
+# entirely inside its shadow. Swapping it saves ZERO wall clock. Only worth revisiting for cost.
 SITUATION_MODEL = "claude-sonnet-4-6"  # §5c occasion-fit; runs PARALLEL to B (both need only perception)
 
 # B is multimodal (receives the image). If a future run must fall back to a text-only verdict,
@@ -62,7 +73,7 @@ COLLAPSE_AB = False
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
 PERCEPTION_PROMPT_VERSION = "perc-1"
 VERDICT_PROMPT_VERSION = "verdict-4"  # +Cluster R A: mechanical_why (the causal WHY, additive)
-FIT_PROMPT_VERSION = "fit-3"  # +Cluster R A: taste_why + register (three-branch gate, additive)
+FIT_PROMPT_VERSION = "fit-5"  # #551: recognition example removed + adjacent counts as a departure
 SITUATION_PROMPT_VERSION = "situation-3"  # + conversation context & context_used emit (board #476 (e))
 
 # ---------------------------------------------------------------------------
