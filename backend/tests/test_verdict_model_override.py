@@ -212,7 +212,10 @@ def _openai_stub(monkeypatch):
     def install(complaints):
         rej = _Rejects(complaints)
         monkeypatch.setattr(phases, "async_call_with_retry", rej)
-        monkeypatch.setattr(phases, "get_openai_client", lambda model: type("C", (), {"async_client": None})())
+        # **kwargs, not `model` alone: the reasoner now also passes timeout= (its 20s ceiling sat
+        # inside gpt-5.6-terra's 18.8s tail, so a slow read hung on retries). A stub pinned to the
+        # old signature turns a widened call into a TypeError that looks like a logic failure.
+        monkeypatch.setattr(phases, "get_openai_client", lambda **_kw: type("C", (), {"async_client": None})())
         return rej
 
     return install
