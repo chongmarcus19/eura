@@ -189,3 +189,22 @@ def phrasing_tier_for(confidence: float) -> str:
 # ---------------------------------------------------------------------------
 EURA_REASONER_OUTFIT_PHOTO = os.getenv("EURA_REASONER_OUTFIT_PHOTO", "0") == "1"
 EURA_REASONER_TASTE_FIT = os.getenv("EURA_REASONER_TASTE_FIT", "0") == "1"
+
+
+# ---------------------------------------------------------------------------
+# What is actually deployed (#553)
+# ---------------------------------------------------------------------------
+def deployed_models() -> dict[str, str]:
+    """The four reasoner models THIS process will use, for /health to report.
+
+    After Terra shipped there was no way to tell from outside whether Railway had picked it up, and
+    the failure mode is silent: if the deployed key cannot reach the model the reasoner raises, the
+    voice path swallows it, and coaching keeps running on the OLD scorer with nobody the wiser.
+    Model names only — never a key, never a secret.
+    """
+    return {
+        "observation": PERCEPTION_MODEL,
+        "read": VERDICT_MODEL,
+        "room": SITUATION_MODEL,
+        "taste": FIT_MODEL,
+    }

@@ -490,11 +490,24 @@ async def health_check():
     except Exception:
         pass
 
+    # WHAT IS ACTUALLY DEPLOYED (board #553). After shipping Terra we could not answer "is Railway
+    # running it?" from outside: this endpoint reported a hardcoded "1.0.0" and nothing else, and the
+    # failure mode is SILENT — if the deployed key cannot reach the model the reasoner raises, the
+    # voice path swallows it, and coaching keeps working on the OLD scorer with nobody the wiser.
+    try:
+        from services.reasoner.config import deployed_models
+
+        reasoner = deployed_models()
+    except Exception:  # never let a diagnostic take down the healthcheck Railway polls
+        reasoner = {"error": "unavailable"}
+
     payload = {
         "status": "healthy" if db_ok else "degraded",
         "version": "1.0.0",
         "service": "mira-backend",
         "database": "connected" if db_ok else "unreachable",
+        "commit": (os.getenv("RAILWAY_GIT_COMMIT_SHA") or os.getenv("GIT_COMMIT_SHA") or "unknown")[:8],
+        "reasoner_models": reasoner,
     }
     if not db_ok:
         return JSONResponse(status_code=503, content=payload)
