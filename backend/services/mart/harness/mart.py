@@ -1160,6 +1160,26 @@ class Mart:
             "tag": {k: s for k, v in self.tag_scores.items() if (s := decay_score(v))},
         }
 
+    def away_magnitudes(self) -> dict[str, dict[str, float]]:
+        """Per away TERM, the DECAYED score of every target it resolves to.
+
+        R3 validation, CD board id 23 item 2. `away` is a COUNT, and a count cannot tell a soft
+        dial-down from an elimination — the two render identically in every surface a reviewer
+        reads. That cost the board-21 run its reading: three arms carrying -5, -10 and -5 all
+        showed `away {rugged workwear: 1}`, and the arm that ELIMINATED 55 brands across five
+        shelves was recorded as the demote path. Same defect class as Pass F F1.2 (a
+        magnitude-bearing signal projected through a counter), one surface further out.
+
+        A term that resolves to NO score target maps to `{}` — deliberately present-and-empty
+        rather than absent, because "this term reaches the need-gen prompt and nothing else" is a
+        fact a reviewer needs, and 62.5% of measured away terms are in that state (Pass G §3.2).
+        An absent key would read as "no data" and send them looking for a number that does not
+        exist."""
+        out: dict[str, dict[str, float]] = {}
+        for term in self.away:
+            out[term] = {f"{kind}:{key}": self.score_for(kind, key) for kind, key in _score_targets(term)}
+        return out
+
     def state_view(self) -> dict[str, Any]:
         """A legible snapshot of the reshape ledger (for the turn report + the delta).
 
@@ -1167,10 +1187,17 @@ class Mart:
         away/rejected on purpose — a card negative hard-excludes the exact product and never
         the brand (CD #229 D3) — but leaving it out of this view made a correct write look like
         a dropped one: the surface replied "I won't show that one again" while away and rejected
-        both read empty. Rendered as "title | source" (the exclusion key) to stay legible."""
+        both read empty. Rendered as "title | source" (the exclusion key) to stay legible.
+
+        `away_scores` is ADDITIVE beside the counts, not a replacement for them — the count is
+        still the record of how many times the user said it, and `mart_sim` / `sandbox` /
+        `mart_variance_probe` all serialize this view into stored artifacts. See
+        `away_magnitudes` for why it exists. It covers every away term, promoted or not, so a
+        reviewer reads one block instead of cross-referencing the blend summary."""
         return {
             "toward": dict(self.toward),
             "away": {t: w for t, w in self.away.items() if w < PROMOTE_THRESHOLD},
+            "away_scores": self.away_magnitudes(),
             "rejected": [t for t, w in self.away.items() if w >= PROMOTE_THRESHOLD] + list(self.hard_rejections),
             # len==2 guard mirrors _terminal_excludes — a hydrated ledger is external input.
             "disliked": [f"{x[0]} | {x[1]}" for x in self.disliked_items if len(x) == 2],
