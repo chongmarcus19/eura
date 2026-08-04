@@ -758,8 +758,16 @@ async def build_blended_feed(
 
     # --- origin 2: gap/affinity/enhancement standalone pieces -----------------
     knowledge_rules = resolve_config(config).knowledge_rules
+    # R3 Pass G: how each `toward` term resolved. Allocated PER BUILD for the same reason `look_trace`
+    # is (F9) — a Mart lives across a whole arc, so a trace it owned would render week 0's resolution
+    # on week 7's report.
+    needgen_trace: dict[str, Any] = {}
     needs = await generate_needs(
-        profile, completer=need_completer, n=max(standalone_count, 7), knowledge_rules=knowledge_rules
+        profile,
+        completer=need_completer,
+        n=max(standalone_count, 7),
+        knowledge_rules=knowledge_rules,
+        trace=needgen_trace,
     )
     standalone = await build_feed(
         needs,
@@ -839,6 +847,12 @@ async def build_blended_feed(
     # R3 Pass F (item 1). `looks_available` counts what SURVIVED selection; it says nothing about
     # what the selector saw or why it cut. This is the missing half.
     blend["look_selection"] = look_trace
+    # R3 Pass G. PRESENT-ONLY, following `shopify_local` and `coverage`: `_record_taste_resolution`
+    # writes nothing when the profile carries no `toward` terms, so a cold / persona / eval feed keeps
+    # a byte-identical dict — which matters here more than usual, because this dict IS `Mart.feed` and
+    # `ledger["feed"]` is what prod persists to `users.mart_state`.
+    if needgen_trace.get("taste_resolution"):
+        blend["taste_resolution"] = needgen_trace["taste_resolution"]
     blend["origins"] = {
         "looks": blend["looks_included"],
         **{

@@ -91,6 +91,17 @@ damp the exact wobble being measured.
 term ("earth tones") is not a style direction (CD #223). Reporting `0.0` there would read as a
 catastrophically off-lane feed on week 1 of every run and would drag any averaged criterion with it.
 
+**`nonstyle_toward` carries terms that DO steer the feed — this is by design, not a miss (R3 Pass G).**
+The lane gauges resolve through `mart_sim._style_terms`, which keeps only terms that resolve to a graph
+taste tag, because these metrics measure alignment to a **graph lane** and a lane you cannot name in the
+tag vocabulary is a lane you cannot score against. Since Pass G, `need_generator` uses a *different*
+and deliberately wider rule: a term that resolves to nothing at all (`tailored`, `refined`) now counts as
+a style signal and reaches the generation prompt. So a Pass G-era drop can report
+`nonstyle_toward: ["tailored", "refined"]` on a feed those same two terms shaped. **Do not read that as a
+resolution failure and do not "fix" `_style_terms` to match** — the two definitions answer different
+questions, and collapsing them would either re-admit colour terms to the lane gauge (breaking CD #223)
+or re-silence unresolved positives in generation (re-opening R3 Problem 3).
+
 ### Dispersion: SD, not range
 
 `average_logs` reports `mean` / `sd` / `n` / `min` / `max` / `values` per metric per week.

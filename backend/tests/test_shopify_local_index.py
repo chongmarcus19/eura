@@ -454,9 +454,21 @@ def test_c1_ingraph_local_wins_tie_when_it_leads(monkeypatch):
 
 
 def test_phase2_offgraph_local_still_sinks(monkeypatch):
-    # off-graph local (Alex Mill) must NOT win even when it LEADS — not_in_graph sinks it below
-    # the in-graph SerpAPI item. Merge order changes only the tiebreak, not the sort key.
-    local = _serp_shaped("shopify_am_1", "Alex Mill", "Alex Mill", "https://www.alexmill.com/p", "The Merino Crewneck")
+    # off-graph local must NOT win even when it LEADS — not_in_graph sinks it below the in-graph
+    # SerpAPI item. Merge order changes only the tiebreak, not the sort key.
+    #
+    # The brand here is SYNTHETIC on purpose (R3 Pass G). This test used to use Alex Mill as its
+    # off-graph example, and then Alex Mill was authored into the graph — so a founder data edit
+    # turned a behavioural test red without the behaviour changing at all. A test whose SUBJECT is
+    # "a brand the graph does not know" must not name a real brand, because every real brand is one
+    # authoring decision away from invalidating it.
+    local = _serp_shaped(
+        "shopify_am_1",
+        "Nonesuch Supply Co",
+        "Nonesuch Supply Co",
+        "https://nonesuchsupply.example/p",
+        "The Merino Crewneck",
+    )
     serp = _serp_shaped("serp1", "Taylor Stitch", "nordstrom.com", "https://nordstrom.com/x", "Merino Crewneck Sweater")
     ids = _run_merge(monkeypatch, local, serp, "gen_x_0")  # even -> local leads, yet it still sinks
     assert ids and not ids[0].startswith("shopify_"), ids  # in-graph SerpAPI outranks off-graph local

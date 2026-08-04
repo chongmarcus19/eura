@@ -44,20 +44,97 @@ def _taste_dirs(graph, slug):
     return _lower_set(rec.get("taste_directions"))
 
 
-def test_rejecting_streetwear_excludes_streetwear_brands_from_pool():
+def test_rejecting_streetwear_demotes_streetwear_brands_out_of_a_deep_shelf():
+    """R3 Pass G. This asserted a HARD DROP until Marcus ruled that "less" is not "none".
+
+    The user-facing invariant is unchanged and still checked: after "less streetwear", no streetwear
+    brand reaches the steered list on a shelf with real depth. What changed is the MECHANISM — the
+    brand stays a candidate and is sunk in the ranking, and the `max_brands` cut is what removes it.
+    That is the only shape a demote can take here, because the returned list is an OR-filter whose
+    order reaches nothing; membership is the sole lever.
+    """
     graph = get_brand_graph()
     base, _ = select_brands(_spec("tees", "streetwear, bold"), graph)
     # Sanity: without rejection, the streetwear tee pool leads with streetwear brands.
     assert any("streetwear" in _taste_dirs(graph, b) for b in base), base
 
     gated, dbg = select_brands(_spec("tees", "streetwear, bold", away=["streetwear"]), graph)
-    # Core invariant: no selected brand carries the rejected tag.
+    # Core invariant, unchanged: no SELECTED brand carries the rejected tag on a deep shelf.
     for b in gated:
         assert "streetwear" not in _taste_dirs(graph, b), f"{b} slipped through with streetwear tag"
-    # Supreme is a canonical streetwear brand — it must be gone from the pool.
     assert "supreme" not in gated
-    assert "supreme" in dbg["eliminated_by_rejection"]
-    assert dbg["eliminated_by_rejection"], "expected brands to be excluded by rejection"
+    # ...but it was DEMOTED, not deleted. Both halves matter: an empty `eliminated_by_rejection`
+    # used to mean "the rejection did nothing", and it now means "it demoted", so the trace has to
+    # say which.
+    demoted = {d["brand"] for d in dbg["demoted_by_rejection"]}
+    assert "supreme" in demoted, dbg["demoted_by_rejection"]
+    assert "supreme" not in dbg["eliminated_by_rejection"]
+    assert every_penalty_positive(dbg)
+
+
+def every_penalty_positive(dbg):
+    return all(d["penalty"] > 0 for d in dbg["demoted_by_rejection"])
+
+
+def test_a_thin_lane_still_ships_the_demoted_brand():
+    """The other half of "not necessarily none of it". On a shelf too thin for the `max_brands` cut
+    to bite, the demoted brand survives into the steered list rather than leaving the user with an
+    empty slot. Under the old hard drop this lane returned nothing and burned a second SerpAPI call
+    on an unconstrained open-web requery."""
+    graph = get_brand_graph()
+    # `sweatpants` maps to the `joggers` shelf, which the graph covers with a single brand.
+    thin, dbg = select_brands(_spec("sweatpants", "streetwear", away=["streetwear"]), graph)
+    assert thin, "a thin lane must not be emptied by a dial-down"
+    assert {d["brand"] for d in dbg["demoted_by_rejection"]} & set(thin)
+
+
+def test_the_magnitude_bands_reach_the_gate_and_only_eliminate_removes():
+    """THE acceptance criterion for the ruling, and there was nothing like it before.
+
+    The gate never read `mart_scores`, so soft / strong / eliminate pruned identically — measured
+    byte-identical at -3, -5 and -10 (board id 12). The bands the classifier exists to produce could
+    not reach retrieval at all.
+
+    STATED PRECISELY, because it is easy to overclaim here. What differs by band is the PENALTY
+    (soft and strong) and the KIND of action (eliminate removes). Whether a 3.0 and a 5.0 penalty
+    then select a DIFFERENT set depends on the shelf: measured on Marcus, both leave the same 3-6
+    away-lane brands in the steer, because their fit is high enough that either penalty still clears
+    the zero-fit field. So this asserts what is true — the bands reach the ranking, and only
+    eliminate deletes — and does not assert a three-rung ladder in the output that does not exist.
+    """
+    graph = get_brand_graph()
+
+    def _run(score):
+        spec = _spec("tees", "streetwear, bold", away=["streetwear"])
+        if score is not None:
+            spec.user_context["mart_scores"] = {"tag": {"streetwear": score}}
+        sel, dbg = select_brands(spec, graph)
+        return sel, dbg, {d["brand"]: d["penalty"] for d in dbg["demoted_by_rejection"]}
+
+    _, _, soft = _run(-3.0)
+    _, _, strong = _run(-5.0)
+    elim_sel, elim_dbg, elim_demoted = _run(-10.0)
+
+    # soft and strong both DEMOTE, and strong sinks harder than soft.
+    assert soft and strong, (soft, strong)
+    assert soft["supreme"] == 3.0 and strong["supreme"] == 5.0
+    # eliminate crosses the drop threshold and REMOVES — the one strength that still deletes.
+    assert "supreme" not in elim_demoted
+    assert "supreme" in elim_dbg["eliminated_by_rejection"]
+    assert "supreme" not in elim_sel
+
+
+def test_a_positive_score_overrides_a_stale_away_list():
+    """E3: the drop is a threshold on a LIVE value, never a latch. The legacy `away` list and the
+    ledger can disagree — "less streetwear" then "actually more of that" — and the ledger wins. A
+    demote that outlived its correction is the failure E5 names on the seeding path."""
+    graph = get_brand_graph()
+    spec = _spec("tees", "streetwear, bold", away=["streetwear"])
+    spec.user_context["mart_scores"] = {"tag": {"streetwear": 4.0}}
+    sel, dbg = select_brands(spec, graph)
+    assert dbg["demoted_by_rejection"] == []
+    assert dbg["eliminated_by_rejection"] == []
+    assert any("streetwear" in _taste_dirs(graph, b) for b in sel), sel
 
 
 def test_no_signals_is_unchanged():
@@ -71,14 +148,35 @@ def test_no_signals_is_unchanged():
     assert dbg_empty["eliminated_by_rejection"] == []
 
 
-def test_rejection_can_empty_pool_falling_through_to_requery():
-    """A lane with only rejected-taste coverage returns [] so the caller requeries
-    (board #36 Q2: widen the search rather than force rejected brands back in)."""
+def test_a_tag_rejection_no_longer_empties_the_pool():
+    """R3 Pass G, re-pointed. This used to assert that a broad taste rejection could empty the pool
+    and fall through to the open-web requery (board #36 Q2). Under the demote it CANNOT, by
+    construction — nothing is removed on tags alone.
+
+    That is a deliberate loss and it is an improvement: the requery it triggered was unconstrained
+    and could return the very brand that was rejected (`rejection_lexicon.brand_display_names`
+    documents the hole). Kept as a test rather than deleted because "a dial-down never starves a
+    need" is now a real invariant that wants a witness.
+    """
     graph = get_brand_graph()
-    # Reject a broad swath of tags; if every candidate overlaps, the pool empties to [].
     broad = ["streetwear", "classic", "minimalist", "workwear", "prep", "athletic", "outdoor"]
-    gated, _dbg = select_brands(_spec("tees", "streetwear", away=broad), graph)
-    # Whatever survives must carry none of the rejected tags.
-    rejected = set(broad)
-    for b in gated:
-        assert not (_taste_dirs(graph, b) & rejected), b
+    gated, dbg = select_brands(_spec("tees", "streetwear", away=broad), graph)
+    assert gated, "a tag dial-down must never empty a lane"
+    assert dbg["eliminated_by_rejection"] == []  # tags remove nothing on their own
+    assert dbg["demoted_by_rejection"], "the rejection must still be visible as a demote"
+
+
+def test_the_lexicon_still_removes_rather_than_demotes():
+    """The half of the old behaviour the ruling KEEPS. Naming a brand is unambiguous, so a lexicon
+    hit still deletes — it is inferring a whole lane from one adjective that stopped deleting.
+    Both paths run in the same loop, so this is the guard against the demote leaking across.
+
+    Uses the real lexicon: Marcus's `fast fashion` row names shein / hm / zara, all of them tees
+    brands, so the shelf exercises both paths at once.
+    """
+    graph = get_brand_graph()
+    _gated, dbg = select_brands(_spec("tees", "streetwear", away=["fast fashion"]), graph)
+    removed = set(dbg["eliminated_by_rejection"])
+    demoted = {d["brand"] for d in dbg["demoted_by_rejection"]}
+    assert {"shein", "hm", "zara"} & removed, removed
+    assert not ({"shein", "hm", "zara"} & demoted), "a lexicon-named brand must be removed, not sunk"

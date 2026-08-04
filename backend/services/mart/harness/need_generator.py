@@ -328,27 +328,126 @@ _FULL_AT = 3
 _EXPLORATORY_MIX = "and you MUST include a MIX, not only gaps:"
 
 
-def _style_directions(mart_signals: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """Style-RESOLVING toward / away terms (the lane signal); color + incidental-brand terms
-    don't count (#173 / CD #223). Same `_parse_taste` basis as the taste-alignment metric, so
-    the gauge and the generator agree on what 'a style signal' is."""
+# R3 Pass G (Option C, CD board id 5) — the four classes a `toward` term lands in.
+#
+# The test used to be binary: `_parse_taste(term)`, or dropped. That `dropped` branch swallowed three
+# different situations, and the one that mattered was invisible. Measured over the Phase 1 corpus,
+# 84.1% of toward-direction terms resolved to no graph tag — and on the recovered ledger the two that
+# failed were the pivot itself. Marcus said "less rugged workwear, I want more tailored and refined
+# pieces now"; `tailored` and `refined` both resolved to nothing, leaving ONE surviving signal, below
+# `_NARROW_AT` — so the pivot emitted no FEED FOCUS line at all and the generator re-rolled a diverse
+# spread. His away half resolved fine, which is why the failure read as "the feed ignored him" rather
+# than as a vocabulary miss.
+#
+# THE FIX IS NOT "STOP FILTERING". A colour term and a brand term also fail `_parse_taste`, and both
+# already have a channel of their own; counting them here would re-merge axes that are separated on
+# purpose.
+#
+#   tag         'old-money'       -> COUNTS (unchanged). Resolves to graph taste directions.
+#   color       'earth tones'     -> does not count. CD #223's orthogonal axis; `effective_profile`
+#                                    routes it to `color_prefs`, which reaches `_color_guidance`.
+#   brand       'Rogue Territory' -> does not count. `mart._score_targets` writes it as a brand score.
+#                                    A brand is not a lane.
+#   unresolved  'tailored'        -> COUNTS. THIS IS THE FIX — it resolves to nothing anywhere, so
+#                                    until now it reached no channel at all and was dropped in silence.
+#
+# Precedence is tag -> color -> brand -> unresolved. Style-first mirrors `effective_profile`'s existing
+# split (`not _parse_taste(term) and is_color_term(term)`); brand-before-unresolved mirrors
+# `_score_targets`, which checks `brand_slug` first because the two vocabularies overlap.
+STYLE_CLASSES: frozenset[str] = frozenset({"tag", "unresolved"})
+
+
+def classify_directions(mart_signals: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Every `toward` term -> how it resolved, and whether it counts as a style-lane signal.
+
+    PURE — no logging, no I/O, deterministic. `build_generation_prompt` is documented AND tested as a
+    cache key (`test_narrowing_prompt_is_pure`), and it calls this transitively, so the side effects
+    that belong to this classification (the WARNING, the trace row) live in `generate_needs` instead,
+    which runs it once per feed build.
+
+    Deduped and stripped on the way in. Ledger-sourced terms already are, via `mart._clean_term`; a
+    hand-authored harness profile is not, and a term differing only in whitespace must not count twice.
+    """
+    from services.fashion.brand_graph import brand_slug
+    from services.fashion.color_vocab import is_color_term
     from services.mart.harness.brand_gate import _parse_taste
 
-    toward = [t for t in (mart_signals.get("toward") or []) if _parse_taste(str(t))]
+    out: dict[str, dict[str, Any]] = {}
+    for raw in mart_signals.get("toward") or []:
+        term = str(raw).strip()
+        if not term or term in out:
+            continue
+        tags = sorted(_parse_taste(term))
+        slug = ""
+        if tags:
+            cls = "tag"
+        elif is_color_term(term):
+            cls = "color"
+        elif slug := brand_slug(term):
+            cls = "brand"
+        else:
+            cls = "unresolved"
+        out[term] = {"class": cls, "tags": tags, "brand_slug": slug, "counted": cls in STYLE_CLASSES}
+    return out
+
+
+def _style_directions(mart_signals: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Style-LANE toward / away terms — what `_focus_directive` counts and names.
+
+    TOWARD (R3 Pass G): every term whose class is in `STYLE_CLASSES` — a graph tag, or a term that
+    resolves to nothing at all. See `classify_directions` above for why colour and brand stay out.
+
+    AWAY: unchanged, still `_parse_taste`-filtered. The asymmetry is deliberate and CD-scoped. Pass G
+    measured the away half of the Phase 1 corpus resolving completely (3 of 3 on the recovered ledger,
+    against 2 of 5 toward terms failing), so there is no measured failure on this side — and widening a
+    mechanism that works, on no evidence, is how a fix becomes a regression.
+
+    DIVERGENCE, DELIBERATE: `mart_sim._style_terms` keeps the old tag-only rule, because the lane
+    GAUGES measure alignment to a graph lane and a lane with no tag cannot be scored against. So a
+    Pass G-era drop reports `nonstyle_toward: ["tailored", "refined"]` for terms that DID steer it.
+    That is by design, not a miss — see EURA_MART_R3_VALIDATION_PROTOCOL.md §2. Do not collapse the two.
+    """
+    from services.mart.harness.brand_gate import _parse_taste
+
+    toward = [t for t, res in classify_directions(mart_signals).items() if res["counted"]]
     away = [t for t in (mart_signals.get("away") or []) if _parse_taste(str(t))]
     return toward, away
 
 
+# R3 Pass G. The lane string now carries UNVALIDATED user language — that is Option C's accepted cost —
+# so it is bounded HERE rather than trusted to have been bounded upstream. `mart._clean_term` does bound
+# a term at `TERM_MAX_LEN` on its way into the ledger, but it only runs inside `Mart._bump`, and
+# `build_generation_prompt` reads `profile["mart_signals"]`: a hand-authored profile dict (the harness,
+# `scripts/mart_variance_probe.py`, a direct `build_blended_feed` call) never passes through it. That is
+# the near-miss the design log already records — "two writers bypass `_clean_term` entirely". An
+# unbounded list of unbounded strings interpolated into a prompt is a different failure from an
+# unhelpful one, so both lists are bounded, not just the new one.
+#
+# `_LANE_MAX_CHARS` duplicates `mart.TERM_MAX_LEN` rather than importing it, so this module keeps its
+# small import graph; the two are held together by a pin test instead. Same treatment, and the same
+# reason, as `engine._SCORE_DROP_AT` vs `mart.SCORE_DROP_AT`.
+_LANE_MAX_TERMS = 4
+_LANE_MAX_CHARS = 80
+
+
+def _bounded(terms: list[str]) -> str:
+    """Render a term list for the prompt: at most `_LANE_MAX_TERMS`, each at most `_LANE_MAX_CHARS`."""
+    return ", ".join(t[:_LANE_MAX_CHARS] for t in terms[:_LANE_MAX_TERMS])
+
+
 def _focus_directive(profile: dict[str, Any]) -> tuple[str, str]:
-    """Returns (focus_line, mix_lead). Once >=2 style-resolving signals are established, DEEPEN
+    """Returns (focus_line, mix_lead). Once >=2 style-lane signals are established, DEEPEN
     the lane + HOLD the away every cycle (CD #225: re-state the away so it can't get buried as
     the ledger grows). With no `mart_signals` / <2 signals -> ('', the original mix line) so a
     cold / persona / eval profile's prompt is BYTE-IDENTICAL — the frozen A/B baseline and every
-    non-Mart caller are untouched."""
+    non-Mart caller are untouched.
+
+    The COUNT is over the full lists; only the RENDER is bounded (see `_bounded`). A user with six
+    signals is at full intensity whether or not all six fit in the sentence."""
     toward, away = _style_directions(profile.get("mart_signals") or {})
     if len(toward) + len(away) < _NARROW_AT:
         return "", _EXPLORATORY_MIX
-    lane = ", ".join(toward) if toward else "his established direction"
+    lane = _bounded(toward) if toward else "his established direction"
     intensity = "tightly" if len(toward) + len(away) >= _FULL_AT else "noticeably"
     focus = (
         f"- FEED FOCUS (he has SHAPED this feed — lean IN, don't reset to a survey): he keeps "
@@ -358,7 +457,7 @@ def _focus_directive(profile: dict[str, Any]) -> tuple[str, str]:
     if away:
         focus += (
             f"- KEEP DIALING DOWN (he asked for LESS of these — steer away EVERY refresh, never let "
-            f"them creep back as the feed evolves): {', '.join(away)}.\n"
+            f"them creep back as the feed evolves): {_bounded(away)}.\n"
         )
     mix = (
         f"and because he's shaped a clear direction, weight toward AFFINITY + ENHANCEMENT inside "
@@ -503,6 +602,63 @@ def _coerce_need(
     )
 
 
+def _record_taste_resolution(profile: dict[str, Any], trace: dict[str, Any] | None) -> None:
+    """Make an unresolved POSITIVE visible — the instrument half of R3 Pass G (Option C).
+
+    The negative side has had this since Pass B: `brand_gate`'s `rejection_resolution` names every
+    rejection that resolved to nothing and logs a WARNING, and that trace is what the Problem 7
+    acceptance run reads. The positive side had no equivalent at all, which is why five weeks of
+    Marcus's "tailored" produced no log line anywhere and the failure had to be found by reading
+    control flow rather than an artifact. This mirrors that shape on purpose.
+
+    WARN, never raise, and warn whether or not a `trace` was supplied — the log is the half that
+    reaches production, where nobody is holding a trace dict.
+
+    PRESENT-ONLY, and skipped entirely when the profile carries no `toward` terms. This dict rides
+    `blend` into `Mart.feed`, and `ledger["feed"] = self.feed` is what prod persists to
+    `users.mart_state`, so a signal-less profile has to produce a byte-identical blob. Bounded (a
+    handful of terms), exactly like the `rejection_resolution` it sits beside.
+    """
+    signals = profile.get("mart_signals") or {}
+    if not (signals.get("toward") or []):
+        return
+    terms = classify_directions(signals)
+    if not terms:
+        return
+    unresolved = [t for t, res in terms.items() if res["class"] == "unresolved"]
+    for term in unresolved:
+        # The positive mirror of brand_gate's "rejection resolved to nothing" warning. It is NOT a
+        # failure any more — Pass G makes the term steer generation — but it still says the gate,
+        # the lane gate, the rerank and the score ledger will all ignore it, which is the half of
+        # Problem 3 that Option C deliberately does not close.
+        logger.warning(
+            "need_generator: toward term %r resolves to no taste tag, colour or brand — "
+            "it steers GENERATION only; search, lane gate and rerank cannot see it",
+            term,
+        )
+    if trace is None:
+        return
+    toward, away = _style_directions(signals)
+    counted = len(toward) + len(away)
+    trace["taste_resolution"] = {
+        "terms": {
+            t: {
+                "class": res["class"],
+                "tags": res["tags"],
+                "brand_slug": res["brand_slug"],
+                "counted": res["counted"],
+                "in_lane": res["counted"] and t in toward[:_LANE_MAX_TERMS],
+            }
+            for t, res in terms.items()
+        },
+        "n_toward": len(terms),
+        "n_unresolved": len(unresolved),
+        "counted_signals": counted,
+        "narrowed": counted >= _NARROW_AT,
+        "intensity": ("tightly" if counted >= _FULL_AT else "noticeably") if counted >= _NARROW_AT else None,
+    }
+
+
 async def generate_needs(
     profile: dict[str, Any],
     *,
@@ -510,13 +666,20 @@ async def generate_needs(
     n: int = 7,
     graph: Any = None,
     knowledge_rules: bool = False,
+    trace: dict[str, Any] | None = None,
 ) -> list[ProductSpec]:
     """Profile -> a mixed-origin set of feed Needs, each with a per-category budget
     ceiling resolved deterministically (owned-brand inference -> cold-start band).
     Returns [] on a bad/empty model response rather than raising. knowledge_rules makes
     generation rule-aware (board #88 (a)) — tie it to the engine's knowledge_rules
-    config so the whole rules pipeline is one switch and the A/B stays clean."""
+    config so the whole rules pipeline is one switch and the A/B stays clean.
+
+    `trace` (R3 Pass G) accumulates how each `toward` term resolved — optional and additive, the
+    same contract `query_local_products(trace=...)` uses, so with it absent this function behaves
+    byte-identically. It lives HERE rather than in `build_generation_prompt` because that function
+    is documented and tested as a cache key and must stay pure."""
     fn = completer or _default_completer
+    _record_taste_resolution(profile, trace)
     raw = await fn(build_generation_prompt(profile, n=n, knowledge_rules=knowledge_rules))
     objs = parse_json_array(raw)
 

@@ -98,12 +98,19 @@ def test_abstract_rejection_reports_itself_unresolved(tmp_path, monkeypatch):
 
     assert res["fast fashion"]["resolved"] is False
     assert res["fast fashion"]["tags"] == []
-    # ...while a taste rejection resolves AND names the brands it actually removed, so the two
+    # ...while a taste rejection resolves AND names the brands it actually acted on, so the two
     # cases are distinguishable in one read.
+    #
+    # R3 Pass G moved WHICH field carries that, and the distinction the test exists for is
+    # untouched. A taste rejection now DEMOTES rather than excludes (Marcus's ruling: "less" is not
+    # "none"), so the brands it acted on land in `brands_demoted`. `brands_excluded` staying empty
+    # here is the new correct behaviour, not a silent rejection — which is precisely why the trace
+    # had to gain a second list rather than reuse the first.
     assert res["streetwear"]["resolved"] is True
     assert "streetwear" in res["streetwear"]["tags"]
-    assert res["streetwear"]["brands_excluded"]
-    assert set(res["streetwear"]["brands_excluded"]) <= set(debug["eliminated_by_rejection"])
+    assert res["streetwear"]["brands_demoted"]
+    assert set(res["streetwear"]["brands_demoted"]) <= {d["brand"] for d in debug["demoted_by_rejection"]}
+    assert res["streetwear"]["brands_excluded"] == []  # a tag no longer removes anything on its own
 
 
 def test_drop_terms_are_instrumented_too():

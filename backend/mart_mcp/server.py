@@ -392,10 +392,17 @@ async def _run_feed(
     # Tie generation rule-awareness to the engine config so the whole knowledge-rules
     # pipeline (generation + search) is one switch — keeps the A/B clean (board #101).
     knowledge_rules = resolve_config(config).knowledge_rules
-    needs = await generate_needs(prof, n=max(top_n, 7), knowledge_rules=knowledge_rules)
+    # R3 Pass G: the SECOND `generate_needs` door. Threaded here too rather than only in
+    # `feed_blend`, because the design log's paired-implementation rule is that a call site must fail
+    # a test rather than silently opt out — a fix that reaches one of two doors is the exact shape
+    # P-D9 already cost us a round on.
+    needgen_trace: dict[str, Any] = {}
+    needs = await generate_needs(prof, n=max(top_n, 7), knowledge_rules=knowledge_rules, trace=needgen_trace)
     result = await build_feed(needs, config, with_taste=with_taste, max_size=top_n)
     result["profile"] = prof
     result["who"] = who
+    if needgen_trace.get("taste_resolution"):  # present-only, mirroring the blend path
+        result["taste_resolution"] = needgen_trace["taste_resolution"]
     if judge:
         result["judge"] = await judge_feed(result, prof)
     if log:
@@ -887,6 +894,52 @@ def _look_selection_line(r: dict[str, Any]) -> str:
     return f" · <span class='looksel'>looks: {_html.escape(' | '.join(bits))}</span>"
 
 
+def _toward_resolution_line(r: dict[str, Any]) -> str:
+    """R3 Pass G: how each POSITIVE direction resolved, in the persona summary.
+
+    The counterpart to `_rejection_line`. That one has said "✗ NOT ENFORCEABLE" for a rejection since
+    Pass B; the positive side said nothing at all, so a term that reached no channel looked exactly
+    like a term that steered the whole feed. `tailored` and `refined` sat in Marcus's ledger for five
+    weeks and appear in no report on disk.
+
+    Reads: `toward: tailored ✗ unresolved (in lane) | old-money ✓ classic,prep | earth tones → colour`
+
+    Plain markup appended INSIDE the existing `$summary` slot, following `_look_selection_line`. No new
+    `string.Template` slot (a missing key makes `substitute` raise) and no attribute on the card or meta
+    opening tags (`_parse_report` splits on the literal card div and regexes the meta div)."""
+    import html as _html  # module-local elsewhere in this file; keep the convention
+
+    t = r.get("taste_resolution") or {}
+    terms = t.get("terms") or {}
+    if not terms:
+        return ""
+    bits = []
+    for term, res in terms.items():
+        cls = res.get("class")
+        if cls == "tag":
+            how = "✓ " + ",".join(res.get("tags") or [])
+        elif cls == "color":
+            how = "→ colour"
+        elif cls == "brand":
+            how = f"→ brand {res.get('brand_slug') or '?'}"
+        else:
+            how = "✗ UNRESOLVED" + (" (in lane)" if res.get("in_lane") else " (not in lane)")
+        bits.append(f"{term} {how}")
+    tail = f" · {t.get('counted_signals')} counted"
+    if t.get("narrowed"):
+        tail += f", narrowed {t.get('intensity')}"
+    else:
+        # The failure this pass exists to make visible: signals present, threshold not reached, so the
+        # generator got no FEED FOCUS line at all.
+        tail += f", NOT narrowed (needs {_NARROW_AT_FOR_REPORT})"
+    return " · <span class='tasteres'>toward: " + _html.escape(" | ".join(bits) + tail) + "</span>"
+
+
+# Mirrors need_generator._NARROW_AT for the report copy only — imported lazily would drag the whole
+# harness into the renderer's import path for one integer.
+_NARROW_AT_FOR_REPORT = 2
+
+
 def _blend_report_html(results: list[dict[str, Any]]) -> str:
     """Fill the blend report template with the structured blend data: each LOOK as a folder-
     container (header + its product cards), then the standalone pieces. Card markup matches the
@@ -979,7 +1032,7 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
             # R3 Pass C (C1): markup, appended OUTSIDE the escape above. `_blend_stat_line` stays
             # plain text because it carries user-derived rejection terms; `_short_line` escapes its
             # own values and returns a `.short` span.
-            f"{_short_line(r)}{_look_selection_line(r)}"
+            f"{_short_line(r)}{_look_selection_line(r)}{_toward_resolution_line(r)}"
         )
         personas.append(
             t["PERSONA"].substitute(

@@ -463,6 +463,16 @@ async def build_feed(
                     if gate.get("eliminated_by_rejection")
                     else {}
                 ),
+                # R3 Pass G — the away lane's new majority outcome. Present-only, same contract as
+                # the line above. Without it the ruling would be invisible in the artifact: after
+                # the change `eliminated_by_rejection` is usually EMPTY, which reads identically to
+                # "the rejection did nothing" — the exact ambiguity this pass keeps closing.
+                # Bounded (a handful of brands per need), so it is safe beside the rest.
+                **(
+                    {"demoted_by_rejection": list(gate["demoted_by_rejection"])}
+                    if gate.get("demoted_by_rejection")
+                    else {}
+                ),
                 # D0 diagnostics — cheap scalars, always on (bounded: one fit word, 1-2 rule ids).
                 "fit_default": rules.get("fit_default"),
                 "rules_applied": rules.get("applied") or [],

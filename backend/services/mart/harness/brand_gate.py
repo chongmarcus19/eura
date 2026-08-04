@@ -223,6 +223,61 @@ def _parse_taste(taste_identity: str) -> set[str]:
     return tags
 
 
+def _away_verdict(
+    dirs: set[str],
+    away_tags: set[str],
+    tag_scores: dict[str, float],
+    *,
+    drop_at: float,
+    default_penalty: float,
+) -> tuple[str, float]:
+    """How the away lane treats one candidate: ("keep" | "demote" | "drop", penalty).
+
+    R3 Pass G (Marcus ruling, board id 16). This replaces a HARD DROP. "Less should mean there
+    should not be as much of that item or brand, but not necessarily none of it unless a user says
+    no more." The old branch removed every brand whose taste_directions touched an away tag, at any
+    strength — measured identical at no-score, soft (-3), strong (-5) and eliminate (-10), because
+    the gate never read the score ledger at all. That defeated the entire band structure the
+    magnitude classifier exists to produce, and on Marcus's "less rugged workwear" it deleted 37% of
+    the graph including every affordable tailoring house.
+
+    WHAT A DEMOTE MEANS HERE, because it is not what it means anywhere else. `select_brands` returns
+    an OR-FILTER passed whole to the search, so ORDER inside it reaches nothing — only MEMBERSHIP
+    does (see the note in `select_brands`). A demote is therefore a fit PENALTY that sinks the brand
+    to the bottom of the ranking and lets the `max_brands` cut decide. Measured, that produces the
+    ruling's sentence with no special-casing: a deep shelf (outerwear 68 candidates, shirts 44,
+    suits 21 — against 6 slots) cuts the demoted brand, and a thin lane (sweatpants, 1 candidate)
+    keeps it. Much less of it, not none of it.
+
+    THE SCORE IS READ SIGNED, not as a magnitude, and that is deliberate (E3: the drop is a
+    threshold on a LIVE value, never a latch). The legacy `away` list and the score ledger can
+    disagree — a user says "less rugged workwear" and later "actually more of that" — and the list
+    still carries the term while the ledger has gone positive. The ledger wins: a non-negative score
+    on every matched tag is `keep`. Without this the demote would outlive the correction, which is
+    the failure E5 names on the seeding path.
+
+    MAX-MAGNITUDE ACROSS MATCHED TAGS, NEVER SUM (E8) — `min()` over signed scores is exactly that
+    on the negative side. Brands carry 2.42 tags on average, so summing would punish BREADTH rather
+    than lane membership, which is the tag-mass defect `lane_purity` exists to fix one layer up.
+
+    NO SCORES AT ALL -> `default_penalty`. A plain profile, a frozen A/B arm and every non-Mart
+    caller carry `away` as a bare list with no ledger behind it. They keep working at the weight the
+    classifier assigns a plainly-stated dial-down, because that is what an unmagnitude'd away term
+    almost always was. Silently disarming them would be the paired-implementation shape again: one
+    channel fixed, the other reading as a clean zero.
+    """
+    matched = dirs & away_tags
+    if not matched:
+        return "keep", 0.0
+    signed = [tag_scores[t] for t in matched if t in tag_scores]
+    if not signed:
+        return "demote", default_penalty
+    worst = min(signed)
+    if worst >= 0.0:
+        return "keep", 0.0
+    return ("drop" if worst <= drop_at else "demote"), abs(worst)
+
+
 def _idf_weights(graph: Any) -> dict[str, float]:
     """Inverse document frequency of each taste_direction across the graph:
     idf(tag) = log(N / df(tag)). High for rare/distinctive tags, low for the
@@ -386,15 +441,20 @@ def select_brands(
     taste = _parse_taste((spec.user_context or {}).get("taste_identity", ""))
     idf = _idf_weights(graph)
 
-    # Rejection gating (board #31 item 3a): a user who rejected "streetwear" must not see a
-    # streetwear brand in the pool AT ALL. Resolve mart_signals.away to graph tags with the
-    # same _parse_taste vocab used for `taste`, then hard-EXCLUDE any brand whose
-    # taste_directions overlap. This is a stronger action than engine._apply_taste_sourcing's
-    # downstream demote (which stays as a backstop). If exclusion empties the pool for a thin
-    # lane, we fall through to the open-web requery rather than forcing rejected brands back in
-    # (board #36 Q2). Threaded onto spec.user_context by the feed (need_generator) and looks
+    # Rejection gating (board #31 item 3a, REVISED R3 Pass G). A user who dialled a lane DOWN sees
+    # much less of it, not none of it: an away tag now DEMOTES via a fit penalty and only the
+    # `eliminate` band (score at or below the drop threshold) still removes a brand. See
+    # `_away_verdict` for why, and for why a demote at this layer can only mean "sink it and let
+    # `max_brands` decide". The LEXICON half is untouched — naming a brand is unambiguous, so a
+    # lexicon hit still drops. engine._apply_taste_sourcing's downstream demote stays as the
+    # backstop it always was. Threaded onto spec.user_context by the feed (need_generator) and looks
     # (looks_resolver) paths; the shop path sets mart_signals after the engine call, so this
     # no-ops there by design (shop-path gating is a separate task, board #36 Q3).
+    #
+    # SIDE EFFECT, ACCEPTED (CD board id 17 B6a): a tag rejection can no longer EMPTY a thin lane,
+    # so the open-web requery no longer fires for one. That requery was unconstrained and could
+    # return the rejected brand straight back — `rejection_lexicon.brand_display_names` documents
+    # that hole — so losing it on this path is a gain, not a regression.
     _signals = (spec.user_context or {}).get("mart_signals") or {}
     _away_terms = _signals.get("away") or []
     # R3 Pass B (Step 14a/14b). `drop_exact` carries the profile's DECLARED rejections and `drop`
@@ -413,6 +473,19 @@ def select_brands(
     _declared_terms = _signals.get("drop_exact") or []
     _reject_terms = [*_away_terms, *_declared_terms, *(_signals.get("drop") or [])]
     away_tags = _parse_taste(" ".join(str(a) for a in _away_terms)) if _away_terms else set()
+    # R3 Pass G — the gate reads the SCORE LEDGER for the first time. Until now it read only
+    # `mart_signals`, which is why the prune was byte-identical at every magnitude and the band
+    # structure could not reach retrieval. Absent (a plain profile, a frozen arm, any non-Mart
+    # caller) -> empty dict -> `_away_verdict` falls back to the default penalty and nothing else
+    # changes. `SCORE_DROP_AT` / `W_DIRECTION` are imported lazily, the idiom this module already
+    # uses for `canonical_categories`, so brand_gate keeps its small import graph and the two
+    # constants stay single-sourced rather than becoming a third literal copy.
+    from services.mart.harness.mart import SCORE_DROP_AT, W_DIRECTION
+
+    _tag_scores = {
+        str(k).strip().lower(): float(v)
+        for k, v in ((spec.user_context or {}).get("mart_scores") or {}).get("tag", {}).items()
+    }
     # Lexicon-resolved brand SLUGS — the concrete brands an abstract term ("fast fashion") actually
     # means. This is the pre-query half of the fix: a rejected brand never enters the OR-filter, so
     # it is never searched for. The post-fetch half (engine._apply_taste_sourcing) catches merchants
@@ -450,7 +523,14 @@ def select_brands(
         # CD Pass D (D2), [] unless lane_purity is on.
         "lane_purity": lane_purity,
         "eliminated_by_zero_fit": [],  # no taste overlap, while on-lane brands existed
-        "eliminated_by_rejection": [],  # taste_directions overlap a rejected (away) term
+        # R3 Pass G — these two used to be ONE key, and splitting them is what keeps the instrument
+        # honest. `eliminated_by_rejection` now means REMOVED, and after the ruling only two things
+        # remove: a lexicon hit (a named brand) or the `eliminate` band crossing the drop threshold.
+        # `demoted_by_rejection` is the new, and now far more common, outcome. Merged they would say
+        # "the rejection acted" while hiding WHICH action — the same class as the counters P-D2
+        # rendered and the `lane_zeroed` name P-D1 killed.
+        "eliminated_by_rejection": [],  # lexicon-named, or an `eliminate`-band tag score
+        "demoted_by_rejection": [],  # {brand, penalty} — sunk in the ranking, still in the pool
         # R3 Pass B (I1) — the ACCEPTANCE INSTRUMENT for Problem 7, and the reason it ships before
         # the fix. `eliminated_by_rejection` above says what was cut; it cannot say that a rejection
         # cut nothing BECAUSE IT RESOLVED TO NOTHING. `resolved: false` is that failure, named.
@@ -459,6 +539,10 @@ def select_brands(
                 "tags": sorted(tags),
                 "lexicon_brands": _term_slugs[term],
                 "brands_excluded": [],
+                # R3 Pass G: a term that DEMOTES is still a term that acted. Without this row an
+                # away term would read `brands_excluded: []` and be indistinguishable from one that
+                # resolved to nothing — reproducing Problem 7's failure through the new mechanism.
+                "brands_demoted": [],
                 "resolved": bool(tags or _term_slugs[term]),
             }
             for term, tags in _term_tags.items()
@@ -502,9 +586,13 @@ def select_brands(
         # canonical categories at intake. See the board post for Pass D.
         dirs = _lower_set(rec.get("taste_directions"))
         _slug = rec.get("brand")
-        if (away_tags and (dirs & away_tags)) or _slug in _rejected_slugs:
-            # Rejected brand — never enters the pool (hard exclusion, board #31 item 3a). Either
-            # its taste directions overlap a rejected lane, or the lexicon named it outright.
+        _verdict, _penalty = _away_verdict(
+            dirs, away_tags, _tag_scores, drop_at=SCORE_DROP_AT, default_penalty=W_DIRECTION
+        )
+        if _slug in _rejected_slugs or _verdict == "drop":
+            # REMOVED from the pool. After R3 Pass G only two things reach here: the lexicon named
+            # this brand outright, or an away tag's score crossed the drop threshold — the
+            # `eliminate` band, which is the one strength the ruling says still deletes.
             debug["eliminated_by_rejection"].append(_slug)
             # Attribute the cut to the term(s) that earned it, so the trace shows a rejection
             # DOING something rather than merely having been present (R3 Pass B, I1).
@@ -515,6 +603,16 @@ def select_brands(
             continue
         # IDF-weighted taste overlap — a distinctive match outweighs casual-default.
         fit = sum(idf.get(t, 0.0) for t in (dirs & taste))
+        if _verdict == "demote":
+            # The dial-down. Subtracted from `fit` rather than applied as a separate sort axis, so
+            # it competes on the SAME scale as taste: a brand deep in the user's lane survives a
+            # soft dial-down, and a marginal one does not. Fit is allowed to go negative — that is
+            # what sinks a demoted brand below the zero-fit backfill instead of tying with it.
+            fit -= _penalty
+            debug["demoted_by_rejection"].append({"brand": _slug, "penalty": round(_penalty, 3)})
+            for _term, _res in debug["rejection_resolution"].items():
+                if _term in _away_set and (dirs & _term_tags[_term]):
+                    _res["brands_demoted"].append(_slug)
         price_min = rec.get("price_min")
         if ceiling is not None and isinstance(price_min, (int, float)) and price_min > ceiling:
             # Record the taste fit too, so the diagnostic can rank casualties by how

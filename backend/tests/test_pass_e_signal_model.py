@@ -66,10 +66,17 @@ def test_brand_slug_folds_spellings_and_rejects_off_graph():
     assert brand_slug(None) == ""
 
 
-def test_alex_mill_is_off_graph_and_that_is_the_live_gap():
-    """Not a hypothetical. Alex Mill ships in the 20-brand local Shopify index and has no graph
-    record, so a spoken positive on it is droppable TODAY — which is why the drop warns."""
-    assert brand_slug("Alex Mill") == ""
+def test_a_brand_the_graph_does_not_know_resolves_to_nothing():
+    """A spoken positive on an unauthored brand is droppable, which is why the drop warns.
+
+    R3 Pass G: this used to name Alex Mill, which shipped in the 20-brand local Shopify index with
+    no graph record — E14's live instance of the gap. Marcus has since authored that row, closing
+    it, and the test went red without the BEHAVIOUR changing. The subject here is "a brand the
+    graph does not know", so it must not name a real brand: every real brand is one authoring
+    decision away from invalidating the test, and the failure looks like a regression when it is a
+    fix landing.
+    """
+    assert brand_slug("Nonesuch Supply Co") == ""
 
 
 # --------------------------------------------------------------------------- #
@@ -143,10 +150,12 @@ def test_declared_rejections_seed_at_elimination_but_never_overwrite_a_correctio
 
 
 def test_off_graph_brand_write_is_logged_not_silent(caplog):
+    # Synthetic brand, same reason as `test_a_brand_the_graph_does_not_know_resolves_to_nothing`:
+    # E9's contract is about brands the graph does not carry, not about any particular brand.
     m = _mart()
     with caplog.at_level("WARNING"):
-        assert m._score("Alex Mill", W_SOFT) == []
-    assert "Alex Mill" in caplog.text and "dropped" in caplog.text
+        assert m._score("Nonesuch Supply Co", W_SOFT) == []
+    assert "Nonesuch Supply Co" in caplog.text and "dropped" in caplog.text
 
 
 def test_clean_scores_preserves_floats_where_clean_bucket_would_truncate():
