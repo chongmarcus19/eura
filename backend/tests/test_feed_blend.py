@@ -693,13 +693,23 @@ def test_backfill_tier2_uses_a_covered_needs_runner_up_when_no_tier1_exists():
     assert out["backfilled"] == {"reserve": 1}
 
 
-def test_backfill_tier3_readmits_a_brand_capped_item_as_last_resort():
+def test_backfill_tier3_ships_short_rather_than_exceeding_the_brand_cap():
+    """R3 Pass E (Marcus, board id 10, option A). This test previously asserted the OPPOSITE — that
+    a 3rd same-brand item beats shipping short — and that rule inverted under the continuous score
+    model: a positively scored brand wins every need's top slot, so the reserves are that brand too,
+    the main pass defers the overflow on the brand cap, and tier 3 re-admitted exactly what the cap
+    had excluded. Measured, 6 of 9 drops went over the cap and tier 3 had fired in 6 of those 6 —
+    peak 4 of 7 slots off three card taps.
+
+    The cap is now hard in every tier and the feed ships short instead, which is the M1 semantics
+    this system already ratified."""
     primaries, _ = _theo()
     out = assemble_blend([], primaries, looks_count=0, standalone_count=3, reserves=[], backfill=True)
     titles = [it["title"] for it in out["items"]]
-    assert "AF Mac Coat" in titles  # a 3rd same-brand item beats shipping short
-    assert [it["brand"] for it in out["items"]].count("A&F") == 3
-    assert out["backfilled"] == {"deferred": 1}
+    assert "AF Mac Coat" not in titles
+    assert [it["brand"] for it in out["items"]].count("A&F") == 2
+    assert out["backfilled"] == {}
+    assert out["thin"] is True
 
 
 def test_backfill_prefers_a_reserve_over_relaxing_the_brand_cap():
@@ -900,26 +910,34 @@ def test_backfill_will_not_promote_a_same_garment_reserve():
     assert out["backfilled"] == {"reserve": 1}
 
 
-def test_tier3_backfill_honors_the_garment_cap_even_with_the_brand_cap_relaxed():
-    """The invariant that makes "drop, don't defer" safe.
+def test_tier3_backfill_honors_the_brand_and_garment_caps_together():
+    """Both caps now hold in tier 3. The brand half changed in R3 Pass E (Marcus, board id 10) —
+    tier 3 used to relax it — and the garment half never did.
 
-    Tier 3 re-admits a brand-capped item with `enforce_brand=False`. The garment cap is NOT
-    relaxed there, so a 3rd same-garment item can never sneak back in through the last-resort
-    tier. Contrast with the cap off, where tier 3 does re-admit it.
-    """
+    The third item here is over BOTH caps, so it stays out either way; what this pins is that
+    neither cap is the one letting it through."""
     items = [
         _g_item("A&F Merino Sweater", 0.95, "A&F", "n1", "knitwear"),
         _g_item("A&F Leather Belt", 0.93, "A&F", "n2", "accessories"),
-        _g_item("A&F Lambswool Sweater", 0.91, "A&F", "n3", "knitwear"),  # brand-capped -> deferred
+        _g_item("A&F Lambswool Sweater", 0.91, "A&F", "n3", "knitwear"),  # over the brand cap
     ]
     off = assemble_blend([], items, looks_count=0, standalone_count=3, backfill=True)
-    assert len(off["items"]) == 3  # tier 3 relaxes the brand cap and re-admits the 3rd A&F item
-    assert off["backfilled"] == {"deferred": 1}
+    assert [it["title"] for it in off["items"]] == ["A&F Merino Sweater", "A&F Leather Belt"]
+    assert off["backfilled"] == {}  # the brand cap is hard — no last-resort re-admit
+    assert off["thin"] is True
 
     on = assemble_blend([], items, looks_count=0, standalone_count=3, backfill=True, max_per_garment=1)
     assert [it["title"] for it in on["items"]] == ["A&F Merino Sweater", "A&F Leather Belt"]
-    assert on["backfilled"] == {}  # tier 3 refused it — a 2nd sweater is what the cap prevents
+    assert on["backfilled"] == {}
     assert on["thin"] is True
+
+    # A DIFFERENT brand at the same garment is admitted, so the garment cap is what excludes it —
+    # not the brand cap standing in for it. Without this the two are indistinguishable above.
+    mixed = [*items[:2], _g_item("Todd Snyder Lambswool Sweater", 0.91, "Todd Snyder", "n3", "knitwear")]
+    out = assemble_blend([], mixed, looks_count=0, standalone_count=3, backfill=True)
+    assert "Todd Snyder Lambswool Sweater" in [it["title"] for it in out["items"]]
+    capped = assemble_blend([], mixed, looks_count=0, standalone_count=3, backfill=True, max_per_garment=1)
+    assert "Todd Snyder Lambswool Sweater" not in [it["title"] for it in capped["items"]]
 
 
 def test_no_repeat_skip_does_not_consume_a_garment_slot():
@@ -1068,9 +1086,13 @@ def test_backfill_never_promotes_a_reserve_already_in_the_feed():
     dup_of_chosen = _pc_item("X One", 0.91, "BrandX", "n3", "cat1", rank=1)  # same title+source as a pick
     out = assemble_blend([], primaries, looks_count=0, standalone_count=3, reserves=[dup_of_chosen], backfill=True)
     titles = [it["title"] for it in out["items"]]
-    assert titles.count("X One") == 1  # never duplicated
-    assert "X Three" in titles  # falls through to the tier-3 re-admit instead
-    assert out["backfilled"] == {"deferred": 1}
+    assert titles.count("X One") == 1  # never duplicated — the invariant this test exists for
+    # R3 Pass E: the tail of this test used to assert the slot was then filled by the tier-3
+    # brand-cap re-admit. The cap is hard now, and every candidate here is BrandX, so the feed
+    # ships short instead. The dedup guarantee above is unchanged and is what matters.
+    assert "X Three" not in titles
+    assert out["backfilled"] == {}
+    assert out["thin"] is True
 
 
 def test_backfill_treats_a_blank_brand_the_same_as_the_main_pass():

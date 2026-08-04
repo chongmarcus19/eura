@@ -257,11 +257,19 @@ def test_feedback_specific_dislike_is_hard_rejection():
     assert "no logos" in m.effective_profile()["rejections"]
 
 
-def test_feedback_prompt_routes_brand_negative_to_soft_away():
-    # CD #229 D3: explicit brand-negative language is the SOLE brand-demote trigger, and it's
-    # SOFT — the prompt sends it to `away`, not the hard `target_negative` bucket.
+def test_feedback_prompt_routes_brand_negative_to_away_not_target_negative():
+    # CD #229 D3: explicit brand-negative language is the SOLE brand-demote trigger, and the prompt
+    # sends it to `away` rather than the `target_negative` bucket (which is for a specific ITEM or
+    # attribute). That half is unchanged and is what this pins.
+    #
+    # The other half of this test — that such language is SOFT — was superseded by R3 Pass E and
+    # Marcus's ruling (board id 8). "stop showing me Nike" and "less Nike" produced byte-identical
+    # state, which is precisely the defect the magnitude ladder exists to fix; absolute language now
+    # earns the elimination weight. Asserting on the ROUTING rather than on a literal phrase from
+    # one revision of the prompt, so a reworded prompt that keeps the contract still passes.
     p = build_feedback_prompt("x")
-    assert "brand-negative" in p and "stop showing me Nike" in p
+    assert "stop showing me Nike" in p
+    assert "target_negative" in p and "NOT a whole brand" in p
 
 
 def test_repeated_feedback_compounds_to_hard_avoid():

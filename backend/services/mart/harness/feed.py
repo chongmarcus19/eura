@@ -75,6 +75,15 @@ def _rotate_picks(
 
         def _sink(p: dict[str, Any]) -> tuple[bool, bool]:
             brand = normalize_key(p.get("brand"))
+            # R3 Pass E (G5). A STRONGLY-scored brand is exempt from the prior-drop rotation demote.
+            # Without this the whole score model is capped: `_prior_drop_brands` is FEED-WIDE, this
+            # boolean outranks everything the engine's sort computed, and it is applied before the
+            # `[:per_need]` slice — so any brand that shipped last drop is sunk in EVERY need this
+            # drop, and no score, however large, can produce more than alternating appearances.
+            # `variant_rejected` deliberately stays dominant: a rejection of a specific
+            # (brand, garment) is item-level evidence and outranks a brand-level like.
+            if p.get("taste_tier", 0) >= 2:
+                return (bool(demote_keys) and (brand, canonical_garment(str(p.get("title") or ""))) in keys, False)
             # `canonical_garment` on the raw title, NOT a stamped field — the same item-intrinsic
             # rule the ledger writes with (`Mart._demote_key`), so the key matches itself. Candidates
             # here are engine dicts and carry no `garment` field at all, which is the other half of
@@ -141,6 +150,88 @@ def _local_rollup(per_need_rows: list[dict[str, Any]]) -> dict[str, Any]:
         "no_garment_key": sum(int(r.get("no_garment_key") or 0) for r in rows),
         "needs": len(rows),
         "tiers": tiers,
+    }
+
+
+def _spec_scores(need: Any) -> dict[str, float]:
+    """The non-zero taste scores a Need carried, flattened to `brand:slug` / `tag:name` keys.
+
+    Flattened rather than nested because this lands in the persisted per-need row and a reviewer
+    reads it as a list of "what was weighing on this need" — the brand/tag split is already legible
+    from the prefix, and a nested pair of dicts would render as two mostly-empty objects.
+
+    Only non-zero values: a decayed-to-nothing target is not a signal, and printing it would make a
+    faded ledger look active."""
+    scores = (getattr(need, "user_context", None) or {}).get("mart_scores") or {}
+    out: dict[str, float] = {}
+    for kind in ("brand", "tag"):
+        for k, v in (scores.get(kind) or {}).items():
+            if v:
+                out[f"{kind}:{k}"] = round(float(v), 2)
+    return out
+
+
+def _signal_effect_rollup(per_need_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """R3 Pass E (C1): the feed-level read on what the taste signals actually DID, summed from the
+    per-need traces. Render-only per CD Ruling 5 — every value here was already computed.
+
+    `requeried` is the number this instrument exists for. The open-web fallback (engine.py:1106)
+    fires when the GATED SerpAPI call comes back with fewer than `requery_below` SerpAPI rows, and
+    it re-issues the search with `brands=None`, then REPLACES the product set with the result. The
+    away prune is the thing that empties a gated pool, so the prune reliably triggers its own undo
+    and the replacement set is not lane-filtered. Pass E Step 0 named that as the mechanism behind
+    Problem 4, on control-flow reading alone; this is the counter that confirms or refutes it.
+
+    `reason` matters as much as the count. `empty_gated_result` is the prune-triggered case;
+    `thin_result` is an ordinary sparse pull that would have re-queried regardless. A design
+    decision that conflates them would attribute normal backfill to the away prune.
+
+    `reordered` is the honest limit of what the rerank counter can say: whether the taste sort
+    changed the order AT ALL. It cannot say by how much or on which axis, because `graph_prefer`
+    records a bool. Reported as needs-reordered over needs-reranked so a permanent 0/7 reads as
+    "the rerank ran and never moved anything" rather than "the rerank did not run".
+
+    `pool_excluded` is the union of brands the gate kept OUT of the query. It is a brand-level
+    count by construction and can never become candidate-level: the excluded brands' products were
+    never fetched, so the candidates it removed do not exist to be counted.
+    """
+    reasons: dict[str, int] = {}
+    for r in per_need_rows:
+        f = r.get("gate_open_fallback") or {}
+        if f:
+            reasons[str(f.get("reason") or "unknown")] = reasons.get(str(f.get("reason") or "unknown"), 0) + 1
+    excluded: list[str] = []
+    for r in per_need_rows:
+        for slug in r.get("eliminated_by_rejection") or []:
+            if slug not in excluded:
+                excluded.append(slug)
+    reranked = [r for r in per_need_rows if r.get("graph_prefer")]
+    # R3 Pass E — what the ELIMINATION actually did. Brand-level and per-need, because a brand can
+    # be eliminated on one need's pool and simply absent from another's. Same presence-is-the-signal
+    # contract as everything else here: absent when nothing was eliminated, never a fabricated zero.
+    elim_brands: list[str] = []
+    elim_dropped = 0
+    for r in per_need_rows:
+        ts = r.get("taste_sourcing") or {}
+        elim_dropped += int(ts.get("eliminated_dropped") or 0)
+        for b in ts.get("eliminated_brands") or []:
+            if b not in elim_brands:
+                elim_brands.append(b)
+    # The scores in play this drop, unioned across needs (constant within a drop today — one
+    # user_context — but unioned so a future per-need resolution does not silently report the last).
+    active: dict[str, float] = {}
+    for r in per_need_rows:
+        for k, v in (r.get("mart_scores") or {}).items():
+            active.setdefault(k, v)
+    return {
+        "needs": len(per_need_rows),
+        **({"scores": dict(sorted(active.items(), key=lambda kv: -abs(kv[1])))} if active else {}),
+        "requeried": sum(1 for r in per_need_rows if r.get("gate_open_fallback")),
+        **({"requery_reasons": reasons} if reasons else {}),
+        "reranked": len(reranked),
+        "reordered": sum(1 for r in reranked if (r.get("graph_prefer") or {}).get("reordered")),
+        **({"pool_excluded": sorted(excluded)} if excluded else {}),
+        **({"eliminated": sorted(elim_brands), "eliminated_dropped": elim_dropped} if elim_brands else {}),
     }
 
 
@@ -345,6 +436,33 @@ async def build_feed(
                 # gated per-candidate arrays, so this is safe in the persisted mart_state ledger.
                 "rejection_resolution": gate.get("rejection_resolution") or {},
                 "taste_sourcing": counters.get("taste_sourcing") or {},
+                # R3 Pass E (C1) — RENDER-ONLY wiring, authorized by CD Ruling 5. No stage logic
+                # changes; these three values have been emitted by the engine since they were
+                # written and reach NO consumer. `graph_prefer` (engine.py:1202) is the ONLY rerank
+                # counter that exists. `gate_open_fallback` (engine.py:1113) records the open-web
+                # requery that fires with brands=None and REPLACES the gated product set — the
+                # mechanism Pass E Step 0 identified as the likely cause of Problem 4, which nobody
+                # could see fire. `eliminated_by_rejection` is the away/lexicon pool exclusion, and
+                # it is the one brand_gate debug key the copy above never took.
+                #
+                # Present-only, following the `shopify_local` convention directly below: a config
+                # with graph_prefer=False and no requery keeps a BYTE-IDENTICAL per-need row, so
+                # the persisted mart_state ledger is unchanged wherever these did not run.
+                # R3 Pass E Step 6 — the SCORES this need actually sorted on. Bounded (a handful of
+                # targets) and only the non-zero ones, so this is safe in the persisted per_need row
+                # alongside `rejection_resolution`, and unlike the `diagnostics`-gated per-candidate
+                # arrays it is always on. Without it the score model is uncertifiable: `reordered`
+                # is a bool, so a reviewer can see THAT the sort moved and never WHY.
+                **({"mart_scores": _spec_scores(need)} if _spec_scores(need) else {}),
+                **({"graph_prefer": counters["graph_prefer"]} if counters.get("graph_prefer") else {}),
+                **(
+                    {"gate_open_fallback": counters["gate_open_fallback"]} if counters.get("gate_open_fallback") else {}
+                ),
+                **(
+                    {"eliminated_by_rejection": list(gate["eliminated_by_rejection"])}
+                    if gate.get("eliminated_by_rejection")
+                    else {}
+                ),
                 # D0 diagnostics — cheap scalars, always on (bounded: one fit word, 1-2 rule ids).
                 "fit_default": rules.get("fit_default"),
                 "rules_applied": rules.get("applied") or [],
@@ -521,6 +639,21 @@ async def build_feed(
         # were previously one silent zero: no garment key in the need, nothing in the index, or
         # the lane gate discarding rows that existed (`lane_zeroed`).
         **({"shopify_local": _local_rollup(per_need_rows)} if any("shopify_local" in r for r in per_need_rows) else {}),
+        # R3 Pass E (C1) — the signal-effect read, same presence-is-the-signal contract. The key
+        # exists only when at least one need carried one of the three counters, so a config that
+        # never reranked and never re-queried renders nothing rather than a fabricated zero.
+        #
+        # This is the fifth instance of the render-nowhere class Pass D corrected four times, and
+        # it landed on the worst possible counter: `gate_open_fallback` is the exact event Problem
+        # 4 turns on. It has been emitted since the fallback was written and rendered nowhere, which
+        # is why a structural re-admission loop was read for three rounds as signal decay.
+        **(
+            {"signal_effect": _signal_effect_rollup(per_need_rows)}
+            if any(
+                k in r for r in per_need_rows for k in ("graph_prefer", "gate_open_fallback", "eliminated_by_rejection")
+            )
+            else {}
+        ),
         "categories": sorted({c["category"] for c in feed}),
         "mean_item_score": round(sum(scores) / len(scores), 4) if scores else None,
         "needs_total": len(needs),

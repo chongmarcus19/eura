@@ -379,3 +379,35 @@ def taste_direction_vocabulary() -> list[str]:
     except Exception as e:  # offline / unreadable graph — fall back, never return empty
         logger.warning("taste_direction_vocabulary: brand graph unavailable (%s); using fallback", e)
     return list(_TASTE_DIRECTION_FALLBACK)
+
+
+def brand_slug(value: Any) -> str:
+    """The canonical brand-graph SLUG for a free-text brand name, or "" if off-graph.
+
+    R3 Pass E (Ruling 1 / P-D3). ONE resolver, because the "is this the same brand" question is
+    about to have a new consumer — the continuous signal ledger — and it must key on exactly what
+    the rerank looks up. A score written under "Taylor Stitch" and read under "taylor_stitch" is
+    not an error anywhere; it is a miss, and a miss is indistinguishable from "no signal". That is
+    the silent-failure class this pass has now hit four times.
+
+    Delegates to `get_brand`, so it inherits the whole chain: direct slug, normalized slug, then
+    the alias index over `full_name` + authored aliases. Returns the record's canonical `brand`
+    key rather than the normalized input, so two spellings that resolve to one record produce one
+    slug.
+
+    OFF-GRAPH RETURNS "" DELIBERATELY, and callers must not fall back to the raw string. The
+    display-name guessers in `harness/brands.py` emit a leading proper token when they cannot do
+    better ("Bridger Jeans" -> "Bridger", "Waxed Trucker Jacket" -> "Waxed") and the bare source
+    when even that fails. Keying a score on those would attach a user's signal to a retailer or to
+    an adjective — re-opening the retailer-as-brand defect `resolve_brand` exists to close.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    try:
+        rec = get_brand_graph().get_brand(value)
+    except Exception as e:  # offline / unreadable graph — off-graph, never raise into a sort key
+        logger.warning("brand_slug: brand graph unavailable (%s); treating %r as off-graph", e, value[:40])
+        return ""
+    if not rec:
+        return ""
+    return str(rec.get("brand") or "").strip().lower()

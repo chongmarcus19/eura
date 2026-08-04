@@ -69,7 +69,52 @@ SIGNALS = ("positive", "negative", "interest")
 # deliberate signal and skips straight to a hard avoid.
 PROMOTE_THRESHOLD = 2
 # Implicit interest is the weakest signal — it only nudges once it's accumulated.
+#
+# R3 Pass E: RETIRED ON THE SCORE PATH, kept for the legacy prompt projection during the
+# parallel-write period. Under continuous accumulation two taps IS +1.0 with no gate; keeping
+# both mechanisms would make one tap simultaneously +0.5 and invisible.
 INTEREST_THRESHOLD = 2
+
+# --------------------------------------------------------------------------------------------
+# The magnitude ladder (CD Pass E, Step 32/33 §2-3). A signal is a NUDGE WITH MAGNITUDE, not a
+# binary switch: every signal writes a continuous score per target, and the rerank reads the
+# accumulated value instead of saturating at ±1.
+#
+# Typed/spoken feedback outranks card gestures at every tier BY MAGNITUDE, which is the whole
+# mechanism — a spoken elimination outweighs ten card likes without needing a priority rule.
+W_GESTURE = 1.0  # a card like / dislike. Ambiguous per tap; 3 on one brand should be noticeable.
+W_INTEREST = 0.5  # a passive tap. Two ≈ one like, which is the intended equivalence.
+W_SOFT = 3.0  # spoken soft preference — "Uniqlo isn't really my thing"
+W_DIRECTION = 5.0  # spoken hard direction on a LANE — "less rugged workwear". A dial-down.
+W_ELIMINATION = -10.0  # spoken elimination — "don't show me any more X"
+
+# ASSIGNED, never added. "I said never" is not "ten small dislikes", and an assignment makes the
+# ten-likes-immunity failure structurally impossible: a target cannot be walked below the floor by
+# accumulation and then be un-eliminated by a single stray tap.
+SCORE_FLOOR = -10.0
+
+# Below this a BRAND target stops shipping (never a tag — see `droppable` in engine). This is a
+# THRESHOLD ON A LIVE VALUE, not a latch: nothing is persisted as "blocked", the predicate is
+# recomputed from the current score on every drop, so a later positive lifts the brand straight
+# back. Section 1's "no signal is irreversible" is satisfied, not bent.
+#
+# The gap to SCORE_FLOOR is deliberate and is the entire reversibility budget: escaping an
+# elimination needs a net +3 — exactly one spoken soft preference, or three card likes. A stray
+# tap cannot undo an explicit "never show me this".
+SCORE_DROP_AT = -8.0
+
+# Score at or above which a brand is STRONG enough to reach taste tier +2 — the top sort tier, and
+# the tier that survives the prior-drop rotation demote (feed._rotate_picks).
+#
+# RAISED FROM 3.0 TO 5.0 (Marcus, board id 10). At 3.0 three card taps reached tier +2, and tier +2
+# means "wins the top slot of every need it enters" — measured, that took 3-4 of 7 feed slots off
+# three taps. §2 says a gesture is a gentle nudge, "clearly noticeable" at three; noticeable should
+# not mean winning every pool.
+#
+# At 5.0 three likes land at tier +1 (a real preference that reorders, but does not sweep) and tier
+# +2 costs five likes, or one spoken STRONG preference, or a mix. That also restores the ladder's
+# intent: spoken feedback reaching the top tier in one sentence while gestures have to accumulate.
+SCORE_STRONG = 5.0
 
 # No-repeat window (CD #229 D1): an exact product shown in the last N drops is excluded from
 # the next drop, then RESURFACES — versus the old exclude-forever set that STARVED the feed
@@ -90,6 +135,11 @@ class Feedback:
     toward: list[str] = field(default_factory=list)  # lean INTO (affinity)
     away: list[str] = field(default_factory=list)  # broad lean AWAY (soft, compounds)
     target_negative: list[str] = field(default_factory=list)  # specific dislike ("that jacket"/"not Nike")
+    # R3 Pass E — term -> SIGNED magnitude, parsed from the strength axis. Additive: the three lists
+    # above keep their exact shape, so every existing consumer is untouched and the magnitude
+    # channel is purely extra. Empty when the magnitude classifier is off, and `apply_feedback`
+    # then falls back to the soft tier for every term.
+    weights: dict[str, float] = field(default_factory=dict)
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -117,7 +167,16 @@ def _feed_brands(feed: dict[str, Any] | None) -> list[str]:
 
 
 def build_feedback_prompt(message: str, *, feed_brands: list[str] | None = None) -> str:
-    """Pure + deterministic given (message, feed_brands) — doubles as a cache key."""
+    """Pure + deterministic given (message, feed_brands) — doubles as a cache key.
+
+    Two prompts live here, selected by `EURA_MART_MAGNITUDE_CLASSIFIER`. The flag is read at CALL
+    time so a test can flip it without a reimport, and the legacy prompt is returned BYTE-IDENTICAL
+    when it is off — this doubles as a cache key, so any drift would silently invalidate every
+    cached parse."""
+    import utils.config as config
+
+    if getattr(config, "EURA_MART_MAGNITUDE_CLASSIFIER", False):
+        return _build_magnitude_prompt(message, feed_brands=feed_brands)
     ctx = ""
     if feed_brands:
         ctx = (
@@ -145,6 +204,102 @@ def build_feedback_prompt(message: str, *, feed_brands: list[str] | None = None)
     )
 
 
+# R3 Pass E §2 — the strength vocabulary the classifier emits, and what each is worth.
+# Names, not numbers, in the prompt: a model asked to pick a label is far steadier than one asked
+# to pick a magnitude, and it keeps the ladder tunable here without touching the prompt.
+STRENGTH_WEIGHTS: dict[str, float] = {
+    "soft": W_SOFT,  # a preference, hedged or comparative — not absolute
+    "strong": W_DIRECTION,  # a clear dial-down / dial-up of a whole lane
+    "eliminate": abs(W_ELIMINATION),  # explicit, absolute — NEGATIVE ONLY
+    # "direction" was the first name for the middle tier and it CAUSED A SIGN INVERSION: the word
+    # collides with the toward/away axis, and asked to label "a little less denim would be good"
+    # with a strength called `direction`, the model put denim in TOWARD — dialling UP the thing the
+    # user asked to reduce. The shipped prompt gets that sentence right, so this was a regression
+    # the new prompt introduced, caught before it shipped. Kept as an alias so any response still
+    # carrying the old label maps to the same weight rather than silently degrading to soft.
+    "direction": W_DIRECTION,
+}
+DEFAULT_STRENGTH = "soft"
+
+
+def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = None) -> str:
+    """The 4-way strength classifier (R3 Pass E, Step 4 — pending founder review per ruling R-C).
+
+    The shipped prompt cuts on direction and SCOPE. This adds STRENGTH as a third axis, because
+    magnitude is the whole mechanism by which spoken feedback outranks a card tap: there is no
+    priority rule anywhere, a spoken elimination simply weighs more than ten likes.
+
+    The boundary that matters, and the one to review hardest, is `direction` vs `eliminate`. A
+    dial-down must NOT eliminate — "some Red Wing in a post-pivot feed is correct" — and an
+    elimination must actually stop the brand shipping. Everything else is recoverable; a false
+    `eliminate` removes a brand off one sentence.
+    """
+    ctx = ""
+    if feed_brands:
+        ctx = (
+            "\nBrands/items currently in the feed (resolve 'this'/'that one' to one of these): "
+            f"{', '.join(feed_brands)}\n"
+        )
+    return (
+        "You parse a user's TYPED FEEDBACK in Eura's mart. The mart shows a CURATED feed "
+        "(Eura's proactive picks); the feedback box is how the user shapes it. The message is "
+        "ALWAYS feedback (never a search request — that lives in the coaching session). Extract "
+        "the taste direction AND how strongly it was stated.\n"
+        f"{ctx}\n"
+        "Return ONLY a JSON object. Every entry in `toward` and `away` is "
+        '{"term": "...", "strength": "..."}:\n'
+        '{"toward": [], "away": [], "target_negative": []}\n\n'
+        "DECIDE IN TWO STEPS, IN THIS ORDER.\n\n"
+        "STEP 1 — WHICH LIST. This is about MORE vs LESS and nothing else. Settle it before you "
+        "think about strength at all.\n"
+        '- toward: the user wants MORE of it ("more old-money", "love earth tones", '
+        '"I prefer premium").\n'
+        '- away: the user wants LESS of it, or none. ANY phrasing carrying "less", "fewer", '
+        '"too much", "not into", "stop", "no more" puts the term in `away` — however softly it is '
+        'worded, and whatever approving words surround it. "a little less denim would be good" is '
+        "`away`, because the user wants less denim; the friendly tone does not make it a positive.\n"
+        '- target_negative: a SPECIFIC item or attribute rejected ("I don\'t like that jacket", '
+        '"no logos") — the item/attribute named, NOT a whole brand. Plain strings, no strength.\n\n'
+        "STEP 2 — HOW HARD THEY SAID IT. Three values:\n"
+        '- "soft": hedged, comparative or mild. "isn\'t really my thing", "not my favorite", '
+        '"a bit too loud", "a little less", "maybe slightly fewer", "I\'m not sure about".\n'
+        '- "strong": stated plainly, no hedge. Reduces or increases, does NOT remove. '
+        '"less rugged workwear", "more tailored", "way more colour".\n'
+        '- "eliminate": explicit and absolute. The user wants it GONE, not reduced. '
+        '"stop showing me X", "no more X", "never show me X again", "don\'t show me any more X", '
+        '"I never want to see X".\n\n'
+        'THE BOUNDARY THAT MATTERS: "less X" is "strong" — they want less of it, not none of it, '
+        'and some X should still appear. "no more X" is "eliminate" — it stops entirely. Unsure '
+        'between the two? Choose "strong": under-reacting costs the user one more sentence, while '
+        "removing a brand they still wanted looks like a decision they never made.\n"
+        'A HEDGE DOWNGRADES, IT NEVER FLIPS. "a bit", "a little", "maybe", "slightly", "kind of" '
+        'make a statement "soft" rather than "strong" — they never move it out of `away`.\n'
+        'Only `away` may be "eliminate". A positive is at most "strong" — "only show me X" is '
+        '"strong", never an eliminate.\n\n'
+        "EXAMPLES:\n"
+        "'less streetwear, more old-money' -> "
+        'toward=[{"term":"old-money","strength":"strong"}], '
+        'away=[{"term":"streetwear","strength":"strong"}]\n'
+        "'a little less denim would be good' -> "
+        'away=[{"term":"denim","strength":"soft"}]\n'
+        "'Uniqlo isn't really my thing, I prefer more premium brands' -> "
+        'toward=[{"term":"premium","strength":"soft"}], '
+        'away=[{"term":"Uniqlo","strength":"soft"}]\n'
+        "'these are a bit too flashy' -> "
+        'away=[{"term":"flashy","strength":"soft"}]\n'
+        "'stop showing me Nike' -> "
+        'away=[{"term":"Nike","strength":"eliminate"}]\n'
+        "'no more fast fashion' -> "
+        'away=[{"term":"fast fashion","strength":"eliminate"}]\n'
+        "'less rugged workwear, I want more tailored and refined pieces now' -> "
+        'toward=[{"term":"tailored","strength":"strong"},'
+        '{"term":"refined","strength":"strong"}], '
+        'away=[{"term":"rugged workwear","strength":"strong"}]\n'
+        "'I don't like that jacket' -> target_negative=['jacket']\n\n"
+        f'Message: "{message}"'
+    )
+
+
 async def _default_completer(prompt: str) -> str:
     from services.llm.task_completer import complete
 
@@ -153,10 +308,45 @@ async def _default_completer(prompt: str) -> str:
 
 def _as_list(v: Any) -> list[str]:
     if isinstance(v, list):
-        return [str(x).strip() for x in v if str(x).strip()]
+        return [_term_of(x) for x in v if _term_of(x)]
     if isinstance(v, str) and v.strip():
         return [v.strip()]
     return []
+
+
+def _term_of(x: Any) -> str:
+    """The term out of either shape the classifier can emit — a bare string (legacy prompt, or a
+    model that ignored the new field) or `{"term": ..., "strength": ...}`."""
+    if isinstance(x, dict):
+        return str(x.get("term") or "").strip()
+    return str(x).strip()
+
+
+def _as_weighted(v: Any, sign: float) -> dict[str, float]:
+    """Term -> signed magnitude, for one direction bucket.
+
+    TOLERATES A BARE STRING and falls back to DEFAULT_STRENGTH. That is not politeness to a sloppy
+    model, it is the failure mode that matters: an unrecognised or missing strength must degrade to
+    the SOFT tier, never to `eliminate`. Under-reacting to a strong statement is recoverable in one
+    more sentence; removing a brand the user still wanted is not, and it would look to them like
+    Eura silently deciding on its own.
+
+    `eliminate` is negative-only. A model that returns it on `toward` is clamped to `direction`,
+    because there is no such thing as a positive elimination and the prompt says so — but a prompt
+    rule that is also enforced in code cannot be broken by one bad generation.
+    """
+    out: dict[str, float] = {}
+    for x in v if isinstance(v, list) else []:
+        term = _term_of(x)
+        if not term:
+            continue
+        strength = str(x.get("strength") or "").strip().lower() if isinstance(x, dict) else ""
+        if strength not in STRENGTH_WEIGHTS:
+            strength = DEFAULT_STRENGTH
+        if strength == "eliminate" and sign > 0:
+            strength = "direction"
+        out[term] = sign * STRENGTH_WEIGHTS[strength]
+    return out
 
 
 def _parse_obj(raw: str) -> Any:
@@ -201,6 +391,10 @@ async def classify_feedback(
         toward=_as_list(obj.get("toward")),
         away=_as_list(obj.get("away")),
         target_negative=_as_list(obj.get("target_negative")),
+        # Parsed unconditionally, not behind the flag. With the legacy prompt every entry is a bare
+        # string, so this yields the soft tier for every term — which is exactly what the flag-off
+        # path wants anyway, and it means the two paths differ ONLY in what the model was asked.
+        weights={**_as_weighted(obj.get("toward"), 1.0), **_as_weighted(obj.get("away"), -1.0)},
         raw=obj,
     )
 
@@ -358,6 +552,187 @@ def _clean_bucket(raw: Any) -> dict[str, int]:
     return out
 
 
+def _utc_now_iso() -> str:
+    """Timestamp for a score write — the decay input (Step 5). UTC and ISO-8601 so it round-trips
+    through JSONB and sorts lexicographically, which is what `_clean_scores` relies on to keep the
+    latest of two colliding timestamps."""
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat()
+
+
+# R3 Pass E §3, Step 5 — DECAY. Scores fade toward zero when no new signal arrives on that target.
+# "Halve every 8 weeks of inactivity" (CD), so this is a true exponential half-life rather than the
+# linear-per-day curve `closet/confidence.decay` uses. The SHAPE is copied from there deliberately:
+# a pure function applied at READ time, never a destructive mutation on a schedule. There is no
+# background job infrastructure, and mutating on rebuild would compound — two rebuilds in one
+# session would decay twice for zero elapsed time.
+SCORE_HALF_LIFE_DAYS = 56.0
+
+# Below this magnitude a decayed score is treated as gone, so a target that has faded to noise stops
+# appearing in the ledger's effective read at all. Without a cutoff a score asymptotes toward zero
+# forever and a six-month-old tap keeps a brand fractionally tilted for the life of the account.
+SCORE_EPSILON = 0.25
+
+
+def decay_score(entry: Any, *, now: Any = None) -> float:
+    """A score entry's EFFECTIVE value: its stored magnitude, faded by time since the last signal.
+
+    Pure and deterministic given (entry, now). Returns 0.0 for a missing entry, a missing timestamp
+    (a migrated legacy signal — never stamped, so nothing to measure elapsed time from, and it reads
+    UNDECAYED exactly as `closet/confidence.decay` treats a NULL `last_referenced_at`), or a decayed
+    magnitude below SCORE_EPSILON.
+
+    Clock skew is clamped to zero elapsed rather than allowed to AMPLIFY a score, which is what a
+    negative elapsed time would do through the exponential.
+    """
+    if not isinstance(entry, dict):
+        return 0.0
+    try:
+        score = float(entry.get("score") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not score:
+        return 0.0
+    ts = entry.get("ts")
+    if not ts or _decay_disabled():
+        return score
+    days = _days_since(ts, now=now)
+    if days is None:
+        return score
+    faded = score * (0.5 ** (days / SCORE_HALF_LIFE_DAYS))
+    return 0.0 if abs(faded) < SCORE_EPSILON else round(faded, 4)
+
+
+def _decay_disabled() -> bool:
+    """Determinism switch, same precedent and same reason as `reasoner`'s OFFLINE_DISABLE_DECAY.
+
+    Validation is 5-runs-averaged. Read-time decay makes feed output a function of the wall clock,
+    so two runs minutes apart would differ by a hair and a comparison arm run tomorrow would differ
+    by more — which is unreproducible in exactly the metric the protocol averages to stabilise."""
+    import utils.config as config
+
+    return bool(getattr(config, "EURA_MART_DISABLE_SCORE_DECAY", False))
+
+
+def _days_since(ts: Any, *, now: Any = None) -> float | None:
+    """Days elapsed since an ISO-8601 stamp, or None if it cannot be read. Never raises into a sort
+    key: an unparseable timestamp means "do not decay", never "drop the signal"."""
+    from datetime import datetime, timezone
+
+    try:
+        then = datetime.fromisoformat(str(ts))
+    except (TypeError, ValueError):
+        return None
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    return max(0.0, (current - then).total_seconds() / 86400.0)
+
+
+def _latest_ts(a: Any, b: Any) -> Any:
+    """The later of two ISO-8601 stamps, comparing INSTANTS rather than strings.
+
+    A lexicographic compare is right only while every writer emits the same UTC offset, and this
+    runs inside `_clean_scores`, an external-input boundary hydrating a DB blob. Two stamps for the
+    same instant written at different offsets ("...T00:00:00+00:00" and "...T20:00:00-05:00") sort
+    in the wrong order as strings, and the loser's timestamp becomes the decay clock — a stale one,
+    so the score fades faster than the user's last signal warrants. Falls back to whichever value
+    parses when the other does not."""
+    from datetime import datetime, timezone
+
+    def _dt(v: Any):
+        try:
+            d = datetime.fromisoformat(str(v))
+        except (TypeError, ValueError):
+            return None
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+    da, db = _dt(a), _dt(b)
+    if da is None and db is None:
+        # Neither is a usable instant. Return None rather than passing the garbage through: this
+        # value is PERSISTED, and a null already means "undecayed" unambiguously, where a stored
+        # "not-a-date" means the same thing only by accident of `_days_since` failing to parse it.
+        return None
+    if da is None:
+        return b
+    if db is None:
+        return a
+    return b if db > da else a
+
+
+def _clean_scores(raw: Any) -> dict[str, dict[str, Any]]:
+    """Sanitize a CONTINUOUS score bucket coming back from persistence.
+
+    Sibling of `_clean_bucket`, and separate from it for one reason that would otherwise bite
+    silently: `_clean_bucket` coerces with `int(v)`, so a float score round-tripping through it
+    would be TRUNCATED — -0.5 to 0, and a passive-interest signal would vanish on the first
+    reload while looking like it was never written.
+
+    Keys are NOT `_clean_term`'d: a score key is a resolved brand slug or a graph taste tag, both
+    already canonical and both lowercase by construction. Running the display normalizer over them
+    would preserve case and re-open the write/read mismatch this model exists to close.
+
+    Colliding keys SUM their scores (same argument as `_clean_bucket`), and keep the LATEST
+    timestamp, because the timestamp drives decay and the freshest signal is the one that should
+    reset it. Scores are floored on read as well as on write — `load_state` is an external-input
+    boundary and must defend itself regardless of what wrote the row.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for k, v in (raw or {}).items():
+        key = str(k or "").strip().lower()
+        if not key:
+            continue
+        if isinstance(v, dict):
+            raw_score, ts = v.get("score"), v.get("ts")
+        else:  # a bare number — tolerate it rather than drop a real signal
+            raw_score, ts = v, None
+        try:
+            score = float(raw_score)
+        except (TypeError, ValueError):
+            continue
+        if score != score or score in (float("inf"), float("-inf")):  # NaN / inf
+            continue
+        prev = out.get(key)
+        total = (prev["score"] if prev else 0.0) + score
+        keep_ts = _latest_ts(prev.get("ts") if prev else None, ts)
+        out[key] = {"score": max(SCORE_FLOOR, round(total, 4)), "ts": str(keep_ts) if keep_ts else None}
+    return out
+
+
+def _score_targets(term: Any) -> list[tuple[str, str]]:
+    """Route one ledger term to the score channel(s) it belongs in: [(kind, key), ...].
+
+    Three outcomes, in priority order:
+      brand -> [("brand", slug)]    the term names a graph brand
+      tag   -> [("tag", t), ...]    the term resolves to graph taste directions (possibly SEVERAL —
+                                    "rugged workwear" is {outdoor, workwear}, and a lane signal is
+                                    meant to reach every brand in the lane)
+      text  -> []                   neither. The caller keeps it in the legacy text bucket, which
+                                    still feeds the need-gen prompt — the one channel that works on
+                                    raw language and the reason an unroutable term is not a loss.
+
+    Brand is checked FIRST because the two vocabularies overlap: a brand whose name contains a tag
+    word would otherwise be read as a lane. There is no brand in the graph today for which this
+    fires, but the ordering is the invariant, not the current data.
+    """
+    from services.fashion.brand_graph import brand_slug
+    from services.mart.harness.brand_gate import _parse_taste
+
+    t = _clean_term(term)
+    if not t:
+        return []
+    slug = brand_slug(t)
+    if slug:
+        return [("brand", slug)]
+    tags = _parse_taste(t)
+    if tags:
+        return [("tag", str(x)) for x in sorted(tags)]
+    return []
+
+
 def _clean_terms(raw: Any) -> list[str]:
     """Sanitize a list-shaped ledger (hard_rejections), preserving order and de-duping."""
     out: list[str] = []
@@ -450,6 +825,11 @@ class Mart:
         judge_fn: Any = None,
         link_resolver: Any = None,
         use_vision: bool = True,
+        # R3 Pass E Step 7: per-candidate diagnostics into `standalone_diag.per_need`. OFF by
+        # default and deliberately so — the blend is persisted to `users.mart_state`, and this is
+        # the only UNBOUNDED part of the row. Opt-in for the validation harness, which needs the
+        # candidate array to measure a liked brand's RANK rather than its bare appearance.
+        diagnostics: bool = False,
         vision_fn: Any = None,
     ) -> None:
         self.profile = dict(profile)
@@ -471,6 +851,7 @@ class Mart:
         self.judge_fn = judge_fn
         self.link_resolver = link_resolver
         self.use_vision = use_vision
+        self.diagnostics = diagnostics
         self.vision_fn = vision_fn
 
         # --- local sim STATE the signals reshape (persistence-agnostic) -----
@@ -478,6 +859,13 @@ class Mart:
         self.away: dict[str, int] = {}  # soft de-emphasis (feedback away) -> promotes at threshold
         self.hard_rejections: list[str] = []  # explicit/typed-specific negatives -> immediate avoid
         self.interest: dict[str, int] = {}  # implicit taps -> nudges once accumulated
+        # R3 Pass E — the CONTINUOUS score ledger, which is what the rerank actually reads.
+        # `{target: {"score": float, "ts": iso8601}}`, keyed by resolved brand SLUG / graph taste
+        # TAG (never a display string — see `_score_targets`). The integer buckets above are
+        # written in parallel for one release so the ten files pinning the `mart_signals()` list
+        # contract keep passing; they are the legacy prompt channel, not the retrieval channel.
+        self.brand_scores: dict[str, dict[str, Any]] = {}
+        self.tag_scores: dict[str, dict[str, Any]] = {}
         self.saved_collection: list[dict[str, Any]] = []  # explicit-positive items, persistent
         self.history: list[dict[str, Any]] = []  # interaction log (drives the activity panel)
         # no-repeat windowing (CD #229): per-drop standalone ids (the L2 window substrate) +
@@ -499,6 +887,35 @@ class Mart:
         self.turn: int = 0
         if state:
             self.load_state(state)
+        self._seed_declared_rejections()
+
+    def _seed_declared_rejections(self) -> None:
+        """R3 Pass E (CD ruling R-B): onboarding rejections take the ELIMINATION level.
+
+        `profile["rejections"]` are explicit, pre-interaction declarations — the stated equivalent
+        of "don't show me any more X" — so they seed at W_ELIMINATION rather than accumulating.
+
+        SEEDS ONLY TARGETS THAT HAVE NO SCORE YET, and that is load-bearing rather than an
+        optimisation. This runs after `load_state` on EVERY construction, so an unconditional
+        assign would re-stamp -10 on every session open and silently wipe any correction the user
+        had since made: declare "trendy" at onboarding, say "actually, more trendy" twice, reopen
+        the app, and the ledger is back at -10 as if they had never spoken. That breaks §1's "no
+        signal at any magnitude is irreversible" through the back door — the countervailing signal
+        lands, persists, and is then overwritten by a declaration made once, long ago.
+
+        Presence is the right test rather than a "seeded" flag: once the term has a score, the
+        ledger is the live record of what the user thinks, and this function's job is done.
+
+        The existing word-bounded post-fetch drop (`engine._apply_taste_sourcing`, fed by
+        `mart_signals()["drop_exact"]`) STAYS as the backstop, and is not redundant: it carries the
+        rejection-lexicon expansion — "fast fashion" fans out to sixteen retailer names — which the
+        score path has no equivalent for, because those sixteen are not graph brands.
+        """
+        for term in self.profile.get("rejections") or []:
+            for kind, key in _score_targets(term):
+                bucket = self.brand_scores if kind == "brand" else self.tag_scores
+                if key not in bucket:
+                    bucket[key] = {"score": W_ELIMINATION, "ts": None}
 
     # -- persistence seam ---------------------------------------------------
 
@@ -521,6 +938,20 @@ class Mart:
         self.away = _clean_bucket(state.get("away"))
         self.hard_rejections = _clean_terms(state.get("hard_rejections"))
         self.interest = _clean_bucket(state.get("interest"))
+        # R3 Pass E — the continuous ledger. ABSENT on any blob written before this change, which
+        # is the migration: derive it from the integer buckets at the gesture weight (±1 each,
+        # which is exactly what those counts meant) rather than shipping a migration script for a
+        # column that does not exist. Same absent-key-tolerant pattern `disliked_keys` established.
+        #
+        # The derived scores carry NO timestamp: they were never stamped, and inventing `now` would
+        # make every legacy signal look freshly-expressed and reset a decay clock it never started.
+        # A null `ts` reads as undecayed, matching `closet/confidence.decay`'s NULL handling.
+        if "brand_scores" in state or "tag_scores" in state:
+            self.brand_scores = _clean_scores(state.get("brand_scores"))
+            self.tag_scores = _clean_scores(state.get("tag_scores"))
+        else:
+            self.brand_scores, self.tag_scores = {}, {}
+            self._migrate_legacy_scores()
         self.saved_collection = list(state.get("saved") or [])
         self.history = list(state.get("history") or [])
         self.drops_shown = [[list(k) for k in d] for d in (state.get("drops_shown") or [])]
@@ -541,6 +972,31 @@ class Mart:
         if "dirty" in state:
             self.dirty = bool(state.get("dirty"))
 
+    def _migrate_legacy_scores(self) -> None:
+        """Derive the continuous ledger from a pre-Pass-E integer ledger.
+
+        `toward` count n -> +n * W_GESTURE, `away` count n -> -n * W_GESTURE, `hard_rejections`
+        -> the elimination level (they were already the "immediate avoid" bucket, and a declared
+        rejection is an explicit statement, not an accumulated lean).
+
+        Terms that route to neither a brand nor a tag are simply not carried — they stay in the
+        integer buckets, which still feed the need-gen prompt. Migration is deliberately quiet
+        about those: unlike a live signal write, an unroutable LEGACY term is expected in bulk
+        (the buckets hold free text like "nothing flashy") and warning per term would bury the
+        one warning that matters.
+        """
+        for term, n in (self.toward or {}).items():
+            self._score(term, W_GESTURE * int(n or 0), _quiet=True)
+        for term, n in (self.away or {}).items():
+            self._score(term, -W_GESTURE * int(n or 0), _quiet=True)
+        for term in self.hard_rejections or []:
+            self._score(term, W_ELIMINATION, assign=True, _quiet=True)
+        # Strip the timestamps the writes just stamped: these signals were expressed at an unknown
+        # past time, and a fresh `ts` would tell the decay pass they are brand new.
+        for bucket in (self.brand_scores, self.tag_scores):
+            for v in bucket.values():
+                v["ts"] = None
+
     # -- ledger writes ------------------------------------------------------
 
     def _bump(self, bucket: dict[str, int], term: Any) -> str:
@@ -554,6 +1010,49 @@ class Mart:
             return ""
         bucket[t] = bucket.get(t, 0) + 1
         return t
+
+    def _score(self, term: Any, delta: float, *, assign: bool = False, _quiet: bool = False) -> list[tuple[str, str]]:
+        """The ONE way a continuous score is written (R3 Pass E). Returns the targets it landed on.
+
+        Routes `term` through `_score_targets` to a brand slug or one-or-more graph taste tags,
+        then ADDS `delta` — or ASSIGNS it when `assign=True`, which is how elimination works. A
+        lane term hits every tag it resolves to, because a lane signal is meant to reach every
+        brand in that lane.
+
+        AN OFF-GRAPH BRAND WRITE IS LOGGED, NOT SILENT. `_score_targets` returns [] for a term that
+        is neither a graph brand nor a taste tag, and the score is dropped — brand targets are
+        confined to the 105 graph slugs so an unbounded positive cannot attach to a retailer or to
+        an adjective ("Huckberry", "Waxed"). But a dropped signal that says nothing is the exact
+        silent-zero class this pass keeps finding, so it warns with the term and the lost delta.
+        This is live today, not hypothetical: Alex Mill ships in the local Shopify index and has no
+        graph record, so "I love Alex Mill" lands here.
+
+        Floors at SCORE_FLOOR. No ceiling on the positive side — the sort reads a BOUNDED
+        PROJECTION of this value (engine `_taste_tier`), so the ledger can stay honest about
+        accumulated evidence without letting one heavily-liked brand monopolize a feed.
+        """
+        targets = _score_targets(term)
+        if not targets:
+            t = _clean_term(term)
+            if t and not _quiet:
+                logger.warning(
+                    "mart: signal %+.1f on %r resolved to no brand slug and no taste tag — dropped "
+                    "(off-graph brand or unauthored aesthetic; the term still reaches the need-gen prompt)",
+                    delta,
+                    t[:60],
+                )
+            return []
+        now = _utc_now_iso()
+        for kind, key in targets:
+            bucket = self.brand_scores if kind == "brand" else self.tag_scores
+            base = 0.0 if assign else float((bucket.get(key) or {}).get("score") or 0.0)
+            bucket[key] = {"score": max(SCORE_FLOOR, round(base + delta, 4)), "ts": now}
+        return targets
+
+    def score_for(self, kind: str, key: str, *, now: Any = None) -> float:
+        """Read one target's DECAYED score. The read seam."""
+        bucket = self.brand_scores if kind == "brand" else self.tag_scores
+        return decay_score(bucket.get(str(key).strip().lower()), now=now)
 
     # -- state projection ---------------------------------------------------
 
@@ -603,6 +1102,9 @@ class Mart:
         # `toward` (+ accumulated interest) BOOST + prefer the graph. need_generator stamps
         # these onto each Need's user_context so the engine's graph_prefer stage can read them.
         prof["mart_signals"] = self.mart_signals()
+        # R3 Pass E — the continuous ledger, carried alongside the list-shaped signals. This is what
+        # the post-fetch rerank actually sorts on; `mart_signals` remains the prompt + look channel.
+        prof["mart_scores"] = self.mart_scores()
         return prof
 
     def mart_signals(self) -> dict[str, list[str]]:
@@ -634,6 +1136,28 @@ class Mart:
             "away": _dedup(list(self.away)),
             "drop": _dedup(list(self.hard_rejections)),
             "drop_exact": _dedup(declared),
+        }
+
+    def mart_scores(self) -> dict[str, dict[str, float]]:
+        """The CONTINUOUS ledger as the rerank contract (R3 Pass E) — `{"brand": {...}, "tag": {...}}`.
+
+        A SEPARATE channel from `mart_signals()` rather than two more keys on it, for a reason the
+        existing guard test states: `set(mart_signals) <= SIGNAL_KEYS` exists so a new signal class
+        cannot be added without the look path being taught to read it. That guard is right, and the
+        honest answer here is that scores are a different SHAPE (target -> float, keyed on resolved
+        slugs) from the four list-of-free-text buckets, not a fifth bucket. Ten test files pin the
+        list contract; widening it would break them for no gain.
+
+        Flattened to bare floats — the timestamps are the decay input and stay in the ledger, so a
+        consumer cannot accidentally sort or compare on them.
+
+        DECAYED at read time (Step 5), and emitted only where the decayed magnitude still clears
+        SCORE_EPSILON — so a faded target simply stops appearing rather than shipping a ~0.0 that
+        every consumer would then have to know to ignore.
+        """
+        return {
+            "brand": {k: s for k, v in self.brand_scores.items() if (s := decay_score(v))},
+            "tag": {k: s for k, v in self.tag_scores.items() if (s := decay_score(v))},
         }
 
     def state_view(self) -> dict[str, Any]:
@@ -674,6 +1198,11 @@ class Mart:
                 "away": dict(self.away),
                 "hard_rejections": list(self.hard_rejections),
                 "interest": dict(self.interest),
+                # R3 Pass E — the continuous ledger. Written alongside the integer buckets for one
+                # release; `load_state` derives them from toward/away when absent, so a blob
+                # written before this change hydrates without a migration script.
+                "brand_scores": {k: dict(v) for k, v in self.brand_scores.items()},
+                "tag_scores": {k: dict(v) for k, v in self.tag_scores.items()},
                 "saved": list(self.saved_collection),
                 "history": list(self.history),
                 "drops_shown": [[list(k) for k in d] for d in self.drops_shown],
@@ -803,6 +1332,7 @@ class Mart:
             judge_fn=self.judge_fn,
             link_resolver=self.link_resolver,
             use_vision=self.use_vision,
+            diagnostics=self.diagnostics,
             vision_fn=self.vision_fn,
         )
         self.dirty = False
@@ -940,12 +1470,25 @@ class Mart:
         await self.ensure_feed()  # need the feed for brand context + a v0 for the delta
         self.turn += 1
         fb = await classify_feedback(message, feed=self.feed, completer=self.feedback_completer)
+        # R3 Pass E: typed feedback carries MAGNITUDE, and the magnitude is what makes spoken
+        # language outrank taps without a priority rule.
+        #
+        # `fb.weights` is the parsed strength; a term missing from it takes the SOFT tier, which is
+        # the whole flag-off path and also the safety net for any term the model returned without a
+        # strength. An `eliminate` ASSIGNS rather than adds — "I said never" is not "ten small
+        # dislikes", and assignment is what makes ten-likes-immunity structurally impossible.
         for t in fb.toward:
             self._bump(self.toward, t)
+            self._score(t, fb.weights.get(t, W_SOFT))
         for t in fb.away:
             self._bump(self.away, t)
+            w = fb.weights.get(t, -W_SOFT)
+            self._score(t, w, assign=w <= W_ELIMINATION)
         for t in fb.target_negative:
             self._add_hard_rejection(t)
+            # A typed SPECIFIC negative is the existing "immediate avoid" bucket — explicit
+            # language, not an accumulated lean — so it takes the elimination level by ASSIGNMENT.
+            self._score(t, W_ELIMINATION, assign=True)
         reply = _feedback_reply(fb.toward, fb.away + fb.target_negative)
         return await self._commit_turn(
             {"turn": self.turn, "kind": "feedback", "message": message, "reply": reply}, regen_now=regen_now
@@ -1015,6 +1558,10 @@ class Mart:
             # re-suggested). Removal without the boost would just quiet the feed — backwards.
             for t in terms:
                 self._bump(self.toward, t)
+                # R3 Pass E §7 — a card gesture writes BOTH: the score delta AND the item action.
+                # Gentle per tap (W_GESTURE), meaningful at 3, and it COMPOUNDS, which is the point:
+                # three likes on one brand is a soft preference expressed through action.
+                self._score(t, W_GESTURE)
             self._add_saved(payload)
             reply = f"Saved — more {ref_label} like this." if terms else "Saved."
             return await self._commit_turn(
@@ -1041,7 +1588,17 @@ class Mart:
             # in Pass D, and case (ii) has never been observed firing. `_note_unpinnable` makes a
             # first occurrence visible instead of silent, which is what makes the ruling cheap to
             # revisit if it ever does.
+            #
+            # R3 Pass E §7/§9 changes ONE half of this and CD reconciled it explicitly: a card
+            # dislike now also writes -W_GESTURE to the BRAND SCORE. D3 still holds because D3
+            # forbids a brand-level BLOCK, and a score delta is not a block — one tap is -1 against
+            # a -8 drop threshold, so eight independent dislikes are needed before a brand stops
+            # shipping, and any positive lifts it straight back. The integer `away` bucket is
+            # deliberately NOT written here: that bucket is the legacy prompt channel, where a
+            # single tap would promote to a hard AVOID line at PROMOTE_THRESHOLD=2.
             if _kind == "item" and self._add_disliked(payload):
+                for t in terms:
+                    self._score(t, -W_GESTURE)
                 reply = "Got it — I won't show that one again."
             elif _kind == "item":
                 self._note_unpinnable(payload)
@@ -1053,6 +1610,10 @@ class Mart:
                 # again" failure (CD #229 D3).
                 for t in terms:
                     self._bump(self.away, t)
+                    # A look dislike deposits TWO terms — taste_lane and palette. `_score_targets`
+                    # routes each on its own merits: the lane resolves to graph tags, the palette
+                    # ("muted earthy tones") resolves to neither and stays a prompt-only term.
+                    self._score(t, -W_GESTURE)
                 reply = f"Got it, easing off {ref_label}." if terms else "Got it."
             return await self._commit_turn(
                 {
@@ -1073,6 +1634,15 @@ class Mart:
             interest_terms = [str(payload["category"])]
         for t in interest_terms:
             self._bump(self.interest, t)
+            # R3 Pass E: W_INTEREST (+0.5), so two taps ≈ one like — the equivalence CD asked for,
+            # reached by accumulation rather than by a threshold gate.
+            #
+            # The ruling said "+0.5 on brand"; this writes the CATEGORY term above, because routing
+            # it to brand would silently reverse CD #207 P1-B ("a tap signals the GARMENT CATEGORY,
+            # not the retailer — the source is the least useful dimension"), which is still live
+            # policy. Contested back to CD; if brand was intended, P1-B has to be superseded by name
+            # and this line moves to `terms` instead of `interest_terms`.
+            self._score(t, W_INTEREST)
         turn = {
             "turn": self.turn,
             "kind": "interest",

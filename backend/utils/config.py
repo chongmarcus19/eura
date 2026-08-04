@@ -431,3 +431,44 @@ EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))
 # NEVER hang unbounded (defense in depth over the SerpAPI per-request timeout). Read in
 # MiraController._fire_shop_search.
 EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))
+
+# EURA_MART_MAGNITUDE_CLASSIFIER (R3 Pass E, Step 4): parse the STRENGTH of typed mart feedback,
+# not just its direction, so the magnitude ladder has an input.
+#
+# The shipped classifier cuts on direction and SCOPE only. Absoluteness is collapsed into the soft
+# bucket by the prompt itself — its literal example maps "stop showing me Nike" to `away`, the
+# bucket its own next clause calls "a soft dial-down". So "less Nike" and "never show me Nike
+# again" produce byte-identical state today. That is the gap Section 2's ladder exists to close.
+#
+# DEFAULT ON since Marcus's ruling on the four boundary judgements (board id 8): a hedge makes
+# "a bit too flashy" soft; absolute language about an ATTRIBUTE still earns -10 and expresses as a
+# hard demote because only brand targets can cross the drop threshold (G9); positives cap at
+# `strong`; and an unsure call defaults to `strong`, never `eliminate`.
+#
+# It stayed off through review because a mis-parse at the elimination tier removes a brand from the
+# feed off one sentence — and the review earned its keep: the first prompt named the middle tier
+# after the sign axis and INVERTED "a little less denim would be good" into a positive.
+#
+# Set to 0/false for an instant revert. OFF => every typed term takes the SOFT tier, which is a
+# coherent state rather than a broken one: still 3x a card tap, and nothing can be eliminated by
+# language.
+EURA_MART_MAGNITUDE_CLASSIFIER = os.getenv("EURA_MART_MAGNITUDE_CLASSIFIER", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+# EURA_MART_DISABLE_SCORE_DECAY (R3 Pass E, Step 5): pin score decay OFF so a run is not a function
+# of the wall clock. Same precedent and same reason as the reasoner's OFFLINE_DISABLE_DECAY.
+#
+# Validation is 5-runs-averaged. Read-time decay makes feed output clock-dependent, so two runs
+# minutes apart differ by a hair and a comparison arm taken tomorrow differs by more — unreproducible
+# in exactly the metric the protocol averages to stabilise. DEFAULT OFF (decay is live); set it on
+# for offline comparison runs and frozen-fixture replays.
+EURA_MART_DISABLE_SCORE_DECAY = os.getenv("EURA_MART_DISABLE_SCORE_DECAY", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)

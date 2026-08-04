@@ -263,13 +263,25 @@ def _backfill(
          again — so the slot correctly falls through to a different-garment tier-2 reserve, or
          the feed ships short. That is the intended cost of the garment cap, not a bug.
       2. any other reserve — a covered need's runner-up (CD's spec option (a)).
-      3. LAST RESORT: re-admit a brand-capped item, ignoring the cap. CD: a 3rd item of one
-         brand beats shipping short.
-    Tiers 1-2 honor the brand cap; every tier honors dedup / the no-repeat window / the
-    per-category cap / the per-garment cap. The GARMENT cap is never relaxed, not even by tier 3
-    — re-admitting a duplicate garment is exactly what it exists to prevent. Off by default
-    (`enabled`) — direct callers of assemble_blend keep the delete-the-slot semantics their
-    tests pin."""
+      3. LAST RESORT: a deferred item that is NOT over the brand cap.
+    Every tier honors dedup / the no-repeat window / the per-category cap / the per-garment cap.
+    Off by default (`enabled`) — direct callers of assemble_blend keep the delete-the-slot
+    semantics their tests pin.
+
+    R3 PASS E — THE BRAND CAP IS NOW HARD IN TIER 3 TOO (Marcus, board id 10, option A).
+    Tier 3 used to pass `enforce_brand=False` on the rule "a 3rd item of one brand beats shipping
+    short". Measured under the continuous score model, that rule inverted: a brand carrying a
+    positive taste score wins the TOP slot of every need, so each need's reserves are that same
+    brand, the main pass hits `max_per_brand` and defers the rest, and tier 3 then re-admitted
+    exactly what the cap had just excluded. Over 9 drops with three card likes on one brand, 6
+    exceeded the cap and tier 3 had fired in 6 of those 6 — peak 4 of 7 slots, 57% of the feed,
+    from three taps. The cap was not bounding the monopoly; it was CREATING the deferred pool the
+    monopoly refilled from.
+
+    So the feed now ships SHORT instead. That is the M1 semantics this system already ratified —
+    shipping short is an accepted state when the alternative is shipping something the user did not
+    ask for — and a 4-of-7 single-brand feed is that. Tier 3 still exists and still does its
+    original job for items deferred by anything OTHER than the brand cap."""
     if not enabled or len(chosen) >= standalone_count:
         return {}
 
@@ -328,7 +340,8 @@ def _backfill(
     for it in sorted(deferred, key=_reserve_rank):  # tier 3
         if len(chosen) >= standalone_count:
             break
-        if _admit(it, enforce_brand=False):
+        # `enforce_brand=True` — the Pass E change. See the docstring: this used to be False.
+        if _admit(it, enforce_brand=True):
             _take(it)
             took["deferred"] += 1
     return {k: v for k, v in took.items() if v}
@@ -722,6 +735,13 @@ async def build_blended_feed(
         # and folding a sometimes-present block inside it would force either a fabricated zero
         # or a ragged shape on the one structure whose regularity is the point.
         **({"shopify_local": standalone["shopify_local"]} if standalone.get("shopify_local") else {}),
+        # R3 Pass E (C1) — carried up UNCHANGED from build_feed, same conditional contract as
+        # `shopify_local` directly above. Caught by the C1 arc itself: the rollup was wired into
+        # build_feed's meta and this dict is an EXPLICIT KEY LIST, so the blend layer silently
+        # dropped it and every drop rendered `signal_effect` as absent — a clean zero that would
+        # have read as "the fallback never fired" when the truth was "the counter never arrived".
+        # That is the render-nowhere class reproducing itself inside the fix for it.
+        **({"signal_effect": standalone["signal_effect"]} if standalone.get("signal_effect") else {}),
     }
     if blend["thin"]:
         logger.warning(

@@ -58,6 +58,12 @@ class Product:
     product_url: str
     source: str  # raw merchant string from SerpAPI (e.g. "Nike", "nordstrom.com")
     domain: str  # parsed host of product_url (may be the Google Shopping host)
+    # R3 Pass E: the bucketed taste tier this candidate sorted at, stamped by
+    # `_apply_taste_sourcing`. Carried so `feed._rotate_picks` can exempt a strongly-scored brand
+    # from the prior-drop demote — that boolean outranks the engine's whole sort, so without a
+    # stamp the rotation caps the score model at alternating drops. 0 when no scores were present,
+    # which is every non-Mart caller.
+    taste_tier: int = 0
     rating: float | None = None
     reviews: int | None = None
     # Structured attribute chips from Google Shopping (e.g. ["Black", "Cotton"]) — board
@@ -114,6 +120,7 @@ class Product:
             "extensions": self.extensions,
             "immersive_token": self.immersive_token,
             "retailer_url": self.retailer_url,
+            "taste_tier": self.taste_tier,
         }
 
 
@@ -844,6 +851,83 @@ def _drop_trace(
     return out
 
 
+# Score boundaries for the bucketed sort tier. STRONG mirrors mart.SCORE_STRONG and the two are
+# pinned against each other by test — a second definition that drifts is the paired-implementation
+# shape this pass keeps finding. 5.0: one spoken STRONG preference, or five card likes. SINK is the
+# hard-direction level.
+_TIER_STRONG = 5.0
+_TIER_SINK = -5.0
+
+# Mirrors mart.SCORE_DROP_AT. Imported lazily at use rather than at module scope because
+# `harness.mart` imports this module; duplicated as a module constant with a pin in the tests so
+# the two cannot drift silently — the paired-implementation shape this pass keeps finding.
+_SCORE_DROP_AT = -8.0
+
+
+def _score_slug(p: Any) -> str:
+    """The canonical graph slug for a candidate, resolved FOR THIS CALL and never written back.
+
+    Inside the engine `p.brand` is still SerpAPI's raw retailer-as-brand value — `runner.run_spec`
+    only rewrites it via `resolve_brand` AFTER the engine returns. Reading `p.brand` here would look
+    up "Huckberry" instead of "Taylor Stitch" and silently never match, which is the exact
+    write/read mismatch the score ledger has to avoid. Same resolve-for-itself pattern (and same
+    reason) as `_brand_price_min`.
+
+    Resolution must NOT be moved earlier: `classify_source` reads `brand` as a merchant-name signal
+    and the source-quality / legitimacy / scam stages all run before this one, so rewriting the
+    field upstream would change their verdicts for every config.
+
+    Off-graph returns "" — a score can only attach to one of the 105 curated slugs.
+    """
+    from services.fashion.brand_graph import brand_slug
+    from services.mart.harness.brands import resolve_brand
+
+    try:
+        return brand_slug(resolve_brand(p))
+    except Exception:  # a sort key must never raise — an unresolvable brand is simply off-graph
+        return ""
+
+
+def _candidate_score(p: Any, dirs: set[str], brand_scores: dict[str, float], tag_scores: dict[str, float]) -> float:
+    """A candidate's continuous taste score: its brand score plus its lane contribution.
+
+    The lane contribution is the MAX-MAGNITUDE matching tag, NOT the sum. Brands carry 2.42 taste
+    directions on average, so summing would rank on BREADTH — a brand matching three of the user's
+    tags would outscore a brand matching one, three-to-one, for the same single signal. That is the
+    tag-mass defect `lane_purity` exists to fix one layer up, and it must not be reintroduced here.
+    Max-magnitude (rather than plain max) so a strong NEGATIVE lane is not masked by a weak positive.
+    """
+    if not brand_scores and not tag_scores:
+        return 0.0
+    total = brand_scores.get(_score_slug(p), 0.0) if brand_scores else 0.0
+    lane = [tag_scores[t] for t in dirs if t in tag_scores] if tag_scores else []
+    if lane:
+        total += max(lane, key=abs)
+    return total
+
+
+def _taste_tier(score: float, *, fallback: int = 0) -> int:
+    """Bucket a continuous score to the sort's five tiers: {-2, -1, 0, +1, +2}.
+
+    A bounded projection of an unbounded value. The ledger stays honest about accumulated evidence
+    (ten likes really is ten likes) while the SORT reads a value that still ties — which is what
+    keeps SerpAPI relevance alive as the tiebreak and stops one heavily-liked brand taking every
+    need slot.
+
+    `fallback` is the shipped ±1 ternary, used when no score ledger is present at all, so a caller
+    without scores behaves exactly as before.
+    """
+    if not score:
+        return max(-1, min(1, fallback))
+    if score >= _TIER_STRONG:
+        return 2
+    if score > 0:
+        return 1
+    if score <= _TIER_SINK:
+        return -2
+    return -1
+
+
 def _apply_taste_sourcing(
     products: list[Product],
     spec: Any,
@@ -976,7 +1060,43 @@ def _apply_taste_sourcing(
     # sinks fashion-forward items below everything else instead of cutting those brands outright.
     away_tags, away_raw = _resolve_taste_tags([*away, *demote_terms])
 
-    def _key(i: int) -> tuple[bool, int, int, int]:
+    # R3 Pass E — the continuous score ledger. Absent (a plain profile, a frozen A/B config, any
+    # non-Mart caller) -> every candidate scores 0 -> `taste_tier` is 0 -> the tuple below
+    # degenerates to the shipped one and the output is byte-identical.
+    scores = (getattr(spec, "user_context", None) or {}).get("mart_scores") or {}
+    brand_scores = {str(k).strip().lower(): float(v) for k, v in (scores.get("brand") or {}).items()}
+    tag_scores = {str(k).strip().lower(): float(v) for k, v in (scores.get("tag") or {}).items()}
+
+    # R3 Pass E §4 — ELIMINATION. A brand at or below the drop threshold stops shipping.
+    #
+    # BRAND TARGETS ONLY. A tag score can reach -10 too (two hard directions on one lane), and
+    # dropping on it would repeat a measured regression: `trendy` resolves to `fashion-forward`,
+    # and enforcing that tag as a drop cut Todd Snyder, Our Legacy, A.P.C. and Acne Studios from a
+    # quality-first persona. Lanes demote; only a named brand is unambiguous enough to drop.
+    #
+    # NOT A LATCH. The predicate reads the CURRENT score every drop and nothing is persisted as
+    # "blocked", so a later positive lifts the brand back with no special-casing. That is what
+    # keeps §1's "no signal is irreversible" true while still satisfying the acceptance criterion
+    # that an eliminated brand does not appear at all.
+    #
+    # M1 applies unchanged: if this empties a need, the need ships short rather than re-admitting.
+    eliminated = {b for b, s in brand_scores.items() if s <= _SCORE_DROP_AT}
+    if eliminated and products:
+        survivors = [p for p in products if _score_slug(p) not in eliminated]
+        n_cut = len(products) - len(survivors)
+        if counters is not None and n_cut:
+            counters.setdefault("taste_sourcing", {})["eliminated_brands"] = sorted(eliminated)
+            counters["taste_sourcing"]["eliminated_dropped"] = n_cut
+            # Same contract as the rejection floor above: an elimination that empties a need is a
+            # ship-short, and it has to be visible as one rather than as a mystery zero.
+            counters["taste_sourcing"]["floor_fired"] = counters["taste_sourcing"].get("floor_fired") or (not survivors)
+        if n_cut:
+            logger.info("taste_sourcing: eliminated %d candidate(s) from %s", n_cut, sorted(eliminated))
+        products = survivors
+        if not products:
+            return []
+
+    def _key(i: int) -> tuple[int, bool, int, int]:
         p = products[i]
         hay = normalize_tokens(f"{_brand_of(p)} {_title_of(p)} {_src_of(p)}")
         in_graph = False
@@ -985,15 +1105,53 @@ def _apply_taste_sourcing(
             if any(s in hay for s in strings):
                 in_graph = True
                 dirs |= td
+        # The shipped ternary stays as the FLOOR: it is what a user with list-shaped signals and no
+        # scores still gets, and it is what the frozen A/B arms measure.
         taste = 0
         if (dirs & toward_tags) or any(t in hay for t in toward_raw):
             taste += 1
         if (dirs & away_tags) or any(t in hay for t in away_raw):
             taste -= 1  # DEMOTE (dial-down), not dropped — CD #207 D2
-        # graph-first, then on-taste, then clean-retailer-first (CD #210), then stable.
-        return (not in_graph, -taste, _retailer_rank(p, lift=_lift_discount_rank(p, ceiling)), i)
+        tier = _taste_tier(_candidate_score(p, dirs, brand_scores, tag_scores), fallback=taste)
+        # R3 Pass E §6. Taste is now ABOVE graph membership, which is the whole point of the change:
+        # with `not in_graph` first, an in-graph brand with a terrible score still beat every
+        # off-graph candidate, so a demote could not sink a curated brand — measured, on Marcus,
+        # where Filson and Taylor Stitch kept shipping after he asked for less rugged workwear.
+        #
+        # NO `quality_floor` AXIS, deliberately, against the Step 32 sketch. Leading with it puts
+        # retailer quality ABOVE taste, and "retailer quality is a tie-break BELOW taste, not above
+        # it" is ratified and pinned (test_sourcing_taste_outranks_retailer): an on-taste item from
+        # a reseller must still beat an off-taste item from a clean store. It was also redundant —
+        # junk resale is dropped by `_apply_source_quality`, scams and junk marketplaces by
+        # `_apply_legitimacy_filter`, and junk resale again at the whole-feed aggregate in feed.py.
+        # A fourth mechanism that only fires where those three already did, at the cost of a
+        # ratified ordering, is not worth the axis. `_retailer_rank` still sorts below taste.
+        #
+        # The tier is BUCKETED rather than the raw float, and that is load-bearing. `i` (SerpAPI
+        # order) is the ONLY per-candidate relevance signal in the whole selection path — nothing
+        # here filters on garment match. The shipped tuple yields ~36 buckets over <=10 candidates,
+        # so ties are the norm and `i` arbitrates constantly; a near-unique float would make axes
+        # 3-5 dead code and let a +9 brand's marginal listing beat a 0-score exact match, which
+        # `per_need=1` then ships as the need's only item.
+        _tiers[i] = tier
+        return (-tier, not in_graph, _retailer_rank(p, lift=_lift_discount_rank(p, ceiling)), i)
 
-    return [products[i] for i in sorted(range(len(products)), key=_key)]
+    _tiers: dict[int, int] = {}
+    order = sorted(range(len(products)), key=_key)
+    # Carry the tier ONTO the candidate. `feed._rotate_picks` re-sorts this list by the prior-drop
+    # boolean before taking the top pick, and that boolean outranks everything decided here — so a
+    # strongly-scored brand has to be able to identify itself downstream or the rotation silently
+    # caps the score model at alternating drops. Stamped, not recomputed, because the engine is the
+    # only layer that can resolve a candidate's brand slug (see `_score_slug`).
+    for i, tier in _tiers.items():
+        p = products[i]
+        # Both shapes this function accepts: `Product` on the engine path (where `taste_tier` is a
+        # real field with a 0 default), result dicts on the look-resolver path.
+        if isinstance(p, dict):
+            p["taste_tier"] = tier
+        else:
+            p.taste_tier = tier
+    return [products[i] for i in order]
 
 
 def run_spec_through_engine(

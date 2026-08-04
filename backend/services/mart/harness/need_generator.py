@@ -445,6 +445,7 @@ def _coerce_need(
     mart_signals: dict[str, Any] | None = None,
     allowed: frozenset[str] | None = None,
     taste_tags: dict[str, Any] | None = None,
+    mart_scores: dict[str, Any] | None = None,
 ) -> ProductSpec | None:
     """Turn one model object into a ProductSpec Need (no budget yet — resolved later)."""
     query = (d.get("query") or "").strip()
@@ -477,6 +478,11 @@ def _coerce_need(
     # graph_prefer stage can demote `away` / drop rejected / boost `toward` in the RESULTS.
     if mart_signals:
         user_context["mart_signals"] = mart_signals
+    # R3 Pass E: the CONTINUOUS score ledger, the post-fetch rerank's actual sort input.
+    # Conditional for the same reason `taste_tags` is — a profile with no scores produces a
+    # byte-identical `user_context`, so every prior harness measurement is unmoved.
+    if mart_scores:
+        user_context["mart_scores"] = mart_scores
     # R3 Pass D (P-D1, CD review B2). The lane gate's tier-1 input. Without this the dict was
     # THREE FIXED KEYS and no caller could carry pre-resolved tags at all — so every persona
     # landed on tier 2 forever, including the new user-language one, and the forward pin would
@@ -519,6 +525,7 @@ async def generate_needs(
     taste = profile.get("taste_identity") or profile.get("taste") or ""
     owned_brands = _owned_brands_from_owns(profile.get("owns", []), g)
     mart_signals = profile.get("mart_signals")  # CD #207 P0-C — set by Mart.effective_profile()
+    mart_scores = profile.get("mart_scores")  # R3 Pass E — set by Mart.effective_profile()
     allowed = frozenset(_category_pool(profile))  # CD Pass C: the same pool the prompt offered
     # R3 Pass D (P-D1): pre-resolved taste tags, if the profile carries them. In prod they come
     # off users.taste_identity via the closet profile reader; in the harness a persona declares
@@ -530,7 +537,7 @@ async def generate_needs(
     needs = [
         s
         for i, d in enumerate(objs)
-        if (s := _coerce_need(d, gender, taste, owned_brands, i, mart_signals, allowed, taste_tags))
+        if (s := _coerce_need(d, gender, taste, owned_brands, i, mart_signals, allowed, taste_tags, mart_scores))
     ]
     _apply_cold_origin_policy(needs, profile)  # CD Pass B: cold-tier gap->affinity + enhancement gate
     for nd in needs:  # per-category budget, infer-first (CD #66) — NOT from the model

@@ -756,6 +756,48 @@ def _short_line(r: dict[str, Any]) -> str:
             # otherwise indistinguishable from an index that legitimately held nothing.
             shown.append("ERRORS " + ", ".join(local["errors"]))
         bits.append("local {" + ", ".join(_html.escape(s) for s in shown) + "}")
+    # R3 Pass E (C1) — the signal-effect read. Same contract as `coverage` and `local`: rendered
+    # whenever the block is PRESENT, zeros included, because `requeried 0 of 7` is the falsifying
+    # result for the Problem 4 diagnosis and a suppressed zero would be indistinguishable from an
+    # instrument that never ran. That distinction is the entire reason this block exists — the
+    # counters behind it were emitted from the day the fallback was written and rendered NOWHERE,
+    # so the mechanism Pass E Step 0 identified had never once been observed firing.
+    sig = meta.get("signal_effect")
+    if sig is not None:
+        shown = [f"requeried {int(sig.get('requeried') or 0)} of {int(sig.get('needs') or 0)}"]
+        # WHY it re-queried, not just how often. `empty_gated_result` is the prune-triggered case —
+        # the gate emptied the pool and the open web refilled it with no lane filter. `thin_result`
+        # is an ordinary sparse pull. Reading them as one number would attribute routine backfill
+        # to the away prune, which is precisely the misreading this pass is trying to avoid.
+        if sig.get("requery_reasons"):
+            shown.append("why {" + ", ".join(f"{k} {v}" for k, v in sorted(sig["requery_reasons"].items())) + "}")
+        # Needs-reordered over needs-reranked. `graph_prefer` records a BOOL, so this is the
+        # ceiling of what can honestly be said: whether the taste sort moved anything, never by how
+        # much. Printed as a ratio so 0/7 reads as "ran, moved nothing" not "did not run".
+        shown.append(f"reordered {int(sig.get('reordered') or 0)} of {int(sig.get('reranked') or 0)} reranked")
+        if sig.get("scores"):
+            # R3 Pass E Step 6 — the scores the sort actually ran on, strongest first. This is the
+            # WHY behind `reordered`, which is a bool and can only ever say THAT something moved.
+            # Truncated at six because the line is a summary; the full set is on the per-need rows.
+            top = list(sig["scores"].items())[:6]
+            more = len(sig["scores"]) - len(top)
+            body = ", ".join(f"{k} {v:+g}" for k, v in top) + (f", +{more} more" if more > 0 else "")
+            shown.append("scores {" + body + "}")
+        if sig.get("eliminated"):
+            # R3 Pass E. The one signal outcome a reviewer cannot infer from anything else on the
+            # page: a brand that scored past the drop threshold and was removed post-fetch. Named,
+            # because "which brand stopped shipping" is the reviewable fact — and paired with the
+            # candidate count so an elimination that matched nothing is distinguishable from one
+            # that emptied a need.
+            shown.append(
+                "eliminated {" + ", ".join(sig["eliminated"]) + "} -" + str(int(sig.get("eliminated_dropped") or 0))
+            )
+        if sig.get("pool_excluded"):
+            # Brand-level and permanently so: the excluded brands' products were never fetched, so
+            # the candidates this removed cannot be counted at any layer. Named rather than counted
+            # because which brand left the pool is the reviewable fact.
+            shown.append("pool -" + str(len(sig["pool_excluded"])) + " {" + ", ".join(sig["pool_excluded"]) + "}")
+        bits.append("signals {" + ", ".join(_html.escape(s) for s in shown) + "}")
     # STAGE ATTRIBUTION — stays sparse. A reason that did not happen is not a reason, and
     # permanent zeros here would make a full feed read as though four things went wrong.
     if reasons:

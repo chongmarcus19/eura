@@ -130,6 +130,15 @@ observed distribution instead of from precedent.
 """
 
 
+def _brand_slug_of(name: str) -> str:
+    """Local rows carry a canonical `full_name` (brand_config pins it), but the score ledger keys on
+    graph SLUGS — so the two have to be brought into one vocabulary before they can be compared.
+    Delegates to the one resolver rather than re-deriving, per R3 Pass E Ruling 1."""
+    from services.fashion.brand_graph import brand_slug
+
+    return brand_slug(name)
+
+
 def _lane_gate(rows: list[dict[str, Any]], spec: Any, *, trace: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Keep only local rows whose brand's taste_directions overlap the user's taste lane.
 
@@ -179,10 +188,30 @@ def _lane_gate(rows: list[dict[str, Any]], spec: Any, *, trace: dict[str, Any] |
         return rows
 
     bmap = _brand_taste_map()
+    # R3 Pass E (CD ruling R-A): a brand the user has POSITIVELY SCORED is admitted regardless of
+    # tag match. This gate runs pre-injection on a different channel from the score ledger, so
+    # without the check it can silently overrule an explicit signal — the user says "more Drake's",
+    # Drake's resolves to classic/prep, their lane is workwear, and the row is discarded before any
+    # rerank can see it. The positive-signal mirror of keeping the pre-query brand exclusion: a
+    # filter that cannot enforce a preference must not be allowed to contradict one.
+    #
+    # Strictly widening, so a user with no scores gets a byte-identical result.
+    liked = {
+        b
+        for b, s in ((getattr(spec, "user_context", None) or {}).get("mart_scores") or {}).get("brand", {}).items()
+        if float(s or 0.0) > 0
+    }
+
+    def _keep(r: dict[str, Any]) -> bool:
+        name = (r.get("brand") or "").strip().lower()
+        if bmap.get(name, set()) & toward:
+            return True
+        return bool(liked) and _brand_slug_of(name) in liked
+
     # ANY-OF over the tag union (Constraint 1). A user is not one aesthetic, and the per-need
     # taste rerank still sorts within whatever this admits — so a wider gate buys wider supply at
     # the same relevance, not worse relevance.
-    kept = [r for r in rows if (bmap.get((r.get("brand") or "").strip().lower(), set()) & toward)]
+    kept = [r for r in rows if _keep(r)]
     _bump(trace, "lane_gated", len(rows) - len(kept))
     return kept
 
