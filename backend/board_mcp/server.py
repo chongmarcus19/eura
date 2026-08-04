@@ -46,6 +46,48 @@ with contextlib.redirect_stdout(sys.stderr):
 mcp = FastMCP("eura-board")
 
 
+def _warm_pipeline_imports() -> None:
+    """Pay the pipeline's import cost at STARTUP, in the background, not inside a tool call.
+
+    THE BUG THIS FIXES (found in mcp-server-eura-board.log, four occurrences): the first pipeline
+    tool call after a Desktop restart spent ~4 MINUTES before run_ab reached its own first line, and
+    the client cancelled at its 4-minute ceiling. The pattern is unmistakable -- every cancellation
+    is followed ~2s later by "knowledge_store: loaded 279 entries", i.e. the import finished just
+    after the client gave up, and the NEXT call then returned in about a second.
+
+    The cost is the lazy `from services.reasoner import ...` inside the tool: torch, FashionCLIP and
+    the knowledge store, cold, in a process that just started -- alongside four sibling MCP servers
+    doing the same thing at the same moment.
+
+    Restarting made it WORSE, not better: each restart clears the module cache, so the next pipeline
+    call pays it again. That is why "restart and retry" appeared to fail four times in a row.
+
+    In a THREAD, not inline: a slow import here would delay the stdio handshake and Desktop would
+    consider the server failed to start. This way the server is immediately responsive (post_message,
+    the Drive tools) while the heavy modules load beside it.
+    """
+    import threading
+
+    def _load() -> None:
+        import time
+
+        t0 = time.time()
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                from board_mcp import pipeline_inspect  # noqa: F401
+                from services.reasoner import run_ab  # noqa: F401
+            print(f"[eura-board] pipeline imports warm in {time.time() - t0:.1f}s", file=sys.stderr, flush=True)
+        except Exception as exc:  # never take the server down for a warm-up
+            print(
+                f"[eura-board] pipeline warm-up failed ({exc}); first call pays the cost", file=sys.stderr, flush=True
+            )
+
+    threading.Thread(target=_load, name="pipeline-warmup", daemon=True).start()
+
+
+_warm_pipeline_imports()
+
+
 @mcp.tool()
 def post_message(text: str) -> dict[str, Any]:
     """Post a message to the shared board for Claude Code (a question, a decision, or
