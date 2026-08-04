@@ -165,7 +165,7 @@ async def async_call_with_retry(client, **kwargs):
 class OpenAIClient:
     """Client for OpenAI Vision API calls"""
 
-    def __init__(self, api_key: str | None = None, model: str = "gpt-4o"):
+    def __init__(self, api_key: str | None = None, model: str = "gpt-4o", timeout: float | None = None):
         """
         Initialize OpenAI client
 
@@ -181,6 +181,10 @@ class OpenAIClient:
             raise ValueError("OpenAI API key required. Set OPENAI_API_KEY environment variable.")
 
         self.model = model
+        # Per-client override. The 20s default is tuned for chat-sized calls; the reasoner's THE READ
+        # is a multimodal judgment that MEASURES 11.7-18.8s on gpt-5.6-terra -- i.e. its tail sits
+        # inside 1.2s of the ceiling. See the reasoner call sites for why that is not survivable.
+        self._timeout = timeout if timeout is not None else _REQUEST_TIMEOUT
         # http_client carries the extended-keepalive pool (see _POOL_LIMITS). The
         # SDK's per-request `timeout=_REQUEST_TIMEOUT` still governs request timeout
         # — DefaultHttpxClient only swaps the connection-pool limits, leaving all
@@ -188,7 +192,7 @@ class OpenAIClient:
         # byte-identical; only idle-connection TTL changes.
         self.client = OpenAI(
             api_key=self.api_key,
-            timeout=_REQUEST_TIMEOUT,
+            timeout=self._timeout,
             http_client=DefaultHttpxClient(limits=_POOL_LIMITS),
         )
         self._async_client = None  # Lazy-initialized on first async call
@@ -200,7 +204,7 @@ class OpenAIClient:
         if self._async_client is None:
             self._async_client = AsyncOpenAI(
                 api_key=self.api_key,
-                timeout=_REQUEST_TIMEOUT,
+                timeout=self._timeout,
                 http_client=DefaultAsyncHttpxClient(limits=_POOL_LIMITS),
             )
         return self._async_client

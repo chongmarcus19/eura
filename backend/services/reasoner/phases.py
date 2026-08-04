@@ -69,10 +69,24 @@ def _media_type(image_bytes: bytes) -> str:
     return "image/jpeg"
 
 
+# THE REASONER'S OPENAI CALLS NEED A LONGER CEILING THAN CHAT DOES.
+#
+# services.llm's default is 20.0s, tuned for chat-sized calls, with _MAX_RETRIES=3 on top. THE READ
+# on gpt-5.6-terra MEASURES 11.7-18.8s -- its tail sits within ~1.2s of that ceiling, so a slow run
+# does not fail fast, it times out and RETRIES: 20 +1s +20 +2s +20 = ~63s minimum, before the SDK's
+# own retries multiply it further. That reads as a hang, not an error.
+#
+# This is a REGRESSION I SHIPPED WITH TERRA (#505/#506) and did not notice: THE READ used to be
+# Sonnet through AsyncAnthropic(timeout=60.0) a few lines below. Making it provider-agnostic moved
+# it onto the OpenAI path and silently cut its ceiling to a third, under a model whose measured tail
+# does not fit. 90s matches the Anthropic side's intent with headroom for a bad run.
+REASONER_REQUEST_TIMEOUT_S = 90.0
+
+
 async def run_perception(image_bytes: bytes, subject: SubjectBlock) -> tuple[dict[str, Any], PhaseRun]:
     """Phase A — gpt-4o vision. Names what is on the body, taste-blind. Returns (perception, run)."""
     system, user = build_perception_prompt(subject)
-    client = get_openai_client(model=PERCEPTION_MODEL)
+    client = get_openai_client(model=PERCEPTION_MODEL, timeout=REASONER_REQUEST_TIMEOUT_S)
     messages = client._build_vision_messages(user, [image_bytes], system, "auto")
 
     t0 = time.monotonic()
@@ -158,7 +172,7 @@ async def _verdict_via_openai(system: str, user: str, image_bytes: bytes, model:
         )
     messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
 
-    client = get_openai_client(model=model)
+    client = get_openai_client(model=model, timeout=REASONER_REQUEST_TIMEOUT_S)
     t0 = time.monotonic()
 
     # OpenAI's newer models REJECT the parameters the older ones require, and the two families are
