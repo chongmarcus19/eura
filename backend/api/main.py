@@ -211,6 +211,11 @@ async def lifespan(app: FastAPI):
                 # the account-deletion purge Marcus made the retention ruling conditional on) and
                 # frame_hash (which photo, without storing the photo).
                 "057_verdict_artifacts_user_and_frame.sql",
+                # Board #588: adopted must be NULLABLE and written NULL until merge 2 sets it.
+                # Nothing has ever written True, so NOT NULL DEFAULT FALSE made every row assert
+                # "this read was never voiced" — false on most of them, since the fork is primary.
+                # A wrong default is worse than a missing value because it will be believed.
+                "058_verdict_artifacts_adopted_nullable.sql",
             ]
 
             with db.get_connection() as conn:

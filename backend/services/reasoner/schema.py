@@ -379,7 +379,18 @@ class VerdictArtifact:
     frame_hash: str | None = None
     canonical: bool = True
     parent_artifact_id: str | None = None
-    adopted: bool = False
+    # WAS THIS READ EVER SPOKEN TO THE USER? None = NOT YET KNOWN (board #588, migration 058).
+    #
+    # Nothing sets it today: store_artifact is the only writer and the only value it has ever
+    # written is this default. As `False` that made every persisted row assert THE READ WAS NEVER
+    # VOICED — false on most of them, because the fork is the primary path and voices what it
+    # computes. Merge 2's delivery seam is where the real value gets set (True when the voice half
+    # is delivered, False when it is declined); until then the honest state is "we do not know".
+    #
+    # THE RULE, third instance after turn_index and prompt_version: A WRONG DEFAULT IS WORSE THAN A
+    # MISSING VALUE, BECAUSE IT WILL BE BELIEVED — and it is unfixable retroactively once rows
+    # accumulate under it, since nothing distinguishes "declined" from "never asked".
+    adopted: bool | None = None
     perception: PerceptionBlock | None = None
     verdict_block: VerdictBlock | None = None
     situation_block: SituationBlock | None = None  # §5c — occasion-fit, separate from the garment verdict

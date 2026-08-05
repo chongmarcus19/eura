@@ -194,6 +194,60 @@ def test_no_event_loop_is_survivable(monkeypatch):
     rh._persist_verdict_artifact(_artifact(), None)  # no loop, no pending list, no raise
 
 
+def test_adopted_is_unknown_until_something_actually_knows():
+    """Board #588, migration 058. `adopted` answers "was this read ever SPOKEN to the user?" and
+    nothing sets it yet — the delivery seam that will is merge 2's.
+
+    As a `False` default it was not a placeholder, it was an ASSERTION: every persisted row claimed
+    the read was never voiced, on a path where the fork is primary and voices most of what it
+    computes. Wrong, believed, and unfixable retroactively — once rows accumulate, "declined" and
+    "never asked" are indistinguishable.
+
+    So the default is None and the column is nullable. This test exists because the ruling was made
+    at #588 and then LOST: it was one sentence inside a long post, PR #520 shipped without it, and
+    production wrote false rows for a day. A test is what makes a ruling survive the next session.
+    """
+    art = _artifact()
+    assert art.adopted is None, "a value nobody has set must be absent, not False"
+
+    from services.reasoner.schema import artifact_to_dict
+
+    assert artifact_to_dict(art)["adopted"] is None
+
+    captured: dict = {}
+
+    class _Cur:
+        def execute(self, sql, params):
+            # Read the value out by COLUMN NAME rather than by a magic index: the INSERT's column
+            # list is the contract, and a positional assert would survive a reorder while silently
+            # checking a different column.
+            cols = [c.strip() for c in sql.split("(", 1)[1].split(")", 1)[0].split(",")]
+            captured["adopted"] = params[cols.index("adopted")]
+
+    class _Conn:
+        def cursor(self):
+            return _Cur()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class _DB:
+        def get_connection(self):
+            return _Conn()
+
+    from services.reasoner.persistence import store_artifact
+
+    store_artifact(art, db=_DB())
+    assert captured["adopted"] is None, "NULL reaches the column, not False"
+
+    # And the seam CAN still say either thing once it knows — the field is tri-state, not disabled.
+    assert _artifact(adopted=True).adopted is True
+    assert _artifact(adopted=False).adopted is False
+
+
 def test_the_turn_index_is_the_real_one_when_a_turn_is_in_flight(monkeypatch):
     """Was hardcoded 0, which made every row in a session unorderable — and unfixably so, because
     the ordering was never captured. Absent turn record falls back to 0, which honestly means 'no
