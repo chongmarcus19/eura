@@ -176,6 +176,52 @@ def _map_occasion_floor(d: Any) -> OccasionFloor:
     )
 
 
+def apply_floor(situation: SituationBlock, floor: Any, checks: list[Any]) -> SituationBlock:
+    """Fold the floor check into THE ROOM's read (board #581 §2, #591 §2/§4).
+
+    THE FLOOR CAN ONLY TIGHTEN, NEVER LOOSEN. THE ROOM judges more than formality — weather,
+    register, whether a graphic tee reads wrong at a wine bar — and none of that is in the floor.
+    So a floor that passes leaves THE ROOM's verdict exactly as it was, and a floor that fails can
+    raise the grade's severity but never lower it. Anything else would let a narrow formality check
+    overwrite the broader read that has been calibrated since #435.
+
+    THE ORDER OF THE TWO DERIVATIONS MATTERS. Asking is checked FIRST: when the answer genuinely
+    depends on an unresolved question, committing to a grade is the wrong move even if the strict
+    reading fails. That is the defer-and-ask path, and it is the one #467c exists for.
+    """
+    from .floors import is_replacement, should_ask, worst_check
+
+    if floor is None or not checks:
+        return situation
+
+    if should_ask(floor, checks):
+        # An unmet requirement is a CONCRETE thing to ask about, which is what the vague-uncertainty
+        # version never had (#591 §2). hinges_on comes from the floor rather than the model, so the
+        # question names the actual unknown.
+        situation.occasion_fit = "conditional"
+        situation.needs_clarification = True
+        situation.hinges_on = floor.hinges_on or situation.hinges_on or "how formal the setting is"
+        if not situation.clarifying_question:
+            situation.clarifying_question = f"what's the {situation.hinges_on} like?"
+        return situation
+
+    worst = worst_check(checks)
+    if worst is None or worst.passes:
+        return situation
+
+    # FAILS THE FLOOR. Which KIND of failure decides whether the veto survives (#579 §4 / #582):
+    # a disqualifier must be REMOVED so the outfit does not survive the fix -> off, veto intact;
+    # a missing requirement can be ADDED so it does -> borderline, bridgeable.
+    severity = "off" if is_replacement(worst) else "borderline"
+    order = {"on": 0, "conditional": 1, "borderline": 1, "off": 2}
+    if order.get(severity, 0) > order.get(situation.occasion_fit, 0):
+        situation.occasion_fit = severity
+    if not situation.what_clashes:
+        missing = "; ".join(worst.missing) or "; ".join(worst.disqualifiers_present)
+        situation.what_clashes = f"a {worst.bucket.replace('_', ' ')} setting expects {missing}"
+    return situation
+
+
 def _map_breaks(raw: Any) -> list[Break]:
     out: list[Break] = []
     for i, b in enumerate(raw or []):
@@ -469,6 +515,10 @@ class ABResult:
     perception_run: PhaseRun
     verdict_run: PhaseRun
     situation_run: PhaseRun
+    # The resolved floor, carried so the artifact and the x-ray can show WHAT THE OCCASION DEMANDED
+    # alongside what was worn. Defaulted: the taste_fit path and every offline harness build an
+    # ABResult without one.
+    floor: Any = None
 
 
 def _garments_from(subject: SubjectBlock, perception: PerceptionBlock) -> list[GarmentRef]:
@@ -524,17 +574,34 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
         carries 0ms with merged_into naming where its time went. Splitting one measurement into two
         invented halves would put a number in the cost graph that was never taken.
         """
-        perception_d, situation_d, run = await phases.run_observation_room(image_bytes, subject)
+        # STEP 1 RUNS IN FRONT OF THREAD B, NOT BESIDE IT — and that is a correction to my own
+        # amendment at #582. I argued step 1 could sit in the gather because it needs only the
+        # occasion string. True, but step 3 (the checklist) lives INSIDE Thread B's prompt, so
+        # Thread B cannot start until the floor exists. Putting it in the gather would have meant
+        # Thread B ran without the floor it is supposed to check against.
+        #
+        # THE MERGE-1 WIN SURVIVES ANYWAY, because the floor is CACHED ON THE OCCASION STRING.
+        # Warm (every repeat of an occasion, across turns and users): free, Thread B is 4.1s.
+        # Cold: ~1-2s of text-only call in front of a 4.1s Thread B, so ~6s against THE READ's
+        # 8.9s — still inside the shadow, still not the pole. What would NOT survive is putting a
+        # second VISION call back in front of Thread B, which is exactly what merge 1 removed.
+        floor, floor_run = await phases.run_floor(subject.occasion, subject.setting_facts)
+        perception_d, situation_d, floor_checks, run = await phases.run_observation_room(
+            image_bytes, subject, floor=floor
+        )
         if situation_d is None:
             # NO occasion stated -> nothing for the outfit to be wrong FOR, so no room half was
             # asked for. occasion_fit is 'on' STRUCTURALLY: "never wrongly veto an unconstrained
             # turn" does not rest on the model obeying a prompt rule.
             zero = PhaseRun("situation", SITUATION_MODEL, SITUATION_PROMPT_VERSION, 0, 0, 0)
-            return perception_d, run, None, zero
+            return perception_d, run, None, zero, floor, floor_checks
         merged = PhaseRun("situation", run.model, run.prompt_version, 0, 0, 0, merged_into="observation+room")
-        return perception_d, run, situation_d, merged
+        return perception_d, run, situation_d, merged, floor, floor_checks
 
-    (verdict_d, verdict_run), (perception_d, perception_run, situation_d, situation_run) = await asyncio.gather(
+    (
+        (verdict_d, verdict_run),
+        (perception_d, perception_run, situation_d, situation_run, floor, floor_checks),
+    ) = await asyncio.gather(
         phases.run_verdict(image_bytes, subject, None, b_know.prompt_text, verdict_model),
         _thread_b(),
     )
@@ -545,7 +612,10 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
     )
     perception = _map_perception(perception_d)
     verdict = _map_verdict_block(verdict_d, b_know.fired, b_know.considered, b_know.min_score_applied)
-    return ABResult(perception_d, perception, verdict_d, verdict, situation, perception_run, verdict_run, situation_run)
+    situation = apply_floor(situation, floor, floor_checks)
+    return ABResult(
+        perception_d, perception, verdict_d, verdict, situation, perception_run, verdict_run, situation_run, floor
+    )
 
 
 async def rerun_situation_only(cached_ab: ABResult, subject: SubjectBlock) -> ABResult:

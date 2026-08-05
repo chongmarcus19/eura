@@ -86,6 +86,9 @@ SITUATION_MODEL = "claude-sonnet-4-6"  # §5c occasion-fit; runs PARALLEL to B (
 # context_used is the field CD grades the `said` tests on (#566), so this is the one thing to watch
 # in the ROOM matrix. Flipping back is this one line.
 OBSERVATION_ROOM_MODEL = "gpt-4o"
+# STEP 1 runs beside Thread A and Thread B and is cached on the occasion, so it costs no wall
+# clock. Same model as Thread B: this is a knowledge question, not a speed one.
+FLOOR_MODEL = "gpt-4o"
 
 # NO FLAG ON THIS ONE — Marcus's call, reversing the #575 instruction to gate it.
 # The merged path is unconditional. Two live topologies through the layer we are about to
@@ -118,6 +121,9 @@ SITUATION_PROMPT_VERSION = "situation-3"  # + conversation context & context_use
 # last week stays readable. The x-ray's own cache is in-process with a 30-minute TTL, so a restart
 # clears it and there is no stale-topology risk there either.
 OBSERVATION_ROOM_PROMPT_VERSION = "obsroom-1"
+# STEP 1, the floor (board #585). Text-only and cached on the occasion string, so the model choice
+# is about judgement rather than speed — it never sits on the critical path.
+FLOOR_PROMPT_VERSION = "floor-1"
 
 # ---------------------------------------------------------------------------
 # Occasion floor taxonomy (§8). A FLOOR taxonomy, not an occasion taxonomy: a floor exists
@@ -125,6 +131,14 @@ OBSERVATION_ROOM_PROMPT_VERSION = "obsroom-1"
 # (nothing fails an athletic minimum). Widening is a config edit and is ADDITIVE — adding a
 # bucket does not invalidate pass/fail already recorded on persisted artifacts.
 # ---------------------------------------------------------------------------
+#
+# THIS IS THE READ'S SET, AND IT IS NOT THE FLOOR LAYER'S. services/reasoner/floors.py owns a
+# WIDER, ORDERED vocabulary — (casual, business_casual, business_formal, formal) — for the
+# recalibrated floor. The two are separate on purpose: #591 §7 puts THE READ out of scope entirely,
+# so touching this constant would change THE READ's prompt, which is the one layer we validated
+# across #547-#553 and agreed not to disturb. business_formal exists over there because the bank
+# interview sits BETWEEN two buckets here, and having nowhere to put it is part of how the bar came
+# to be free-formed at all (#580).
 FLOOR_BUCKETS: tuple[str, ...] = ("formal", "business_casual", "casual")
 
 # ---------------------------------------------------------------------------

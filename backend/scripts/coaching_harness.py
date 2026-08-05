@@ -35,8 +35,7 @@ from pathlib import Path
 # Allow imports from backend/ when run as a script
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from controller.fsm_session import EuraState  # noqa: E402
-from controller.mira_controller import MiraController  # noqa: E402
+from controller.mira_controller import MiraController
 
 # Suppress noisy library logs during harness runs. Keep our own logs audible.
 logging.basicConfig(level=logging.WARNING, format="%(message)s")

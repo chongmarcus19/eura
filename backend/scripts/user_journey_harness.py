@@ -39,7 +39,6 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv(_backend_root / ".env")
 
 from controller.mira_controller import MiraController  # noqa: E402
-from services.memory.distillation_service import distill_session_async  # noqa: E402
 from services.storage.closet_db import ClosetDatabase  # noqa: E402
 
 logging.basicConfig(level=logging.WARNING, format="%(message)s")

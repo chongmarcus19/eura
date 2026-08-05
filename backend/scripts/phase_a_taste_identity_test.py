@@ -31,7 +31,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 import sys
 import time
@@ -51,7 +50,6 @@ from psycopg2.extras import Json  # noqa: E402
 from controller.mira_controller import MiraController  # noqa: E402
 from services.clothing_taxonomy import classify_clothing_item  # noqa: E402
 from services.storage.closet_db import ClosetDatabase  # noqa: E402
-
 
 # ---------------------------------------------------------------------------
 # Test-user fixtures

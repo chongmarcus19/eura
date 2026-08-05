@@ -18,7 +18,6 @@ Usage:
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import sys
 import time
@@ -149,7 +148,7 @@ async def main():
         gpt = model_results.get("gpt-4o", {})
         gem = model_results.get("gemini-2.5-flash", {})
         if "error" in gpt or "error" in gem:
-            print(f"  ⚠ Error in one or both models. Check above.")
+            print("  ⚠ Error in one or both models. Check above.")
             continue
         score_delta = abs(float(gpt.get("score", 0)) - float(gem.get("score", 0)))
         latency_delta = float(gpt.get("latency_ms", 0)) - float(gem.get("latency_ms", 0))
@@ -158,7 +157,7 @@ async def main():
             f"  Latency: gpt-4o={gpt.get('latency_ms', 0):.0f}ms  gemini={gem.get('latency_ms', 0):.0f}ms  (gpt is {latency_delta:.0f}ms {'slower' if latency_delta > 0 else 'faster'})"
         )
         if score_delta <= 1:
-            print(f"  ✓ Scores within ±1 threshold")
+            print("  ✓ Scores within ±1 threshold")
         else:
             print(f"  ✗ Score delta too large ({score_delta:.1f})")
 

@@ -48,17 +48,18 @@ def _patch(monkeypatch, *, on_verdict=None, on_room=None):
             on_verdict(perception)
         return VERDICT_D, PhaseRun("verdict", "m", "v", 10, 1, 1)
 
-    async def fake_observation_room(image, subject):
+    async def fake_observation_room(image, subject, model=None, floor=None):
         """Thread B, merged (board #571). The room half is asked for ONLY when an occasion was
         stated — which is how the skip branch survives a merge that removed the separate call it
         used to skip."""
         if not subject.occasion:
-            return PERCEPTION_D, None, PhaseRun("perception", "m", "obsroom-1", 10, 1, 1)
+            return PERCEPTION_D, None, [], PhaseRun("perception", "m", "obsroom-1", 10, 1, 1)
         if on_room:
             on_room()
         return (
             PERCEPTION_D,
             SITUATION_D,
+            [],
             PhaseRun("perception", "m", "obsroom-1", 10, 1, 1, merged_into="observation+room"),
         )
 
@@ -103,7 +104,7 @@ def test_observation_and_read_actually_overlap(monkeypatch):
     order: list[str] = []
     started = asyncio.Event()
 
-    async def fake_observation_room(image, subject):
+    async def fake_observation_room(image, subject, model=None, floor=None):
         order.append("observation_start")
         started.set()
         await asyncio.sleep(0)
@@ -111,6 +112,7 @@ def test_observation_and_read_actually_overlap(monkeypatch):
         return (
             PERCEPTION_D,
             SITUATION_D,
+            [],
             PhaseRun("perception", "m", "obsroom-1", 10, 1, 1, merged_into="observation+room"),
         )
 

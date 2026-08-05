@@ -39,7 +39,6 @@ from dotenv import load_dotenv
 load_dotenv(_backend_root / ".env")
 
 import psycopg2
-from psycopg2.extras import RealDictCursor
 
 logging.basicConfig(
     level=logging.INFO,
@@ -146,7 +145,6 @@ async def seed_catalog() -> int:
 async def generate_persona_outfits(persona: dict) -> list[dict]:
     """Generate 3 outfits for a persona from the shared catalog."""
     from methods.generation.inspo import create_inspo_outfits, product_to_generation_item
-    from services.outfit_candidates import discover_candidates
     from services.storage.closet_db import ClosetDatabase
 
     db = ClosetDatabase()

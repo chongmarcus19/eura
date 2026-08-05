@@ -30,6 +30,10 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(_backend_root / ".env")
 
+# Import inspo route module directly, bypassing api/routes/__init__.py
+# which cascades imports for every route's deps (we don't need them).
+import importlib.util  # noqa: E402
+
 import psycopg2  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -37,10 +41,6 @@ from psycopg2.extras import RealDictCursor  # noqa: E402
 
 from api.auth import get_current_user  # noqa: E402
 from utils.config import DATABASE_CONFIG  # noqa: E402
-
-# Import inspo route module directly, bypassing api/routes/__init__.py
-# which cascades imports for every route's deps (we don't need them).
-import importlib.util  # noqa: E402
 
 _inspo_spec = importlib.util.spec_from_file_location(
     "api_routes_inspo",
@@ -410,13 +410,13 @@ async def main() -> int:
         resp = client.post("/inspo/generate", json={"count": 100})
         logger.info(f"  count=100 status: {resp.status_code} (expect 422)")
         if resp.status_code != 422:
-            logger.error(f"  FAIL: count>20 should 422")
+            logger.error("  FAIL: count>20 should 422")
             return 1
 
         resp = client.post("/inspo/generate", json={"count": 0})
         logger.info(f"  count=0 status: {resp.status_code} (expect 422)")
         if resp.status_code != 422:
-            logger.error(f"  FAIL: count<1 should 422")
+            logger.error("  FAIL: count<1 should 422")
             return 1
 
         # ---------------------------------------------------------------

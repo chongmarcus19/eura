@@ -27,6 +27,8 @@ from services.llm.persona_client import PersonaClient
 from .config import (
     FIT_MODEL,
     FIT_PROMPT_VERSION,
+    FLOOR_MODEL,
+    FLOOR_PROMPT_VERSION,
     OBSERVATION_ROOM_MODEL,
     OBSERVATION_ROOM_PROMPT_VERSION,
     PERCEPTION_MODEL,
@@ -39,6 +41,7 @@ from .config import (
 )
 from .prompts import (
     build_fit_prompt,
+    build_floor_prompt,
     build_observation_room_prompt,
     build_perception_prompt,
     build_situation_prompt,
@@ -397,6 +400,126 @@ _CTX_NOTHING_SAID = "none — nothing was said this turn"
 _CTX_NOTHING_RELEVANT = "none — he spoke, but nothing in it bore on the setting"
 
 
+_floor_cache: dict[tuple, Any] = {}
+
+
+async def run_floor(
+    occasion: str | None,
+    setting_facts: dict[str, str] | None = None,
+    model: str | None = None,
+):
+    """STEP 1 — what the occasion DEMANDS. Text-only, no image, no garments (board #581/#585).
+
+    Returns (OccasionFloor | None, PhaseRun | None). None when no occasion was stated: there is no
+    room to have requirements, and inventing one would put a bar behind a turn nobody constrained.
+
+    THE OVERRIDE TIER RUNS FIRST and costs nothing — a founder row beats generation, and at v1 the
+    file is empty so every occasion goes to generation. That is the real shipping path, not a
+    fallback (#585).
+
+    CACHED ON THE OCCASION STRING. Occasions repeat heavily across turns and users, so after the
+    first hit this is free — which is what lets it sit in the gather beside Thread A and Thread B
+    without costing wall clock even on a cold cache, since it only needs the occasion string and
+    that is known before the photo is even compressed.
+
+    WHY THIS CALL IS BLIND. At #580 THE READ graded biz_casul against "interviews where a suit is
+    not explicitly expected" — it read the outfit, inferred a lenient occasion from it, and judged
+    the outfit against that. There is deliberately no image parameter here to pass.
+    """
+    from .floors import FloorSpec, OccasionFloor, find_override, fires
+
+    if not occasion or not occasion.strip():
+        return None, None
+
+    override = find_override(occasion)
+    if override is not None:
+        return override, None
+
+    key = (occasion.strip().lower(), tuple(sorted((setting_facts or {}).items())))
+    if key in _floor_cache:
+        return _floor_cache[key], None  # a cached None means 'no floor for this room'
+
+    system, user = build_floor_prompt(occasion, setting_facts)
+    model = model or FLOOR_MODEL
+    provider = provider_for_model(model)
+    # image_bytes=b"" — the transport attaches nothing, so this is text-only by construction rather
+    # than by a flag someone could flip.
+    if provider == "anthropic":
+        text, latency_ms, tokens_in, tokens_out = await _verdict_via_anthropic(system, user, b"", model)
+    else:
+        text, latency_ms, tokens_in, tokens_out = await _verdict_via_openai(system, user, b"", model)
+
+    try:
+        payload = _parse_json(text)
+    except json.JSONDecodeError:
+        # A floor we cannot parse must not veto the turn: no floor means the layer behaves exactly
+        # as it did before this shipped, which is a known state rather than a new failure.
+        logger.warning("[REASONER_FLOOR] unparseable floor for %r; proceeding without one", occasion)
+        return None, None
+
+    specs = [
+        FloorSpec(
+            bucket=str(s.get("bucket") or "casual"),
+            required=[str(x) for x in (s.get("required") or []) if str(x).strip()],
+            disqualifying=[str(x) for x in (s.get("disqualifying") or []) if str(x).strip()],
+        )
+        for s in (payload.get("plausible") or [])
+        if isinstance(s, dict)
+    ]
+    if not specs:
+        return None, None
+
+    # RULE 5 SAYS hinges_on IS NON-EMPTY IF AND ONLY IF THERE IS MORE THAN ONE ENTRY, and the model
+    # breaks its own contract: "the office" comes back as ONE bucket with hinges_on="workplace
+    # formality" — it named the ambiguity and then resolved it anyway. Left alone, that row claims
+    # an unresolved question while presenting a resolved answer, and should_ask would read the
+    # resolved half and never fire.
+    #
+    # Normalising here makes the row internally consistent rather than inventing the second bucket
+    # the model declined to emit: a single-bucket floor IS resolved, whatever it says alongside.
+    # The gap that leaves — "the office" not triggering the rule-10 ask — is real, measured, and
+    # reported rather than tuned away with an example in the prompt.
+    # (c) — A FLOOR ONLY EXISTS FOR ROOMS WITH A CODE (board #593). Buckets below business_formal
+    # are dropped, and if nothing survives there is NO FLOOR: no checklist enters Thread B's prompt,
+    # no floor_check comes back, no derivation fires, and the prompt for a casual room is
+    # byte-identical to the one that shipped before any of this. That is what makes "a creative room
+    # structurally cannot be failed by a floor" true rather than merely intended — the floor is not
+    # lenient there, it is absent.
+    # A FLOOR THAT DEMANDS NOTHING IS NOT A FLOOR. Rule 7 tells the model to answer an invariance
+    # failure with an empty required list, and it sometimes keeps the formal BUCKET while doing so
+    # ("the office" and "a client meeting" both came back business_formal with required=[]). Such a
+    # floor cannot fail anything — the checklist finds nothing missing — so it only costs prompt
+    # tokens and puts a checklist in front of the model for no reason. Dropping it here means rule 7
+    # produces the same outcome whether the model expresses the failure by lowering the bucket or by
+    # emptying the list.
+    specs = [s for s in specs if fires(s.bucket) and (s.required or s.disqualifying)]
+    if not specs:
+        _floor_cache[key] = None
+        return None, None
+
+    hinges = str(payload.get("hinges_on") or "").strip()
+    if len({s.bucket for s in specs}) < 2:
+        hinges = ""
+
+    floor = OccasionFloor(
+        occasion=occasion,
+        plausible=specs,
+        source="generated",
+        hinges_on=hinges,
+    )
+    _floor_cache[key] = floor
+    run = PhaseRun(
+        phase="perception",  # rides Thread B's slot; the cost graph keeps four rows (board #571)
+        model=model,
+        prompt_version=FLOOR_PROMPT_VERSION,
+        latency_ms=latency_ms,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        merged_into="floor",
+    )
+    return floor, run
+
+
 def _room_defaults(block: dict[str, Any], *, had_said: bool = False) -> dict[str, Any]:
     """Fill THE ROOM's optional fields. Shared by the standalone and merged calls so a model that
     omits a field produces the SAME block either way — otherwise the merge would show up as a
@@ -418,7 +541,8 @@ async def run_observation_room(
     image_bytes: bytes,
     subject: SubjectBlock,
     model: str | None = None,
-) -> tuple[dict[str, Any], dict[str, Any] | None, PhaseRun]:
+    floor: Any = None,
+) -> tuple[dict[str, Any], dict[str, Any] | None, list[Any], PhaseRun]:
     """THREAD B, merged: OBSERVATION and THE ROOM in ONE multimodal call (board #568/#571).
 
     Returns (observation, room_or_None, run). room is None when no occasion was stated — there is
@@ -442,7 +566,9 @@ async def run_observation_room(
     kept THE ROOM on Sonnet because swapping it saved zero wall clock, which was a reason not to
     look rather than a finding — so it needs the same knob the other two have.
     """
-    system, user = build_observation_room_prompt(subject) if subject.occasion else build_perception_prompt(subject)
+    system, user = (
+        build_observation_room_prompt(subject, floor) if subject.occasion else build_perception_prompt(subject)
+    )
 
     model = model or OBSERVATION_ROOM_MODEL
     provider = provider_for_model(model)
@@ -475,6 +601,28 @@ async def run_observation_room(
     if "garments" not in observation:
         raise ReasonerError(f"observation missing garments: keys={list(observation.keys())}")
 
+    # STEP 3's answer. A floor that was asked for and not checked degrades to no floor rather than
+    # to a half-applied one — an empty list means the derivations simply do not fire.
+    from .floors import FloorCheck
+
+    # VALIDATED AGAINST THE BUCKETS WE ACTUALLY ASKED FOR. One run came back with bucket="REQUIRES"
+    # and bucket="RULES OUT" — the model echoing the checklist's own label text — and the
+    # derivations read those as bucket names. Anything not in the requested set is dropped rather
+    # than coerced: a check against a bucket nobody asked about is not a weaker signal, it is a
+    # different question.
+    wanted = {s.bucket for s in getattr(floor, "plausible", [])} if floor is not None else set()
+    checks: list[FloorCheck] = []
+    for c in payload.get("floor_check") or []:
+        if isinstance(c, dict) and str(c.get("bucket") or "") in wanted:
+            checks.append(
+                FloorCheck(
+                    bucket=str(c["bucket"]),
+                    satisfied=[str(x) for x in (c.get("satisfied") or [])],
+                    missing=[str(x) for x in (c.get("missing") or [])],
+                    disqualifiers_present=[str(x) for x in (c.get("disqualifiers_present") or [])],
+                )
+            )
+
     run = PhaseRun(
         phase="perception",
         model=model,
@@ -484,7 +632,7 @@ async def run_observation_room(
         tokens_out=tokens_out,
         merged_into="observation+room" if room is not None else None,
     )
-    return observation, room, run
+    return observation, room, checks, run
 
 
 async def run_situation(

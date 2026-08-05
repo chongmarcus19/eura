@@ -275,8 +275,8 @@ SEED_QUERIES: list[tuple[str, str]] = [
 
 async def seed_catalog(dry_run: bool = False) -> int:
     """Seed the catalog with diverse Mart items across all aesthetics."""
-    from services.mart_cache.pipeline import cache_mart_results
     from services.mart.search_service import SearchService
+    from services.mart_cache.pipeline import cache_mart_results
     from services.storage.closet_db import ClosetDatabase
 
     db = ClosetDatabase()
@@ -296,7 +296,7 @@ async def seed_catalog(dry_run: bool = False) -> int:
         try:
             results = svc.search_products(query=query, max_results=3)
             if not results:
-                logger.warning(f"  No results from SerpAPI")
+                logger.warning("  No results from SerpAPI")
                 skipped += 1
                 continue
 
@@ -311,7 +311,7 @@ async def seed_catalog(dry_run: bool = False) -> int:
                         break
 
             if not picked:
-                logger.warning(f"  No valid images in results")
+                logger.warning("  No valid images in results")
                 skipped += 1
                 continue
 
@@ -397,7 +397,7 @@ async def main():
     logger.info(f"  Total active: {r['total']}")
     logger.info(f"  With aesthetic tag: {r['tagged']}")
     logger.info(f"  With cutouts: {r['with_cutouts']}")
-    logger.info(f"\n  Aesthetic distribution:")
+    logger.info("\n  Aesthetic distribution:")
     for d in dist:
         logger.info(f"    {d['aesthetic']:15s} {d['cnt']}")
     logger.info("=" * 60)

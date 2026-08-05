@@ -65,18 +65,19 @@ _FIT = {
 
 def _install_stubs(monkeypatch, verdict_block, occasion_fit="on"):
     # THREE calls since board #571 merge 1: THE READ beside the MERGED observation+room, then C fit.
-    async def fake_observation_room(image_bytes, subject):
+    async def fake_observation_room(image_bytes, subject, model=None, floor=None):
         # The merged Thread B: one call, both halves. It is multimodal — that is what lets THE ROOM
         # stop chaining behind a separate observation call.
         assert image_bytes, "the merged Thread B must see the photo; the observation half depends on it"
         if not subject.occasion:
-            return _PERCEPTION, None, PhaseRun("perception", "claude-sonnet-4-6", "obsroom-1", 900, 500, 200)
+            return _PERCEPTION, None, [], PhaseRun("perception", "claude-sonnet-4-6", "obsroom-1", 900, 500, 200)
         clashes = "" if occasion_fit == "on" else "reads off for the occasion"
         bridge = "" if occasion_fit != "borderline" else "layer something with more weight"
         room = {"occasion_fit": occasion_fit, "what_clashes": clashes, "bridge": bridge}
         return (
             _PERCEPTION,
             room,
+            [],
             PhaseRun("perception", "claude-sonnet-4-6", "obsroom-1", 1100, 700, 260, merged_into="observation+room"),
         )
 
@@ -177,12 +178,13 @@ def test_ab_once_c_per_profile_tier2_invariant(monkeypatch):
 
     calls = {"perception": 0, "verdict": 0, "fit": 0}
 
-    async def fake_observation_room(image_bytes, subject):
+    async def fake_observation_room(image_bytes, subject, model=None, floor=None):
         calls["perception"] += 1
         room = {"occasion_fit": "on", "what_clashes": "", "bridge": ""} if subject.occasion else None
         return (
             _PERCEPTION,
             room,
+            [],
             PhaseRun("perception", "claude-sonnet-4-6", "obsroom-1", 1100, 700, 260, merged_into="observation+room"),
         )
 

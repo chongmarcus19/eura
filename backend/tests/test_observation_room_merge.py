@@ -162,7 +162,7 @@ def test_one_response_splits_into_both_blocks(monkeypatch):
     record: dict = {}
     _fake_transport(monkeypatch, json.dumps({"observation": _OBS, "room": _ROOM}), record=record)
 
-    obs, room, run = asyncio.run(phases_mod.run_observation_room(b"jpegbytes", _subject()))
+    obs, room, _checks, run = asyncio.run(phases_mod.run_observation_room(b"jpegbytes", _subject()))
 
     assert obs["garments"][0]["description"] == "black tank"
     assert room["occasion_fit"] == "borderline"
@@ -180,7 +180,7 @@ def test_a_missing_room_half_defaults_to_on_and_never_vetoes(monkeypatch):
     import json
 
     _fake_transport(monkeypatch, json.dumps({"observation": _OBS}))
-    obs, room, _run = asyncio.run(phases_mod.run_observation_room(b"img", _subject()))
+    obs, room, _checks, _run = asyncio.run(phases_mod.run_observation_room(b"img", _subject()))
     assert obs["garments"]
     assert room["occasion_fit"] == "on"
     assert room["needs_clarification"] is False
@@ -204,7 +204,7 @@ def test_no_occasion_returns_no_room_and_no_merge_marker(monkeypatch):
     import json
 
     _fake_transport(monkeypatch, json.dumps(_OBS))
-    obs, room, run = asyncio.run(phases_mod.run_observation_room(b"img", _subject(occasion=None)))
+    obs, room, _checks, run = asyncio.run(phases_mod.run_observation_room(b"img", _subject(occasion=None)))
     assert obs["garments"] and room is None
     assert run.merged_into is None  # nothing rode along, so nothing to name
 
@@ -217,7 +217,7 @@ def test_the_model_override_actually_reaches_the_call(monkeypatch):
 
     record: dict = {}
     _fake_transport(monkeypatch, json.dumps({"observation": _OBS, "room": _ROOM}), record=record)
-    _o, _r, run = asyncio.run(phases_mod.run_observation_room(b"img", _subject(), "claude-sonnet-4-6"))
+    _o, _r, _c, run = asyncio.run(phases_mod.run_observation_room(b"img", _subject(), "claude-sonnet-4-6"))
     assert record["model"] == "claude-sonnet-4-6"
     assert run.model == "claude-sonnet-4-6", "the PhaseRun must LABEL the model that actually ran"
 
@@ -355,10 +355,11 @@ def test_run_ab_puts_the_cost_on_one_row_and_names_it_on_the_other(monkeypatch):
     from services.reasoner import pipeline
     from services.reasoner.schema import PhaseRun
 
-    async def fake_observation_room(image, subject, model=None):
+    async def fake_observation_room(image, subject, model=None, floor=None):
         return (
             _OBS,
             dict(_ROOM),
+            [],
             PhaseRun("perception", "gpt-4o", "obsroom-1", 4321, 700, 260, merged_into="observation+room"),
         )
 
@@ -398,9 +399,14 @@ def test_the_cold_path_is_the_merged_call_and_nothing_else(monkeypatch):
 
     called: list[str] = []
 
-    async def fake_observation_room(image, subject, model=None):
+    async def fake_observation_room(image, subject, model=None, floor=None):
         called.append("merged")
-        return _OBS, dict(_ROOM), PhaseRun("perception", "gpt-4o", "obsroom-1", 1, 1, 1, merged_into="observation+room")
+        return (
+            _OBS,
+            dict(_ROOM),
+            [],
+            PhaseRun("perception", "gpt-4o", "obsroom-1", 1, 1, 1, merged_into="observation+room"),
+        )
 
     async def unreachable(*a, **k):
         raise AssertionError("the cold path must not call the standalone phases — the chain is gone")

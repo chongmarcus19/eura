@@ -1,0 +1,39 @@
+// OCCASION FLOOR OVERRIDES — founder judgment, ONLY where generic knowledge is wrong.
+//
+// EMPTY AT v1 BY DESIGN (board #585). Floors are GENERATED, not authored: Eura already knows a
+// black tie wedding needs a tuxedo, and a row saying so would fail the anti-ChatGPT gate by
+// construction — any entry a base model produces correctly on its own buys nothing and costs a
+// founder a week. The diagnostic at #580 proved she knows: THE READ named kango_fit's true habitat
+// ("nightlife, luxury retail, editorial settings") and passed it for a corporate office in the
+// same response. The defect was never knowledge, it was that the floor got computed while looking
+// at the outfit.
+//
+// SO THIS FILE IS THE EXCEPTION LIST, NOT THE TABLE. A row belongs here only where the generic
+// answer is WRONG or where Eura should hold a view the consensus does not:
+//   - tech company interview: no tie, and a full suit actively reads WRONG in that room. A base
+//     model says business formal and that is bad advice.
+//   - creative industry interview: where correct and cool diverge.
+//   - modern funeral norms, which base models render about a decade stale.
+//   - anywhere Marcus's read differs from the consensus one.
+//
+// IT GROWS FROM OBSERVATION, NOT UPFRONT. Generated floors land on every persisted artifact
+// (verdict_artifacts, live since e29b508f). Marcus reviews the ones that read wrong and promotes
+// them here — the same Tier 2 -> Tier 1 promotion the brand graph uses, driven by observed failure
+// instead of an attempt to enumerate the world in advance.
+//
+// CURATED DATA: this file travels ALONE. The pre-commit hook and the Curated Data Guard CI job
+// refuse a commit that changes it alongside non-data files, same regime as brand_graph.jsonl and
+// entries.jsonl. Every row carries a provenance block.
+//
+// ROW SHAPE:
+// {"occasion": "tech company interview",
+//  "aliases": ["interview at a tech company", "startup interview"],
+//  "hinges_on": "",
+//  "plausible": [{"bucket": "business_casual",
+//                 "required": ["a clean collar or fine-gauge knit", "unscuffed shoes"],
+//                 "disqualifying": ["a full matching suit", "a tie"]}],
+//  "provenance": {"source": "founder_authored", "vetted_by": "marcus", "vetted_at": "2026-08-05"}}
+//
+// `plausible` carries ONE spec per bucket the occasion could reasonably mean. More than one is how
+// an occasion says "it depends" — and the ask only fires when the outfit's verdict actually
+// differs across them (board #591 §2), so listing two buckets does not by itself make Eura ask.

@@ -25,7 +25,6 @@ import os
 import re
 import sys
 import time
-from contextlib import redirect_stdout
 from datetime import datetime
 from pathlib import Path
 
@@ -39,7 +38,7 @@ load_dotenv(_backend_root / ".env")
 from openai import AsyncOpenAI  # noqa: E402
 
 from controller.mira_controller import MiraController  # noqa: E402
-from scripts.coaching_harness import SCENARIOS, run_scenario  # noqa: E402
+from scripts.coaching_harness import SCENARIOS  # noqa: E402
 
 logging.basicConfig(level=logging.WARNING, format="%(message)s")
 logging.getLogger("controller").setLevel(logging.WARNING)

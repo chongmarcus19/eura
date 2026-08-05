@@ -168,17 +168,18 @@ def test_pre_e_artifacts_still_parse():
 # The pipeline passthrough
 # --------------------------------------------------------------------------------------------
 def _stub_phases(monkeypatch, seen: dict):
-    async def fake_observation_room(image_bytes, subject):
+    async def fake_observation_room(image_bytes, subject, model=None, floor=None):
         """Thread B since board #571 — OBSERVATION and THE ROOM in one call. The conversation now
         reaches THE ROOM through the SUBJECT rather than as its own argument, so what this records
         is the same property one layer up: his words got into the room half's request."""
         if not subject.occasion:
-            return _PERCEPTION, None, PhaseRun("perception", "m", "obsroom-1", 1, 1, 1)
+            return _PERCEPTION, None, [], PhaseRun("perception", "m", "obsroom-1", 1, 1, 1)
         seen["conversation"] = list(subject.situational_context or [])
         seen["called"] = seen.get("called", 0) + 1
         return (
             _PERCEPTION,
             {"occasion_fit": "on", "context_used": "rooftop, evening"},
+            [],  # floor_check: no floor in this stub, so the derivations do not fire
             PhaseRun("perception", "m", "obsroom-1", 1, 1, 1, merged_into="observation+room"),
         )
 

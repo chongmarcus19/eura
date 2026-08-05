@@ -51,9 +51,9 @@ async def main():
 
     from services.mart_cache.gap_mapper import (
         analyze_catalog_distribution,
+        execute_gap_fill,
         identify_gaps,
         plan_gap_fill,
-        execute_gap_fill,
     )
     from services.storage.closet_db import ClosetDatabase
 

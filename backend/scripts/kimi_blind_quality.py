@@ -20,7 +20,6 @@ import argparse
 import asyncio
 import base64
 import json
-import os
 import random
 import sys
 import time
@@ -28,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts.kimi_verdict_probe import _load_env, _parse_json, kimi_verdict, sonnet_verdict  # noqa: E402
+from scripts.kimi_verdict_probe import _load_env, _parse_json, kimi_verdict, sonnet_verdict
 
 
 def _render(block: dict | None) -> str:

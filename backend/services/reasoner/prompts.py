@@ -588,7 +588,7 @@ OBSERVATION_ROOM_SYSTEM = (
 )
 
 
-def build_observation_room_prompt(subject: SubjectBlock) -> tuple[str, str]:
+def build_observation_room_prompt(subject: SubjectBlock, floor: Any = None) -> tuple[str, str]:
     """Return (system, user) for the merged OBSERVATION+ROOM call. Multimodal — the caller attaches
     the photo, which is what lets THE ROOM stop depending on a separate observation call.
 
@@ -613,7 +613,130 @@ def build_observation_room_prompt(subject: SubjectBlock) -> tuple[str, str]:
         "Judge `room` against the garments you just named in `observation`, not against the photo a "
         "second time."
     )
+    checklist = render_floor_checklist(floor)
+    if checklist:
+        # STEP 3. The floor arrives already fixed, so this asks only "is each of these present in
+        # what you just described?" — appended AFTER the emit contract so the model has already
+        # been told to write the observation first.
+        user = (
+            f"{user}\n{checklist}\n"
+            "Add ONE MORE top-level key alongside `observation` and `room`:\n"
+            "{\n"
+            '  "floor_check": [\n'
+            '    {"bucket": str, "satisfied": [str], "missing": [str], "disqualifiers_present": [str]}\n'
+            "  ]\n"
+            "}\n"
+            "One entry per bucket listed above, in the same order. Quote the requirement text "
+            "verbatim into `satisfied` or `missing` so the check is readable against the list."
+        )
     return OBSERVATION_ROOM_SYSTEM, user
+
+
+# ---------------------------------------------------------------------------
+# STEP 1 — THE FLOOR. Occasion in, requirements out. NO IMAGE, NO GARMENTS, EVER.
+#
+# This prompt is defined by what it does NOT receive. At #580 THE READ graded biz_casul against
+# "interviews WHERE A SUIT IS NOT EXPLICITLY EXPECTED" — it looked at the outfit, inferred a lenient
+# reading of the occasion from it, and judged the outfit against that. Isolation is the fix: with
+# nothing in front of it to argue the bar down, a call that sees only the occasion string produces a
+# correct floor for a bank interview with no founder table involved (board #585).
+# ---------------------------------------------------------------------------
+FLOOR_SYSTEM = (
+    "You work out what an OCCASION DEMANDS of what someone wears. You are told where he is going. "
+    "You are NOT shown what he is wearing, and you must not speculate about it — nothing you write "
+    "here is about any particular outfit.\n\n"
+    "HARD RULES:\n"
+    "1. Describe the ROOM, never a person. What does this occasion expect of anyone who walks in?\n"
+    "2. `required` is the SHORT list of elements without which someone reads WRONG for this "
+    "occasion — not a full outfit, and not what would look best. Two to four items. A casual "
+    "occasion may require almost nothing, and an empty list is a real answer.\n"
+    "3. `disqualifying` is what makes someone read wrong NO MATTER WHAT ELSE they add. Removing it "
+    "is the only fix. Gym clothes at a black-tie wedding. Keep it short and be sure — anything a "
+    "jacket would rescue is NOT disqualifying, it is a missing requirement.\n"
+    "4. Emit ONE entry per bucket the occasion could REASONABLY mean. Usually exactly one. Emit two "
+    "ONLY when the phrase genuinely does not pin down the formality — 'the office' does not tell "
+    "you whose office; 'a black tie wedding' does. Do not hedge for the sake of it.\n"
+    "5. When you emit more than one, `hinges_on` names the single unknown that would settle it "
+    "('workplace formality', 'venue formality'). One entry means hinges_on is an empty string.\n"
+    "6. If you are given facts about him from earlier sessions — his occupation, where he lives — "
+    "USE THEM TO PICK THE ROOM, and then you know which one it is. A software engineer's office is "
+    "a room you can name. Those facts tell you WHICH room he is walking into; they never tell you "
+    "what that room requires.\n"
+    "7. THE INVARIANCE TEST, AND IT OUTRANKS EVERY RULE ABOVE. A requirement must hold EVERYWHERE "
+    "the occasion is said. If it would differ by employer, by city, by venue or by scene, it is NOT "
+    "a requirement — it is a local convention, and there is no floor. Say so with an empty required "
+    "list and the most permissive bucket you would accept. A dress code a third party ENFORCES "
+    "travels: it is the same in Denver, London and Singapore. A norm that varies with who is "
+    "hosting, who is employing or which part of town it is in does not travel, and writing down the "
+    "conventional version of it is worse than writing nothing, because it will be wrong the same "
+    "way for everyone. WHEN IN DOUBT THERE IS NO FLOOR — being too lenient about a room costs "
+    "nothing, and inventing a bar nobody enforces tells a man he is wrong when he is not.\n\n"
+    "You always answer in strict JSON with exactly the requested keys and nothing else."
+)
+
+
+def build_floor_prompt(occasion: str, setting_facts: dict[str, str] | None = None) -> tuple[str, str]:
+    """Return (system, user) for STEP 1. Text-only by construction — there is no image parameter to
+    pass and no garment text in the body, which is what makes the floor un-arguable-down.
+
+    USES floors.FLOOR_BUCKETS, NOT config.FLOOR_BUCKETS, AND THE TWO ARE DIFFERENT ON PURPOSE.
+    config's set — (formal, business_casual, casual) — belongs to THE READ's own occasion_floor
+    emit, and #591 §7 puts THE READ out of scope entirely: not its prompt, not its emit, not its
+    model. The floor layer needs business_formal, because the bank interview sits between two of
+    config's buckets and having nowhere to put it is part of why the bar got free-formed in the
+    first place. So they coexist, deliberately, and each constant's comment names the other.
+    """
+    from .floors import FLOOR_BUCKETS as _FLOOR_LAYER_BUCKETS
+
+    buckets = ", ".join(_FLOOR_LAYER_BUCKETS)
+    user = (
+        f"Where he is going: {occasion!r}\n"
+        f"{_setting_facts_section(setting_facts)}\n"
+        "Return JSON with EXACTLY this shape:\n"
+        "{\n"
+        '  "plausible": [\n'
+        "    {\n"
+        f'      "bucket": one of [{buckets}],\n'
+        '      "required": [str],       // 2-4 elements, or [] when the occasion demands nothing\n'
+        '      "disqualifying": [str]   // what no addition can rescue; [] is common and correct\n'
+        "    }\n"
+        "  ],\n"
+        '  "hinges_on": str             // the ONE unknown that would settle it; "" when there is only one entry\n'
+        "}\n"
+        "ONE entry unless the occasion genuinely does not pin down the formality."
+    )
+    return FLOOR_SYSTEM, user
+
+
+# ---------------------------------------------------------------------------
+# STEP 3 — the checklist. Appended to Thread B's room half.
+#
+# The floor arrives ALREADY FIXED. This asks only "is each of these present in what you just
+# described?" — a checklist against the model's own observation block, not a fresh look at the
+# photo. CD's structural fix stops step 3 lowering the BAR; comparing against the observation
+# rather than the image is what stops it fudging the CHECK, since "no jacket in the photo" is
+# exactly the absence this call has been failing to see (board #582 amendment 2, adopted at #583).
+# ---------------------------------------------------------------------------
+def render_floor_checklist(floor: Any) -> str:
+    """The floor_requires section for the merged Thread B prompt. Empty string when no floor was
+    resolved, so a failed step 1 degrades to today's behaviour rather than to a blank checklist the
+    model would feel obliged to fill."""
+    if floor is None or not getattr(floor, "plausible", None):
+        return ""
+    lines: list[str] = []
+    for spec in floor.plausible:
+        req = "; ".join(spec.required) or "(nothing specific)"
+        dis = "; ".join(spec.disqualifying) or "(none)"
+        lines.append(f"  - if this is a '{spec.bucket}' room:\n      REQUIRES: {req}\n      RULES OUT: {dis}")
+    return (
+        "\nWHAT THIS OCCASION DEMANDS (worked out WITHOUT seeing the photo — you cannot change it, "
+        "only report against it):\n" + "\n".join(lines) + "\n"
+        "For each bucket above, check its list against THE GARMENTS YOU NAMED IN `observation`. Do "
+        "not look at the photo again for this — you already wrote down what is there, and this is a "
+        "checklist against your own list. An element is `satisfied` only if something you named "
+        "actually serves it; otherwise it is `missing`. `disqualifiers_present` names any ruled-out "
+        "element you actually observed.\n"
+    )
 
 
 TASTE_FIT_SYSTEM = (
