@@ -25,14 +25,24 @@ from services.reasoner import phases, pipeline
 # in the test doubles — that is the pairing this file exists to enforce.
 _PHASE_ENTRY_POINTS = ("run_verdict", "run_observation_room", "run_floor")
 
+# ...and run_c's. THE GUARD WATCHED ONE FAN-OUT AND THERE ARE TWO. run_ab was where the bug happened,
+# so it is where the guard was pointed — but run_c reaches the API on exactly the same terms, and
+# "this test stubs run_fit" has always been a claim about ONE name rather than about the function.
+# Adding the second fan-out costs one list and closes the class instead of the instance, which is the
+# same correction #525 made to the first version of this file.
+_C_ENTRY_POINTS = ("run_fit",)
+
+
+def _phases_called_by(fn) -> set[str]:
+    src = inspect.getsource(fn)
+    return {name for name in dir(phases) if name.startswith("run_") and f"phases.{name}(" in src}
+
 
 def test_every_phase_run_ab_calls_is_named_here():
     """If run_ab grows a new phases.* call, this fails until it is listed — and listing it is the
     prompt to go stub it in the doubles. The failure mode being prevented is a phase that only the
     live API can satisfy quietly becoming mandatory."""
-    src = inspect.getsource(pipeline.run_ab)
-    called = {name for name in dir(phases) if name.startswith("run_") and f"phases.{name}(" in src}
-    unlisted = called - set(_PHASE_ENTRY_POINTS)
+    unlisted = _phases_called_by(pipeline.run_ab) - set(_PHASE_ENTRY_POINTS)
     assert not unlisted, (
         f"run_ab calls {sorted(unlisted)}, which no test double knows to stub. Add it to "
         f"_PHASE_ENTRY_POINTS and to the doubles in test_read_beside_observation, "
@@ -41,13 +51,26 @@ def test_every_phase_run_ab_calls_is_named_here():
     )
 
 
+def test_every_phase_run_c_calls_is_named_here():
+    """The same guard on the OTHER fan-out, and it is the one a topology change reaches next: merge
+    2's reasoner half gave run_c a second phase call, which would have made 'stubs run_fit' stop
+    meaning 'makes no network call'. That seam was ruled out at #610 and the guard is worth keeping
+    anyway — it was only ever one list entry away from being complete."""
+    unlisted = _phases_called_by(pipeline.run_c) - set(_C_ENTRY_POINTS)
+    assert not unlisted, (
+        f"run_c calls {sorted(unlisted)}, which no test double knows to stub. Add it to "
+        f"_C_ENTRY_POINTS and to the doubles in test_verdict_persistence and "
+        f"test_reasoner_taste_and_verdict."
+    )
+
+
 def test_all_named_entry_points_exist_and_are_async():
     """A stale name in the list would make the check above silently weaker — it would stop matching
     the thing it is supposed to be watching."""
-    for name in _PHASE_ENTRY_POINTS:
+    for name in (*_PHASE_ENTRY_POINTS, *_C_ENTRY_POINTS):
         fn = getattr(phases, name, None)
         assert fn is not None, f"{name} no longer exists on phases; the guard list is stale"
-        assert inspect.iscoroutinefunction(fn), f"{name} is not async — run_ab awaits it"
+        assert inspect.iscoroutinefunction(fn), f"{name} is not async — the pipeline awaits it"
 
 
 def test_no_test_stubs_thread_b_without_also_stubbing_the_floor():

@@ -471,6 +471,11 @@ def test_the_critical_path_log_stops_double_counting_thread_b(monkeypatch, caplo
 
     line = next(r.message for r in caplog.records if "REASONER_LATENCY" in r.message)
     # max(9000, 4000+0) + 3000 = 12.0s. The old formula would have said 4000+9000+3000 = 16.0s.
-    assert "total=12.0s" in line
+    assert "prewarm=12.0s" in line
     assert "16.0s" not in line
     assert "inside the shadow" in line  # Thread B is not the pole here, and the line says so
+    # ...and it is the PREWARM, not the total. COACHING is a separate call on the user's beat and is
+    # not in this sum, so `total=` named a number the line does not contain (#571 wants the two
+    # reported separately). The label says which one it is, and says the other is missing.
+    assert "total=" not in line
+    assert "NOT counted here" in line

@@ -75,7 +75,12 @@ PERCEPTION_INPUTS_V1 = ["subject", "image", "occasion", "weather", "conversation
 # this list has to stay honest; listing an input THE READ never receives would be a lie told by the
 # exact structure built to prevent one.
 VERDICT_INPUTS_V1 = ["subject", "image", "mechanics_knowledge"]
-FIT_INPUTS_V1 = ["verdict_block", "taste_identity", "closet_matches", "taste_brand_knowledge"]
+# "utterance" was MISSING, and build_fit_prompt has rendered it into "What he said: ..." since C
+# started receiving it. Corrected on the same principle merge 1 widened the perception list under:
+# the DietAudit is the artifact's own record of what each phase was FED, so a list that omits a real
+# input is a lie told by the exact structure built to prevent one. Found while reading this layer
+# for merge 2 (board #568); it is not a merge-2 change and does not depend on one.
+FIT_INPUTS_V1 = ["verdict_block", "taste_identity", "closet_matches", "taste_brand_knowledge", "utterance"]
 
 _ROLES = {"top", "bottom", "outerwear", "footwear", "headwear", "accessory", "full_body"}
 _MECHANIC_STATUS = {"working", "minor", "broken"}
@@ -381,6 +386,13 @@ def _log_stage_latency(ab: ABResult, fit_run: PhaseRun) -> None:
     every run by the whole length of OBSERVATION whenever THE READ was the pole — which is almost
     always. The corrected form is right in BOTH regimes: after merge 1, s is 0 and it reads
     max(v, thread_b) + f on its own.
+
+    AND IT IS THE PREWARM, NOT THE TOTAL. It was labelled `total=`, which reads as the whole wall
+    clock the user waits through — but COACHING is a separate call on the user's beat and is not in
+    this sum at all, so the label named a number the line does not contain. #571 asked for prewarm
+    and user-perceived reported SEPARATELY; this half is the prewarm, and it now says so. (Merge 2
+    would have moved THE TASTE onto the user's clock and made the distinction load-bearing rather
+    than merely honest. Its seam was ruled out at #610 — the label was wrong either way.)
     """
     p, v, s, f = (
         ab.perception_run.latency_ms,
@@ -389,10 +401,11 @@ def _log_stage_latency(ab: ABResult, fit_run: PhaseRun) -> None:
         fit_run.latency_ms,
     )
     thread_b = p + s  # one call since merge 1; s is 0 and p carries the pair
-    critical = max(v, thread_b) + f
+    prewarm = max(v, thread_b) + f
     merged = ab.perception_run.merged_into
     logger.info(
-        f"[REASONER_LATENCY] total={critical / 1000:.1f}s | read={v}ms taste={f}ms | "
+        f"[REASONER_LATENCY] prewarm={prewarm / 1000:.1f}s | read={v}ms taste={f}ms "
+        f"(coaching is a second call, on the user's beat, NOT counted here) | "
         f"thread_b={thread_b}ms ({merged or f'observation={p}ms room={s}ms'})"
         f"{', THE POLE' if thread_b > v else ' — inside the shadow'} | "
         f"read_model={ab.verdict_run.model}"
