@@ -242,9 +242,38 @@ _PHRASE_CUT_PATTERNS = [
 # lookahead so the adjective stays OUTSIDE the matched span (we swap only the adverb) and
 # ordinary uses ("I genuinely don't know", "genuinely curious") are never touched.
 _GENUINELY_ADJ = r"strong|good|great|solid|sharp|clean|nice|cool|smart|fire|hard|well|perfect|sick|dope|tight"
+# THE PIPELINE'S OWN VOCABULARY, SPOKEN OUT LOUD (board #601/#602). Caught in the first voice
+# baseline: "For a dinner date, this is under the floor — you want a casual shirt and chinos at
+# minimum." `floor` is our internal name for the occasion gate, and she said it to a user.
+#
+# THIS IS THE HARDER CLASS OF LEAK. The schema-label screen looks for FIELD NAMES (occasion_fit,
+# direction_alignment) and it will never catch this, because these are our words used as ordinary
+# English. Now that the pipeline has a vocabulary, its terms can learn to speak.
+#
+# BOTH HALVES, because prompt-only bans on natural phrases do not hold — that is the whole reason
+# the SWAP mechanism exists. The ban is in _PHRASE_SUPPRESSION_TAIL (eura_persona.py, the RENDERED
+# one at the Pass 5A.2-tail append — NOT the ✗-marker docstring in eura_coaching_system.py, which
+# renders nowhere and would have looked like a fix while changing nothing). This is the
+# deterministic backstop.
+#
+# SWAP rather than CUT: "under the floor" is a predicate, and cutting it orphans the subject
+# ("For a dinner date, this is — you want..."). The replacement has to leave a grammatical sentence,
+# and "underdressed" is what a stylist would have said in the first place. Bare, with no
+# trailing "for it", so it composes with whatever the sentence already says: "under the floor
+# for a wedding" becomes "underdressed for a wedding" rather than "underdressed for it for a
+# wedding".
+_FLOOR_SPEECH = re.compile(
+    r"\b(?:is|are|sits?|sitting|comes?\s+in|lands?)\s+(?:well\s+)?(?:under|below)\s+the\s+floor\b", re.I
+)
 _PHRASE_SWAP_PATTERNS = [
     (re.compile(r"\b(?:more\s+)?intentional\b", re.I), "put-together"),
     (re.compile(rf"\bgenuinely\b(?=\s+(?:{_GENUINELY_ADJ})\b)", re.I), "really"),
+    (_FLOOR_SPEECH, "is underdressed"),
+    # The bare noun phrase, for the forms the predicate pattern above does not cover
+    # ("that's under the floor for a wedding", "under the floor here").
+    (re.compile(r"\b(?:under|below)\s+the\s+floor\b", re.I), "underdressed"),
+    (re.compile(r"\bthe\s+occasion\s+floor\b", re.I), "the dress code"),
+    (re.compile(r"\boccasion\s+fit\b", re.I), "fit for the occasion"),
 ]
 # DETECT-ONLY: predicate tics — log, never mutate (cutting mangles grammar).
 _PHRASE_DETECT_PATTERNS = [
