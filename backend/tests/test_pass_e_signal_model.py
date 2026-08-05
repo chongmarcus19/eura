@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from services.fashion.brand_graph import brand_slug
 from services.mart.harness import engine as eng
 from services.mart.harness.mart import (
+    ACCUM_FLOOR,
     SCORE_DROP_AT,
     SCORE_FLOOR,
     SCORE_STRONG,
@@ -116,7 +117,13 @@ def test_elimination_assigns_and_costs_exactly_three_to_escape():
     m = _mart()
     for _ in range(14):  # deep accumulated dislike, well past the floor...
         m._score("Red Wing", -W_GESTURE)
-    assert m.score_for("brand", "red_wing") == SCORE_FLOOR  # ...clamps, does not run away
+    # ...clamps, does not run away. R3 validation (CD board id 23 item 1): the clamp is now
+    # ACCUM_FLOOR rather than SCORE_FLOOR — accumulation of NON-eliminate magnitudes stops one band
+    # short of the drop threshold, so fourteen card dislikes maximally demote a brand and never
+    # delete it. Only the explicit assignment below reaches SCORE_FLOOR, which is the distinction
+    # this test exists to hold.
+    assert m.score_for("brand", "red_wing") == ACCUM_FLOOR
+    assert m.score_for("brand", "red_wing") > SCORE_DROP_AT, "taps alone never cross the door"
     m._score("Red Wing", W_ELIMINATION, assign=True)
     assert m.score_for("brand", "red_wing") == SCORE_FLOOR
 

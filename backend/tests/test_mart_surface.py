@@ -27,6 +27,7 @@ from services.mart.harness.mart import (
     INTEREST_THRESHOLD,
     PROMOTE_THRESHOLD,
     TERM_MAX_LEN,
+    W_SOFT,
     Feedback,
     Mart,
     build_feedback_prompt,
@@ -180,11 +181,20 @@ def test_feedback_prompt_includes_feed_brands():
 
 
 def test_effective_profile_soft_then_promote():
+    """R3 validation (CD board id 23 item 1b): the SUBJECT is unchanged — a dial-down renders as
+    "less X" and an elimination as a rejection — but the trigger is no longer a repetition COUNT.
+    A count could not tell -3 from -10, so two soft dial-downs told this prompt the user had
+    rejected a lane the gate was only demoting. The band is what promotes now."""
     m = _mart()
     m.away["streetwear"] = 1
     eff = m.effective_profile()
     assert "less streetwear" in eff["preferences"] and "streetwear" not in eff["rejections"]
-    m.away["streetwear"] = PROMOTE_THRESHOLD
+
+    m.away["streetwear"] = PROMOTE_THRESHOLD  # saying it twice is NOT saying "never"
+    eff = m.effective_profile()
+    assert "less streetwear" in eff["preferences"] and "streetwear" not in eff["rejections"]
+
+    m.eliminated.append("streetwear")  # "no more streetwear" — the eliminate band
     eff = m.effective_profile()
     assert "streetwear" in eff["rejections"] and "less streetwear" not in eff["preferences"]
 
@@ -272,21 +282,29 @@ def test_feedback_prompt_routes_brand_negative_to_away_not_target_negative():
     assert "target_negative" in p and "NOT a whole brand" in p
 
 
-def test_repeated_feedback_compounds_to_hard_avoid():
+def test_repeated_feedback_compounds_the_magnitude_without_becoming_an_avoid():
+    """R3 validation (CD board id 23 item 1). This asserted "two = promoted" until Marcus ruled
+    that "less" must not become "none" by repetition — and board id 21 proved a DUPLICATE TOOL CALL
+    can supply the second "less" on its own, so any count a double-send can reach produces phantom
+    eliminations. Repetition still compounds; what it no longer does is cross the door.
+
+    The two messages differ deliberately: identical back-to-back text is now caught by the item-3
+    duplicate guard, which is a different mechanism and has its own tests.
+    """
     m = _mart(feedback_completer=_const(json.dumps({"away": ["streetwear"]})))
 
     async def go():
         await m.apply_feedback("less streetwear")
         eff1 = m.effective_profile()
-        # R3 validation item 3: DIFFERENT text on purpose. Two byte-identical sends is the board-21
-        # event, and the duplicate guard now makes the second inert — so the compounding this test
-        # is about would be asserted against a call that did nothing.
         await m.apply_feedback("really, less streetwear")
         return eff1, m.effective_profile()
 
     eff1, eff2 = asyncio.run(go())
     assert "less streetwear" in eff1["preferences"]  # one = soft
-    assert "streetwear" in eff2["rejections"]  # two = promoted
+    assert "less streetwear" in eff2["preferences"]  # two = still a dial-down, louder
+    assert "streetwear" not in eff2["rejections"]
+    assert m.away["streetwear"] == 2, "the count still records that they said it twice"
+    assert m.score_for("tag", "streetwear") == -2 * W_SOFT, "and the magnitude still compounds"
 
 
 def test_regen_now_false_marks_dirty_without_rebuild():
@@ -394,12 +412,16 @@ def test_load_state_sanitizes_a_ledger_written_before_the_guard():
 
 def test_load_state_sums_counts_when_two_keys_normalize_to_one():
     # An escaped and an unescaped copy of the same term must COMPOUND, not last-write-wins.
-    # Dropping one would silently lower a term that had already earned its weight, and
-    # PROMOTE_THRESHOLD reads these counts.
+    # Dropping one would silently lower a term that had already earned its weight.
     m = _mart()
     m.load_state({"away": {"Levi&#39;s": 1, "Levi's": 1}})
     assert m.away == {"Levi's": 2}
-    assert m.state_view()["rejected"] == ["Levi's"]  # summed past PROMOTE_THRESHOLD, as it should
+    # R3 validation (item 1b): the summed COUNT no longer promotes — the recorded band does. The
+    # normalizer is the subject here, so what is pinned is that both copies fold onto one key and
+    # that the folded key is the one the promotion door reads.
+    assert m.state_view()["rejected"] == []
+    m.eliminated.append("Levi's")
+    assert m.state_view()["rejected"] == ["Levi's"], "the folded key is the one that promotes"
 
 
 # --------------------------------------------------------------------------- #
@@ -1215,14 +1237,21 @@ def test_tool_feedback_then_positive_are_stateful():
 
     async def go():
         await server.mart_surface(feedback="less streetwear", persona_id="dev")
-        # R3 validation item 3: DIFFERENT text on purpose — see the duplicate guard.
+        # R3 validation: DIFFERENT text on purpose. Two byte-identical sends through this tool is
+        # exactly the board-21 event, and the item-3 guard now makes the second inert — so the
+        # statefulness this test is about would be asserted against a call that did nothing.
         await server.mart_surface(feedback="honestly, less streetwear", persona_id="dev")  # compounds
         # Resolve the card off the LIVE feed, not a hardcoded title (see _a_real_card).
         return await server.mart_surface(signal="positive", card=_a_real_card(mart), persona_id="dev")
 
     out = asyncio.run(go())
     assert out["signal"] == "positive"
-    assert "streetwear" in out["state"]["rejected"]  # two feedbacks promoted it
+    # Item 1b: two dial-downs compound the MAGNITUDE and no longer promote. State carried across
+    # three tool calls is still the subject — it is now read off the score, which is the door that
+    # decides anything.
+    assert out["state"]["away"]["streetwear"] == 2
+    assert out["state"]["away_scores"]["streetwear"]["tag:streetwear"] == -2 * W_SOFT
+    assert out["state"]["rejected"] == []
     assert out["saved"]  # the positive saved a card
 
 

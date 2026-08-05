@@ -67,6 +67,12 @@ SIGNALS = ("positive", "negative", "interest")
 # "one comment is noted, repeated signals shift the approach"). An EXPLICIT negative
 # (gesture) or a typed SPECIFIC dislike ("I don't like that jacket") is the stronger,
 # deliberate signal and skips straight to a hard avoid.
+#
+# RETIRED FROM THE PROMOTION DOOR (R3 validation, CD board id 23 item 1b) and kept only as the
+# historical name the comments below refer to. Promotion to `rejected` is now `Mart._is_rejected`,
+# which reads the BAND and the SCORE — a count could not tell a soft dial-down from an elimination,
+# and a repetition count of 2 is exactly what a duplicate tool call supplies for free. Nothing
+# reads this constant to make a decision any more; if you are about to, read `_is_rejected` first.
 PROMOTE_THRESHOLD = 2
 # Implicit interest is the weakest signal — it only nudges once it's accumulated.
 #
@@ -102,6 +108,23 @@ SCORE_FLOOR = -10.0
 # elimination needs a net +3 — exactly one spoken soft preference, or three card likes. A stray
 # tap cannot undo an explicit "never show me this".
 SCORE_DROP_AT = -8.0
+
+# The floor ACCUMULATION can reach. Only an explicit `eliminate` — the user saying something
+# absolute — may put a target at or below SCORE_DROP_AT (R3 validation, CD board id 23 item 1).
+#
+# Marcus's ruling is that "less" must not become "none" by repetition: before this, two `strong`
+# dial-downs summed to -10 and the gate deleted the lane, which is indistinguishable from the
+# "no more X" the user never said. Board id 22 measured the ladder — two `strong`s or three
+# `soft`s crossed the threshold — and board id 21 proved a DUPLICATE TOOL CALL can supply the
+# second one on its own. Any accumulation threshold a double-send can cross produces phantom
+# eliminations, so accumulation stops one full band short of the door.
+#
+# NOTE ON THE NUMBER, because the ruling's own gloss disagrees with it. Board id 23 says "CAPS at
+# SCORE_DROP_AT + 1 (i.e. -9)". The FORMULA and the INTENT ("never cross into REMOVE from
+# accumulation alone") both give -7.0; the parenthetical -9 does not, because removal is
+# `score <= SCORE_DROP_AT` and -9 <= -8. Implemented to the formula and the stated intent, and
+# flagged back to CD rather than silently split.
+ACCUM_FLOOR = SCORE_DROP_AT + 1.0
 
 # Score at or above which a brand is STRONG enough to reach taste tier +2 — the top sort tier, and
 # the tier that survives the prior-drop rotation demote (feed._rotate_picks).
@@ -859,6 +882,11 @@ class Mart:
         self.away: dict[str, int] = {}  # soft de-emphasis (feedback away) -> promotes at threshold
         self.hard_rejections: list[str] = []  # explicit/typed-specific negatives -> immediate avoid
         self.interest: dict[str, int] = {}  # implicit taps -> nudges once accumulated
+        # R3 validation (CD board id 23 item 1b): away terms the user stated ABSOLUTELY ("no more X",
+        # "stop showing me X" -> the classifier's `eliminate` band). Persisted, because it is a
+        # record of something the user said, and it is what promotes a term to `rejected` now that
+        # a repetition COUNT no longer does.
+        self.eliminated: list[str] = []
         # R3 Pass E — the CONTINUOUS score ledger, which is what the rerank actually reads.
         # `{target: {"score": float, "ts": iso8601}}`, keyed by resolved brand SLUG / graph taste
         # TAG (never a display string — see `_score_targets`). The integer buckets above are
@@ -941,6 +969,11 @@ class Mart:
         self.away = _clean_bucket(state.get("away"))
         self.hard_rejections = _clean_terms(state.get("hard_rejections"))
         self.interest = _clean_bucket(state.get("interest"))
+        # Absent on any ledger written before the R3 validation pass -> [], the same
+        # absent-key-tolerant idiom `disliked_keys` established. A pre-cap blob can still carry an
+        # accumulated -10, and `_is_rejected` reads the live score as well as this list, so
+        # hydrating one does not silently un-reject a lane.
+        self.eliminated = _clean_terms(state.get("eliminated"))
         # R3 Pass E — the continuous ledger. ABSENT on any blob written before this change, which
         # is the migration: derive it from the integer buckets at the gesture weight (±1 each,
         # which is exactly what those counts meant) rather than shipping a migration script for a
@@ -1033,6 +1066,18 @@ class Mart:
         Floors at SCORE_FLOOR. No ceiling on the positive side — the sort reads a BOUNDED
         PROJECTION of this value (engine `_taste_tier`), so the ledger can stay honest about
         accumulated evidence without letting one heavily-liked brand monopolize a feed.
+
+        NEGATIVE ACCUMULATION additionally caps at ACCUM_FLOOR (R3 validation, item 1): repetition
+        can demote maximally and can never cross into removal, which only an `assign` — an explicit
+        elimination — may do. Two properties are load-bearing and neither is obvious:
+
+          MONOTONIC. The clamp can never RAISE a score. A term an eliminate already put at -10, hit
+          with a further -5, must stay at -10; a naive `max(new, ACCUM_FLOOR)` would lift it to -7
+          and make a lane MORE visible in response to a negative signal.
+
+          POSITIVE-EXEMPT. The clamp applies only when `delta < 0`, so the +3 escape budget between
+          SCORE_DROP_AT and SCORE_FLOOR is untouched and an elimination stays a threshold on a live
+          value rather than becoming a latch (§1: no signal at any magnitude is irreversible).
         """
         targets = _score_targets(term)
         if not targets:
@@ -1049,7 +1094,10 @@ class Mart:
         for kind, key in targets:
             bucket = self.brand_scores if kind == "brand" else self.tag_scores
             base = 0.0 if assign else float((bucket.get(key) or {}).get("score") or 0.0)
-            bucket[key] = {"score": max(SCORE_FLOOR, round(base + delta, 4)), "ts": now}
+            new = round(base + delta, 4)
+            if not assign and delta < 0:
+                new = max(new, min(base, ACCUM_FLOOR))
+            bucket[key] = {"score": max(SCORE_FLOOR, new), "ts": now}
         return targets
 
     def score_for(self, kind: str, key: str, *, now: Any = None) -> float:
@@ -1081,8 +1129,8 @@ class Mart:
 
         for term in self.toward:
             _toward(term)
-        for term, weight in self.away.items():
-            rej.append(term) if weight >= PROMOTE_THRESHOLD else prefs.append(f"less {term}")
+        for term in self.away:
+            rej.append(term) if self._is_rejected(term) else prefs.append(f"less {term}")
         for term in self.hard_rejections:
             rej.append(term)
         for term, count in self.interest.items():
@@ -1163,6 +1211,26 @@ class Mart:
             "tag": {k: s for k, v in self.tag_scores.items() if (s := decay_score(v))},
         }
 
+    def _is_rejected(self, term: str) -> bool:
+        """Has this away term been ELIMINATED, as opposed to dialled down?
+
+        R3 validation, CD board id 23 item 1b. This replaces `away[term] >= PROMOTE_THRESHOLD` at
+        both doors that used it — `state_view` and `effective_profile`. The count was magnitude-
+        blind, so two SOFT dial-downs (-6.0, which the gate correctly only demotes) told the
+        need-gen prompt the user had REJECTED the lane. That is the R2-era count policy disagreeing
+        with the score model — the same shape board id 12 found at `brand_gate.py:505`, at the door
+        Pass G did not touch. Both doors now say what the gate says.
+
+        Two disjuncts, and the second is not redundant:
+          - the recorded `eliminate` band, which is the only signal an UNROUTABLE term has;
+          - the live score crossing SCORE_DROP_AT, which covers declared-rejection seeds, the
+            legacy-ledger migration, and any blob written before ACCUM_FLOOR existed.
+        `any` rather than `all` across a lane's tags, matching the gate's max-magnitude read (G8).
+        """
+        if term in self.eliminated:
+            return True
+        return any(self.score_for(kind, key) <= SCORE_DROP_AT for kind, key in _score_targets(term))
+
     def away_magnitudes(self) -> dict[str, dict[str, float]]:
         """Per away TERM, the DECAYED score of every target it resolves to.
 
@@ -1199,9 +1267,9 @@ class Mart:
         reviewer reads one block instead of cross-referencing the blend summary."""
         return {
             "toward": dict(self.toward),
-            "away": {t: w for t, w in self.away.items() if w < PROMOTE_THRESHOLD},
+            "away": {t: w for t, w in self.away.items() if not self._is_rejected(t)},
             "away_scores": self.away_magnitudes(),
-            "rejected": [t for t, w in self.away.items() if w >= PROMOTE_THRESHOLD] + list(self.hard_rejections),
+            "rejected": [t for t in self.away if self._is_rejected(t)] + list(self.hard_rejections),
             # len==2 guard mirrors _terminal_excludes — a hydrated ledger is external input.
             "disliked": [f"{x[0]} | {x[1]}" for x in self.disliked_items if len(x) == 2],
             "interest": dict(self.interest),
@@ -1228,6 +1296,7 @@ class Mart:
                 "away": dict(self.away),
                 "hard_rejections": list(self.hard_rejections),
                 "interest": dict(self.interest),
+                "eliminated": list(self.eliminated),
                 # R3 Pass E — the continuous ledger. Written alongside the integer buckets for one
                 # release; `load_state` derives them from toward/away when absent, so a blob
                 # written before this change hydrates without a migration script.
@@ -1549,9 +1618,16 @@ class Mart:
             self._bump(self.toward, t)
             self._score(t, fb.weights.get(t, W_SOFT))
         for t in fb.away:
-            self._bump(self.away, t)
+            key = self._bump(self.away, t)
             w = fb.weights.get(t, -W_SOFT)
             self._score(t, w, assign=w <= W_ELIMINATION)
+            # R3 validation (CD board id 23 item 1b): record the BAND, not just the count. This is
+            # the only durable trace that the user said something absolute, and it is what lets an
+            # UNROUTABLE term ("nothing flashy", "techwear") promote — 62.5% of measured away terms
+            # resolve to no score target (Pass G §3.2), so a score-only predicate would leave the
+            # majority of eliminations unable to promote at all.
+            if key and w <= W_ELIMINATION and key not in self.eliminated:
+                self.eliminated.append(key)
         for t in fb.target_negative:
             self._add_hard_rejection(t)
             # A typed SPECIFIC negative is the existing "immediate avoid" bucket — explicit

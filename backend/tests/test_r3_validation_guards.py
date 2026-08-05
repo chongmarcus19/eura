@@ -14,6 +14,9 @@ summed to the elimination floor, promoted on a count, and burned the good drop i
 window. The guard is pinned together with its two escape hatches, because a guard that also blocks
 a deliberate repeat is a worse bug than the one it fixes.
 
+The cap. "Less" must not become "none" by repetition. The arithmetic is pinned directly — the
+accumulated floor, the explicit-eliminate exemption, and the reversibility budget — because all
+three are numbers whose drift shows up nowhere else until a lane silently disappears.
 """
 
 from __future__ import annotations
@@ -25,7 +28,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from services.mart.harness.mart import Mart
+from services.mart.harness.mart import (
+    ACCUM_FLOOR,
+    SCORE_DROP_AT,
+    SCORE_FLOOR,
+    W_ELIMINATION,
+    W_GESTURE,
+    W_SOFT,
+    Mart,
+)
 
 # The board-21 arms, and the classifier output each one actually produced (measured, 3/3 per arm,
 # gpt-4o-mini via intent_classification — board id 22 §1).
@@ -103,6 +114,17 @@ def test_an_unroutable_away_term_is_present_and_empty_not_absent():
     view = m.state_view()
     assert "nothing flashy" in view["away_scores"]
     assert view["away_scores"]["nothing flashy"] == {}
+
+
+def test_away_scores_covers_promoted_terms_too():
+    """`away` hides a promoted term (it moves to `rejected`), so if `away_scores` were built from
+    the same filtered dict the magnitude would vanish at exactly the moment it matters most."""
+    m = _mart(ARM_2)
+    _feedback(m)
+    view = m.state_view()
+    assert view["rejected"] == ["rugged workwear"], view["rejected"]
+    assert view["away"] == {}, "promoted terms leave the away bucket"
+    assert view["away_scores"]["rugged workwear"] == {"tag:outdoor": -10.0, "tag:workwear": -10.0}
 
 
 # --------------------------------------------------------------------------- #
@@ -233,3 +255,120 @@ def test_a_different_message_is_never_a_duplicate():
     _feedback(m, "less rugged workwear")
     _feedback(m, "less rugged workwear ")  # one trailing space — not byte-identical
     assert m.away == {"rugged workwear": 2}
+
+
+# --------------------------------------------------------------------------- #
+# Item 1 — accumulation caps below the drop threshold
+# --------------------------------------------------------------------------- #
+
+
+def test_repeated_dial_downs_never_reach_the_drop_threshold():
+    """Marcus's ruling: "less should mean there should not be as much of that but not necessarily
+    none of it unless a user says no more rugged wear." Before the cap, two `strong`s landed on
+    SCORE_FLOOR and the gate deleted the lane."""
+    m = _mart(ARM_1)
+    seen = []
+    for i in range(6):
+        _feedback(m, f"less rugged workwear ({i})")  # distinct text so the item-3 guard stays out
+        seen.append(m.score_for("tag", "workwear"))
+
+    assert seen[0] == -5.0, "one strong is unchanged"
+    assert seen[-1] == ACCUM_FLOOR
+    assert all(s > SCORE_DROP_AT for s in seen), seen
+    assert ACCUM_FLOOR > SCORE_DROP_AT, "the cap must sit ABOVE the threshold it exists to respect"
+
+
+def test_the_cap_is_monotonic_a_dial_down_never_lifts_a_score():
+    """The trap in a naive clamp: a term already at -10 by explicit elimination, hit with a further
+    -5, would be RAISED to the cap — a negative signal making the lane more visible."""
+    m = _mart(ARM_2)
+    _feedback(m, "no more rugged workwear")
+    assert m.score_for("tag", "workwear") == W_ELIMINATION
+
+    m2 = _mart(ARM_1)
+    m2.load_state(m.snapshot()["ledger"])
+    m2._last_feedback = None
+    _feedback(m2, "less rugged workwear")
+    assert m2.score_for("tag", "workwear") == W_ELIMINATION, "an eliminate is a ceiling the user set"
+
+
+def test_only_an_explicit_eliminate_crosses_the_threshold():
+    m = _mart(ARM_2)
+    _feedback(m, "no more rugged workwear")
+    assert m.score_for("tag", "workwear") <= SCORE_DROP_AT
+    assert m.score_for("tag", "workwear") == SCORE_FLOOR
+
+
+def test_the_cap_does_not_touch_the_reversibility_budget():
+    """The +3 escape budget (SCORE_DROP_AT to SCORE_FLOOR) is what makes an elimination a threshold
+    on a live value rather than a latch. The cap clamps NEGATIVE accumulation only; a positive must
+    still lift an eliminated term straight back."""
+    m = _mart(ARM_2)
+    _feedback(m, "no more rugged workwear")
+    assert m.score_for("tag", "workwear") == SCORE_FLOOR
+
+    m._score("rugged workwear", W_SOFT)
+    assert m.score_for("tag", "workwear") == SCORE_FLOOR + W_SOFT
+    assert m.score_for("tag", "workwear") > SCORE_DROP_AT, "one spoken positive still un-eliminates"
+
+
+def test_positive_accumulation_is_unclamped():
+    m = _mart()
+    for _ in range(6):
+        m._score("streetwear", W_GESTURE)
+    assert m.score_for("tag", "streetwear") == 6 * W_GESTURE
+
+
+# --------------------------------------------------------------------------- #
+# Item 1b — the count door agrees with the score door
+# --------------------------------------------------------------------------- #
+
+
+def test_two_dial_downs_no_longer_promote_to_rejected():
+    """PROMOTE_THRESHOLD is a COUNT and was blind to magnitude, so two soft dial-downs (-6, which
+    the gate correctly only demotes) still told the need-gen prompt the user REJECTED the lane.
+    That is the R2-era count policy disagreeing with the score model, at the door Pass G did not
+    touch."""
+    m = _mart(ARM_1)
+    _feedback(m, "less rugged workwear")
+    _feedback(m, "less rugged workwear again")
+    assert m.away == {"rugged workwear": 2}
+    assert m.state_view()["rejected"] == []
+    assert m.state_view()["away"] == {"rugged workwear": 2}, "it stays visible as a dial-down"
+    assert "less rugged workwear" in m.effective_profile()["preferences"]
+    assert "rugged workwear" not in m.effective_profile()["rejections"]
+
+
+def test_an_explicit_eliminate_promotes_on_the_first_utterance():
+    """The other half: promotion is now EARLIER for the user who meant it, not just later for the
+    one who did not. Under the count rule "no more X" needed saying twice."""
+    m = _mart(ARM_2)
+    _feedback(m, "no more rugged workwear")
+    assert m.state_view()["rejected"] == ["rugged workwear"]
+    assert "rugged workwear" in m.effective_profile()["rejections"]
+    assert "less rugged workwear" not in m.effective_profile()["preferences"]
+
+
+def test_an_unroutable_term_promotes_on_the_eliminate_band_not_on_the_count():
+    """A term that resolves to no graph target writes no score, so a score-only predicate would
+    make it unpromotable forever — and 62.5% of away terms are in that state. The eliminate BAND
+    is recorded for exactly this case."""
+    elim = '{"toward": [], "away": [{"term": "nothing flashy", "strength": "eliminate"}], "target_negative": []}'
+    soft = '{"toward": [], "away": [{"term": "nothing flashy", "strength": "soft"}], "target_negative": []}'
+
+    m = _mart(soft)
+    _feedback(m, "a bit less flashy")
+    _feedback(m, "a bit less flashy please")
+    assert m.state_view()["rejected"] == [], "repetition alone does not promote an unroutable term"
+
+    m2 = _mart(elim)
+    _feedback(m2, "no more flashy")
+    assert m2.state_view()["rejected"] == ["nothing flashy"]
+
+
+def test_a_legacy_ledger_already_past_the_threshold_still_reads_as_rejected():
+    """A blob written BEFORE the cap can hold an accumulated -10. The predicate reads the live
+    score as well as the recorded band, so hydrating one does not silently un-reject a lane."""
+    m = _mart()
+    m.load_state({"away": {"rugged workwear": 2}, "tag_scores": {"workwear": {"score": -10.0, "ts": None}}})
+    assert m.state_view()["rejected"] == ["rugged workwear"]
