@@ -343,6 +343,13 @@ class PhaseRun:
     latency_ms: int
     tokens_in: int
     tokens_out: int
+    # Board #571 merge 1: two phases can now share one physical call. The phase names stay (every
+    # consumer, every persisted row and all five inspect tools key on them), so the cost of the
+    # merged call is recorded ONCE — on the phase that owns it — and the passenger carries 0ms with
+    # this field naming where its time actually went. Splitting the latency across both would be
+    # inventing a measurement that was never taken; leaving a bare 0 would read as "free", which is
+    # the same lie in the other direction. Defaulted, so every existing construction still works.
+    merged_into: str | None = None
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,540 @@
+[
+  {
+    "arm": "serial_pre",
+    "thread_b_ms": 12046,
+    "occasion_fit": "on",
+    "context_used": "Evening concert with friends around 7pm \u2014 a casual social occasion where expressive, bold outfits are entirely appropriate and expected.",
+    "what_clashes": "",
+    "garment_count": 6,
+    "garments": [
+      "outerwear:colorful jacket with abstract pattern",
+      "top:black turtleneck",
+      "bottom:red trousers",
+      "footwear:black shiny shoes",
+      "accessory:gold chain necklace",
+      "accessory:black sunglasses"
+    ],
+    "read_confidence": "high",
+    "photo": "80s_fit",
+    "run": 1,
+    "occasion": "concert with friends"
+  },
+  {
+    "arm": "merged_sonnet",
+    "thread_b_ms": 12187,
+    "occasion_fit": "on",
+    "context_used": "Evening concert with friends around 7 \u2014 casual social occasion where bold, intentional looks read as put-together.",
+    "what_clashes": "",
+    "garment_count": 7,
+    "garments": [
+      "top:Black mock-neck or turtleneck base layer, worn under the jacket",
+      "outerwear:Color-block bomber jacket with large abstract panels; zip-front closure, ribbed cuffs and hem visible",
+      "bottom:High-waisted straight-leg trousers with a black belt",
+      "accessory:Oversized chunky chain necklace, multiple large links",
+      "accessory:Black belt with silver/gold buckle",
+      "accessory:Round dark-lens sunglasses",
+      "footwear:Patent leather loafers or dress shoes with a slight platform sole"
+    ],
+    "read_confidence": "high",
+    "photo": "80s_fit",
+    "run": 1,
+    "occasion": "concert with friends"
+  },
+  {
+    "arm": "merged_4o",
+    "thread_b_ms": 4094,
+    "occasion_fit": "on",
+    "context_used": "meeting a couple of friends there around 7",
+    "what_clashes": "",
+    "garment_count": 6,
+    "garments": [
+      "outerwear:colorful patterned jacket",
+      "top:black turtleneck",
+      "bottom:red trousers",
+      "footwear:black shiny shoes",
+      "accessory:gold chain necklace",
+      "accessory:sunglasses"
+    ],
+    "read_confidence": "high",
+    "photo": "80s_fit",
+    "run": 1,
+    "occasion": "concert with friends"
+  },
+  {
+    "arm": "serial_pre",
+    "thread_b_ms": 5687,
+    "occasion_fit": "on",
+    "context_used": "",
+    "what_clashes": "",
+    "garment_count": 3,
+    "garments": [
+      "top:long-sleeve button-up shirt",
+      "bottom:dress pants",
+      "footwear:dress shoes"
+    ],
+    "read_confidence": "high",
+    "photo": "biz_casul",
+    "run": 1,
+    "occasion": "business casual office"
+  },
+  {
+    "arm": "merged_sonnet",
+    "thread_b_ms": 7639,
+    "occasion_fit": "on",
+    "context_used": "",
+    "what_clashes": "",
+    "garment_count": 3,
+    "garments": [
+      "top:Dress shirt with spread collar, button placket, fitted through the body, long sleeves with barrel cuffs",
+      "bottom:Tailored trousers with a flat or lightly pleated front, side pockets, tapered leg, cropped slightly above the ankle",
+      "footwear:Penny loafers with a chunky sole"
+    ],
+    "read_confidence": "high",
+    "photo": "biz_casul",
+    "run": 1,
+    "occasion": "business casual office"
+  },
+  {
+    "arm": "merged_4o",
+    "thread_b_ms": 2453,
+    "occasion_fit": "on",
+    "context_used": "",
+    "what_clashes": "",
+    "garment_count": 3,
+    "garments": [
+      "top:long-sleeve dress shirt",
+      "bottom:dress pants",
+      "footwear:dress shoes"
+    ],
+    "read_confidence": "high",
+    "photo": "biz_casul",
+    "run": 1,
+    "occasion": "business casual office"
+  },
+  {
+    "arm": "serial_pre",
+    "thread_b_ms": 9421,
+    "occasion_fit": "on",
+    "context_used": "Evening gallery opening around 7pm with friends \u2014 a smart-casual cultural setting that welcomes intentional, expressive dressing.",
+    "what_clashes": "",
+    "garment_count": 8,
+    "garments": [
+      "top:brown zip-up jacket with white detailing",
+      "outerwear:dark brown fur-lined coat",
+      "bottom:beige wide-leg trousers",
+      "footwear:dark brown shoes",
+      "headwear:brown plaid flat cap",
+      "accessory:dark patterned handbag with chain",
+      "accessory:brown tie",
+      "accessory:belt with text"
+    ],
+    "read_confidence": "high",
+    "photo": "kango_fit",
+    "run": 1,
+    "occasion": "gallery opening"
+  },
+  {
+    "arm": "merged_sonnet",
+    "thread_b_ms": 22313,
+    "occasion_fit": "on",
+    "context_used": "Gallery opening at 7pm with friends \u2014 an evening cultural/social event that rewards intentional, expressive dressing without requiring black-tie formality.",
+    "what_clashes": "",
+    "garment_count": 11,
+    "garments": [
+      "headwear:Flat cap / newsboy-style cap with houndstooth or tweed pattern",
+      "outerwear:Oversized leather jacket with fur (shearling-style) lining and collar, worn open and draped off one shoulder",
+      "top:White dress shirt with collar visible at neckline, worn under a zip-up leather vest/jacket",
+      "accessory:Narrow tie worn loosely over the shirt collar",
+      "top:Zip-up leather vest or cropped leather jacket with rhinestone / crystal embellishment detailing forming a cross or grid pattern on the front, with a small embroidered logo on the chest",
+      "accessory:Belt with large script lettering buckle reading 'Faith'",
+      "accessory:Long pearl or bead strand hanging from the belt area, draping down the front",
+      "bottom:Wide-leg trousers with a clean front pleat, falling with significant volume and length",
+      "footwear:Dark lace-up shoes, appear to be chunky-soled loafers or platform dress shoes",
+      "accessory:Structured handbag with monogram print, carried by top handles, adorned with a chain and pearl/bead charm",
+      "accessory:Rings visible on fingers"
+    ],
+    "read_confidence": "high",
+    "photo": "kango_fit",
+    "run": 1,
+    "occasion": "gallery opening"
+  },
+  {
+    "arm": "merged_4o",
+    "thread_b_ms": 5421,
+    "occasion_fit": "on",
+    "context_used": "meeting a couple of friends there around 7",
+    "what_clashes": "",
+    "garment_count": 7,
+    "garments": [
+      "outerwear:fur-lined leather jacket",
+      "top:brown zip-up jacket",
+      "bottom:wide-leg trousers",
+      "footwear:brown leather shoes",
+      "headwear:flat cap",
+      "accessory:patterned handbag with chain",
+      "accessory:belt with text"
+    ],
+    "read_confidence": "high",
+    "photo": "kango_fit",
+    "run": 1,
+    "occasion": "gallery opening"
+  },
+  {
+    "arm": "serial_pre",
+    "thread_b_ms": 7625,
+    "occasion_fit": "on",
+    "context_used": "Evening concert with friends around 7pm \u2014 casual social occasion where bold, expressive fits are not only accepted but expected.",
+    "what_clashes": "",
+    "garment_count": 6,
+    "garments": [
+      "outerwear:colorful jacket with abstract pattern",
+      "top:black turtleneck",
+      "bottom:red trousers",
+      "footwear:black shiny shoes",
+      "accessory:gold chain necklace",
+      "accessory:black sunglasses"
+    ],
+    "read_confidence": "high",
+    "photo": "80s_fit",
+    "run": 2,
+    "occasion": "concert with friends"
+  },
+  {
+    "arm": "merged_sonnet",
+    "thread_b_ms": 11389,
+    "occasion_fit": "on",
+    "context_used": "Evening concert with friends around 7pm \u2014 casual social occasion.",
+    "what_clashes": "",
+    "garment_count": 7,
+    "garments": [
+      "outerwear:Color-block bomber jacket with large abstract panels; appears to be leather or faux-leather with a zip front and ribbed cuffs and hem",
+      "top:Mock-neck or turtleneck base layer visible at the collar beneath the jacket",
+      "bottom:High-waisted straight-leg trousers with a visible black belt",
+      "accessory:Oversized chunky chain necklace, large link style draped around the neck",
+      "accessory:Belt with a visible buckle at the waist",
+      "accessory:Oval sunglasses with dark lenses",
+      "footwear:Patent leather loafers or dress shoes with a slight platform or chunky sole"
+    ],
+    "read_confidence": "high",
+    "photo": "80s_fit",
+    "run": 2,
+    "occasion": "concert with friends"
+  },
+  {
+    "arm": "merged_4o",
+    "thread_b_ms": 4000,
+    "occasion_fit": "on",
+    "context_used": "",
+    "what_clashes": "",
+    "garment_count": 6,
+    "garments": [
+      "outerwear:colorful patterned jacket",
+      "top:black turtleneck",
+      "bottom:red trousers",
+      "footwear:black shiny shoes",
+      "accessory:gold chain necklace",
+      "accessory:sunglasses"
+    ],
+    "read_confidence": "high",
+    "photo": "80s_fit",
+    "run": 2,
+    "occasion": "concert with friends"
+  },
+  {
+    "arm": "serial_pre",
+    "thread_b_ms": 5110,
+    "occasion_fit": "on",
+    "context_used": "",
+    "what_clashes": "",
+    "garment_count": 3,
+    "garments": [
+      "top:long-sleeve dress shirt",
+      "bottom:dress pants",
+      "footwear:dress shoes"
+    ],
+    "read_confidence": "high",
+    "photo": "biz_casul",
+    "run": 2,
+    "occasion": "business casual office"
+  },
+  {
+    "arm": "merged_sonnet",
+    "thread_b_ms": 8030,
+    "occasion_fit": "on",
+    "context_used": "",
+    "what_clashes": "",
+    "garment_count": 3,
+    "garments": [
+      "top:Dress shirt with spread collar, button placket, fitted through the body, long sleeves with barrel cuffs",
+      "bottom:Tailored trousers with a flat or lightly pleated front, side pockets, tapered leg, creased front",
+      "footwear:Penny loafers with a chunky sole, slip-on style"
+    ],
+    "read_confidence": "high",
+    "photo": "biz_casul",
+    "run": 2,
+    "occasion": "business casual office"
+  },
+  {
+    "arm": "merged_4o",
+    "thread_b_ms": 2750,
+    "occasion_fit": "on",
+    "context_used": "",
+    "what_clashes": "",
+    "garment_count": 3,
+    "garments": [
+      "top:long-sleeve dress shirt",
+      "bottom:dress pants",
+      "footwear:dress shoes"
+    ],
+    "read_confidence": "high",
+    "photo": "biz_casul",
+    "run": 2,
+    "occasion": "business casual office"
+  },
+  {
+    "arm": "serial_pre",
+    "thread_b_ms": 8453,
+    "occasion_fit": "on",
+    "context_used": "Evening gallery opening around 7pm with friends \u2014 a social-cultural occasion that calls for smart-casual to creative-dressy; no indication of black-tie or strict formality.",
+    "what_clashes": "",
+    "garment_count": 7,
+    "garments": [
+      "outerwear:fur-lined leather jacket",
+      "top:brown zip-up jacket",
+      "bottom:wide-leg trousers",
+      "footwear:dark shoes",
+      "headwear:flat cap",
+      "accessory:belt with text",
+      "accessory:handbag with chain"
+    ],
+    "read_confidence": "high",
+    "photo": "kango_fit",
+    "run": 2,
+    "occasion": "gallery opening"
+  },
+  {
+    "arm": "merged_sonnet",
+    "thread_b_ms": 23280,
+    "occasion_fit": "on",
+    "context_used": "Gallery opening at 7pm with friends \u2014 an evening cultural/social event that rewards intentional, expressive dressing over strict formality.",
+    "what_clashes": "",
+    "garment_count": 11,
+    "garments": [
+      "headwear:Flat cap / newsboy-style cap with houndstooth or tweed pattern",
+      "outerwear:Oversized leather jacket with fur (shearling-style) lining and collar, worn open and draped off one shoulder",
+      "top:Collared dress shirt visible at the collar and placket beneath the zip-up jacket",
+      "accessory:Slim tie worn over the shirt collar, tucked under the zip-up jacket",
+      "top:Zip-up leather or faux-leather jacket/vest with rhinestone or crystal embellishment running along the zipper and chest seams in a cross/grid pattern; small embroidered logo on chest",
+      "accessory:Belt with large embossed or embroidered lettering reading 'Faith'",
+      "accessory:Long pearl or bead chain hanging from the belt/waist area, draping down the front",
+      "bottom:Wide-leg trousers with a front pleat, falling with significant volume and length",
+      "footwear:Dark leather loafers or dress shoes, low-profile",
+      "accessory:Structured handbag with monogram print and a chunky chain/pearl strap accessory attached to the handle",
+      "accessory:Rings visible on fingers"
+    ],
+    "read_confidence": "high",
+    "photo": "kango_fit",
+    "run": 2,
+    "occasion": "gallery opening"
+  },
+  {
+    "arm": "merged_4o",
+    "thread_b_ms": 4938,
+    "occasion_fit": "on",
+    "context_used": "meeting a couple of friends there around 7",
+    "what_clashes": "",
+    "garment_count": 7,
+    "garments": [
+      "outerwear:fur-lined leather jacket",
+      "top:brown zip-up jacket",
+      "bottom:wide-leg trousers",
+      "footwear:brown leather shoes",
+      "headwear:flat cap",
+      "accessory:patterned handbag with chain",
+      "accessory:tie"
+    ],
+    "read_confidence": "high",
+    "photo": "kango_fit",
+    "run": 2,
+    "occasion": "gallery opening"
+  },
+  {
+    "arm": "serial_pre",
+    "thread_b_ms": 8046,
+    "occasion_fit": "on",
+    "context_used": "Evening concert with friends around 7pm \u2014 a casual social occasion where expressive, statement-led dressing is entirely at home.",
+    "what_clashes": "",
+    "garment_count": 6,
+    "garments": [
+      "outerwear:colorful jacket with abstract patterns",
+      "top:black turtleneck",
+      "bottom:red trousers",
+      "footwear:black shiny shoes",
+      "accessory:gold chain necklace",
+      "accessory:black sunglasses"
+    ],
+    "read_confidence": "high",
+    "photo": "80s_fit",
+    "run": 3,
+    "occasion": "concert with friends"
+  },
+  {
+    "arm": "merged_sonnet",
+    "thread_b_ms": 11920,
+    "occasion_fit": "on",
+    "context_used": "Evening concert with friends around 7 \u2014 casual social occasion where bold, intentional looks read as put-together.",
+    "what_clashes": "",
+    "garment_count": 7,
+    "garments": [
+      "top:Black mock-neck or turtleneck base layer, worn under the jacket",
+      "outerwear:Color-block bomber jacket with large abstract panels; zip-front closure, ribbed cuffs and hem visible",
+      "accessory:Oversized chunky gold chain necklace, worn over the jacket",
+      "accessory:Black leather belt with silver buckle",
+      "accessory:Black oval sunglasses",
+      "bottom:High-waisted straight-leg trousers with a clean front",
+      "footwear:Black patent-leather loafers or dress shoes with a slight platform sole"
+    ],
+    "read_confidence": "high",
+    "photo": "80s_fit",
+    "run": 3,
+    "occasion": "concert with friends"
+  },
+  {
+    "arm": "merged_4o",
+    "thread_b_ms": 4954,
+    "occasion_fit": "on",
+    "context_used": "",
+    "what_clashes": "",
+    "garment_count": 6,
+    "garments": [
+      "outerwear:colorful patterned jacket",
+      "top:black turtleneck",
+      "bottom:red trousers",
+      "footwear:black shiny shoes",
+      "accessory:large gold chain",
+      "accessory:sunglasses"
+    ],
+    "read_confidence": "high",
+    "photo": "80s_fit",
+    "run": 3,
+    "occasion": "concert with friends"
+  },
+  {
+    "arm": "serial_pre",
+    "thread_b_ms": 6280,
+    "occasion_fit": "on",
+    "context_used": "",
+    "what_clashes": "",
+    "garment_count": 3,
+    "garments": [
+      "top:long-sleeve shirt",
+      "bottom:trousers",
+      "footwear:shoes"
+    ],
+    "read_confidence": "high",
+    "photo": "biz_casul",
+    "run": 3,
+    "occasion": "business casual office"
+  },
+  {
+    "arm": "merged_sonnet",
+    "thread_b_ms": 8922,
+    "occasion_fit": "on",
+    "context_used": "No setting-relevant detail extracted from what he said ('meeting friends around 7' describes a social plan, not the office context); read against the stated occasion \u2014 business casual office \u2014 directly.",
+    "what_clashes": "",
+    "garment_count": 3,
+    "garments": [
+      "top:Dress shirt with spread collar, button placket, fitted through the body, long sleeves with barrel cuffs",
+      "bottom:Tailored trousers with front pleats, side pockets, tapered leg, creased front",
+      "footwear:Penny loafers with a low block heel"
+    ],
+    "read_confidence": "high",
+    "photo": "biz_casul",
+    "run": 3,
+    "occasion": "business casual office"
+  },
+  {
+    "arm": "merged_4o",
+    "thread_b_ms": 3717,
+    "occasion_fit": "on",
+    "context_used": "",
+    "what_clashes": "",
+    "garment_count": 3,
+    "garments": [
+      "top:dress shirt",
+      "bottom:dress pants",
+      "footwear:dress shoes"
+    ],
+    "read_confidence": "high",
+    "photo": "biz_casul",
+    "run": 3,
+    "occasion": "business casual office"
+  },
+  {
+    "arm": "serial_pre",
+    "thread_b_ms": 8829,
+    "occasion_fit": "on",
+    "context_used": "Evening gallery opening with friends at 7 \u2014 a smart-casual social setting where an intentional, layered look reads well.",
+    "what_clashes": "",
+    "garment_count": 7,
+    "garments": [
+      "outerwear:fur-lined leather jacket",
+      "top:brown zip-up jacket",
+      "bottom:beige wide-leg pants",
+      "footwear:dark brown shoes",
+      "headwear:checkered flat cap",
+      "accessory:brown patterned handbag with chain",
+      "accessory:brown tie"
+    ],
+    "read_confidence": "high",
+    "photo": "kango_fit",
+    "run": 3,
+    "occasion": "gallery opening"
+  },
+  {
+    "arm": "merged_sonnet",
+    "thread_b_ms": 22609,
+    "occasion_fit": "on",
+    "context_used": "Gallery opening at 7pm with friends \u2014 an evening cultural/social event that rewards intentional, fashion-forward dressing without requiring black-tie formality.",
+    "what_clashes": "",
+    "garment_count": 11,
+    "garments": [
+      "headwear:Flat cap / newsboy-style cap with houndstooth or tweed pattern",
+      "outerwear:Oversized leather jacket with fur (shearling-style) collar and lining, worn open and draped off one shoulder",
+      "top:Collared dress shirt underneath, visible at collar and chest",
+      "accessory:Slim tie worn over the shirt collar",
+      "top:Zip-up leather or faux-leather jacket/vest with rhinestone or crystal embellishment lines forming a cross/grid pattern across the chest and torso; small embroidered logo on chest",
+      "accessory:Belt with large script lettering buckle reading 'Faith'",
+      "accessory:Long pearl or bead chain hanging from belt/waist area",
+      "bottom:Wide-leg trousers with a front pleat, falling to the ankle with a generous break",
+      "footwear:Chunky lug-sole loafers or platform dress shoes",
+      "accessory:Structured handbag with monogram print, carried by top handles; adorned with a chain and pearl/bead charm",
+      "accessory:Rings visible on fingers"
+    ],
+    "read_confidence": "high",
+    "photo": "kango_fit",
+    "run": 3,
+    "occasion": "gallery opening"
+  },
+  {
+    "arm": "merged_4o",
+    "thread_b_ms": 5030,
+    "occasion_fit": "on",
+    "context_used": "meeting a couple of friends there around 7",
+    "what_clashes": "",
+    "garment_count": 7,
+    "garments": [
+      "outerwear:fur-lined leather jacket",
+      "top:brown zip-up jacket",
+      "bottom:wide-leg trousers",
+      "footwear:brown shoes",
+      "headwear:flat cap",
+      "accessory:patterned handbag with chain",
+      "accessory:belt with text"
+    ],
+    "read_confidence": "high",
+    "photo": "kango_fit",
+    "run": 3,
+    "occasion": "gallery opening"
+  }
+]

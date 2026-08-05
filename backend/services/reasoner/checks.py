@@ -116,10 +116,22 @@ def check_disposition(art: dict[str, Any]) -> list[str]:
 
 
 def check_phase_runs(art: dict[str, Any]) -> list[str]:
-    """(4) phase_runs carries the right rows with model/prompt_version/latency/tokens."""
+    """(4) phase_runs carries the right rows with model/prompt_version/latency/tokens.
+
+    THE EXPECTED LIST WAS STALE AND THIS CHECK HAS BEEN FAILING EVERY outfit_photo ARTIFACT since
+    THE ROOM was added at #435 — it still expected three rows against the four the pipeline has
+    written ever since, and the fixture below it was never updated to four either, so the test
+    agreed with the bug. Caught while verifying merge 1's claim that phase_runs keeps its shape:
+    a consumer that disagrees with the shape is exactly what that claim is about. A Tier-1 check
+    that reports a problem on every row is a check nobody can use to find a real one.
+
+    The four rows are [perception, verdict, situation, fit]. Merge 1 (#571) put OBSERVATION and THE
+    ROOM in one physical call but deliberately kept both rows, with the cost on `perception` and
+    `merged_into` on the situation twin — so this list is correct before and after the merge.
+    """
     runs = art.get("phase_runs") or []
     phases = [r.get("phase") for r in runs]
-    expected = ["perception", "verdict", "fit"] if art.get("endpoint") == "outfit_photo" else ["fit"]
+    expected = ["perception", "verdict", "situation", "fit"] if art.get("endpoint") == "outfit_photo" else ["fit"]
     p: list[str] = []
     if phases != expected:
         p.append(f"phase_runs phases = {phases}, expected {expected}")

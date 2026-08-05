@@ -72,6 +72,21 @@ def _artifact(
                 "latency_ms": 1200,
             },
             {
+                # THE ROOM's row, written by the pipeline since #435 and missing from this fixture
+                # until the merge-1 review noticed check_phase_runs still expected three rows — the
+                # fixture agreed with the bug, which is why the test never caught it. Order matters:
+                # the pipeline writes [perception, verdict, situation, fit].
+                # Zero cost is the shipping state post-merge — the pair's latency and tokens sit on
+                # `perception` and merged_into names where this row's time went.
+                "phase": "situation",
+                "model": "gpt-4o",
+                "prompt_version": "obsroom-1",
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "latency_ms": 0,
+                "merged_into": "observation+room",
+            },
+            {
                 "phase": "fit",
                 "model": "claude-sonnet-4-6",
                 "prompt_version": "fit-1",
@@ -85,6 +100,18 @@ def _artifact(
 
 def test_clean_artifact_passes_all_tier1():
     assert run_tier1(_artifact()) == {}
+
+
+def test_phase_runs_flags_a_missing_situation_row():
+    """The other half of correcting the expected list. Changing a constant proves nothing on its
+    own — this is the assertion that the check can still CATCH something, and specifically that it
+    catches the shape it was silently accepting-and-rejecting for everyone before (three rows where
+    the pipeline writes four). An artifact missing THE ROOM's row means the occasion signal that
+    feeds the disposition never ran, which is exactly what a Tier-1 check is for."""
+    art = _artifact()
+    art["phase_runs"] = [r for r in art["phase_runs"] if r["phase"] != "situation"]
+    probs = check_phase_runs(art)
+    assert probs and "situation" in probs[0]
 
 
 def test_schema_flags_null_breaks_and_bad_disposition():

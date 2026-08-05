@@ -27,6 +27,8 @@ from services.llm.persona_client import PersonaClient
 from .config import (
     FIT_MODEL,
     FIT_PROMPT_VERSION,
+    OBSERVATION_ROOM_MODEL,
+    OBSERVATION_ROOM_PROMPT_VERSION,
     PERCEPTION_MODEL,
     PERCEPTION_PROMPT_VERSION,
     SITUATION_MODEL,
@@ -37,6 +39,7 @@ from .config import (
 )
 from .prompts import (
     build_fit_prompt,
+    build_observation_room_prompt,
     build_perception_prompt,
     build_situation_prompt,
     build_taste_fit_prompt,
@@ -120,11 +123,17 @@ async def run_perception(image_bytes: bytes, subject: SubjectBlock) -> tuple[dic
 
 
 async def _verdict_via_anthropic(system: str, user: str, image_bytes: bytes, model: str) -> tuple[str, int, int, int]:
-    """Anthropic multimodal. Returns (text, latency_ms, tokens_in, tokens_out)."""
+    """Anthropic multimodal. Returns (text, latency_ms, tokens_in, tokens_out).
+
+    The image is attached whenever image_bytes is non-empty. VERDICT_SEES_IMAGE is applied by
+    call_verdict_llm, its owner, rather than here (board #571): this helper now also serves the
+    merged OBSERVATION+ROOM call, and a flag meant to let THE READ fall back to text-only must not
+    be able to blind the stage whose entire job is looking at the photo.
+    """
     from anthropic import AsyncAnthropic
 
     content: list[dict[str, Any]] = [{"type": "text", "text": user}]
-    if VERDICT_SEES_IMAGE and image_bytes:
+    if image_bytes:
         content.append(
             {
                 "type": "image",
@@ -162,7 +171,7 @@ async def _verdict_via_openai(system: str, user: str, image_bytes: bytes, model:
     labelled as JPEG is the kind of thing that works until it does not.
     """
     content: list[dict[str, Any]] = [{"type": "text", "text": user}]
-    if VERDICT_SEES_IMAGE and image_bytes:
+    if image_bytes:  # VERDICT_SEES_IMAGE is applied by call_verdict_llm — see the Anthropic twin
         b64 = base64.standard_b64encode(image_bytes).decode("ascii")
         content.append(
             {
@@ -233,6 +242,8 @@ async def call_verdict_llm(
     """
     model = model or VERDICT_MODEL
     provider = provider or provider_for_model(model)
+    # THE READ's text-only fallback lives here, at its owner, not inside the shared transport.
+    image_bytes = image_bytes if VERDICT_SEES_IMAGE else b""
 
     if provider == "anthropic":
         text, latency_ms, tokens_in, tokens_out = await _verdict_via_anthropic(system, user, image_bytes, model)
@@ -362,6 +373,90 @@ async def run_fit(
     return await _call_fit(system, user, model)
 
 
+def _room_defaults(block: dict[str, Any]) -> dict[str, Any]:
+    """Fill THE ROOM's optional fields. Shared by the standalone and merged calls so a model that
+    omits a field produces the SAME block either way — otherwise the merge would show up as a
+    behaviour change that is really just a different default table."""
+    block.setdefault("occasion_fit", "on")  # a malformed read must never wrongly veto a good outfit
+    block.setdefault("what_clashes", "")
+    block.setdefault("bridge", "")
+    block.setdefault("needs_clarification", False)
+    block.setdefault("hinges_on", "")
+    block.setdefault("clarifying_question", "")
+    block.setdefault("context_used", "")  # (e) the setting facts it took from conversation
+    return block
+
+
+async def run_observation_room(
+    image_bytes: bytes,
+    subject: SubjectBlock,
+    model: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any] | None, PhaseRun]:
+    """THREAD B, merged: OBSERVATION and THE ROOM in ONE multimodal call (board #568/#571).
+
+    Returns (observation, room_or_None, run). room is None when no occasion was stated — there is
+    nothing for the outfit to be wrong FOR, so occasion_fit is 'on' STRUCTURALLY and no room half is
+    even asked for. That branch predates the merge (it was worth an LLM call to skip) and survives
+    it unchanged; here it also means such a turn's prompt stays byte-identical to the pre-merge
+    OBSERVATION call.
+
+    WHY THIS PAIR: THE ROOM is text-only and has never seen a photo — build_situation_prompt feeds
+    it OBSERVATION's garment list — so the two were a SERIAL CHAIN, and merging them removes a real
+    round trip. THE READ is deliberately untouched: it already runs parallel to this thread, so
+    merging INTO it would delete a round trip that is already free while adding output tokens to the
+    longest pole in the pipeline.
+
+    Taste-blind, both halves — this is Thread B of the #568 wall: no taste_identity, no lane, no
+    closet. `situational_context` can carry preferences he voiced, exactly as it could before the
+    merge, and PART 2 rule 9 is what keeps them out of the read. Unchanged, not weakened.
+
+    `model` overrides the route for an A/B probe, symmetrical with THE READ's (#545) and THE
+    TASTE's (#549). Thread B is now the only layer whose model was chosen without a bake-off — #548
+    kept THE ROOM on Sonnet because swapping it saved zero wall clock, which was a reason not to
+    look rather than a finding — so it needs the same knob the other two have.
+    """
+    system, user = build_observation_room_prompt(subject) if subject.occasion else build_perception_prompt(subject)
+
+    model = model or OBSERVATION_ROOM_MODEL
+    provider = provider_for_model(model)
+    if provider == "anthropic":
+        text, latency_ms, tokens_in, tokens_out = await _verdict_via_anthropic(system, user, image_bytes, model)
+    else:
+        text, latency_ms, tokens_in, tokens_out = await _verdict_via_openai(system, user, image_bytes, model)
+
+    try:
+        payload = _parse_json(text)
+    except json.JSONDecodeError as exc:
+        hint = " (empty response — the model may have spent max_tokens before emitting)" if not text.strip() else ""
+        raise ReasonerError(f"observation+room from {model} returned non-JSON{hint}: {text[:300]!r}") from exc
+
+    if subject.occasion:
+        observation = payload.get("observation")
+        if not isinstance(observation, dict):
+            raise ReasonerError(f"observation+room missing the observation block: keys={list(payload.keys())}")
+        # A missing ROOM half is not fatal: occasion_fit defaults to 'on' and the turn proceeds
+        # un-vetoed, which is exactly the failure posture run_situation has always had. A missing
+        # OBSERVATION half IS fatal (raised above) — everything downstream reads the garments.
+        raw_room = payload.get("room")
+        room = _room_defaults(raw_room if isinstance(raw_room, dict) else {})
+    else:
+        observation, room = payload, None
+
+    if "garments" not in observation:
+        raise ReasonerError(f"observation missing garments: keys={list(observation.keys())}")
+
+    run = PhaseRun(
+        phase="perception",
+        model=model,
+        prompt_version=OBSERVATION_ROOM_PROMPT_VERSION,
+        latency_ms=latency_ms,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        merged_into="observation+room" if room is not None else None,
+    )
+    return observation, room, run
+
+
 async def run_situation(
     perception: dict[str, Any],
     occasion: str | None,
@@ -393,13 +488,7 @@ async def run_situation(
     block = {k: v for k, v in result.items() if not k.startswith("_")}
     if "occasion_fit" not in block:
         block = _parse_json(str(result.get("response", ""))) or {}
-    block.setdefault("occasion_fit", "on")
-    block.setdefault("what_clashes", "")
-    block.setdefault("bridge", "")
-    block.setdefault("needs_clarification", False)
-    block.setdefault("hinges_on", "")
-    block.setdefault("clarifying_question", "")
-    block.setdefault("context_used", "")  # (e) the setting facts it took from conversation
+    block = _room_defaults(block)
 
     phase_run = PhaseRun(
         phase="situation",

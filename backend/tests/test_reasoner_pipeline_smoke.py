@@ -64,9 +64,21 @@ _FIT = {
 
 
 def _install_stubs(monkeypatch, verdict_block, occasion_fit="on"):
-    # Four calls: A perception (gpt-4o) BESIDE B verdict, then Situation behind A, then C fit.
-    async def fake_perception(image_bytes, subject):
-        return _PERCEPTION, PhaseRun("perception", "gpt-4o", "perc-1", 700, 400, 150)
+    # THREE calls since board #571 merge 1: THE READ beside the MERGED observation+room, then C fit.
+    async def fake_observation_room(image_bytes, subject):
+        # The merged Thread B: one call, both halves. It is multimodal — that is what lets THE ROOM
+        # stop chaining behind a separate observation call.
+        assert image_bytes, "the merged Thread B must see the photo; the observation half depends on it"
+        if not subject.occasion:
+            return _PERCEPTION, None, PhaseRun("perception", "claude-sonnet-4-6", "obsroom-1", 900, 500, 200)
+        clashes = "" if occasion_fit == "on" else "reads off for the occasion"
+        bridge = "" if occasion_fit != "borderline" else "layer something with more weight"
+        room = {"occasion_fit": occasion_fit, "what_clashes": clashes, "bridge": bridge}
+        return (
+            _PERCEPTION,
+            room,
+            PhaseRun("perception", "claude-sonnet-4-6", "obsroom-1", 1100, 700, 260, merged_into="observation+room"),
+        )
 
     async def fake_verdict(image_bytes, subject, perception, mechanics_knowledge_text="", model=None, **_):
         # B is handed the IMAGE and NOT the perception. This assertion used to be the exact
@@ -78,10 +90,10 @@ def _install_stubs(monkeypatch, verdict_block, occasion_fit="on"):
         return verdict_block, PhaseRun("verdict", "claude-sonnet-4-6", "verdict-1", 1200, 900, 320)
 
     async def fake_situation(perception, occasion, weather=None, conversation=None, setting_facts=None, **_):
-        # THE ROOM still receives perception — it is text-only and cannot see the photo, so it
-        # chains behind OBSERVATION. That pair is what hides inside THE READ's shadow.
+        # STILL THE REFINE PATH (rerun_situation_only): observation already in hand, occasion
+        # refined, so THE ROOM runs alone and text-only. board #435 §5: occasion-fit is a SEPARATE
+        # signal; it never sees B's verdict.
         assert perception is _PERCEPTION
-        # board #435 §5: occasion-fit is a SEPARATE signal; it never sees B's verdict.
         clashes = "" if occasion_fit == "on" else "reads off for the occasion"
         bridge = "" if occasion_fit != "borderline" else "layer something with more weight"
         return {"occasion_fit": occasion_fit, "what_clashes": clashes, "bridge": bridge}, PhaseRun(
@@ -91,7 +103,7 @@ def _install_stubs(monkeypatch, verdict_block, occasion_fit="on"):
     async def fake_fit(vb, taste_text, closet_for_c, know_text="", utterance=None, model=None, **_):
         return dict(_FIT), PhaseRun("fit", "claude-sonnet-4-6", "fit-1", 900, 1200, 250)
 
-    monkeypatch.setattr(phases_mod, "run_perception", fake_perception)
+    monkeypatch.setattr(phases_mod, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(phases_mod, "run_verdict", fake_verdict)
     monkeypatch.setattr(phases_mod, "run_situation", fake_situation)
     monkeypatch.setattr(phases_mod, "run_fit", fake_fit)
@@ -165,9 +177,14 @@ def test_ab_once_c_per_profile_tier2_invariant(monkeypatch):
 
     calls = {"perception": 0, "verdict": 0, "fit": 0}
 
-    async def fake_perception(image_bytes, subject):
+    async def fake_observation_room(image_bytes, subject):
         calls["perception"] += 1
-        return _PERCEPTION, PhaseRun("perception", "gpt-4o", "perc-1", 700, 400, 150)
+        room = {"occasion_fit": "on", "what_clashes": "", "bridge": ""} if subject.occasion else None
+        return (
+            _PERCEPTION,
+            room,
+            PhaseRun("perception", "claude-sonnet-4-6", "obsroom-1", 1100, 700, 260, merged_into="observation+room"),
+        )
 
     async def fake_verdict(image_bytes, subject, perception, mechanics_knowledge_text="", model=None, **_):
         calls["verdict"] += 1
@@ -191,7 +208,7 @@ def test_ab_once_c_per_profile_tier2_invariant(monkeypatch):
         calls["fit"] += 1
         return next(fit_variants), PhaseRun("fit", "claude-sonnet-4-6", "fit-1", 900, 1200, 250)
 
-    monkeypatch.setattr(phases_mod, "run_perception", fake_perception)
+    monkeypatch.setattr(phases_mod, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(phases_mod, "run_verdict", fake_verdict)
     monkeypatch.setattr(phases_mod, "run_situation", fake_situation)
     monkeypatch.setattr(phases_mod, "run_fit", fake_fit)

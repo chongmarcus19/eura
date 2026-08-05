@@ -113,9 +113,24 @@ async def _run_full(
 
 
 def _phase_ms(art, phase: str) -> str:
-    for r in getattr(art, "phase_runs", None) or []:
-        if r.phase == phase:
+    """One stage's latency, as a string.
+
+    MERGE-AWARE (board #571). Two phases can share one physical call, and the pair's cost is
+    recorded once — on the phase that owns the call — with the passenger at 0ms. Printing that bare
+    0 would read as "free" and printing an invented half would be a measurement nobody took, so the
+    string says which call it rode in and what the pair actually cost.
+    """
+    runs = getattr(art, "phase_runs", None) or []
+    for r in runs:
+        if r.phase != phase:
+            continue
+        merged = getattr(r, "merged_into", None)
+        if not merged:
             return f"{r.latency_ms}ms"
+        if r.latency_ms:
+            return f"{r.latency_ms}ms (ONE call: {merged})"
+        owner = next((x for x in runs if getattr(x, "merged_into", None) == merged and x.latency_ms), None)
+        return f"merged into {merged}" + (f" ({owner.latency_ms}ms for the pair)" if owner else "")
     return "?"
 
 

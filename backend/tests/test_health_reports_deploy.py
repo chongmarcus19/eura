@@ -14,19 +14,25 @@ from __future__ import annotations
 
 from services.reasoner.config import (
     FIT_MODEL,
-    PERCEPTION_MODEL,
-    SITUATION_MODEL,
+    OBSERVATION_ROOM_MODEL,
     VERDICT_MODEL,
     deployed_models,
 )
 
 
 def test_reports_all_four_layers():
-    """The whole point: curl the deploy and see which models it will actually use."""
+    """The whole point: curl the deploy and see which models it will actually use.
+
+    STILL FOUR KEYS after merge 1 (board #571) even though OBSERVATION and THE ROOM are now one
+    physical call. The endpoint answers "which model serves this layer?", and that question is
+    still asked per layer — collapsing the keys would change /health's shape under a deploy for a
+    reason nobody curling it cares about. Both now report the merged model, which is the honest
+    answer: a key naming gpt-4o while Sonnet actually ran would be worse than no key at all.
+    """
     assert deployed_models() == {
-        "observation": PERCEPTION_MODEL,
+        "observation": OBSERVATION_ROOM_MODEL,
         "read": VERDICT_MODEL,
-        "room": SITUATION_MODEL,
+        "room": OBSERVATION_ROOM_MODEL,
         "taste": FIT_MODEL,
     }
 

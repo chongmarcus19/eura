@@ -168,8 +168,19 @@ def test_pre_e_artifacts_still_parse():
 # The pipeline passthrough
 # --------------------------------------------------------------------------------------------
 def _stub_phases(monkeypatch, seen: dict):
-    async def fake_perception(image_bytes, subject):
-        return _PERCEPTION, PhaseRun("perception", "m", "v", 1, 1, 1)
+    async def fake_observation_room(image_bytes, subject):
+        """Thread B since board #571 — OBSERVATION and THE ROOM in one call. The conversation now
+        reaches THE ROOM through the SUBJECT rather than as its own argument, so what this records
+        is the same property one layer up: his words got into the room half's request."""
+        if not subject.occasion:
+            return _PERCEPTION, None, PhaseRun("perception", "m", "obsroom-1", 1, 1, 1)
+        seen["conversation"] = list(subject.situational_context or [])
+        seen["called"] = seen.get("called", 0) + 1
+        return (
+            _PERCEPTION,
+            {"occasion_fit": "on", "context_used": "rooftop, evening"},
+            PhaseRun("perception", "m", "obsroom-1", 1, 1, 1, merged_into="observation+room"),
+        )
 
     async def fake_verdict(image_bytes, subject, perception, knowledge_text="", model=None, **_):
         seen["verdict_prompt_subject"] = subject
@@ -192,10 +203,32 @@ def _stub_phases(monkeypatch, seen: dict):
         seen["called"] = seen.get("called", 0) + 1
         return {"occasion_fit": "on", "context_used": "rooftop, evening"}, PhaseRun("situation", "m", "v", 1, 1, 1)
 
-    monkeypatch.setattr(phases_mod, "run_perception", fake_perception)
+    monkeypatch.setattr(phases_mod, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(phases_mod, "run_verdict", fake_verdict)
-    monkeypatch.setattr(phases_mod, "run_situation", fake_situation)
+    monkeypatch.setattr(phases_mod, "run_situation", fake_situation)  # still the c2 refine path
     monkeypatch.setattr(pipeline_mod, "phases", phases_mod)
+
+
+def test_the_merged_prompt_still_carries_his_words_to_the_room_half():
+    """The (e) input has to survive the merge in the TEXT, not only in the plumbing. The merged
+    prompt is built from the same _room_context_section as the standalone one, so this is the
+    assertion that keeps that true — a merged prompt that quietly dropped the section would leave
+    every `said` test at #566 measuring a layer that no longer receives them."""
+    from services.reasoner.prompts import build_observation_room_prompt
+
+    subject = SubjectBlock(
+        subject_type="worn_outfit",
+        provenance="camera",
+        occasion="a night out",
+        raw_ref=RawRef(),
+        situational_context=[_ROOFTOP],
+    )
+    system, user = build_observation_room_prompt(subject)
+    assert "WHAT HE ALREADY SAID" in user and _ROOFTOP in user
+    assert "context_used" in user
+    # Both halves of the safety rule survive into the merged system prompt, verbatim.
+    assert "do NOT ask a question he has already answered" in system
+    assert "Preferences are ANOTHER STAGE'S JOB" in system
 
 
 def test_run_ab_hands_the_conversation_to_situation_only(monkeypatch):

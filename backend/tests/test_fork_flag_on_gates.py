@@ -94,22 +94,25 @@ def _verdict():
 
 
 def _install(monkeypatch, situation_flag):
-    async def fake_perception(image_bytes, subject):
-        return dict(_PERCEPTION), PhaseRun("perception", "gpt-4o", "p", 0, 0, 0)
-
     async def fake_verdict(image_bytes, subject, perception, mechanics_knowledge_text="", model=None, **_):
         return _verdict(), PhaseRun("verdict", "m", "v", 0, 0, 0)
 
-    async def fake_situation(perception, occasion, weather=None, conversation=None, setting_facts=None, **_):
-        # **_ deliberately: this double exists to assert the situation phase RAN, not to pin its
-        # arity. Every added input has broken it once (conversation at (e), setting_facts at #530),
-        # each time failing a test about something else entirely.
+    async def fake_observation_room(image_bytes, subject, model=None, **_):
+        # **_ and the defaulted model deliberately: this double exists to assert the room half was
+        # JUDGED, not to pin the call's arity. Every added input has broken it once (conversation at
+        # (e), setting_facts at #530, the merge at #571), each time failing a test about something
+        # else entirely.
+        if not subject.occasion:
+            return dict(_PERCEPTION), None, PhaseRun("perception", "gpt-4o", "obsroom-1", 0, 0, 0)
         situation_flag["called"] = True
-        return {"occasion_fit": "off", "what_clashes": "x", "bridge": ""}, PhaseRun("situation", "m", "s", 0, 0, 0)
+        return (
+            dict(_PERCEPTION),
+            {"occasion_fit": "off", "what_clashes": "x", "bridge": ""},
+            PhaseRun("perception", "gpt-4o", "obsroom-1", 0, 0, 0, merged_into="observation+room"),
+        )
 
-    monkeypatch.setattr(phases_mod, "run_perception", fake_perception)
     monkeypatch.setattr(phases_mod, "run_verdict", fake_verdict)
-    monkeypatch.setattr(phases_mod, "run_situation", fake_situation)
+    monkeypatch.setattr(phases_mod, "run_observation_room", fake_observation_room)
 
 
 def _subject(occasion):

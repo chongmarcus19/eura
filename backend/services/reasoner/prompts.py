@@ -22,18 +22,32 @@ from .schema import SubjectBlock
 # ---------------------------------------------------------------------------
 # Phase A — perception (gpt-4o vision), TASTE-BLIND. Names what is on the body, no valuation.
 # ---------------------------------------------------------------------------
-PERCEPTION_SYSTEM = (
+# The one-line JSON contract every phase system prompt ends on. Named because the merged
+# OBSERVATION+ROOM prompt (board #568/#571) has to end on the SAME sentence, and a second copy of it
+# would be the first thing to drift.
+_JSON_ONLY_TAIL = "You always answer in strict JSON with exactly the requested keys and nothing else."
+
+_PERCEPTION_INTRO = (
     "You are the perception stage of a fashion reasoning instrument. You look at an outfit photo "
-    "and name exactly what is on the body — garments, colors, fit descriptors, materials, framing.\n\n"
-    "HARD RULES:\n"
+    "and name exactly what is on the body — garments, colors, fit descriptors, materials, framing."
+)
+
+# THE RULES ARE A CONSTANT, NOT A STRING LITERAL INSIDE THE SYSTEM PROMPT (board #571 merge 1).
+# OBSERVATION and THE ROOM now share one physical call, so their rules must appear in TWO system
+# prompts: the standalone one (still used by the negative control and the offline probes) and the
+# merged one. Two copies of a calibrated rule list is how a calibration silently stops applying to
+# the shipping path — so there is exactly one copy and both prompts are BUILT from it. The
+# byte-identity of the standalone prompts is asserted in tests/test_observation_room_merge.py.
+PERCEPTION_RULES = (
     "1. You are TASTE-BLIND and you carry NO valuation. You do not say whether anything works, is "
     "good, or is off — you only report what is visible. Judgment happens downstream.\n"
     "2. Describe GARMENT RELATIONSHIPS and the garments themselves, never the person's body and "
     "never their preferences.\n"
     "3. read_confidence is honesty about the read: 'low' when the frame is dark, cropped, or "
-    "occluded. 'low' is not guessing — list what you could not see in `occluded`.\n\n"
-    "You always answer in strict JSON with exactly the requested keys and nothing else."
+    "occluded. 'low' is not guessing — list what you could not see in `occluded`."
 )
+
+PERCEPTION_SYSTEM = f"{_PERCEPTION_INTRO}\n\nHARD RULES:\n{PERCEPTION_RULES}\n\n{_JSON_ONLY_TAIL}"
 
 # ---------------------------------------------------------------------------
 # Phase B — verdict (Sonnet 4.6, MULTIMODAL: sees A's perception AND the image), TASTE-BLIND.
@@ -94,17 +108,32 @@ def _subject_summary(subject: SubjectBlock) -> str:
     return "\n".join(parts) if parts else "No intake notes; read the photo directly."
 
 
+# The observation emit contract, WITHOUT its enclosing braces, so the merged prompt can nest it
+# under an "observation" key while the standalone prompt keeps emitting it at top level. Same
+# reasoning as PERCEPTION_RULES: one copy, two prompts.
+_OBSERVATION_FIELDS = (
+    '  "garments": [{"role": "top|bottom|outerwear|footwear|headwear|accessory|full_body", '
+    '"description": str, "colors": [str], "fit_descriptors": [str], "material": str|null}],\n'
+    '  "palette": [str],\n'
+    '  "framing": {"read_confidence": "high|medium|low", "occluded": [str], '
+    '"full_body_visible": bool}'
+)
+
+
 def build_perception_prompt(subject: SubjectBlock) -> tuple[str, str]:
-    """Return (system, user) for the Phase A gpt-4o vision call. Emits ONLY the perception block."""
+    """Return (system, user) for the standalone Phase A gpt-4o vision call. Emits ONLY the
+    perception block.
+
+    NOT the shipping path since board #571 — run_ab now calls the merged OBSERVATION+ROOM prompt.
+    This stays because the negative control and the offline probes (kimi_verdict_probe,
+    read_handrail_bakeoff) run OBSERVATION alone on purpose, and because merge 1 is one commit to
+    revert if the merged observation reads worse than gpt-4o's.
+    """
     user = (
         f"{_subject_summary(subject)}\n\n"
         "Return JSON with EXACTLY this shape (the perception block, nothing else):\n"
         "{\n"
-        '  "garments": [{"role": "top|bottom|outerwear|footwear|headwear|accessory|full_body", '
-        '"description": str, "colors": [str], "fit_descriptors": [str], "material": str|null}],\n'
-        '  "palette": [str],\n'
-        '  "framing": {"read_confidence": "high|medium|low", "occluded": [str], '
-        '"full_body_visible": bool}\n'
+        f"{_OBSERVATION_FIELDS}\n"
         "}"
     )
     return PERCEPTION_SYSTEM, user
@@ -343,11 +372,17 @@ def build_fit_prompt(
 # at the wrong occasion is a context mismatch, not a broken outfit. Taste-blind and garment-blind: it
 # judges ONLY occasion/setting/weather fit.
 # ---------------------------------------------------------------------------
-SITUATION_SYSTEM = (
+_SITUATION_INTRO = (
     "You are the SITUATION stage of a fashion reasoning instrument. A separate stage already judged the "
     "GARMENTS on their own terms. Your ONE job is OCCASION FIT: does this outfit read RIGHT for the stated "
-    "occasion and weather, independent of whether the garments are individually good?\n\n"
-    "HARD RULES:\n"
+    "occasion and weather, independent of whether the garments are individually good?"
+)
+
+# Ten calibrated rules, held as a constant for the same reason as PERCEPTION_RULES: the merged
+# OBSERVATION+ROOM prompt must carry them VERBATIM or Test 2 is measuring a different layer.
+# _SITUATION_INTRO stays true under the merge — THE READ still judges the garments separately, in
+# parallel, so "a separate stage already judged the GARMENTS" is not a fiction here.
+SITUATION_RULES = (
     "1. Judge ONLY occasion / setting / weather fit — never garment quality, proportion, color, or fit. "
     "That is another stage's job and you must not second-guess it.\n"
     "2. A GOOD outfit can still be WRONG for an occasion. That is a context mismatch, NOT a flaw in the "
@@ -396,9 +431,10 @@ SITUATION_SYSTEM = (
     "('is your office more casual, or do people dress it up?'). ONE. Then whatever comes back, the "
     "next read commits — this is not a probing session and a rushed user deserves an answer.\n"
     "    An occupation tells you about the ROOM, never about his taste. 'Construction' means the "
-    "site expects durable and unfussy; it does not mean he likes workwear.\n"
-    "You always answer in strict JSON with exactly the requested keys and nothing else."
+    "site expects durable and unfussy; it does not mean he likes workwear."
 )
+
+SITUATION_SYSTEM = f"{_SITUATION_INTRO}\n\nHARD RULES:\n{SITUATION_RULES}\n{_JSON_ONLY_TAIL}"
 
 
 CONVERSATION_LINE_CAP = 240  # per line; a rambling turn must not crowd out the outfit
@@ -437,6 +473,51 @@ def _setting_facts_section(setting_facts: dict[str, str] | None) -> str:
     return f"\nWHAT HE HAS ALREADY TOLD YOU (from earlier sessions — do NOT ask again):\n{lines}\n"
 
 
+# THE ROOM's emit contract, without its enclosing braces — nested under a "room" key by the merged
+# prompt, emitted at top level by the standalone one. One copy (see PERCEPTION_RULES).
+_ROOM_FIELDS = (
+    '  "occasion_fit": "on|borderline|off|conditional",\n'
+    '  "what_clashes": str,          // what specifically reads off for the occasion; "" when on\n'
+    '  "bridge": str,                // ONE move that fixes the fit (or the dependency, if conditional); "" when on\n'
+    '  "needs_clarification": bool,  // true ONLY when occasion_fit is "conditional" (rule 7)\n'
+    '  "hinges_on": str,             // the unresolved variable, e.g. "venue formality"; "" otherwise\n'
+    '  "clarifying_question": str,   // the ONE question to resolve it; "" otherwise\n'
+    '  "context_used": str           // the SETTING facts you took from what he said ("" if none/nothing given)'
+)
+
+
+def _room_context_section(
+    occasion: str | None,
+    weather: str | None,
+    conversation: list[str] | tuple[str, ...] | None,
+    setting_facts: dict[str, str] | None,
+) -> str:
+    """The occasion / weather / setting-facts / what-he-said block THE ROOM judges against.
+
+    Shared by the standalone and merged prompts so `said` reaches THE ROOM identically on both —
+    #566 established that `said` REINFORCES the read rather than flipping occasion_fit, and that
+    finding is only transferable if the text carrying it is the same text.
+    """
+    wx = f"\nWeather: {weather}" if weather else ""
+    return (
+        f"Stated occasion: {occasion or '(none stated)'}{wx}\n"
+        f"{_setting_facts_section(setting_facts)}"
+        f"{_conversation_section(conversation)}"
+    )
+
+
+def _garments_line(perception: dict[str, Any]) -> str:
+    return (
+        "; ".join(
+            f"{g.get('role')}: {g.get('description')}"
+            + (f" ({', '.join(g.get('colors') or [])})" if g.get("colors") else "")
+            for g in (perception.get("garments") or [])
+            if isinstance(g, dict)
+        )
+        or "(no garments read)"
+    )
+
+
 def build_situation_prompt(
     perception: dict[str, Any],
     occasion: str | None,
@@ -446,35 +527,93 @@ def build_situation_prompt(
 ) -> tuple[str, str]:
     """Return (system, user) for the occasion-fit call. Sees the garments (from perception) + the
     occasion + weather + (e) what the user already said + (#530) the setting facts he gave in
-    earlier sessions — NOT the garment verdict, so it cannot inherit or contradict garment quality."""
-    garments = (
-        "; ".join(
-            f"{g.get('role')}: {g.get('description')}"
-            + (f" ({', '.join(g.get('colors') or [])})" if g.get("colors") else "")
-            for g in (perception.get("garments") or [])
-            if isinstance(g, dict)
-        )
-        or "(no garments read)"
-    )
-    wx = f"\nWeather: {weather}" if weather else ""
+    earlier sessions — NOT the garment verdict, so it cannot inherit or contradict garment quality.
+
+    STILL THE SHIPPING PATH for the c2 partial re-run (rerun_situation_only): the frame is unchanged
+    and only the occasion was refined, so the observation is already in hand and re-observing it
+    would be paying for a vision call to learn what we know. Merge 1 (board #571) routes the COLD
+    path through build_observation_room_prompt instead.
+    """
     user = (
         "OUTFIT (garments only — do NOT re-judge their quality):\n"
-        f"{garments}\n\n"
-        f"Stated occasion: {occasion or '(none stated)'}{wx}\n"
-        f"{_setting_facts_section(setting_facts)}"
-        f"{_conversation_section(conversation)}\n"
+        f"{_garments_line(perception)}\n\n"
+        f"{_room_context_section(occasion, weather, conversation, setting_facts)}\n"
         "Return JSON with EXACTLY this shape:\n"
         "{\n"
-        '  "occasion_fit": "on|borderline|off|conditional",\n'
-        '  "what_clashes": str,          // what specifically reads off for the occasion; "" when on\n'
-        '  "bridge": str,                // ONE move that fixes the fit (or the dependency, if conditional); "" when on\n'
-        '  "needs_clarification": bool,  // true ONLY when occasion_fit is "conditional" (rule 7)\n'
-        '  "hinges_on": str,             // the unresolved variable, e.g. "venue formality"; "" otherwise\n'
-        '  "clarifying_question": str,   // the ONE question to resolve it; "" otherwise\n'
-        '  "context_used": str           // the SETTING facts you took from what he said ("" if none/nothing given)\n'
+        f"{_ROOM_FIELDS}\n"
         "}\n"
     )
     return SITUATION_SYSTEM, user
+
+
+# ---------------------------------------------------------------------------
+# OBSERVATION + THE ROOM, merged (board #568 merge 1, ruled at #571).
+#
+# WHY THESE TWO AND NOT OBSERVATION+READ, recorded because the reasoning is the whole point:
+# you save wall clock by merging SERIAL neighbours. OBSERVATION -> ROOM is a chain (THE ROOM is
+# text-only and has never seen a photo; its entire knowledge of the outfit is OBSERVATION's garment
+# list). OBSERVATION and THE READ have run in PARALLEL since #508, so merging THOSE would remove a
+# round trip that is already free while adding output tokens to the longest pole in the pipeline.
+# Measured baseline, n=9, evals/reasoner/topology_baseline.json: READ median 8.4s, Thread B
+# (OBSERVATION+ROOM) median 5.7s.
+# ---------------------------------------------------------------------------
+_MERGE_ORDER_RULES = (
+    "A. DO PART 1 FIRST AND WRITE IT OUT BEFORE YOU JUDGE ANYTHING. Naming what is actually in "
+    "front of you before forming an opinion is the entire point of the order — an occasion fit "
+    "reached before the garments are named is a guess wearing the clothes of a read.\n"
+    "B. PART 1 IS NOT ALLOWED TO KNOW ABOUT PART 2. The occasion, the weather and anything he said "
+    "must NOT colour what you say is on the body. Reporting 'dress shoes' because the occasion is "
+    "an interview, when the photo shows sneakers, is the exact failure this order exists to "
+    "prevent. Observe first, and observe as though no occasion had been mentioned.\n"
+    "C. NAMING A GARMENT IS NOT GRADING IT. Part 2 still judges ONLY the fit of these garments to "
+    "the occasion, never their quality, proportion, colour or cut (part 2 rule 1). Sharing one "
+    "response with part 1 does not give you a second job."
+)
+
+OBSERVATION_ROOM_SYSTEM = (
+    "You are the OBSERVATION and SITUATION stages of a fashion reasoning instrument, running as one "
+    "call. You have TWO jobs and they happen IN ORDER: first name what is on the body, then judge "
+    "whether it suits where he is going.\n\n"
+    "HOW THE TWO PARTS RELATE:\n"
+    f"{_MERGE_ORDER_RULES}\n\n"
+    "=== PART 1 — WHAT IS ON THE BODY ===\n"
+    f"{_PERCEPTION_INTRO}\n\n"
+    "HARD RULES:\n"
+    f"{PERCEPTION_RULES}\n\n"
+    "=== PART 2 — OCCASION FIT ===\n"
+    f"{_SITUATION_INTRO}\n\n"
+    "HARD RULES:\n"
+    f"{SITUATION_RULES}\n"
+    f"{_JSON_ONLY_TAIL}"
+)
+
+
+def build_observation_room_prompt(subject: SubjectBlock) -> tuple[str, str]:
+    """Return (system, user) for the merged OBSERVATION+ROOM call. Multimodal — the caller attaches
+    the photo, which is what lets THE ROOM stop depending on a separate observation call.
+
+    ONLY for the both-blocks case. The two degenerate modes deliberately reuse the standalone
+    builders rather than growing a mode flag in here:
+      - no occasion stated -> build_perception_prompt (nothing for the outfit to be wrong FOR, so
+        there is no room half to ask for, and the turn stays byte-identical to pre-merge);
+      - observation already in hand -> build_situation_prompt (the c2 refine path).
+    """
+    user = (
+        f"{_subject_summary(subject)}\n\n"
+        f"{_room_context_section(subject.occasion, subject.weather, subject.situational_context, subject.setting_facts)}\n"
+        "Return JSON with EXACTLY this shape — BOTH keys, observation first:\n"
+        "{\n"
+        '  "observation": {\n'
+        f"{_OBSERVATION_FIELDS}\n"
+        "  },\n"
+        '  "room": {\n'
+        f"{_ROOM_FIELDS}\n"
+        "  }\n"
+        "}\n"
+        "Judge `room` against the garments you just named in `observation`, not against the photo a "
+        "second time."
+    )
+    return OBSERVATION_ROOM_SYSTEM, user
 
 
 TASTE_FIT_SYSTEM = (

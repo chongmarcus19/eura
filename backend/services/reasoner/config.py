@@ -61,6 +61,42 @@ FIT_MODEL = "gpt-5.6-terra"
 # THE ROOM stays SONNET on purpose (#548): it runs PARALLEL to THE READ and finishes in ~2.5s,
 # entirely inside its shadow. Swapping it saves ZERO wall clock. Only worth revisiting for cost.
 SITUATION_MODEL = "claude-sonnet-4-6"  # §5c occasion-fit; runs PARALLEL to B (both need only perception)
+# THE MERGED THREAD B (board #568 merge 1, ruled #571). OBSERVATION and THE ROOM were a SERIAL
+# CHAIN — THE ROOM is text-only and its only knowledge of the outfit was OBSERVATION's garment list
+# — so merging them removes a real round trip, unlike merging the two layers that already run in
+# parallel.
+#
+# CD RULED SONNET AT #571. IT MEASURED WORSE THAN NOT MERGING AT ALL, so this ships on gpt-4o and
+# the deviation is on the board with the table. Three arms, interleaved in one sitting, 3 photos x 3
+# runs each (scripts/thread_b_bakeoff.py, evals/reasoner/thread_b_bakeoff.json):
+#
+#   serial_pre     (gpt-4o -> Sonnet, the pre-merge chain)   median  8.0s   range 5.1-12.0s
+#   merged Sonnet  (as ruled)                                median 11.9s   range 7.6-23.3s
+#   merged gpt-4o  (shipped)                                 median  4.1s   range 2.5- 5.4s
+#
+# occasion_fit was identical across all three arms on all nine runs, so this is a latency finding,
+# not a judgement one. Sonnet is simply slow at the vision half: merged-on-Sonnet made Thread B the
+# POLE on kango_fit (23.3s against THE READ's 14s), which is a pipeline regression dressed as a
+# consolidation. On gpt-4o the OBSERVATION half stays on exactly the model it already ran on and
+# only THE ROOM's judgement moves — and #548 kept THE ROOM on Sonnet because swapping it saved zero
+# wall clock, which was a reason not to look rather than a finding about quality.
+#
+# THE KNOWN COST, not papered over: gpt-4o fills `context_used` on 4/9 runs against Sonnet's 7/9,
+# and when it does it tends to quote his line back verbatim where Sonnet summarises the setting.
+# context_used is the field CD grades the `said` tests on (#566), so this is the one thing to watch
+# in the ROOM matrix. Flipping back is this one line.
+OBSERVATION_ROOM_MODEL = "gpt-4o"
+
+# NO FLAG ON THIS ONE — Marcus's call, reversing the #575 instruction to gate it.
+# The merged path is unconditional. Two live topologies through the layer we are about to
+# recalibrate is drag on exactly the thing being measured, and a dead branch in run_ab would be
+# carried through every ROOM change that follows. The way back is a git revert and a deploy.
+#
+# NOTHING IS LOST FOR MEASUREMENT: scripts/thread_b_bakeoff.py and
+# scripts/room_formality_diagnostic.py build the pre-merge chain by calling run_perception and
+# run_situation directly, so the unmerged arm stays runnable on demand without a branch living in
+# the shipping path.
+
 
 # B is multimodal (receives the image). If a future run must fall back to a text-only verdict,
 # set this False, and phase_runs + the board note record it as a known limitation (#350).
@@ -76,6 +112,12 @@ PERCEPTION_PROMPT_VERSION = "perc-1"
 VERDICT_PROMPT_VERSION = "verdict-4"  # +Cluster R A: mechanical_why (the causal WHY, additive)
 FIT_PROMPT_VERSION = "fit-5"  # #551: recognition example removed + adjacent counts as a departure
 SITUATION_PROMPT_VERSION = "situation-3"  # + conversation context & context_used emit (board #476 (e))
+# THE VERSION DISCRIMINATOR #568 asked for. prompt_version already rides on every PhaseRun and every
+# persisted artifact, so stamping the merged call with its own version is all that is needed to tell
+# a pre-merge row from a post-merge one — no cache key changes, nothing invalidated, and a run from
+# last week stays readable. The x-ray's own cache is in-process with a 30-minute TTL, so a restart
+# clears it and there is no stale-topology risk there either.
+OBSERVATION_ROOM_PROMPT_VERSION = "obsroom-1"
 
 # ---------------------------------------------------------------------------
 # Occasion floor taxonomy (§8). A FLOOR taxonomy, not an occasion taxonomy: a floor exists
@@ -204,8 +246,11 @@ def deployed_models() -> dict[str, str]:
     Model names only — never a key, never a secret.
     """
     return {
-        "observation": PERCEPTION_MODEL,
+        # Post-merge-1 these two are ONE call. Both keys stay so /health's shape does not change
+        # under a deploy, and they report the model that actually serves them — which is now the
+        # merged one, not gpt-4o. A key that lies about which model ran is worse than no key.
+        "observation": OBSERVATION_ROOM_MODEL,
         "read": VERDICT_MODEL,
-        "room": SITUATION_MODEL,
+        "room": OBSERVATION_ROOM_MODEL,
         "taste": FIT_MODEL,
     }

@@ -60,7 +60,13 @@ from .taste import resolve_taste_identity
 # Diet inputs (§2) — the EXACT inputs each phase receives in v1, named at module scope so the
 # build-failing test can assert taste_identity (and any taste-bearing signal) never appears in the
 # verdict room. If someone widens B's inputs to include taste, that test fails the build.
-PERCEPTION_INPUTS_V1 = ["subject", "image"]
+# WIDENED BY MERGE 1 (board #571), and widened HONESTLY. OBSERVATION now shares a physical call with
+# THE ROOM, so the same request carries the occasion, the weather, the setting facts and the recent
+# user turns. None of those are taste — the wall #568 cares about is that Thread B never receives
+# taste_identity, the lane or the closet, and it does not. But the DietAudit is the artifact's own
+# record of what each phase was FED, so it has to say what actually went in the envelope. Claiming
+# the narrow old list would be a lie told by the structure built to prevent one.
+PERCEPTION_INPUTS_V1 = ["subject", "image", "occasion", "weather", "conversation", "setting_facts"]
 # B (verdict) is multimodal post-#350: it also receives the image. The image is NOT taste, so the
 # diet still holds — B never receives taste_identity or brand-graph taste edges.
 # NO "perception": THE READ runs BESIDE OBSERVATION, not after it, so the perception block does not
@@ -321,9 +327,14 @@ def _log_stage_latency(ab: ABResult, fit_run: PhaseRun) -> None:
 
     phase_runs already carries latency_ms and is persisted inside the artifact JSONB, so the data
     existed — but only in the database, which meant answering "which layer is the tallest pole?"
-    took a throwaway script instead of a log search. THE ROOM is reported as parallel because it
-    runs inside THE READ's shadow (asyncio.gather below) and only costs wall clock when it is the
-    slower of the two; summing all four would overstate the total by however long THE ROOM took.
+    took a throwaway script instead of a log search.
+
+    THE FORMULA WAS WRONG AND IS FIXED HERE (board #571). It read `p + max(v, s) + f`, which was
+    the PRE-#508 shape: OBSERVATION first, then THE READ beside THE ROOM. Since #508 the threads are
+    THE READ beside (OBSERVATION -> ROOM), i.e. `max(v, p + s) + f`, so the old line overstated
+    every run by the whole length of OBSERVATION whenever THE READ was the pole — which is almost
+    always. The corrected form is right in BOTH regimes: after merge 1, s is 0 and it reads
+    max(v, thread_b) + f on its own.
     """
     p, v, s, f = (
         ab.perception_run.latency_ms,
@@ -331,10 +342,13 @@ def _log_stage_latency(ab: ABResult, fit_run: PhaseRun) -> None:
         ab.situation_run.latency_ms,
         fit_run.latency_ms,
     )
-    critical = p + max(v, s) + f
+    thread_b = p + s  # one call since merge 1; s is 0 and p carries the pair
+    critical = max(v, thread_b) + f
+    merged = ab.perception_run.merged_into
     logger.info(
-        f"[REASONER_LATENCY] total={critical / 1000:.1f}s | observation={p}ms read={v}ms "
-        f"taste={f}ms | room={s}ms (parallel{', THE POLE' if s > v else ''}) | "
+        f"[REASONER_LATENCY] total={critical / 1000:.1f}s | read={v}ms taste={f}ms | "
+        f"thread_b={thread_b}ms ({merged or f'observation={p}ms room={s}ms'})"
+        f"{', THE POLE' if thread_b > v else ' — inside the shadow'} | "
         f"read_model={ab.verdict_run.model}"
     )
 
@@ -466,16 +480,24 @@ def _garments_from(subject: SubjectBlock, perception: PerceptionBlock) -> list[G
 
 
 async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str | None = None) -> ABResult:
-    """Phase A (gpt-4o) + Phase B (Terra, multimodal). Taste-blind. Run ONCE per photo.
+    """THREE physical calls became TWO here (board #568 merge 1, ruled #571): THE READ (Terra,
+    multimodal) beside the merged OBSERVATION+ROOM (Sonnet, multimodal). Taste-blind. Once per photo.
 
-    THE READ STARTS ON THE PHOTO IMMEDIATELY, WITH OBSERVATION BESIDE IT. Critical path is
-    max(READ, OBSERVATION + ROOM) + TASTE. Measured 17.7-21.4s against 22.8-31.4s for the old
+    THE READ STARTS ON THE PHOTO IMMEDIATELY, WITH THREAD B BESIDE IT. Critical path is
+    max(READ, OBSERVATION+ROOM) + TASTE. Measured 17.7-21.4s against 22.8-31.4s for the old
     OBSERVATION -> READ -> TASTE chain, n=3 each, every parallel run beating every serial one.
 
-    THE ROOM cannot move out with THE READ — it is text-only and cannot see the photo — so it chains
-    behind OBSERVATION and the pair hides in THE READ's shadow. Measured that pair is 6.3-8.8s
-    against THE READ's 11.7-16.8s. If a future model ever makes THE READ fast enough, the pair
-    becomes the pole: _log_stage_latency says so out loud rather than leaving it to be rediscovered.
+    MERGE 1 MERGED THE PAIR THAT WAS SERIAL, NOT THE PAIR THAT WAS PARALLEL. THE ROOM is text-only
+    and has never seen a photo, so it chained behind OBSERVATION for its garment list; merging them
+    removes a real round trip and hands THE ROOM the photo through its own observation. Merging
+    OBSERVATION into THE READ instead — the shape #568 originally proposed — would have deleted a
+    round trip that was already free (Thread B hides in THE READ's shadow) while adding observation
+    output tokens to the longest pole in the pipeline; THE READ is generation-bound (#511).
+
+    Baseline before the merge, n=9, evals/reasoner/topology_baseline.json: READ median 8.4s,
+    Thread B median 5.7s (OBSERVATION 3.9s + ROOM 1.8s), TASTE 3.2s, prewarm wall median 12.3s.
+    If a future model ever makes THE READ fast enough, Thread B becomes the pole: _log_stage_latency
+    says so out loud rather than leaving it to be rediscovered.
 
     THE READ PAYS BY LOSING BOTH OF ITS OBSERVATION DEPENDENCIES — the perception handrail, and the
     perception-keyed mechanics retrieval, which falls back to the utterance and intake garments.
@@ -491,23 +513,30 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
     """
     b_know = fire_knowledge(_b_context(subject, None), phase="verdict")
 
-    async def _observe_then_room():
-        perception_d, perception_run = await phases.run_perception(image_bytes, subject)
-        if not subject.occasion:
-            # NO occasion stated -> nothing for the outfit to be wrong FOR. SKIP the situation call
-            # entirely: occasion_fit is 'on' STRUCTURALLY, so "never wrongly veto an unconstrained
-            # turn" does not rest on the model obeying a prompt rule — and it saves an LLM call. A
-            # zero PhaseRun keeps phase_runs shape stable ([perception,verdict,situation,fit]).
+    async def _thread_b():
+        """OBSERVATION + THE ROOM, ONE call (board #571 merge 1). Was a serial chain: THE ROOM is
+        text-only and its only knowledge of the outfit was OBSERVATION's garment list.
+
+        phase_runs KEEPS ITS FOUR-ENTRY SHAPE ([perception, verdict, situation, fit]). Every
+        consumer keys on those names — the five inspect tools, checks.py, visual_qa_service, the
+        persisted rows — so the merge is invisible to all of them. The merged call's cost is
+        recorded ONCE, on `perception` (the phase that owns the thread), and the situation twin
+        carries 0ms with merged_into naming where its time went. Splitting one measurement into two
+        invented halves would put a number in the cost graph that was never taken.
+        """
+        perception_d, situation_d, run = await phases.run_observation_room(image_bytes, subject)
+        if situation_d is None:
+            # NO occasion stated -> nothing for the outfit to be wrong FOR, so no room half was
+            # asked for. occasion_fit is 'on' STRUCTURALLY: "never wrongly veto an unconstrained
+            # turn" does not rest on the model obeying a prompt rule.
             zero = PhaseRun("situation", SITUATION_MODEL, SITUATION_PROMPT_VERSION, 0, 0, 0)
-            return perception_d, perception_run, None, zero
-        situation_d, situation_run = await phases.run_situation(
-            perception_d, subject.occasion, subject.weather, subject.situational_context, subject.setting_facts
-        )
-        return perception_d, perception_run, situation_d, situation_run
+            return perception_d, run, None, zero
+        merged = PhaseRun("situation", run.model, run.prompt_version, 0, 0, 0, merged_into="observation+room")
+        return perception_d, run, situation_d, merged
 
     (verdict_d, verdict_run), (perception_d, perception_run, situation_d, situation_run) = await asyncio.gather(
         phases.run_verdict(image_bytes, subject, None, b_know.prompt_text, verdict_model),
-        _observe_then_room(),
+        _thread_b(),
     )
     situation = (
         _map_situation_block(situation_d)
