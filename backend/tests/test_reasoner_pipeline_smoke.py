@@ -218,6 +218,10 @@ def test_ab_once_c_per_profile_tier2_invariant(monkeypatch):
         calls["fit"] += 1
         return next(fit_variants), PhaseRun("fit", "claude-sonnet-4-6", "fit-1", 900, 1200, 250)
 
+    async def fake_floor(occasion, setting_facts=None, model=None):
+        return None, None
+
+    monkeypatch.setattr(phases_mod, "run_floor", fake_floor)
     monkeypatch.setattr(phases_mod, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(phases_mod, "run_verdict", fake_verdict)
     monkeypatch.setattr(phases_mod, "run_situation", fake_situation)

@@ -50,6 +50,39 @@ def test_all_named_entry_points_exist_and_are_async():
         assert inspect.iscoroutinefunction(fn), f"{name} is not async — run_ab awaits it"
 
 
+def test_no_test_stubs_thread_b_without_also_stubbing_the_floor():
+    """THE GUARD THAT WOULD ACTUALLY HAVE CAUGHT IT, added after the first one did not.
+
+    The check above verifies run_ab's phases are LISTED. That makes a new mandatory phase visible,
+    and it is worth having — but it says nothing about whether any given test STUBS them, so it
+    passed while one unstubbed call site was still live. #524 fixed five files by script, the script
+    replaced only the first call site per file, and this test module has two.
+
+    So: any module that patches run_observation_room is exercising run_ab, and run_ab always calls
+    run_floor. Patching one without the other means a live network call. Static, cheap, and it
+    fails on the exact shape rather than on a symptom that reads as flakiness.
+    """
+    import pathlib
+
+    tests_dir = pathlib.Path(__file__).parent
+    offenders = []
+    for path in sorted(tests_dir.glob("test_*.py")):
+        if path.name == pathlib.Path(__file__).name:
+            continue  # this file NAMES both symbols in its own assertion text
+        src = path.read_text(encoding="utf-8")
+        if '"run_observation_room"' not in src:
+            continue
+        n_thread_b = src.count('"run_observation_room"')
+        n_floor = src.count('"run_floor"')
+        if n_floor < n_thread_b:
+            offenders.append(f"{path.name}: {n_thread_b} run_observation_room stubs, {n_floor} run_floor stubs")
+
+    assert not offenders, (
+        "these modules stub Thread B without stubbing the floor, so run_ab will make a REAL API "
+        "call — it passes on a machine with keys and 401s on CI:\n  " + "\n  ".join(offenders)
+    )
+
+
 def test_run_floor_is_a_no_op_without_an_occasion():
     """The one entry point that can be satisfied WITHOUT a stub, and worth pinning: no occasion means
     no room to have requirements, so it returns before any client is constructed. That is what keeps

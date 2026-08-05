@@ -422,6 +422,13 @@ def test_the_cold_path_is_the_merged_call_and_nothing_else(monkeypatch):
     async def fake_verdict(image, subject, perception, knowledge="", model=None):
         return {"verdict": {"judgment": "j"}, "mechanics": {}}, PhaseRun("verdict", "terra", "v", 1, 1, 1)
 
+    # run_floor too. The shared helper above stubs it, but this test builds its OWN doubles, and
+    # that is precisely how it stayed the last unstubbed caller after #524 fixed the other five:
+    # a scripted fix that patched the first call site per file did not reach the second one here.
+    async def fake_floor(occasion, setting_facts=None, model=None):
+        return None, None
+
+    monkeypatch.setattr(pipeline.phases, "run_floor", fake_floor)
     monkeypatch.setattr(pipeline.phases, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(pipeline.phases, "run_perception", unreachable)
     monkeypatch.setattr(pipeline.phases, "run_situation", unreachable)
