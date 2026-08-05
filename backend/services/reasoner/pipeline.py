@@ -593,6 +593,7 @@ async def run_c(
     canonical: bool = True,
     parent_artifact_id: str | None = None,
     fit_model: str | None = None,
+    frame_hash: str | None = None,
 ) -> VerdictArtifact:
     """Phase C (taste-bearing) for one profile, reusing the shared A+B. Assembles the
     artifact. disposition derives from B (profile-independent) so it is identical across profiles."""
@@ -648,6 +649,11 @@ async def run_c(
         turn_index=turn_index,
         created_ts=_now_iso(),
         endpoint="outfit_photo",
+        # WHO and WHICH PHOTO (#584/#586). user_id was already resolved above for the closet
+        # retriever and the taste identity — it was reaching the fit_block and then being dropped
+        # on the floor, which is precisely what made every persisted row an orphan.
+        user_id=user_id,
+        frame_hash=frame_hash,
         subject=subject,
         diet_audit=diet_audit,
         derived=derived,

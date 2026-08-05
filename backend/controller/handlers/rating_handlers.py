@@ -101,6 +101,71 @@ def _divergence_record(score_result: dict | None, verdict: dict | None) -> dict 
 SITUATIONAL_CONTEXT_TURNS = 3  # recent user turns handed to the situation layer
 
 
+def _current_turn_index() -> int:
+    """The real turn number for the artifact row (board #586).
+
+    Was hardcoded 0. With every row at turn 0 the corpus could not order a session's reads — and
+    that defect is permanent per row: nothing written before the fix can be repaired afterwards,
+    because the ordering was never captured. Marcus ruled fix it now while the table is empty.
+
+    The turn record already tracks this for the live path. Absent (a background prewarm that began
+    outside a turn, or a test) falls back to 0, which is honest — it means "no turn was in flight"
+    rather than pretending to a position.
+    """
+    try:
+        from services.observability import turn_record
+
+        rec = turn_record.current()
+        return int(getattr(rec, "turn_number", 0) or 0)
+    except Exception:
+        return 0
+
+
+def _persist_verdict_artifact(art, pending: list | None = None) -> None:
+    """Write the finished read to verdict_artifacts. Fire-and-forget, isolated (board #586).
+
+    THE GAP THIS CLOSES. store_artifact had exactly two callers, both offline harnesses, so every
+    production coaching turn since the reasoned path went primary computed a full structured read —
+    breaks, occasion fit, ranked fixes, register — and dropped it when the session ended. Four rows
+    in the table, all from a script run. That is not only an observability hole: the artifact IS the
+    labeled outfit corpus the product is supposed to be accumulating, and it was accumulating
+    nowhere.
+
+    MODULE-LEVEL, NOT A METHOD, because it genuinely needs nothing from the instance except the
+    background-task list. That also keeps it callable from the partial mixin doubles the fork tests
+    build, rather than pushing a getattr guard into production code to satisfy a test double.
+
+    THREE THINGS IT DELIBERATELY DOES NOT DO:
+
+    1. It does not run inline. store_artifact is SYNCHRONOUS psycopg2 through the shared pool and
+       this is the async voice path, so an inline insert would block the event loop on the thread
+       serving the conversation. to_thread keeps the socket wait off the loop.
+    2. It does not raise. A write added for observability must never cost a user their coaching
+       turn — if the DB is unreachable the turn proceeds exactly as it does today. Same posture as
+       _setting_facts_for_reasoner ("memory must never take down a reasoner run").
+    3. It does not log at debug. The board asked for debug and this deviates by one level: a
+       persistent failure here drops 100% of the corpus while every turn still looks healthy, which
+       is the exact shape of the bug that hid this gap for weeks. A greppable WARNING costs nothing
+       and is visible when it matters.
+    """
+
+    async def _write() -> None:
+        try:
+            from services.reasoner import store_artifact
+
+            await asyncio.to_thread(store_artifact, art)
+        except Exception as e:
+            logger.warning("[REASONER_PERSIST] artifact not written: %s: %s", type(e).__name__, e)
+
+    try:
+        task = asyncio.create_task(_write())
+    except RuntimeError:  # no running loop (sync harness) — never fatal
+        logger.debug("[REASONER_PERSIST] no event loop; artifact not written")
+        return
+    if pending is not None:
+        pending.append(task)
+
+
 def _situational_context(history: list | None, utterance: str = "") -> list[str]:
     """(e) board #476 item 4 — the recent USER turns for the SITUATION layer, oldest first.
 
@@ -942,13 +1007,30 @@ class RatingHandlersMixin:
                 ab = await run_ab(self._compress_frame_for_vision(frame), subject)
                 if fh:
                     self._reasoner_ab_cache = (fh, ab)
+            # c2 refine: this read REPLACES an earlier one for the same photo at a refined
+            # occasion. parent_artifact_id links them so the corpus shows the defer-and-ask pair
+            # as one exchange rather than two unrelated reads of the same outfit. The column was
+            # designed for exactly this and has never been exercised, because nothing has ever
+            # written a production row (board #584).
+            parent_id = ((self.state.get_verdict() or {}).get("artifact_id")) if partial else None
             art = await run_c(
                 ab,
-                session_id=str(getattr(self.state, "session_id", "prewarm")),
-                turn_index=0,
+                # The real session id. SessionState always has one (uuid default_factory), so the
+                # old "prewarm" literal only ever fired for a test double — but a corpus row
+                # attributed to a session named "prewarm" is a row that cannot be joined to
+                # anything, so the fallback stays only as a last resort rather than a shrug.
+                session_id=str(getattr(self.state, "session_id", None) or "prewarm"),
+                turn_index=_current_turn_index(),
                 base_subject=subject,
                 user_id=self.user_id,
+                frame_hash=fh,
+                parent_artifact_id=parent_id,
             )
+            # WRITE IT DOWN. Before the supersede check below on purpose: a read that lost the race
+            # to a newer frame still HAPPENED, and "how often does the considered read arrive too
+            # late" is one of the questions this table exists to answer. Skipping those rows would
+            # make the corpus quietly flattering — only the reads that won would ever be recorded.
+            _persist_verdict_artifact(art, getattr(self, "_pending_bg_tasks", None))
             # F1 (fable): a NEWER frame arrived while we ran (fire-and-forget race). Do NOT resurrect
             # this now-stale verdict — that would defeat the receive_invocation_frame clear and voice the
             # previous outfit's read for the new look.

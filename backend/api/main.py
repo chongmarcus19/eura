@@ -205,6 +205,12 @@ async def lifespan(app: FastAPI):
                 # the disposition, R3 deleted the field) — drop the now-dead lifted column.
                 # Historical rows keep the value inside the `artifact` JSONB.
                 "056_drop_verdict_execution_score.sql",
+                # Board #584/#586: production has never written a verdict artifact — store_artifact
+                # had two callers, both offline. These are the columns the rows need before we
+                # start keeping them: user_id (the fit_block is per-user, and the FK cascade IS
+                # the account-deletion purge Marcus made the retention ruling conditional on) and
+                # frame_hash (which photo, without storing the photo).
+                "057_verdict_artifacts_user_and_frame.sql",
             ]
 
             with db.get_connection() as conn:

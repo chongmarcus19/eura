@@ -24,7 +24,21 @@ def _prompt_version(artifact: VerdictArtifact) -> str:
     # Identifies the run for cross-run comparison (REDLINE 3). taste_fit is C-only.
     if artifact.endpoint == "taste_fit":
         return FIT_PROMPT_VERSION
-    return f"{PERCEPTION_PROMPT_VERSION}+{VERDICT_PROMPT_VERSION}+{FIT_PROMPT_VERSION}"
+    # READ THE VERSIONS OFF THE RUN, DO NOT RECOMPOSE THEM FROM CONFIG (board #586).
+    #
+    # This used to build the string from PERCEPTION_PROMPT_VERSION + VERDICT + FIT. After merge 1
+    # the observation half runs on OBSERVATION_ROOM_PROMPT_VERSION, so the column would have
+    # stamped "perc-1+..." on every row while "obsroom-1+..." was what actually ran. My merge broke
+    # it and nobody could notice, because nothing wrote rows.
+    #
+    # A version column that lies is worse than no version column, because it will be believed —
+    # and this one exists so run 3 and run 7 stay distinguishable during exactly the tuning we are
+    # about to spend a week on. Composing from phase_runs makes it true BY CONSTRUCTION: it reports
+    # the version each phase recorded at call time, so the next topology change cannot desync it.
+    by_phase = {r.phase: r.prompt_version for r in (artifact.phase_runs or [])}
+    parts = [by_phase.get(p) for p in ("perception", "verdict", "fit")]
+    composed = "+".join(p for p in parts if p)
+    return composed or f"{PERCEPTION_PROMPT_VERSION}+{VERDICT_PROMPT_VERSION}+{FIT_PROMPT_VERSION}"
 
 
 def store_artifact(artifact: VerdictArtifact, db: ClosetDatabase | None = None) -> str:
@@ -40,8 +54,8 @@ def store_artifact(artifact: VerdictArtifact, db: ClosetDatabase | None = None) 
             INSERT INTO verdict_artifacts (
                 artifact_id, schema_version, session_id, turn_index, created_ts, endpoint,
                 canonical, parent_artifact_id, adopted, disposition,
-                prompt_version, artifact
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                prompt_version, user_id, frame_hash, artifact
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (artifact_id) DO NOTHING
             """,
             (
@@ -56,6 +70,8 @@ def store_artifact(artifact: VerdictArtifact, db: ClosetDatabase | None = None) 
                 artifact.adopted,
                 artifact.derived.disposition,
                 _prompt_version(artifact),
+                artifact.user_id,
+                artifact.frame_hash,
                 Json(payload),
             ),
         )

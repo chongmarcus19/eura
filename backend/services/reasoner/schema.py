@@ -366,6 +366,17 @@ class VerdictArtifact:
     diet_audit: DietAudit
     derived: DerivedBlock
     schema_version: str = "1.0"
+    # WHO and WHICH PHOTO (board #584/#586). Both default None so every existing construction —
+    # the offline harnesses, the negative control, taste_fit — is unchanged.
+    #
+    # user_id: the fit_block is the only per-user thing the pipeline produces, so a row without it
+    #   records the answer and discards the question. It is also the key the account-deletion
+    #   cascade purges on (migration 057), which is the condition the retention ruling rests on.
+    # frame_hash: which photo, WITHOUT the photo. Marcus ruled frame hash and no URL — full frames
+    #   are discarded and only crops persist, which is shipped and advertised, so a URL to a
+    #   full-body photo beside a judgement of how someone looks is a different product.
+    user_id: str | None = None
+    frame_hash: str | None = None
     canonical: bool = True
     parent_artifact_id: str | None = None
     adopted: bool = False
