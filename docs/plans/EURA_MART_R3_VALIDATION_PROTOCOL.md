@@ -22,6 +22,52 @@ The protocol exists to test the claim and to fix, in advance, what would count a
 
 ---
 
+## 0. Run conditions — read this before any multi-run work
+
+### Pinning decay: `EURA_MART_DISABLE_SCORE_DECAY=1`
+
+The mart score ledger fades at read time (`decay_score`, `mart.py`), so an unpinned run is a
+function of the wall clock and two runs minutes apart differ by a hair. Set
+**`EURA_MART_DISABLE_SCORE_DECAY=1`** in the environment the MCP servers run under, and **restart
+both servers** — Python does not hot-reload and a long-lived MCP server holds stale config.
+
+**`OFFLINE_DISABLE_DECAY` is NOT the variable, and citing it has been the standing instruction
+since R3 began.** It is a *reasoner* constant — hardcoded `True` at `services/reasoner/config.py`,
+consumed by `retriever.py` for heard-item confidence — it is not read from the environment, and it
+never touches the mart ledger. Every pass that cited it ran with mart score decay live. The
+consequence was small (harness runs take minutes; a full 11-drop arc accumulated ~0.0003 of fade)
+but the instruction was wrong, and it is corrected here rather than in a board thread that rotates.
+
+### What decay actually does, so nobody designs it twice
+
+`score * 0.5 ** (days / 56.0)`, applied at read time, with faded magnitudes below
+`SCORE_EPSILON = 0.25` dropped rather than asymptoting toward zero forever. A genuine 56-day
+half-life on **wall-clock days**. A −6.0 suppression reads about −3.0 at eight weeks and falls under
+the epsilon at roughly 25 weeks. It is live today and does not need building — see DESIGN_LOG E11.
+
+### Compressed time — the gap this protocol does not currently close
+
+The harness fires N drops in minutes. Production fires them a week apart. Decay is a function of
+days, so **every persistence result this protocol has produced was measured with decay effectively
+switched off by the clock, not by the mechanism.** Pinning the flag makes runs reproducible; it does
+not make them realistic, and the two are different problems.
+
+Worked example, Marcus's arc: he pivots at wk4, wk10 is 42 days later, `0.5 ** (42/56) ≈ 0.60`, so a
+−5.0 suppression reads about −3.0 by wk10. Still a demote, still far above the epsilon — so a
+"suppression held" finding is expected to survive, but "held at −5.0 across four pure drops" is not
+what a real user experiences.
+
+Closing it needs an injectable clock threaded through a drop. The seam is **half** present today:
+`decay_score(entry, *, now=None)` and `Mart.score_for(kind, key, *, now=None)` already accept one,
+but `Mart.mart_scores()` — the method the gate and the rerank actually read — takes no `now` and
+calls the default, and the write side stamps through `_utc_now_iso()` with no seam at all. So the
+read primitive is injectable and the path that uses it is not.
+
+**Until that exists, no claim of signal persistence is validated for production — only for the
+harness.** State it that way in any result that spans more than one drop.
+
+---
+
 ## 1. The measurement design
 
 ### Frozen snapshots, never week replay

@@ -725,7 +725,7 @@ def _clean_scores(raw: Any) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _score_targets(term: Any) -> list[tuple[str, str]]:
+def _score_targets(term: Any, *, brand_only: bool = False) -> list[tuple[str, str]]:
     """Route one ledger term to the score channel(s) it belongs in: [(kind, key), ...].
 
     Three outcomes, in priority order:
@@ -740,6 +740,20 @@ def _score_targets(term: Any) -> list[tuple[str, str]]:
     Brand is checked FIRST because the two vocabularies overlap: a brand whose name contains a tag
     word would otherwise be read as a lane. There is no brand in the graph today for which this
     fires, but the ordering is the invariant, not the current data.
+
+    `brand_only` REFUSES THE TAG FALLTHROUGH, and exists because that last sentence was wrong about
+    where the risk lives (CD board id 28). The overlap that bites is not a GRAPH brand containing a
+    tag word — it is an OFF-GRAPH one, because `_parse_taste` matches by substring rather than by
+    word boundary. `brand_slug("Magellan Outdoors")` is "", so the term fell through and
+    `_parse_taste` matched `outdoor` inside "Outdoors": one card tap moved a whole lane, on the
+    strength of how a merchant spells its name. Measured on Marcus's arc; `Outdoor Voices` and
+    `Outdoor Research` resolve identically, and any brand with `classic` or `prep` in its name does
+    the same. Wrong scores that persist, compound, and are invisible to the user.
+
+    Pass it wherever the term IS a card's brand. Do NOT pass it where the term is a lane: a look
+    reacts as a UNIT and its `taste_lane` is *meant* to resolve to graph tags (CD #200), and typed
+    feedback resolving through `_parse_taste` is correct and untouched by this. Opt-in for exactly
+    that reason — the default has to stay the lane-resolving one.
     """
     from services.fashion.brand_graph import brand_slug
     from services.mart.harness.brand_gate import _parse_taste
@@ -750,6 +764,8 @@ def _score_targets(term: Any) -> list[tuple[str, str]]:
     slug = brand_slug(t)
     if slug:
         return [("brand", slug)]
+    if brand_only:
+        return []
     tags = _parse_taste(t)
     if tags:
         return [("tag", str(x)) for x in sorted(tags)]
@@ -1047,13 +1063,18 @@ class Mart:
         bucket[t] = bucket.get(t, 0) + 1
         return t
 
-    def _score(self, term: Any, delta: float, *, assign: bool = False, _quiet: bool = False) -> list[tuple[str, str]]:
+    def _score(
+        self, term: Any, delta: float, *, assign: bool = False, brand_only: bool = False, _quiet: bool = False
+    ) -> list[tuple[str, str]]:
         """The ONE way a continuous score is written (R3 Pass E). Returns the targets it landed on.
 
         Routes `term` through `_score_targets` to a brand slug or one-or-more graph taste tags,
         then ADDS `delta` — or ASSIGNS it when `assign=True`, which is how elimination works. A
         lane term hits every tag it resolves to, because a lane signal is meant to reach every
         brand in that lane.
+
+        `brand_only` forwards to `_score_targets` — pass it wherever `term` IS a card's brand, so an
+        off-graph brand no-ops instead of matching a tag by substring. See that docstring for why.
 
         AN OFF-GRAPH BRAND WRITE IS LOGGED, NOT SILENT. `_score_targets` returns [] for a term that
         is neither a graph brand nor a taste tag, and the score is dropped — brand targets are
@@ -1079,16 +1100,29 @@ class Mart:
           SCORE_DROP_AT and SCORE_FLOOR is untouched and an elimination stays a threshold on a live
           value rather than becoming a latch (§1: no signal at any magnitude is irreversible).
         """
-        targets = _score_targets(term)
+        targets = _score_targets(term, brand_only=brand_only)
         if not targets:
             t = _clean_term(term)
             if t and not _quiet:
-                logger.warning(
-                    "mart: signal %+.1f on %r resolved to no brand slug and no taste tag — dropped "
-                    "(off-graph brand or unauthored aesthetic; the term still reaches the need-gen prompt)",
-                    delta,
-                    t[:60],
-                )
+                # Two different nothings, and the panel has to be able to say which. An unroutable
+                # TASTE term is the ordinary case the G2 guard was written for; a refused OFF-GRAPH
+                # BRAND is a gesture landing on a brand the graph cannot characterise, which is the
+                # accepted TestFlight gap (CD board id 28) and becomes the Tier 3 discovery path.
+                # Collapsing them would make the discovery worklist unreadable.
+                if brand_only:
+                    logger.warning(
+                        "mart: gesture %+.1f on %r is an OFF-GRAPH BRAND — dropped, no lane written "
+                        "(the item exclusion and the prompt bucket still carry the signal)",
+                        delta,
+                        t[:60],
+                    )
+                else:
+                    logger.warning(
+                        "mart: signal %+.1f on %r resolved to no brand slug and no taste tag — dropped "
+                        "(off-graph brand or unauthored aesthetic; the term still reaches the need-gen prompt)",
+                        delta,
+                        t[:60],
+                    )
             return []
         now = _utc_now_iso()
         for kind, key in targets:
@@ -1710,7 +1744,12 @@ class Mart:
                 # R3 Pass E §7 — a card gesture writes BOTH: the score delta AND the item action.
                 # Gentle per tap (W_GESTURE), meaningful at 3, and it COMPOUNDS, which is the point:
                 # three likes on one brand is a soft preference expressed through action.
-                self._score(t, W_GESTURE)
+                #
+                # `brand_only` on the ITEM arm only (CD board id 28): an item's term IS its brand, so
+                # an off-graph one must no-op rather than substring-match a lane. A LOOK arrives here
+                # too, and its terms are `taste_lane` + `palette` — a lane is MEANT to resolve to
+                # graph tags (CD #200), so it keeps the fallthrough.
+                self._score(t, W_GESTURE, brand_only=_kind == "item")
             self._add_saved(payload)
             reply = f"Saved — more {ref_label} like this." if terms else "Saved."
             return await self._commit_turn(
@@ -1747,7 +1786,10 @@ class Mart:
             # single tap would promote to a hard AVOID line at PROMOTE_THRESHOLD=2.
             if _kind == "item" and self._add_disliked(payload):
                 for t in terms:
-                    self._score(t, -W_GESTURE)
+                    # `brand_only`: the comment above says this writes "the BRAND SCORE", and until
+                    # CD board id 28 it silently did not — an off-graph brand fell through to a lane.
+                    # Marcus's Magellan Outdoors chukka moved `tag:outdoor` a full point off one tap.
+                    self._score(t, -W_GESTURE, brand_only=True)
                 reply = "Got it — I won't show that one again."
             elif _kind == "item":
                 self._note_unpinnable(payload)
@@ -1779,7 +1821,8 @@ class Mart:
         # the source is the least useful dimension. An item carries its category; a look
         # reacts as a UNIT (its taste_lane). Fall back to the resolved terms if no category.
         interest_terms = terms
-        if _kind == "item" and payload.get("category"):
+        used_category = _kind == "item" and bool(payload.get("category"))
+        if used_category:
             interest_terms = [str(payload["category"])]
         for t in interest_terms:
             self._bump(self.interest, t)
@@ -1791,7 +1834,11 @@ class Mart:
             # not the retailer — the source is the least useful dimension"), which is still live
             # policy. Contested back to CD; if brand was intended, P1-B has to be superseded by name
             # and this line moves to `terms` instead of `interest_terms`.
-            self._score(t, W_INTEREST)
+            #
+            # `brand_only` only on the FALLBACK, where no category was carried and the term is the
+            # brand again (CD board id 28). A category is not a brand, so refusing its tag route
+            # would disable the interest channel outright rather than fix anything.
+            self._score(t, W_INTEREST, brand_only=_kind == "item" and not used_category)
         turn = {
             "turn": self.turn,
             "kind": "interest",

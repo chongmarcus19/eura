@@ -23,6 +23,8 @@ import asyncio
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from services.fashion.brand_graph import brand_slug
@@ -41,6 +43,25 @@ from services.mart.harness.mart import (
     _clean_scores,
     _score_targets,
 )
+
+
+@pytest.fixture(autouse=True)
+def _decay_live(monkeypatch):
+    """Pin decay LIVE for this module, regardless of the developer's environment.
+
+    `EURA_MART_DISABLE_SCORE_DECAY` is set in `backend/.env` for the R3 validation run, and the
+    tests below assert the decay CURVE — so without this they fail on the machine running the
+    validation and pass in CI, which has no `.env`. A local-red / CI-green split is the exact
+    divergence this repo keeps getting bitten by, and it is worse than either colour alone because
+    it teaches people to ignore local failures.
+
+    The rule underneath it: a test OF a mechanism must not read the ambient switch FOR that
+    mechanism. Same precedent as `test_reasoner_readpath` monkeypatching `OFFLINE_DISABLE_DECAY`.
+    The one test that asserts the pin WORKS sets it True itself, on top of this.
+    """
+    import utils.config as config
+
+    monkeypatch.setattr(config, "EURA_MART_DISABLE_SCORE_DECAY", False)
 
 
 def _mart(**profile) -> Mart:

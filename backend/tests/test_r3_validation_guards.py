@@ -36,6 +36,7 @@ from services.mart.harness.mart import (
     W_GESTURE,
     W_SOFT,
     Mart,
+    _score_targets,
 )
 
 # The board-21 arms, and the classifier output each one actually produced (measured, 3/3 per arm,
@@ -372,3 +373,119 @@ def test_a_legacy_ledger_already_past_the_threshold_still_reads_as_rejected():
     m = _mart()
     m.load_state({"away": {"rugged workwear": 2}, "tag_scores": {"workwear": {"score": -10.0, "ts": None}}})
     assert m.state_view()["rejected"] == ["rugged workwear"]
+
+
+# --------------------------------------------------------------------------- #
+# Board id 28 — an off-graph brand on the gesture channel must not write a lane
+# --------------------------------------------------------------------------- #
+
+_FEED = {
+    "feed": [
+        {
+            "type": "item",
+            "title": "Magellan Outdoors Men's Chukka Boot",
+            "brand": "Magellan Outdoors",
+            "source": "academy.com",
+        },
+        {"type": "item", "title": "Taylor Stitch Moto Shirt", "brand": "Taylor Stitch", "source": "taylorstitch.com"},
+        {
+            "type": "look",
+            "look_id": "rugged_casual_fall",
+            "name": "Rugged-Casual Fall",
+            "taste_lane": "rugged casual fall",
+            "palette": "muted earthy tones",
+        },
+    ]
+}
+
+
+def _carded() -> Mart:
+    m = Mart({"gender": "men"}, looks=[])
+    m.feed, m.dirty = dict(_FEED), False
+    return m
+
+
+def _ref(title, source):
+    return {"title": title, "source": source}
+
+
+def test_an_off_graph_brand_name_no_longer_writes_a_lane_score():
+    """The defect, as measured on Marcus's arc. `brand_slug("Magellan Outdoors")` is "", and
+    `_parse_taste` matches by SUBSTRING, so "outdoor" inside "Outdoors" moved the whole outdoor lane
+    off one card tap. The asymmetry was the tell — `workwear` never moved, because it is not in the
+    merchant's name."""
+    m = _carded()
+    m._score("rugged workwear", -5.0)
+    before = {k: v["score"] for k, v in m.tag_scores.items()}
+
+    asyncio.run(m.apply_signal("negative", _ref("Magellan Outdoors Men's Chukka Boot", "academy.com")))
+
+    assert {k: v["score"] for k, v in m.tag_scores.items()} == before, "a merchant's spelling moved a lane"
+    assert m.brand_scores == {}, "and it is off-graph, so there is no brand target either"
+
+
+def test_the_item_exclusion_still_lands_when_the_score_is_refused():
+    """CD board id 28: the signal is captured on two other channels and only the numeric one is
+    refused. If the exclusion went with it, the fix would be worse than the defect — the user would
+    tap "not this" and see it again."""
+    m = _carded()
+    asyncio.run(m.apply_signal("negative", _ref("Magellan Outdoors Men's Chukka Boot", "academy.com")))
+    # `_std_id` lowercases the title — the exclusion key is normalized, not the display string.
+    assert ["magellan outdoors men's chukka boot", "academy.com"] in m.disliked_items
+
+
+def test_an_on_graph_brand_gesture_still_writes_its_brand_score():
+    m = _carded()
+    asyncio.run(m.apply_signal("negative", _ref("Taylor Stitch Moto Shirt", "taylorstitch.com")))
+    assert m.score_for("brand", "taylor_stitch") == -W_GESTURE
+    assert m.tag_scores == {}, "an on-graph brand resolves to a brand, never to its tags"
+
+
+def test_a_look_gesture_still_resolves_its_lane_to_tags():
+    """THE LINE THE FIX MUST NOT CROSS. A look reacts as a UNIT and its `taste_lane` is *meant* to
+    reach graph tags (CD #200) — that is the only surviving gesture path into a lane. `brand_only`
+    is opt-in precisely so this default is preserved; making it the default would silently delete a
+    ratified mechanism and every existing test would still pass."""
+    m = _carded()
+    asyncio.run(m.apply_signal("negative", "rugged_casual_fall"))
+    assert m.score_for("tag", "outdoor") == -W_GESTURE
+    assert m.score_for("tag", "workwear") == -W_GESTURE
+
+
+def test_typed_feedback_still_resolves_an_off_graph_lane_term_to_tags():
+    """The other line. `brand_only` is scoped to the gesture path; typed language resolving through
+    `_parse_taste` is correct and CD ruled it must not be touched."""
+
+    async def completer(_p):
+        return ARM_1
+
+    m = Mart({"gender": "men"}, looks=[], feedback_completer=completer)
+    m.feed, m.dirty = {"feed": [], "size": 0}, False
+
+    async def regen(**_kw):
+        m.dirty = False
+        return m.feed
+
+    m.regenerate = regen  # type: ignore[method-assign]
+    asyncio.run(m.apply_feedback("less rugged workwear"))
+    assert m.score_for("tag", "outdoor") == -5.0 and m.score_for("tag", "workwear") == -5.0
+
+
+def test_the_refusal_is_logged_and_says_which_nothing_it_is(caplog):
+    """G2's rule: a dropped signal that says nothing is the silent-zero class. The two refusals are
+    logged distinctly because an off-graph BRAND is the accepted TestFlight gap and feeds the Tier 3
+    discovery worklist, while an unroutable TASTE term is the ordinary case."""
+    m = _carded()
+    with caplog.at_level("WARNING"):
+        asyncio.run(m.apply_signal("negative", _ref("Magellan Outdoors Men's Chukka Boot", "academy.com")))
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("OFF-GRAPH BRAND" in m and "Magellan Outdoors" in m for m in msgs), msgs
+    assert any("-1.0" in m for m in msgs), "the lost delta is named"
+
+
+def test_score_targets_brand_only_is_opt_in():
+    """A unit-level pin on the default, because every caller that does NOT pass it depends on the
+    fallthrough — typed feedback, look lanes, `away_magnitudes` and `_is_rejected` all read lanes."""
+    assert _score_targets("Magellan Outdoors") == [("tag", "outdoor")]
+    assert _score_targets("Magellan Outdoors", brand_only=True) == []
+    assert _score_targets("Taylor Stitch", brand_only=True) == [("brand", "taylor_stitch")]
