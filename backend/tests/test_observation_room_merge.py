@@ -366,6 +366,14 @@ def test_run_ab_puts_the_cost_on_one_row_and_names_it_on_the_other(monkeypatch):
     async def fake_verdict(image, subject, perception, knowledge="", model=None):
         return {"verdict": {"judgment": "j"}, "mechanics": {}}, PhaseRun("verdict", "terra", "v", 9000, 1, 1)
 
+    async def fake_floor(occasion, setting_facts=None, model=None):
+        """STEP 1 stubbed to 'no floor'. Without this the double reaches the LIVE API: run_ab calls
+        run_floor unconditionally, and a test that patches only run_observation_room still makes a
+        real network call. It passed locally because a dev machine has keys, and failed on CI
+        because CI does not -- which is the correct outcome and the reason CI caught it."""
+        return None, None
+
+    monkeypatch.setattr(pipeline.phases, "run_floor", fake_floor)
     monkeypatch.setattr(pipeline.phases, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(pipeline.phases, "run_verdict", fake_verdict)
 

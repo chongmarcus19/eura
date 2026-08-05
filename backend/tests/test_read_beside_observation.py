@@ -64,6 +64,15 @@ def _patch(monkeypatch, *, on_verdict=None, on_room=None):
         )
 
     monkeypatch.setattr(pipeline.phases, "run_verdict", fake_verdict)
+
+    async def fake_floor(occasion, setting_facts=None, model=None):
+        """STEP 1 stubbed to 'no floor'. Without this the double reaches the LIVE API: run_ab calls
+        run_floor unconditionally, and a test that patches only run_observation_room still makes a
+        real network call. It passed locally because a dev machine has keys, and failed on CI
+        because CI does not -- which is the correct outcome and the reason CI caught it."""
+        return None, None
+
+    monkeypatch.setattr(pipeline.phases, "run_floor", fake_floor)
     monkeypatch.setattr(pipeline.phases, "run_observation_room", fake_observation_room)
 
 
@@ -122,6 +131,13 @@ def test_observation_and_read_actually_overlap(monkeypatch):
         order.append("read_end")
         return VERDICT_D, PhaseRun("verdict", "m", "v", 10, 1, 1)
 
+    async def fake_floor(occasion, setting_facts=None, model=None):
+        """Stubbed for the same reason as the shared helper above — and this test needs it stated
+        separately because it builds its own doubles rather than using _patch. That divergence is
+        exactly how it stayed the one test still reaching the live API after the others were fixed."""
+        return None, None
+
+    monkeypatch.setattr(pipeline.phases, "run_floor", fake_floor)
     monkeypatch.setattr(pipeline.phases, "run_observation_room", fake_observation_room)
     monkeypatch.setattr(pipeline.phases, "run_verdict", fake_verdict)
 
