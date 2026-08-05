@@ -29,6 +29,9 @@ JUNK_DOMAINS: frozenset[str] = frozenset(
         "joom.com",
         "made-in-china.com",
         "ioffer.com",
+        # R4 Pass A (7b) — the host belt for the junk rulings above, for the case where the real
+        # host IS visible (it usually is not; SerpAPI hands back a Google redirect).
+        "sithimy.us",
     }
 )
 
@@ -47,6 +50,13 @@ KNOWN_DROPSHIP: frozenset[str] = frozenset(
         "suitsoutlets",
         # Grey-market storefront surfacing hype items (Bape) at implausible prices — CD Pass A.
         "winniemodo",
+        # R4 Pass A (7b), Marcus's junk rulings. Same class as winniemodo, and routed here rather
+        # than to a new set because THIS is the list whose contract is already "never surfaced,
+        # ever" (`_is_scam`). All three are single tokens or contiguous phrases that cannot occur
+        # in menswear copy.
+        "unity puremax",  # Chinese-manufactured elevator boots, SEO-heavy copy
+        "tokyocanvas",  # Chinese dropship meme-tee store, +86 phone, 14k SKUs
+        "sithimy",  # Vietnamese cross-border grey-market reseller of US brands
     }
 )
 
@@ -103,12 +113,30 @@ LOW_CREDIBILITY_NAMES: frozenset[str] = frozenset(
         "wish",
         "aliexpress",
         "dhgate",
+        # R4 Pass A (7b), Marcus's rulings. Real storefronts with real product intent, but not
+        # sources a stylist vouches — which is what this tier means. Single tokens, each verified
+        # unable to occur in menswear copy. "ananke" is NOT here: see _SOURCE_ONLY_LOW_CREDIBILITY.
+        "pillarsusa",  # small Chicago streetwear label
+        "indigo1995",  # real selvedge product, Chinese fulfilment, not vouchable
+        "shihiko",  # small US anime-inspired streetwear
+        "overnightonsat",  # tiny designer label, sub-1K following, unverifiable
     }
 )
 # Low-credibility hosts (so a product URL host also classifies as low_credibility). temu/
 # wish/aliexpress/dhgate already resolve to "junk" via JUNK_DOMAINS (a stronger penalty),
 # so only shein.com — moved off VALUE_DOMAINS — needs a host entry here.
-LOW_CREDIBILITY_DOMAINS: frozenset[str] = frozenset({"shein.com"})
+# R4 Pass A (7b): the merchants Marcus ruled low_credibility are named by their domains, so they
+# get the host belt as well as the name token above.
+LOW_CREDIBILITY_DOMAINS: frozenset[str] = frozenset(
+    {"shein.com", "pillarsusa.com", "indigo1995.com", "overnightonsat.com"}
+)
+
+# Low-credibility merchants matched ONLY on the source field — the `_SOURCE_ONLY_*` treatment the
+# GOAT / sierra / target / reversible entries already document. "Ananke" is a Greek word (necessity,
+# and a moon of Jupiter); as a NAME-set token it would whole-word match any product copy that used
+# it, and unlike those precedents this tier now DROPS under the shipping config, so a false match
+# removes the product outright instead of merely demoting it.
+_SOURCE_ONLY_LOW_CREDIBILITY: frozenset[str] = frozenset({"ananke"})
 
 # RESALE splits into two tiers (CD #240). JUNK resale = random-reseller P2P: no
 # authentication, variable quality, no affiliate path — floor-backed DROPPED (the #216/#237
@@ -185,10 +213,13 @@ CURATED_RESALE_DOMAINS: frozenset[str] = frozenset(
         "goat.com",
         "snkrdunk.com",
         "marrkt.com",
+        "sneakinpeace.com",
     }
 )
+# "sneak in peace" added R4 Pass A (7b) — authenticated sneaker consignment, the StockX / GOAT /
+# SNKRDUNK sibling, not P2P junk. A contiguous three-word phrase, so it cannot over-match.
 CURATED_RESALE_NAMES: frozenset[str] = frozenset(
-    {"grailed", "realreal", "vestiaire", "thredup", "stockx", "snkrdunk", "marrkt"}
+    {"grailed", "realreal", "vestiaire", "thredup", "stockx", "snkrdunk", "marrkt", "sneak in peace"}
 )
 # Curated-resale merchants matched ONLY as an exact, case-sensitive source-field value — never
 # via the (source, brand, title) name matcher — because the token collides with product-title
@@ -259,14 +290,51 @@ MASS_NAMES: frozenset[str] = frozenset(
         "jcpenney",
         "costco",
         "belk",
+        # --- R4 Pass A (7b), Marcus's mass rulings ------------------------------------------
+        # Department stores. NORDSTROM IS A LIVE BEHAVIOUR CHANGE: it classified "ok" (rank 0,
+        # level with taylorstitch.com) and appears six times across the reports on disk. It moves
+        # because Bloomingdale's sits at the same altitude and tiering one without the other is an
+        # inconsistency nobody would be able to explain later. "Nordstrom Rack" is unaffected —
+        # OFF_PRICE is checked before MASS in both classify_domain and classify_source.
+        "nordstrom",
+        "bloomingdales",
+        "bloomingdale s",
+        # Big-box sporting goods — the dicks-sporting-goods class already above.
+        # "academy sports" and NOT "academy sports and outdoors": the live source string renders as
+        # "Academy Sports + Outdoors", which `_alnum_phrase` reduces to "academy sports outdoors",
+        # so the longer phrase would never match the merchant it names.
+        "academy sports",
+        "scheels",
+        "dressinn",
+        # Non-fashion and trade supply. They carry apparel; they are not a stylist source.
+        "tractor supply",
+        "midwayusa",
+        "the workwear store",
+        "purpose built home of the trades",
+        # Brand-direct, at mass altitude.
+        "duluth trading",
+        "florsheim",
     }
 )
 # "target" is SOURCE-FIELD ONLY, for the same reason as "sierra": it is an ordinary English word
 # that appears in product copy, and the brand graph carries `target_goodfellow` whose full name
 # contains it. A NAME-set entry would file Goodfellow & Co product as mass on the BRAND field.
-_SOURCE_ONLY_MASS: frozenset[str] = frozenset({"target"})
+# "aldo" joins it R4 Pass A (7b) for the identical reason: ALDO is a mall footwear chain AND a
+# common given name (Aldo Gucci, Aldo Rossi), so a NAME-set token would file a legitimate product
+# as mass on the brand or title field.
+_SOURCE_ONLY_MASS: frozenset[str] = frozenset({"target", "aldo", "aldo shoes"})
 MASS_DOMAINS: frozenset[str] = frozenset(
     {
+        "aldoshoes.com",
+        "nordstrom.com",
+        "bloomingdales.com",
+        "academy.com",
+        "scheels.com",
+        "dressinn.com",
+        "tractorsupply.com",
+        "midwayusa.com",
+        "duluthtrading.com",
+        "florsheim.com",
         "kohls.com",
         "macys.com",
         "oldnavy.gap.com",
@@ -318,9 +386,13 @@ MARKETPLACE_DOMAINS: frozenset[str] = frozenset(
         "walmart.com",
         "lyst.com",
         "simon.com",
+        "editorialist.com",
     }
 )
-MARKETPLACE_NAMES: frozenset[str] = frozenset({"amazon", "walmart", "etsy", "lyst"})
+# "editorialist" added R4 Pass A (board id 37) — the 38th merchant, ruled after the other 37: an
+# editorial / affiliate interstitial, so the user lands on a write-up rather than the store. Same
+# class as lyst. A safe NAME token: it cannot occur as a whole word in a garment title or brand.
+MARKETPLACE_NAMES: frozenset[str] = frozenset({"amazon", "walmart", "etsy", "lyst", "editorialist"})
 
 # Substrings that signal an affiliate-wrapped / tracked link. Used by the link
 # axis to check whether monetization is in place. Phase 1 (pre-wrapper) expects
@@ -428,8 +500,20 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
     #
     # JUNK is checked FIRST: the two sets are disjoint today, so ordering can't change any
     # verdict, but a hard DROP must outrank a mere DEMOTE if they ever overlap.
+    # R4 Pass A (7b) — a KNOWN_DROPSHIP storefront now reports its tier instead of reading "ok".
+    # It was always hard-dropped by `_is_scam`, but `classify_source` is what `tier_share_<tier>`
+    # and `_retailer_rank` read, so a scam storefront ranked level with taylorstitch.com in any
+    # config where the legitimacy filter did not run, and never appeared in a tier histogram. The
+    # drop behaviour is unchanged; only its visibility is.
+    if is_known_dropship(source, brand, title):
+        return "junk"
     if _matches_source_only(source, _SOURCE_ONLY_JUNK_RESALE):
         return "junk_resale"
+    # R4 Pass A (7b) — before the demoting source-only checks below, because low_credibility DROPS
+    # under the shipping config (7a) and a dropping tier must outrank a demoting one where both
+    # could match. The sets are disjoint today; the ordering is for the day they are not.
+    if _matches_source_only(source, _SOURCE_ONLY_LOW_CREDIBILITY):
+        return "low_credibility"
     if (source or "").strip() in _SOURCE_ONLY_CURATED_RESALE:
         return "curated_resale"
     # R3 Pass B (Step 15) — "Sierra"/"Target" as MERCHANTS, never as words in a brand or title.

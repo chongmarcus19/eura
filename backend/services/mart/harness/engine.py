@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from services.fashion.rejection_lexicon import rejected_names
+from services.mart.audience import drop_age_items
 from services.mart.harness.domains import (
     _alnum_phrase,
     _matches_name_set,
@@ -162,6 +163,22 @@ class EngineConfig:
     # ..._budget) stay byte-identical — only brand_gate_filtered_sourced (the mart feed) sets
     # it; the shop + look paths invoke `_apply_source_quality` directly, off their own flags.
     source_quality: bool = False
+    # R4 Pass A (8c) — audience AGE hard-drop. `_apply_gender_filter` is the only audience
+    # removal this engine has and it carries no age dimension, so a Timberland Pre-School Field
+    # Boot cleared every gate and served into an adult men's feed (CD board #31, Dev wk4). The
+    # rule itself lives in `services.mart.audience`, shared with the conversational shop path.
+    #
+    # Gated for exactly the reason `source_quality` is: the frozen A/B configs (brand_gate_filtered,
+    # raw_serpapi, ..._budget) must stay byte-identical, and `brand_gate_filtered` is ALSO the
+    # coaching shop config — which applies the same drop itself, one layer up in recommend.py. Only
+    # the mart-feed configs set this.
+    audience_age: bool = False
+    # R4 Pass A (7a) — Marcus's ruling on the low_credibility policy question. The question was
+    # whether "blocked" means moving SHEIN to a junk tier or accepting the ratified demote. Neither:
+    # the SEMANTICS become config-conditional. low_credibility keeps demote-and-keep in the base
+    # config, so nothing ratified is contradicted; the shipping config just has a higher floor.
+    # Same gating discipline as `source_quality` — the frozen A/B configs stay byte-identical.
+    drop_low_credibility: bool = False
     rerank: bool = False  # Phase 3 / W1.2 — taste-rerank pass
     affiliate_wrap: bool = False  # Phase 3 / W1.3 — Skimlinks/Sovrn wrapping
 
@@ -276,6 +293,8 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
         fit_guard=True,  # CD Pass D (D1)
         graph_prefer=True,
         source_quality=True,  # CD #233: floor-drop resale before the graph_prefer reorder
+        audience_age=True,  # R4 Pass A (8c): the feed had no age dimension at all
+        drop_low_credibility=True,  # R4 Pass A (7a): Marcus's ruling — SHEIN never reaches the shelf
     ),
     # CD Pass D (D2) — the A/B arm for lane purity, against `brand_gate_filtered_sourced`
     # (the mart-feed ship config) on the four control personas. lane_purity changes brand
@@ -291,6 +310,8 @@ ENGINE_CONFIGS: dict[str, EngineConfig] = {
         lane_purity=True,
         graph_prefer=True,
         source_quality=True,
+        audience_age=True,  # tracks the ship config it A/Bs against
+        drop_low_credibility=True,  # tracks the ship config it A/Bs against
     ),
 }
 
@@ -748,8 +769,19 @@ def _is_junk_resale(p: Any) -> bool:
     return _source_class(p) == "junk_resale"
 
 
+def _is_low_credibility_source(p: Any) -> bool:
+    """A real-but-untrusted retailer (SHEIN, Fashion Nova, mensusa...). Demoted everywhere by
+    `_retailer_rank`; DROPPED only where the caller asks for it (R4 Pass A, 7a)."""
+    return _source_class(p) == "low_credibility"
+
+
 def _apply_source_quality(
-    products: list[Any], *, min_results: int = 3, allow_backfill: bool = True, ceiling: float | None = None
+    products: list[Any],
+    *,
+    min_results: int = 3,
+    allow_backfill: bool = True,
+    ceiling: float | None = None,
+    drop_low_credibility: bool = False,
 ) -> list[Any]:
     """CD #233 item 1 / #240 — source-quality stage, applied on the feed / shop / look paths.
 
@@ -785,6 +817,20 @@ def _apply_source_quality(
     if allow_backfill and len(clean) < min_results:
         dropped = [p for p in products if _is_junk_resale(p)]
         clean = clean + dropped[: max(0, min_results - len(clean))]
+    # R4 Pass A (7a), Marcus's ruling. The tier DEFINITION is unchanged — low_credibility stays
+    # demote-and-keep, exactly as ratified, in every config that does not ask for this. The shipping
+    # config asks for it, because it has a higher quality floor: "Eura is a friend who went to
+    # fashion school. A stylist would never surface Shein."
+    #
+    # HARD DROP, NO FLOOR, and that is the ruling rather than an oversight. The junk-resale drop
+    # above is floor-backed so a slot is never emptied; this one is not, because the founder's
+    # reasoning turns on precisely that case — "keeping it as demoted-but-available means it can
+    # appear when the pool is thin, which is exactly when first impressions matter most". A floor
+    # here would re-admit SHEIN in the only situation the ruling was written about.
+    #
+    # Runs AFTER the junk floor so a junk-resale backfill can't be silently re-dropped by this pass.
+    if drop_low_credibility:
+        clean = [p for p in clean if not _is_low_credibility_source(p)]
     return sorted(clean, key=lambda p: _retailer_rank(p, lift=_lift_discount_rank(p, ceiling)))
 
 
@@ -1298,6 +1344,24 @@ def run_spec_through_engine(
         else:
             products = matched
 
+    # R4 Pass A (8c) — AUDIENCE AGE, applied once here rather than at each of the three
+    # `_apply_gender_filter` call sites above: the requery branches replace `products` wholesale, so
+    # this is the single point where whichever list survived is the list that ships. Runs before the
+    # constraint/legitimacy floors for the same reason the gender filter runs before them — a
+    # wrong-audience item should never be competing for a floor-backfill slot.
+    #
+    # Floor-guarded (floor=2, log-and-skip on thin), so a thin drop reads as noise rather than
+    # starving the need. Deliberately NOT source-aware: both age items observed this round arrived
+    # via Kith (which carries Kith Kids), but Kith served 3 distinct titles across the reports on
+    # disk and 2 are legitimate adult sneakers — a source gate is 67% collateral on measured
+    # evidence, and a Kith+Timberland pairing still fails open on the same boot from any other
+    # retailer. The source pattern is evidence; the title is the mechanism.
+    if cfg.audience_age:
+        _a_before = products
+        products = drop_age_items(products)
+        if counters is not None:
+            counters["audience_age"] = _stage_counter(_a_before, products)
+
     # gate_mode=floor applies BOTH post-fetch floors per-spec even on the plain
     # brand_gate config: the budget/color floor and the legitimacy floor. The
     # brand_gate_filtered config applies the budget floor to every spec; an explicit
@@ -1347,7 +1411,7 @@ def run_spec_through_engine(
             lift_ceiling = resolve_budget_ceiling(spec, graph=_safe_graph())
     if cfg.source_quality:
         before = products
-        products = _apply_source_quality(products, ceiling=lift_ceiling)
+        products = _apply_source_quality(products, ceiling=lift_ceiling, drop_low_credibility=cfg.drop_low_credibility)
         if counters is not None:
             counters["source_quality"] = _stage_counter(before, products)
     # CD #207 P0-A/P0-C: taste-aware sourcing — graph-brand-first reorder + away-demote +

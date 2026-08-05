@@ -338,7 +338,7 @@ def test_is_enabled_reads_config_at_call_time(monkeypatch):
 
 
 def test_augment_merges_local_rows(monkeypatch):
-    serp_row = {"product_id": "serp1", "title": "Some Sweater", "source": "nordstrom.com"}
+    serp_row = {"product_id": "serp1", "title": "Some Sweater", "source": "huckberry.com"}
     local_row = {"product_id": "shopify_stussy_1", "title": "Stüssy Knit", "source": "Stüssy"}
 
     import services.shopify.query as q
@@ -447,7 +447,7 @@ def test_c1_ingraph_local_wins_tie_when_it_leads(monkeypatch):
     local = _serp_shaped(
         "shopify_ts_1", "Taylor Stitch", "Taylor Stitch", "https://www.taylorstitch.com/p", "The Merino Crewneck"
     )
-    serp = _serp_shaped("serp1", "Taylor Stitch", "nordstrom.com", "https://nordstrom.com/x", "Merino Crewneck Sweater")
+    serp = _serp_shaped("serp1", "Taylor Stitch", "huckberry.com", "https://huckberry.com/x", "Merino Crewneck Sweater")
     assert _run_merge(monkeypatch, local, serp, "gen_x_0")[0].startswith("shopify_")  # even -> local leads
     # odd need-index -> serp leads -> the tied in-graph SerpAPI item takes rank 0 instead
     assert not _run_merge(monkeypatch, local, serp, "gen_x_1")[0].startswith("shopify_")
@@ -469,7 +469,7 @@ def test_phase2_offgraph_local_still_sinks(monkeypatch):
         "https://nonesuchsupply.example/p",
         "The Merino Crewneck",
     )
-    serp = _serp_shaped("serp1", "Taylor Stitch", "nordstrom.com", "https://nordstrom.com/x", "Merino Crewneck Sweater")
+    serp = _serp_shaped("serp1", "Taylor Stitch", "huckberry.com", "https://huckberry.com/x", "Merino Crewneck Sweater")
     ids = _run_merge(monkeypatch, local, serp, "gen_x_0")  # even -> local leads, yet it still sinks
     assert ids and not ids[0].startswith("shopify_"), ids  # in-graph SerpAPI outranks off-graph local
 
@@ -556,7 +556,7 @@ def _run_build_feed(monkeypatch, flag, local_rows):
     monkeypatch.setattr(q, "query_local_products", lambda spec, **kw: [dict(r) for r in local_rows])
 
     def fake_search(query, brands, max_results, offset=0, *, max_price=None, **kw):
-        return [_serp_dict("serp1", "Navy Merino Crewneck Sweater", "nordstrom.com", "https://nordstrom.com/x")]
+        return [_serp_dict("serp1", "Navy Merino Crewneck Sweater", "huckberry.com", "https://huckberry.com/x")]
 
     need = _spec(query="navy merino crewneck sweater", gender="men")
     return asyncio.run(build_feed([need], "raw_serpapi", search_fn=fake_search, with_taste=False, diagnostics=True))

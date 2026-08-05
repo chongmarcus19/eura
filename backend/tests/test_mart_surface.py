@@ -1457,3 +1457,80 @@ def test_ensure_feed_does_not_rebuild_a_dirty_feed():
     f0, f1, f2 = asyncio.run(go())
     assert f1 is f0  # no silent rebuild between the gesture and the next look
     assert f2 is not f0 and m.dirty is False  # the drop rebuilt + cleared dirty
+
+
+# --- R4 Pass A validation gaps -------------------------------------------------------------
+
+
+def test_a_gesture_does_not_rewrite_the_run_manifest(tmp_path, monkeypatch):
+    """The manifest carries every week's baked base64 (~1 MB/week), and a run is mostly gestures.
+    Writing it on every report call made the cost quadratic in the most frequent event. Persist on
+    DROPS. Nothing else pins this, so a refactor could silently restore the old behaviour."""
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    mart = _seed_tool_session(server, "dev")
+    key = server._session_key("dev", None, "cold", "eura_mart_looks")
+    server._MART_RUNS.pop(key, None)
+
+    async def go():
+        await server.mart_surface(persona_id="dev", report=True)  # first call claims the run_id
+        first = server._manifest_path(key).stat().st_mtime_ns
+        await server.mart_surface(signal="positive", card=_a_real_card(mart), persona_id="dev", report=True)
+        after_gesture = server._manifest_path(key).stat().st_mtime_ns
+        await server.mart_surface(regen=True, persona_id="dev", report=True)
+        after_drop = server._manifest_path(key).stat().st_mtime_ns
+        return first, after_gesture, after_drop
+
+    first, after_gesture, after_drop = asyncio.run(go())
+    assert after_gesture == first, "a gesture must not rewrite the manifest"
+    assert after_drop != first, "a drop must"
+
+
+def test_the_first_report_claims_the_run_id_before_any_drop(tmp_path, monkeypatch):
+    """Without this, build -> restart -> drop starts a SECOND run and orphans week one — exactly
+    the file sprawl 6a exists to remove."""
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    _seed_tool_session(server, "dev")
+    key = server._session_key("dev", None, "cold", "eura_mart_looks")
+    server._MART_RUNS.pop(key, None)
+    asyncio.run(server.mart_surface(persona_id="dev", report=True))
+    assert server._manifest_path(key).exists()
+
+
+def test_two_restarts_render_two_seams_at_their_own_weeks(tmp_path, monkeypatch):
+    """A long arc can cross more than one restart. `by_index` buckets seams per week, and a second
+    one must not overwrite the first."""
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    weeks = [{"who": {"name": "R"}, "items": [{"title": f"W{i} Coat"}], "week": i} for i in (1, 2, 3, 4)]
+    seams = [
+        {"after_week": 1, "before_state": {"toward": {"a": 1}}, "after_state": {}},
+        {"after_week": 3, "before_state": {"toward": {"b": 2}}, "after_state": {}},
+    ]
+    html = Path(server.write_run_report(weeks, "richard", run_id="T2", seams=seams)).read_text()
+    assert html.count("STATE RESET") == 2
+    assert html.index("W1 Coat") < html.index("STATE RESET") < html.index("W2 Coat")
+
+
+def test_get_report_digest_mode_is_the_tool_contract(tmp_path, monkeypatch):
+    """6c is a TOOL parameter, not just a helper. The response has to report which mode ran, or a
+    caller cannot tell a stripped read from a report that happened to have no images."""
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    evals = tmp_path / "evals"
+    evals.mkdir(parents=True, exist_ok=True)
+    (evals / "feed_report_run_x_T3.html").write_text(
+        "<div class='card'><img src='data:image/jpeg;base64," + ("A" * 8000) + "'>"
+        "<div class='title'>Filson Cruiser</div></div>",
+        encoding="utf-8",
+    )
+    full = server.get_report("feed_report_run_x_T3.html")
+    digest = server.get_report("feed_report_run_x_T3.html", images=False)
+    assert full["images"] is True and digest["images"] is False
+    assert "Filson Cruiser" in digest["html"]
+    assert digest["kb"] < full["kb"]

@@ -50,6 +50,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -555,6 +557,49 @@ def _clean_term(term: Any) -> str:
     return collapse(term)[:TERM_MAX_LEN].strip()
 
 
+def _fold_key(term: str) -> str:
+    """The SPELLING-INSENSITIVE identity of a ledger term — R4 Pass A (Problem 13).
+
+    Anonymousism logged as `anonymousism` at wk4/7/9 and as `anonymous ism` at wk5/10 (via redcast
+    heritage co.), so one brand held two ledger buckets and each accumulated on its own. Neither
+    reached PROMOTE_THRESHOLD when together they would have — a signal silently halved by a
+    merchant's spacing.
+
+    Removes non-alphanumerics AND strips accents. Both halves are load-bearing on real data:
+    spacing gives `anonymous ism`/`anonymousism`, and accents give `Aimé Leon Dore`/`Aime Leon
+    Dore` — both spellings of ALD are in the reports on disk, and without the accent fold they
+    would stay two buckets in exactly the way this exists to stop.
+
+    Distinct terms stay distinct ("muted earthy tones" folds to `mutedearthytones`, not to any
+    other lane); the merges it creates are the real ones — `red wing`/`redwing`, `A.P.C.`/`APC`.
+
+    Deliberately NOT `identity.normalize_key`: that one is load-bearing for `_entry_key` and
+    therefore for change_rate 1.75, and the identity module's own docstring warns that re-keying it
+    moves the number for reasons unrelated to behaviour. This folds a LEDGER key only.
+    """
+    flat = unicodedata.normalize("NFKD", term.lower())
+    return re.sub(r"[^a-z0-9]+", "", "".join(c for c in flat if not unicodedata.combining(c)))
+
+
+def _merge_spelling(bucket: dict[str, int], term: str) -> str:
+    """Return the key `term` should be counted under: an existing bucket entry that folds the same,
+    else `term` itself. FIRST SPELLING SEEN WINS THE LABEL — the ledger term is read back to the
+    user in the activity panel, so the fix must unify the COUNT without rewriting the display into
+    a mangled fold ("Aimé Leon Dore" must never render as `aimleondore`)."""
+    if term in bucket:
+        return term
+    fold = _fold_key(term)
+    if not fold:
+        # A term with no alphanumerics at all folds to "" — and so does every OTHER such term, so
+        # merging on it would collapse unrelated entries into one bucket. Rare, but the whole point
+        # of this function is that a merge is only ever between two spellings of one thing.
+        return term
+    for existing in bucket:
+        if _fold_key(existing) == fold:
+            return existing
+    return term
+
+
 def _clean_bucket(raw: Any) -> dict[str, int]:
     """Sanitize a counted ledger bucket coming back from persistence (board #6 P1, A2.2).
 
@@ -571,6 +616,10 @@ def _clean_bucket(raw: Any) -> dict[str, int]:
             n = int(v)
         except (TypeError, ValueError):
             n = 1
+        # R4 Pass A (Problem 13): the same merge `_bump` does, applied on the way back IN, so a
+        # state persisted BEFORE the fix — already carrying both spellings as separate buckets —
+        # collapses on first hydration instead of staying split forever.
+        t = _merge_spelling(out, t)
         out[t] = out.get(t, 0) + n
     return out
 
@@ -1060,6 +1109,7 @@ class Mart:
         t = _clean_term(term)
         if not t:
             return ""
+        t = _merge_spelling(bucket, t)
         bucket[t] = bucket.get(t, 0) + 1
         return t
 
@@ -1724,7 +1774,10 @@ class Mart:
                     # panel next to the existing utility replies, never on the voice path. The
                     # board's acceptance criterion requires it to be distinguishable from a real
                     # suppression, so it says what happened rather than papering over it.
-                    "reply": "" if signal_type == "interest" else miss,
+                    # R4 Pass A (Problem 12): interest used to be the ONE signal silenced here,
+                    # so a tap that resolved to nothing was indistinguishable from a tap that
+                    # worked. Positive and negative always said which; now all three do.
+                    "reply": miss,
                     "unresolved": True,
                     # Named separately so a report can count mis-targets that WOULD have happened,
                     # which is the measurement 19.5 had to be reconstructed by hand to get.
@@ -1839,11 +1892,21 @@ class Mart:
             # brand again (CD board id 28). A category is not a brand, so refusing its tag route
             # would disable the interest channel outright rather than fix anything.
             self._score(t, W_INTEREST, brand_only=_kind == "item" and not used_category)
+        # R4 Pass A (Problem 12). This was a literal empty string, so an interest tap rendered in a
+        # client as a tap that did nothing — the say-which-zero-it-is class the design log has
+        # ratified four times, on the one signal where the user gets no other feedback (interest
+        # accumulates and deliberately does NOT regen, so there is no visible feed change either).
+        #
+        # The copy has to be honest about the weakness: a tap is not a like, it nudges the NEXT
+        # drop rather than this one. HARNESS/ACTIVITY-PANEL REGISTER, matching the utility voice of
+        # the positive and negative replies beside it — this string must never be reused as a spoken
+        # acknowledgment on the voice path, where the register is coaching, not utility.
+        noted = _join(interest_terms)
         turn = {
             "turn": self.turn,
             "kind": "interest",
             "ref": _join(interest_terms) or ref_label,
-            "reply": "",
+            "reply": f"Noted — more {noted} in the next drop." if noted else "Noted.",
             "card": _signal_card(payload),
             "changed": self.state_view(),
             "regenerated": False,

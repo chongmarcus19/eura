@@ -21,6 +21,7 @@ import logging
 import re
 from typing import Any
 
+from services.mart.audience import AGE_RE, drop_age_items
 from services.mart.garment_vocab import detected_color, first_garment_noun, normalize_gender
 
 # Brand resolution moved to a shared module (CD R2 Pass D2) so the feed path (runner.run_spec)
@@ -299,29 +300,12 @@ def _within_budget(p: Any, budget_max: float) -> bool:
 
 
 # --- Problem 8 R2, FIX 1: age/kids hard-drop (guarded) ---------------------------
-# Whole-word age markers, matched only in their PLURAL/possessive kids-apparel forms. Two
-# deliberate exclusions:
-#   - GENDER cross-terms (womens/ladies/mens) are absent — the engine's _apply_gender_filter
-#     already drops wrong-gender items on the resolved query gender (word-bounded, floor-
-#     backed) BEFORE products reach here, so duplicating them is dead work.
-#   - The SINGULAR "boy"/"girl"/"kid" are absent on purpose: kids listings say "Boys"/"Girls"/
-#     "Kids", while the singular is a false-positive trap — "Boy Smells", "Girlfriend
-#     Collective", "kid leather". "baby" (baby blue) and "junior" (juniors = women's sizing)
-#     are excluded for the same reason. boys/girls belong here because the engine's men's
-#     gender pattern drops "girls" but never "boys".
-_AGE_RE = re.compile(r"\b(?:kids'?|children'?s?|toddlers?|infants?|youth|boys'?|girls'?)\b", re.I)
-
-
-def _drop_age(products: list[Any], *, floor: int = 2) -> list[Any]:
-    """Drop kids/children's items by whole-word TITLE match. Keys off the title only (not the
-    source) so a retailer named e.g. "Kids Foot Locker" doesn't nuke its adult listings.
-    Never-empty guard: if the drop would leave fewer than `floor` products, keep the original
-    set and log — a thin drop signals the match is noise, not a reason to starve narration."""
-    keep = [p for p in products if not _AGE_RE.search(getattr(p, "title", "") or "")]
-    if len(keep) < floor:
-        logger.info("[SHOP] age-drop skipped (would leave %d < %d)", len(keep), floor)
-        return products
-    return keep
+# R4 Pass A (8a): the rule itself moved to `services.mart.audience` so the MART FEED
+# (harness/engine.py) enforces the SAME definition — it previously had no age dimension at all,
+# which is how a Pre-School boot reached an adult feed. The names below are re-exported so
+# existing call sites and tests (`rec._AGE_RE`, `rec._drop_age`) resolve unchanged.
+_AGE_RE = AGE_RE
+_drop_age = drop_age_items
 
 
 # --- Fix B (board #25): demote brands not in the curated graph --------------------

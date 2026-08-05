@@ -335,6 +335,9 @@ planning/
 # Shop-result stashes + generated card-grid HTML (buildloop shop turns, runtime)
 evals/shop/
 backend/evals/sandbox/
+# R4 Pass A (6a): persisted run manifests. Multi-MB JSON carrying baked base64 per week — pure
+# runtime state that lets a run document survive an MCP restart. Never a review artifact.
+evals/run_state/
 
 # Selector perf benchmark — REWRITTEN on every test run (test_selector.py's perf test
 # dumps fresh p50/p95/p99 timings here). Machine-specific jitter, so tracking it just

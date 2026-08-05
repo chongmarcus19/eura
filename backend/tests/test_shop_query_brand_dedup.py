@@ -252,7 +252,13 @@ def test_p8_bare_domain_path_keeps_garment_gate():
     # garment-noun gate rejects an accessory title -> falls back to the domain. The retailer
     # path is the ONLY one that drops that gate — so the same title under a known-retailer
     # source resolves to the brand. The pair proves the two paths stayed distinct.
-    assert rc._resolve_brand(FakeProduct(title="Longchamp Le Pliage", source="nordstrom.com")) == "nordstrom.com"
+    # "somestore.com", not "nordstrom.com": R4 Pass A (7b) tiered Nordstrom as `mass`, and
+    # `_RETAILER_TIERS` DERIVES the known-retailer set from classify_source by design, so
+    # nordstrom.com is now a known retailer and correctly takes the retailer path. That is the
+    # intended knock-on — a Longchamp bag sold via Nordstrom should resolve to Longchamp, which is
+    # the retailer-as-brand defect this module exists to fix. The bare-domain path still needs an
+    # unaffiliated domain to be pinned against.
+    assert rc._resolve_brand(FakeProduct(title="Longchamp Le Pliage", source="somestore.com")) == "somestore.com"
     assert rc._resolve_brand(FakeProduct(title="Longchamp Le Pliage", source="Nordstrom")) == "Longchamp"
 
 

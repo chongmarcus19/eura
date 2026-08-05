@@ -35,7 +35,10 @@ from services.mart.harness.looks_resolver import (
 )
 
 
-def _raw(title, brand="Acme", price="$50", source="nordstrom.com", extensions=None):
+# R4 Pass A (7b): nordstrom.com moved ok -> mass on Marcus's ruling, and `_apply_source_quality`
+# retailer-ranks mass below clean. Every fixture here used it as a NEUTRAL retailer, so the whole
+# file was silently testing the tier instead of the resolver. huckberry.com is the clean stand-in.
+def _raw(title, brand="Acme", price="$50", source="huckberry.com", extensions=None):
     return {
         "product_id": "p",
         "title": title,
@@ -475,13 +478,13 @@ def test_resolve_look_keeps_clean_source_over_junk_resale():
             }
         ]
     )
-    fake = _fake_search([_raw("resale boots", source="ebay.com"), _raw("nordstrom boots", source="nordstrom.com")])
+    fake = _fake_search([_raw("resale boots", source="ebay.com"), _raw("clean boots", source="huckberry.com")])
     res = asyncio.run(
         resolve_look(lk, taste_identity="x", tier="accessible", config="raw_serpapi", search_fn=fake, with_taste=False)
     )
     feet = res["roles"][0]
     assert feet["covered"] is True
-    assert "nordstrom" in feet["product"]["title"]
+    assert "clean" in feet["product"]["title"]
 
 
 def test_resolve_look_optional_role_uncovered_still_complete():
@@ -743,7 +746,7 @@ def test_resolve_by_id_loads_and_resolves(tmp_path, monkeypatch):
 # === retailer-link enrichment (board #167) ======================================
 
 
-def _raw_tok(title, token, source="nordstrom.com"):
+def _raw_tok(title, token, source="huckberry.com"):
     """A search result carrying an immersive_token + a Google-Shopping interstitial url."""
     return {
         "product_id": "p",
@@ -977,8 +980,11 @@ def test_an_eliminated_brand_does_not_ship_inside_a_look():
     # retailer, which is why `_score_slug` resolves through `resolve_brand` rather than reading it.
     fake = _fake_search(
         [
-            _raw("Timberland 6-inch premium boot", brand="Nordstrom"),
-            _raw("Red Wing iron ranger boot", brand="Nordstrom"),
+            # "Huckberry", not "Nordstrom": the point is a RETAILER sitting in the brand field, and
+            # nordstrom is a MASS name since R4 Pass A (7b), which would demote both rows and make
+            # this test about tiering rather than about elimination.
+            _raw("Timberland 6-inch premium boot", brand="Huckberry"),
+            _raw("Red Wing iron ranger boot", brand="Huckberry"),
         ]
     )
     res = asyncio.run(
@@ -1005,8 +1011,11 @@ def test_a_scores_only_ledger_still_opens_the_taste_sourcing_gate():
     lk = _look(roles=_BOOT_ROLE)
     fake = _fake_search(
         [
-            _raw("Timberland 6-inch premium boot", brand="Nordstrom"),
-            _raw("Red Wing iron ranger boot", brand="Nordstrom"),
+            # "Huckberry", not "Nordstrom": the point is a RETAILER sitting in the brand field, and
+            # nordstrom is a MASS name since R4 Pass A (7b), which would demote both rows and make
+            # this test about tiering rather than about elimination.
+            _raw("Timberland 6-inch premium boot", brand="Huckberry"),
+            _raw("Red Wing iron ranger boot", brand="Huckberry"),
         ]
     )
     res = asyncio.run(

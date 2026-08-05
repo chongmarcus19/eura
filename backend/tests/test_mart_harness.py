@@ -149,7 +149,10 @@ def test_classify_source_matches_display_names():
     assert classify_source("Grailed", redirect) == "curated_resale"
     assert classify_source("The RealReal", redirect) == "curated_resale"
     assert classify_source("Amazon.com - Seller", redirect) == "marketplace"
-    assert classify_source("Nordstrom", redirect) == "ok"
+    # R4 Pass A (7b): Nordstrom moved ok -> mass on Marcus's ruling (full-line department store,
+    # for consistency with Bloomingdale's). Huckberry takes over as the clean-retailer control.
+    assert classify_source("Nordstrom", redirect) == "mass"
+    assert classify_source("Huckberry", redirect) == "ok"
     # a real host in source still classifies via the domain path.
     assert classify_source("poshmark.com", "") == "junk_resale"
 
@@ -244,7 +247,9 @@ def test_r2_pass_a_scan_tiers_do_not_misfire():
     from services.mart.harness.domains import classify_source
 
     redirect = "https://www.google.com/search?ibp=oshop&q=x"
-    assert classify_source("Nordstrom", redirect, "Messina Denim Co", "Messina Slim Jean") == "ok"
+    # Huckberry, not Nordstrom: Nordstrom is `mass` since R4 Pass A (7b), and this test is about
+    # the "messina" token NOT firing, so the control has to stay a clean-tier retailer.
+    assert classify_source("Huckberry", redirect, "Messina Denim Co", "Messina Slim Jean") == "ok"
     assert classify_source("Todd Snyder", redirect, "Todd Snyder", "Army Surplus Field Jacket") == "ok"
     assert classify_source("REI", redirect, "Marmot", "Marmot Precip Jacket") == "ok"
 
@@ -271,7 +276,7 @@ def test_r2_pass_a_aggregators_demote_without_a_brand_collision():
     assert classify_source("Lyst", redirect) == "marketplace"
     assert classify_domain("shop.simon.com") == "marketplace"
     # "simon" is domain-ONLY: a name-set entry would whole-word match the brand Simon Miller.
-    assert classify_source("Nordstrom", redirect, "Simon Miller", "Simon Miller Trousers") == "ok"
+    assert classify_source("Huckberry", redirect, "Simon Miller", "Simon Miller Trousers") == "ok"
 
 
 def test_r2_pass_a_leaves_goat_alone():

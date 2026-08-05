@@ -112,7 +112,7 @@ def test_classify_source_goat_by_domain():
 def test_classify_source_goat_title_collision_is_not_resale():
     # A bare "goat" title token must NOT classify as resale (GOAT is domain-only, excluded
     # from the NAME set) — otherwise "Goat Suede Chelsea Boot" at Nordstrom mislabels.
-    assert classify_source("Nordstrom", "https://nordstrom.com/x", "Filson", "Goat Suede Chelsea Boot") == "ok"
+    assert classify_source("Huckberry", "https://huckberry.com/x", "Filson", "Goat Suede Chelsea Boot") == "ok"
 
 
 def test_classify_source_social_status_stays_unclassified():
@@ -142,7 +142,7 @@ def test_goat_source_field_match_with_redirect_url():
 def test_goat_title_token_is_not_resale():
     # "goat" in a product title (goat leather) must NOT classify as resale — the override is
     # source-field-only and case-sensitive.
-    assert classify_source("Nordstrom", "https://nordstrom.com/x", "Filson", "Goat Suede Chelsea Boot") == "ok"
+    assert classify_source("Huckberry", "https://huckberry.com/x", "Filson", "Goat Suede Chelsea Boot") == "ok"
     assert classify_source("goat", "https://www.google.com/r", "x", "y") == "ok"  # lowercase != GOAT
 
 

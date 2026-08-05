@@ -17,7 +17,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import json
+import logging
+import re
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +32,7 @@ from mcp.server.fastmcp import FastMCP, Image
 # Make backend importable AND load its .env by ABSOLUTE path, so the server works
 # regardless of the launcher's cwd (Claude Desktop does not reliably honor `cwd`).
 _BACKEND = Path(__file__).parent.parent
+logger = logging.getLogger(__name__)
 sys.path.insert(0, str(_BACKEND))
 load_dotenv(_BACKEND / ".env")
 
@@ -714,6 +720,7 @@ def _short_line(r: dict[str, Any]) -> str:
             ("needs_at_pool_depth_le_1", "needs at pool depth ≤1"),
             ("garment_key_empty", "no garment key"),
             ("garment_key_from_category", "garment key from category"),
+            ("age_dropped", "age-class dropped"),  # R4 Pass A (8d)
         )
         shown = [f"{label} {int(coverage.get(key) or 0)}" for key, label in labels if key in coverage]
         if shown:
@@ -940,6 +947,66 @@ def _toward_resolution_line(r: dict[str, Any]) -> str:
 _NARROW_AT_FOR_REPORT = 2
 
 
+# R4 Pass A (Problem 11). Merchant titles carry the listing's whole spec sheet, and the card
+# rendered it raw: "Vegetable Tanned Leather Belt | Classic Brown - XXXL - Waist 126-136 cm /
+# 50"-54" / No" is a real row from Richard wk3/wk9, trailing bare token and all. 43 of the 722
+# distinct titles across the reports on disk (6%) carry size, waist, fabric, seller notes or a
+# retailer suffix.
+#
+# RENDER-TIME ONLY. The raw title stays the link text's source of truth for the href, stays on the
+# item, and above all stays the IDENTITY key — `identity.normalize_key` feeds `_entry_key` and
+# therefore change_rate 1.75, and the identity module's docstring is explicit that re-keying it
+# moves that number for reasons unrelated to behaviour.
+# Each pattern strips ONE trailing spec segment. Applied repeatedly until the title stops changing,
+# so "…in Olive, Size XL, Merino Wool" peels both tails. Every pattern is anchored at the end and
+# requires a leading delimiter, which is what keeps this from eating real product words: a title
+# with no appended spec field is returned byte-identical.
+_D = r"\s*[|;,–—-]\s*"  # noqa: RUF001 — en/em dashes are literally what merchants append with
+_TITLE_TAILS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(p, re.I)
+    for p in (
+        rf"{_D}(?:size|sizes)\b[^|;,]*$",  # "Size L", "Size 32 Waist"
+        rf"{_D}waist\b.*$",  # "Waist 126-136 cm / 50\"-54\" / No"
+        rf"{_D}(?:100%\s*)?(?:waxed\s+|organic\s+|heavyweight\s+)?"
+        r"(?:cotton(?:\s*canvas)?|merino(?:\s*wool)?|wool|linen|cashmere|leather|suede|nylon|"
+        r"polyester|denim|silk|canvas|fleece|corduroy)\s*$",
+        rf"{_D}(?:xx?x?[sml]|s/m|m/l|l/xl|\d{{1,2}}(?:\.\d)?[rwl]?)\s*$",  # XXXL, 38R, 30W, S/M
+        rf"{_D}\d{{1,2}}\s*[wx]\s*\d{{1,2}}[lr]?$",  # "30W x 30L", "32x34"
+        rf"{_D}\d{{1,2}}(?:\.\d)?\s+\d{{1,2}}$",  # "17.5 34" (collar/sleeve)
+        rf"{_D}(?:no|n/a|none|regular|tall|one size)\s*$",  # the trailing bare token
+        r"\s*[;,]\s*fits\b[^;,]*$",  # "; Fits Chest: 42 in. to 44 in."
+        # Retailer suffix after a pipe — the card renders `source` in its own field already, so
+        # this is duplication paid for in title space.
+        r"\s*\|\s*(?:end clothing|end\.|ssense|farfetch|mr porter)\s*$",
+    )
+)
+_TITLE_MAX = 78
+
+
+def _display_title(raw: Any) -> str:
+    """A merchant title trimmed to the part a human is judging.
+
+    Conservative by construction: it only ever strips TRAILING delimited segments that are entirely
+    metadata, so a clean title comes back unchanged. Truncation is the last resort, not the
+    mechanism — a title that is long because it is descriptive keeps its words."""
+    s = " ".join(str(raw or "").split())
+    if not s:
+        return ""
+    for _ in range(6):  # bounded: each pass strips at most one tail, and six is far past observed
+        before = s
+        for pat in _TITLE_TAILS:
+            s = pat.sub("", s)
+        if s == before:
+            break
+    s = s.rstrip(" |;,–—-")  # noqa: RUF001 — same dash set as _D
+    if not s:
+        # Everything peeled. A title that is ENTIRELY spec ("- XXXL", "| END Clothing") would
+        # otherwise render a card with no title and an empty link — strictly worse than the noisy
+        # title this exists to tidy. Same never-render-nothing discipline as the filters' floors.
+        return " ".join(str(raw or "").split())
+    return s if len(s) <= _TITLE_MAX else s[: _TITLE_MAX - 1].rstrip() + "…"
+
+
 def _blend_report_html(results: list[dict[str, Any]]) -> str:
     """Fill the blend report template with the structured blend data: each LOOK as a folder-
     container (header + its product cards), then the standalone pieces. Card markup matches the
@@ -976,7 +1043,9 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
             img=img_tag,
             origin=_html.escape(origin),
             url=_html.escape(str(it.get("url") or "#")),
-            title=_html.escape(str(it.get("title") or "")),
+            # R4 Pass A (Problem 11) — DISPLAY only. `it["title"]` is untouched, and stays the
+            # identity key every exclusion, dedup and change_rate computation reads.
+            title=_html.escape(_display_title(it.get("title"))),
             meta=meta,
             source=source_tag,
         )
@@ -1205,7 +1274,37 @@ def _write_blend_report(results: list[dict[str, Any]], name: str) -> str:
     return str(path)
 
 
-def write_run_report(weeks: list[dict[str, Any]], persona: str, *, run_id: str = "") -> str:
+def _state_digest(state: dict[str, Any] | None) -> str:
+    """The one-line ledger read a seam banner needs on each side: how much steering existed."""
+    import html as _html
+
+    if not state:
+        return "no ledger recorded"
+    bits = []
+    for key in ("toward", "away", "rejected", "disliked", "saved", "interest"):
+        val = state.get(key)
+        if isinstance(val, dict | list) and len(val):
+            bits.append(f"{key} {len(val)}")
+    return _html.escape(", ".join(bits) or "ledger empty")
+
+
+def _seam_banner_html(seam: dict[str, Any]) -> str:
+    """Draw the break. Rendered into the week's `chat_html` slot — an arbitrary-HTML slot the
+    template already carries — so no new template key can go missing the way `standalone_meta`
+    silently did in Pass E."""
+    return (
+        "<div class='flag' style='margin:0 0 12px'>⚠ <b>RUN CONTINUES ACROSS A STATE RESET.</b> "
+        "The MCP process restarted here. The report resumed; the mart ledger did NOT — "
+        "sessions are in-process and nothing hydrates them from disk. "
+        f"Before: {_state_digest(seam.get('before_state'))}. "
+        f"After: {_state_digest(seam.get('after_state'))}. "
+        "Weeks either side of this line are not one continuous arc.</div>"
+    )
+
+
+def write_run_report(
+    weeks: list[dict[str, Any]], persona: str, *, run_id: str = "", seams: list[dict[str, Any]] | None = None
+) -> str:
     """ONE scrollable document for a WHOLE multi-week run — board #6 P18.
 
     A 10-week run used to produce 11 standalone files with timestamp-only names, and inline
@@ -1227,6 +1326,11 @@ def write_run_report(weeks: list[dict[str, Any]], persona: str, *, run_id: str =
     import datetime
 
     slug = "".join(c if c.isalnum() or c in "-_" else "-" for c in (persona or "inline")).strip("-") or "inline"
+    # R4 Pass A (6a-bis): seams are keyed by the number of weeks that preceded them, so the banner
+    # lands at the TOP of the first week on the far side of the break.
+    by_index: dict[int, list[dict[str, Any]]] = {}
+    for s in seams or []:
+        by_index.setdefault(int(s.get("after_week") or 0), []).append(s)
     stamped: list[dict[str, Any]] = []
     for i, wk in enumerate(weeks):
         w = dict(wk)
@@ -1234,6 +1338,8 @@ def write_run_report(weeks: list[dict[str, Any]], persona: str, *, run_id: str =
         cr = w.get("change_rate")
         who["tier"] = f"week {w.get('week', i)}" + (f" · change_rate {cr}" if cr is not None else "")
         w["who"] = who
+        if i in by_index:
+            w["chat_html"] = "".join(_seam_banner_html(s) for s in by_index[i]) + (w.get("chat_html") or "")
         stamped.append(w)
 
     ts = run_id or datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -1487,6 +1593,83 @@ _MART_SESSIONS: dict[str, Any] = {}
 # by the same `reset`, so a run's lifetime is exactly its session's.
 _MART_RUNS: dict[str, dict[str, Any]] = {}
 
+# R4 Pass A (6a). The accumulator above is process-local, and that is the whole of Problem 18's
+# survival. Measured on disk before the fix: 96 feed_report_run_*.html files, of which exactly TWO
+# held more than one week. The mechanism was correct — three sequential drops in one process do
+# accumulate into one document — and its LIFETIME was wrong. A review arc spans a restart, so every
+# drop after one started a new run_id and a new file.
+#
+# The manifest persists the week PAYLOADS rather than rendered HTML on purpose: old weeks then
+# re-render under the current template, so a run that spans a template change stays internally
+# consistent instead of becoming a scrapbook of two formats.
+# Identifies THIS process. A manifest found on disk carrying a different boot id is the signal that
+# the run outlived the process — see `_seam_for_restart` for why that has to be rendered, not just
+# recovered from.
+_BOOT_ID = uuid.uuid4().hex[:12]
+
+
+def _run_state_dir() -> Path:
+    """Derived per call, not captured at import, so monkeypatching `_BACKEND` redirects manifests
+    the same way it already redirects report writes. A module-level constant here silently wrote
+    test manifests into the real evals/ directory AND leaked run state between tests."""
+    return _BACKEND.parent / "evals" / "run_state"
+
+
+def _manifest_path(session_key: str) -> Path:
+    return _run_state_dir() / f"run_{hashlib.sha1(session_key.encode()).hexdigest()[:16]}.json"
+
+
+def _load_run(session_key: str) -> dict[str, Any] | None:
+    """Rehydrate a run manifest from disk. Returns None when there is none, or when the file is
+    unreadable — a corrupt manifest must start a fresh run, never crash a drop."""
+    p = _manifest_path(session_key)
+    if not p.exists():
+        return None
+    try:
+        run = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        logger.warning("[RUN] unreadable manifest %s — starting a fresh run", p.name)
+        return None
+    return run if isinstance(run, dict) and isinstance(run.get("weeks"), list) else None
+
+
+def _save_run(session_key: str, run: dict[str, Any]) -> None:
+    """Best-effort persist. A failure here must not fail the drop — the HTML is already written and
+    the in-process accumulator still holds the run."""
+    try:
+        _run_state_dir().mkdir(parents=True, exist_ok=True)
+        _manifest_path(session_key).write_text(json.dumps(run, default=str), encoding="utf-8")
+    except Exception as exc:  # pragma: no cover — disk-full / permissions
+        logger.warning("[RUN] could not persist manifest: %s", exc)
+
+
+def _drop_run_manifest(session_key: str) -> None:
+    """`reset=True` starts a fresh session, so it must also start a fresh run — otherwise the
+    manifest resurrects the run the reset was asked to end."""
+    with contextlib.suppress(Exception):
+        _manifest_path(session_key).unlink(missing_ok=True)
+
+
+def _seam_for_restart(run: dict[str, Any], after_state: dict[str, Any] | None) -> dict[str, Any]:
+    """A SEAM: the run document continues across a point where the LEDGER did not.
+
+    This is the half of 6a that matters. `_MART_SESSIONS` holds live Mart objects and nothing
+    hydrates them from disk (`build_mart` accepts a `state=` argument; `mart_surface` never passes
+    one), so a restart wipes toward / away / disliked / saved. Persisting the report across that
+    boundary without saying so produces a document that reads as one continuous evolution and is in
+    fact two arcs stitched at a state reset — and the founder would be making editorial judgements
+    about steering across a seam that is not on the page. That is a render-nowhere instrument inside
+    the fix for the render-nowhere problem.
+
+    So the manifest records it and the document draws it, with the ledger on BOTH sides.
+    """
+    return {
+        "after_week": len(run.get("weeks") or []),
+        "kind": "process_restart",
+        "before_state": run.get("last_state"),
+        "after_state": after_state,
+    }
+
 
 def _session_key(persona_id: str, profile: dict[str, Any] | None, tier: str, set_id: str) -> str:
     if profile:
@@ -1548,6 +1731,7 @@ async def mart_surface(
     reset: bool = False,
     report: bool = False,
     show: bool = False,
+    run_label: str = "",  # R4 Pass A (6b): name the run document by WHO, not just when
     resolve_links: bool = False,  # CD Pass A: OFF by default (~17 SerpAPI lookups/drop); ON to review link quality
 ) -> Any:
     """Drive the MART SURFACE — the feedback-only mart (CD #200, Marcus-directed,
@@ -1621,6 +1805,7 @@ async def mart_surface(
         if reset:
             _MART_SESSIONS.pop(key, None)
             _MART_RUNS.pop(key, None)  # a fresh session starts a fresh run document
+            _drop_run_manifest(key)  # ...and the manifest, or 6a would resurrect the run reset ended
         mart = _MART_SESSIONS.get(key)
         if mart is None:
             if look_ids:
@@ -1681,7 +1866,33 @@ async def mart_surface(
             # Rewritten on EVERY drop, not on a "final" one: the tool cannot know which drop is
             # last (a session just stops), so a final-drop trigger would leave an abandoned run
             # with nothing written at all. This way the document is always current.
-            run = _MART_RUNS.setdefault(key, {"weeks": [], "run_id": _run_stamp()})
+            # R4 Pass A (6a): the in-process accumulator is the FAST path; the manifest is what
+            # makes a run survive the process. Rehydrating is only half the job — see 6a-bis
+            # directly below, and `_seam_for_restart` for why the other half is not optional.
+            run = _MART_RUNS.get(key)
+            if run is None:
+                run = _load_run(key)
+                if run is not None:
+                    # A manifest on disk with no live session means the run outlived the process,
+                    # and the LEDGER did not come with it. Record the break so the document can
+                    # draw it; a silently-resumed document is worse than the eleven files, because
+                    # it looks continuous.
+                    if run.get("boot_id") != _BOOT_ID:
+                        run.setdefault("seams", []).append(_seam_for_restart(run, mart.state_view()))
+                        run["boot_id"] = _BOOT_ID
+                else:
+                    run = {
+                        "run_id": _run_stamp(),
+                        # KEYED BY THE SESSION KEY, which is the sha1 of the profile. Deliberately
+                        # NOT persona+set_id: that would merge two different users' ledgers into one
+                        # document the moment a rejection was edited mid-arc. A profile change is a
+                        # different session, so it gets a different run — which is the visible break.
+                        "session_key": key,
+                        "boot_id": _BOOT_ID,
+                        "weeks": [],
+                        "seams": [],
+                    }
+                _MART_RUNS[key] = run
             feed["change_rate"] = ((turn or {}).get("delta") or {}).get("change_rate")
             feed["profile"] = prof  # so the run doc shows the taste it was generated under
             # A WEEK IS A DROP. Gestures accumulate INTO the current week (CD #207 P0-B) rather
@@ -1713,11 +1924,32 @@ async def mart_surface(
                 run["provisional"] = True
             for i, w in enumerate(run["weeks"], start=1):
                 w["week"] = i
-            path = write_run_report(
-                run["weeks"], who.get("persona_id") or who.get("name") or "inline", run_id=run["run_id"]
-            )
+            # R4 Pass A (6a-bis): the ledger as of this week, so the NEXT restart's seam banner can
+            # show what the run had accumulated before the break as well as what it woke up with.
+            run["last_state"] = mart.state_view()
+            # Persist on DROPS, not on every report call. A manifest carries the week payloads with
+            # their baked base64 — measured at ~0.95 MB for one image-heavy week, so ~10 MB by week
+            # 11 — and rewriting that on every gesture refresh makes the cost quadratic in a run
+            # that is mostly gestures. A week only changes structurally on a regen.
+            #
+            # The FIRST report call still writes, even pre-drop, so the run_id is claimed on disk:
+            # without that, a build-then-restart-then-drop sequence would start a second run and
+            # orphan week one, which is the sprawl 6a exists to remove.
+            if regen or not _manifest_path(key).exists():
+                _save_run(key, run)
+            # R4 Pass A (6b): name the run by WHO. `who` is {"source": "inline"} on the profile path,
+            # so every inline-profile run was called `inline` — which is why Richard's arc was
+            # indistinguishable from every other one on disk, the same failure that made his Phase 1
+            # run unrecoverable. An explicit label is the only thing that can name a non-roster persona.
+            label = run_label or who.get("persona_id") or who.get("name") or "inline"
+            path = write_run_report(run["weeks"], label, run_id=run["run_id"], seams=run.get("seams"))
             view["report_path"] = path
             view["run_weeks"] = len(run["weeks"])
+            if run.get("seams"):
+                # Surface it in the TOOL RESULT too, not only in the HTML: the caller deciding
+                # whether this arc is reviewable should not have to open the file to find out that
+                # it spans a state reset.
+                view["run_seams"] = len(run["seams"])
             if show:
                 import webbrowser
 
@@ -2005,8 +2237,23 @@ def _compact_html_images(html_text: str, *, max_px: int = REPORT_IMG_PX, quality
     return re.sub(r"src='data:image/[a-zA-Z0-9.+-]+;base64,([A-Za-z0-9+/=]+)'", _sub, html_text)
 
 
+def _strip_report_images(html_text: str) -> str:
+    """Drop every baked data-URL image, leaving the card structure intact — R4 Pass A (6c).
+
+    Measured on the real 3-week document on disk, per week: raw 82,356 tok; today's get_report
+    (200px q55) 15,466; a 96px q40 downscale 7,428; stripped 3,172. Extrapolated to an 11-week arc
+    that is 906k / 170k / 82k / 35k. The current read is what made a full-arc review impossible.
+    Marcus ruled the strip over the further downscale: the founder reviews product in the browser
+    via open_report at full quality, and the programmatic read wants the structured data, not
+    thumbnails a model cannot see anyway. Do NOT build the 96px option.
+    """
+    import re
+
+    return re.sub(r"src='data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+'", "src='' data-img='stripped'", html_text)
+
+
 @mcp.tool()
-def get_report(name: str) -> dict[str, Any]:
+def get_report(name: str, images: bool = True) -> dict[str, Any]:
     """Return a SAVED feed report's self-contained HTML (images baked in) so you can render
     it as an inline ARTIFACT and review it together — WITHOUT re-running any search. FREE:
     reads the file, no SerpAPI / no LLM. `name` is a filename from list_reports, or a
@@ -2014,7 +2261,12 @@ def get_report(name: str) -> dict[str, Any]:
     (~200px JPEG) so even older full-size reports stay small enough to emit as an artifact
     without hitting the regurgitation wall (board #80-82): a single persona is ~20-30KB,
     report_all ~4x. `kb` is the (compacted) payload returned; `kb_file` is the file on
-    disk."""
+    disk.
+
+    `images=False` is the DIGEST READ (R4 Pass A, 6c) — strips every baked thumbnail and returns
+    the structured document only, ~5x cheaper again (a whole 11-week arc lands at ~35k tokens
+    instead of ~170k). This is the mode for reading a multi-week run programmatically; use
+    open_report when a human wants to look at the clothes."""
     d = _BACKEND.parent / "evals"
     safe = Path(name).name  # strip any path components
     p = d / safe
@@ -2023,11 +2275,13 @@ def get_report(name: str) -> dict[str, Any]:
         if not matches:
             return {"error": f"no report {name!r}", "available": [x.name for x in d.glob("feed_report_*.html")]}
         p = matches[0]
-    compact = _compact_html_images(p.read_text(encoding="utf-8"))
+    raw = p.read_text(encoding="utf-8")
+    compact = _compact_html_images(raw) if images else _strip_report_images(raw)
     return {
         "name": p.name,
         "kb": len(compact.encode("utf-8")) // 1024,
         "kb_file": p.stat().st_size // 1024,
+        "images": images,
         "html": compact,
     }
 

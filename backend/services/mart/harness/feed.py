@@ -372,6 +372,7 @@ async def build_feed(
             "knowledge_filter",
             "fit_guard",
             "source_quality",
+            "audience_age",  # R4 Pass A (8c)
         )
         floors = {k: counters[k]["dropped"] for k in _stages if counters.get(k, {}).get("dropped")}
         # CD Pass D (D0) — instrument before optimizing. A per-stage DROP COUNT tells you a slot
@@ -636,6 +637,12 @@ async def build_feed(
             "pool_empty": pool_empty,
             "rejection_short": rejection_short,
             "needs_at_pool_depth_le_1": needs_at_pool_depth_le_1,
+            # R4 Pass A (8d) — the age gate's own read, summed over needs from the per-need
+            # `floors` rows. Lives in `coverage` because that block is always-present and IS
+            # rendered: a drop that only exists in a log is the render-nowhere class this round
+            # has corrected five times, and shipping a sixth inside the fix for the fifth would
+            # be its own joke. Zero is a result here — it says the gate ran and found nothing.
+            "age_dropped": sum(int((r.get("floors") or {}).get("audience_age") or 0) for r in per_need_rows),
         },
         # R3 Pass D (P-D2) — the local-index read, aggregated from the per-need rows. Same
         # presence-is-the-signal contract as `coverage` above: the key exists ONLY when the

@@ -725,7 +725,14 @@ def test_zero_need_splits_pool_empty_from_m1_ship_short():
     assert "rejection_short" not in res["short_reasons"]  # sparse attribution: no rejection fired
     # ...but the DIAGNOSTIC block still carries it as an explicit measured zero, so a reader can
     # tell "M1 did not fire" from "M1 was never measured".
-    assert res["coverage"] == {"pool_empty": 1, "rejection_short": 0, "needs_at_pool_depth_le_1": 2}
+    # `age_dropped` joins the block for the same reason (R4 Pass A, 8d): this config does not run
+    # the age gate, and a measured 0 says so where a missing key would not.
+    assert res["coverage"] == {
+        "pool_empty": 1,
+        "rejection_short": 0,
+        "needs_at_pool_depth_le_1": 2,
+        "age_dropped": 0,
+    }
 
     # The covered need had exactly one candidate — the pool-depth leading indicator.
     assert res["coverage"]["needs_at_pool_depth_le_1"] == 2
