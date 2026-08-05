@@ -183,7 +183,10 @@ def test_a_missing_room_half_defaults_to_on_and_never_vetoes(monkeypatch):
     obs, room, _run = asyncio.run(phases_mod.run_observation_room(b"img", _subject()))
     assert obs["garments"]
     assert room["occasion_fit"] == "on"
-    assert room["context_used"] == "" and room["needs_clarification"] is False
+    assert room["needs_clarification"] is False
+    # context_used is never empty since the field-population contract — and on this subject nothing
+    # was said, so it carries that sentinel rather than a claimed setting fact.
+    assert room["context_used"].startswith("none")
 
 
 def test_a_missing_observation_half_raises(monkeypatch):
@@ -219,12 +222,56 @@ def test_the_model_override_actually_reaches_the_call(monkeypatch):
     assert run.model == "claude-sonnet-4-6", "the PhaseRun must LABEL the model that actually ran"
 
 
+def test_context_used_is_never_empty_and_the_empty_cases_stay_distinguishable():
+    """THE FIELD-POPULATION CONTRACT (board #575/#586), and why it lives in code.
+
+    context_used is graded on every `said` test — #566 established that `said` reinforces the read
+    rather than flipping occasion_fit, so it is the only place the effect is visible — and it was
+    arriving empty half the time, which makes "read it and ignored it" indistinguishable from
+    "never received it".
+
+    THE PROMPT VERSION OF THIS FIX MOVED THE VERDICT AND WAS MEASURED DOING SO: asking the model to
+    always fill the field flipped biz_casul + "a night out" with no said from `on` 8/9 to
+    `borderline` 8/9, pushing against rule 3, which defaults casual/social occasions to 'on'. Made
+    to articulate that it knew nothing, the model graded more cautiously.
+
+    So the prompt is untouched and the fill happens here, off the model's reasoning path entirely,
+    from the one thing code knows and the model cannot be trusted to report: whether he said
+    anything at all.
+    """
+    nothing_said = phases_mod._room_defaults({"occasion_fit": "on"}, had_said=False)
+    spoke_but_nothing_relevant = phases_mod._room_defaults({"occasion_fit": "on"}, had_said=True)
+
+    assert nothing_said["context_used"] and spoke_but_nothing_relevant["context_used"]
+    assert nothing_said["context_used"] != spoke_but_nothing_relevant["context_used"], (
+        "a bare '' collapsed two different facts into one value; the whole point is telling them apart"
+    )
+    # A real read is never overwritten — the contract fills, it does not edit.
+    real = phases_mod._room_defaults({"context_used": "rooftop bar, 7pm"}, had_said=True)
+    assert real["context_used"] == "rooftop bar, 7pm"
+    # ...and neither sentinel claims a setting fact was found.
+    assert nothing_said["context_used"].startswith("none")
+    assert spoke_but_nothing_relevant["context_used"].startswith("none")
+
+
+def test_the_room_prompt_did_not_change_for_the_contract():
+    """The measurement above is only transferable if the text is identical. Rule 9 still instructs
+    the empty string and the emit contract still describes it — because the fill is downstream of
+    the model, the prompt had no reason to move, and a prompt that moved would have put this back
+    in judgement territory."""
+    subject = _subject(situational_context=["we're going to that rooftop place"])
+    system, user = build_observation_room_prompt(subject)
+    assert "say so with an empty context_used" in system
+    assert '"context_used": str' in user
+    assert "ALWAYS FILL THIS" not in user, "the contract is enforced in code, never asked of the model"
+
+
 def test_merged_and_standalone_fill_the_room_the_same_way():
     """_room_defaults is shared for exactly this reason. If the two paths defaulted differently,
     merge 1 would show up in the ROOM matrix as a behaviour change that is really just a different
     default table — the most confusing possible way to fail a calibration."""
-    merged = phases_mod._room_defaults({})
-    standalone = phases_mod._room_defaults({})
+    merged = phases_mod._room_defaults({}, had_said=True)
+    standalone = phases_mod._room_defaults({}, had_said=True)
     assert merged == standalone
     assert merged == {
         "occasion_fit": "on",
@@ -233,7 +280,7 @@ def test_merged_and_standalone_fill_the_room_the_same_way():
         "needs_clarification": False,
         "hinges_on": "",
         "clarifying_question": "",
-        "context_used": "",
+        "context_used": phases_mod._CTX_NOTHING_RELEVANT,
     }
     # It fills, never overwrites: a real read survives intact.
     assert phases_mod._room_defaults({"occasion_fit": "off"})["occasion_fit"] == "off"

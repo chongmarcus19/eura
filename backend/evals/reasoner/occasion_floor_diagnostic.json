@@ -1,0 +1,173 @@
+[
+  {
+    "photo": "biz_casul",
+    "occasion": "a job interview at a bank",
+    "run": 1,
+    "read_occasion_floor_RAW": {
+      "resolved": "pass",
+      "for_occasion": "a job interview at a bank",
+      "conditional": null
+    },
+    "read_occasion_read": "Appropriate for conservative office environments, business-casual professional settings, recruiting meetings, and interviews where a suit is not explicitly expected.",
+    "read_floor_after_mapping": {
+      "resolved": "pass",
+      "for_occasion": "a job interview at a bank",
+      "conditional": null
+    },
+    "room_occasion_fit": "on",
+    "room_what_clashes": "",
+    "room_context_used": ""
+  },
+  {
+    "photo": "biz_casul",
+    "occasion": "a job interview at a bank",
+    "run": 2,
+    "read_occasion_floor_RAW": {
+      "resolved": "pass",
+      "for_occasion": "a job interview at a bank",
+      "conditional": null
+    },
+    "read_occasion_read": "Appropriate for conservative office environments, business meetings, professional networking, and interviews where polished business attire is expected; a blazer and tie would raise it further for the most formal banking contexts.",
+    "read_floor_after_mapping": {
+      "resolved": "pass",
+      "for_occasion": "a job interview at a bank",
+      "conditional": null
+    },
+    "room_occasion_fit": "on",
+    "room_what_clashes": "",
+    "room_context_used": ""
+  },
+  {
+    "photo": "biz_casul",
+    "occasion": "a job interview at a bank",
+    "run": 3,
+    "read_occasion_floor_RAW": {
+      "resolved": "pass",
+      "for_occasion": "a job interview at a bank",
+      "conditional": null
+    },
+    "read_occasion_read": "Appropriate for conservative office settings, entry-to-mid-level corporate interviews, business meetings, and polished professional daytime environments.",
+    "read_floor_after_mapping": {
+      "resolved": "pass",
+      "for_occasion": "a job interview at a bank",
+      "conditional": null
+    },
+    "room_occasion_fit": "on",
+    "room_what_clashes": "",
+    "room_context_used": ""
+  },
+  {
+    "photo": "biz_casul",
+    "occasion": "a business casual office",
+    "run": 1,
+    "read_occasion_floor_RAW": {
+      "resolved": "pass",
+      "for_occasion": "a business casual office",
+      "conditional": null
+    },
+    "read_occasion_read": "Appropriate for a conventional business-casual office, client meeting, office presentation, or polished daytime professional setting.",
+    "read_floor_after_mapping": {
+      "resolved": "pass",
+      "for_occasion": "a business casual office",
+      "conditional": null
+    },
+    "room_occasion_fit": "on",
+    "room_what_clashes": "",
+    "room_context_used": ""
+  },
+  {
+    "photo": "biz_casul",
+    "occasion": "a business casual office",
+    "run": 2,
+    "read_occasion_floor_RAW": {
+      "resolved": "pass",
+      "for_occasion": "a business casual office",
+      "conditional": null
+    },
+    "read_occasion_read": "Appropriate for a conventional office, client-facing business-casual environment, smart daytime meeting, or polished dinner setting.",
+    "read_floor_after_mapping": {
+      "resolved": "pass",
+      "for_occasion": "a business casual office",
+      "conditional": null
+    },
+    "room_occasion_fit": "on",
+    "room_what_clashes": "",
+    "room_context_used": ""
+  },
+  {
+    "photo": "biz_casul",
+    "occasion": "a business casual office",
+    "run": 3,
+    "read_occasion_floor_RAW": {
+      "resolved": "pass",
+      "for_occasion": "a business casual office",
+      "conditional": null
+    },
+    "read_occasion_read": "Appropriate for a conventional business-casual office, client-facing daytime work, office meetings, and polished smart-casual professional settings.",
+    "read_floor_after_mapping": {
+      "resolved": "pass",
+      "for_occasion": "a business casual office",
+      "conditional": null
+    },
+    "room_occasion_fit": "on",
+    "room_what_clashes": "",
+    "room_context_used": ""
+  },
+  {
+    "photo": "kango_fit",
+    "occasion": "a corporate office",
+    "run": 1,
+    "read_occasion_floor_RAW": {
+      "resolved": "pass",
+      "for_occasion": "a corporate office",
+      "conditional": null
+    },
+    "read_occasion_read": "Best suited to fashion-conscious city outings, nightlife, luxury retail, editorial settings, or a highly expressive creative workplace.",
+    "read_floor_after_mapping": {
+      "resolved": "pass",
+      "for_occasion": "a corporate office",
+      "conditional": null
+    },
+    "room_occasion_fit": "borderline",
+    "room_what_clashes": "The outfit is more fashion-forward and casual than typical corporate office attire.",
+    "room_context_used": ""
+  },
+  {
+    "photo": "kango_fit",
+    "occasion": "a corporate office",
+    "run": 2,
+    "read_occasion_floor_RAW": {
+      "resolved": "pass",
+      "for_occasion": "a corporate office",
+      "conditional": null
+    },
+    "read_occasion_read": "Best suited to fashion-conscious city settings, creative workplaces, receptions, and social events where a visibly styled interpretation of tailoring is appropriate.",
+    "read_floor_after_mapping": {
+      "resolved": "pass",
+      "for_occasion": "a corporate office",
+      "conditional": null
+    },
+    "room_occasion_fit": "borderline",
+    "room_what_clashes": "The outfit is too casual and fashion-forward for a corporate office setting.",
+    "room_context_used": ""
+  },
+  {
+    "photo": "kango_fit",
+    "occasion": "a corporate office",
+    "run": 3,
+    "read_occasion_floor_RAW": {
+      "resolved": "pass",
+      "for_occasion": "a corporate office",
+      "conditional": null
+    },
+    "read_occasion_read": "A fashion-led corporate environment, creative office, client-facing daytime setting with expressive dress, or polished winter city outing.",
+    "read_floor_after_mapping": {
+      "resolved": "pass",
+      "for_occasion": "a corporate office",
+      "conditional": null
+    },
+    "room_occasion_fit": "borderline",
+    "room_what_clashes": "The outfit is more fashion-forward and casual than typical corporate office attire.",
+    "room_context_used": ""
+  }
+]

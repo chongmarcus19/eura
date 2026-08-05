@@ -373,7 +373,31 @@ async def run_fit(
     return await _call_fit(system, user, model)
 
 
-def _room_defaults(block: dict[str, Any]) -> dict[str, Any]:
+# THE context_used FIELD-POPULATION CONTRACT (board #575/#586), IN CODE RATHER THAN IN THE PROMPT.
+#
+# The field is graded on every `said` test — #566 established that `said` REINFORCES THE ROOM's read
+# rather than flipping occasion_fit, so this is the only place its effect is visible — and it was
+# arriving empty half the time. At that rate "read the input and ignored it" and "never received it"
+# are indistinguishable, and no said test is gradeable.
+#
+# THE PROMPT VERSION OF THIS FIX MOVED THE VERDICT, AND WAS MEASURED DOING SO. Asking the model to
+# always write the field (and to write "none" when it had nothing) flipped biz_casul + "a night out"
+# with no said from `on` 8/9 to `borderline` 8/9 — n=6 per arm in one sitting, plus n=3 earlier. It
+# pushed AGAINST rule 3, which explicitly defaults casual/social occasions to 'on' and names "a
+# night out". Made to articulate that it knew nothing about the setting, the model graded more
+# cautiously. That is a chain-of-thought effect, exactly the risk raised at #574 and adopted at #586
+# as the standing rule for this layer: anything that makes THE ROOM write something out before it
+# grades is a judgement change until measured otherwise.
+#
+# So the prompt is byte-identical to before and the contract lives HERE. Code already knows the one
+# thing the grader needs and the model cannot be trusted to report: whether `said` was provided at
+# all. Filling the field from that is reporting in the literal sense — it cannot reach the model,
+# so it cannot reach the verdict.
+_CTX_NOTHING_SAID = "none — nothing was said this turn"
+_CTX_NOTHING_RELEVANT = "none — he spoke, but nothing in it bore on the setting"
+
+
+def _room_defaults(block: dict[str, Any], *, had_said: bool = False) -> dict[str, Any]:
     """Fill THE ROOM's optional fields. Shared by the standalone and merged calls so a model that
     omits a field produces the SAME block either way — otherwise the merge would show up as a
     behaviour change that is really just a different default table."""
@@ -383,7 +407,10 @@ def _room_defaults(block: dict[str, Any]) -> dict[str, Any]:
     block.setdefault("needs_clarification", False)
     block.setdefault("hinges_on", "")
     block.setdefault("clarifying_question", "")
-    block.setdefault("context_used", "")  # (e) the setting facts it took from conversation
+    # (e) the setting facts it took from conversation — never empty, and the empty CASES stay
+    # distinguishable from each other, which a bare "" never was.
+    if not str(block.get("context_used") or "").strip():
+        block["context_used"] = _CTX_NOTHING_RELEVANT if had_said else _CTX_NOTHING_SAID
     return block
 
 
@@ -438,7 +465,10 @@ async def run_observation_room(
         # un-vetoed, which is exactly the failure posture run_situation has always had. A missing
         # OBSERVATION half IS fatal (raised above) — everything downstream reads the garments.
         raw_room = payload.get("room")
-        room = _room_defaults(raw_room if isinstance(raw_room, dict) else {})
+        room = _room_defaults(
+            raw_room if isinstance(raw_room, dict) else {},
+            had_said=bool(subject.situational_context),
+        )
     else:
         observation, room = payload, None
 
@@ -488,7 +518,7 @@ async def run_situation(
     block = {k: v for k, v in result.items() if not k.startswith("_")}
     if "occasion_fit" not in block:
         block = _parse_json(str(result.get("response", ""))) or {}
-    block = _room_defaults(block)
+    block = _room_defaults(block, had_said=bool(conversation))
 
     phase_run = PhaseRun(
         phase="situation",
