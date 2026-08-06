@@ -387,8 +387,9 @@ def compare() -> None:
 
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    # matrix_r1 = the Round 1 instrumented capture (#636). before/after are the old seam arms.
-    ap.add_argument("--label", choices=["before", "after", "matrix_r1"])
+    # FREE-FORM. It was a fixed choice list and that blocked matrix_r3 the moment Round 3 needed
+    # an arm — the label is only a filename suffix, so an enum here buys nothing and costs a run.
+    ap.add_argument("--label", help="filename suffix, e.g. matrix_r1 / matrix_r3")
     # 3, not 2 (#636 Q2). Pattern 2 — same cell, same disposition, a fix in one run and a compliment
     # in the other — is a RATE, and two runs cannot estimate one.
     ap.add_argument("--runs", type=int, default=3)

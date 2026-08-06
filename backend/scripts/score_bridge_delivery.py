@@ -74,7 +74,17 @@ def _garments(text: str) -> set[str]:
 
 
 def _handed_fix(head: str) -> str:
+    """The garment move offered to coaching, in EITHER rendering.
+
+    Round 3 replaced the single pre-chosen imperative with a peer list whenever a garment move and an
+    occasion move both exist. Matching only the old phrasing made this function return "" on exactly
+    those rows — so the GUARDRAIL denominator silently fell from 8 to 6 and the metric stopped seeing
+    the cells the change affects most. A guardrail that shrinks when the thing it guards against
+    happens is not a guardrail. Both formats, always."""
     m = re.search(r"the one to voice is the top-ranked: (.+)", head or "")
+    if m:
+        return m.group(1).strip()
+    m = re.search(r"\d+\. the garment move: (.+)", head or "")
     return m.group(1).strip() if m else ""
 
 

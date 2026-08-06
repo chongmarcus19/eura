@@ -92,14 +92,23 @@ def test_static_rule_blocks_do_not_land_on_the_row():
     assert "STRICT RULES" not in head
 
 
-def test_head_carries_both_the_fix_imperative_and_the_bridge_bullet():
-    """Board #635's correction, pinned. The garment fix and the situation bridge BOTH reach coaching;
-    the fix arrives as an instruction above the read, the bridge as a bullet inside it. Cutting the
-    split above fix_line would hide that, and pattern 1 would become unobservable."""
+def test_head_carries_both_moves():
+    """Board #635's correction, pinned — and UPDATED BY ROUND 3, which is why it is asserted on
+    CONTENT rather than on phrasing now.
+
+    The original form asserted the literal strings "the one to voice is the top-ranked" and "the one
+    move that bridges it". Round 3 (#654) deliberately removed the first: when a garment move and an
+    occasion move both exist they are now rendered as PEERS, because the imperative was what made the
+    garment fix win 6 of 6 on the harm cell. The test correctly failed on that change.
+
+    What the test is actually for survives the rewording: BOTH MOVES MUST BE IN THE RECORDED HEAD. If
+    the head/tail split ever moves above the move list, pattern 1 becomes unobservable in the capture
+    and no amount of after-arm data would show it. Asserting the fix TEXT and the bridge TEXT rather
+    than the sentence around them means the next rewording does not break this again."""
     _fresh()
     head = vb._fork_msg_fields(_verdict("almost", _MINOR, _HEM_FIX, _BRIDGE), _SAID, _OCCASION)["fork_msg_head"]
-    assert "the one to voice is the top-ranked" in head, "fix_line fell outside the recorded head"
-    assert "the one move that bridges it" in head, "the bridge bullet is not in the recorded head"
+    assert "get the trousers hemmed to a clean break" in head, "the garment move fell outside the head"
+    assert "swap the outerwear for a tailored blazer" in head, "the occasion move is not in the head"
 
 
 def test_bridge_suppressed_when_a_garment_fix_exists():

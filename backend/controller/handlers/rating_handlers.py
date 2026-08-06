@@ -344,6 +344,37 @@ def _build_fork_rating_user_msg(
     if occasion_driven and bridge and not handed_fix:
         handed_fix = bridge
 
+    # ROUND 3 (board #628 review pattern 1 -> #651 -> #654 ruling 3): THE CANDIDATE MOVES, ONE LIST.
+    #
+    # WHAT WAS WRONG. The line above promotes the bridge ONLY when there is no garment fix, so
+    # whenever the reasoner produced a fix the occasion bridge could never be the thing voiced. Both
+    # still reached coaching — the fix as an IMPERATIVE above the read ("the one to voice is the
+    # top-ranked: ..."), the bridge as a BULLET inside the OCCASION READ section — so they were never
+    # ranked against each other because they were never on the same list. One wore an instruction.
+    #
+    # MEASURED HARM, 48 rows across both taste profiles: on kango_fit + a corporate office the blazer
+    # bridge reached the spoken line in 0 OF 6 RUNS, deterministic on disposition. He asks "is this ok
+    # for work"; at `almost` he hears a trouser-hem note and at `no` he hears a verdict with no path
+    # forward. That is the case the bridge exists for and it is exactly where it failed.
+    #
+    # WHY A DELETION AND NOT A RULE (#654). CHOOSE_RULE already tells coaching to pick; today we
+    # pre-empt that choice and then hand it a list of one. This removes the pre-selection and lets the
+    # rule that already exists do the job it already claims to do. It is also the option with no new
+    # concept in it — and this session's evidence is that added concepts get reasoned around: the
+    # severity criterion absorbed the defect because the model followed a concept correctly to a bad
+    # place. A deletion has no such failure mode.
+    #
+    # WHAT IS NOT CHANGED: `handed_fix` above still drives the ENGAGEMENT GUARDS below (an
+    # almost/no with nothing to hand still falls back to prod). Only the RENDERING changes — the
+    # guards keep their old input so the fork's engagement rate cannot move as a side effect.
+    candidate_moves: list[str] = []
+    if fixes:
+        for f in fixes[:2]:
+            if isinstance(f, dict) and (f.get("fix") or "").strip():
+                candidate_moves.append(f"the garment move: {(f.get('fix') or '').strip()[:200]}")
+    if occasion_driven and bridge and bridge != handed_fix:
+        candidate_moves.append(f"the occasion move (what makes it work for where he is going): {bridge[:200]}")
+
     # LEVEL IN WORDS from the three ruled branches (#394 §6). No number, ever.
     level_map = {
         "no": "NOT RIGHT for where he's headed — the occasion floor fails. Be direct, not harsh.",
@@ -397,11 +428,25 @@ def _build_fork_rating_user_msg(
             # voiced the hem fix and never touched the layering read that answered the question. The
             # fixes are still the reasoner's; which one, and whether the answer is a fix at all when
             # he asked something else, is coaching's (#478 Q2).
-            fix_line = (
-                "- The fixes below are ALREADY CHOSEN and RANKED by the brain: do not invent a different "
-                "one and never stack two. If his question does not point somewhere else in the read, the "
-                f"one to voice is the top-ranked: {handed_fix[:200]}"
-            )
+            # ROUND 3: the moves are LISTED, not pre-chosen. When only one exists this reads almost
+            # exactly as it did before; when a garment move and an occasion move both exist they now
+            # arrive as peers, and WHICH ONE ANSWERS HIS QUESTION is coaching's call — which is what
+            # #478 Q2 already says and what CHOOSE_RULE already instructs.
+            if len(candidate_moves) > 1:
+                listed = "\n".join(f"    {i}. {m}" for i, m in enumerate(candidate_moves, start=1))
+                fix_line = (
+                    "- The moves below are ALREADY WORKED OUT by the brain: do not invent a different "
+                    "one and never stack two. VOICE EXACTLY ONE. They are peers, not a ranking — "
+                    "choose the one that answers what he actually asked. If he asked whether this "
+                    "works for WHERE HE IS GOING, that is the occasion move; if he asked how it "
+                    f"looks, that is usually the garment move.\n{listed}"
+                )
+            else:
+                fix_line = (
+                    "- The fixes below are ALREADY CHOSEN and RANKED by the brain: do not invent a different "
+                    "one and never stack two. If his question does not point somewhere else in the read, the "
+                    f"one to voice is the top-ranked: {handed_fix[:200]}"
+                )
         else:  # occasion 'off' with nothing that bridges it — voice the mismatch, invent no garment fix
             fix_line = (
                 f"- The OCCASION is the issue, not the clothes: {what_clashes[:200]}. Be direct and kind; "
