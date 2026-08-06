@@ -1,0 +1,1277 @@
+{
+  "summary": {
+    "runs_per_case": 6,
+    "mechanic_slots": 28,
+    "stable": 22,
+    "boundary_unstable": [
+      {
+        "case": [
+          "kango_fit",
+          "a corporate office",
+          "fit"
+        ],
+        "statuses": {
+          "minor": 5,
+          "broken": 1
+        }
+      }
+    ],
+    "working_unstable": [
+      {
+        "case": [
+          "80s_fit",
+          "a concert with friends",
+          "fit"
+        ],
+        "statuses": {
+          "minor": 2,
+          "working": 4
+        }
+      },
+      {
+        "case": [
+          "green_linen",
+          "a night out",
+          "proportion"
+        ],
+        "statuses": {
+          "working": 5,
+          "minor": 1
+        }
+      },
+      {
+        "case": [
+          "kango_fit",
+          "a corporate office",
+          "proportion"
+        ],
+        "statuses": {
+          "minor": 1,
+          "working": 5
+        }
+      },
+      {
+        "case": [
+          "kango_fit",
+          "a gallery opening",
+          "fit"
+        ],
+        "statuses": {
+          "working": 1,
+          "minor": 5
+        }
+      },
+      {
+        "case": [
+          "kango_fit",
+          "a gallery opening",
+          "proportion"
+        ],
+        "statuses": {
+          "minor": 5,
+          "working": 1
+        }
+      }
+    ],
+    "severity_by_mechanic": [
+      {
+        "case": [
+          "80s_fit",
+          "a concert with friends",
+          "fit"
+        ],
+        "severities": {
+          "minor": 2
+        }
+      },
+      {
+        "case": [
+          "green_linen",
+          "a night out",
+          "proportion"
+        ],
+        "severities": {
+          "minor": 1
+        }
+      },
+      {
+        "case": [
+          "kango_fit",
+          "a corporate office",
+          "fit"
+        ],
+        "severities": {
+          "minor": 5,
+          "major": 1
+        }
+      },
+      {
+        "case": [
+          "kango_fit",
+          "a gallery opening",
+          "fit"
+        ],
+        "severities": {
+          "minor": 3
+        }
+      },
+      {
+        "case": [
+          "kango_fit",
+          "a gallery opening",
+          "proportion"
+        ],
+        "severities": {
+          "minor": 4
+        }
+      }
+    ]
+  },
+  "rows": [
+    {
+      "photo": "biz_casul",
+      "occasion": "a business casual office",
+      "said": "how does this look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The tucked shirt establishes a clear waist break, while the slim straight trouser line runs cleanly to the loafers without excess pooling."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "White, navy, and dark brown form a controlled neutral-professional palette; the brown loafers add restrained contrast without interrupting the outfit."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is smooth through the torso and sleeves, and the trousers are tailored with a neat seat, narrow leg, and clean hem."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is only one shirt layer, and its clean tuck and open collar keep the presentation intentionally uncluttered."
+        }
+      },
+      "breaks": [],
+      "run": 1
+    },
+    {
+      "photo": "biz_casul",
+      "occasion": "a business casual office",
+      "said": "how does this look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The close-fitting shirt is cleanly tucked into slim, full-length trousers, creating an uninterrupted vertical line; the loafers keep the hem visually grounded."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Crisp white, deep navy, and dark brown form a conventional, controlled neutral palette. The brown loafers provide restrained warmth without competing with the navy trousers."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt sits neatly through the torso and sleeves, while the trousers maintain a tailored taper with a clean break near the shoes. There is no visible pulling, pooling, or excess fabric disrupting the presentation."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The single-shirt configuration is intentional and sufficiently finished for a streamlined office look; the open collar keeps it business casual rather than fully formal."
+        }
+      },
+      "breaks": [],
+      "run": 2
+    },
+    {
+      "photo": "biz_casul",
+      "occasion": "a business casual office",
+      "said": "how does this look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The tucked shirt establishes a clear waist break, while the straight-to-slim trouser leg creates a clean uninterrupted line to the loafers."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "White, deep navy, and dark brown form a classic, controlled neutral palette; the brown loafers add warmth without competing with the trousers."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is neatly fitted through the torso and sleeves, and the trousers sit cleanly through the seat and leg with a tidy break at the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The outfit intentionally uses a single-shirt presentation; its clean tuck and collar structure keep the unlayered look coherent."
+        }
+      },
+      "breaks": [],
+      "run": 3
+    },
+    {
+      "photo": "biz_casul",
+      "occasion": "a business casual office",
+      "said": "how does this look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The tucked shirt creates a clear waist break, and the slim straight trouser line runs cleanly to the loafers without excessive stacking."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Crisp white, deep navy, and dark brown form a restrained, high-contrast palette; the brown loafers add warmth without disrupting the office-oriented palette."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is close and tidy through the torso and sleeves, while the trousers are tailored with a controlled taper and a clean hem at the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There are no outer layers to coordinate; the shirt functions cleanly as the sole upper layer and is neatly tucked."
+        }
+      },
+      "breaks": [],
+      "run": 4
+    },
+    {
+      "photo": "biz_casul",
+      "occasion": "a business casual office",
+      "said": "how does this look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The tucked shirt establishes a clear waist break, while the narrow, full-length trousers create a continuous and streamlined lower line."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "White, navy, and dark brown form a conventional, controlled palette with enough contrast between shirt and trousers and grounded footwear."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is closely tailored without visible excess fabric, and the trousers sit cleanly through the seat and leg with a neat, slight break at the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "With no outer layer, the shirt is cleanly tucked and functions as the sole upper layer without creating bulk or competing lines."
+        }
+      },
+      "breaks": [],
+      "run": 5
+    },
+    {
+      "photo": "biz_casul",
+      "occasion": "a business casual office",
+      "said": "how does this look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The tucked shirt establishes a clear waist break, while the straight-to-slightly-tapered trousers run cleanly to the loafers without excess stacking."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "White, navy, and dark brown form a restrained high-contrast office palette; the brown loafers provide a grounded, compatible finish rather than competing with the trousers."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is clean through the torso and sleeves, and the trousers sit smoothly through the seat and upper leg before narrowing neatly toward the hem."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is no outer layer, but the shirt functions as a complete standalone top layer and its tucked placement remains orderly."
+        }
+      },
+      "breaks": [],
+      "run": 6
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The broad outerwear and full-cut trousers create a purposeful oversized silhouette, though the trouser hems pool enough to soften the otherwise strong vertical line."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Brown, tobacco, chocolate, and tan form a cohesive tonal range, while the white shirt gives the tie and layered upper half a clear point of contrast."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt, tie, leather zip layer, and jacket sit cleanly within the intentionally roomy styling; the trousers are cut full rather than appearing generally ill-fitting."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open fur-trimmed leather jacket frames the shirt, tie, and embellished leather layer effectively, with each surface remaining visually distinct despite the high density."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "proportion",
+          "severity": "minor",
+          "what": "The very long trouser hems bunch heavily over the shoes and on the ground, reducing definition at the bottom of the silhouette."
+        }
+      ],
+      "run": 1
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The cropped, broad-shouldered outer layer and very full trousers create a deliberate top-to-bottom dramatic silhouette. The trouser length pools heavily over the shoes, slightly softening the otherwise controlled vertical line."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Chocolate leather, tobacco zip top, taupe trousers, brown cap, and dark accessories form a coherent warm neutral range. The white shirt provides a crisp, useful break at the collar."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt, tie, and zip layer sit cleanly through the torso, while the outer jacket is intentionally roomy. The trouser hems are substantially overlong and bunch at the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt-and-tie base remains visible beneath the zip layer, and the open fur-trimmed jacket frames those layers effectively. Multiple textures remain distinguishable rather than merging into one dark mass."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The wide trouser hems pool heavily over the shoes, creating excess fabric at the ankle and reducing the clarity of the trouser break."
+        }
+      ],
+      "run": 2
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The cropped outer layer and tucked inner shirt create a defined upper break against the wide trousers, but the trouser hems gather heavily over the shoes and soften the intended long line."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Brown, tobacco, dark chocolate, cream, and muted burgundy stay within a controlled warm palette; the white shirt provides a useful crisp interruption."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt, tie, and zip-front inner layer sit cleanly at the torso, while the generously cut trousers are intentional in volume but overlong at the hem."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The tie, zip-front layer, leather sleeves, fur panels, cap, chains, and bag create purposeful abundance, with enough tonal consistency to keep the separate statements connected."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "proportion",
+          "severity": "minor",
+          "what": "The trouser hems pool and crease heavily around the shoes, interrupting the otherwise deliberate wide-leg silhouette."
+        }
+      ],
+      "run": 3
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The cropped-to-waist outer layers establish a strong upper break against the full trousers, but the very long hems bunch heavily around the shoes and soften the intended trouser shape."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The brown, tobacco, chocolate, and taupe range is tightly controlled, with the white collar providing a clean light interruption and the dark tie linking back to the outerwear."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt, tie, leather zip layer, and jacket sit cleanly enough to preserve their individual silhouettes; the trouser length is the only visibly uncontrolled fit point."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The collar-and-tie base gives the layered leather and fur a tailored anchor, while the open jacket keeps the zip-front layer and its decorative piping legible rather than burying them."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "proportion",
+          "severity": "minor",
+          "what": "The trouser hems pool substantially over the shoes, making the lower line less deliberate than the sharply constructed upper half."
+        }
+      ],
+      "run": 4
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The cropped-to-hip outer layers and high-waisted, full-cut trousers create a purposeful contrast between a dense upper half and an elongated lower line. The silhouette is dramatic but remains legible."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Brown, tobacco, chocolate, taupe, cream, and black form a controlled earthy palette. The white collar and silver hardware provide clear, deliberate contrast without disrupting the tonal story."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt collar, tie, vest, and jacket sit cleanly through the upper layers, while the trousers are intentionally generous. Their hems are long enough to bunch substantially over the shoes, softening the otherwise tailored finish."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open shearling jacket frames the zipped leather layer, while the shirt and tie retain a visible formal center. The varied leather, fur, and fabric surfaces are distinct rather than blending into one mass."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The wide trouser hems pool heavily over the shoes, obscuring the footwear and making the lower edge read less precise than the structured upper layers."
+        }
+      ],
+      "run": 5
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The cropped outer layer and defined waistband establish an intentional high visual break above the very wide trousers. The trouser volume suits the dramatic direction, though the hems pool heavily over the shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Warm tobacco, chocolate, taupe, and dark oxblood tones are closely related and make the varied materials read as one coordinated composition. White at the collar gives the dense palette a needed crisp interruption."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt collar, tie, leather zip layer, and outer jacket sit cleanly through their visible edges. The trousers are intentionally generous, but their excess length obscures the shoe shape and drags the lower line."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt-and-tie base keeps the leather layers legible, while the unzipped fur-trimmed jacket frames the center layer effectively. Multiple shiny and textured surfaces remain dense but purposeful rather than visually accidental."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "proportion",
+          "severity": "minor",
+          "what": "The trouser hems pool substantially over the shoes, making the intended wide silhouette less cleanly resolved at the bottom."
+        },
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "Excess trouser length collapses around the ankles and partially hides the shoe line."
+        }
+      ],
+      "run": 6
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a corporate office",
+      "said": "is this ok for work",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The cropped, broad outer layer creates a clear top-to-trouser transition, while the wide trousers establish a deliberately long, relaxed silhouette. The extensive pooling at the hems slightly muddies the otherwise clean vertical line."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Warm brown and taupe shades are consistently repeated, with the white shirt providing a crisp central contrast. The dark bag and shoes anchor the palette without introducing a competing color story."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt, tie, and upper leather layer sit cleanly enough to preserve the tailored foundation. The trousers are intentionally full, but their excess length gathers heavily over the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The white collar and tie remain visible beneath the leather zip layer, keeping formal structure present. The fur panel adds substantial texture but is integrated by its similarly dark brown tone."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The wide trouser hems pool substantially over the shoes, creating visible bunching rather than a consistently controlled break."
+        }
+      ],
+      "run": 1
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a corporate office",
+      "said": "is this ok for work",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The tucked shirt and visible belt establish a clear waist break, while the roomy trousers and short, dense outer layer create a deliberately top-heavy, draped silhouette."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Brown, tobacco, taupe, cream, and dark chocolate stay within one warm neutral family; the white shirt supplies the necessary crisp contrast around the tie."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt collar and tie sit cleanly, and the trousers are intentionally full, but the long hems bunch substantially over the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open leather-and-fur jacket frames the tailored inner layers without concealing the collar, tie, belt, or waistband; its contrasting textures are clearly intentional."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The trouser hems pool heavily around both shoes, softening the otherwise intentional long, wide trouser line."
+        }
+      ],
+      "run": 2
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a corporate office",
+      "said": "is this ok for work",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The fitted shirt-and-tie area establishes a compact upper center, while the high-waisted, wide trousers create a deliberate long, relaxed lower silhouette. The scale contrast is coherent, although the excess hem weakens the final trouser line."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Chocolate leather, cognac brown, tan trousers, cream shirt, and dark brown accessories stay within a closely related warm neutral range. The white shirt collar provides a clean contrast point around the tie."
+        },
+        "fit": {
+          "status": "broken",
+          "assessment": "The shirt, collar, tie, and jacket sit cleanly enough to retain their tailored references, but the trouser hems are substantially too long and bunch heavily on the ground, obscuring the intended trouser break and footwear."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open leather-and-fur jacket frames the tie and embellished zip-front layer rather than hiding them. Despite several prominent textures, the shared dark-brown palette prevents the layers from separating into unrelated pieces."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "major",
+          "what": "The wide trouser hems pool extensively on the ground, creating uncontrolled folds and covering much of the shoe."
+        }
+      ],
+      "run": 3
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a corporate office",
+      "said": "is this ok for work",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The cropped outer layer and high-waisted, full-cut trousers create a deliberate top-to-bottom contrast; the trouser volume is substantial but remains visually anchored by the dark shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Warm tobacco, chocolate, taupe, and cream-adjacent tones form a cohesive tonal palette, while the white shirt provides a necessary crisp break at the collar."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt collar and tie sit cleanly, and the jacket has intentional volume, but the trouser hems are long enough to pool heavily around the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The crisp shirt-and-tie base keeps the leather and fur outer layer from becoming visually formless, and the contrast between smooth leather and dense fur reads intentional."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The wide trouser hems pool substantially over the shoes, creating avoidable fabric accumulation at the floor."
+        }
+      ],
+      "run": 4
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a corporate office",
+      "said": "is this ok for work",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The cropped, bulky outer layer sits above the high-waisted, wide trouser line, creating a deliberate long-and-wide lower silhouette rather than a shapeless stack."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Warm browns, camel, chocolate, cream, and dark oxblood stay closely related, while the white collar gives the tie and layered chest area a clean point of contrast."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The trousers are intentionally generous through the leg, but their hems break heavily and pool over the shoes, obscuring the footwear and reducing the trouser line's crispness."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The white shirt and tie establish a formal center, while the decorative brown zip layer and open leather-fur jacket add texture without concealing that structure."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The wide trouser hems pool substantially over the shoes, making the lower edge read less finished than the otherwise controlled tailoring."
+        }
+      ],
+      "run": 5
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a corporate office",
+      "said": "is this ok for work",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The close shirt-and-tie column is balanced by the broad, full-length trousers and substantial jacket; the silhouette is intentionally dramatic without becoming top-heavy."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Warm browns, tan, cream, and dark chocolate create a coherent tonal progression, while the white shirt provides a clean focal contrast at the collar."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt, tie, and jacket sit cleanly, but the trouser hems pool heavily over the shoes and lose some of the intended trouser shape at the bottom."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open leather-and-fur outer layer frames the shirt and tie effectively, and its varied textures read as purposeful rather than accidental."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The trouser hems are long enough to bunch heavily around the shoes, softening the otherwise deliberate wide-leg line."
+        }
+      ],
+      "run": 6
+    },
+    {
+      "photo": "80s_fit",
+      "occasion": "a concert with friends",
+      "said": "does this work",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The short, broad-shouldered bomber ends cleanly above the trouser waist, while the long tapered red trousers create a deliberate top-to-bottom contrast."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Black shirt, trim, and footwear ground the saturated red trousers and multicolor jacket; the repeated red in the jacket and trousers makes the intensity feel coordinated rather than arbitrary."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The jacket has enough volume for its graphic panels to read, and the trousers are clean through the upper leg, though they bunch noticeably at the knees and around the shoe opening."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open bomber frames the plain black base layer and chain without competing for the same visual space, while the belt provides a clear transition into the trousers."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The trouser legs stack and crease heavily at the knees and shoe openings, slightly reducing the otherwise sharp line of the tailored lower half."
+        }
+      ],
+      "run": 1
+    },
+    {
+      "photo": "80s_fit",
+      "occasion": "a concert with friends",
+      "said": "does this work",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The cropped bomber stops cleanly around the belt line and lets the high-waisted red trousers create a long, uninterrupted lower line; the substantial chain fills the open chest area without changing that structure."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The red trousers deliberately pick up the jacket's red panels, while the black shirt, belt, shoes, and jacket ground keep the green, yellow, purple, and gold accents from reading as disconnected."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The bomber has enough room for its graphic, padded shape while remaining contained at the hem, and the trousers sit cleanly through the waist and leg with a controlled straight-to-tapered fall."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open jacket frames a simple black base layer, making the chain, belt, and colorful outer layer legible rather than competing as separate focal points."
+        }
+      },
+      "breaks": [],
+      "run": 2
+    },
+    {
+      "photo": "80s_fit",
+      "occasion": "a concert with friends",
+      "said": "does this work",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The short jacket ends near the trouser waist, creating a defined horizontal break; the high-rise, straight-to-tapered red trousers extend that line cleanly toward the shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The black shirt and black sections of the jacket provide a grounding field for the red trousers and multicolor panels, while the gold chain reads as an intentional high-contrast accent."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The bomber has the expected roomy, structured volume of its silhouette, while the tucked shirt and belted trousers remain controlled; the trouser break at the shoes is relaxed but not disruptive."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open jacket frames the dark shirt and chain rather than competing with them, and the belt creates a clear transition between the upper layers and trousers."
+        }
+      },
+      "breaks": [],
+      "run": 3
+    },
+    {
+      "photo": "80s_fit",
+      "occasion": "a concert with friends",
+      "said": "does this work",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The jacket ends close to the belted trouser waist, creating a deliberate short-jacket/high-rise-trouser division; the straight trouser leg then carries a long, clean line to the shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Black shirt, belt, and shoes form a stable dark base, while the red trousers repeat one of the jacket's strongest panels; the gold chain reads as a purposeful warm accent rather than an unrelated addition."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The trousers hold a structured high-rise shape with enough ease for their pleats and taper, and the jacket has the room needed for its graphic, slightly boxy silhouette without obscuring the waistline."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open jacket frames the black shirt and chain, keeping the central accessories visible while the jacket's cropped hem preserves the belt and trouser rise as an intentional transition."
+        }
+      },
+      "breaks": [],
+      "run": 4
+    },
+    {
+      "photo": "80s_fit",
+      "occasion": "a concert with friends",
+      "said": "does this work",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The short, broad jacket ends cleanly at the high trouser waist, creating a deliberate jacket-to-trouser contrast; the straight trouser leg keeps the lower half from competing with the jacket's volume."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Black shirt, belt, sunglasses, and shoes provide a stable dark frame for the red trousers and multicolor jacket, while the jacket's red panels make the trouser color read as intentional rather than isolated."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The jacket has intentionally generous ease and the trousers maintain a tailored straight line, though the trouser hems show a little excess creasing where they meet the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open jacket, tucked black shirt, belt, and long chain are clearly separated, so the accessories read as part of the outfit rather than becoming lost against the outer layer."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The trouser hems have slight excess length, producing visible stacking and creasing above the shoes instead of a cleaner break."
+        }
+      ],
+      "run": 5
+    },
+    {
+      "photo": "80s_fit",
+      "occasion": "a concert with friends",
+      "said": "does this work",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The short jacket and tucked black top create a deliberate waist break, while the high-rise red trousers extend the lower line cleanly to the shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The jacket's red, green, yellow, purple, and blue panels are intentionally loud but contained by the black base layer, belt, footwear, and sunglasses; the red trousers repeat a jacket color rather than introducing an unrelated one."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket has controlled volume, the shirt stays cleanly tucked, and the trousers follow a narrow straight line with a purposeful light break over the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open jacket frames the black shirt and gold chain, giving the accessories space while preventing the multiple jacket colors from becoming an uninterrupted block."
+        }
+      },
+      "breaks": [],
+      "run": 6
+    },
+    {
+      "photo": "tuxedo",
+      "occasion": "a black tie gala",
+      "said": "how do I look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The jacket length, narrow trouser line, and restrained shoe profile create one continuous formal vertical line without an abrupt visual break."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The black-and-white palette is disciplined and high contrast, while the satin lapels and bow tie add tonal distinction without introducing competing color."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket sits cleanly through the shoulders and sleeves, the waist is shaped without visible pulling, and the trousers fall neatly with a slight break at the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt front is appropriately contained beneath the closed dinner jacket, with the bow tie and satin lapels forming a clear, balanced formal focal point."
+        }
+      },
+      "breaks": [],
+      "run": 1
+    },
+    {
+      "photo": "tuxedo",
+      "occasion": "a black tie gala",
+      "said": "how do I look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The jacket length, button stance, and narrow trouser line create a continuous formal vertical silhouette; the trouser break is restrained and the shoe profile stays visually quiet."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The black-and-white palette is disciplined, with the satin lapels and bow tie providing controlled tonal and textural contrast against the matte black suit."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket sits cleanly through the shoulders and closes without pronounced pulling, while the sleeves, trouser legs, and hem appear neatly controlled."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt collar, bow tie, lapels, and shirt front are arranged cleanly, with an appropriate amount of white shirt visible at the collar and cuffs."
+        }
+      },
+      "breaks": [],
+      "run": 2
+    },
+    {
+      "photo": "tuxedo",
+      "occasion": "a black tie gala",
+      "said": "how do I look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The jacket length, high button stance, and slim straight trouser line create a continuous, formal vertical silhouette; the trouser hems meet the shoes with minimal break."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The black-and-white palette is sharply controlled, with the white shirt providing a precise central contrast and the black accessories maintaining visual continuity."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket sits cleanly through the shoulders and chest, the sleeves end near the shirt cuffs, and the trousers remain streamlined without visible pulling or excess pooling."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt front, bow tie, and satin-faced lapels are clearly separated, producing the expected hierarchy of formal eveningwear without bulky overlaps."
+        }
+      },
+      "breaks": [],
+      "run": 3
+    },
+    {
+      "photo": "tuxedo",
+      "occasion": "a black tie gala",
+      "said": "how do I look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The jacket\u2019s short, clean hem and narrow trousers create a continuous, streamlined vertical silhouette; the trouser break is restrained and the shoe profile stays visually quiet."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Black tailoring, black bow tie, and black footwear create a disciplined dark frame around the crisp white shirt; the satin lapels add tonal distinction without introducing another color."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket lies cleanly through the chest and sleeves, closes without visible strain, and maintains shaped lines through the waist; the trousers are smooth with only natural movement creasing."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The white shirt is exposed in controlled amounts at the collar, front opening, and cuffs, while the bow tie sits neatly against the shirt collar and the lapels frame the shirtfront effectively."
+        }
+      },
+      "breaks": [],
+      "run": 4
+    },
+    {
+      "photo": "tuxedo",
+      "occasion": "a black tie gala",
+      "said": "how do I look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The jacket has a clean, close silhouette with balanced sleeve and hem lengths, while the straight-to-slightly-tapered trousers maintain an uninterrupted vertical line to the shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The black-and-white palette is tightly controlled, with the satin-like lapels and bow tie providing restrained tonal and textural definition against the white shirt."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket sits smoothly through the shoulders and chest, closes without visible pulling, and the trouser line remains neat with only a light break at the footwear."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The bow tie, formal shirt front, satin lapels, jacket, and trousers are ordered cleanly, with the shirt visible in a deliberate narrow central column."
+        }
+      },
+      "breaks": [],
+      "run": 5
+    },
+    {
+      "photo": "tuxedo",
+      "occasion": "a black tie gala",
+      "said": "how do I look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The jacket length, high button stance, and cleanly tapered trousers create a continuous, restrained formal line; the trouser break is minimal and appropriate for the streamlined direction."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Black tailoring, black satin details, and the crisp white shirt form the conventional high-contrast black-tie palette, while the black footwear keeps the lower half visually uninterrupted."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket sits cleanly through the shoulders and closes without visible pulling, while the sleeves and trousers remain trim without obvious excess fabric or strain."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt front, bow tie, and satin lapels are clearly framed by the jacket, with no competing layers or exposed casual elements disrupting the eveningwear construction."
+        }
+      },
+      "breaks": [],
+      "run": 6
+    },
+    {
+      "photo": "black_tank",
+      "occasion": "a dinner date",
+      "said": "how do I look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The close-cut sleeveless top ends cleanly at the jogger waistband, creating a deliberate upper-to-lower transition."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The near-monochrome black garments form a cohesive base, while the silver chain and small white chest logo provide controlled contrast."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The tank sits cleanly through the torso without visible twisting or excess fabric, and the jogger waistband appears settled and even."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is no outer layer, but the single-layer treatment is coherent for a training-oriented outfit; the chain supplies a small focal detail without clutter."
+        }
+      },
+      "breaks": [],
+      "run": 1
+    },
+    {
+      "photo": "black_tank",
+      "occasion": "a dinner date",
+      "said": "how do I look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The tank reaches cleanly to the waistband and the relaxed sweatpants begin immediately beneath it, creating a simple continuous vertical line."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Near-black top and trousers create a cohesive monochrome base, while the small white logo and silver chain supply restrained contrast."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The tank sits smoothly without visible twisting or bunching, and the sweatpants have a controlled relaxed drape at the waist."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is no outer layer; the single-layer styling is clear and intentional for an athletic, warm-weather presentation."
+        }
+      },
+      "breaks": [],
+      "run": 2
+    },
+    {
+      "photo": "black_tank",
+      "occasion": "a dinner date",
+      "said": "how do I look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The tank ends cleanly at the jogger waistband, creating a coherent upper-to-lower break in the visible frame."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The near-black top and joggers form a unified base, while the silver chain and small white logo provide restrained contrast."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The tank lies smoothly through its visible length and the jogger waistband sits cleanly without visible bunching."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is no outer layer; the single-top construction is appropriately direct for the athletic direction."
+        }
+      },
+      "breaks": [],
+      "run": 3
+    },
+    {
+      "photo": "black_tank",
+      "occasion": "a dinner date",
+      "said": "how do I look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The close, hip-length tank meets the high drawstring waist without a competing hem or oversized volume, creating a compact upper-to-lower transition."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The black top and black joggers form a coherent monochrome field; the small white logo and silver chain provide restrained, legible contrast."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The tank lies cleanly through its torso panel, while the joggers sit evenly at the waist with no visible excess pooling or distortion in the shown area."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is no outer layer, but the single-layer presentation is deliberate and consistent with the athletic-set direction."
+        }
+      },
+      "breaks": [],
+      "run": 4
+    },
+    {
+      "photo": "black_tank",
+      "occasion": "a dinner date",
+      "said": "how do I look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The tank finishes directly at the jogger waistband, creating a clear top-to-bottom division; the visible upper half reads balanced, though the full trouser length and footwear are not shown."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Near-black top and trousers form a cohesive monochrome field, while the white chest logo and silver chain provide controlled, small-scale contrast."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The sleeveless top has a deliberately close, athletic cut with deep arm openings, and the joggers appear to sit cleanly at the waist without visible excess bulk."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The single-layer construction is appropriate to the performance-focused direction; the chain functions as the only intentional secondary visual element."
+        }
+      },
+      "breaks": [],
+      "run": 5
+    },
+    {
+      "photo": "black_tank",
+      "occasion": "a dinner date",
+      "said": "how do I look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The tank ends cleanly at the jogger waistband, creating a simple, uninterrupted top-to-bottom division."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The near-monochrome black base is cohesive, while the silver chain and small white logo provide restrained contrast."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The tank sits smoothly through its torso panel, and the jogger waistband reads secure without visible bunching."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is no layered garment structure; the exposed neckline and chain give the otherwise single-layer outfit a finished focal point."
+        }
+      },
+      "breaks": [],
+      "run": 6
+    },
+    {
+      "photo": "green_linen",
+      "occasion": "a night out",
+      "said": "how's this",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The longer untucked shirt and short, cleanly cut white shorts create a deliberately relaxed vertical overlap, while the low-profile espadrilles keep the lower half visually light."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The soft sage, bright white, and tan footwear form a cohesive sun-faded palette with enough contrast between shirt and shorts to keep the outfit clearly structured."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt has controlled ease through the sleeves and torso, the shorts retain a neat shape without cling, and the espadrilles have an appropriately streamlined profile for the fabric weights."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open collar and casually rolled sleeves add definition to a single-layer outfit without introducing unnecessary bulk or competing details."
+        }
+      },
+      "breaks": [],
+      "run": 1
+    },
+    {
+      "photo": "green_linen",
+      "occasion": "a night out",
+      "said": "how's this",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The untucked shirt falls just past the shorts' waistband and its curved hem creates a relaxed vertical line; the above-knee shorts keep the silhouette light rather than bottom-heavy."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Muted green, bright white, and warm brown form a clear warm-weather palette, with the shoes bridging the earthy setting and the shirt's softened tone."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt has controlled ease through the torso and sleeves, while the shorts sit cleanly without visible pulling, excess volume, or bunching."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is no competing outer layer; the open collar and rolled cuffs add deliberate dimension without making the linen shirt feel overworked."
+        }
+      },
+      "breaks": [],
+      "run": 2
+    },
+    {
+      "photo": "green_linen",
+      "occasion": "a night out",
+      "said": "how's this",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The long untucked shirt and mid-thigh shorts create an easy, intentionally relaxed vertical line; the narrow espadrilles keep the lower half visually light."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Soft sea green, bright white, and tan form a coherent sun-faded palette with enough contrast between the shirt and shorts."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt has a relaxed linen drape without appearing oversized, while the shorts hold a clean, straight shape and the espadrilles read streamlined."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The single open-collar linen layer is appropriate to the lightweight, warm-weather construction; rolled sleeves add controlled informality."
+        }
+      },
+      "breaks": [],
+      "run": 3
+    },
+    {
+      "photo": "green_linen",
+      "occasion": "a night out",
+      "said": "how's this",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The untucked shirt ends around the shorts' upper thigh area, creating a slightly long, soft vertical overlap, but the trim shorts and visible legs keep the silhouette balanced."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The dusty green shirt, clean white shorts, and warm brown espadrilles form a restrained natural palette with clear contrast and no competing accent."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt has relaxed linen ease without excessive volume, while the shorts sit cleanly and maintain a neat, tailored width."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is no added outer layer; the open collar and casually rolled sleeves provide enough variation for the single-shirt construction."
+        }
+      },
+      "breaks": [],
+      "run": 4
+    },
+    {
+      "photo": "green_linen",
+      "occasion": "a night out",
+      "said": "how's this",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The untucked shirt falls to roughly the short hem, creating a slightly long, uninterrupted upper block; the clean, above-knee shorts keep the overall silhouette relaxed and coherent."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The dusty green shirt, bright white shorts, and brown espadrilles form a natural, low-conflict palette with enough contrast to keep each piece distinct."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt has easy linen drape without looking strained, the shorts sit cleanly with a relaxed leg, and the espadrilles support the lightweight fabric story."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open collar and casually rolled sleeves add controlled ventilation and texture without requiring additional layers."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "proportion",
+          "severity": "minor",
+          "what": "The shirt hem reaches close to the shorts hem, reducing the visual separation between the two garments and making the upper block read somewhat long."
+        }
+      ],
+      "run": 5
+    },
+    {
+      "photo": "green_linen",
+      "occasion": "a night out",
+      "said": "how's this",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The untucked shirt ends near the shorts' upper thigh line, creating a slightly long upper block, but the tailored above-knee shorts and exposed lower leg keep the overall silhouette balanced."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The dusty green shirt, bright white shorts, and medium-brown espadrilles form a coherent sun-faded palette with clear but not harsh separation."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is relaxed through the torso and sleeves without appearing oversized, while the shorts hold a clean, easy shape and the espadrilles sit neatly at the foot."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is no added outer layer, and the open collar plus casually rolled sleeves give the single-shirt outfit intentional visual variation."
+        }
+      },
+      "breaks": [],
+      "run": 6
+    }
+  ]
+}

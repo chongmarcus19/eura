@@ -1,0 +1,1594 @@
+{
+  "summary": {
+    "runs_per_case": 10,
+    "mechanic_slots": 20,
+    "stable": 14,
+    "boundary_unstable": [
+      {
+        "case": [
+          "kango_fit",
+          "a gallery opening",
+          "fit"
+        ],
+        "statuses": {
+          "minor": 8,
+          "broken": 1,
+          "working": 1
+        }
+      }
+    ],
+    "working_unstable": [
+      {
+        "case": [
+          "flannel",
+          "a night out",
+          "fit"
+        ],
+        "statuses": {
+          "minor": 1,
+          "working": 9
+        }
+      },
+      {
+        "case": [
+          "flannel",
+          "a night out",
+          "layering"
+        ],
+        "statuses": {
+          "working": 7,
+          "minor": 3
+        }
+      },
+      {
+        "case": [
+          "kango_fit",
+          "a gallery opening",
+          "proportion"
+        ],
+        "statuses": {
+          "minor": 9,
+          "working": 1
+        }
+      },
+      {
+        "case": [
+          "orange_fit",
+          "a coffee run",
+          "fit"
+        ],
+        "statuses": {
+          "working": 7,
+          "minor": 3
+        }
+      },
+      {
+        "case": [
+          "orange_fit",
+          "a coffee run",
+          "proportion"
+        ],
+        "statuses": {
+          "working": 8,
+          "minor": 2
+        }
+      }
+    ],
+    "severity_by_mechanic": [
+      {
+        "case": [
+          "flannel",
+          "a night out",
+          "fit"
+        ],
+        "severities": {
+          "minor": 1
+        }
+      },
+      {
+        "case": [
+          "flannel",
+          "a night out",
+          "layering"
+        ],
+        "severities": {
+          "minor": 2
+        }
+      },
+      {
+        "case": [
+          "kango_fit",
+          "a gallery opening",
+          "fit"
+        ],
+        "severities": {
+          "minor": 7,
+          "major": 1
+        }
+      },
+      {
+        "case": [
+          "kango_fit",
+          "a gallery opening",
+          "proportion"
+        ],
+        "severities": {
+          "minor": 2
+        }
+      },
+      {
+        "case": [
+          "orange_fit",
+          "a coffee run",
+          "fit"
+        ],
+        "severities": {
+          "minor": 2
+        }
+      },
+      {
+        "case": [
+          "orange_fit",
+          "a coffee run",
+          "proportion"
+        ],
+        "severities": {
+          "minor": 2
+        }
+      }
+    ]
+  },
+  "rows": [
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Maximalist, retro-luxury tailoring built around layered brown leather, fur texture, and ornate accessories",
+      "intent": "A deliberately expressive, dressed-up cold-weather look",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The cropped leather-and-fur outer layer establishes a clear upper-body frame against the high-rise, wide trousers, but the trouser hem is long enough to collapse heavily over the shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The warm brown family is cohesive despite the number of garments, while the white collar gives the tie and zip-front leather piece a needed crisp contrast."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt, tie, leather zip layer, and outer jacket sit with intentional structure; the trousers are cut generously but their excess length creates visible fabric bunching at the hem."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open dark leather-and-fur jacket successfully frames the cognac leather zip layer, and the shirt-and-tie insert keeps the stacked textures from becoming visually flat."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The wide trouser hems are long enough to bunch and fold over the shoes, obscuring the intended clean break at the bottom of the outfit."
+        }
+      ],
+      "run": 1
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Maximalist vintage-luxury tailoring with streetwear accessories and a cold-weather outerwear focus",
+      "intent": "A deliberately styled, high-visibility gallery-opening look",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The compact upper stack is balanced by intentionally wide trousers, creating a strong top-to-bottom silhouette; the very long hem adds drama but softens the trouser line at the shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Warm browns, tan, cream, and dark burgundy form a coherent tonal range, while the white collar gives the layered center a clean point of contrast."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt, tie, and zip layer sit cleanly through the torso, while the trousers are deliberately loose; their substantial pooling at the hem is the only point where the finish becomes less crisp."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The collar-and-tie foundation remains visible beneath the zip layer, and the open leather-and-fur jacket frames rather than obscures it; the varied surfaces read intentional rather than accidental."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The wide trouser hems pool heavily over the shoes, obscuring the shoe shape and making the lower edge less precise."
+        }
+      ],
+      "run": 2
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "retro-leaning luxury street tailoring with a deliberately maximal, brown-toned mix of leather, fur texture, and dress elements",
+      "intent": "A conspicuous, styled fashion look that combines tailored foundations with luxe streetwear outerwear and accessories.",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The short, broad outerwear creates a clear upper break against the high-waisted, wide trousers, but the trouser hems collapse heavily over the shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The layered browns and tans are coherent despite their varied finishes, while the white shirt and contrast zipper stitching give the palette controlled separation."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The jacket, shirt, and trousers all read intentionally roomy and layered; the only fit issue is the excess trouser length bunching at the hem."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt-and-tie base remains legible under the zip-front leather piece, and the fur-trimmed jacket supplies depth without obscuring the central outfit structure."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "proportion",
+          "severity": "minor",
+          "what": "The wide trouser legs are long enough to bunch substantially at the shoes, softening the otherwise intentional long vertical line."
+        }
+      ],
+      "run": 3
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Maximalist vintage-luxury tailoring with streetwear accessories and a fur-trimmed leather outer layer",
+      "intent": "A conspicuous, styled gallery-opening look built around vintage-luxury drama and deliberate excess",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The short, structured upper layers create a strong contrast with the expansive wide trousers, but the trouser hems gather heavily over the shoes and soften the intended long vertical line."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Warm browns, tobacco leather, dark fur, and tan trousers are coherently linked, while the white shirt supplies a crisp focal break beneath the darker layers."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt, tie, vest, and jacket read intentionally close and structured; the trousers are deliberately full but run long enough to bunch substantially at the hem."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt-and-tie base remains visible through the open zip layer, and the fur-edged leather jacket adds dimensional contrast without concealing the central styling details."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The wide trouser hems pool and crease densely around both shoes, obscuring the shoe line and reducing the clarity of the trouser break."
+        }
+      ],
+      "run": 4
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Maximalist, vintage-inflected luxury tailoring with streetwear accessories and strong textural contrast",
+      "intent": "A deliberately expressive, fashion-led gallery-opening look",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The cropped outer layer creates a clear upper-body stop against the full, high-waisted trousers, making the volume contrast intentional rather than shapeless."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The warm brown and tobacco range stays cohesive across the cap, jacket, trousers, and shoes, while the white shirt and silver hardware provide crisp, repeated contrast."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt collar, tie, and jacket sit cleanly, but the trouser hems stack heavily over the shoes and reach the ground, softening the otherwise considered tailored finish."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The tie, zip-front leather layer, and fur-paneled jacket are visually dense but remain legible because each layer has a distinct edge, texture, and tonal role."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The extra trouser length pools around and over the shoes, reducing definition at the trouser-to-footwear finish."
+        }
+      ],
+      "run": 5
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Maximalist retro-luxury tailoring with leather, fur texture, and statement accessories",
+      "intent": "A deliberately styled, expressive gallery-opening look",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The cropped-to-waist outer layers and tucked shirt establish a clear upper-body break, while the full trousers create a long, relaxed lower silhouette. The hem stacks heavily over the shoes, slightly softening the intended trouser line."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The cap, jacket, shirt layer, tie, trousers, shoes, and bag stay within a controlled range of brown, cream, black, and silver. The warm leather and taupe trouser tones connect cleanly, while the silver hardware gives the dark accessories definition."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt and tie sit neatly beneath the zip-front leather layer, and the jacket maintains a purposeful roomy shape. The trousers are intentionally generous but have enough excess length to bunch substantially at the hem."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The white collar and dark tie remain visible through the open leather layers, and the fur panel creates a strong asymmetrical surface without obscuring the central outfit structure. Multiple prominent textures are controlled by the consistent brown palette."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The trouser hems pool and fold heavily over the shoes, reducing the clarity of the wide-leg line and obscuring part of the footwear."
+        }
+      ],
+      "run": 6
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Maximalist retro-luxury tailoring with fur-trimmed leather outerwear, wide trousers, and conspicuous accessories.",
+      "intent": "A statement-making gallery-opening look with a dressed-up, editorial edge.",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The short, broad outer layer and high-waisted, full-cut trousers create a clear vintage silhouette; the generous trouser break is intentional but visually dense at the shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Chocolate leather, cognac brown, taupe trousers, and the patterned cap sit in a cohesive warm neutral range, while white shirt cuffs and silver accessories supply controlled contrast."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt is cleanly contained at the waist and the trousers retain their intended drape, though the long hem pools substantially over the footwear."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt-and-tie base, zip-front leather shirt, and fur-lined leather jacket build a deliberate hierarchy; dense textures are balanced by the crisp white collar and exposed tie."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The trouser hems pool heavily over the shoes, obscuring the footwear and adding avoidable visual weight at the bottom edge."
+        }
+      ],
+      "run": 7
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Maximalist retro-luxury tailoring with streetwear accessories and a brown tonal palette",
+      "intent": "A deliberately expressive, high-fashion gallery-opening look",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The cropped, bulky outer layers create a strong upper block against the very wide trousers; the silhouette is intentional, though the trouser hems gather heavily over the shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Brown and tobacco tones are carried consistently from cap through trousers, while the white collar and silver hardware provide controlled contrast."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt, tie, zip-front layer, and jacket sit cleanly through the torso. The trousers are purposefully generous but have enough excess length to bunch at the hem."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The white shirt and dark tie give the ornate zip-front layer a tailored anchor, while the leather-and-fur jacket adds dimensional texture without obscuring the central outfit."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The wide trouser hems pool substantially over the shoes, softening the intended long trouser line."
+        }
+      ],
+      "run": 8
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Vintage-inflected luxury street tailoring with aviator outerwear, wide trousers, and conspicuous accessories",
+      "intent": "An expressive, elevated gallery-opening look",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The short, broad outer layer works deliberately against the full, high-waisted trouser silhouette, though the excess fabric collecting at the hems makes the lower line less controlled."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The brown, tobacco, and taupe range is cohesive, while the white shirt supplies a crisp separation behind the dark tie and outer layers."
+        },
+        "fit": {
+          "status": "broken",
+          "assessment": "The shirt, tie, vest, and jacket sit cleanly, but the trousers are substantially overlong and pool heavily over the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt-and-tie base remains legible under the zip-front leather layer and open shearling jacket; the varied leather, fur, and shirt textures are intentional rather than crowded."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "major",
+          "what": "The trouser hems extend far beyond the shoe line and bunch heavily on the ground, obscuring the intended shape and footwear."
+        }
+      ],
+      "run": 9
+    },
+    {
+      "photo": "kango_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Maximalist vintage-luxury tailoring with streetwear accessories and a deliberately theatrical brown tonal story.",
+      "intent": "A statement-making, fashion-conscious look for a gallery opening.",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The short, broad outer layer gives the high-waisted, wide trousers a strong top-to-bottom contrast, though the long pooled hems make the lower line less crisp."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The cap, leather, fur, trouser, and tie tones stay within a coherent warm-brown range; the white shirt provides a clean, necessary break."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt collar, tie, waist, and jacket sit cleanly, while the trouser length intentionally stacks heavily over the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The tie and white collar retain a tailored center beneath the zip-front leather layer and fur-panel jacket, and the repeated brown tones keep the many textures connected."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "proportion",
+          "severity": "minor",
+          "what": "The trouser hems pool extensively over the shoes, softening the otherwise intentional long, wide trouser line."
+        }
+      ],
+      "run": 10
+    },
+    {
+      "photo": "grey_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Creative tailored dressing built around a cropped wool jacket, patterned tie, pleated wide trousers, and a statement leather bag.",
+      "intent": "A polished, expressive outfit for a gallery opening.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The jacket ends high and wide above the trouser volume, producing a clear short-over-long silhouette; the full pleated trousers fall cleanly to the narrow-toed shoes rather than looking accidentally oversized."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Soft grey, white, black, and charcoal establish a restrained tailored base, while the patterned tie and deep red bag supply controlled focal color without competing with each other."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket is intentionally roomy through the sleeves and body but holds its cropped hem shape; the shirt collar, tie, trouser waist, pleats, and shoe line remain orderly."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The white collar and patterned tie are visible in a narrow, purposeful opening beneath the jacket, giving the dense wool outer layer enough detail and formality."
+        }
+      },
+      "breaks": [],
+      "run": 1
+    },
+    {
+      "photo": "grey_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Creative, fashion-forward tailoring built around a cropped wool jacket, exaggerated pleated trousers, and a polished statement bag.",
+      "intent": "A deliberately styled gallery-opening look with tailored foundations and expressive accessories.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The short, boxy jacket establishes a decisive horizontal break above the trousers\u2019 expansive volume, making the silhouette read as intentional rather than simply oversized."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Soft gray, white, and near-black create a restrained tailored base, while the patterned tie and saturated red bag provide focused accents without scattering the palette."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket is purposefully broad and cropped, while the trousers retain clean vertical drape through their generous cut; the shirt collar and tie remain neat within the relaxed outer layer."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The white collar, narrow patterned tie, visible cuff, and glimpse of belt buckle create small formal details beneath the substantial wool jacket without making the upper half crowded."
+        }
+      },
+      "breaks": [],
+      "run": 2
+    },
+    {
+      "photo": "grey_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Fashion-forward tailored street formalwear built around a cropped wool jacket, pleated wide trousers, and a statement leather bag.",
+      "intent": "A polished, expressive gallery-opening outfit with deliberate tailoring contrasts.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The abbreviated, boxy jacket creates a decisive horizontal break above the high-rise, sweeping trouser volume; the intentional difference in scale gives the silhouette structure rather than making it feel oversized throughout."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Gray, black, and white establish a restrained tailored base, while the deep red bag and small red notes in the tie create a coherent, concentrated accent rather than scattered color."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket is intentionally roomy through the sleeves and body while retaining a firm cropped hem, and the trousers hold their volume through the pleats before falling cleanly to the shoes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The white collar, patterned tie, cuff, belt hardware, and short jacket hem provide several visible layers, but each is confined to the central upper-body and waist area so the composition remains legible."
+        }
+      },
+      "breaks": [],
+      "run": 3
+    },
+    {
+      "photo": "grey_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Artful tailored street dressing built around a cropped, sculptural outer layer and dramatic wide pleated trousers",
+      "intent": "A polished, expressive look for a gallery opening",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The short, broad jacket creates a deliberate horizontal break above the high-rise, full-length trousers; the trousers\u2019 generous volume then falls in a continuous, dramatic column to the shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The restrained gray, white, and near-black base gives the patterned tie, silver buckle, and saturated red bag clear but controlled points of emphasis. The red bag is vivid without competing with another large colored garment."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket is intentionally oversized through the sleeves and torso, while its cropped hem stays structured enough to avoid reading as simply too large. The trousers are voluminous by design, with pleats and length supporting that shape."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The white shirt collar and patterned tie provide a precise tailored layer inside the soft wool jacket, while the exposed buckle makes the transition from jacket to trouser feel intentional rather than abrupt."
+        }
+      },
+      "breaks": [],
+      "run": 4
+    },
+    {
+      "photo": "grey_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Creative tailored dressing built around a cropped wool jacket, shirt-and-tie detail, expansive pleated trousers, and a saturated leather carryall.",
+      "intent": "A polished, expressive gallery-opening outfit with tailored foundations.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The cropped jacket establishes a high horizontal break, while the full trousers continue in a long, uninterrupted column to the shoes. The large volume contrast is controlled rather than accidental."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Gray, white, and black create a restrained neutral base; the patterned tie and deep red bag introduce focused color without competing across the outfit."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket is intentionally broad through the sleeves and body, but its cropped hem and button placement preserve shape. The trousers are deliberately generous, with pleats supplying their volume."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The white collar, patterned tie, and small cuff exposure give definition beneath the substantial outer jacket. The visible belt detail adds another intentional focal point at the jacket hem."
+        }
+      },
+      "breaks": [],
+      "run": 5
+    },
+    {
+      "photo": "grey_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Creative tailoring built around a cropped, voluminous wool jacket, exaggerated pleated trousers, and a polished statement bag.",
+      "intent": "A fashion-conscious, art-adjacent tailored look suitable for a gallery opening.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The short, broad jacket creates a decisive horizontal break above the very full, long trouser leg. That contrast is intentional and balanced by the trousers' high rise and heavy drape."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Soft grey outerwear and near-black trousers establish a restrained base, while the red bag and small patterned tie introduce concentrated color without fragmenting the outfit."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket is purposefully oversized through the sleeves and torso, while the trousers are cut generously with controlled pleats and a clean fall to the footwear."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The white collar and patterned tie give definition at the neck beneath the minimal jacket, and the visible belt adds a small transition between the cropped outer layer and trouser waist."
+        }
+      },
+      "breaks": [],
+      "run": 6
+    },
+    {
+      "photo": "grey_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Creative, fashion-forward tailoring built around a cropped wool jacket, exaggerated pleated trousers, and a statement leather bag.",
+      "intent": "A polished creative-tailoring look for a gallery opening.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The abbreviated jacket creates a purposeful high break above the long, very full trousers, making the silhouette read as intentional rather than simply oversized."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Charcoal, gray, white, and black provide a restrained base, while the red crocodile-textured bag and multicolored tie introduce controlled, related focal points."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket is cut broad through the shoulders and sleeves while the trousers retain a structured waist and deep pleats; both volumes appear deliberate and cleanly finished."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The white collar, patterned tie, and slight cuff exposure articulate the layers beneath the dense gray outer jacket without cluttering its clean front."
+        }
+      },
+      "breaks": [],
+      "run": 7
+    },
+    {
+      "photo": "grey_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Creative tailored city dressing built around oversized outerwear, high-volume trousers, and controlled statement accessories.",
+      "intent": "A gallery-opening look with expressive, polished tailoring.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The short, broad jacket creates a deliberate horizontal stop above the long, voluminous trouser line; the pointed boots give the lower half a clean finish rather than letting the volume pool indistinctly."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Gray outerwear and black trousers provide a quiet tailored base, while the white shirt, patterned tie, ornate buckle, and oxblood-red bag introduce focused detail without fragmenting the palette."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket\u2019s dropped shoulders and extended sleeves are intentionally oversized, while the trousers hold their fullness through structured pleats and maintain a defined vertical fall."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt collar and patterned tie are precisely exposed beneath the minimal jacket front, giving the oversized outer layer a formal internal structure."
+        }
+      },
+      "breaks": [],
+      "run": 8
+    },
+    {
+      "photo": "grey_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Fashion-forward tailored dressing built around a cropped wool jacket, expansive pleated trousers, and a polished red leather carryall.",
+      "intent": "A considered, expressive tailored look for a gallery opening",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The short, broad jacket creates a clear horizontal break above the high-rise, full-cut trousers; the volume contrast is controlled rather than accidental."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Grey, white, and black establish a restrained neutral base, while the patterned tie and deep red bag provide concentrated, coherent accents."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket is intentionally roomy through the sleeves and torso, while the trousers are cut with substantial volume and drape; neither reads as merely undersized or oversized."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt collar, tie, jacket neckline, exposed belt detail, and trouser pleats remain legible as separate layers without competing for the same space."
+        }
+      },
+      "breaks": [],
+      "run": 9
+    },
+    {
+      "photo": "grey_fit",
+      "occasion": "a gallery opening",
+      "said": "how does this look",
+      "direction_read": "Creative tailored street dressing built around a cropped wool jacket, patterned tie, wide pleated trousers, and a statement leather bag.",
+      "intent": "A considered, expressive tailored look for a gallery opening.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The short, broad jacket creates a sharp horizontal stop above the high-volume trousers, while the trouser length and substantial footwear keep the lower half visually grounded."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Muted gray, white, and near-black provide a restrained base; the red-and-green tie and deep red bag add controlled, separated accents rather than competing across the outfit."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The jacket is intentionally boxy with dropped, full sleeves, and the trousers are intentionally very wide with clean pleats and a long drape; neither reads accidentally oversized."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The shirt collar and narrow patterned tie are cleanly framed by the jacket's open neckline, with the cropped hem exposing the belt area as a purposeful transition into the trousers."
+        }
+      },
+      "breaks": [],
+      "run": 10
+    },
+    {
+      "photo": "orange_fit",
+      "occasion": "a coffee run",
+      "said": "how's this",
+      "direction_read": "Creative casual styling built around a textured multicolor knit, exaggerated tailored volume, and worn leather accessories.",
+      "intent": "A creatively styled casual outfit for a coffee run.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The shorter, dense sweater establishes a decisive break above the high-waisted, full-length trousers, making the exaggerated width read intentional rather than unstructured."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The black trousers and shoes provide a dark anchor for the sweater's reds, ochres, and deep tones; the faded cream cap and brown leather bag add subdued earthy contrast without competing."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The sweater has controlled relaxed volume through the sleeves, while the trousers maintain a clean waist and broad drape through the leg; the long hems support the intentionally pooled silhouette."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is no conventional outer layer, but the crossbody bag sits cleanly over the knit and adds a functional diagonal line without obscuring its pattern."
+        }
+      },
+      "breaks": [],
+      "run": 1
+    },
+    {
+      "photo": "orange_fit",
+      "occasion": "a coffee run",
+      "said": "how's this",
+      "direction_read": "Creative, relaxed vintage-inflected casual built around a richly striped knit and exaggerated wide-leg tailoring.",
+      "intent": "A deliberately styled but relaxed coffee-run outfit.",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The compact sweater length creates a clear upper-to-lower contrast with the high-rise, very wide trousers; the dramatic hem pooling is deliberate but slightly obscures the trouser shape at the shoes."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The knit's saturated red, gold, purple, and charcoal striping is grounded effectively by black trousers and shoes, while the muted beige cap and brown bag add restrained contrast without competing."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The sweater has an easy, controlled drape, and the trousers are consistently voluminous through the leg; the trousers run slightly long, with fabric collecting over the footwear."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is no conventional outer layer, but the necklace, cap, and shoulder bag sit cleanly around the knit without interrupting its stripe pattern or neckline."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The wide trouser hems pool substantially over the shoes, softening the intended clean vertical line and partially concealing the footwear."
+        },
+        {
+          "mechanic": "proportion",
+          "severity": "minor",
+          "what": "The concentrated fabric at the hems makes the lower silhouette visually heavier than the compact sweater above."
+        }
+      ],
+      "run": 2
+    },
+    {
+      "photo": "orange_fit",
+      "occasion": "a coffee run",
+      "said": "how's this",
+      "direction_read": "Textured statement knit paired with high-waisted, extremely wide tailored trousers and restrained vintage-leaning accessories.",
+      "intent": "An expressive but practical daytime coffee-run outfit.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The sweater's waist-level finish establishes a clear top-to-trouser break, allowing the very wide, long trouser silhouette to read as deliberate rather than shapeless."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The dark trousers and shoes create a quiet base for the dense warm-color knit, while the cream cap and brown bag add softened neutral counterpoints."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The sweater has intentionally relaxed sleeves and body volume, while the trousers hold their architectural width cleanly through the leg; the hems sit close to the ground without visibly collapsing."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "Although there is no conventional outer layer, the compact sweater-to-high-waist transition is clean, and the shoulder bag sits outside the knit without disrupting its silhouette."
+        }
+      },
+      "breaks": [],
+      "run": 3
+    },
+    {
+      "photo": "orange_fit",
+      "occasion": "a coffee run",
+      "said": "how's this",
+      "direction_read": "Expressive creative-casual dressing built around a textured striped knit and exaggerated tailored volume.",
+      "intent": "An expressive, relaxed outfit for a coffee run.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The relatively compact sweater length provides a clear upper endpoint for the extremely wide, full-length trousers, making the volume contrast read deliberate rather than uncontained."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The black trousers and shoes create a stable dark base for the dense red, rust, yellow, and charcoal striping; the tan cap and brown bag extend the sweater's warmer tones."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The sweater has enough ease for its heavy knit texture, while the trousers are intentionally cut with substantial width and length; the soft break at the shoes supports the draped silhouette."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "A dark underlayer at the neckline gives the sweater a clean boundary, and the shoulder bag sits outside the knit without obscuring its central pattern."
+        }
+      },
+      "breaks": [],
+      "run": 4
+    },
+    {
+      "photo": "orange_fit",
+      "occasion": "a coffee run",
+      "said": "how's this",
+      "direction_read": "Relaxed creative streetwear built around a textured multicolor knit and exaggerated pleated trousers.",
+      "intent": "A visually expressive but relaxed outfit for everyday city wear, including a coffee run.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The shorter, broad sweater meets the high, very wide trousers at a clear waist break, making the intentional volume read as a complete silhouette rather than disconnected oversized pieces."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The black trousers and shoes provide a quiet base for the saturated knit, while the cream cap and worn brown bag pull out its lighter and warmer threads without competing."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The sweater has deliberate ease through the sleeves and body, and the trousers hold their generous shape cleanly through the upper leg before falling into a substantial hem drape."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The dark neckline beneath the sweater adds a restrained boundary at the collar, while the shoulder bag sits over the knit without obscuring its central pattern."
+        }
+      },
+      "breaks": [],
+      "run": 5
+    },
+    {
+      "photo": "orange_fit",
+      "occasion": "a coffee run",
+      "said": "how's this",
+      "direction_read": "Artful vintage-leaning casual built around a textured multicolor knit and exaggerated tailored trouser volume.",
+      "intent": "A distinctive but relaxed coffee-run outfit with intentional texture and volume.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The relatively compact sweater length gives the extremely wide, long trousers a clear starting point, so their volume reads deliberate rather than disconnected."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Black trousers and shoes create a stable neutral base, while the cream cap and brown bag connect naturally to the sweater's warm, muted yarn colors."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The sweater is relaxed with intentionally extended sleeves, and the trousers hold a consistent full silhouette through the leg without appearing accidentally oversized."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The dark collar beneath the knit gives a subtle edge at the neckline, and the shoulder bag sits cleanly without obscuring the sweater's central pattern."
+        }
+      },
+      "breaks": [],
+      "run": 6
+    },
+    {
+      "photo": "orange_fit",
+      "occasion": "a coffee run",
+      "said": "how's this",
+      "direction_read": "Relaxed creative streetwear built around a richly striped knit and exaggerated wide-leg tailoring.",
+      "intent": "A visually expressive but relaxed outfit for a coffee run.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The comparatively compact sweater creates a clear upper break against the very wide, long trousers, making the volume read deliberate rather than uniformly oversized."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The black trousers and shoes give the multicolor knit a stable dark base; the muted beige cap and brown bag add quieter earth tones without competing with the sweater."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The sweater has enough ease to retain its textured, relaxed character, while the trousers fall broadly and continuously with no visible pulling or constriction."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The dark crew-neck layer visible at the collar gives the sweater a clean boundary, and the crossbody bag sits outside the knit without obscuring its central pattern."
+        }
+      },
+      "breaks": [],
+      "run": 7
+    },
+    {
+      "photo": "orange_fit",
+      "occasion": "a coffee run",
+      "said": "how's this",
+      "direction_read": "Eclectic, texture-led casual tailoring with an oversized knit and exaggerated wide-leg trousers",
+      "intent": "A deliberately expressive but relaxed coffee-run outfit",
+      "mechanics": {
+        "proportion": {
+          "status": "minor",
+          "assessment": "The short, broad knit and high-waisted, very wide trousers create a deliberate top-to-bottom volume contrast. The trouser hems pool heavily over the shoes, adding drama but slightly obscuring the intended trouser line."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The black trousers and shoes create a stable dark base for the warm red, yellow, and purple knit, while the cream cap and brown bag introduce softer neutral contrast without competing."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The knit is intentionally relaxed and the trousers are cut with ample volume; both read as chosen silhouettes rather than accidental looseness. The trouser length is the only fit-related excess."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The visible dark neckline gives the knit a clean boundary, and the compact shoulder bag sits outside the sweater without interrupting its striped field too heavily."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "proportion",
+          "severity": "minor",
+          "what": "The extra trouser length pools substantially at the shoes, making the lower silhouette less cleanly defined."
+        }
+      ],
+      "run": 8
+    },
+    {
+      "photo": "orange_fit",
+      "occasion": "a coffee run",
+      "said": "how's this",
+      "direction_read": "Creative casual built around a richly striped knit, relaxed tailored trousers, and worn leather accessories.",
+      "intent": "A visually expressive but functional casual outfit for a coffee run.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The cropped-to-waist-length knit sets a clear horizontal break above the very wide, long trousers, making the intentional volume below feel anchored rather than random."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The knit\u2019s reds, mustard, blue, and dark tones are contained by black trousers and shoes; the brown leather bag and muted cap add grounded, compatible neutrals."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The sweater has controlled ease through the sleeves and torso, while the trousers are intentionally expansive with a clean high-waisted drape; the trouser hems sit very close to the ground but remain readable as a deliberate pooled-length silhouette."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "There is no clothing layer conflict: the shoulder bag strap crosses a comparatively flat knit and stays visually legible without disrupting the silhouette."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The extra-long wide trouser hems bunch at the shoes and approach ground contact, reducing the clarity of the trouser\u2019s intended clean drape."
+        }
+      ],
+      "run": 9
+    },
+    {
+      "photo": "orange_fit",
+      "occasion": "a coffee run",
+      "said": "how's this",
+      "direction_read": "Expressive textured casualwear built around a striped knit and dramatically wide tailored trousers",
+      "intent": "An expressive casual outfit for a coffee run",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The relatively compact knit and visible high trouser rise establish a clear upper-to-lower break, letting the exceptionally wide, long trouser silhouette read as deliberate volume."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The knit's warm red, ochre, and muted blue striping is anchored by the black trousers and shoes; the cream cap and brown bag act as restrained, compatible neutrals."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The sweater has a relaxed, slightly extended-sleeve fit that supports its soft knit character, while the trousers are intentionally full and maintain a coherent tailored drape."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The dark underlayer at the neckline gives the bright knit a defined edge, while the cap and crossbody bag add accessories without obscuring the sweater's pattern."
+        }
+      },
+      "breaks": [],
+      "run": 10
+    },
+    {
+      "photo": "tan_hoodie",
+      "occasion": "running errands",
+      "said": "does this work",
+      "direction_read": "Relaxed, neutral-toned casual layering with a hoodie over a collared shirt, wide trousers, and retro sneakers.",
+      "intent": "Comfortable, put-together casual dressing for running errands.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The roomy hoodie and full-cut trousers share a deliberately relaxed volume; the ribbed hoodie hem establishes a clear upper-to-lower break, while the sneaker profile keeps the trouser opening visually grounded."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Oatmeal, pale lavender, deep brown, and cream form a muted warm-neutral progression. The brown and cream sneaker panels repeat the trouser and hoodie tones without introducing an unrelated accent."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The hoodie has intentional ease through the shoulders, sleeves, and torso without looking strained, and the trousers maintain a broad, fluid line with enough length to meet the sneakers cleanly."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The small collar reveal is neat and legible beneath the hood opening, adding structure and a lighter contrast without creating excess bulk at the neckline."
+        }
+      },
+      "breaks": [],
+      "run": 1
+    },
+    {
+      "photo": "tan_hoodie",
+      "occasion": "running errands",
+      "said": "does this work",
+      "direction_read": "Relaxed elevated casual built from an oversized neutral hoodie, collared shirt detail, wide tailored trousers, and retro runners.",
+      "intent": "Comfortable, put-together running-errands outfit",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The hoodie\u2019s roomy, hip-skimming block is matched by the trousers\u2019 relaxed width, creating a deliberate full silhouette rather than competing volumes. The visible sneaker and relatively clean trouser break keep the lower half from reading overly pooled."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Warm heather beige, dark brown, off-white, and muted lavender form a subdued palette with enough tonal separation for each garment to remain distinct. The sneakers repeat the hoodie\u2019s light neutrals and the trousers\u2019 brown."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The dropped-shoulder hoodie has intentional ease, while the ribbed hem holds its shape at the hip. The trousers retain a clean drape through their wide leg, and the sneakers sit clearly beneath the hem."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The small lavender shirt collar gives the hoodie neckline a crisp, controlled layer without adding bulk or interrupting the relaxed outer silhouette."
+        }
+      },
+      "breaks": [],
+      "run": 2
+    },
+    {
+      "photo": "tan_hoodie",
+      "occasion": "running errands",
+      "said": "does this work",
+      "direction_read": "Relaxed smart-casual layering built around an oversized neutral hoodie, tailored wide-leg trousers, and retro trainers.",
+      "intent": "A comfortable, put-together running-errands outfit with understated tailored contrast.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The roomy hoodie and full-cut trousers share a deliberately relaxed scale, while the sweatshirt hem ends cleanly above the trouser rise rather than swallowing the trousers."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Oatmeal, pale lavender, dark brown, and cream-tan trainers form a muted warm-neutral sequence; the shirt adds a small, controlled cool-toned lift at the neckline."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The hoodie is intentionally oversized with dropped shoulders and substantial sleeves, while the trousers hold a clean, loose drape and break naturally near the trainers."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The crisp collar visible inside the soft hood introduces structure without crowding the neckline, and the hoodie remains the clear outer layer."
+        }
+      },
+      "breaks": [],
+      "run": 3
+    },
+    {
+      "photo": "tan_hoodie",
+      "occasion": "running errands",
+      "said": "does this work",
+      "direction_read": "relaxed, tonal smart-casual streetwear built around an oversized hoodie and wide trousers",
+      "intent": "comfortable but considered outfit for running errands",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The boxy, hip-length hoodie and full, straight-to-wide trousers create a deliberate relaxed silhouette, while the substantial sneakers provide a stable visual finish."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Soft warm greige, deep brown, pale lavender, and cream/olive sneaker panels stay within a muted, compatible range; the collar gives the upper half a light point of contrast."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The hoodie is intentionally roomy with dropped shoulders and a clean ribbed hem, and the trousers hold a generous drape without looking strained or accidentally oversized."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The small amount of lavender collar visible above the hoodie's neckline makes the shirt layer legible without adding bulk or competing with the hood."
+        }
+      },
+      "breaks": [],
+      "run": 4
+    },
+    {
+      "photo": "tan_hoodie",
+      "occasion": "running errands",
+      "said": "does this work",
+      "direction_read": "Relaxed elevated casual built around a heavyweight hoodie, tailored wide-leg trousers, and retro sneakers",
+      "intent": "Put-together, comfortable casual dressing for running errands",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The roomy hoodie and wide trousers create a deliberately relaxed silhouette, while the hoodie hem ends cleanly above the trouser volume rather than swallowing it."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Oatmeal, deep brown, off-white, and tan form a cohesive muted earth-tone palette; the pale lilac collar provides a subtle, controlled lift."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The hoodie has intentional ease through the shoulders, body, and sleeves, and the trousers retain a clean, substantial drape with enough length to meet the sneakers convincingly."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The small visible shirt collar gives the neckline definition without competing with the hoodie\u2019s large hood or adding excess bulk."
+        }
+      },
+      "breaks": [],
+      "run": 5
+    },
+    {
+      "photo": "tan_hoodie",
+      "occasion": "running errands",
+      "said": "does this work",
+      "direction_read": "Relaxed elevated-casual layering built around a roomy neutral hoodie, tailored wide-leg trousers, and retro-toned sneakers.",
+      "intent": "A comfortable, put-together running-errands outfit with soft tailoring.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The hoodie\u2019s broad, dropped-shoulder volume transitions cleanly into the equally relaxed, wide trouser shape; the hem stays high enough to keep the trouser rise and leg volume legible."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Warm heathered beige, deep brown, and cream form a coherent neutral range, while the pale lavender collar gives the neckline a quiet light accent rather than introducing a competing color story."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The sweatshirt is intentionally roomy with sleeves and hem that retain structure, while the trousers fall in a deliberately full, soft line without looking strained or accidentally oversized."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The small, crisp shirt collar is visible above the soft hood opening, adding definition at the neckline without bulk; no other layer competes with it."
+        }
+      },
+      "breaks": [],
+      "run": 6
+    },
+    {
+      "photo": "tan_hoodie",
+      "occasion": "running errands",
+      "said": "does this work",
+      "direction_read": "Relaxed casual layering with a collegiate shirt collar, wide trousers, and retro-toned sneakers.",
+      "intent": "Put-together casual dressing for running errands.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The relaxed hoodie and full, straight-to-wide trouser create a deliberate loose silhouette; the hoodie hem ends cleanly above the trouser volume rather than competing with it."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Warm oatmeal, pale lavender, deep brown, and cream-tan footwear form a muted, coherent earth-toned range. The sneakers repeat the upper neutrals and prevent the dark trousers from becoming visually isolated."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The hoodie is intentionally roomy through the shoulders, sleeves, and torso, while its ribbed cuffs and hem retain structure. The trousers have sufficient ease for the relaxed direction and fall cleanly into the sneakers."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The narrow shirt collar and small visible button-placket section give the hoodie neckline definition without adding bulk or creating a competing second hem."
+        }
+      },
+      "breaks": [],
+      "run": 7
+    },
+    {
+      "photo": "tan_hoodie",
+      "occasion": "running errands",
+      "said": "does this work",
+      "direction_read": "Relaxed elevated casual built around an oversized neutral hoodie, tailored wide trousers, and retro-toned sneakers.",
+      "intent": "A comfortable, considered running-errands outfit with casual streetwear proportions.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The roomy, slightly long hoodie is balanced by equally relaxed, wide trousers rather than competing with a narrow lower half. The visible sneaker and trouser break keep the silhouette grounded."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Heathered stone, pale lavender, deep brown, and cream form a quiet earth-neutral range. The sneaker repeats the light upper tones while its brown panels connect back to the trousers."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The dropped-shoulder hoodie is intentionally loose with sleeves and hem finishing cleanly, while the trousers have controlled volume and enough length to fall naturally over the sneakers."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The small, crisp collar visible above the hoodie adds definition at the neckline without creating bulk, and the hood sits cleanly around it."
+        }
+      },
+      "breaks": [],
+      "run": 8
+    },
+    {
+      "photo": "tan_hoodie",
+      "occasion": "running errands",
+      "said": "does this work",
+      "direction_read": "Relaxed smart-casual layering built around an oversized neutral hoodie, tailored wide trousers, and retro trainers.",
+      "intent": "Polished, comfortable casual dressing for running errands.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The roomy, hip-length hoodie and wide, full-length trousers establish a deliberate relaxed silhouette; the shoes remain visible enough to finish the line."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Oatmeal, pale lavender, chocolate brown, and cream/tan trainers form a cohesive muted palette, with the darker trousers providing needed visual grounding."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The hoodie is intentionally oversized with dropped shoulders and a substantial hem, while the trousers have a consistently loose, draping cut rather than appearing accidentally oversized."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The neat shirt collar is visible above the hoodie without adding bulk, giving the casual fleece layer a more considered finish."
+        }
+      },
+      "breaks": [],
+      "run": 9
+    },
+    {
+      "photo": "tan_hoodie",
+      "occasion": "running errands",
+      "said": "does this work",
+      "direction_read": "relaxed, polished casual built from a neutral oversized hoodie, collared-shirt layer, wide trousers, and retro trainers",
+      "intent": "put-together casual dressing for running errands",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The roomy hoodie and full, straight-to-wide trouser leg share a deliberate relaxed scale; the ribbed hoodie hem creates a clear transition above the trousers rather than letting the upper layer sprawl."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Warm oatmeal, chocolate brown, off-white, and subdued lavender form a soft, low-contrast palette. The trainers repeat the trouser and hoodie tones, making the footwear feel integrated."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The dropped-shoulder hoodie is intentionally roomy but retains shape through its cuffs and hem, while the trousers fall with enough width to look purposeful rather than strained or constricted."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The pale shirt collar is visible in a controlled, narrow band inside the hood opening, providing a crisp contrast and a more finished neckline without competing with the hoodie's bulk."
+        }
+      },
+      "breaks": [],
+      "run": 10
+    },
+    {
+      "photo": "flannel",
+      "occasion": "a night out",
+      "said": "how does this look",
+      "direction_read": "Rugged, Western-leaning creative casual built from a plaid shirt, distressed khaki trousers, worn boots, and heavily detailed brown leather accessories.",
+      "intent": "A visually expressive, rugged casual look for a night out.",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The fitted, tucked shirt establishes a defined waist break, while the slim tapered trousers continue into close-fitting boots without a bulky interruption."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Muted cream, taupe, and khaki form a cohesive low-contrast base, and the warm brown leather repeats across belt, boots, and bag to give it structure."
+        },
+        "fit": {
+          "status": "minor",
+          "assessment": "The shirt is intentionally close through the torso with sleeves pushed up, and the trousers are narrow through the leg; both read controlled, though the trouser fabric bunches noticeably at the lower leg."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open plaid shirt, pale undershirt, and long necklace create depth without adding a heavy outer layer; the necklace and open collar keep the upper section active."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "fit",
+          "severity": "minor",
+          "what": "The slim trousers stack and crease heavily around the calves and boot shafts, making the lower leg read less cleanly than the controlled upper half."
+        }
+      ],
+      "run": 1
+    },
+    {
+      "photo": "flannel",
+      "occasion": "a night out",
+      "said": "how does this look",
+      "direction_read": "rugged, bohemian-leaning casual with Western and travelwear details",
+      "intent": "a night out",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The fitted, tucked shirt establishes a clear waist break, while the slim distressed trousers taper cleanly into the boots. The vertical scarf line helps retain length through the torso."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Soft cream, stone, and faded khaki stay cohesive, with the warm cognac leather providing purposeful contrast. The muted plaid does not disrupt the restrained palette."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is close enough to remain structured despite rolled sleeves and an open neckline, and the trousers maintain a controlled narrow line without looking slack."
+        },
+        "layering": {
+          "status": "minor",
+          "assessment": "The open plaid shirt, undershirt, scarf, and layered necklaces create intentional texture, though the neck area is visually dense against the shirt's grid pattern."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "layering",
+          "severity": "minor",
+          "what": "The scarf, necklaces, open collar, and plaid all converge at the neckline, making that area busier than the otherwise controlled outfit."
+        }
+      ],
+      "run": 2
+    },
+    {
+      "photo": "flannel",
+      "occasion": "a night out",
+      "said": "how does this look",
+      "direction_read": "Rugged, runway-styled workwear with layered western and travel-worn details",
+      "intent": "A styled night-out look with rugged, expressive character",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The tucked shirt and defined belt establish a clear waist break, while the narrow distressed trousers taper cleanly into substantial boots. The oversized duffel functions as a deliberate statement accessory rather than disrupting the silhouette."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Warm khaki, ivory, taupe, and cognac leather stay within a cohesive earth-toned range. The rust belt provides definition without introducing a competing color story."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is close through the torso with rolled sleeves, and the trousers are slim with intentional stacking and abrasion. The deliberate creasing and wear support the rugged direction rather than reading as accidental looseness."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open plaid shirt, pale undershirt, loose neck scarf, belt, boots, and leather bag create substantial detail, but their shared muted palette keeps the layered construction legible."
+        }
+      },
+      "breaks": [],
+      "run": 3
+    },
+    {
+      "photo": "flannel",
+      "occasion": "a night out",
+      "said": "how does this look",
+      "direction_read": "Rugged, styled western-leaning casual with distressed utility details",
+      "intent": "A styled night-out look with rugged, fashion-led casual energy",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The close, tucked shirt establishes a firm waist break, while the narrow distressed trousers taper cleanly into the boots. The oversized bag is intentionally prominent but remains a secondary side-held accent."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The cream, stone, tan, and brown palette is tightly controlled, with the warm cognac leather providing definition against the pale plaid and trousers."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is fitted through the torso and deliberately rumpled at the sleeves, while the trousers retain a slim line with controlled stacking at the boot tops. The worn finishes read intentional rather than accidental."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open plaid shirt, exposed light undershirt, loose neckwear, and long pendant create depth without hiding the beltline. The neck area is busy but supports the intentionally embellished direction."
+        }
+      },
+      "breaks": [],
+      "run": 4
+    },
+    {
+      "photo": "flannel",
+      "occasion": "a night out",
+      "said": "how does this look",
+      "direction_read": "Rugged, deliberately weathered western-leaning casual with a runway-styled finish",
+      "intent": "A styled night-out look with rugged, fashion-led casual formality",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The fitted tucked shirt establishes a clear waist break, while the narrow, slightly stacked trousers continue into slim boots without introducing a competing volume."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The muted cream, stone, and gray plaid base is coherently warmed by the repeated cognac leather accents; the low-contrast palette lets texture and hardware provide the emphasis."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is intentionally close through the torso with sleeves pushed up, and the trousers hold a narrow, worn-in line with controlled bunching at the boot shafts."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open plaid shirt, visible light undershirt, loose neck scarf, and long necklace create depth without fully obscuring the shirt front, though the neck area is intentionally busy."
+        }
+      },
+      "breaks": [],
+      "run": 5
+    },
+    {
+      "photo": "flannel",
+      "occasion": "a night out",
+      "said": "how does this look",
+      "direction_read": "Rugged, deliberately distressed western-leaning casual with runway-styled accessories",
+      "intent": "A styled rugged-casual look for a night out",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The fitted, tucked shirt establishes a defined waist break, while the narrow distressed trousers taper cleanly into the boots. The large holdall is intentionally oversized enough to act as a visual counterweight rather than an incidental accessory."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The cream, sand, taupe, and weathered-brown palette is tightly controlled. The warm cognac leather belt, boots, and bag repeat across the outfit, while the shirt's muted plaid adds pattern without introducing a competing color family."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is closely shaped through the torso with sleeves rolled to a consistent point, and the trousers are slim with intentional bunching and abrasion. The fit supports the rugged, styled direction rather than reading accidentally worn-out."
+        },
+        "layering": {
+          "status": "minor",
+          "assessment": "The open plaid shirt, visible pale undershirt, loose neck scarf, and multiple long necklaces create a dense chest area, but the airy fabrics and restrained neutral tones keep the stack readable."
+        }
+      },
+      "breaks": [],
+      "run": 6
+    },
+    {
+      "photo": "flannel",
+      "occasion": "a night out",
+      "said": "how does this look",
+      "direction_read": "Rugged, distressed western-leaning casual with a runway-styled layered shirt treatment",
+      "intent": "A styled casual night-out look with deliberately weathered, rugged character",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The tucked shirt establishes a clear waist break, while the slim, stacked trouser leg continues cleanly into the boots. The bag is oversized relative to the narrow silhouette but functions as an intentional statement accessory."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "The faded cream, stone, and taupe base is held together by repeated warm cognac leather at the belt, boots, bag, and cord-like trim. The low-contrast plaid keeps the shirt integrated rather than visually competing."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is close through the torso with controlled sleeve rolls, and the trousers maintain a narrow line. The deliberate distressing and boot stacking create texture without obscuring the garment shapes."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open plaid shirt, visible light undershirt, long pendant/cord detail, and rolled sleeves create depth. The amount of neck and chest detailing is busy, but it is consistent with the intentionally embellished direction."
+        }
+      },
+      "breaks": [],
+      "run": 7
+    },
+    {
+      "photo": "flannel",
+      "occasion": "a night out",
+      "said": "how does this look",
+      "direction_read": "Rugged, runway-styled workwear with a sun-faded western/utility inflection",
+      "intent": "A fashion-led rugged look for a night out",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The fitted, tucked shirt establishes a defined waist, while the slim tapered trousers run cleanly into the boots. The large duffel adds deliberate visual weight without disrupting the clothing silhouette."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Muted cream, khaki, taupe, and brown stay within a controlled dusty-earth palette. The warm orange-brown belt and leather goods provide the strongest contrast and connect directly to the boots."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is closely shaped through the torso and sleeves, and the trousers are intentionally narrow and creased through the lower leg. The distressed fabric and wrinkling read as part of the treated, worn-in construction rather than accidental looseness."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open plaid shirt, pale undershirt, loose scarf-like neck layer, belt, and prominent leather accessories create a dense styled stack. It remains legible because each layer stays in the same faded neutral range."
+        }
+      },
+      "breaks": [],
+      "run": 8
+    },
+    {
+      "photo": "flannel",
+      "occasion": "a night out",
+      "said": "how does this look",
+      "direction_read": "Rugged, Western-leaning utilitarian casual with deliberately weathered materials and leather accents",
+      "intent": "A styled casual night-out look with rugged statement accessories",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The close, tucked shirt establishes a defined waist break, while the slim, stacked trousers taper cleanly into the boots. The large duffel is intentionally oversized but remains visually balanced by the substantial boots and belt."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Muted cream, stone, and grey plaid create a restrained base, and the cognac leather repeats across belt, boots, bag, and shirt trim. The warm leather accents give the pale outfit clear structure."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is fitted through the torso without visible pulling, and the rolled sleeves retain controlled volume. The trousers are narrow and intentionally creased and stacked at the ankle; their distressing reads designed rather than accidental."
+        },
+        "layering": {
+          "status": "working",
+          "assessment": "The open plaid shirt over a pale undershirt is light enough to preserve the relaxed intent, while the loose neckwear and leather cord details add depth without requiring another outer layer."
+        }
+      },
+      "breaks": [],
+      "run": 9
+    },
+    {
+      "photo": "flannel",
+      "occasion": "a night out",
+      "said": "how does this look",
+      "direction_read": "Rugged, styled workwear with western-leaning details and deliberately worn finishes",
+      "intent": "A visually expressive night-out look with a rugged, artisanal edge",
+      "mechanics": {
+        "proportion": {
+          "status": "working",
+          "assessment": "The fitted, tucked shirt establishes a defined waist break, while the slim distressed trousers taper cleanly into the boots. The large carryall adds intentional visual weight without obscuring the clothing silhouette."
+        },
+        "color": {
+          "status": "working",
+          "assessment": "Muted ivory, stone, taupe, and brown form a coherent warm-neutral palette. The rust-brown belt and leather accessories give the pale shirt-and-trouser combination needed contrast."
+        },
+        "fit": {
+          "status": "working",
+          "assessment": "The shirt is closely shaped through the torso with sleeves rolled to a controlled mid-forearm length, and the trousers are slim with deliberate stacking and distressing around the lower leg."
+        },
+        "layering": {
+          "status": "minor",
+          "assessment": "The open plaid shirt, light undershirt, and loosely draped neck scarf create depth, though the scarf, open collar, and chest pocket details make the upper torso notably busy."
+        }
+      },
+      "breaks": [
+        {
+          "mechanic": "layering",
+          "severity": "minor",
+          "what": "The loose neck scarf competes with the open plaid shirt, undershirt, visible necklace, and chest-pocket seams, concentrating several separate details at the neckline."
+        }
+      ],
+      "run": 10
+    }
+  ]
+}

@@ -267,6 +267,16 @@ async def _one(photo: str, occasion: str, said: str, user_id: str) -> dict:
         # away — no taste block, fix ranking, register or recognition value survives into any
         # dataset the project has. It is not missing from the system, it was missing from the record.
         "fit_block": verdict.get("fit_block"),
+        # ROUND 2 (#640): THE FULL MECHANICS BLOCK AND THE RAW BREAKS, not what the advisor block
+        # renders. Two reasons, and the first one is why "read it out of fork_msg_head" is not good
+        # enough: the renderer NAMES a working mechanic and drops its assessment, so a capture taken
+        # through the block cannot see a working -> non-working flip at all, and that flip is the
+        # thing that decides whether a break exists in the first place. Second, #640 rules severity
+        # is to be DERIVED from mechanics[m].status, which makes status the field the disposition
+        # now hangs on — recording it beside the severity it produces is what makes the r1 -> r2
+        # comparison a lookup instead of a regex over rendered prose.
+        "mechanics": (verdict.get("verdict_block") or {}).get("mechanics"),
+        "breaks": (verdict.get("verdict_block") or {}).get("breaks"),
         **_metrics(line, art.derived.disposition),
     }
 
