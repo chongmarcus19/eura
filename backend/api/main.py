@@ -216,6 +216,11 @@ async def lifespan(app: FastAPI):
                 # "this read was never voiced" — false on most of them, since the fork is primary.
                 # A wrong default is worse than a missing value because it will be believed.
                 "058_verdict_artifacts_adopted_nullable.sql",
+                # Board #616/#618: adopted -> read_narrated, and it finally gets a wirer.
+                # Merge 2's seam was going to set it; #610 ruled that seam out, so 058 left a
+                # column whose comment pointed at a seam that will not exist. TRUE = spoken as
+                # the rating, FALSE = a turn tried and it did not land, NULL = nobody asked.
+                "059_verdict_artifacts_read_narrated.sql",
             ]
 
             with db.get_connection() as conn:

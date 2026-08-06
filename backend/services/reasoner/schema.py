@@ -377,7 +377,13 @@ class VerdictArtifact:
     subject: SubjectBlock
     diet_audit: DietAudit
     derived: DerivedBlock
-    schema_version: str = "1.0"
+    # 1.1 — the adopted -> read_narrated rename (migration 059). Renaming a PERSISTED field is
+    # exactly what this column exists to mark: the four pre-existing rows stay stamped 1.0 and keep
+    # their `adopted` key, and #618 ruled to LEAVE them rather than rewrite their JSONB. With the
+    # stamp the difference is legible; without it a reader hitting two key names under one version
+    # has no way to tell which era a row is from — the same class of problem as a prompt_version
+    # that lies.
+    schema_version: str = "1.1"
     # WHO and WHICH PHOTO (board #584/#586). Both default None so every existing construction —
     # the offline harnesses, the negative control, taste_fit — is unchanged.
     #
@@ -391,18 +397,26 @@ class VerdictArtifact:
     frame_hash: str | None = None
     canonical: bool = True
     parent_artifact_id: str | None = None
-    # WAS THIS READ EVER SPOKEN TO THE USER? None = NOT YET KNOWN (board #588, migration 058).
+    # WAS THIS READ SPOKEN TO THE USER AS THE RATING? (board #616/#618, migration 059.)
     #
-    # Nothing sets it today: store_artifact is the only writer and the only value it has ever
-    # written is this default. As `False` that made every persisted row assert THE READ WAS NEVER
-    # VOICED — false on most of them, because the fork is the primary path and voices what it
-    # computes. Merge 2's delivery seam is where the real value gets set (True when the voice half
-    # is delivered, False when it is declined); until then the honest state is "we do not know".
+    # THE DEFINITION IS LOCKED AND IT IS NARROW:
+    #   True  = this verdict was voiced to the user as the rating.
+    #   False = a turn TRIED to voice it and it did not land (the narration failed, the photo was
+    #           superseded, or the fork declined it).
+    #   None  = nobody ever asked. No compatible turn came.
     #
-    # THE RULE, third instance after turn_index and prompt_version: A WRONG DEFAULT IS WORSE THAN A
-    # MISSING VALUE, BECAUSE IT WILL BE BELIEVED — and it is unfixable retroactively once rows
-    # accumulate under it, since nothing distinguishes "declined" from "never asked".
-    adopted: bool | None = None
+    # THREE STATES, THREE DIFFERENT FACTS, and #618 ruled they must not be collapsed. "Nobody asked"
+    # is the common case; folding it into False would make the True/False ratio a statement about a
+    # biased subset — only the turns that tried — which is the same flattery #588 refused when it
+    # insisted reads that LOST the frame race still get written.
+    #
+    # THE FOLLOW-UP PATH DOES NOT COUNT. render_followup_context renders a held read into later
+    # turns without narrating a verdict; that is USE, not narration. This column is a fact about one
+    # turn, not a usage counter, and widening it would quietly turn it into one.
+    #
+    # It was called `adopted` until #616 — a name that reads as "the user adopted a suggestion",
+    # which is a different question nobody was answering.
+    read_narrated: bool | None = None
     perception: PerceptionBlock | None = None
     verdict_block: VerdictBlock | None = None
     situation_block: SituationBlock | None = None  # §5c — occasion-fit, separate from the garment verdict

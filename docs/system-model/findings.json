@@ -418,18 +418,6 @@
     {
       "class": "derived-static",
       "severity": "write-only",
-      "title": "verdict_artifacts.adopted is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
-      "evidence": [
-        "services/reasoner/persistence.py:52"
-      ],
-      "subject": "verdict_artifacts.adopted",
-      "candidate_only": true,
-      "possible_arg_reads": []
-    },
-    {
-      "class": "derived-static",
-      "severity": "write-only",
       "title": "verdict_artifacts.canonical is written and never read",
       "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
@@ -501,6 +489,19 @@
         "services/reasoner/persistence.py:52"
       ],
       "subject": "verdict_artifacts.prompt_version",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "verdict_artifacts.read_narrated is written and never read",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/reasoner/persistence.py:52",
+        "services/reasoner/persistence.py:154"
+      ],
+      "subject": "verdict_artifacts.read_narrated",
       "candidate_only": true,
       "possible_arg_reads": []
     },

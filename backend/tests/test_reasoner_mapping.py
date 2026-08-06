@@ -207,4 +207,8 @@ def test_artifact_json_round_trip_and_forced_change_key():
     # JSON-serializable end to end (JSONB-ready).
     text = json.dumps(payload)
     assert '"disposition": "yes"' in text
-    assert payload["schema_version"] == "1.0"
+    # 1.1 since migration 059 renamed adopted -> read_narrated (board #616/#618). Renaming a
+    # PERSISTED field is exactly what this stamp exists to mark: the four pre-#059 rows keep
+    # their 1.0 stamp and their `adopted` key, so a reader can tell which era a row is from.
+    assert payload["schema_version"] == "1.1"
+    assert "read_narrated" in payload and "adopted" not in payload

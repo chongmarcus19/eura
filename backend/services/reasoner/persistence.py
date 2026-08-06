@@ -53,7 +53,7 @@ def store_artifact(artifact: VerdictArtifact, db: ClosetDatabase | None = None) 
             """
             INSERT INTO verdict_artifacts (
                 artifact_id, schema_version, session_id, turn_index, created_ts, endpoint,
-                canonical, parent_artifact_id, adopted, disposition,
+                canonical, parent_artifact_id, read_narrated, disposition,
                 prompt_version, user_id, frame_hash, artifact
             ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (artifact_id) DO NOTHING
@@ -67,7 +67,7 @@ def store_artifact(artifact: VerdictArtifact, db: ClosetDatabase | None = None) 
                 artifact.endpoint,
                 artifact.canonical,
                 artifact.parent_artifact_id,
-                artifact.adopted,
+                artifact.read_narrated,
                 artifact.derived.disposition,
                 _prompt_version(artifact),
                 artifact.user_id,
@@ -122,3 +122,42 @@ def read_artifacts(
         cursor = conn.cursor()
         cursor.execute(sql, tuple(params))
         return [row["artifact"] for row in cursor.fetchall()]
+
+
+def mark_read_narrated(artifact_id: str, narrated: bool, db: ClosetDatabase | None = None) -> None:
+    """Record whether this read was SPOKEN to the user as the rating (board #616/#618).
+
+    A SECOND TOUCH, AND IT HAS TO BE. store_artifact runs in _run_verdict_once — the PREWARM — which
+    is BEFORE anyone has decided whether to voice the read. Merge 2 would have moved the write onto
+    the delivery beat where the answer already exists, which is why #588 could say "wire it in merge
+    2" and mean one field; #610 ruled that seam out, so the write and the decision are on different
+    beats and the answer arrives after the row.
+
+    NOT by moving the write later, which is the tempting simplification and is wrong: #588
+    deliberately writes reads that LOST the frame race, because recording only the reads that won
+    "would give us a corpus that flatters the pipeline". Deferring the insert until narration would
+    reintroduce exactly that.
+
+    Same posture as store_artifact and for the same reason — a column added for observability must
+    never be able to cost a user their coaching turn:
+      * PK-keyed UPDATE, so it is a single index lookup on artifact_id (the primary key).
+      * NEVER RAISES. Callers are on the voice path.
+      * WARNING on failure, not debug (#588): a persistent failure here silently drops the signal
+        while every turn still looks healthy.
+
+    Idempotent-by-nature: the same artifact narrated once and marked twice lands the same value.
+    """
+    try:
+        db = db or ClosetDatabase()
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE verdict_artifacts SET read_narrated = %s WHERE artifact_id = %s",
+                (narrated, artifact_id),
+            )
+    except Exception as e:  # observability must never break a turn
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "[REASONER_PERSIST] read_narrated not recorded for %s: %s: %s", artifact_id, type(e).__name__, e
+        )

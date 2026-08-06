@@ -166,6 +166,37 @@ def _persist_verdict_artifact(art, pending: list | None = None) -> None:
         pending.append(task)
 
 
+def _mark_read_narrated(verdict: dict | None, narrated: bool, pending: list | None = None) -> None:
+    """Record on the artifact whether this read was SPOKEN as the rating (board #616/#618).
+
+    Fire-and-forget, isolated, never raises — the same posture as _persist_verdict_artifact and for
+    the same reason: a column added for observability must never cost a user their coaching turn.
+
+    NO ARTIFACT ID, NO MARK. A turn with no held verdict (prod narration with the fork off, or a
+    verdict that never landed) has nothing to record against, and NULL is the honest state for it:
+    "nobody asked" is a real third value here, not a missing one (#618).
+    """
+    artifact_id = (verdict or {}).get("artifact_id") if isinstance(verdict, dict) else None
+    if not artifact_id:
+        return
+
+    async def _write() -> None:
+        try:
+            from services.reasoner import mark_read_narrated
+
+            await asyncio.to_thread(mark_read_narrated, artifact_id, narrated)
+        except Exception as e:
+            logger.warning("[REASONER_PERSIST] read_narrated not recorded: %s: %s", type(e).__name__, e)
+
+    try:
+        task = asyncio.create_task(_write())
+    except RuntimeError:  # no running loop (sync harness) — never fatal
+        logger.debug("[REASONER_PERSIST] no event loop; read_narrated not recorded")
+        return
+    if pending is not None:
+        pending.append(task)
+
+
 def _situational_context(history: list | None, utterance: str = "") -> list[str]:
     """(e) board #476 item 4 — the recent USER turns for the SITUATION layer, oldest first.
 
@@ -701,12 +732,18 @@ class RatingHandlersMixin:
             disposition = ((verdict.get("derived") or {}).get("disposition") or "").strip().lower()
             if disposition not in ("yes", "almost", "no"):
                 # malformed — the narrator would refuse it too
+                _mark_read_narrated(verdict, False, getattr(self, "_pending_bg_tasks", None))
                 return self._fork_ready(False, "malformed", f"disposition={disposition!r}")
             if not _verdict_matches_frame(self.state.get_verdict_frame_hash(), self._frame_hash()):
+                # A turn ASKED and this read could not serve it — an honest False, not a NULL.
+                # not_ready and fork_off are deliberately NOT marked: not_ready has no stored
+                # artifact to mark yet, and fork_off is a steady state rather than an event (#617).
+                _mark_read_narrated(verdict, False, getattr(self, "_pending_bg_tasks", None))
                 return self._fork_ready(False, "frame_mismatch", "verdict is for a superseded photo")
             want = occasion if occasion_known else None
             got = (verdict.get("subject") or {}).get("occasion")
             if got != want:
+                _mark_read_narrated(verdict, False, getattr(self, "_pending_bg_tasks", None))
                 return self._fork_ready(False, "occasion_mismatch", f"verdict_for={got!r} turn_wants={want!r}")
             return self._fork_ready(True, "yes", "fork narrates this turn")
         except Exception:
@@ -1039,6 +1076,11 @@ class RatingHandlersMixin:
                 # caller starts a fresh run for the new frame instead of finding a stuck flag and
                 # silently skipping the head-start on exactly the beat the outfit changed.
                 logger.info(f"[REASONER_PREWARM] stage={stage} | no_verdict=frame_superseded_mid_run")
+                # TERMINAL: a newer photo landed, so this read will never be voiced. That is one of
+                # the honest False cases #618 named — the row was written on purpose (#588 keeps the
+                # reads that LOST the race, so the corpus does not flatter the pipeline), and this
+                # is what stops it sitting at NULL forever pretending nobody asked.
+                _mark_read_narrated(artifact_to_dict(art), False, getattr(self, "_pending_bg_tasks", None))
                 return False
             # Stamp the photo's fingerprint alongside the verdict (board #484 Q1) so the narrator can
             # refuse it for a different photo. `fh` is this frame's hash, computed above for the c2
@@ -1646,7 +1688,21 @@ class RatingHandlersMixin:
             )
             narrated = (result.get("response", "") if isinstance(result, dict) else str(result)).strip().strip('"')
             if not narrated or len(narrated) < 10:
+                # THE FORK MESSAGE WAS USED AND THE READ STILL WAS NOT SPOKEN (board #617 finding 2).
+                # _last_narration_used_fork is set BEFORE the model call, so keying read_narrated on
+                # it alone would mark True on exactly the turns where the user heard "give me
+                # another second on that one". The fallback is an honest False.
+                _mark_read_narrated(coaching_ctx.get("verdict"), False, getattr(self, "_pending_bg_tasks", None))
                 return self._rating_narration_fallback(base_response)
+            # SPOKEN. The ONE mark point, and it is here rather than in _narrate_from_fork_verdict
+            # (#617 finding 1): the fork branch lives in THIS function, and THREE call sites reach
+            # it — _narrate_from_stashed_rating, _narrate_from_fork_verdict and the main
+            # rate/analyze path. Marking in the function named for the fork would have recorded
+            # False-or-NULL for reads voiced through the other two, and the ratio would have read as
+            # more pipeline waste than there is.
+            _mark_read_narrated(
+                coaching_ctx.get("verdict"), self._last_narration_used_fork, getattr(self, "_pending_bg_tasks", None)
+            )
             return narrated
         except Exception as e:
             logger.warning(f"Rating coaching narration failed, using template fallback: {e}")

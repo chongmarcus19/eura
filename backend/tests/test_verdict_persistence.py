@@ -194,8 +194,9 @@ def test_no_event_loop_is_survivable(monkeypatch):
     rh._persist_verdict_artifact(_artifact(), None)  # no loop, no pending list, no raise
 
 
-def test_adopted_is_unknown_until_something_actually_knows():
-    """Board #588, migration 058. `adopted` answers "was this read ever SPOKEN to the user?" and
+def test_read_narrated_is_unknown_until_something_actually_knows():
+    """Board #588/#618, migrations 058+059. `read_narrated` answers "was this read SPOKEN to the user
+    as the rating?" and
     nothing sets it yet — the delivery seam that will is merge 2's.
 
     As a `False` default it was not a placeholder, it was an ASSERTION: every persisted row claimed
@@ -208,11 +209,11 @@ def test_adopted_is_unknown_until_something_actually_knows():
     production wrote false rows for a day. A test is what makes a ruling survive the next session.
     """
     art = _artifact()
-    assert art.adopted is None, "a value nobody has set must be absent, not False"
+    assert art.read_narrated is None, "a value nobody has set must be absent, not False"
 
     from services.reasoner.schema import artifact_to_dict
 
-    assert artifact_to_dict(art)["adopted"] is None
+    assert artifact_to_dict(art)["read_narrated"] is None
 
     captured: dict = {}
 
@@ -222,7 +223,7 @@ def test_adopted_is_unknown_until_something_actually_knows():
             # list is the contract, and a positional assert would survive a reorder while silently
             # checking a different column.
             cols = [c.strip() for c in sql.split("(", 1)[1].split(")", 1)[0].split(",")]
-            captured["adopted"] = params[cols.index("adopted")]
+            captured["read_narrated"] = params[cols.index("read_narrated")]
 
     class _Conn:
         def cursor(self):
@@ -241,11 +242,11 @@ def test_adopted_is_unknown_until_something_actually_knows():
     from services.reasoner.persistence import store_artifact
 
     store_artifact(art, db=_DB())
-    assert captured["adopted"] is None, "NULL reaches the column, not False"
+    assert captured["read_narrated"] is None, "NULL reaches the column, not False"
 
     # And the seam CAN still say either thing once it knows — the field is tri-state, not disabled.
-    assert _artifact(adopted=True).adopted is True
-    assert _artifact(adopted=False).adopted is False
+    assert _artifact(read_narrated=True).read_narrated is True
+    assert _artifact(read_narrated=False).read_narrated is False
 
 
 def test_the_turn_index_is_the_real_one_when_a_turn_is_in_flight(monkeypatch):

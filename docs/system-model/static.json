@@ -2,7 +2,7 @@
   "counts": {
     "tables": 32,
     "columns": 336,
-    "files_parsed": 680
+    "files_parsed": 697
   },
   "schema": {
     "users": {
@@ -484,7 +484,6 @@
     },
     "verdict_artifacts": {
       "columns": [
-        "adopted",
         "artifact",
         "artifact_id",
         "canonical",
@@ -494,6 +493,7 @@
         "frame_hash",
         "parent_artifact_id",
         "prompt_version",
+        "read_narrated",
         "schema_version",
         "session_id",
         "turn_index",
@@ -638,7 +638,7 @@
         "api/models.py:72",
         "api/models.py:199",
         "scripts/seed_test_data.py:89",
-        "scripts/user_journey_harness.py:84"
+        "scripts/user_journey_harness.py:83"
       ],
       "readers": [
         "api/models.py:72",
@@ -758,7 +758,7 @@
         "api/models.py:199",
         "eura_mcp/profiles.py:192",
         "scripts/seed_test_data.py:89",
-        "scripts/user_journey_harness.py:84",
+        "scripts/user_journey_harness.py:83",
         "services/visual_qa_service.py:142"
       ],
       "readers": [
@@ -858,13 +858,13 @@
       "writers": [
         "api/models.py:687",
         "eura_mcp/profiles.py:217",
-        "scripts/phase_a_taste_identity_test.py:288",
+        "scripts/phase_a_taste_identity_test.py:286",
         "services/memory/distillation_service.py:318",
         "services/visual_qa_service.py:165"
       ],
       "readers": [
-        "scripts/user_journey_harness.py:138",
-        "scripts/user_journey_harness.py:142",
+        "scripts/user_journey_harness.py:137",
+        "scripts/user_journey_harness.py:141",
         "services/memory/distillation_service.py:308",
         "services/memory/distillation_service.py:315",
         "services/memory/session_memory.py:127",
@@ -952,9 +952,9 @@
         "api/models.py:72",
         "api/models.py:199",
         "eura_mcp/profiles.py:192",
-        "scripts/phase_a_taste_identity_test.py:288",
+        "scripts/phase_a_taste_identity_test.py:286",
         "scripts/seed_test_data.py:89",
-        "scripts/user_journey_harness.py:84",
+        "scripts/user_journey_harness.py:83",
         "services/storage/closet_db.py:168",
         "services/visual_qa_service.py:142"
       ],
@@ -1190,7 +1190,7 @@
       "star_only_in": [],
       "writers": [
         "eura_mcp/profiles.py:207",
-        "scripts/phase_a_taste_identity_test.py:288",
+        "scripts/phase_a_taste_identity_test.py:286",
         "services/storage/closet_db.py:936",
         "services/visual_qa_service.py:161"
       ],
@@ -1274,8 +1274,8 @@
         "api/models.py:72",
         "api/models.py:199",
         "eura_mcp/profiles.py:192",
-        "scripts/phase_a_taste_identity_test.py:288",
-        "scripts/user_journey_harness.py:84",
+        "scripts/phase_a_taste_identity_test.py:286",
+        "scripts/user_journey_harness.py:83",
         "services/visual_qa_service.py:142"
       ],
       "readers": [
@@ -1312,8 +1312,8 @@
         "eura_mcp/profiles.py:217",
         "eura_mcp/profiles.py:331",
         "eura_mcp/profiles.py:420",
-        "scripts/phase_a_taste_identity_test.py:288",
-        "scripts/phase_a_taste_identity_test.py:344",
+        "scripts/phase_a_taste_identity_test.py:286",
+        "scripts/phase_a_taste_identity_test.py:342",
         "scripts/populate_db_from_images.py:86",
         "scripts/reasoner_blind_ab.py:200",
         "scripts/reasoner_breakfloor_probe.py:63",
@@ -1338,9 +1338,9 @@
         "scripts/test_collage_quality.py:220",
         "scripts/test_inspo_routes.py:65",
         "scripts/test_outfit_candidates.py:353",
-        "scripts/user_journey_harness.py:74",
-        "scripts/user_journey_harness.py:84",
-        "scripts/user_journey_harness.py:138",
+        "scripts/user_journey_harness.py:73",
+        "scripts/user_journey_harness.py:83",
+        "scripts/user_journey_harness.py:137",
         "services/memory/distillation_service.py:308",
         "services/memory/distillation_service.py:318",
         "services/memory/session_memory.py:57",
@@ -1416,7 +1416,7 @@
       ],
       "writers": [
         "eura_mcp/profiles.py:276",
-        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1347",
         "services/storage/closet_db.py:1414"
@@ -1518,7 +1518,7 @@
       ],
       "writers": [
         "eura_mcp/profiles.py:276",
-        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/phase_a_taste_identity_test.py:318",
         "services/storage/closet_db.py:1414"
       ],
       "readers": [
@@ -1936,7 +1936,7 @@
       "writers": [
         "eura_mcp/profiles.py:261",
         "eura_mcp/profiles.py:276",
-        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/phase_a_taste_identity_test.py:318",
         "services/memory/conversational_entry_service.py:229",
         "services/storage/closet_db.py:1414"
       ],
@@ -2029,7 +2029,7 @@
         "controller/handlers/closet_handlers.py:230",
         "controller/handlers/closet_handlers.py:234",
         "eura_mcp/profiles.py:276",
-        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/phase_a_taste_identity_test.py:318",
         "services/storage/closet_db.py:1414",
         "services/storage/closet_db.py:2070"
       ],
@@ -2108,7 +2108,7 @@
       ],
       "writers": [
         "eura_mcp/profiles.py:276",
-        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1414"
       ],
@@ -2240,7 +2240,7 @@
       "star_only_in": [],
       "writers": [
         "eura_mcp/profiles.py:276",
-        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "scripts/update_mock_closet_aesthetics.py:335",
         "services/storage/closet_db.py:1347",
@@ -2363,14 +2363,14 @@
       ],
       "writers": [
         "eura_mcp/profiles.py:276",
-        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/phase_a_taste_identity_test.py:318",
         "services/storage/closet_db.py:1414"
       ],
       "readers": [
         "controller/taste_context.py:818",
         "eura_mcp/profiles.py:246",
         "eura_mcp/profiles.py:261",
-        "scripts/phase_a_taste_identity_test.py:314",
+        "scripts/phase_a_taste_identity_test.py:312",
         "services/memory/conversational_entry_service.py:217",
         "services/memory/session_memory.py:86",
         "services/reasoner/retriever.py:47",
@@ -2446,7 +2446,7 @@
       "writers": [
         "eura_mcp/profiles.py:276",
         "scripts/backfill_semantic_enrichment.py:116",
-        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1347",
         "services/storage/closet_db.py:1414"
@@ -2574,7 +2574,7 @@
       "star_only_in": [],
       "writers": [
         "eura_mcp/profiles.py:276",
-        "scripts/phase_a_taste_identity_test.py:320",
+        "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1347",
         "services/storage/closet_db.py:1414"
@@ -2591,7 +2591,7 @@
         "scripts/backfill_semantic_enrichment.py:173",
         "scripts/backfill_semantic_enrichment.py:187",
         "scripts/find_clothing_items.py:26",
-        "scripts/phase_a_taste_identity_test.py:314",
+        "scripts/phase_a_taste_identity_test.py:312",
         "scripts/seed_test_data.py:721",
         "scripts/test_outfit_candidates.py:218",
         "scripts/update_mock_closet_aesthetics.py:335",
@@ -6495,7 +6495,7 @@
         "services/memory/distillation_service.py:268"
       ],
       "readers": [
-        "scripts/user_journey_harness.py:120"
+        "scripts/user_journey_harness.py:119"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -6519,7 +6519,7 @@
       "readers": [
         "controller/taste_context.py:787",
         "controller/taste_context.py:871",
-        "scripts/user_journey_harness.py:120",
+        "scripts/user_journey_harness.py:119",
         "services/closet/profile.py:388",
         "services/memory/session_memory.py:67"
       ],
@@ -6560,7 +6560,7 @@
         "services/memory/distillation_service.py:268"
       ],
       "readers": [
-        "scripts/user_journey_harness.py:120"
+        "scripts/user_journey_harness.py:119"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -6585,7 +6585,7 @@
       ],
       "readers": [
         "controller/taste_context.py:787",
-        "scripts/user_journey_harness.py:120"
+        "scripts/user_journey_harness.py:119"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -6610,7 +6610,7 @@
       ],
       "readers": [
         "controller/taste_context.py:787",
-        "scripts/user_journey_harness.py:120"
+        "scripts/user_journey_harness.py:119"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -6635,7 +6635,7 @@
       ],
       "readers": [
         "controller/taste_context.py:787",
-        "scripts/user_journey_harness.py:120"
+        "scripts/user_journey_harness.py:119"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -6662,7 +6662,7 @@
       "readers": [
         "controller/taste_context.py:787",
         "controller/taste_context.py:871",
-        "scripts/user_journey_harness.py:120",
+        "scripts/user_journey_harness.py:119",
         "services/closet/profile.py:388"
       ],
       "select_star": [
@@ -6711,7 +6711,7 @@
       ],
       "readers": [
         "controller/taste_context.py:871",
-        "scripts/user_journey_harness.py:120",
+        "scripts/user_journey_harness.py:119",
         "services/memory/distillation_service.py:268"
       ],
       "select_star": [
@@ -6739,7 +6739,7 @@
       "readers": [
         "controller/taste_context.py:787",
         "controller/taste_context.py:871",
-        "scripts/user_journey_harness.py:120",
+        "scripts/user_journey_harness.py:119",
         "services/closet/profile.py:388"
       ],
       "select_star": [
@@ -6794,7 +6794,7 @@
       ],
       "readers": [
         "controller/taste_context.py:787",
-        "scripts/user_journey_harness.py:120"
+        "scripts/user_journey_harness.py:119"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -6823,7 +6823,7 @@
         "scripts/retag_and_seed.py:118",
         "scripts/retag_and_seed.py:373",
         "scripts/retag_and_seed.py:383",
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/mart_cache/gap_mapper.py:85"
       ],
       "select_star": [
@@ -6845,7 +6845,7 @@
       "readers": [
         "scripts/retag_and_seed.py:84",
         "scripts/retag_and_seed.py:96",
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/outfit_candidates/discovery.py:154",
         "services/product_library/products.py:122"
       ],
@@ -6874,7 +6874,7 @@
       "readers": [
         "scripts/retag_and_seed.py:373",
         "scripts/retag_and_seed.py:383",
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/mart_cache/gap_mapper.py:85",
         "services/outfit_candidates/discovery.py:154"
       ],
@@ -6896,7 +6896,7 @@
       ],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/outfit_candidates/discovery.py:154"
       ],
       "select_star": [
@@ -6918,8 +6918,8 @@
       "readers": [
         "scripts/retag_and_seed.py:118",
         "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_persona_outfits.py:158",
-        "scripts/test_persona_outfits.py:219",
+        "scripts/test_persona_outfits.py:156",
+        "scripts/test_persona_outfits.py:217",
         "services/mart_cache/gap_mapper.py:85",
         "services/outfit_candidates/collage_render.py:67",
         "services/outfit_candidates/collage_render.py:129",
@@ -6943,7 +6943,7 @@
       ],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/outfit_candidates/discovery.py:154"
       ],
       "select_star": [
@@ -6968,7 +6968,7 @@
         "scripts/test_gemini_flatlay.py:86",
         "scripts/test_inspo_routes.py:121",
         "scripts/test_outfit_candidates.py:181",
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/product_library/products.py:206"
       ],
       "select_star": [
@@ -6989,7 +6989,7 @@
       ],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/outfit_candidates/discovery.py:154"
       ],
       "select_star": [
@@ -7015,8 +7015,8 @@
       "readers": [
         "scripts/retag_and_seed.py:373",
         "scripts/test_gemini_flatlay.py:86",
-        "scripts/test_persona_outfits.py:158",
-        "scripts/test_persona_outfits.py:219",
+        "scripts/test_persona_outfits.py:156",
+        "scripts/test_persona_outfits.py:217",
         "services/mart_cache/gap_mapper.py:85",
         "services/outfit_candidates/collage_render.py:67",
         "services/outfit_candidates/collage_render.py:119"
@@ -7066,8 +7066,8 @@
         "scripts/test_inspo_routes.py:197",
         "scripts/test_outfit_candidates.py:181",
         "scripts/test_outfit_candidates.py:324",
-        "scripts/test_persona_outfits.py:158",
-        "scripts/test_persona_outfits.py:219",
+        "scripts/test_persona_outfits.py:156",
+        "scripts/test_persona_outfits.py:217",
         "services/mart_cache/pipeline.py:140",
         "services/mart_cache/pipeline.py:268",
         "services/outfit_candidates/collage_render.py:67",
@@ -7095,7 +7095,7 @@
       "writers": [],
       "readers": [
         "scripts/test_outfit_candidates.py:181",
-        "scripts/test_persona_outfits.py:158"
+        "scripts/test_persona_outfits.py:156"
       ],
       "select_star": [
         "scripts/retag_and_seed.py",
@@ -7116,7 +7116,7 @@
       "writers": [],
       "readers": [
         "scripts/retag_and_seed.py:118",
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/outfit_candidates/collage_render.py:67",
         "services/outfit_candidates/collage_render.py:123",
         "services/outfit_candidates/discovery.py:154"
@@ -7190,7 +7190,7 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/outfit_candidates/discovery.py:154",
         "services/product_library/products.py:122"
       ],
@@ -7216,9 +7216,9 @@
         "scripts/retag_and_seed.py:118",
         "scripts/test_gemini_flatlay.py:86",
         "scripts/test_outfit_candidates.py:181",
-        "scripts/test_persona_outfits.py:158",
-        "scripts/test_persona_outfits.py:219",
-        "scripts/test_persona_outfits.py:229",
+        "scripts/test_persona_outfits.py:156",
+        "scripts/test_persona_outfits.py:217",
+        "scripts/test_persona_outfits.py:227",
         "services/outfit_candidates/discovery.py:154",
         "services/product_library/products.py:122"
       ],
@@ -7240,7 +7240,7 @@
       ],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/outfit_candidates/discovery.py:154"
       ],
       "select_star": [
@@ -7295,7 +7295,7 @@
         "scripts/test_gemini_flatlay.py:86",
         "scripts/test_inspo_routes.py:121",
         "scripts/test_outfit_candidates.py:181",
-        "scripts/test_persona_outfits.py:158"
+        "scripts/test_persona_outfits.py:156"
       ],
       "select_star": [
         "scripts/retag_and_seed.py",
@@ -7315,7 +7315,7 @@
       ],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/outfit_candidates/discovery.py:154"
       ],
       "select_star": [
@@ -7336,7 +7336,7 @@
       ],
       "writers": [],
       "readers": [
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/outfit_candidates/collage_render.py:67",
         "services/outfit_candidates/collage_render.py:130",
         "services/outfit_candidates/discovery.py:154"
@@ -7394,7 +7394,7 @@
         "services/product_library/products.py:102"
       ],
       "readers": [
-        "scripts/test_persona_outfits.py:158",
+        "scripts/test_persona_outfits.py:156",
         "services/outfit_candidates/discovery.py:154",
         "services/product_library/products.py:122"
       ],
@@ -7918,20 +7918,6 @@
         "tests/test_shopify_local_index.py"
       ]
     },
-    "verdict_artifacts.adopted": {
-      "table": "verdict_artifacts",
-      "verdict": "write_only",
-      "written_by": [
-        "other"
-      ],
-      "read_by": [],
-      "star_only_in": [],
-      "writers": [
-        "services/reasoner/persistence.py:52"
-      ],
-      "readers": [],
-      "select_star": []
-    },
     "verdict_artifacts.artifact": {
       "table": "verdict_artifacts",
       "verdict": "live",
@@ -7965,7 +7951,8 @@
         "services/reasoner/persistence.py:52"
       ],
       "readers": [
-        "services/reasoner/persistence.py:52"
+        "services/reasoner/persistence.py:52",
+        "services/reasoner/persistence.py:154"
       ],
       "select_star": []
     },
@@ -8067,6 +8054,21 @@
       "star_only_in": [],
       "writers": [
         "services/reasoner/persistence.py:52"
+      ],
+      "readers": [],
+      "select_star": []
+    },
+    "verdict_artifacts.read_narrated": {
+      "table": "verdict_artifacts",
+      "verdict": "write_only",
+      "written_by": [
+        "other"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/reasoner/persistence.py:52",
+        "services/reasoner/persistence.py:154"
       ],
       "readers": [],
       "select_star": []
