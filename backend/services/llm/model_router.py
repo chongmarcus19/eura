@@ -135,6 +135,24 @@ async def call_openai_adaptive(create_fn, **kwargs):
     raise last_exc  # pragma: no cover - four distinct rejections in a row
 
 
+def reasoning_tokens_from(usage: object) -> int:
+    """Reasoning tokens out of an OpenAI-shaped usage object. 0 when the model emits none.
+
+    THE BLIND SPOT THIS CLOSES (board #621, measured on 5 photos). completion_tokens is NOT all
+    emitted text on a reasoning model: gpt-5.6-terra spends a MEDIAN 21% of THE READ's completion
+    on reasoning, and 46% on one photo. Nothing recorded it, so "THE READ is generation-bound at
+    ~1000 tokens" was true and half legible -- and the invisible half is exactly the half no
+    emit-contract change can reach, which is what the #610 trimming investigation turned on.
+
+    HERE rather than in either caller, for the reason the provider table above is here: the
+    reasoner's own transports and PersonaClient both need it, they sit on opposite sides of the
+    llm/reasoner boundary, and a second copy would drift the first time a provider renamed the
+    field. services.llm must not import services.reasoner, so this is the shared floor.
+    """
+    details = getattr(usage, "completion_tokens_details", None)
+    return int(getattr(details, "reasoning_tokens", 0) or 0)
+
+
 # ---------------------------------------------------------------------------
 # Task → model mapping
 #

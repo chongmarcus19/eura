@@ -350,6 +350,18 @@ class PhaseRun:
     # inventing a measurement that was never taken; leaving a bare 0 would read as "free", which is
     # the same lie in the other direction. Defaulted, so every existing construction still works.
     merged_into: str | None = None
+    # HOW MUCH OF tokens_out WAS THINKING RATHER THAN EMITTING (board #621).
+    #
+    # tokens_out is the provider's completion count, and on a reasoning model that is NOT all
+    # emitted text. Measured on THE READ over five photos: gpt-5.6-terra spends a MEDIAN 21% of its
+    # completion on reasoning tokens, and 46% on one of them. Nothing recorded that, so the standing
+    # claim "THE READ is generation-bound at ~1000 tokens" was true and only half legible — and the
+    # invisible half is exactly the half no emit-contract change can reach, which is the finding the
+    # #610 output-trimming investigation turned on.
+    #
+    # 0 is honest on every non-reasoning path (Anthropic here has no extended thinking enabled), and
+    # defaulted so every existing construction, harness and persisted row still works unchanged.
+    reasoning_tokens: int = 0
 
 
 # ---------------------------------------------------------------------------

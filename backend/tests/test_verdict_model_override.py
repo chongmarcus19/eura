@@ -96,11 +96,11 @@ def _capture(monkeypatch):
 
     async def fake_anthropic(system, user, image_bytes, model):
         seen.update(provider="anthropic", model=model)
-        return _GOOD, 1234, 11, 22
+        return _GOOD, 1234, 11, 22, 0
 
     async def fake_openai(system, user, image_bytes, model):
         seen.update(provider="openai", model=model)
-        return _GOOD, 4321, 33, 44
+        return _GOOD, 4321, 33, 44, 7
 
     monkeypatch.setattr(phases, "_verdict_via_anthropic", fake_anthropic)
     monkeypatch.setattr(phases, "_verdict_via_openai", fake_openai)
@@ -144,7 +144,7 @@ def test_the_json_contract_is_enforced_IDENTICALLY_on_both_providers(monkeypatch
     import asyncio
 
     async def bad(system, user, image_bytes, model):
-        return '{"nothing": "useful"}', 10, 1, 1
+        return '{"nothing": "useful"}', 10, 1, 1, 0
 
     monkeypatch.setattr(phases, "_verdict_via_anthropic", bad)
     monkeypatch.setattr(phases, "_verdict_via_openai", bad)
@@ -161,7 +161,7 @@ def test_an_empty_response_says_it_ran_out_of_tokens(monkeypatch):
     import asyncio
 
     async def empty(system, user, image_bytes, model):
-        return "", 10, 1, 1
+        return "", 10, 1, 1, 40
 
     monkeypatch.setattr(phases, "_verdict_via_openai", empty)
     with pytest.raises(phases.ReasonerError) as e:

@@ -52,7 +52,7 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
-from services.llm.model_router import PROVIDERS, call_openai_adaptive, get_route
+from services.llm.model_router import PROVIDERS, call_openai_adaptive, get_route, reasoning_tokens_from
 from services.llm.model_router import provider_for_model as _provider_for_model
 from services.observability import turn_record
 
@@ -491,9 +491,33 @@ class PersonaClient:
             f"model={model or self.model} | resp_chars={len(content)} | "
             f"finish={finish_reason} | latency_ms={self.last_call_ms:.0f}"
         )
-        # No cache telemetry on the OpenAI-compatible providers — prompt caching
-        # is the anthropic branch's mechanism. Absent keys, not zeroed ones, so a
-        # reader can tell "no cache on this provider" from "cache missed".
+        # TOKEN COUNTS ON THE OPENAI-COMPATIBLE PATH — board #621/#623.
+        #
+        # This branch returned NO usage at all, and the consequence was measured rather than
+        # theorised: THE TASTE has run on gpt-5.6-terra since the #553 flip, reads its counts out of
+        # this dict, and has therefore recorded tokens_in=0, tokens_out=0 on EVERY PhaseRun since.
+        # `phase_runs` is described in its own docstring as "the cost graph for free" — for one of
+        # the four phases it has been a row of zeroes, and a zero reads as free rather than as
+        # unmeasured. Verified live: PhaseRun(phase='fit', model='gpt-5.6-terra', tokens_in=0,
+        # tokens_out=0) on a real fit call.
+        #
+        # THE CACHE KEYS STAY ABSENT, DELIBERATELY. Prompt caching is the anthropic branch's
+        # mechanism, and the original note here is right that absent keys let a reader tell "no
+        # cache on this provider" from "cache missed". Reporting cache_read=0 would be the same
+        # wrong-default mistake #588 named, one layer over. So: the token counts we DO have, and no
+        # invented ones.
+        usage = getattr(response, "usage", None)
+        usage_info = (
+            {
+                "input": int(getattr(usage, "prompt_tokens", 0) or 0),
+                "output": int(getattr(usage, "completion_tokens", 0) or 0),
+                # A reasoning model spends part of its completion thinking. On THE TASTE that share
+                # is invisible without this, exactly as it was on THE READ (#621).
+                "reasoning": reasoning_tokens_from(usage),
+            }
+            if usage is not None
+            else None
+        )
         turn_record.record_llm_call(
             {
                 "provider": self.provider,
@@ -502,9 +526,11 @@ class PersonaClient:
                 "latency_ms": round(self.last_call_ms, 1),
                 "finish_reason": finish_reason,
                 "resp_chars": len(content),
+                **({"input_tok": usage_info["input"], "output_tok": usage_info["output"]} if usage_info else {}),
+                **({"reasoning_tok": usage_info["reasoning"]} if usage_info and usage_info["reasoning"] else {}),
             }
         )
-        return self._parse_text_or_json(content, finish_reason, cache_info=None)
+        return self._parse_text_or_json(content, finish_reason, cache_info=usage_info)
 
     @staticmethod
     def _parse_text_or_json(

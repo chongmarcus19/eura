@@ -150,7 +150,7 @@ def _fake_transport(monkeypatch, payload: str, *, record: dict | None = None):
     async def fake(system, user, image_bytes, model):
         if record is not None:
             record.update(system=system, user=user, image=image_bytes, model=model)
-        return payload, 1234, 500, 200
+        return payload, 1234, 500, 200, 60
 
     monkeypatch.setattr(phases_mod, "_verdict_via_anthropic", fake)
     monkeypatch.setattr(phases_mod, "_verdict_via_openai", fake)
@@ -297,7 +297,7 @@ def test_the_read_still_honours_its_own_text_only_flag(monkeypatch):
 
     async def fake(system, user, image_bytes, model):
         record["image"] = image_bytes
-        return json.dumps({"verdict": {"judgment": "j"}, "mechanics": {}}), 10, 1, 1
+        return json.dumps({"verdict": {"judgment": "j"}, "mechanics": {}}), 10, 1, 1, 0
 
     monkeypatch.setattr(phases_mod, "_verdict_via_anthropic", fake)
     monkeypatch.setattr(phases_mod, "_verdict_via_openai", fake)

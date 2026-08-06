@@ -21,7 +21,7 @@ from services.llm import async_call_with_retry, get_openai_client
 
 # ONE model->provider table, shared with THE TASTE's override (board #549). Two copies would drift
 # the first time a model family shipped.
-from services.llm.model_router import call_openai_adaptive, provider_for_model
+from services.llm.model_router import call_openai_adaptive, provider_for_model, reasoning_tokens_from
 from services.llm.persona_client import PersonaClient
 
 from .config import (
@@ -121,12 +121,15 @@ async def run_perception(image_bytes: bytes, subject: SubjectBlock) -> tuple[dic
         latency_ms=latency_ms,
         tokens_in=int(getattr(usage, "prompt_tokens", 0) or 0),
         tokens_out=int(getattr(usage, "completion_tokens", 0) or 0),
+        reasoning_tokens=reasoning_tokens_from(usage),
     )
     return perception, run
 
 
-async def _verdict_via_anthropic(system: str, user: str, image_bytes: bytes, model: str) -> tuple[str, int, int, int]:
-    """Anthropic multimodal. Returns (text, latency_ms, tokens_in, tokens_out).
+async def _verdict_via_anthropic(
+    system: str, user: str, image_bytes: bytes, model: str
+) -> tuple[str, int, int, int, int]:
+    """Anthropic multimodal. Returns (text, latency_ms, tokens_in, tokens_out, reasoning_tokens).
 
     The image is attached whenever image_bytes is non-empty. VERDICT_SEES_IMAGE is applied by
     call_verdict_llm, its owner, rather than here (board #571): this helper now also serves the
@@ -163,10 +166,19 @@ async def _verdict_via_anthropic(system: str, user: str, image_bytes: bytes, mod
     latency_ms = int((time.monotonic() - t0) * 1000)
     text = "".join(getattr(b, "text", "") or "" for b in resp.content if getattr(b, "type", "") == "text")
     usage = getattr(resp, "usage", None)
-    return text, latency_ms, int(getattr(usage, "input_tokens", 0) or 0), int(getattr(usage, "output_tokens", 0) or 0)
+    # 0 reasoning tokens, and that is a FACT about this path rather than a placeholder: Anthropic
+    # extended thinking is not enabled here, so there are none to report. The OpenAI twin returns a
+    # real number, and both return the same arity so no caller has to know which provider ran.
+    return (
+        text,
+        latency_ms,
+        int(getattr(usage, "input_tokens", 0) or 0),
+        int(getattr(usage, "output_tokens", 0) or 0),
+        0,
+    )
 
 
-async def _verdict_via_openai(system: str, user: str, image_bytes: bytes, model: str) -> tuple[str, int, int, int]:
+async def _verdict_via_openai(system: str, user: str, image_bytes: bytes, model: str) -> tuple[str, int, int, int, int]:
     """OpenAI-compatible multimodal — the same shape run_perception already uses for gpt-4o.
 
     The image is built here rather than through OpenAIClient._build_vision_messages because that
@@ -213,6 +225,7 @@ async def _verdict_via_openai(system: str, user: str, image_bytes: bytes, model:
         latency_ms,
         int(getattr(usage, "prompt_tokens", 0) or 0),
         int(getattr(usage, "completion_tokens", 0) or 0),
+        reasoning_tokens_from(usage),
     )
 
 
@@ -249,9 +262,11 @@ async def call_verdict_llm(
     image_bytes = image_bytes if VERDICT_SEES_IMAGE else b""
 
     if provider == "anthropic":
-        text, latency_ms, tokens_in, tokens_out = await _verdict_via_anthropic(system, user, image_bytes, model)
+        text, latency_ms, tokens_in, tokens_out, reasoning = await _verdict_via_anthropic(
+            system, user, image_bytes, model
+        )
     else:
-        text, latency_ms, tokens_in, tokens_out = await _verdict_via_openai(system, user, image_bytes, model)
+        text, latency_ms, tokens_in, tokens_out, reasoning = await _verdict_via_openai(system, user, image_bytes, model)
 
     try:
         verdict_block = _parse_json(text)
@@ -271,6 +286,7 @@ async def call_verdict_llm(
         latency_ms=latency_ms,
         tokens_in=tokens_in,
         tokens_out=tokens_out,
+        reasoning_tokens=reasoning,
     )
     return verdict_block, run
 
@@ -351,6 +367,7 @@ async def _call_fit(system: str, user: str, model: str | None = None) -> tuple[d
         latency_ms=latency_ms,
         tokens_in=int(cache.get("input", 0) or 0),
         tokens_out=int(cache.get("output", 0) or 0),
+        reasoning_tokens=int(cache.get("reasoning", 0) or 0),
     )
     return fit_block, phase_run
 
@@ -445,9 +462,9 @@ async def run_floor(
     # image_bytes=b"" — the transport attaches nothing, so this is text-only by construction rather
     # than by a flag someone could flip.
     if provider == "anthropic":
-        text, latency_ms, tokens_in, tokens_out = await _verdict_via_anthropic(system, user, b"", model)
+        text, latency_ms, tokens_in, tokens_out, reasoning = await _verdict_via_anthropic(system, user, b"", model)
     else:
-        text, latency_ms, tokens_in, tokens_out = await _verdict_via_openai(system, user, b"", model)
+        text, latency_ms, tokens_in, tokens_out, reasoning = await _verdict_via_openai(system, user, b"", model)
 
     try:
         payload = _parse_json(text)
@@ -515,6 +532,7 @@ async def run_floor(
         latency_ms=latency_ms,
         tokens_in=tokens_in,
         tokens_out=tokens_out,
+        reasoning_tokens=reasoning,
         merged_into="floor",
     )
     return floor, run
@@ -573,9 +591,11 @@ async def run_observation_room(
     model = model or OBSERVATION_ROOM_MODEL
     provider = provider_for_model(model)
     if provider == "anthropic":
-        text, latency_ms, tokens_in, tokens_out = await _verdict_via_anthropic(system, user, image_bytes, model)
+        text, latency_ms, tokens_in, tokens_out, reasoning = await _verdict_via_anthropic(
+            system, user, image_bytes, model
+        )
     else:
-        text, latency_ms, tokens_in, tokens_out = await _verdict_via_openai(system, user, image_bytes, model)
+        text, latency_ms, tokens_in, tokens_out, reasoning = await _verdict_via_openai(system, user, image_bytes, model)
 
     try:
         payload = _parse_json(text)
@@ -630,6 +650,7 @@ async def run_observation_room(
         latency_ms=latency_ms,
         tokens_in=tokens_in,
         tokens_out=tokens_out,
+        reasoning_tokens=reasoning,
         merged_into="observation+room" if room is not None else None,
     )
     return observation, room, checks, run
@@ -675,6 +696,7 @@ async def run_situation(
         latency_ms=latency_ms,
         tokens_in=int(cache.get("input", 0) or 0),
         tokens_out=int(cache.get("output", 0) or 0),
+        reasoning_tokens=int(cache.get("reasoning", 0) or 0),
     )
     return block, phase_run
 
