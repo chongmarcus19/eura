@@ -347,7 +347,10 @@ def build_verdict_prompt(
         '  "occasion_read": str,                  // descriptive "where it belongs"\n'
         f"{'' if EURA_READ_OCCASION_BLIND else chr(32) * 2 + chr(34) + 'occasion_floor' + chr(34) + ': { ... as instructed above ... },' + chr(10)}"
         '  "breaks": [{"id": str, "mechanic": "proportion|color|fit|layering", '
-        '"what": str, "severity": "minor|major"}],   // GARMENT breaks only; [] means nothing significant\n'
+        '"what": str, "severity": "minor|major"}],   // GARMENT breaks only; [] means nothing '
+        "significant. severity is NOT a free choice: it FOLLOWS the status of the mechanic this "
+        'break names — a "minor" mechanic gives a "minor" break, a "broken" mechanic gives a '
+        '"major" one. If they disagree, the status is the one you meant.\n'
         '  "mechanical_why": str,                 // ONE SENTENCE, 30 WORDS MAX — this field is the '
         "one exception to hard rule 5's no-word-cap; it is a single causal clause a stylist would "
         "say out loud, not an assessment. The PHYSICAL mechanism behind this "
@@ -357,7 +360,70 @@ def build_verdict_prompt(
         '  "verdict": {"judgment": str}\n'
         "}\n"
         "aesthetic values MUST be drawn from the vocab list; put anything else in aesthetic_note. "
-        "Do NOT include a disposition field anywhere."
+        "Do NOT include a disposition field anywhere.\n\n"
+        # THE STATUS CRITERION (board #639 -> #642 -> #644 -> #647 FAILED -> #648 -> #654).
+        #
+        # WHY IT EXISTS. `working|minor|broken` shipped with NO definition in either prompt half, and
+        # the label rode on a verb: across 20 captured breaks "softening" came back minor 10 of 10 and
+        # "weakening" major 1 of 1. Break severity is the ONLY lever that can demote a `yes` on an
+        # occasion-appropriate outfit, so an undefined word decided what the user hears — the same
+        # photo, occasion and profile returned yes twice and almost once.
+        #
+        # THE FIRST ATTEMPT FAILED AND THIS IS THE SECOND. #644's criterion anchored `broken` on
+        # direction_read. Over 40 runs it scored PERFECTLY on its primary metric — 0 boundary
+        # instability, 0 majors — BY MAKING THE BOUNDARY UNREACHABLE: `working` went 8% -> 75% on the
+        # mechanic carrying the only real defect in the set, and more than half of runs emitted no
+        # break at all. THE ANCHOR ABSORBED THE DEFECT. direction_read reads "deliberately dramatic
+        # proportions", so hems pooling over the shoe EXECUTE that direction, so the mechanic is
+        # working. A direction defined as deliberate excess makes excess compliant.
+        #
+        # SO SEVERITY IS NOW PHYSICAL AND INTENT PLAYS NO PART IN IT (#648). The descriptors name
+        # failures NO INTENT PRODUCES, and the closing line bans the reasoning that broke the last
+        # version. THE MIRROR RISK IS OVER-CALLING — Eura declaring deliberate volume broken, which
+        # reads as not understanding the aesthetic — so:
+        #   - MARCUS RULED on kango_fit: hems at ground level on a deliberate wide leg are DRAPE.
+        #     "Fabric merely reaching the floor is drape, not damage" is HIS ruling in the instrument,
+        #     and it killed the first draft of this descriptor, which said "reaching the ground".
+        #   - #654 tightened the second draft: "dragging as he moves" CANNOT BE SEEN IN A STILL and
+        #     asks the model to infer motion. Inference is exactly where the last criterion went
+        #     wrong. Grounded in what is in the frame instead: folded under the heel, caught beneath
+        #     the shoe, bunched behind the foot.
+        #   - A DROPPED SHOULDER IS DELIBERATE CONSTRUCTION and is named as a NON-failure. It is not
+        #     reworded narrowly on purpose: "a seam below the shoulder on a garment otherwise cut
+        #     close" requires judging whether the cut was intended, which the closing guard bans.
+        #
+        # THE LIST IS CLOSED ("ONLY these count") rather than illustrative. An open list is a concept
+        # wearing a list's clothing and gets reasoned around the same way #644's did. The cost is that
+        # a genuine failure outside the three grades minor; that is the safer direction to be wrong in
+        # and the list widens from evidence, not from anticipation.
+        #
+        # PLACEMENT IS A CORRECTNESS CHOICE, NOT A STYLE ONE. It is in the USER block because
+        # negative_control.py WRAPS this user prompt but SWAPS the system prompt — a criterion in the
+        # system half would reach the shipping arm only, leaving the null-taste control on the
+        # undefined enum and silently making the two arms incomparable on exactly the field under
+        # study. It sits AFTER the closing brace because prose spliced between two field lines invites
+        # the model to emit the prose as a field.
+        "HOW TO SET `status` — all four mechanics, the same test:\n"
+        '  "working" - the mechanic is executing. If the mechanic is not present in the outfit at all '
+        "(no layers to judge, no added colour to balance), SAY SO IN THE ASSESSMENT rather than "
+        'grading it "working" — absent and correct are not the same answer.\n'
+        '  "minor"   - something is off enough that you would name it, but the garments are still '
+        "doing their job as garments.\n"
+        '  "broken"  - A PHYSICAL GARMENT FAILURE. Not a styling opinion, not a matter of taste, and '
+        "not a question of whether it was deliberate. ONLY these count:\n"
+        "      - fabric folded under the heel, caught beneath the shoe, or bunched behind the foot; "
+        "or visibly soiled, worn or frayed from contact with the ground\n"
+        "      - visible strain: pulling across a closure, gaping between buttons, seams under "
+        "tension, a fastening that will not sit closed\n"
+        "      - a garment not staying where it is worn without being held in place\n"
+        "    VOLUME, LENGTH AND LOOSENESS ARE CHOICES AND ARE NEVER BROKEN BY THEMSELVES. Wide is not "
+        "broken. Long is not broken. Oversized is not broken. Cropped is not broken. A dropped "
+        "shoulder is not broken. FABRIC THAT MERELY REACHES THE FLOOR IS DRAPE, NOT DAMAGE. What "
+        "makes any of them broken is one of the physical failures above and nothing else: trousers "
+        'that are merely long, or that pool over the shoe, are "minor"; trousers folded under the '
+        'heel are "broken".\n'
+        "    IF YOU FIND YOURSELF WEIGHING WHETHER IT WAS DELIBERATE, IT IS NOT BROKEN. Broken is a "
+        "fact about the fabric, and a fact does not depend on what was intended."
     )
     return VERDICT_SYSTEM, user
 
