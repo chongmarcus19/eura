@@ -15,8 +15,13 @@ THE ROOM, NOT THE WHOLE PIPELINE. THE READ is 60-65% of the wall clock and is ou
 recalibration (#591 §7), so skipping it makes the matrix ~4s a case instead of ~15s and measures
 exactly the layer under test.
 
+ROUND 1 (board #636 addition): one field, observation. See _one. Patterns 4 and 12 from the #628
+review are ROOM-side, and without OBSERVATION's own garment list and framing there is no yardstick
+to check a bridge against — so grading them would have needed a third instrumentation round.
+
 Run:  python -m scripts.room_matrix --label main_before
       python -m scripts.room_matrix --label floor_after
+      python -m scripts.room_matrix --label r1 --runs 3
       python -m scripts.room_matrix --compare main_before floor_after
 """
 
@@ -102,6 +107,7 @@ async def _one(photo: str, occasion: str, weather: str | None, said: list[str]) 
         kwargs["floor"] = floor
 
     res = await phases.run_observation_room(_load(photo), subject, **kwargs)
+    observation = res[0] or {}
     room = res[1] or {}
     checks = res[2] if len(res) > 3 else []
 
@@ -138,6 +144,25 @@ async def _one(photo: str, occasion: str, weather: str | None, said: list[str]) 
         "bridge": room.get("bridge", ""),
         "context_used": room.get("context_used", ""),
         "floor": None if floor is None else [s.bucket for s in floor.plausible],
+        # ROUND 1, ROOM SIDE (board #636 addition). ONE FIELD: what OBSERVATION actually saw.
+        #
+        # It has always been res[0] and has always been thrown away, and every ROOM-side finding in
+        # the #628 review needed it. THE ROOM is merged with OBSERVATION, so this is the same call's
+        # own record of the frame — which makes it the right yardstick for the bridge:
+        #   - pattern 4 (the canned "great for a casual/beachy spot" bridge on a leather bomber):
+        #     does the bridge name a garment or a setting OBSERVATION recorded? That is the
+        #     workstream B constraint, and it needs the garment list to be checkable at all.
+        #   - pattern 9 (footwear recommended on a photo cropped at mid-thigh): framing already
+        #     carries full_body_visible and occluded[]. If OBSERVATION said the feet are not in the
+        #     frame and the bridge still swaps the shoes, that is no longer an inference from
+        #     looking at the JPEG — it is two fields of the same row contradicting each other.
+        # Stored raw. Deriving a verdict here would bake this round's reading into next round's data.
+        "observation_garments": [
+            {"role": g.get("role"), "description": g.get("description"), "colors": g.get("colors")}
+            for g in (observation.get("garments") or [])
+            if isinstance(g, dict)
+        ],
+        "observation_framing": observation.get("framing"),
     }
 
 
