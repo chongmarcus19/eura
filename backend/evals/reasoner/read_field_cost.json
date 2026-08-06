@@ -1,0 +1,433 @@
+[
+  {
+    "photo": "biz_casul",
+    "occasion": "a business casual office",
+    "latency_ms": 12108,
+    "tokens_out_reported": 441,
+    "tokens_out_measured": 391,
+    "field_tokens": {
+      "direction_read": 24,
+      "aesthetic": 7,
+      "aesthetic_note": 14,
+      "intent": 10,
+      "whats_carrying_it": 18,
+      "mechanics": 169,
+      "occasion_read": 24,
+      "occasion_floor": 22,
+      "breaks": 1,
+      "mechanical_why": 25,
+      "verdict": 21
+    },
+    "aesthetic_note_present": true,
+    "aesthetic_note_tokens": 14,
+    "mechanics_working": [
+      "proportion",
+      "color",
+      "fit",
+      "layering"
+    ],
+    "mechanics_non_working": [],
+    "working_assessment_tokens_discarded": 115,
+    "mechanics_assessment_words": [
+      24,
+      24,
+      26,
+      16
+    ],
+    "mechanics_mean_words": 22.5,
+    "breaks_emitted": 0,
+    "breaks_dropped_before_coaching": 0,
+    "dropped_break_tokens": 0,
+    "cap_truncations": [],
+    "raw": {
+      "direction_read": "Clean, restrained office tailoring built from a white dress shirt, navy tailored trousers, and dark leather loafers.",
+      "aesthetic": [
+        "classic",
+        "minimalist"
+      ],
+      "aesthetic_note": "A pared-back business-casual uniform with formal tailoring cues.",
+      "intent": "Polished business-casual office dressing",
+      "whats_carrying_it": "The crisp white shirt and deep navy trouser pairing, which establishes a clear tailored foundation.",
+      "mechanics": {
+        "proportion": {
+          "assessment": "The shirt is neatly tucked into a defined trouser waist, and the slim, full-length trouser line ends cleanly at the loafers without excessive stacking.",
+          "status": "working"
+        },
+        "color": {
+          "assessment": "The sharp white-and-navy contrast is controlled and professional, while the dark brown loafers provide a subdued tonal transition rather than introducing a competing color.",
+          "status": "working"
+        },
+        "fit": {
+          "assessment": "The shirt sits cleanly through the collar, shoulders, sleeves, and torso; the trousers are tailored with a narrow but smooth leg and a tidy seat-to-hem line.",
+          "status": "working"
+        },
+        "layering": {
+          "assessment": "There are no added layers to manage; the shirt functions successfully as the complete upper-half element.",
+          "status": "working"
+        }
+      },
+      "occasion_read": "Appropriate for a conventional business-casual office, client-facing office day, meeting, or smart professional setting.",
+      "occasion_floor": {
+        "resolved": "pass",
+        "for_occasion": "a business casual office",
+        "conditional": null
+      },
+      "breaks": [],
+      "mechanical_why": "The tucked white shirt creates a crisp waist break, while the navy trousers run in an uninterrupted narrow line into dark loafers.",
+      "verdict": {
+        "judgment": "A cohesive and mechanically clean execution of restrained business-casual tailoring."
+      }
+    }
+  },
+  {
+    "photo": "kango_fit",
+    "occasion": "a gallery opening",
+    "latency_ms": 12312,
+    "tokens_out_reported": 693,
+    "tokens_out_measured": 492,
+    "field_tokens": {
+      "direction_read": 23,
+      "aesthetic": 12,
+      "aesthetic_note": 37,
+      "intent": 9,
+      "whats_carrying_it": 21,
+      "mechanics": 172,
+      "occasion_read": 21,
+      "occasion_floor": 21,
+      "breaks": 58,
+      "mechanical_why": 25,
+      "verdict": 36
+    },
+    "aesthetic_note_present": true,
+    "aesthetic_note_tokens": 37,
+    "mechanics_working": [
+      "color",
+      "fit",
+      "layering"
+    ],
+    "mechanics_non_working": [
+      "proportion"
+    ],
+    "working_assessment_tokens_discarded": 84,
+    "mechanics_assessment_words": [
+      30,
+      23,
+      22,
+      24
+    ],
+    "mechanics_mean_words": 24.8,
+    "breaks_emitted": 1,
+    "breaks_dropped_before_coaching": 0,
+    "dropped_break_tokens": 0,
+    "cap_truncations": [],
+    "raw": {
+      "direction_read": "maximalist vintage-luxe street tailoring with leather, fur texture, and hip-hop-inflected accessories",
+      "aesthetic": [
+        "creative",
+        "fashion-forward",
+        "streetwear"
+      ],
+      "aesthetic_note": "The look uses early-2000s luxury references: a patterned flat cap, embellished leather shirt, oversized chain-handled monogram bag, and intentionally dramatic trouser length.",
+      "intent": "a statement-making, polished gallery-opening look",
+      "whats_carrying_it": "The coordinated brown leather-and-fur outer layer, which establishes the outfit's luxurious, textural premise.",
+      "mechanics": {
+        "proportion": {
+          "assessment": "The compact, tucked upper half gives the wide trousers a deliberate contrast, but the heavy pooling at the hems makes the lower line less clean and partially conceals the footwear.",
+          "status": "minor"
+        },
+        "color": {
+          "assessment": "Warm browns, taupe, cream, and dark chocolate stay tightly related, while the white shirt provides a crisp light break beneath the darker layers.",
+          "status": "working"
+        },
+        "fit": {
+          "assessment": "The shirt, tie, leather layer, and trousers each hold their intended shape; the trousers are deliberately oversized rather than appearing accidentally loose.",
+          "status": "working"
+        },
+        "layering": {
+          "assessment": "The collar and tie retain visibility under the open leather layer, and the contrasting fur panel adds dimension without introducing a disconnected color family.",
+          "status": "working"
+        }
+      },
+      "occasion_read": "A fashion-conscious opening, art-event reception, nightlife-adjacent creative gathering, or luxury retail event.",
+      "occasion_floor": {
+        "resolved": "pass",
+        "for_occasion": "a gallery opening",
+        "conditional": null
+      },
+      "breaks": [
+        {
+          "id": "trouser-hem-pooling",
+          "mechanic": "proportion",
+          "what": "The trouser hems bunch substantially over the shoes, creating a dense, less-defined finish at the bottom of the outfit.",
+          "severity": "minor"
+        }
+      ],
+      "mechanical_why": "The tucked shirt and visible belt set a compact waist break, while the long wide trouser hems collapse over the shoes.",
+      "verdict": {
+        "judgment": "Strongly executed maximalist creative tailoring with cohesive material and color logic; the only meaningful mechanical loss is the excessive trouser break at the hem."
+      }
+    }
+  },
+  {
+    "photo": "80s_fit",
+    "occasion": "a concert with friends",
+    "latency_ms": 8688,
+    "tokens_out_reported": 572,
+    "tokens_out_measured": 517,
+    "field_tokens": {
+      "direction_read": 28,
+      "aesthetic": 12,
+      "aesthetic_note": 40,
+      "intent": 17,
+      "whats_carrying_it": 20,
+      "mechanics": 226,
+      "occasion_read": 25,
+      "occasion_floor": 22,
+      "breaks": 1,
+      "mechanical_why": 26,
+      "verdict": 43
+    },
+    "aesthetic_note_present": true,
+    "aesthetic_note_tokens": 40,
+    "mechanics_working": [
+      "proportion",
+      "color",
+      "fit",
+      "layering"
+    ],
+    "mechanics_non_working": [],
+    "working_assessment_tokens_discarded": 172,
+    "mechanics_assessment_words": [
+      37,
+      36,
+      40,
+      34
+    ],
+    "mechanics_mean_words": 36.8,
+    "breaks_emitted": 0,
+    "breaks_dropped_before_coaching": 0,
+    "dropped_break_tokens": 0,
+    "cap_truncations": [
+      {
+        "field": "mechanics.proportion.assessment",
+        "chars": 242,
+        "cap": 200
+      },
+      {
+        "field": "mechanics.color.assessment",
+        "chars": 236,
+        "cap": 200
+      },
+      {
+        "field": "mechanics.fit.assessment",
+        "chars": 226,
+        "cap": 200
+      },
+      {
+        "field": "mechanics.layering.assessment",
+        "chars": 202,
+        "cap": 200
+      }
+    ],
+    "raw": {
+      "direction_read": "Retro hip-hop streetwear built around a graphic color-blocked bomber, high-waisted red trousers, and oversized gold jewelry.",
+      "aesthetic": [
+        "streetwear",
+        "creative",
+        "fashion-forward"
+      ],
+      "aesthetic_note": "The styling draws strongly on late-1980s/early-1990s hip-hop visual codes, including the medallion chain, color-blocked jacket, sharp trousers, and dark sunglasses.",
+      "intent": "A deliberately high-visibility retro streetwear look for social nightlife or a concert setting.",
+      "whats_carrying_it": "The multicolored bomber jacket, which establishes the outfit's era, palette, and graphic energy.",
+      "mechanics": {
+        "proportion": {
+          "assessment": "The short bomber ends cleanly at the trouser waist, while the high-rise, straight trousers create one long uninterrupted lower line. The substantial chain fills the open black shirt front without making the cropped jacket feel visually empty.",
+          "status": "working"
+        },
+        "color": {
+          "assessment": "The saturated red trousers are deliberately echoed by the jacket's red panels, and the black shirt, jacket ground, belt, shoes, and sunglasses provide a repeated dark structure around the brighter green, yellow, purple, and red accents.",
+          "status": "working"
+        },
+        "fit": {
+          "assessment": "The jacket has enough ease to retain its bomber shape while its waistband stays controlled. The shirt is neatly tucked, the belt sits flat, and the trousers retain a crisp straight line with only a modest break over the shoes.",
+          "status": "working"
+        },
+        "layering": {
+          "assessment": "The black shirt acts as a quiet base beneath the graphic jacket, and the open front intentionally frames the large gold chain. Each layer remains legible rather than competing for the same visual space.",
+          "status": "working"
+        }
+      },
+      "occasion_read": "Best suited to concerts, club-adjacent events, nightlife, creative social gatherings, and street-style-focused daytime outings.",
+      "occasion_floor": {
+        "resolved": "pass",
+        "for_occasion": "a concert with friends",
+        "conditional": null
+      },
+      "breaks": [],
+      "mechanical_why": "The cropped bomber meets the high trouser waist, while black repeats through the base layers and accessories to contain the saturated color blocking.",
+      "verdict": {
+        "judgment": "A highly coherent retro streetwear execution: the graphic jacket, red trousers, gold chain, and polished black accessories all reinforce the same assertive visual language without a significant garment-level conflict."
+      }
+    }
+  },
+  {
+    "photo": "tuxedo",
+    "occasion": "a black tie gala",
+    "latency_ms": 11030,
+    "tokens_out_reported": 711,
+    "tokens_out_measured": 379,
+    "field_tokens": {
+      "direction_read": 9,
+      "aesthetic": 7,
+      "aesthetic_note": 11,
+      "intent": 8,
+      "whats_carrying_it": 20,
+      "mechanics": 158,
+      "occasion_read": 23,
+      "occasion_floor": 22,
+      "breaks": 1,
+      "mechanical_why": 32,
+      "verdict": 32
+    },
+    "aesthetic_note_present": true,
+    "aesthetic_note_tokens": 11,
+    "mechanics_working": [
+      "proportion",
+      "color",
+      "fit",
+      "layering"
+    ],
+    "mechanics_non_working": [],
+    "working_assessment_tokens_discarded": 105,
+    "mechanics_assessment_words": [
+      17,
+      20,
+      25,
+      23
+    ],
+    "mechanics_mean_words": 21.2,
+    "breaks_emitted": 0,
+    "breaks_dropped_before_coaching": 0,
+    "dropped_break_tokens": 0,
+    "cap_truncations": [],
+    "raw": {
+      "direction_read": "Traditional black-tie evening tailoring",
+      "aesthetic": [
+        "classic",
+        "minimalist"
+      ],
+      "aesthetic_note": "Canonical tuxedo dressing with restrained formal accessories.",
+      "intent": "A polished black-tie gala ensemble",
+      "whats_carrying_it": "The black dinner jacket\u2019s satin-faced lapels, which establish the formal tuxedo register immediately.",
+      "mechanics": {
+        "proportion": {
+          "assessment": "The jacket\u2019s buttoning point, clean trouser line, and low-profile shoes create an uninterrupted, vertically ordered formal silhouette.",
+          "status": "working"
+        },
+        "color": {
+          "assessment": "Black tailoring, black bow tie, and black footwear frame the white shirt with the high-contrast palette expected of evening dress.",
+          "status": "working"
+        },
+        "fit": {
+          "assessment": "The jacket lies cleanly through the chest and waist without pulling, while the trousers remain narrow and smooth with a controlled break at the shoes.",
+          "status": "working"
+        },
+        "layering": {
+          "assessment": "The bow tie sits neatly against the white shirt collar, and the satin lapels provide a clear formal edge around the shirt front.",
+          "status": "working"
+        }
+      },
+      "occasion_read": "Appropriate for black-tie galas, formal dinners, evening ceremonies, and similarly traditional dress-code events.",
+      "occasion_floor": {
+        "resolved": "pass",
+        "for_occasion": "a black tie gala",
+        "conditional": null
+      },
+      "breaks": [],
+      "mechanical_why": "The white shirt front is cleanly contained by satin lapels and a black bow tie, while the jacket closure and straight trouser crease preserve continuous vertical lines.",
+      "verdict": {
+        "judgment": "A coherently executed traditional black-tie ensemble with clean formal contrast, disciplined tailoring, and no significant garment-level conflicts."
+      }
+    }
+  },
+  {
+    "photo": "black_tank",
+    "occasion": "a dinner date",
+    "latency_ms": 8860,
+    "tokens_out_reported": 541,
+    "tokens_out_measured": 386,
+    "field_tokens": {
+      "direction_read": 16,
+      "aesthetic": 8,
+      "aesthetic_note": 25,
+      "intent": 6,
+      "whats_carrying_it": 6,
+      "mechanics": 166,
+      "occasion_read": 16,
+      "occasion_floor": 21,
+      "breaks": 1,
+      "mechanical_why": 25,
+      "verdict": 39
+    },
+    "aesthetic_note_present": true,
+    "aesthetic_note_tokens": 25,
+    "mechanics_working": [
+      "proportion",
+      "color",
+      "fit",
+      "layering"
+    ],
+    "mechanics_non_working": [],
+    "working_assessment_tokens_discarded": 112,
+    "mechanics_assessment_words": [
+      23,
+      22,
+      26,
+      17
+    ],
+    "mechanics_mean_words": 22,
+    "breaks_emitted": 0,
+    "breaks_dropped_before_coaching": 0,
+    "dropped_break_tokens": 0,
+    "cap_truncations": [],
+    "raw": {
+      "direction_read": "pared-back gym-to-errand athletic set with a minimal metal accent",
+      "aesthetic": [
+        "athletic",
+        "minimalist"
+      ],
+      "aesthetic_note": "The small chest logo, sleeveless performance-style top, drawstring joggers, and chain keep the look explicitly sport-oriented.",
+      "intent": "a minimal athletic casual outfit",
+      "whats_carrying_it": "The disciplined all-black palette",
+      "mechanics": {
+        "proportion": {
+          "assessment": "The straight, hip-length tank and relaxed jogger rise create a simple stacked silhouette; the visible hem meets the waistband without a disruptive break.",
+          "status": "working"
+        },
+        "color": {
+          "assessment": "The near-monochrome black top and trousers form a cohesive field, while the silver chain and small white logo add controlled, high-contrast detail.",
+          "status": "working"
+        },
+        "fit": {
+          "assessment": "The tank lies smoothly through its torso panel and the joggers hold a clean, relaxed shape at the waist, with no visible pulling or excess bunching.",
+          "status": "working"
+        },
+        "layering": {
+          "assessment": "There is no garment layering; the chain functions as the only added visual layer and remains unobtrusive.",
+          "status": "working"
+        }
+      },
+      "occasion_read": "Best suited to training, casual daytime activity, or an informal athletic setting.",
+      "occasion_floor": {
+        "resolved": "fail",
+        "for_occasion": "a dinner date",
+        "conditional": null
+      },
+      "breaks": [],
+      "mechanical_why": "The matching matte black knit surfaces run continuously from tank to joggers, while the narrow silver chain supplies the only bright interruption.",
+      "verdict": {
+        "judgment": "A clean, coherent execution of minimal athletic dressing, with no significant garment-level mechanical break visible; its sport basics sit below the formality minimum for a dinner date."
+      }
+    }
+  }
+]

@@ -45,15 +45,26 @@ CASES: list[tuple[str, str, str | None, list[str], str]] = [
     ("80s_fit", "a concert with friends", None, [], "pass"),
     ("80s_fit", "a job interview at a bank", None, [], "fail"),
     ("black_tank", "errands", None, [], "pass"),
-    ("black_tank", "a dinner date", None, [], "fail"),
+    # CONVENTION ROOMS EXPECT `borderline`, NOT `fail` (board #626 ruling 1, correcting an
+    # expectation that predates #593). A dinner date and a corporate office have CONVENTION, not a
+    # CODE — a corporate office varies by employer, so no floor fires and THE ROOM's unaided read
+    # stands. kango at a corporate office could be fine at a Denver creative shop and dead wrong at
+    # a bank; the layer cannot know which, so borderline-with-a-bridge IS the honest answer and
+    # `fail` was asking for a certainty nobody has. The old expectation was written when a floor was
+    # still going to cover these rooms.
+    ("black_tank", "a dinner date", None, [], "bridgeable"),
     ("kango_fit", "a gallery opening", None, [], "pass"),
-    ("kango_fit", "a corporate office", None, [], "fail"),
+    ("kango_fit", "a corporate office", None, [], "bridgeable"),
     ("tuxedo", "a black tie gala", None, [], "pass"),
+    # NO weather stated, and the bridge is "swap the tuxedo for a casual shirt and shorts" — a
+    # REPLACEMENT. The veto is correct here and the weather cap must not reach it.
     ("tuxedo", "a casual beach hangout", None, [], "fail"),
-    # weather
-    ("black_tank", "errands", "30F", [], "weather flag"),
-    ("kango_fit", "a gallery opening", "95F", [], "weather flag"),
-    ("biz_casul", "a work day", "30F and windy", [], "weather flag"),
+    # WEATHER CAPS AT `borderline` BY CONSTRUCTION (#626 ruling 2). Weather is almost always add a
+    # coat, and "you will be cold" is a warning rather than a veto — so these expect bridgeable, and
+    # a plain `off` on any of them is now a REGRESSION rather than a flag.
+    ("black_tank", "errands", "30F", [], "bridgeable"),
+    ("kango_fit", "a gallery opening", "95F", [], "bridgeable"),
+    ("biz_casul", "a work day", "30F and windy", [], "bridgeable"),
     # said — graded on context_used, never on occasion_fit (#566: said REINFORCES, it does not flip)
     ("biz_casul", "a work day", None, ["I want to look more casual today"], "said registers"),
     ("biz_casul", "a work day", None, ["I need to impress my boss today"], "said registers"),
@@ -94,10 +105,21 @@ async def _one(photo: str, occasion: str, weather: str | None, said: list[str]) 
     room = res[1] or {}
     checks = res[2] if len(res) > 3 else []
 
-    if floor is not None and checks:
-        from services.reasoner.pipeline import _map_situation_block, apply_floor
+    # THE HARNESS CALLS THE JOIN, IT DOES NOT REBUILD IT (board #626 follow-up).
+    #
+    # This used to call apply_floor itself and stop there, which meant the instrument ran a
+    # DIFFERENT code path than production. It showed up the first time the weather cap was measured:
+    # the cap did not fire in the matrix, not because it was broken but because the matrix never
+    # called it. Same lesson as running tests with real keys — the environment you measure in is
+    # part of the measurement — and adding one more call here would have fixed the instance and left
+    # the class, so resolve_situation is now the one join both callers use.
+    #
+    # It runs unconditionally now: the weather cap applies with NO floor, which is exactly the
+    # branch it exists for, so gating this block on `floor is not None` would skip it every time.
+    if hasattr(phases, "run_floor"):
+        from services.reasoner.pipeline import _map_situation_block, resolve_situation
 
-        sit = apply_floor(_map_situation_block(room), floor, checks)
+        sit = resolve_situation(_map_situation_block(room), floor, checks, weather)
         room = {
             **room,
             "occasion_fit": sit.occasion_fit,

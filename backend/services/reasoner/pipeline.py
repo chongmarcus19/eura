@@ -28,6 +28,7 @@ from .config import (
     phrasing_tier_for,
 )
 from .diet import build_diet_audit
+from .floors import worst_check
 from .knowledge import fire_knowledge
 from .prompts import render_taste_identity
 from .retriever import retrieve_closet_matches
@@ -224,6 +225,74 @@ def apply_floor(situation: SituationBlock, floor: Any, checks: list[Any]) -> Sit
     if not situation.what_clashes:
         missing = "; ".join(worst.missing) or "; ".join(worst.disqualifiers_present)
         situation.what_clashes = f"a {worst.bucket.replace('_', ' ')} setting expects {missing}"
+    return situation
+
+
+def resolve_situation(situation: SituationBlock, floor: Any, checks: list[Any], weather: str | None) -> SituationBlock:
+    """THE WHOLE OCCASION-FIT JOIN, in ONE callable — the floor fold, then the weather cap.
+
+    IT EXISTS BECAUSE THE CALIBRATION HARNESS WAS NOT MEASURING THE JOIN IT CLAIMED TO. room_matrix
+    calls run_observation_room directly (deliberately: it skips THE READ, which is 60-65% of the
+    wall clock and out of scope), and it then RECONSTRUCTED the join by calling apply_floor itself.
+    So the first run of the weather cap showed the cap not firing — not because the cap was wrong,
+    but because the instrument grading it ran a different code path than production.
+
+    That is the same lesson as running tests with real keys: THE ENVIRONMENT YOU MEASURE IN IS PART
+    OF THE MEASUREMENT. Adding one more call to the harness would have fixed the instance and left
+    the class — the next join change would desync it again, silently, and the harness would keep
+    reporting confidently. So the join is one function and both callers use it.
+    """
+    situation = apply_floor(situation, floor, checks)
+    # AFTER the floor, never before: a failed floor is a real veto and weather must not soften it.
+    #
+    # floor_failed IS COMPUTED FROM THE CHECKS, NOT FROM THE RESULT. Reading `occasion_fit == "off"`
+    # here would be a tautology — THE ROOM's own weather-driven `off` is indistinguishable from a
+    # floor veto once both have landed in the same field, so the cap would see every off as a floor
+    # failure and never fire at all. Telling those two apart is the entire job.
+    worst = worst_check(checks) if (floor is not None and checks) else None
+    return cap_weather_veto(situation, weather, floor_failed=worst is not None and not worst.passes)
+
+
+def cap_weather_veto(situation: SituationBlock, weather: str | None, floor_failed: bool) -> SituationBlock:
+    """WEATHER CAN WARN, IT CANNOT VETO (board #625 finding, ruled #626 item 2).
+
+    THE DEFECT, measured on the matrix at n=3. `off` is the only veto in derive_disposition, so it
+    becomes disposition `no` — a flat rejection. Three `off` rows had NO floor, which is the branch
+    is_replacement (#581 §4) cannot reach, because that rule reads the STRUCTURED FloorCheck and
+    weather has none:
+
+        black_tank + errands @30F   bridge "add a warm jacket and suitable footwear"   -> was off
+        kango + gallery @95F        bridge "remove the jacket"                         -> was off
+        tuxedo + a casual beach hangout (weather=None) "swap tuxedo for a casual shirt"-> off, RIGHT
+
+    So on a cold errands turn Eura returned a flat no for an outfit a coat fixes. That is exactly
+    the harm #575 named — "a bridgeable outfit gets a flat no" — surviving in the one branch the
+    #581 §4 fix was structurally unable to see.
+
+    MARCUS'S RULING, and the product logic is the whole justification: weather is almost always ADD
+    A COAT. A stylist who says start over when the answer is grab a jacket is a bad stylist. "You
+    will be cold" is a WARNING, not a rejection. So the cap is by construction rather than by asking
+    the model nicely — a prompt rule would be ignored the way the bridge rule was ignored 8 times
+    out of 8.
+
+    THE DISCRIMINATOR IS `weather is stated`, AND ITS EDGE IS NAMED RATHER THAN HIDDEN. CD ruled
+    against giving weather its own structured signal (#626), so there is nothing in the artifact
+    that says "this off is about temperature". The honest consequence: an outfit that is wrong for
+    the OCCASION as well, on a turn where weather happens to be known and no floor fired, is
+    softened from off to borderline. tuxedo + beach keeps its veto today only because that turn
+    carries no weather. If that edge ever bites, the fix is to separate THE ROOM's occasion verdict
+    from its weather verdict — a real change, and a different ruling than this one.
+
+    A FAILED FLOOR IS NEVER CAPPED. The floor is the mechanism that is allowed to reject (#581 §6),
+    it is computed without the photo, and weather has no business softening it: a tank top at a
+    black tie gala in July is still off.
+    """
+    # .strip(): a whitespace-only weather string is NOT a stated weather, and treating it as one
+    # would soften a veto on a turn where nobody said anything about the temperature.
+    if not (weather or "").strip() or floor_failed:
+        return situation
+    if situation.occasion_fit == "off":
+        situation.occasion_fit = "borderline"
     return situation
 
 
@@ -625,7 +694,7 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
     )
     perception = _map_perception(perception_d)
     verdict = _map_verdict_block(verdict_d, b_know.fired, b_know.considered, b_know.min_score_applied)
-    situation = apply_floor(situation, floor, floor_checks)
+    situation = resolve_situation(situation, floor, floor_checks, subject.weather)
     return ABResult(
         perception_d, perception, verdict_d, verdict, situation, perception_run, verdict_run, situation_run, floor
     )

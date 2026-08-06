@@ -1,0 +1,37 @@
+[
+  {
+    "photo": "biz_casul",
+    "ms": 9735,
+    "completion": 459,
+    "reasoning": 0,
+    "emitted": 459
+  },
+  {
+    "photo": "kango_fit",
+    "ms": 10296,
+    "completion": 692,
+    "reasoning": 132,
+    "emitted": 560
+  },
+  {
+    "photo": "80s_fit",
+    "ms": 9250,
+    "completion": 628,
+    "reasoning": 134,
+    "emitted": 494
+  },
+  {
+    "photo": "tuxedo",
+    "ms": 12063,
+    "completion": 744,
+    "reasoning": 340,
+    "emitted": 404
+  },
+  {
+    "photo": "black_tank",
+    "ms": 8735,
+    "completion": 569,
+    "reasoning": 120,
+    "emitted": 449
+  }
+]
