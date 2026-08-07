@@ -1443,10 +1443,17 @@ def test_mart_signals_contract():
     m.interest["loafers"] = INTEREST_THRESHOLD
     m.interest["belts"] = 1  # below threshold -> not yet a signal
     sig = m.mart_signals()
-    assert "old-money" in sig["toward"] and "loafers" in sig["toward"]
+    assert "old-money" in sig["toward"]
     assert "belts" not in sig["toward"]
     assert sig["away"] == ["streetwear"]  # demote even when promoted
     assert sig["drop"] == ["Nike"]
+    # R4 Pass D (D3) CHANGES ONE ASSERTION HERE, deliberately: `loafers` used to ride this dict and
+    # no longer does. It resolves to the canonical category `dress_shoes`, and the gate reads toward
+    # terms through `_parse_taste`, where NO category term resolves — so it arrived inert. The
+    # resolved form of a category is the `cat` score channel; the raw word keeps the one channel
+    # that reads raw language. Both halves asserted, so neither can drift.
+    assert "loafers" not in sig["toward"], "a category term is inert at the gate — it rides `cat` now"
+    assert "loafers" in m.effective_profile()["preferences"], "and it must still reach the prompt"
 
 
 def test_interest_on_look_keeps_lane_not_category():

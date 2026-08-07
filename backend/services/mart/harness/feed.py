@@ -154,18 +154,26 @@ def _local_rollup(per_need_rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _spec_scores(need: Any) -> dict[str, float]:
-    """The non-zero taste scores a Need carried, flattened to `brand:slug` / `tag:name` keys.
+    """The non-zero taste scores a Need carried, flattened to `brand:slug` / `tag:name` /
+    `cat:category` keys.
 
     Flattened rather than nested because this lands in the persisted per-need row and a reviewer
-    reads it as a list of "what was weighing on this need" — the brand/tag split is already legible
-    from the prefix, and a nested pair of dicts would render as two mostly-empty objects.
+    reads it as a list of "what was weighing on this need" — the channel split is already legible
+    from the prefix, and nested dicts would render as three mostly-empty objects.
 
     Only non-zero values: a decayed-to-nothing target is not a signal, and printing it would make a
-    faded ledger look active."""
+    faded ledger look active.
+
+    R4 Pass D. `cat` joins the two shipped channels, and this line is why it had to: the channel was
+    written, reached `effective_profile`, reached the Need — and was dropped HERE, by a hardcoded
+    two-tuple, one layer below the report. The first validation arc could not tell a category
+    affinity that never fired from one that fired and was never rendered. Derived from the payload's
+    own keys rather than from a widened literal, so the next channel cannot repeat it.
+    """
     scores = (getattr(need, "user_context", None) or {}).get("mart_scores") or {}
     out: dict[str, float] = {}
-    for kind in ("brand", "tag"):
-        for k, v in (scores.get(kind) or {}).items():
+    for kind, targets in scores.items():
+        for k, v in (targets or {}).items():
             if v:
                 out[f"{kind}:{k}"] = round(float(v), 2)
     return out

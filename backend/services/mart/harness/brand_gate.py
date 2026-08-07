@@ -399,6 +399,58 @@ def _toward_verdict(
     return weight * min(1.0, best / default_score if default_score else 1.0)
 
 
+# R4 Pass D (D1). The most a CATEGORY affinity may add to `fit`. Deliberately about half the
+# WEAKEST tag IDF (measured: classic 1.926, athletic 2.955), so a garment-role signal can reorder
+# brands that taste has left level and can never outweigh the brand genuinely being in the user's
+# lane. CD board id 21: "not enough to flood the feed with boots. Enough to tilt the footwear slot
+# toward that register over time."
+_CAT_AFFINITY_CAP = 1.0
+
+
+def _category_verdict(
+    best: set[str],
+    cat_scores: dict[str, float],
+    graph_cat: str,
+    *,
+    default_score: float,
+) -> tuple[float, list[str]]:
+    """How much the CATEGORY AFFINITY ledger lifts one candidate brand's fit, and on which shelves.
+
+    R4 Pass D (D1). The third verdict beside `_away_verdict` and `_toward_verdict`, reading the
+    `cat` channel a like now writes.
+
+    THE GATED CATEGORY IS EXCLUDED, and it is excluded because including it is PROVABLY INERT
+    rather than because it is untidy. `select_brands` only admits a brand when `graph_cat` is among
+    its canonical `best_categories` — measured across all 13 multi-brand graph cells the 21 need
+    labels collapse to, every pooled brand carries it, so `cat_scores[graph_cat]` is the same
+    number for every candidate (the sweep is a test, not a claim), and adding a
+    constant to every member of a list cannot reorder it. Scoring it would produce a bonus that
+    reads as an effect in the trace while changing no output at all.
+
+    WHAT DOES DISCRIMINATE is the brand's OTHER shelves against the rest of the ledger: for a boots
+    need, a house the user also responds to in knitwear outranks one they have never reacted to.
+    That is "tilt toward that register", and it is the only non-inert reading available at a gate
+    whose pool is category-filtered by construction. Measured on the boots pool (n=24) against an
+    affinity of {knitwear: 1.0, outerwear: 0.5}, it splits the pool 6 / 13 / 5.
+
+    A CONSEQUENCE WORTH STATING PLAINLY, because it is not what the board's example implies: a user
+    whose only category signal is `boots` gets NO lift on the boots need. The signal cannot say
+    anything there that the gate does not already know. It acts on the OTHER slots.
+
+    POSITIVE SCORES ONLY. A negative category score is not evidence against a brand that merely
+    stocks the shelf, and no signal writes one today — the negative path is brand-level by ruling
+    (D3). Summing negatives here would invent a demote nobody asked for.
+
+    Bounded like `_toward_verdict`: the ledger scales the bonus DOWN toward zero and never past
+    `_CAT_AFFINITY_CAP`, so a long-accumulated affinity buys no more than a fresh strong one.
+    """
+    overlap = sum(s for c in best - {graph_cat} if (s := cat_scores.get(c, 0.0)) > 0.0)
+    if overlap <= 0.0:
+        return 0.0, []
+    on = sorted(c for c in best - {graph_cat} if cat_scores.get(c, 0.0) > 0.0)
+    return _CAT_AFFINITY_CAP * min(1.0, overlap / default_score if default_score else 1.0), on
+
+
 def _idf_weights(graph: Any) -> dict[str, float]:
     """Inverse document frequency of each taste_direction across the graph:
     idf(tag) = log(N / df(tag)). High for rare/distinctive tags, low for the
@@ -615,6 +667,14 @@ def select_brands(
         str(k).strip().lower(): float(v)
         for k, v in ((spec.user_context or {}).get("mart_scores") or {}).get("tag", {}).items()
     }
+    # R4 Pass D (D1) — the CATEGORY affinity channel. Absent on every pre-Pass-D ledger, every
+    # frozen arm and every non-Mart caller (`mart_scores` emits `cat` present-only), so this is {}
+    # and `_category_verdict` is never consulted — the gate's output stays byte-identical until a
+    # user has actually liked something.
+    _cat_scores = {
+        str(k).strip().lower(): float(v)
+        for k, v in ((spec.user_context or {}).get("mart_scores") or {}).get("cat", {}).items()
+    }
     # Lexicon-resolved brand SLUGS — the concrete brands an abstract term ("fast fashion") actually
     # means. This is the pre-query half of the fix: a rejected brand never enters the OR-filter, so
     # it is never searched for. The post-fetch half (engine._apply_taste_sourcing) catches merchants
@@ -672,6 +732,9 @@ def select_brands(
         # that steered nothing would be indistinguishable from one that was never read, which is
         # Problem 7's failure shape reproduced on the lane this pass exists to open.
         "promoted_by_direction": [],  # {brand, bonus} — lifted by an active toward lane
+        # R4 Pass D (D1) — same reason, one axis over: a category affinity that lifted nothing has
+        # to be distinguishable from one that was never read.
+        "promoted_by_category": [],  # {brand, bonus, on} — lifted by the category affinity ledger
         # And the positive mirror of `rejection_resolution`. `need_generator._record_taste_resolution`
         # already WARNs on an unresolved toward term, but that log lives one layer up and never
         # reaches the artifact the acceptance run reads. `resolved: false` here is "the user stated
@@ -784,6 +847,19 @@ def select_brands(
             for _term, _res in debug["direction_resolution"].items():
                 if dirs & _toward_term_tags[_term]:
                     _res["brands_promoted"].append(_slug)
+        # R4 Pass D (D1) — the category affinity, applied on the SAME `fit` scale as the two lane
+        # verdicts above so all three compete rather than one riding a private axis.
+        #
+        # SUPPRESSED ON A DEMOTED BRAND, for the reason spelled out at `_toward_verdict`'s call
+        # above: liking a house's knitwear is not consent to keep serving a lane the user has just
+        # dialled down. It is a SEPARATE `if` rather than another `elif`, because a category
+        # affinity and a toward lane are independent evidence and a brand may legitimately earn
+        # both — chaining them would make the weaker signal silently cancel the stronger one.
+        if _verdict != "demote" and _cat_scores:
+            _cbonus, _con = _category_verdict(best, _cat_scores, graph_cat, default_score=W_DIRECTION)
+            if _cbonus:
+                fit += _cbonus
+                debug["promoted_by_category"].append({"brand": _slug, "bonus": round(_cbonus, 3), "on": _con})
         price_min = rec.get("price_min")
         if ceiling is not None and isinstance(price_min, (int, float)) and price_min > ceiling:
             # Record the taste fit too, so the diagnostic can rank casualties by how

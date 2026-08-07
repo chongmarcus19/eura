@@ -296,8 +296,14 @@ async def resolve_look(
     # class up: a user whose ledger is scores-only — every signal typed, nothing in the legacy
     # free-text buckets — reads as signal-less, so `_apply_taste_sourcing` never runs and the whole
     # of item 7's wiring reports a clean zero that is indistinguishable from working correctly.
-    _apply_signals = bool(mart_signals and any(mart_signals.get(k) for k in SIGNAL_KEYS)) or bool(
-        (mart_scores or {}).get("brand") or (mart_scores or {}).get("tag")
+    # R4 Pass D: ANY populated channel, derived rather than named. This clause used to list
+    # ("brand", "tag") and the `cat` channel would have been invisible to it — a user whose only
+    # scores are category affinities (every liked brand off-graph, so nothing reaches
+    # `brand_scores`) would have read as signal-less, which is the precise failure the comment
+    # above describes. Same hardcoded-enumeration shape as `feed._spec_scores`, found by asking
+    # who else lists the channels.
+    _apply_signals = bool(mart_signals and any(mart_signals.get(k) for k in SIGNAL_KEYS)) or any(
+        (mart_scores or {}).values()
     )
     # Looks get an EXPLICIT local-merge policy (CD board id 37), read at call time so the looks A/B
     # can flip it per run. Live default is "serp_leads" (SerpAPI leads, the control); "local_leads" is

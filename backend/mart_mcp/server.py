@@ -787,6 +787,35 @@ def _rejection_panel(r: dict[str, Any]) -> str:
     )
 
 
+def _capped_scores(scores: dict[str, float], cap: int = 6) -> tuple[list[tuple[str, float]], int]:
+    """The score entries a summary line shows, and how many it left out.
+
+    R4 Pass D. The cap RESERVES A SLOT FOR EVERY CHANNEL PRESENT, and that is not a nicety. The
+    input arrives ordered by descending magnitude and the channels have structurally different
+    magnitudes — a category affinity is half a card like, against a typed elimination at -10 — so
+    `cat` is always last in line and a plain top-six silently truncates exactly the channel a
+    reviewer is checking for. That reproduces the failure this line was widened to fix: an
+    instrument showing nothing, indistinguishable from a mechanism that did nothing.
+
+    MODULE-LEVEL RATHER THAN INLINE, and that is the actual lesson. Written inline inside
+    `_short_line`, this loop bound a local named `_kv` — the name of a NESTED HELPER defined
+    ninety lines above it and called sixty lines below — and every drop that shipped short died on
+    `'tuple' object is not callable`. A function has its own namespace and cannot reach into that
+    one, so the class of bug is gone rather than merely fixed. Board id 28.
+    """
+    items = list(scores.items())
+    lead: list[tuple[str, float]] = []
+    channels: set[str] = set()
+    for entry in items:
+        channel = entry[0].split(":", 1)[0]
+        if channel not in channels:
+            channels.add(channel)
+            lead.append(entry)
+    top = lead + [e for e in items if e not in lead][: max(0, cap - len(lead))]
+    top.sort(key=lambda e: -abs(e[1]))
+    return top, len(items) - len(top)
+
+
 def _short_line(r: dict[str, Any]) -> str:
     """R3 Pass C (C1) — WHY the mix shipped short, ON THE FACE of the report.
 
@@ -904,8 +933,7 @@ def _short_line(r: dict[str, Any]) -> str:
             # R3 Pass E Step 6 — the scores the sort actually ran on, strongest first. This is the
             # WHY behind `reordered`, which is a bool and can only ever say THAT something moved.
             # Truncated at six because the line is a summary; the full set is on the per-need rows.
-            top = list(sig["scores"].items())[:6]
-            more = len(sig["scores"]) - len(top)
+            top, more = _capped_scores(sig["scores"])
             body = ", ".join(f"{k} {v:+g}" for k, v in top) + (f", +{more} more" if more > 0 else "")
             shown.append("scores {" + body + "}")
         if sig.get("eliminated"):

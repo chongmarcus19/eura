@@ -92,6 +92,12 @@ INTEREST_THRESHOLD = 2
 # mechanism — a spoken elimination outweighs ten card likes without needing a priority rule.
 W_GESTURE = 1.0  # a card like / dislike. Ambiguous per tap; 3 on one brand should be noticeable.
 W_INTEREST = 0.5  # a passive tap. Two ≈ one like, which is the intended equivalence.
+# R4 Pass D (D1) — the CATEGORY affinity a like deposits beside its brand boost. Deliberately HALF
+# the brand weight, per CD board id 21: "the category signal is lighter than the brand signal
+# because a save is partly because of the brand and the category is a secondary read". Same
+# magnitude as a passive tap, which is the right company for it — a save says a lot about the brand
+# and only a little about the garment role.
+W_CATEGORY = 0.5
 W_SOFT = 3.0  # spoken soft preference — "Uniqlo isn't really my thing"
 W_DIRECTION = 5.0  # spoken hard direction on a LANE — "less rugged workwear". A dial-down.
 W_ELIMINATION = -10.0  # spoken elimination — "don't show me any more X"
@@ -793,6 +799,29 @@ def _score_targets(term: Any, *, brand_only: bool = False) -> list[tuple[str, st
     return []
 
 
+def _cat_targets(term: Any) -> list[tuple[str, str]]:
+    """Route a GARMENT CATEGORY term to the `cat` channel: [("cat", canonical)] or [].
+
+    R4 Pass D (D1). The counterpart to `_score_targets`, kept as a separate function for the reason
+    that function's own docstring gives about vocabularies that overlap: the taste router matches by
+    SUBSTRING, so a shared entry point would let any term containing a category word write a
+    category. This one resolves through `brand_graph_schema.canonical_category` and nothing else.
+
+    Resolving to the GRAPH's vocabulary rather than the generator's is what makes the write and the
+    read speak the same language: `brand_gate` filters its pool on canonical categories, so a need
+    labelled `sweatpants` and a graph shelf labelled `joggers` have to become one key here or the
+    affinity would never meet the brands it is meant to rank. MEASURED: 14 of the 15 terms in
+    `need_generator._CATEGORY_TERMS` map; `watches` alone has no canonical form and returns [].
+    """
+    from services.fashion.brand_graph_schema import canonical_category
+
+    t = _clean_term(term)
+    if not t:
+        return []
+    canon = canonical_category(t)
+    return [("cat", canon)] if canon else []
+
+
 def _clean_terms(raw: Any) -> list[str]:
     """Sanitize a list-shaped ledger (hard_rejections), preserving order and de-duping."""
     out: list[str] = []
@@ -931,6 +960,13 @@ class Mart:
         # contract keep passing; they are the legacy prompt channel, not the retrieval channel.
         self.brand_scores: dict[str, dict[str, Any]] = {}
         self.tag_scores: dict[str, dict[str, Any]] = {}
+        # R4 Pass D (D1) — the THIRD score channel, keyed by GRAPH CANONICAL CATEGORY
+        # (`brand_graph_schema.canonical_category`, so a need's `sweatpants` and the graph's
+        # `joggers` are one key). Same `{target: {"score", "ts"}}` shape and the same single write
+        # door as the other two; it is a separate BUCKET rather than a namespaced key inside them
+        # because `_score_targets` must never be able to RESOLVE a term into it — a category can
+        # only be written where the caller knows it is one (CD board id 23 ruling 2).
+        self.cat_scores: dict[str, dict[str, Any]] = {}
         self.saved_collection: list[dict[str, Any]] = []  # explicit-positive items, persistent
         self.history: list[dict[str, Any]] = []  # interaction log (drives the activity panel)
         # no-repeat windowing (CD #229): per-drop standalone ids (the L2 window substrate) +
@@ -981,9 +1017,23 @@ class Mart:
         """
         for term in self.profile.get("rejections") or []:
             for kind, key in _score_targets(term):
-                bucket = self.brand_scores if kind == "brand" else self.tag_scores
+                bucket = self._score_bucket(kind)
                 if key not in bucket:
                     bucket[key] = {"score": W_ELIMINATION, "ts": None}
+
+    def _score_bucket(self, kind: str) -> dict[str, dict[str, Any]]:
+        """kind -> the ledger bucket it writes to. The ONE place the mapping lives.
+
+        R4 Pass D (D1). Before the `cat` channel there were two buckets and every site picked
+        between them with an inline `if kind == "brand" else tag_scores` — three such sites, which
+        is two more than can be widened safely. An unknown kind falls to `tag_scores` exactly as
+        that inline ternary did, so the behaviour of the two shipped kinds is unchanged.
+        """
+        if kind == "brand":
+            return self.brand_scores
+        if kind == "cat":
+            return self.cat_scores
+        return self.tag_scores
 
     # -- persistence seam ---------------------------------------------------
 
@@ -1025,6 +1075,11 @@ class Mart:
         else:
             self.brand_scores, self.tag_scores = {}, {}
             self._migrate_legacy_scores()
+        # R4 Pass D (D1) — the `cat` channel hydrates on its OWN key, outside the migration branch
+        # above. Deliberate: a pre-Pass-D blob has no category signal to migrate FROM (nothing ever
+        # wrote one), so deriving it would be inventing state rather than recovering it. Absent ->
+        # empty, the same absent-key-tolerant idiom `disliked_keys` established.
+        self.cat_scores = _clean_scores(state.get("cat_scores"))
         self.saved_collection = list(state.get("saved") or [])
         self.history = list(state.get("history") or [])
         self.drops_shown = [[list(k) for k in d] for d in (state.get("drops_shown") or [])]
@@ -1086,9 +1141,24 @@ class Mart:
         return t
 
     def _score(
-        self, term: Any, delta: float, *, assign: bool = False, brand_only: bool = False, _quiet: bool = False
+        self,
+        term: Any,
+        delta: float,
+        *,
+        assign: bool = False,
+        brand_only: bool = False,
+        category: bool = False,
+        _quiet: bool = False,
     ) -> list[tuple[str, str]]:
         """The ONE way a continuous score is written (R3 Pass E). Returns the targets it landed on.
+
+        `category` (R4 Pass D, D1) routes the term to the `cat` channel through
+        `canonical_category` INSTEAD OF through `_score_targets`, and that bypass is the point
+        rather than a shortcut. A garment category is not inferable from a string: `_parse_taste`
+        matches by substring, so letting the ordinary router see category words would make
+        "sweatshirts" reachable from any term containing it, and MEASURED, all 15 of
+        `need_generator._CATEGORY_TERMS` resolve to no brand and no tag — the router has nothing to
+        offer them. A category may only be written where the CALLER knows the term is one.
 
         Routes `term` through `_score_targets` to a brand slug or one-or-more graph taste tags,
         then ADDS `delta` — or ASSIGNS it when `assign=True`, which is how elimination works. A
@@ -1122,10 +1192,20 @@ class Mart:
           SCORE_DROP_AT and SCORE_FLOOR is untouched and an elimination stays a threshold on a live
           value rather than becoming a latch (§1: no signal at any magnitude is irreversible).
         """
-        targets = _score_targets(term, brand_only=brand_only)
+        targets = _cat_targets(term) if category else _score_targets(term, brand_only=brand_only)
         if not targets:
             t = _clean_term(term)
             if t and not _quiet:
+                # A category that does not map is its own kind of nothing — `watches` is the one
+                # need-gen term with no canonical form — and collapsing it into the two warnings
+                # below would send a reader looking for a brand slug that was never in question.
+                if category:
+                    logger.warning(
+                        "mart: category signal %+.1f on %r has no canonical graph category — dropped",
+                        delta,
+                        t[:60],
+                    )
+                    return []
                 # Two different nothings, and the panel has to be able to say which. An unroutable
                 # TASTE term is the ordinary case the G2 guard was written for; a refused OFF-GRAPH
                 # BRAND is a gesture landing on a brand the graph cannot characterise, which is the
@@ -1148,7 +1228,7 @@ class Mart:
             return []
         now = _utc_now_iso()
         for kind, key in targets:
-            bucket = self.brand_scores if kind == "brand" else self.tag_scores
+            bucket = self._score_bucket(kind)
             base = 0.0 if assign else float((bucket.get(key) or {}).get("score") or 0.0)
             new = round(base + delta, 4)
             if not assign and delta < 0:
@@ -1158,8 +1238,7 @@ class Mart:
 
     def score_for(self, kind: str, key: str, *, now: Any = None) -> float:
         """Read one target's DECAYED score. The read seam."""
-        bucket = self.brand_scores if kind == "brand" else self.tag_scores
-        return decay_score(bucket.get(str(key).strip().lower()), now=now)
+        return decay_score(self._score_bucket(kind).get(str(key).strip().lower()), now=now)
 
     # -- state projection ---------------------------------------------------
 
@@ -1184,13 +1263,16 @@ class Mart:
             (color_prefs if (not _parse_taste(str(term)) and is_color_term(term)) else prefs).append(term)
 
         for term in self.toward:
-            _toward(term)
+            # R4 Pass D (D2) — a term the score ledger has since gone negative on is no longer a
+            # preference. See `_withdrawn`.
+            if not self._withdrawn(term):
+                _toward(term)
         for term in self.away:
             rej.append(term) if self._is_rejected(term) else prefs.append(f"less {term}")
         for term in self.hard_rejections:
             rej.append(term)
         for term, count in self.interest.items():
-            if count >= INTEREST_THRESHOLD:
+            if count >= INTEREST_THRESHOLD and not self._withdrawn(term):
                 _toward(term)
 
         prof["preferences"] = _dedup(prefs)
@@ -1238,8 +1320,26 @@ class Mart:
         `_clean_term` normalizes on the way in, the same choke point the counted buckets use
         (board #6 P1)."""
         declared = [t for r in (self.profile.get("rejections") or []) if (t := _clean_term(r))]
+        # R4 Pass D. TWO filters on the toward lane, and they are different rulings.
+        #
+        #   D2 — a term the score ledger has gone negative on is dropped (`_withdrawn`). This dict
+        #   is the GATE's contract, so a withdrawn brand was still being handed to `select_brands`
+        #   as an active positive lane after the user disliked it three times.
+        #
+        #   D3 — an accumulated INTEREST term that names a garment CATEGORY is dropped from THIS
+        #   dict and kept in `effective_profile["preferences"]`. The same C2 treatment Pass C
+        #   applied to lane terms: the gate resolves toward terms through `_parse_taste`, and
+        #   MEASURED, no category term resolves there — so a raw `sneakers` reaching the gate was
+        #   inert at best and joined-parse fodder at worst, while the need-gen PROMPT is the one
+        #   channel that reads raw language and keeps it. The resolved form of a category is the
+        #   `cat` score channel (D1), which the gate now reads properly.
+        _interest_toward = [
+            t
+            for t, c in self.interest.items()
+            if c >= INTEREST_THRESHOLD and not self._withdrawn(t) and not _cat_targets(t)
+        ]
         return {
-            "toward": _dedup(list(self.toward) + [t for t, c in self.interest.items() if c >= INTEREST_THRESHOLD]),
+            "toward": _dedup([t for t in self.toward if not self._withdrawn(t)] + _interest_toward),
             "away": _dedup(list(self.away)),
             "drop": _dedup(list(self.hard_rejections)),
             "drop_exact": _dedup(declared),
@@ -1261,11 +1361,57 @@ class Mart:
         DECAYED at read time (Step 5), and emitted only where the decayed magnitude still clears
         SCORE_EPSILON — so a faded target simply stops appearing rather than shipping a ~0.0 that
         every consumer would then have to know to ignore.
+
+        R4 Pass D (D1) adds a third key, `cat`, PRESENT-ONLY — emitted solely when a category score
+        survives decay. Same reason as the ledger's present-only serialization: every consumer that
+        spreads or compares this dict (`looks_resolver`, the frozen arms, `feed._spec_scores`) sees
+        a byte-identical two-key shape until a category signal actually exists.
         """
+        cat = {k: s for k, v in self.cat_scores.items() if (s := decay_score(v))}
         return {
             "brand": {k: s for k, v in self.brand_scores.items() if (s := decay_score(v))},
             "tag": {k: s for k, v in self.tag_scores.items() if (s := decay_score(v))},
+            **({"cat": cat} if cat else {}),
         }
+
+    def _withdrawn(self, term: str) -> bool:
+        """Has the SCORE ledger overtaken this `toward` term — i.e. does the user no longer want it?
+
+        R4 Pass D (D2). `toward` is an integer COUNT and nothing ever decrements it: a like bumps it,
+        and a dislike writes to `brand_scores` and `disliked_items` and touches it not at all. So the
+        two channels drift apart in one direction only. MEASURED, two likes then three dislikes on
+        one brand:
+
+            brand:nike  +2.0 -> -1.0        the score channel nets out correctly
+            toward      {'Nike': 2}         unchanged, and still projected as a PREFERENCE
+
+        The ledger went on telling the need generator that Nike is a stated preference, and went on
+        handing it to the gate as an active toward lane, after the user had said no to it three
+        times. Same defect class as `away_magnitudes` (a magnitude-bearing signal read through a
+        counter), on the positive side, where nobody had looked.
+
+        THE SCORE IS AUTHORITATIVE and this method is only how the LIST channel learns to read it.
+        Suppression is not deletion: the count stays in the ledger as the record of what the user
+        did, and one later like lifts the score back above zero and the term returns on its own.
+        Nothing latches.
+
+        NO EVIDENCE IS NOT NEGATIVE EVIDENCE, and this is the half the tests caught me getting
+        wrong. Two distinct states read as "not positive" and only ONE of them is a withdrawal:
+
+          the term resolves to no target at all — Pass G measured 62.5% of ledger terms here;
+          the term resolves, but nothing has ever WRITTEN those targets — score 0.0 by absence.
+
+        The first cut treated both as withdrawn, which muted `old-money` on a ledger where the user
+        had never expressed anything against it, purely because a caller had set the count directly.
+        A withdrawal now requires a target that has actually been written AND a decayed max that is
+        STRICTLY negative — so an exact cancellation (one like, one dislike, net 0.0) also survives,
+        because net-zero evidence is not a "no" either.
+        """
+        targets = _score_targets(term)
+        written = [self.score_for(kind, key) for kind, key in targets if self._score_bucket(kind).get(key)]
+        if not written:
+            return False
+        return max(written) < 0.0
 
     def _is_rejected(self, term: str) -> bool:
         """Has this away term been ELIMINATED, as opposed to dialled down?
@@ -1358,6 +1504,11 @@ class Mart:
                 # written before this change hydrates without a migration script.
                 "brand_scores": {k: dict(v) for k, v in self.brand_scores.items()},
                 "tag_scores": {k: dict(v) for k, v in self.tag_scores.items()},
+                # R4 Pass D (D1). PRESENT-ONLY, following the `shopify_local` / engine-provenance
+                # convention: a user who has never triggered a category write serializes a
+                # byte-identical ledger, which matters more than usual because this dict is
+                # persisted into `users.mart_state`.
+                **({"cat_scores": {k: dict(v) for k, v in self.cat_scores.items()}} if self.cat_scores else {}),
                 "saved": list(self.saved_collection),
                 "history": list(self.history),
                 "drops_shown": [[list(k) for k in d] for d in self.drops_shown],
@@ -1798,6 +1949,17 @@ class Mart:
                 # too, and its terms are `taste_lane` + `palette` — a lane is MEANT to resolve to
                 # graph tags (CD #200), so it keeps the fallthrough.
                 self._score(t, W_GESTURE, brand_only=_kind == "item")
+            # R4 Pass D (D1) — the SECOND half of a like, and the dimension the positive path was
+            # blind to (CD board id 21: "saving a pair of chelsea boots tells the system you like
+            # the brand. It does not note that you respond to that kind of footwear").
+            #
+            # ITEMS ONLY, and outside the `terms` loop. A look reacts as a UNIT and its terms are
+            # `taste_lane` + `palette`, neither of which is a garment; a look ALSO spans several
+            # roles at once, so crediting its lane to one category would be inventing a signal the
+            # gesture did not carry. Writing once per gesture rather than once per term also keeps
+            # a two-term look from depositing a double-weight category it never named.
+            if _kind == "item" and (_cat := payload.get("category")):
+                self._score(_cat, W_CATEGORY, category=True)
             self._add_saved(payload)
             reply = f"Saved — more {ref_label} like this." if terms else "Saved."
             return await self._commit_turn(
@@ -1870,23 +2032,43 @@ class Mart:
         # reacts as a UNIT (its taste_lane). Fall back to the resolved terms if no category.
         interest_terms = terms
         used_category = _kind == "item" and bool(payload.get("category"))
-        if used_category:
-            interest_terms = [str(payload["category"])]
+        if _kind == "item":
+            # R4 Pass D (D3). An ITEM tap carries exactly one thing — its garment category — so a
+            # card that has none records NOTHING. CD board id 23: "interest on a brandless card is
+            # a no-op, not a brand signal."
+            #
+            # THE COUNT HAS TO GO TOO, not just the score write. Removing only the score left the
+            # `_bump` below writing the BRAND into `self.interest`, and at INTEREST_THRESHOLD that
+            # count is projected into `mart_signals["toward"]` and `effective_profile
+            # ["preferences"]` — so the brand signal P1-B forbids simply arrived through the count
+            # channel instead of the score one. MEASURED before this: three taps on a brandless
+            # card produced `toward: ['New Balance']` with an empty score ledger, which is the
+            # ruling defeated while appearing to be honoured.
+            interest_terms = [str(payload["category"])] if used_category else []
         for t in interest_terms:
             self._bump(self.interest, t)
             # R3 Pass E: W_INTEREST (+0.5), so two taps ≈ one like — the equivalence CD asked for,
             # reached by accumulation rather than by a threshold gate.
             #
-            # The ruling said "+0.5 on brand"; this writes the CATEGORY term above, because routing
-            # it to brand would silently reverse CD #207 P1-B ("a tap signals the GARMENT CATEGORY,
-            # not the retailer — the source is the least useful dimension"), which is still live
-            # policy. Contested back to CD; if brand was intended, P1-B has to be superseded by name
-            # and this line moves to `terms` instead of `interest_terms`.
+            # R4 Pass D (D3) FIXES THIS WRITE IN BOTH DIRECTIONS. It was miswired twice, and each
+            # half did the opposite of the policy it cited.
             #
-            # `brand_only` only on the FALLBACK, where no category was carried and the term is the
-            # brand again (CD board id 28). A category is not a brand, so refusing its tag route
-            # would disable the interest channel outright rather than fix anything.
-            self._score(t, W_INTEREST, brand_only=_kind == "item" and not used_category)
+            #   THE CATEGORY WRITE WAS DEAD. It routed through `_score_targets`, and MEASURED, all
+            #   15 of `need_generator._CATEGORY_TERMS` resolve to no brand slug and no taste tag —
+            #   so every category tap in the product's history logged "resolved to no brand slug
+            #   and no taste tag — dropped". The comment above it described a contested ruling; the
+            #   line under it had never written anything at all. It now takes the `cat` channel D1
+            #   built, which is what a garment category always needed.
+            #
+            #   THE FALLBACK WROTE TO THE BRAND, which is exactly what CD #207 P1-B forbids ("a tap
+            #   signals the GARMENT CATEGORY, not the retailer"). So the one case that reached the
+            #   ledger reached the wrong channel: an item with no category deposited +0.5 on its
+            #   BRAND. That whole case is now dropped upstream — see the `interest_terms` guard —
+            #   so by the time this loop runs, an ITEM term is always a category.
+            #
+            # A LOOK still routes through `_score_targets`: its terms are `taste_lane` + `palette`,
+            # a lane is MEANT to resolve to graph tags (CD #200), and that half was never broken.
+            self._score(t, W_INTEREST, category=_kind == "item")
         # R4 Pass A (Problem 12). This was a literal empty string, so an interest tap rendered in a
         # client as a tap that did nothing — the say-which-zero-it-is class the design log has
         # ratified four times, on the one signal where the user gets no other feedback (interest
