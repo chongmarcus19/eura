@@ -360,10 +360,18 @@ _STREETWEAR_PROFILE = {
 }
 
 
-def test_build_blended_feed_filters_look_pool_to_taste():
+def test_build_blended_feed_filters_look_pool_to_taste(monkeypatch):
     # CD Pass C (C1): a streetwear user must NOT lead with an old-money look. The pool is taste-
     # filtered BEFORE resolve, so only the streetwear-lane look survives. looks_count is a CEILING:
     # 1 surviving candidate -> a 1-look feed (not backfilled to 2 with an off-taste look).
+    #
+    # R4 Pass B: the flag is pinned OFF because this test's subject is the POOL FILTER and the
+    # ceiling, neither of which serve-nothing owns. B5's positive floor legitimately suppresses a
+    # 0.0-scoring look on a resolved-lane profile, which would turn `looks_included` into an
+    # assertion about a mechanism this test is not testing. `_serve_nothing` has its own pair above.
+    import utils.config as _config
+
+    monkeypatch.setattr(_config, "EURA_MART_LOOK_SERVE_NOTHING", False, raising=False)
     blend = asyncio.run(
         build_blended_feed(
             _STREETWEAR_PROFILE,
@@ -747,9 +755,17 @@ def test_the_positive_contribution_is_capped():
     assert out["look_buckets"]["old_money_weekend"] == 0.5
 
 
-def test_an_eliminated_lane_still_ships_when_it_is_the_only_candidate():
+def test_an_eliminated_lane_still_ships_when_it_is_the_only_candidate(monkeypatch):
     """G9 and R1, ratified: tags DEMOTE and never drop, and looks_count is a ceiling — the sort
-    reorders, it never filters. A user with one candidate still gets it, by default."""
+    reorders, it never filters. A user with one candidate still gets it, by default.
+
+    "By default" is now PINNED rather than assumed. This asserted the flag-OFF behaviour while
+    relying on the flag happening to be off, so it broke the moment a developer legitimately set
+    EURA_MART_LOOK_SERVE_NOTHING in their .env — which is what the flag exists to let them do. Its
+    partner directly below pins the flag ON; the pair is only meaningful if both ends are explicit."""
+    import utils.config as _config
+
+    monkeypatch.setattr(_config, "EURA_MART_LOOK_SERVE_NOTHING", False, raising=False)
     looks = [_look_entry("streetwear_everyday", 0.9, ["A1"])]
     out = assemble_blend(looks, [], looks_count=1, standalone_count=0, tag_scores={"streetwear": -10.0})
     assert [le["look_id"] for le in out["looks"]] == ["streetwear_everyday"]

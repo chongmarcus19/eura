@@ -63,6 +63,45 @@ def flatten_taste_identity(taste: Any) -> str:
     return ""
 
 
+def extract_taste_tags(taste: Any) -> dict[str, Any]:
+    """The OTHER half of `users.taste_identity` — the resolved brand-graph tags and their confidence.
+
+    R4 Pass B (B1). `flatten_taste_identity` above collapses the JSONB to its anchor STRING, and
+    `resolved_taste_tags` / `tag_confidence` live in that same blob, written by
+    `controller/taste_context.py` and merged confidence-monotonically by `upsert_taste_identity`.
+    Nothing copied them out, so `profile["resolved_taste_tags"]` was absent for every real user and
+    three shipped consumers had never executed in production:
+
+      - `mart_factory._select` tier 1 (which looks are even resolved)
+      - `feed_blend.assemble_blend(cold_tags=...)` — the ENTIRE cold-start look term, i.e. the one
+        channel designed for a user with no ledger, multiplying an empty set since it shipped
+      - the Shopify local-index lane gate tier 1 (`services/shopify/query.py`), which has always
+        fallen through to tier 2 `_parse_taste`
+
+    Corroborated on the artifacts before the fix: every surviving arc report renders
+    `local {... tier {parse_taste 7}}` — all seven needs on tier 2, every drop, every persona.
+
+    RETURNS A PATCH, NOT A VALUE, and is applied with `**` so a user carrying no tags produces a
+    profile dict with the same KEYS as before. That contract is load-bearing rather than tidy: the
+    harness hashes the profile dict for its session key (`personas.profile()` documents the same
+    constraint), and `need_generator._coerce_need` only stamps `user_context` when the keys are
+    present, so an unconditional `None` would move every existing measurement.
+
+    Tags are returned verbatim — validation (vocabulary check, casing, cap) already lives in
+    `taste_context._clean_taste_tags` on the WRITE side, and duplicating it here would give two
+    answers to one question."""
+    if not isinstance(taste, dict):
+        return {}
+    tags = [t.strip() for t in (taste.get("resolved_taste_tags") or []) if isinstance(t, str) and t.strip()]
+    if not tags:
+        # An explicit `[]` means "the extraction ran and resolved nothing", which is different from
+        # "no extraction yet" — but both leave every consumer with nothing to read, so neither earns
+        # a key. Confidence without tags is meaningless, so it does not travel alone.
+        return {}
+    conf = taste.get("tag_confidence")
+    return {"resolved_taste_tags": tags, "tag_confidence": float(conf) if isinstance(conf, (int, float)) else 0.0}
+
+
 def _dedup_ci(terms: Any) -> list[str]:
     """Case-insensitive dedup preserving first-seen order; drops blanks and non-str members.
     First-seen wins, so the original casing of the earliest occurrence is kept."""
@@ -320,6 +359,9 @@ def update_profile_from_images(
     profile: dict[str, Any] = {
         "gender": identity.get("gender") or "men",
         "taste_identity": flatten_taste_identity(identity.get("taste_identity")),
+        # R4 Pass B (B1) — the resolved graph tags that ride the same JSONB as the anchor string.
+        # Present-only (see `extract_taste_tags`): a user without them keeps the shipped key set.
+        **extract_taste_tags(identity.get("taste_identity")),
         "preferences": preferences,
         "rejections": list(reader.read_rejections(user_id) or []),
         "owns": owns,

@@ -262,7 +262,77 @@ def _diag_need_line(pn: dict[str, Any]) -> str:
     floors = pn.get("floors") or {}
     if floors:
         parts.append("floors dropped: " + ", ".join(f"{k.replace('_filter', '')} -{v}" for k, v in floors.items()))
+    funnel = _need_funnel(pn)
+    if funnel:
+        parts.append(funnel)
     return " · ".join(parts)
+
+
+# The post-fetch stages, in the order engine.run_spec applies them. Order is the whole point: a
+# per-stage drop count read out of sequence cannot say WHERE a pool died, only that it did.
+_FUNNEL_STAGES: tuple[tuple[str, str], ...] = (
+    ("gender_filter", "gender"),
+    ("audience_age", "age"),
+    ("constraint_filter", "constraint"),
+    ("legitimacy_filter", "legit"),
+    ("knowledge_filter", "knowledge"),
+    ("fit_guard", "fit"),
+    ("source_quality", "source"),
+)
+
+
+def _need_funnel(pn: dict[str, Any]) -> str:
+    """WHERE this need's candidates went, as one ORDERED chain. R4 Pass B (B0).
+
+    Every number here has been computed and persisted since Pass C phase 1 and reaches the report as
+    four sibling keys (`floors`, `taste_sourcing`, `candidates_considered`, `gate_open_fallback`)
+    scattered across the per-need row. Answering "where were the candidates lost" therefore meant
+    joining them by hand off a JSON blob, which is why Problem 9 arrived at Pass B with a hypothesis
+    (exclusion accumulation) that the existing instrument had already disproved. Nothing new is
+    measured; the stages are simply printed in the order they run.
+
+    THE REQUERY IS RENDERED AS A RESET, NOT A STAGE, because that is what it is: the open-web
+    fallback REPLACES the product set wholesale (engine.py, `products = ...raw2...`), so every drop
+    count to its left describes a pool that no longer exists. Printing it inline as another `-n`
+    would make a silently-reverted need look like a healthy one. This is the failure mode acceptance
+    criterion 8 exists for — a steer that gets bypassed fills the slot, so it never shows up as a
+    short feed and criterion 5 passes while the feed is worse.
+
+    Ends at `picked`, so a need that shipped nothing is legible as a zero at the end of a real chain
+    rather than as an absence."""
+    bits: list[str] = []
+    # R4 Pass B (rebase): the ENGINE that served this need, FIRST in the chain — it is upstream of
+    # every stage that follows, and under Branch B the pool is mixed, so a funnel that opened with a
+    # drop count was describing candidates without saying where they came from. `catalog N/M` is how
+    # many of the gate's steered brands Catalog could reach at all, which separates "nothing
+    # routable" from "routable but Catalog came back thin".
+    rt = pn.get("retrieval") or {}
+    if rt.get("engines"):
+        eng = ", ".join(f"{k} {v}" for k, v in sorted(rt["engines"].items()))
+        reach = f" catalog {rt['catalog_brands']}/{rt['gate_brands']}" if "gate_brands" in rt else ""
+        bits.append(f"via {{{eng}}}{reach}")
+    fb = pn.get("gate_open_fallback") or {}
+    if fb:
+        bits.append(f"REQUERY({fb.get('reason') or 'unknown'}, gated {fb.get('vouched_count', '?')})→open")
+    floors = pn.get("floors") or {}
+    bits += [f"{label} -{floors[key]}" for key, label in _FUNNEL_STAGES if floors.get(key)]
+    ts = pn.get("taste_sourcing") or {}
+    if ts.get("dropped"):
+        bits.append(f"reject -{ts['dropped']}")
+    if ts.get("eliminated_dropped"):
+        bits.append(f"eliminated -{ts['eliminated_dropped']}")
+    pool = pn.get("candidates_considered")
+    if pool is None:
+        return ""
+    bits.append(f"pool {pool}")
+    if pn.get("candidates_excluded"):
+        bits.append(f"window -{pn['candidates_excluded']}")
+    if ts.get("floor_fired"):
+        # M1 ship-short: the need yielded nothing BY DESIGN. Named, because `picked 0` at the end of
+        # a chain is otherwise indistinguishable from a pool that merely ran dry.
+        bits.append("M1 short")
+    bits.append(f"picked {1 if pn.get('covered') else 0}")
+    return "funnel: " + " → ".join(bits)
 
 
 def _host_of(url: Any) -> str:
@@ -359,6 +429,33 @@ def _blend_board(result: dict[str, Any]) -> list:
 
 
 REPORT_IMG_PX = 200  # compact thumbnail size for report base64 (emittable as an artifact)
+
+
+def _card_img_src(it: dict[str, Any]) -> str:
+    """The `src` a report card should render, or "" for the grey placeholder.
+
+    R4 Pass B (N4). Catalog rows are deliberately never base64'd — Shopify's usage guidelines say
+    images "must be rendered in real-time (not downloaded to servers)", and baking base64 into a
+    saved report is exactly downloading to a server. `_embed_images` honours that by skipping them.
+    But the card renderers only ever read `image_b64`, so every Catalog-served row rendered as a
+    blank grey box — the compliance decision silently became a rendering bug, and after tier 2 most
+    of the feed is Catalog.
+
+    A LIVE URL IS THE COMPLIANT ANSWER, not a workaround. The browser fetches the CDN image at
+    render time and nothing is stored server-side, which is what the rule asks for. The URL is
+    already on the row from the Catalog response.
+
+    THE FALLBACK IS SCOPED TO ROWS THAT HAVE NO BASE64, WHICH IS THE POINT. It is not a universal
+    "use the URL if you have one": the SerpAPI thumbnails are Google-CDN hotlink-protected and
+    render as a 403 broken image when linked directly — that 403 is the entire reason
+    `_embed_images` exists (board #69). So base64 wins wherever it exists, and the raw URL is used
+    only where the base64 was deliberately withheld."""
+    b64 = str(it.get("image_b64") or "")
+    if b64:
+        return b64
+    if (it.get("engine") or "") == "catalog":
+        return str(it.get("image_url") or "")
+    return ""
 
 
 def _embed_images(items: list[dict[str, Any]], *, max_px: int | None = None, quality: int = 55) -> None:
@@ -503,7 +600,7 @@ def _feed_report_html(results: list[dict[str, Any]]) -> str:
         parts.append("<div class='grid'>")
         for it in r.get("feed", []):
             origin = it.get("origin") or "affinity"
-            img = it.get("image_b64") or ""
+            img = _card_img_src(it)
             url = _html.escape(str(it.get("url") or "#"))
             # Board #133 verification: show whether the link resolved to a real retailer.
             link_badge = (
@@ -1032,7 +1129,7 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
     t = _load_blend_template()
 
     def _card(it: dict[str, Any], origin: str, label: str = "") -> str:
-        img = it.get("image_b64") or ""
+        img = _card_img_src(it)
         img_tag = f"<img src='{img}' alt=''>" if img else "<div style='height:200px;background:#f4f2ef'></div>"
         badge = (
             f" · 🔗 {_html.escape(_host_of(it.get('retailer_url')))}"
@@ -1917,7 +2014,23 @@ async def mart_surface(
             # be abandoned), so the pre-drop state is held as a PROVISIONAL week that the first
             # drop replaces rather than appends after. Net: entries == drops, once any drop has
             # happened.
-            if regen:
+            # R4 Pass B (B6 validation, M2). This asked `if regen:` — the TOOL ARGUMENT — when the
+            # question is whether the feed actually rebuilt on this call. A typed feedback rebuilds
+            # on its own (`apply_feedback(regen_now=True)`, the tool default) and does NOT set
+            # `regen`, so the pivot fell into the `elif` below and OVERWROTE the previous week
+            # instead of appending one.
+            #
+            # OBSERVED on Marcus's validation arc: run_weeks was 3 before the typed pivot and 3
+            # after it, and the final document carried 9 weeks against 10 committed drops. The
+            # single most important drop in the arc — the one the whole pass exists to fix — was
+            # absent from the artifact the founder reviews, and the surviving week numbers silently
+            # stopped corresponding to arc weeks.
+            #
+            # `turn["regenerated"]` is set by `Mart._commit_turn` from the rebuild it actually
+            # performed, so it cannot disagree with what happened. Gestures pass `regen_now=False`
+            # and report False, so they still accumulate into the current week (CD #207 P0-B)
+            # rather than each starting one.
+            if regen or (turn or {}).get("regenerated"):
                 if run.get("provisional"):
                     run["weeks"][-1] = feed
                     run["provisional"] = False
@@ -2505,7 +2618,7 @@ def _shop_html(stash: dict[str, Any]) -> str:
     )
     cards = []
     for it in stash.get("products", []):
-        img = it.get("image_b64") or ""
+        img = _card_img_src(it)
         img_tag = f"<img src='{img}' alt=''>" if img else "<div style='height:230px;background:#f4f2ef'></div>"
         # Board #133 verification: fold the resolved-retailer badge into the source slot
         # (no template change needed). retailer_url present => link resolved.

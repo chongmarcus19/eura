@@ -182,6 +182,28 @@ _TASTE_ALIASES: dict[str, set[str]] = {
     # the gate's pool exclusion, and `resolved: true` via the tag path rather than the lexicon path.
     "trendy": {"fashion-forward"},
     "trend-driven": {"fashion-forward"},
+    # R4 Pass B (B2, CD board id 40 — Marcus's ruling). The two terms Marcus's own pivot was made
+    # of. He said "less rugged workwear, I want more tailored and refined pieces now"; the away half
+    # resolved and steered, and BOTH positive terms resolved to the empty set, so the direction he
+    # actually stated reached the generation prompt and nothing else — not the gate, not the score
+    # ledger, not the rerank. Five drops of mass-tier fill followed and read as "the feed ignored
+    # him". Marcus's wording on the mapping: "these fit classic or anything along the old money,
+    # formal axis."
+    #
+    # NOT the general `_parse_taste` rework — that is Pass C's, and this is deliberately four rows of
+    # vocabulary rather than a mechanism change. Blast radius measured across all eleven roster
+    # profiles before landing: `richard` is the ONLY taste_identity whose resolution moves ([] ->
+    # {classic}); `theo` and `claire` already contain "tailored" and already resolve to
+    # {classic, prep}, so this adds nothing there, and the other eight are untouched.
+    # `refined` carries minimalist as well as classic (CD board id 44, revised after the id 42
+    # measurement). `tailored` is a CONSTRUCTION word and sits on the formal axis alone; `refined`
+    # is a RESTRAINT word, and restraint is what `minimalist` names in this vocabulary — it is why
+    # Sunspel and Asket carry it and Ralph Lauren does not. The look-candidate consequence decided
+    # it: under {classic} alone Richard's candidate list is Old-Money Weekend ONLY, so the ranker
+    # has nowhere to move and he has to pay a card tap to reach Minimalist Smart-Casual — the look
+    # his own ledger converged to at wk1 on a single positive.
+    "tailored": {"classic"},
+    "refined": {"classic", "minimalist"},
 }
 
 # Board R4 P3 — fold the aesthetic vocabulary's taste tags in as the SINGLE SOURCE OF TRUTH, so the
@@ -276,6 +298,79 @@ def _away_verdict(
     if worst >= 0.0:
         return "keep", 0.0
     return ("drop" if worst <= drop_at else "demote"), abs(worst)
+
+
+def _toward_verdict(
+    dirs: set[str],
+    toward_tags: set[str],
+    tag_scores: dict[str, float],
+    idf: dict[str, float],
+    *,
+    default_score: float,
+) -> float:
+    """How much the POSITIVE lane lifts one candidate brand's fit. R4 Pass B (B3).
+
+    The structural mirror of `_away_verdict` directly above, and it exists because that function had
+    no counterpart: `away` was read at the pool and `toward` was not read there at all, though it
+    rides the same `spec.user_context["mart_signals"]` dict. Measured consequence, on Marcus at wk8
+    with the rugged lane correctly demoted: every surviving brand scored fit 0.0, so the ONLY
+    remaining discriminator was `distinct` — the brand's own tag mass — and the gap a dial-down
+    opened was refilled by whichever graph brand happened to carry the most tags.
+
+    ON THE FIT SCALE, NOT THE SCORE SCALE, AND THAT IS THE ONE ASYMMETRY WITH `_away_verdict`.
+    The away penalty subtracts the raw ledger score (up to 10.0) from a `fit` that is a sum of IDF
+    weights (2.05-2.96 per tag). Mirroring that literally on the positive side was measured and
+    rejected: a +5.0 bonus flattened Marcus's entire wk8 top-six into an exact tie in all three
+    categories, handing the decision straight back to `distinct` — i.e. it re-created the tag-mass
+    defect on the positive side, which is the defect this function exists to remove. Scaling by
+    `idf(tag)` instead keeps the bonus commensurable with the thing it competes against: a toward
+    signal is worth at most "the brand genuinely being in that lane", never more.
+
+    THE POSITIVE SIDE IS BOUNDED AND THE NEGATIVE SIDE IS NOT. Ratified for the look ranker
+    (`feed_blend.LOOK_POSITIVE_CAP`) and honoured here: sinking an off-lane brand costs at worst a
+    correct brand ordered below another correct one, while over-promoting one costs the slot. The
+    bound is the direction's own total IDF (see the ceiling note below), and the ledger score can
+    only scale the bonus DOWN — a +40 tag buys no more than a +5 one.
+
+    TWO DIFFERENT QUANTITIES, TWO DIFFERENT RULES, AND CONFLATING THEM WAS A BUG THIS FUNCTION
+    SHIPPED WITH. The SCORE is taken max-magnitude, never summed (E8/G8): brands carry 2.42 taste
+    directions on average, so summing scores ranks on the brand's own BREADTH. The IDF WEIGHT is
+    SUMMED, exactly as the `fit` line this bonus is added into has always summed it — because it is
+    not measuring the brand's breadth, it is measuring how much of the USER'S STATED DIRECTION the
+    brand covers. A tag outside that direction contributes nothing at all, so a five-tag brand gains
+    no advantage from having five tags.
+
+    Measured, and it is why the distinction is not academic. Marcus says "more tailored and refined"
+    -> {classic, minimalist}. Under max-weight, A.P.C. (classic AND minimalist — both halves of what
+    he asked for) scored exactly the same as Uniqlo (minimalist alone), because idf(minimalist) is
+    the larger of the two and max discards the rest. Worse, every classic-only house — Burberry,
+    Drake's, Todd Snyder — was pushed out of the top `max_brands` entirely, so the rarer of his two
+    terms SILENCED the other. Summing puts A.P.C. and Alex Mill on top, where a brand matching the
+    whole direction belongs, and drops Uniqlo behind them.
+
+    THE CEILING IS STRUCTURAL, not a clamp: `matched` is a subset of `toward_tags`, so the weight
+    can never exceed the total IDF of the direction the user actually stated. There is no separate
+    cap constant because there is nothing left for one to do — and a clamp that can never fire would
+    read as a bound while enforcing nothing.
+
+    SIGNED, so a term the user later reversed stops lifting with no latch (E3), exactly as
+    `_away_verdict` reads its scores signed so a demote does not outlive its correction.
+
+    NO SCORES AT ALL -> `default_score`, mirroring `_away_verdict`'s `default_penalty`: a plain
+    profile or a frozen arm carries `toward` as a bare list with no ledger behind it, and silently
+    disarming those callers is the paired-implementation shape this pass keeps finding.
+
+    Returns 0.0 when nothing matches. The caller SUPPRESSES this entirely on a demoted brand — see
+    the call site for why that is a safety property rather than a behavioural one.
+    """
+    matched = dirs & toward_tags
+    if not matched:
+        return 0.0
+    best = max((tag_scores.get(t, default_score) for t in matched), default=0.0)
+    if best <= 0.0:  # the ledger has gone neutral or negative on every matched tag
+        return 0.0
+    weight = sum(idf.get(t, 0.0) for t in matched)
+    return weight * min(1.0, best / default_score if default_score else 1.0)
 
 
 def _idf_weights(graph: Any) -> dict[str, float]:
@@ -473,6 +568,14 @@ def select_brands(
     _declared_terms = _signals.get("drop_exact") or []
     _reject_terms = [*_away_terms, *_declared_terms, *(_signals.get("drop") or [])]
     away_tags = _parse_taste(" ".join(str(a) for a in _away_terms)) if _away_terms else set()
+    # R4 Pass B (B3) — THE POSITIVE LANE, read at the pool for the first time. `toward` has ridden
+    # this same dict since CD #207 P0-C and was consumed only by the generation prompt and the
+    # post-fetch rerank; `need_generator` has been logging "it steers GENERATION only; search, lane
+    # gate and rerank cannot see it" for a whole round. Joined-parse for symmetry with `away_tags`
+    # directly above (and for the same alias-across-a-term-boundary reason the per-term loop below
+    # is kept separate from it).
+    _toward_terms = _signals.get("toward") or []
+    toward_tags = _parse_taste(" ".join(str(t) for t in _toward_terms)) if _toward_terms else set()
     # R3 Pass G — the gate reads the SCORE LEDGER for the first time. Until now it read only
     # `mart_signals`, which is why the prune was byte-identical at every magnitude and the band
     # structure could not reach retrieval. Absent (a plain profile, a frozen arm, any non-Mart
@@ -506,6 +609,14 @@ def select_brands(
         if _t and _t not in _term_tags:
             _term_tags[_t] = _parse_taste(_t)
             _term_slugs[_t] = sorted(rejected_brand_slugs([_t]))
+    # R4 Pass B (B3) — the same per-term resolution on the positive side, and for the same reason:
+    # the joined parse above cannot say WHICH term produced a promotion, and a term resolving to
+    # nothing looks identical to one that worked.
+    _toward_term_tags: dict[str, set[str]] = {}
+    for _t_raw in _toward_terms:
+        _t = str(_t_raw).strip()
+        if _t and _t not in _toward_term_tags:
+            _toward_term_tags[_t] = _parse_taste(_t)
 
     debug: dict[str, Any] = {
         "category": spec.category,
@@ -531,6 +642,18 @@ def select_brands(
         # rendered and the `lane_zeroed` name P-D1 killed.
         "eliminated_by_rejection": [],  # lexicon-named, or an `eliminate`-band tag score
         "demoted_by_rejection": [],  # {brand, penalty} — sunk in the ranking, still in the pool
+        # R4 Pass B (B3) — the POSITIVE mirror of `demoted_by_rejection`. Without it a toward term
+        # that steered nothing would be indistinguishable from one that was never read, which is
+        # Problem 7's failure shape reproduced on the lane this pass exists to open.
+        "promoted_by_direction": [],  # {brand, bonus} — lifted by an active toward lane
+        # And the positive mirror of `rejection_resolution`. `need_generator._record_taste_resolution`
+        # already WARNs on an unresolved toward term, but that log lives one layer up and never
+        # reaches the artifact the acceptance run reads. `resolved: false` here is "the user stated
+        # a direction and the gate could not act on it" — the exact class `tailored`/`refined` were.
+        "direction_resolution": {
+            term: {"tags": sorted(tags), "brands_promoted": [], "resolved": bool(tags)}
+            for term, tags in _toward_term_tags.items()
+        },
         # R3 Pass B (I1) — the ACCEPTANCE INSTRUMENT for Problem 7, and the reason it ships before
         # the fix. `eliminated_by_rejection` above says what was cut; it cannot say that a rejection
         # cut nothing BECAUSE IT RESOLVED TO NOTHING. `resolved: false` is that failure, named.
@@ -613,6 +736,28 @@ def select_brands(
             for _term, _res in debug["rejection_resolution"].items():
                 if _term in _away_set and (dirs & _term_tags[_term]):
                     _res["brands_demoted"].append(_slug)
+        # R4 Pass B (B3) — the positive lane lifts fit, on the SAME scale the away penalty subtracts
+        # from, so the two compete rather than one silently dominating.
+        #
+        # SUPPRESSED ON A DEMOTED BRAND, and that is the load-bearing half. Brands carry 2.42 taste
+        # directions on average, so one brand routinely sits on both lanes at once: Taylor Stitch is
+        # ['classic','creative','outdoor','prep','workwear'], which means Marcus's "less rugged
+        # workwear" demotes it and a "more tailored" (-> classic) would lift the same brand back. A
+        # positive on a DIFFERENT tag the brand happens to also carry is not consent to keep serving
+        # the lane the user just dialled down, so the away verdict wins outright.
+        #
+        # HONEST NOTE ON ITS CURRENT REACH: measured across Marcus's wk8 shirts / trousers /
+        # outerwear, no demoted brand reaches the top `max_brands` under either policy, so
+        # suppressing changes no shipped output today. It is a safety property against the
+        # cancellation class, not a behavioural win, and it should not be credited as one.
+        elif toward_tags and (
+            _bonus := _toward_verdict(dirs, toward_tags, _tag_scores, idf, default_score=W_DIRECTION)
+        ):
+            fit += _bonus
+            debug["promoted_by_direction"].append({"brand": _slug, "bonus": round(_bonus, 3)})
+            for _term, _res in debug["direction_resolution"].items():
+                if dirs & _toward_term_tags[_term]:
+                    _res["brands_promoted"].append(_slug)
         price_min = rec.get("price_min")
         if ceiling is not None and isinstance(price_min, (int, float)) and price_min > ceiling:
             # Record the taste fit too, so the diagnostic can rank casualties by how

@@ -1,0 +1,240 @@
+"""R4 Pass B — TIER 2, the ungated Catalog call.
+
+Marcus's three-tier waterfall (board id 4/6). Tier 1 is the GID-gated call over vouched brands,
+tier 3 is SerpAPI and exists only for brands that are not on Shopify at all. Between them there was
+nothing, so a need the 28 GID brands could not fill went straight to the open web — which is why a
+demoted brand vanished instead of being replaced by another on-lane merchant, and why feeds ran
+short. Measured on the Marcus re-run: 24 distinct brands across a 10-drop arc, one of them on 14
+cards against a max_per_brand of 2, and `brand_cap` in 7 of 10 drops' short-reasons.
+
+Fully offline — the Catalog client and SerpAPI are both faked. No network, no keys.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import utils.config as cfg
+from services.mart.retrieval.catalog_retriever import CatalogRetriever
+
+
+# The gated call's `shops` value comes from the REAL brand graph, so these tests assert the SHAPE of
+# the call sequence (was a shop filter sent, or not) rather than a specific GID — a GID is curated
+# data and pinning one here would make this suite fail on a graph update that is none of its
+# business.
+def _shape(shops_seen: list) -> list[str]:
+    return ["gated" if s else "ungated" for s in shops_seen]
+
+
+def _row(title: str, shop: str = "shop") -> dict:
+    """A Catalog product in the shape `catalog_mapper.to_feed_dict` can represent."""
+    return {
+        "title": title,
+        "variants": [
+            {
+                "price": {"amount": "120.00", "currencyCode": "USD"},
+                "url": f"https://{shop}.myshopify.com/p",
+                "seller": {"url": f"https://{shop}.myshopify.com"},
+            }
+        ],
+    }
+
+
+class _FakeClient:
+    def __init__(self, gated: list, ungated: list, raise_on_ungated: bool = False):
+        self.gated, self.ungated, self.raise_on_ungated = gated, ungated, raise_on_ungated
+        self.shops_seen: list = []
+
+    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US"):
+        self.shops_seen.append(shops)
+        if shops is None:
+            if self.raise_on_ungated:
+                from services.mart.retrieval.catalog_client import CatalogError
+
+                raise CatalogError("boom")
+            return self.ungated
+        return self.gated
+
+
+class _FakeSerp:
+    def __init__(self):
+        self.calls = 0
+
+    def search(self, query, brands, max_results, start, max_price=None, need_category=None):
+        self.calls += 1
+        return [{"title": "serpapi row"}]
+
+
+@pytest.fixture
+def tier2_on(monkeypatch):
+    monkeypatch.setattr(cfg, "EURA_CATALOG_TIER2_UNGATED", True, raising=False)
+
+
+def _retriever(gated, ungated, **kw):
+    client = _FakeClient(gated, ungated, **kw)
+    serp = _FakeSerp()
+    return CatalogRetriever(client=client, serpapi=serp, graph=None), client, serp
+
+
+def test_a_thin_gated_pool_broadens_instead_of_reaching_for_serpapi(tier2_on):
+    """Branch B. The gated call returns one survivor; tier 2 fills the rest from the open Shopify
+    catalogue and SerpAPI is never called."""
+    r, client, serp = _retriever([_row("Pleated Wool Trouser A")], [_row(f"Pleated Wool Trouser {c}") for c in "BCDE"])
+    out = r.search("mens pleated wool trousers", ["alex_mill"], 10, 0, need_category="trousers")
+    assert len(out) == 5 and serp.calls == 0
+    assert _shape(client.shops_seen) == ["gated", "ungated"], "gated first, then broadened"
+    assert out[0]["title"] == "Pleated Wool Trouser A", "vouched survivors still lead"
+
+
+def test_branch_a_reaches_catalog_before_serpapi(tier2_on):
+    """CD ruling: a need whose steered brands carry NO GID is the LARGER tier-2 opportunity — 19% of
+    needs, and today they never touch Catalog at all. There is no brand constraint to lose."""
+    r, client, serp = _retriever([], [_row(f"Pleated Wool Trouser {c}") for c in "ABCD"])
+    out = r.search("mens pleated wool trousers", ["no_gid_brand"], 10, 0, need_category="trousers")
+    assert len(out) == 4 and serp.calls == 0
+    assert _shape(client.shops_seen) == ["ungated"], "no gated call is spent — Branch A knows before calling"
+    assert r.stats["tier2_served_branch_a"] == 1
+
+
+def test_an_unmapped_category_takes_no_ungated_call(tier2_on):
+    """THE SAFETY ARGUMENT. Gated, an unmapped category is safe by accident — the pool is bounded by
+    a handful of merchants. Ungated and unmapped it is a bare query across 2M merchants with a title
+    regex as the only precision control, so it falls to tier 3 instead."""
+    r, client, serp = _retriever([_row("Loafer A")], [_row(f"Loafer {c}") for c in "BCDE"])
+    r.search("mens loafers", ["alex_mill"], 10, 0, need_category="loafers")
+    assert serp.calls == 1 and r.stats["tier2_skipped_unmapped"] == 1 and r.stats["tier2_calls"] == 0
+    assert "ungated" not in _shape(client.shops_seen), "no ungated call was made at all"
+
+
+def test_the_same_product_from_both_tiers_ships_once(tier2_on):
+    """An ungated search over 2M merchants legitimately re-finds what the gated call just returned.
+    Deduped on NORMALISED TITLE, matching `map_products` and `harness.identity` — Catalog assigns
+    distinct ids to colourway siblings carrying identical titles, so an id-based dedup is a measured
+    no-op and would let exactly these through."""
+    dupe = _row("Pleated Wool Trouser A")
+    r, _client, _serp = _retriever([dupe], [dupe, _row("Pleated Wool Trouser B"), _row("Pleated Wool Trouser C")])
+    out = r.search("mens pleated wool trousers", ["alex_mill"], 10, 0, need_category="trousers")
+    assert [o["title"] for o in out] == ["Pleated Wool Trouser A", "Pleated Wool Trouser B", "Pleated Wool Trouser C"]
+    assert r.stats["tier2_deduped"] == 1
+
+
+def test_still_thin_after_broadening_falls_through_to_serpapi(tier2_on):
+    """Tier 3 stays underneath both. Broadening is not a guarantee."""
+    r, _client, serp = _retriever([_row("Trouser A")], [_row("Trouser B")])
+    out = r.search("mens pleated wool trousers", ["alex_mill"], 10, 0, need_category="trousers")
+    assert serp.calls == 1
+    assert [o["title"] for o in out[:2]] == ["Trouser A", "Trouser B"], "both Catalog tiers kept, serp appended"
+    assert r.stats["tier2_served_branch_b"] == 0, "it did not satisfy the need, so it is not counted as serving"
+
+
+def test_a_tier2_transport_failure_cannot_empty_a_need(tier2_on):
+    """Same discipline as the tier-1 call: a transport failure is not a coverage finding, and tier 3
+    is still underneath it."""
+    r, _client, serp = _retriever([_row("Trouser A")], [], raise_on_ungated=True)
+    out = r.search("mens pleated wool trousers", ["alex_mill"], 10, 0, need_category="trousers")
+    assert r.stats["tier2_error"] == 1 and serp.calls == 1 and out
+
+
+def test_the_flag_off_path_is_the_shipped_behaviour(monkeypatch):
+    """Default OFF — it merges dark exactly as the hybrid retriever did, so the frozen A/B arms and
+    every existing measurement stay byte-identical."""
+    monkeypatch.setattr(cfg, "EURA_CATALOG_TIER2_UNGATED", False, raising=False)
+    assert cfg.EURA_CATALOG_TIER2_UNGATED is False
+    r, client, serp = _retriever([_row("Trouser A")], [_row(f"Trouser {c}") for c in "BCDE"])
+    out = r.search("mens pleated wool trousers", ["alex_mill"], 10, 0, need_category="trousers")
+    assert serp.calls == 1 and "ungated" not in _shape(client.shops_seen)
+    assert len(out) == 2  # the one gated survivor + the serpapi row, exactly as before
+
+
+def test_a_tier2_served_need_is_not_counted_as_a_fallback(tier2_on):
+    """`fallback_rate_pct` is the number the tier decision gets made against and is documented as
+    never being allowed to drift below the truth. A tier-2 need is Catalog-served."""
+    r, _client, _serp = _retriever([_row("Trouser A")], [_row(f"Trouser {c}") for c in "BCDE"])
+    r.search("mens pleated wool trousers", ["alex_mill"], 10, 0, need_category="trousers")
+    s = r.stats_summary()
+    assert s["fallback_rate_pct"] == 0.0
+    assert s["served_by_catalog_tier1"] == 0 and s["served_by_catalog_tier2"] == 1
+    assert s["catalog_api_calls"] == 2, "both the gated and the ungated call are real API calls"
+
+
+def test_tier2_rows_carry_engine_provenance(tier2_on):
+    """So the per-need funnel attributes them. Tier 2 is still Catalog."""
+    r, _client, _serp = _retriever([], [_row("Trouser A"), _row("Trouser B"), _row("Trouser C")])
+    out = r.search("mens pleated wool trousers", ["no_gid"], 10, 0, need_category="trousers")
+    assert {o.get("engine") for o in out} == {"catalog"}
+
+
+def test_an_unvouched_merchant_already_sorts_below_a_vouched_one():
+    """T4. The demote CD ruled for already EXISTS — `_apply_taste_sourcing` sorts on
+    `(-tier, not in_graph, retailer_rank, i)`, and an unknown Shopify merchant is not in the brand
+    graph. Building a second demote would double-count it. Pinned here so the ruling is satisfied by
+    something observable rather than by an argument."""
+    from services.mart.harness.engine import Product, _apply_taste_sourcing, _safe_graph
+    from services.mart.harness.specs import ProductSpec
+
+    def _p(brand, title, src):
+        return Product.from_raw({"title": title, "brand": brand, "price": "$100", "source": src})
+
+    pool = [
+        _p("Some Small Shop", "Pleated Wool Trouser", "somesmallshop.myshopify.com"),
+        _p("Alex Mill", "Standard Pleated Pant", "alexmill.com"),
+    ]
+    spec = ProductSpec(
+        spec_id="x",
+        query="q",
+        intent="vouched",
+        category="trousers",
+        constraints={"currency": "USD"},
+        user_context={"gender": "men", "taste_identity": "refined casual"},
+    )
+    assert [p.brand for p in _apply_taste_sourcing(pool, spec, _safe_graph())] == ["Alex Mill", "Some Small Shop"]
+
+
+def test_the_route_reason_is_counted_even_when_tier_2_rescues_the_need(tier2_on):
+    """The reason describes the routing DECISION, not which engine ended up serving. A need with no
+    Catalog-routable brand still HAD no routable brand when tier 2 rescues it.
+
+    Counting it inside `_serp` (as it was) made `no_catalog_brand` read 0 the moment tier 2 started
+    absorbing Branch A — a diagnostic quietly reporting the opposite of the truth. Caught by
+    `test_mixed_branches_under_concurrency_are_each_counted`."""
+    r, _client, serp = _retriever([], [_row(f"Trouser {c}") for c in "ABCD"])
+    r.search("mens pleated wool trousers", ["no_gid_brand"], 10, 0, need_category="trousers")
+    assert r.stats["no_catalog_brand"] == 1, "the branch is still what it was"
+    assert r.stats["tier2_served_branch_a"] == 1 and serp.calls == 0
+
+
+def test_the_route_reason_is_counted_exactly_once(tier2_on):
+    """The other direction: when tier 2 cannot serve and SerpAPI takes it, the reason must not be
+    counted twice — once at the decision and again inside `_serp`."""
+    r, _client, serp = _retriever([], [])  # tier 2 returns nothing
+    r.search("mens loafers", ["no_gid_brand"], 10, 0, need_category="trousers")
+    assert r.stats["no_catalog_brand"] == 1 and serp.calls == 1
+
+
+def test_catalog_only_isolation_still_gives_tier_2_its_chance(tier2_on):
+    """`catalog` mode exists so compare_engines and the contract test can measure ONE engine's
+    coverage. Tier 2 IS Catalog, so skipping it in isolation would have made every future A/B report
+    tier-1 coverage under the label "Catalog" and understate the engine against SerpAPI."""
+    client = _FakeClient([], [_row(f"Trouser {c}") for c in "ABCD"])
+    r = CatalogRetriever(fallback_enabled=False, client=client, serpapi=_FakeSerp(), graph=None)
+    out = r.search("mens pleated wool trousers", ["no_gid_brand"], 10, 0, need_category="trousers")
+    assert len(out) == 4, "isolation must measure what Catalog can actually serve, both tiers"
+    assert r.stats["no_catalog_brand"] == 1, "the branch is still reported honestly"
+
+
+def test_a_tier2_pool_the_guard_empties_falls_through_to_tier_3(tier2_on):
+    """The substitution-risk path. Tier 2 returns products and the silhouette guard rejects every
+    one — an honest empty, not a transport failure. It must read as "tier 2 could not serve" so
+    tier 3 still gets its turn, rather than shipping the need short."""
+    # A boots need answered entirely with sneakers: the guard is documented as strict on footwear
+    # precisely because that substitution is the one measured under gating.
+    r, _client, serp = _retriever([], [_row(f"Mens Running Sneaker {c}") for c in "ABCD"])
+    out = r.search("mens suede chelsea boots", ["no_gid_brand"], 10, 0, need_category="boots")
+    assert r.stats["tier2_products"] == 4 and r.stats["tier2_guard_drops"] == 4
+    assert serp.calls == 1, "an empty guarded pool must not swallow the need"
+    assert out, "tier 3 served it"

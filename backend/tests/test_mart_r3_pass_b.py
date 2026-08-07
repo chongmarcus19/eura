@@ -309,9 +309,21 @@ def test_a_posture_rejection_does_not_prune_the_brand_pool(lexicon_with_fast_fas
     )
     selected, debug = select_brands(spec, get_brand_graph())
 
-    assert {"todd_snyder", "our_legacy", "apc"} <= set(selected)  # his lane survives
+    # R4 Pass B (B2): this test asserted TOP-SIX MEMBERSHIP as a proxy for "the pool was not pruned",
+    # and the proxy moved twice in one pass as Richard's taste went from resolving to nothing, to
+    # {classic}, to {classic, minimalist}. Both moves were the steer improving — the six now leading
+    # are A.P.C., Ami Paris, Alex Mill, COS, Asket and John Smedley, which is a better read of
+    # "quality-first, investment dressing" than the brands they displaced — and neither was a prune.
+    #
+    # Chasing the membership a third time would keep encoding today's ranking as though it were the
+    # subject. It is not: the subject is that a POSTURE rejection ("trendy") demotes downstream and
+    # never removes a brand at the pool. Assert exactly that, and let ranking move freely.
+    assert "apc" in selected, "his lane still leads"
+    assert set(debug["eliminated_by_rejection"]) == {"zara"}, "only the LEXICON-named brand is removed"
     assert debug["rejection_resolution"]["trendy"]["resolved"] is True  # still enforceable...
     assert debug["rejection_resolution"]["trendy"]["brands_excluded"] == []  # ...just not by pruning
+    assert debug["demoted_by_rejection"] == []  # a POSTURE demotes downstream, never at the pool
+    assert debug["n_category_candidates"] >= 15, "the pool itself is intact, not thinned by the posture"
 
 
 def test_offgraph_lexicon_brands_still_enforce_post_fetch(tmp_path, monkeypatch):

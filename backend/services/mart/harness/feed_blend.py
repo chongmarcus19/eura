@@ -299,7 +299,7 @@ def _look_taste_score(le: dict[str, Any], tag_scores: dict[str, float], cold_tag
 _LOOK_ELIMINATED_AT = -(LOOK_TASTE_WEIGHT * 0.999)
 
 
-def _serve_nothing(ranked: list[tuple[dict[str, Any], float]]) -> bool:
+def _serve_nothing(ranked: list[tuple[dict[str, Any], float]], *, has_lane: bool = False) -> bool:
     """Should this drop lead with NO look at all? R3 Pass F (item 5b), flag-gated, default OFF.
 
     G9 is ratified — tags demote, they never drop — and `[:looks_count]` is a ceiling, so the sort
@@ -320,11 +320,37 @@ def _serve_nothing(ranked: list[tuple[dict[str, Any], float]]) -> bool:
     behind it. Dropping it instead would be a tag ELIMINATING a lane, which G9 forbids outright;
     serving zero when there is no acceptable lane left is a different act, and it is M1. If the
     mixed case should also stop shipping the eliminated look, that is a ruling to take, not a
-    behaviour to infer here."""
+    behaviour to infer here.
+
+    R4 PASS B (B5, CD board id 40) — THE POSITIVE FLOOR. The predicate above fires only at the
+    ELIMINATION band, which means it answers "did the user forbid this lane" and never "is this lane
+    the user's at all". Measured on Richard at wk0: both his candidates score exactly 0.0 (nothing is
+    eliminated, because he has never rejected anything), so the flag alone changed nothing for the
+    persona the ruling was taken for.
+
+    Marcus's ruling: score against the declared aesthetic and the profile taste, and where nothing
+    clears the floor, serve no look. A 0.0 on a profile that HAS a resolved lane is not neutrality —
+    it is a look with no overlap with the user's lane at all, and the ledger cannot rescue it because
+    a cold user has no ledger. His reasoning for accepting the cost: "the look slot is an extension of
+    the mart, not the core. Getting it wrong is worse than leaving it empty. The standalone items are
+    the core mart."
+
+    `has_lane` GATES IT, and that gate is the safety net, not a hedge. For a profile whose taste
+    resolves to nothing on both channels there is no floor to clear by construction, so a positive
+    floor would empty the look slot permanently rather than occasionally — every drop, forever, with
+    no signal that could ever fix it. Those profiles keep the elimination-only predicate. Marcus's
+    context is that onboarding forces an aesthetic pick so this population should be near-empty in
+    prod, but a user who rushes onboarding lands in it, which is exactly who must not be punished.
+    """
     import utils.config as _config
 
     if not getattr(_config, "EURA_MART_LOOK_SERVE_NOTHING", False):
         return False
+    if has_lane:
+        # Strictly-greater-than zero: a look must show POSITIVE lane overlap, not merely avoid being
+        # eliminated. `_look_taste_score` is the sum of the warm ledger term and the cold overlap
+        # term, so > 0.0 means "some channel says this look is the user's".
+        return all(score <= 0.0 for _, score in ranked)
     return all(score <= _LOOK_ELIMINATED_AT for _, score in ranked)
 
 
@@ -523,7 +549,21 @@ def assemble_blend(
         : max(0, looks_count)
     ]
     looks = [le for le, _ in ranked]
-    if looks and _serve_nothing(ranked):
+    # R4 Pass B (B5): the profile has a resolved lane when the COLD channel produced tags — the
+    # declared onboarding aesthetic plus the profile taste, which is exactly what CD's ruling says to
+    # score against.
+    #
+    # NOT `cold or scores`, and a test caught the difference. The warm ledger says the user has
+    # REACTED to something; it does not say we know their lane. A user whose only ledger entry is one
+    # negative ("stop showing me streetwear") has no positive lane at all, so a positive floor is
+    # unmeetable and empties the look slot — which broke the ratified mixed case where one acceptable
+    # look still leads (`test_serve_nothing_honours_an_elimination_when_the_flag_is_on`). Reading the
+    # cold channel alone keeps the floor tied to knowledge about the user rather than to the mere
+    # existence of feedback.
+    #
+    # Derived here rather than taken as a flag so a direct caller cannot desynchronize the predicate
+    # from the values it predicates on.
+    if looks and _serve_nothing(ranked, has_lane=bool(cold)):
         looks = []
     # The REPORT view. Lossy when two entries share a look_id, which is acceptable here and is not
     # acceptable above: a duplicate id makes one report row ambiguous, but it made the SORT wrong.
@@ -648,6 +688,10 @@ async def build_blended_feed(
     # CD Pass D (D0): per-candidate diagnostics into `standalone_diag.per_need`. OFF by default
     # because this blend is persisted to `users.mart_state` — see build_feed's `diagnostics` note.
     diagnostics: bool = False,
+    # R4 Pass B (Issue 2): pin the drop's need CATEGORIES to the prior drop's, so a typed signal
+    # re-plans each slot's query rather than re-planning which slots exist. Empty tuple (every
+    # caller but a nudge regen) leaves the generation prompt byte-identical.
+    hold_categories: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """One blended feed end to end for a simulated user.
 
@@ -772,6 +816,7 @@ async def build_blended_feed(
         n=max(standalone_count, 7),
         knowledge_rules=knowledge_rules,
         trace=needgen_trace,
+        hold_categories=hold_categories,
     )
     standalone = await build_feed(
         needs,
@@ -812,6 +857,21 @@ async def build_blended_feed(
     # Mart.effective_profile) plus the cold-start tag overlap. Absent for a plain profile -> both
     # terms are 0.0 and ordering is pure quality, so a direct build_blended_feed call is unchanged.
     scores = profile.get("mart_scores") or {}
+    # R4 Pass B (B4) — the COLD channel now takes the taste STRING resolved to graph tags, unioned
+    # with any stored extraction. Stored tags alone were the shipped source and they are empty for
+    # almost every profile that exists: one persona on an eleven-persona roster declares them, and in
+    # production `services/closet/profile.py` did not project them at all until B1, so
+    # `LOOK_COLD_WEIGHT` has been multiplying an empty set since it shipped. The candidate filter has
+    # resolved the string through `_parse_taste` all along (`mart_factory._select` tier 1.5); reading
+    # the same value here is what lets the RANKER separate two candidates the filter could only
+    # order. Without it Richard's Rugged-Casual Fall survives selection at rank 2 and then wins wk0
+    # on grader quality, which is the whole of Problem 2.
+    #
+    # Union, not fallback: a stored extraction and the anchor string are both real evidence about the
+    # same user and neither supersedes the other. Deduped by `assemble_blend`'s own normalizer.
+    from services.mart.harness.brand_gate import _parse_taste
+
+    cold_tags = [*(profile.get("resolved_taste_tags") or []), *sorted(_parse_taste(taste_identity))]
     blend = assemble_blend(
         look_entries,
         item_entries,
@@ -820,7 +880,7 @@ async def build_blended_feed(
         dedup=dedup,
         exclude=exclude,
         tag_scores=scores.get("tag"),
-        cold_tags=profile.get("resolved_taste_tags"),
+        cold_tags=cold_tags,
         reserves=reserve_entries,
         backfill=True,  # CD Pass C: the brand cap displaces an item, it never deletes a slot
         # R2 Pass A: one item per garment family in the standalone mix. Production opts in here;

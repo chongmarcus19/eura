@@ -331,6 +331,20 @@ async def resolve_look(
             from services.mart.harness.engine import _apply_source_quality
 
             products = _apply_source_quality(products, min_results=max(1, per_role), allow_backfill=False)
+        # R4 Pass B (B6 validation): the look path had NO gender pass. It applies source-quality and
+        # taste-sourcing to these candidate dicts and nothing that asks whether the garment is for
+        # this user's gender at all — so a wrong-gender piece could fill a role and only the grader
+        # would notice, as an off-PALETTE flag. OBSERVED, Richard wk0: a New Balance Women's 574 in
+        # the FEET role of a men's look.
+        #
+        # Runs BEFORE the color re-rank and the pick, alongside the other post-fetch passes, and
+        # never backfills — the role simply goes unfilled, which is the `allow_backfill=False`
+        # convention this path already uses one line above ("no pick beats a junk pick"). A look
+        # ships with its remaining pieces; the standalone feed is the one that keeps a slot filled.
+        if products:
+            from services.mart.harness.engine import _apply_gender_filter
+
+            products = _apply_gender_filter(products, gender)
         # Reaction-signal pass (re-audit board #330): hard-drop the user's rejected brands and
         # demote `away` taste directions on this role's candidates, reusing the SAME engine pass
         # the feed applies (reads spec.user_context.mart_signals, threaded via role_to_spec). Runs

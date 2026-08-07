@@ -122,9 +122,14 @@ def _ids(looks):
 def test_select_looks_leads_with_the_users_taste_lane():
     # A cold user has NO mart_signals, so the engine orders looks by set_coherence alone — an
     # old-money user could lead with Streetwear. Candidate selection prevents that.
-    assert _ids(select_looks_for_taste(_LOOK_SET, "old-money prep, tailored ivy, quiet luxury")) == [
+    # R4 Pass B (B4): tier 1.5 resolves the taste STRING through `_parse_taste`, and "quiet luxury"
+    # already carried `minimalist` in that shared vocabulary — so this profile now also carries the
+    # minimalist look as a second, lower-ranked candidate. The claim under test is that the old-money
+    # user LEADS with the old-money look, which is what the ranker consumes; asserting the exact list
+    # made the test a pin on candidate-pool WIDTH, which is a cost decision, not this test's subject.
+    assert _ids(select_looks_for_taste(_LOOK_SET, "old-money prep, tailored ivy, quiet luxury"))[0] == (
         "old_money_weekend"
-    ]
+    )
     assert _ids(select_looks_for_taste(_LOOK_SET, "streetwear, sneakers, hype")) == ["streetwear_everyday"]
     assert "minimalist_smart_casual" in _ids(select_looks_for_taste(_LOOK_SET, "minimalist, clean lines"))
 
@@ -165,7 +170,12 @@ def test_the_fallback_does_not_truncate_by_file_order(monkeypatch):
 
 def test_the_fallback_fix_is_inert_for_personas_that_actually_match():
     """CD asked to confirm the N3 fix does not move anyone else. It does not: jules resolves via
-    tier 1 and dev/richard via tier 2, and none of the three ever reached the cap."""
+    tier 1 and dev via tier 2, and none of them ever reached the cap.
+
+    R4 Pass B (B4): richard MOVED, deliberately — he is the persona the pass exists for. His whole
+    lane read was the token `casual`, a substring of BOTH "rugged-casual fall" and "minimalist
+    smart-casual", so two looks tied at one hit and the tie broke on FILE ORDER. Tier 1.5 resolves
+    his string to {classic} and leads with the old-money look instead."""
     jules = select_looks_for_taste(
         _LOOK_SET,
         "intentional simplicity - taste without announcement",
@@ -176,7 +186,8 @@ def test_the_fallback_fix_is_inert_for_personas_that_actually_match():
     )
     dev = select_looks_for_taste(_LOOK_SET, "streetwear, baggy fits, bold but intentional")
     assert _ids(dev) == ["streetwear_everyday"]
-    assert _ids(richard) == ["rugged_casual_fall", "minimalist_smart_casual"]
+    assert _ids(richard)[0] == "old_money_weekend", "tier 1.5 must outrank the shared-adjective match"
+    assert _ids(richard)[0] != "rugged_casual_fall", "the wk0 defect: a refined profile led with rugged"
     # jules gains a second candidate from the tier-1 switch (item 6), NOT from the cap fix.
     assert set(_ids(jules)) == {"rugged_casual_fall", "minimalist_smart_casual"}
 

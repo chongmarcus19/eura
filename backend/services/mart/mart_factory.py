@@ -94,6 +94,44 @@ def _select(
     wanted = {_norm(t) for t in (tags or []) if isinstance(t, str) and _norm(t)}
     tag_matched = [lk for lk in looks if wanted & {_norm(t) for t in (getattr(lk, "taste_tags", None) or [])}]
 
+    # Tier 1.5 (R4 Pass B, B4) — the user's taste STRING resolved to graph tags, intersected with the
+    # look's own tags. Same computation as tier 1, different source: tier 1 needs a stored extraction
+    # (`resolved_taste_tags`), and this needs only the string every profile already carries.
+    #
+    # IT REPLACES A REJECTED FIX, and the rejected one is worth recording. The measured defect is that
+    # tier 2 below matches free-text TOKENS by substring, so a token appearing in several looks counts
+    # exactly as much as one appearing in a single look. Richard's entire nine-token taste string
+    # ("refined casual, quality-first, investment dressing, elevated basics, premium fabrics") hits the
+    # look corpus on ONE token — `casual` — which is a substring of both "rugged-casual fall" and
+    # "minimalist smart-casual". Two looks at one hit each, stable sort, so the tie broke on FILE ORDER
+    # and a refined-casual profile led with Rugged-Casual Fall at wk0 and every drop until a card tap
+    # moved it.
+    #
+    # The obvious repair — discount a token that matches most of the pool — was implemented against the
+    # roster and withdrawn: on a four-look corpus ">half" zeroes nothing at all, and ">=half" zeroes
+    # `casual` for Richard AND for `sam`, whose ONLY live token it is, dropping a correct two-candidate
+    # list to a four-look fallback ranked on grader quality alone. A threshold whose correctness
+    # depends on the corpus having four elements is not a rule, and fixing Richard by breaking Sam is
+    # not a fix.
+    #
+    # Resolving through `_parse_taste` instead removes the substring matcher from the path entirely:
+    # one vocabulary, the same one the brand gate, the score ledger and the rerank all read, and no
+    # threshold to tune. Measured over all eleven roster profiles — richard resolves to
+    # [old_money_weekend, minimalist_smart_casual] (Rugged-Casual Fall leaves his candidate list
+    # BEFORE any ranking runs), and the other ten are byte-identical, including sam.
+    #
+    # Tier 2 stays underneath, unchanged, for a profile whose string resolves to nothing (jules, kai,
+    # and any real user phrasing their taste outside the tag vocabulary) — the same reason the lane
+    # gate keeps its own tier 2.
+    from services.mart.harness.brand_gate import _parse_taste
+
+    parsed = {_norm(t) for t in _parse_taste(str(taste_identity or "")) if _norm(t)}
+    parsed_matched = [
+        lk
+        for lk in looks
+        if lk not in tag_matched and parsed & {_norm(t) for t in (getattr(lk, "taste_tags", None) or [])}
+    ]
+
     tokens = [n for t in _WORD.split(str(taste_identity or "").lower()) if len(n := _norm(t)) >= 3]
 
     def _matches(lk: Any) -> bool:
@@ -107,7 +145,10 @@ def _select(
     # Richard's whole lane read is the token "casual", which hits a rugged-workwear look and a
     # minimalist look equally. Stable, so equal-scoring looks keep their authored order.
     lexical = sorted(lexical, key=lambda lk: -_token_hits(lk, tokens))
-    matched = tag_matched + [lk for lk in lexical if lk not in tag_matched]
+    # Tier order: stored extraction, then string-resolved tags, then the lexical fallback. A resolved
+    # tag is a stronger claim than an incidental shared adjective, whichever side it was resolved on.
+    _stronger = tag_matched + parsed_matched
+    matched = _stronger + [lk for lk in lexical if lk not in _stronger]
     # THE FALLBACK GETS ITS OWN CEILING (N3). `matched` is ordered by relevance above, so cutting
     # it at `limit` cuts the least relevant. The fallback has no relevance order at all, so cutting
     # it at `limit` cuts by array index — which is how the same look was excluded every drop.
@@ -117,6 +158,11 @@ def _select(
         "pool_size": len(looks),
         "tier1_tags": sorted(wanted),
         "tier1_matched": [_look_id(lk) for lk in tag_matched],
+        # R4 Pass B (B4). Separate keys from tier 1, not merged into it: "the stored extraction
+        # resolved" and "the taste string resolved" are different states with different fixes, and
+        # collapsing them would hide whether B1's projection is actually reaching this door.
+        "tier15_tags": sorted(parsed),
+        "tier15_matched": [_look_id(lk) for lk in parsed_matched],
         "tokens": tokens,
         "lexical_matched": [_look_id(lk) for lk in lexical],
         # The fallback branch is the one that reaches for ALL looks because nothing matched — the

@@ -466,11 +466,29 @@ def _focus_directive(profile: dict[str, Any]) -> tuple[str, str]:
     return focus, mix
 
 
-def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_rules: bool = False) -> str:
-    """Pure + deterministic given (profile, n, knowledge_rules) — so it doubles as a
+def build_generation_prompt(
+    profile: dict[str, Any],
+    *,
+    n: int = 7,
+    knowledge_rules: bool = False,
+    hold_categories: tuple[str, ...] = (),
+) -> str:
+    """Pure + deterministic given (profile, n, knowledge_rules, hold_categories) — so it doubles as a
     cache key. When knowledge_rules is on, the current fit guidance (board #88 (a)) is
     injected so the generator stops emitting dated cuts (e.g. 'slim-fit chinos') at the
-    source, rather than relying on the search-side filter to clean up after it."""
+    source, rather than relying on the search-side filter to clean up after it.
+
+    `hold_categories` (R4 Pass B, Issue 2) PINS the drop's category slots to the previous drop's, so
+    a typed signal re-plans the QUERY inside each slot instead of re-planning which slots exist.
+    Empty tuple -> the prompt is byte-identical to before, which is what every non-feedback caller
+    passes. A TUPLE rather than a list because this function is a cache key and a list is unhashable.
+
+    WHY: measured on the hybrid validation, every taste signal produced 100% feed turnover (kept=0).
+    A comment about SHIRTS wiped the Filson chelsea boot — a good pick, in a category the user said
+    nothing about. The cause is that a regen re-runs generation from scratch, so the model proposes a
+    fresh spread of categories every time and the whole feed is structurally new. Marcus's ruling:
+    that is too aggressive. A single nudge should move what is IN the slots, not which slots there
+    are; shape changes emerge across sessions, not within one comment."""
     gender = _gender_of(profile)
     pool = _category_pool(profile)
     taste = profile.get("taste_identity") or profile.get("taste") or ""
@@ -532,6 +550,19 @@ def build_generation_prompt(profile: dict[str, Any], *, n: int = 7, knowledge_ru
         f"category: one of {'/'.join(pool)} (denim jorts count as shorts). "
         f'intent: "vouched" (you recommend the kind of thing) or "open" '
         f"(a specific named product)."
+        + (
+            # R4 Pass B (Issue 2). Appended LAST so it is the final instruction the model reads,
+            # and it names the categories explicitly rather than saying "keep the same ones" —
+            # the model has no memory of the previous drop.
+            f"\n\nHOLD THE SHAPE: return EXACTLY these {len(hold_categories)} categories, in this "
+            f"order, one object each: {', '.join(hold_categories)}. He has just given a signal "
+            f"about ONE thing; that is a reason to change WHAT you propose inside each of these "
+            f"slots, not to change which slots exist. Re-plan every `query` against his updated "
+            f"direction — including the slots his comment did not mention, which should shift only "
+            f"as much as the direction genuinely implies."
+            if hold_categories
+            else ""
+        )
     )
 
 
@@ -667,6 +698,7 @@ async def generate_needs(
     graph: Any = None,
     knowledge_rules: bool = False,
     trace: dict[str, Any] | None = None,
+    hold_categories: tuple[str, ...] = (),
 ) -> list[ProductSpec]:
     """Profile -> a mixed-origin set of feed Needs, each with a per-category budget
     ceiling resolved deterministically (owned-brand inference -> cold-start band).
@@ -680,7 +712,9 @@ async def generate_needs(
     is documented and tested as a cache key and must stay pure."""
     fn = completer or _default_completer
     _record_taste_resolution(profile, trace)
-    raw = await fn(build_generation_prompt(profile, n=n, knowledge_rules=knowledge_rules))
+    raw = await fn(
+        build_generation_prompt(profile, n=n, knowledge_rules=knowledge_rules, hold_categories=hold_categories)
+    )
     objs = parse_json_array(raw)
 
     g = graph if graph is not None else _safe_graph()

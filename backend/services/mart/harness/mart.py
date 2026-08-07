@@ -1477,7 +1477,26 @@ class Mart:
 
     # -- feed regen ---------------------------------------------------------
 
-    async def regenerate(self, *, exclude: set[tuple[str, str]] | None = None) -> dict[str, Any]:
+    def _prior_need_categories(self) -> tuple[str, ...]:
+        """The category slots the CURRENT feed is built from, in order — Issue 2's input.
+
+        Read off `standalone_diag.per_need` rather than off the shipped items, and that matters: a
+        need whose pick was dropped by a filter still HELD a slot, and rebuilding from the items
+        would silently retire exactly the categories that had a bad drop. Deduped preserving order
+        because a drop legitimately carries two needs in one category (Marcus's arcs run two
+        `shirts` needs), and the generator is told to return one object per listed category — so a
+        repeated name would quietly shorten the drop."""
+        per_need = ((self.feed or {}).get("standalone_diag") or {}).get("per_need") or []
+        out: list[str] = []
+        for row in per_need:
+            cat = str(row.get("category") or "").strip()
+            if cat and cat not in out:
+                out.append(cat)
+        return tuple(out)
+
+    async def regenerate(
+        self, *, exclude: set[tuple[str, str]] | None = None, hold_shape: bool = False
+    ) -> dict[str, Any]:
         """Rebuild `.feed` from the current (effective) state — pure passthrough to the on-main
         blend assembler with the Mart's seams, so the feed never diverges from `blended_feed`.
 
@@ -1506,6 +1525,10 @@ class Mart:
             resolve_links=self.resolve_links,
             exclude=excl,
             soft_demote_brands=soft_demote_brands,
+            # R4 Pass B (Issue 2): pin the category slots to the drop being replaced, so a typed
+            # signal re-plans the QUERY inside each slot instead of re-planning which slots exist.
+            # Empty on the first build (no prior feed) and on a plain weekly drop.
+            hold_categories=self._prior_need_categories() if hold_shape else (),
             # CD Pass C (C5): (brand, garment) families the user rejected an item from — a SOFT
             # sink in rotation, never an exclusion (R1). Same channel shape as soft_demote_brands.
             demote_keys=self.demote_keys(),
@@ -2050,7 +2073,12 @@ class Mart:
             self.dirty = True
         if regen_now:
             v0 = self.feed
-            await self.regenerate()
+            # R4 Pass B (Issue 2): a regen triggered BY A TURN is a nudge, so it holds the drop's
+            # category shape. `commit_drop` — the weekly drop — calls `regenerate()` directly and
+            # is deliberately NOT held: shape is meant to evolve across drops, just not inside one
+            # comment. Keyed on the turn kind rather than on `regen_now`, because a gesture with
+            # `regen_now=True` (the per-signal test path) is equally a nudge.
+            await self.regenerate(hold_shape=True)
             turn["delta"] = feed_delta(v0, self.feed)
             turn["feed"] = self.feed
             turn["regenerated"] = True

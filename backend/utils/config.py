@@ -549,6 +549,26 @@ EURA_CATALOG_GUARD_ENABLED = os.getenv("EURA_CATALOG_GUARD_ENABLED", "on").strip
 # hit a count is strictly worse. NOTE: this rule was proposed by CC and is pending ratification.
 EURA_CATALOG_MIN_SURVIVING = int(os.getenv("EURA_CATALOG_MIN_SURVIVING", "3"))
 
+# EURA_CATALOG_TIER2_UNGATED (R4 Pass B, Marcus's three-tier waterfall ruling): when the
+# GID-gated Catalog call cannot serve a need, broaden to an UNGATED Catalog call on the same query
+# before reaching for SerpAPI. Tier 1 is the vouched-brand call, tier 2 is 2M+ Shopify merchants on
+# the query text alone, tier 3 is SerpAPI and exists only for brands that are not on Shopify at all.
+#
+# WHY: measured on the Marcus re-run, the whole 10-drop arc shipped 24 DISTINCT BRANDS, one of them
+# on 14 cards against a `max_per_brand` of 2, and `brand_cap` appears in 7 of 10 drops'
+# short-reasons. Filling 7 slots at 2-per-brand needs at least 4 on-lane brands and the graph holds
+# 28 in total, of which a steered set of 6 typically has 1-4 that are Catalog-routable. The feed is
+# not short of PRODUCTS, it is short of distinct BRANDS, and the gate is the only door under hybrid.
+#
+# DEFAULT OFF. Merges dark exactly as the hybrid retriever did, so it reaches main before it reaches
+# a feed and the frozen A/B arms stay byte-identical.
+EURA_CATALOG_TIER2_UNGATED = os.getenv("EURA_CATALOG_TIER2_UNGATED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # EURA_CATALOG_ACCESSORIES_SERP: route accessory needs straight to SerpAPI without spending a
 # Catalog call. Measured: accessories failed 3 of 3 feed runs, same shape every time, because
 # accessory inventory is thin at DTC menswear brands so a belt query returns whatever the shop

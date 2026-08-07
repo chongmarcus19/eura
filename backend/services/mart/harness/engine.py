@@ -470,12 +470,61 @@ def _violates_constraints(p: Product, constraints: dict[str, Any]) -> bool:
     return False
 
 
+# R4 Pass B (Issue 1, Marcus's ruling). How far past a stated ceiling the constraint backfill may
+# reach before the need ships short instead. 2x is the founder's line: "$600 on a $300 budget is
+# aspirational, $1,195 is a different customer."
+_BACKFILL_CEILING_MULTIPLE = 2.0
+
+
+def _backfill_price_cap(budget_max: Any) -> float | None:
+    """The absolute price the constraint backfill may not exceed, or None when no usable budget was
+    stated (in which case the backfill is uncapped, exactly as before).
+
+    Defensive about the input because `budget_max` reaches here from `resolve_budget_ceiling` on the
+    feed path but from a caller-supplied `constraints` dict on every other path, and a string or a
+    zero must degrade to "no cap" rather than to a cap of 0.0 that would empty every backfill."""
+    try:
+        cap = float(budget_max)
+    except (TypeError, ValueError):
+        return None
+    return cap * _BACKFILL_CEILING_MULTIPLE if cap > 0 else None
+
+
 def _apply_constraint_filter(products: list[Product], spec: Any, *, min_results: int = 3) -> list[Product]:
     """Post-fetch pass (W1.1b): the gate biases toward a BRAND but the items it
     returns can be over the user's stated budget (it filtered on the brand's ENTRY
     price, not the item's). Drop the over-budget / off-color items so a stated budget
     is a hard line — but never to an empty feed: if too few in-budget items remain,
-    backfill with the CHEAPEST violations so the user still sees the closest pick."""
+    backfill with the CHEAPEST violations so the user still sees the closest pick.
+
+    R4 Pass B (hybrid validation, Issue 1). The backfill was UNCAPPED, so "the closest pick" could
+    be arbitrarily far away. OBSERVED: a $1,195 Drake's blazer served on an `accessible` tier whose
+    cold-start ceiling for that category is $300. The filter fired correctly and then handed the
+    slot back to the most expensive thing in the room, because cheapest-of-the-violations is only a
+    relative rule — with nothing in budget and nothing near it, the cheapest violation is still four
+    times the ceiling.
+
+    Marcus's ruling: cap the backfill at `_BACKFILL_CEILING_MULTIPLE` x the ceiling. $600 against a
+    $300 budget is aspirational and is the stretch this backfill exists to allow; $1,195 is a
+    different customer. Beyond the cap the need SHIPS SHORT — the same M1 principle already applied
+    at `_apply_taste_sourcing` and at `_apply_gender_filter`, and for the same reason: an empty slot
+    is a coverage gap, an unaffordable pick is a trust failure, and they are not on the same scale.
+
+    THE CAP IS ON PRICE, WHATEVER THE VIOLATION WAS. `_violates_constraints` covers colour as well
+    as budget, but the question the cap asks is not "why is this item here", it is "can this user
+    buy it" — and an item at 4x the ceiling is unaffordable whether it arrived off-budget or
+    off-palette.
+
+    IT REMOVES ONLY WHAT IT CAN PROVE IS OVER. An unpriced candidate keeps its existing treatment
+    (eligible, sorted last behind `float("inf")`). Excluding it was tried and reverted: it is a
+    behaviour change wider than the ruling, and it would not even reach the case it was aimed at —
+    `_violates_constraints` treats a missing price as NOT a violation by design, so an unpriced item
+    lands in `ok` and never sees this backfill at all. The only unpriced rows here are colour
+    violations, and their price has nothing to do with why they were rejected.
+
+    With no `budget_max` there is nothing to take a multiple of, so the backfill is unchanged and
+    colour-only needs behave exactly as before.
+    """
     constraints = spec.constraints or {}
     if not any(constraints.get(k) is not None for k in ("color", "budget_max")):
         return products  # nothing checkable to filter on
@@ -483,6 +532,18 @@ def _apply_constraint_filter(products: list[Product], spec: Any, *, min_results:
     if len(ok) >= min_results:
         return ok
     bad = [p for p in products if _violates_constraints(p, constraints)]
+    cap = _backfill_price_cap(constraints.get("budget_max"))
+    if cap is not None:
+        affordable = [p for p in bad if p.price_amount is None or p.price_amount <= cap]
+        if len(affordable) < len(bad):
+            logger.info(
+                "constraint_backfill_capped: %d of %d violations above %.0f (%gx ceiling) — shipping short",
+                len(bad) - len(affordable),
+                len(bad),
+                cap,
+                _BACKFILL_CEILING_MULTIPLE,
+            )
+        bad = affordable
     bad.sort(key=lambda p: p.price_amount if p.price_amount is not None else float("inf"))
     return ok + bad[: max(0, min_results - len(ok))]
 
@@ -606,17 +667,94 @@ def _gender_query(query: str, gender: str | None) -> str:
     return f"{'mens' if gender == 'men' else 'womens'} {query}"
 
 
+def _retrieval_provenance(products: list[Product], brands: list[str] | None) -> dict[str, Any]:
+    """WHICH ENGINE ACTUALLY SERVED THIS NEED, and how much of the steer Catalog could even reach.
+
+    R4 Pass B (rebase onto the hybrid). `engine` already rides each Product and reaches the ITEM
+    rows, so a reviewer can attribute a shipped CARD. The per-need diagnostics had none of it, which
+    left B0's ordered funnel — whose entire job is "where did this need's candidates go" — blind to
+    the layer underneath it. Under Branch B a single need's pool is mixed-engine, so the funnel would
+    show a pool built by two engines and attribute it to neither.
+
+    That is not a theoretical reviewing cost. The last validation round was misread for exactly this
+    class of reason: an artifact that looked complete while the retrieval underneath it was not what
+    anyone assumed, and nothing on the page said so.
+
+    MEASURED, NOT RE-DECIDED. `engines` is counted off the products that came back — ground truth
+    about what served, which captures Branch B for free (a mixed pool shows both) and cannot drift
+    from the router the way a second copy of the routing rule would. The retriever is NOT touched:
+    this reads a field it already stamps.
+
+    `catalog_brands` is the other half, and it is a GRAPH FACT rather than a routing decision — how
+    many of the gate's brands carry a usable shop GID, via the SAME `resolve_shop_gids` the router
+    and its own precheck share (the router's docstring is explicit that one shared resolver is what
+    keeps precheck and gate from disagreeing). It is what separates the two states that otherwise
+    look identical on the report:
+
+        engines {serpapi N}  catalog_brands 0/6   -> Branch A: nothing routable, no call spent
+        engines {serpapi N}  catalog_brands 4/6   -> routable, but Catalog errored or came back
+                                                    thin and SerpAPI took it
+        engines {catalog 4, serpapi 6}            -> Branch B: both, and now legible as both
+
+    Absent-safe throughout: a Product with no `engine` (every pre-hybrid fixture, and the local
+    Shopify rows) counts under `""`, and a graph that will not load yields 0 routable rather than
+    raising — retrieval provenance must never be able to fail a drop."""
+    engines: dict[str, int] = {}
+    for p in products:
+        engines[getattr(p, "engine", "") or "none"] = engines.get(getattr(p, "engine", "") or "none", 0) + 1
+    out: dict[str, Any] = {"engines": engines, "products": len(products)}
+    if brands:
+        try:
+            from services.mart.retrieval.router import resolve_shop_gids
+
+            _gids, resolved = resolve_shop_gids(brands, None)
+            out["catalog_brands"] = len(resolved)
+            out["gate_brands"] = len(brands)
+        except Exception:  # the graph is optional everywhere else; it is optional here too
+            pass
+    return out
+
+
 def _apply_gender_filter(products: list[Product], gender: str | None, *, min_results: int = 3) -> list[Product]:
-    """Drop wrong-gender items (a men's account must not see women's), with a backfill
-    floor so the feed is never emptied."""
+    """Drop wrong-gender items — a men's account must not see women's. NO BACKFILL.
+
+    R4 Pass B (B6 validation, M1 P0). This carried the same `min_results=3` re-admit floor its four
+    sibling filters carry: when fewer than three items survived, it put the wrong-gender ones BACK,
+    up to three. So the guard held right up until the pool was thin, and then inverted.
+
+    OBSERVED, Marcus wk5 and again wk9 of the Pass B validation arcs: a Filson Women's
+    Unconstructed Wool Blazer served into a men's feed, twice, on two separate short drops. R3
+    scored this axis PASS across 33 drops because no drop was thin enough to trip it. Pass B's steer
+    narrows the surviving set by construction, which is what made a latent floor into a live
+    regression — the better the steer, the more often the guard reverses itself.
+
+    SHIP SHORT INSTEAD. This is Marcus's M1 ruling, already ratified and already applied at
+    `_apply_taste_sourcing` in R3 Pass B (which used to be `kept or products` and now yields
+    nothing rather than re-admit a rejection): shipping short beats shipping something the user did
+    not ask for. A feed missing a slot is a smaller failure than a feed that shows a man a women's
+    blazer — the first is a coverage gap, the second is a trust failure, and they are not on the
+    same scale.
+
+    `min_results` IS KEPT IN THE SIGNATURE, unused, deliberately. Four sibling filters
+    (`_apply_constraint_filter`, `_apply_knowledge_filter`, `_apply_fit_guard`,
+    `_apply_legitimacy_filter`) still carry the identical re-admit shape and are still live; a
+    reader comparing them needs to see that this one's floor was REMOVED rather than never present.
+    Whether those four should follow is a product call per filter and is NOT taken here — a budget
+    violation and a wrong-gender item are not the same kind of wrong. See the board post for the
+    per-filter recommendation.
+
+    ACCEPTS `Product` OBJECTS OR RESULT DICTS, via `_title_of` — the same dual shape
+    `_apply_taste_sourcing` accepts and for the same reason: the LOOK RESOLVER runs its post-fetch
+    passes on candidate dicts, and it needs this one. It never had it. OBSERVED, Richard wk0: a New
+    Balance Women's 574 filled the look's FEET role and the grader flagged it only as off-palette,
+    because look resolution applies source-quality and taste-sourcing and no gender pass at all.
+    Distinct from the standalone regression above and not fixed by removing the floor — that path
+    was never gated in the first place.
+    """
     if not gender:
         return products
     pat = _WRONG_GENDER[gender]
-    ok = [p for p in products if not pat.search(p.title)]
-    if len(ok) >= min_results:
-        return ok
-    wrong = [p for p in products if pat.search(p.title)]
-    return ok + wrong[: max(0, min_results - len(ok))]
+    return [p for p in products if not pat.search(_title_of(p))]
 
 
 # Below this share of in-brand results, the gate steered toward brands that didn't
@@ -1333,6 +1471,8 @@ def run_spec_through_engine(
         counters.setdefault("queries", []).append({"query": q_sent, "brands": list(brands) if brands else None})
 
     products = [Product.from_raw(r) for r in raw if isinstance(r, dict)]
+    if counters is not None:
+        counters["retrieval"] = _retrieval_provenance(products, brands)
     _g_before = products
     products = _apply_gender_filter(products, gender)
     if counters is not None and gender:

@@ -446,6 +446,11 @@ async def build_feed(
                 # gated per-candidate arrays, so this is safe in the persisted mart_state ledger.
                 "rejection_resolution": gate.get("rejection_resolution") or {},
                 "taste_sourcing": counters.get("taste_sourcing") or {},
+                # R4 Pass B (rebase): which ENGINE served this need, and how much of the steer
+                # Catalog could reach. Present-only, following `shopify_local` directly below, so a
+                # pre-hybrid config keeps a byte-identical per_need row — and that matters more than
+                # usual here, because this row is persisted into `users.mart_state`.
+                **({"retrieval": counters["retrieval"]} if counters.get("retrieval") else {}),
                 # R3 Pass E (C1) — RENDER-ONLY wiring, authorized by CD Ruling 5. No stage logic
                 # changes; these three values have been emitted by the engine since they were
                 # written and reach NO consumer. `graph_prefer` (engine.py:1202) is the ONLY rerank

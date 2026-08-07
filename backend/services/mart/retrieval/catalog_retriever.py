@@ -67,11 +67,78 @@ class CatalogRetriever:
             self._serpapi = SerpApiRetriever()
         return self._serpapi
 
-    def _serp(self, query, brands, max_results, start, max_price, need_category, reason):
-        self.stats[reason] += 1
+    def _serp(self, query, brands, max_results, start, max_price, need_category, reason, *, count: bool = True):
+        """`count=False` when the caller has ALREADY recorded the route reason. See the Branch A
+        call site: the reason describes the routing DECISION, not which engine ended up serving, so
+        it is counted at the decision and must not be counted a second time here."""
+        if count:
+            self.stats[reason] += 1
         if not self.fallback_enabled:
             return []
         return self.serpapi.search(query, brands, max_results, start, max_price=max_price, need_category=need_category)
+
+    def _tier2(self, query: str, max_results: int, need_category: str | None) -> list[dict[str, Any]]:
+        """TIER 2 — the same query against 2M+ Shopify merchants, with no brand filter.
+
+        R4 Pass B, Marcus's waterfall ruling. Tier 1 is the vouched-brand call; tier 3 (SerpAPI)
+        exists for brands that are not on Shopify at all. Between them there was nothing, so a need
+        the 28 GID brands could not fill went straight to the open web — which is why a demoted
+        brand disappeared instead of being replaced by another on-lane merchant, and why the feed
+        ran short. The brand graph steers first; if that is thin, the query does the work.
+
+        NO CLIENT CHANGE IS NEEDED FOR THIS. `CatalogClient.search` already treats `shops` as
+        optional and only sets `filters.shops` when it is truthy, so omitting it IS the ungated
+        call. The `available` / `ships_to` filters and the hardcoded male `Target gender` attribute
+        live in the base request body outside that branch, so they survive ungating for free — worth
+        stating, because gender is the one filter whose loss would be a trust failure rather than a
+        quality one.
+
+        THE TAXONOMY MAPPING IS MANDATORY HERE, and that is the whole safety argument. Gated, an
+        unmapped category is safe by accident: the pool is bounded by a handful of merchants and the
+        silhouette guard can cover the rest. Ungated and unmapped, it is a bare query across 2M
+        merchants with a title regex as the only precision control. So an unmapped category takes no
+        tier-2 call at all and falls through to tier 3, where SerpAPI's own relevance does the job it
+        already does. Measured coverage is 11 of 17 need categories; `accessories` is separately
+        precalled to SerpAPI on its own measured rule, leaving dress_shoes, loafers, sweatpants,
+        watches and jewelry — every one a category where `taxonomy.py` and `guard.py` both document
+        the weakest precision.
+
+        SUBSTITUTION SHOULD FALL RATHER THAN RISE, which is counter-intuitive enough to record. The
+        guard's 27% figure was measured under GID gating, where `taxonomy.py` documents the exact
+        mechanism: a gated shop that does not stock the silhouette returns the nearest thing it DOES
+        stock. That pressure is an artefact of confining the search to a few merchants — across 2M
+        the requested silhouette exists, so the engine has no reason to substitute. Stated as a
+        hypothesis rather than a fact: it wants measuring on the first validation run, and the
+        counters below are what will measure it.
+
+        Returns guarded rows, or [] for any reason the caller should treat as "tier 2 could not
+        serve" — flag off, no taxonomy mapping, or a transport failure. A CatalogError here is NOT
+        allowed to fail the need: tier 3 is still underneath it."""
+        import utils.config as cfg
+
+        if not getattr(cfg, "EURA_CATALOG_TIER2_UNGATED", False):
+            return []
+        taxonomy_ids = taxonomy_ids_for(need_category)
+        if not taxonomy_ids:
+            self.stats["tier2_skipped_unmapped"] += 1
+            return []
+        try:
+            raw = self.client.search(query, shops=None, taxonomy_ids=taxonomy_ids, limit=max_results)
+            self.stats["tier2_calls"] += 1
+        except CatalogError as exc:
+            # Same discipline as the tier-1 call: a transport failure is not a coverage finding,
+            # and it must not be able to empty a need that tier 3 could still serve.
+            logger.warning("tier2_call_failed need=%r error=%s", need_category, exc)
+            self.stats["tier2_error"] += 1
+            return []
+        rows = map_products(raw, need_category=need_category)
+        self.stats["tier2_products"] += len(rows)
+        kept, flagged = apply_guard(rows, need_category)
+        self.stats["tier2_guard_drops"] += len(flagged)
+        logger.info(
+            "retrieval_route engine=catalog tier=2 need=%r products=%d kept=%d", need_category, len(rows), len(kept)
+        )
+        return kept
 
     def search(
         self,
@@ -90,13 +157,38 @@ class CatalogRetriever:
         # --- Branch A: pre-call. Costs nothing. -------------------------------------------
         decision = route(brands, need_category, graph=self._graph, fallback_enabled=self.fallback_enabled)
         if decision.engine == SERPAPI_PRECALL:
+            # TIER 2 BEFORE TIER 3 ON BRANCH A TOO (CD ruling, id 6). This branch is the LARGER
+            # tier-2 opportunity, not the smaller one: a need whose steered brands carry no GID —
+            # 19% of needs measured — currently never touches Catalog at all, and it is exactly the
+            # population an ungated call serves best, because there is no brand constraint to lose.
+            # `accessories` reaches here too and is correctly excluded twice over: it has no
+            # taxonomy mapping, and its own measured rule (3 of 3 feed failures) put it here.
+            #
+            # THE ROUTE REASON IS COUNTED HERE, BEFORE tier 2 gets a chance to serve. It describes
+            # the DECISION — this need had no Catalog-routable brand — and that stays true whether
+            # tier 2 rescues it or SerpAPI does. Counting it inside `_serp` instead (as it was) made
+            # `no_catalog_brand` silently read 0 the moment tier 2 started absorbing Branch A, which
+            # is a diagnostic quietly reporting the opposite of the truth: the needs still had no
+            # routable brand, they just stopped reaching SerpAPI. Caught by
+            # `test_mixed_branches_under_concurrency_are_each_counted`, which exists to assert that
+            # every branch lands on the right counter.
+            self.stats[decision.reason] += 1
+            tier2 = self._tier2(query, max_results, need_category)
+            if tier2:
+                self.stats["tier2_served_branch_a"] += 1
+                return tier2
             logger.info("retrieval_route engine=serpapi branch=A reason=%s need=%r", decision.reason, need_category)
-            return self._serp(query, brands, max_results, start, max_price, need_category, decision.reason)
+            return self._serp(query, brands, max_results, start, max_price, need_category, decision.reason, count=False)
 
         if decision.engine == CATALOG and not decision.shop_gids:
             # catalog-only mode with nothing routable. Report rather than pretend.
             self.stats["no_catalog_brand"] += 1
-            return []
+            # ...but TIER 2 IS CATALOG, so an isolation run must give it its chance. `catalog` mode
+            # exists so `compare_engines` and the contract test can measure ONE engine's coverage;
+            # skipping tier 2 here would have made every future A/B report tier-1 coverage under the
+            # label "Catalog" and understate the engine against SerpAPI. Same class as the counter
+            # bug above — a measurement quietly answering a different question than the one asked.
+            return self._tier2(query, max_results, need_category)
 
         # --- the Catalog call --------------------------------------------------------------
         taxonomy_ids = taxonomy_ids_for(need_category) if getattr(cfg, "EURA_CATALOG_TAXONOMY_FILTER", True) else []
@@ -126,6 +218,46 @@ class CatalogRetriever:
         # --- Branch B: post-call. Costs both. ---------------------------------------------
         minimum = int(getattr(cfg, "EURA_CATALOG_MIN_SURVIVING", 3))
         if len(kept) < minimum and self.fallback_enabled:
+            # TIER 2 BEFORE TIER 3. Same threshold, deliberately — `EURA_CATALOG_MIN_SURVIVING` is
+            # already calibrated to mean "this pool is too thin to serve", which is exactly the
+            # broadening trigger, and a second constant would be a second definition of thin that
+            # could drift. Only the ACTION changes.
+            tier2 = self._tier2(query, max_results, need_category)
+            if tier2:
+                logger.info(
+                    "retrieval_route engine=catalog branch=B reason=broadened need=%r gated=%d ungated=%d",
+                    need_category,
+                    len(kept),
+                    len(tier2),
+                )
+                # Gated survivors STILL lead, for the reason Branch B already keeps them: they are
+                # brand-direct, vouched, and passed both filters. Tier 2 extends the pool behind
+                # them. It must be deduped: an ungated search over 2M merchants legitimately
+                # re-finds the very products the gated call just returned, and shipping a need two
+                # copies of one product to hit a count is the failure this tier exists to prevent.
+                #
+                # ON NORMALISED TITLE, NOT PRODUCT ID, matching `map_products` and
+                # `harness.identity.product_identity` — the key the no-repeat window and every
+                # downstream dedup pass already speak. The mapper's own docstring is the reason:
+                # Catalog assigns DISTINCT ids to colourway siblings carrying IDENTICAL titles, so
+                # an id-based dedup is a measured no-op (0 of 96 rows) and would let exactly the
+                # duplicates this needs to catch straight through. `map_products` dedupes WITHIN
+                # each result set; nothing dedupes ACROSS the two, which is what this is for.
+                from services.mart.harness.identity import normalize_key
+
+                seen = {normalize_key(r.get("title") or "") for r in kept}
+                fresh = [r for r in tier2 if normalize_key(r.get("title") or "") not in seen]
+                self.stats["tier2_deduped"] += len(tier2) - len(fresh)
+                combined = kept + fresh
+                if len(combined) >= minimum:
+                    # Counted ONLY here — where tier 2 actually satisfied the need and no SerpAPI
+                    # call follows. Incrementing at the top of this block would count a need that
+                    # broadened AND still fell through as Catalog-served, which is the direction
+                    # `fallback_rate_pct` is documented as never being allowed to drift.
+                    self.stats["tier2_served_branch_b"] += 1
+                    return combined
+                # Still thin even after broadening -> tier 3 underneath both.
+                kept = combined
             logger.info(
                 "retrieval_route engine=hybrid branch=B reason=thin need=%r kept=%d min=%d",
                 need_category,
@@ -149,10 +281,22 @@ class CatalogRetriever:
         # version summed three and missed `no_catalog_brand` and `catalog_error`, reporting
         # 20% on a run where 4 of 5 needs fell back. This is the number the $75-tier decision
         # gets made against, so it must not be able to drift below the truth.
-        fell_back = needs - self.stats["served_by_catalog"]
+        #
+        # R4 Pass B: a TIER 2 need is Catalog-served too, and it must not read as a fallback. The
+        # two tier-2 counters are only incremented where the need was actually satisfied without a
+        # SerpAPI call — a Branch B need that broadened and STILL fell through increments neither,
+        # so this cannot drift below the truth in the direction the docstring forbids.
+        served = (
+            self.stats["served_by_catalog"] + self.stats["tier2_served_branch_a"] + self.stats["tier2_served_branch_b"]
+        )
+        fell_back = needs - served
         return {
             **dict(self.stats),
             "fallback_rate_pct": round(100.0 * fell_back / needs, 1),
-            "catalog_api_calls": self.stats["catalog_calls"],
+            # Kept SPLIT rather than merged into one served figure: the whole economic argument for
+            # tier 2 is how much of the fallback it absorbs, and a single number cannot say that.
+            "served_by_catalog_tier1": self.stats["served_by_catalog"],
+            "served_by_catalog_tier2": self.stats["tier2_served_branch_a"] + self.stats["tier2_served_branch_b"],
+            "catalog_api_calls": self.stats["catalog_calls"] + self.stats["tier2_calls"],
             "throttled_429": getattr(self._client, "throttled", 0) if self._client else 0,
         }
