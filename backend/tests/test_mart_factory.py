@@ -150,22 +150,31 @@ def test_the_fallback_does_not_truncate_by_file_order(monkeypatch):
     """R3 Pass F (item 3, defect N3) — THE REGRESSION THIS PASS EXISTS TO FIX ON THIS BRANCH.
 
     P-D9 fixed truncation-by-file-order on the MATCHED branch and left the FALLBACK branch alone,
-    so a persona whose taste resolves to nothing (kai, "techwear" — a lane no authored look
-    covers) lost the SAME look on every drop forever: the pool's 4th element, cut before ranking
-    ran. It was invisible because nothing recorded which looks the cap ate.
+    so a persona whose taste resolves to nothing lost the SAME look on every drop forever: the
+    pool's 4th element, cut before ranking ran. It was invisible because nothing recorded which
+    looks the cap ate.
 
-    The fallback means "no basis to choose". Choosing by array index is not a basis."""
+    The fallback means "no basis to choose". Choosing by array index is not a basis.
+
+    FIXTURE RE-POINTED (R4 Pass C). This was built on kai's "techwear" string as THE canonical
+    resolves-to-nothing case; C3 authored the `techwear` alias, so that string now resolves and no
+    longer exercises the fallback branch at all. Same staleness class Pass B found in Pass G's
+    suite one round earlier. Re-pointed at a term measured still unresolved, with the guard below
+    so that if a later pass resolves THIS one too, the test fails loudly instead of quietly
+    becoming a matched-branch test."""
+    from services.mart.harness.brand_gate import _parse_taste
+
+    unresolved = "cottagecore avant-garde y2k"
+    assert _parse_taste(unresolved) == set(), "fixture must actually be unresolved, or this tests nothing"
     trace = {}
-    got = select_looks_for_taste(
-        _LOOK_SET, "techwear, dark futuristic, utilitarian, technical fabrics, urban ninja", trace=trace
-    )
+    got = select_looks_for_taste(_LOOK_SET, unresolved, trace=trace)
     assert trace["fell_back"] is True
     assert _ids(got) == _ids(_LOOK_SET), "every look must survive a no-basis fallback"
     assert trace["truncated"] == [], "nothing may be cut by file position"
 
     # And the ceiling is still a ceiling — a pool larger than the fallback cap is bounded.
     many = [_Look(f"lane_{i}", f"lane {i}") for i in range(9)]
-    assert len(select_looks_for_taste(many, "techwear")) == MART_LOOK_FALLBACK_CANDIDATES
+    assert len(select_looks_for_taste(many, unresolved)) == MART_LOOK_FALLBACK_CANDIDATES
 
 
 def test_the_fallback_fix_is_inert_for_personas_that_actually_match():

@@ -104,6 +104,11 @@ class RejectionLexicon:
                 "brands": [str(b).strip().lower() for b in (rec.get("brands") or []) if str(b).strip()],
                 "merchants": [_norm(m) for m in (rec.get("merchants") or []) if _norm(m)],
                 "match": MATCH_SOURCE_ONLY if rec.get("match") == MATCH_SOURCE_ONLY else MATCH_ANY,
+                # R4 Pass C (C3): PER-NAME source-only, naming individual merchants or brand slugs
+                # that must never be title-matched even though the ROW is `match: any`. Optional and
+                # absent from every existing row, so this is an entry extension rather than a
+                # mechanism change and today's data behaves identically.
+                "source_only": [_norm(n) for n in (rec.get("source_only") or []) if _norm(n)],
             }
             for key in (term, *(_norm(a) for a in (rec.get("aliases") or []))):
                 if key:
@@ -132,11 +137,12 @@ def expand_rejection(term: str, *, lexicon: RejectionLexicon | None = None) -> d
     lex = lexicon if lexicon is not None else get_rejection_lexicon()
     row = lex.resolve(term)
     if not row:
-        return {"brands": [], "merchants": [], "match": MATCH_ANY, "resolved": False}
+        return {"brands": [], "merchants": [], "match": MATCH_ANY, "source_only": [], "resolved": False}
     return {
         "brands": list(row["brands"]),
         "merchants": list(row["merchants"]),
         "match": row["match"],
+        "source_only": list(row["source_only"]),
         "resolved": bool(row["brands"] or row["merchants"]),
     }
 
@@ -191,14 +197,42 @@ def brand_display_names(slug: str) -> list[str]:
 
 
 def rejected_names(terms: Any, *, lexicon: RejectionLexicon | None = None) -> dict[str, dict[str, Any]]:
-    """Per term: every matchable NAME it resolves to (merchants + brand display names), plus the
-    row's match mode. This is what the post-fetch drop matches against."""
+    """Per term: every matchable NAME it resolves to (merchants + brand display names), the row's
+    match mode, and the subset of those names the row marked source-only. This is what the
+    post-fetch drop matches against.
+
+    `names_source_only` (R4 Pass C, C3) is the per-NAME half of the match decision. `match` is a
+    per-ROW flag, so a row mixing a common-noun name with safe ones cannot be authored correctly —
+    the shipped `fast fashion` row is `match: any` and lists `gap` among sixteen names, which was
+    measured deleting "Anti-Gap Waistband Stretch Chino" and two more. Marking one name here fixes
+    that name without weakening the other fifteen, which flipping the whole row to `source_only`
+    was measured doing (it loses "H&M Regular Fit Cotton Tee" sourced from Nordstrom, where the
+    brand field is empty and the name exists only in the title).
+
+    A source-only entry may name a MERCHANT or a brand SLUG. A slug propagates to every display
+    name it expands to, so an author marks `hm` once rather than having to list `h&m` / `h and m` /
+    `hennes` — the whole reason `brand_display_names` exists in the first place.
+
+    ADDITIVE: `names` and `match` are unchanged, so every existing caller keeps working and a row
+    without `source_only` produces a byte-identical result.
+    """
     out: dict[str, dict[str, Any]] = {}
     for term, exp in expand_rejections(terms, lexicon=lexicon).items():
+        marked = set(exp.get("source_only") or [])
         names = list(exp["merchants"])
+        src_only = [m for m in exp["merchants"] if m in marked]
         for slug in exp["brands"]:
-            for n in brand_display_names(slug):
+            display = brand_display_names(slug)
+            slug_marked = _norm(slug) in marked or _norm(slug.replace("_", " ")) in marked
+            for n in display:
                 if n not in names:
                     names.append(n)
-        out[term] = {"names": names, "match": exp["match"], "resolved": exp["resolved"]}
+                if (slug_marked or n in marked) and n not in src_only:
+                    src_only.append(n)
+        out[term] = {
+            "names": names,
+            "names_source_only": src_only,
+            "match": exp["match"],
+            "resolved": exp["resolved"],
+        }
     return out

@@ -73,7 +73,11 @@ def test_the_alias_moves_exactly_one_roster_profile():
         "minimalist, clean, elevated basics": {"minimalist"},
         "classic preppy, tailored professional, polished, structured silhouettes": {"classic", "prep"},
         "intentional simplicity - taste without announcement": set(),
-        "techwear, dark futuristic, utilitarian, technical fabrics, urban ninja": set(),
+        # kai's string was here as a `set()` pin. R4 Pass C (C3) authored the `techwear` alias, so
+        # it now resolves to {outdoor, streetwear} — a real change, not a broken assertion, and this
+        # row moving is what B2's blast-radius pin is FOR. Kept in the table at its new value rather
+        # than deleted, so the next vocabulary row still has to account for it.
+        "techwear, dark futuristic, utilitarian, technical fabrics, urban ninja": {"outdoor", "streetwear"},
     }
     for taste, expected in unchanged.items():
         assert _parse_taste(taste) == expected, taste

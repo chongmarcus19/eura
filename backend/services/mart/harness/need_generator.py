@@ -430,9 +430,56 @@ _LANE_MAX_TERMS = 4
 _LANE_MAX_CHARS = 80
 
 
-def _bounded(terms: list[str]) -> str:
-    """Render a term list for the prompt: at most `_LANE_MAX_TERMS`, each at most `_LANE_MAX_CHARS`."""
-    return ", ".join(t[:_LANE_MAX_CHARS] for t in terms[:_LANE_MAX_TERMS])
+def lane_terms(toward: list[str]) -> list[str]:
+    """What the FEED FOCUS line NAMES the lane with: the RESOLVED TAGS a term maps to, falling back
+    to the raw string only for a term that resolves to nothing.
+
+    WHY (R4 Pass C, C2). `_focus_directive` used to name the lane with the user's own words for every
+    counted term, resolved or not — R3 Pass G's Option C, whose own comment called it "UNVALIDATED
+    user language ... Option C's accepted cost". That gave one term two channels: "more Japanese
+    streetwear influence" resolved to {streetwear} for the gate AND put the token `Japanese` into the
+    generation prompt six times, where the model wrote it into a query and retrieval title-matched
+    it. Both channels ran, and only one was intended.
+
+    MEASURED, not argued. Dev, same nudge, both arms:
+
+        raw strings     7/7, including "Hakama Mens Modern Japanese Wide Leg Streetwear Trousers"
+                        (techwear storm) and "Japanese Wide Leg Pants" (shadxw) — unknown-merchant
+                        title-token matches, the Tokyocanvas class exactly
+        resolved tags   5/7, without them
+
+    The concern that killed the first version of this change was that the raw string might be
+    load-bearing — that `streetwear` alone would not retrieve Okayama selvedge. It is not: BAPE came
+    through on BOTH arms via the semantic path, and the round's best Japanese pulls (3sixteen,
+    Anonymousism, Neighborhood, Good On) are all graph brands carrying streetwear tags, so the tag
+    path reaches them. The raw string was adding junk, not reach. The 5/7 shortfall is pool depth
+    (Problem 9), which tier 2 addresses — not something to fix by polluting the query.
+
+    An unresolved term still contributes its raw string, because there is nothing else it could
+    contribute and dropping it would silently delete a lane signal.
+
+    Order-stable and deduped: the lane string truncates at `_LANE_MAX_TERMS`, so a term's position
+    decides whether it survives at all.
+    """
+    from services.mart.harness.brand_gate import _parse_taste
+
+    out: list[str] = []
+    for term in toward:
+        for t in sorted(_parse_taste(term)) or [term]:
+            if t not in out:
+                out.append(t)
+    return out
+
+
+def _bounded(terms: list[str], *, cap: int | None = _LANE_MAX_TERMS) -> str:
+    """Render a term list for the prompt: at most `cap` entries, each at most `_LANE_MAX_CHARS`.
+
+    `cap=None` renders every entry. The toward caller bounds its INPUT to `_LANE_MAX_TERMS` signals
+    and then passes `cap=None`, because one signal can resolve to TWO tags and truncating the output
+    drops a lane the user actually asked for. The away list still takes the default.
+    """
+    out = terms if cap is None else terms[:cap]
+    return ", ".join(t[:_LANE_MAX_CHARS] for t in out)
 
 
 def _focus_directive(profile: dict[str, Any]) -> tuple[str, str]:
@@ -447,7 +494,14 @@ def _focus_directive(profile: dict[str, Any]) -> tuple[str, str]:
     toward, away = _style_directions(profile.get("mart_signals") or {})
     if len(toward) + len(away) < _NARROW_AT:
         return "", _EXPLORATORY_MIX
-    lane = _bounded(toward) if toward else "his established direction"
+    # The cap applies to the user's SIGNALS, not to the tags they expand into (R4 Pass C, C2).
+    # `_LANE_MAX_TERMS` exists to bound prompt length, and it was written when a lane entry was a raw
+    # user phrase of up to `_LANE_MAX_CHARS`. Resolved tags are single words from a ten-item
+    # vocabulary, and one signal can expand to two of them — so capping the OUTPUT silently dropped a
+    # lane the raw render would have kept. Measured: four toward terms resolve to five tags, and
+    # `outdoor` fell off the end. Capping the input keeps the original intent (at most four of his
+    # signals shape the lane) while never losing a tag one of those four produced.
+    lane = _bounded(lane_terms(toward[:_LANE_MAX_TERMS]), cap=None) if toward else "his established direction"
     intensity = "tightly" if len(toward) + len(away) >= _FULL_AT else "noticeably"
     focus = (
         f"- FEED FOCUS (he has SHAPED this feed — lean IN, don't reset to a survey): he keeps "

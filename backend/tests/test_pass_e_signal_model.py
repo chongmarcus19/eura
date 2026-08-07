@@ -483,17 +483,19 @@ def test_lane_gate_admits_a_positively_scored_off_lane_brand(monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-def test_legacy_prompt_is_byte_identical_when_the_flag_is_off(monkeypatch):
-    """`build_feedback_prompt` doubles as a cache key, so any drift on the off path silently
-    invalidates every cached parse — and the off path is what ships until R-C clears."""
+def test_the_magnitude_prompt_is_what_ships_now_that_the_flag_is_gone():
+    """FLAG-REMOVAL SAFETY NET (R4 Pass C). This used to pin the legacy prompt on the off path.
+    `EURA_MART_MAGNITUDE_CLASSIFIER` shipped ON by config default and is now baked in, so the
+    assertion is inverted: the classifier prompt must be what `build_feedback_prompt` returns
+    unconditionally. If a call site were missed and the flag lookup silently went falsy, the legacy
+    prompt would come back and this fails."""
     import utils.config as config
     from services.mart.harness.mart import build_feedback_prompt
 
-    monkeypatch.setattr(config, "EURA_MART_MAGNITUDE_CLASSIFIER", False)
-    off = build_feedback_prompt("less streetwear", feed_brands=["Nike"])
-    assert "strength" not in off and "eliminate" not in off
-    monkeypatch.setattr(config, "EURA_MART_MAGNITUDE_CLASSIFIER", True)
-    assert build_feedback_prompt("less streetwear", feed_brands=["Nike"]) != off
+    assert not hasattr(config, "EURA_MART_MAGNITUDE_CLASSIFIER"), "flag must be gone, not defaulted"
+    p = build_feedback_prompt("less streetwear", feed_brands=["Nike"])
+    assert "STEP 1" in p and "strength" in p.lower(), "the magnitude prompt, not the legacy one"
+    assert "Nike" in p
 
 
 def test_strength_maps_to_the_ladder():
@@ -540,15 +542,9 @@ def test_the_prompt_never_names_the_strength_tier_after_the_sign_axis():
     The prompt must decide the LIST before the STRENGTH, and must not reuse a sign word as a tier
     name. Both are pinned here because neither shows up as a failure anywhere else — a sign
     inversion produces a confident, well-formed parse that is exactly backwards."""
-    import utils.config as config
     from services.mart.harness.mart import build_feedback_prompt
 
-    saved = config.EURA_MART_MAGNITUDE_CLASSIFIER
-    try:
-        config.EURA_MART_MAGNITUDE_CLASSIFIER = True
-        p = build_feedback_prompt("a little less denim would be good")
-    finally:
-        config.EURA_MART_MAGNITUDE_CLASSIFIER = saved
+    p = build_feedback_prompt("a little less denim would be good")
     assert '"direction"' not in p, "a tier named for the sign axis inverts the sign"
     assert p.index("STEP 1") < p.index("STEP 2"), "the list must be decided before the strength"
     assert "a little less denim would be good" in p, "the inverting sentence is pinned as an example"

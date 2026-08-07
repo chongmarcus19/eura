@@ -576,6 +576,116 @@ def _matches_name_set(fields: tuple[str, ...], names: frozenset[str]) -> bool:
     return False
 
 
+# R4 Pass C (C0). Names that are ORDINARY ENGLISH WORDS in product copy, and so must never be
+# matched against a TITLE however they were authored.
+#
+# `rejection_lexicon` documents this class and names `gap` as the reason its `source_only` mode
+# exists — "Brand names that are ordinary English words — gap, cos, next — are whole words in real
+# product copy ('Anti-Gap Waistband Chino')". The mode is nevertheless a per-ROW flag, and the one
+# authored row (`fast fashion`) is `match: "any"` and lists `gap` among sixteen names. Measured on
+# real product copy, Richard's fast-fashion rejection was deleting:
+#
+#     Bonobos    "Anti-Gap Waistband Stretch Chino"     <- brand_gate:701 names Bonobos the best
+#     Lululemon  "ABC Pant No-Gap Waistband"               trouser fit for exactly his lane
+#     Everlane   "The Gap-Free Oxford Shirt"
+#
+# The row cannot be authored out of this: one flag governs sixteen names, and flipping the whole row
+# to `source_only` was measured LOSING the two shapes that matter most — "H&M Regular Fit Cotton Tee"
+# sourced from Nordstrom and "Primark Essential Crew" from Google Shopping, where the brand field is
+# empty and the name exists ONLY in the title. That is the hole `engine._apply_taste_sourcing`
+# already records ("H&M was the ONLY item to survive a feed that rejected fast fashion").
+#
+# So the guard is per-NAME and lives in code, not in the founder-authored data: these names fall back
+# to source+brand matching whatever the row says, and the other fifteen keep full matching. Same
+# escape hatch, one level finer. The per-name `match` SCHEMA is the structural version and is
+# Marcus's to rule on.
+#
+# DELIBERATELY SMALL. Only names measured to collide, not everything that could: an over-wide set
+# silently under-enforces an authored rejection, which is the failure this whole pass exists to stop.
+ORDINARY_ENGLISH_NAMES: frozenset[str] = frozenset({"gap", "cos", "next", "express", "everyday"})
+
+# R4 Pass C (C1). Declared terms whose PLURAL and SINGULAR are different words in product copy, so
+# the number-agreement widening below must not apply to them. They keep exact-form matching.
+#
+# This is a NARROWER guard than "never match a title", and the difference is the whole design. The
+# terms below already enforce correctly on their exact form — `tight` drops "Tight Fit Jean" and is
+# pinned doing so by R3 Pass B — so disabling them outright would REMOVE working enforcement to
+# avoid a false positive that only the widening introduces. Fix the widening, keep the enforcement.
+#
+#     "Elevated Basics Merino Crew"  <- widening `basic` -> `basics` deletes this. And "elevated
+#     "Premium Basics Oxford"           basics" is RICHARD'S STATED PREFERENCE: the same string is
+#                                       a positive on one roster profile and, widened, a deletion
+#                                       trigger on another. Un-widened, `basic` still drops
+#                                       "The Basic Crew Tee" exactly as it does today.
+#     "Never Boring Statement Coat"  <- caught by the negation guard, not by this set.
+#
+# `tight` is here for the same reason and one more: "tight knit" is a density claim, i.e. a quality
+# signal, where Cole's rejection means CUT. That collision is PRE-EXISTING and unchanged by this
+# pass — recorded so the next reader knows it was seen and left alone, not missed.
+NO_NUMBER_WIDENING: frozenset[str] = frozenset({"basic", "boring", "tight"})
+
+# Tokens that INVERT the attribute they sit next to. `_alnum_phrase` collapses hyphens to spaces, so
+# "No-Gap", "Logo-Free" and "Non-Tight" all arrive as two tokens and are caught by position.
+_NEGATION_BEFORE: frozenset[str] = frozenset(
+    {"no", "non", "not", "never", "anti", "without", "zero", "beyond", "minus"}
+)
+_NEGATION_AFTER: frozenset[str] = frozenset({"free", "less"})
+
+
+def matches_attribute(fields: tuple[str, ...], term: str, *, widen: bool = True) -> bool:
+    """True if `term` names an attribute the product actually claims — declared-rejection matching.
+
+    Two things `_matches_name_set` cannot do, and both were measured breaking real rejections.
+
+    NUMBER AGREEMENT. Users declare the plural because that is how the sentence goes ("no logos",
+    "no slim fits"); product copy uses the singular attributive ("Logo Hoodie", "Slim Fit Chino").
+    Under exact-phrase matching the two never meet, so `engine._apply_taste_sourcing`'s literal
+    attribute lane was a no-op on every form product titles actually use — the reason five of the
+    roster's thirteen rejection terms enforced nothing while reporting themselves word-bounded.
+    Measured before: `logos` missed "Box Logo Tee" and hit only "Big Logos Sweatshirt".
+
+    NEGATION. Widening the match without this reproduces the `gap` trap one lane over: 7 of 8
+    negation/compound cases false-dropped when number agreement was tried alone —
+    "No-Logo Crew Neck", "Logo-Free Pima Tee", "Never Boring Statement Coat", "Non-Tight Relaxed
+    Trouser". A product that advertises the ABSENCE of the thing is the single best match for
+    someone who rejected it, and deleting it is the worst possible failure.
+
+    Stemming is deliberately naive — strip one trailing `s`/`es`, accept either form back. It is not
+    a lemmatizer and must not become one: the terms are user-declared attribute words, and an
+    aggressive stem starts colliding across unrelated words with no way to see it happen.
+    Multi-word terms match as a contiguous phrase, so "slim fits" needs "slim fit" adjacent and
+    "fit" alone never fires.
+
+    `widen=False` keeps the exact form and applies only the negation guard — for the handful of
+    terms in `NO_NUMBER_WIDENING` whose plural is a different word in product copy. Negation
+    handling is never optional: it is a strict improvement on every term.
+    """
+    phrase = _alnum_phrase(term)
+    if not phrase:
+        return False
+    words = phrase.split()
+    head, last = words[:-1], words[-1]
+    if widen:
+        stem = re.sub(r"(?:es|s)$", "", last) or last
+        variants = {stem, stem + "s", stem + "es"}
+    else:
+        variants = {last}
+    for raw in fields:
+        tokens = _alnum_phrase(raw).split()
+        for i, tok in enumerate(tokens):
+            if tok not in variants:
+                continue
+            start = i - len(head)
+            if head and (start < 0 or tokens[start:i] != head):
+                continue
+            if start > 0 and tokens[start - 1] in _NEGATION_BEFORE:
+                continue
+            if i + 1 < len(tokens) and tokens[i + 1] in _NEGATION_AFTER:
+                continue
+            return True
+    return False
+
+
 def _matches_source_only(source: str, names: frozenset[str]) -> bool:
     """True if the SOURCE field alone names a merchant in `names`. Case-insensitive, and
     tolerant of the seller suffix SerpAPI appends ("Reversible - discount-gifts" -> "reversible").

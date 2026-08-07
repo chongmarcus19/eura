@@ -65,7 +65,9 @@ def test_two_style_signals_activate_narrowing():
     # toward old-money + away streetwear = 2 style signals -> narrow.
     p = build_generation_prompt({**_BASE, "mart_signals": _sig(toward=["old-money"], away=["streetwear"])})
     assert "FEED FOCUS" in p
-    assert "DEEPEN" in p and "old-money" in p  # deepen the lane
+    # R4 Pass C (C2): the lane is named by the RESOLVED TAGS, not the user's raw words, so
+    # "old-money" renders as its tag set. The narrowing behaviour this test exists for is unchanged.
+    assert "DEEPEN" in p and "classic" in p and "prep" in p  # deepen the lane
     assert "KEEP DIALING DOWN" in p and "streetwear" in p  # hold the away (re-stated)
     assert "and you MUST include a MIX, not only gaps:" not in p  # exploratory line replaced
     assert "noticeably" in p.lower()  # 2 signals -> not yet full intensity

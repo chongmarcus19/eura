@@ -26,12 +26,15 @@ from typing import Any
 from services.fashion.rejection_lexicon import rejected_names
 from services.mart.audience import drop_age_items
 from services.mart.harness.domains import (
+    NO_NUMBER_WIDENING,
+    ORDINARY_ENGLISH_NAMES,
     _alnum_phrase,
     _matches_name_set,
     classify_domain,
     classify_source,
     domain_of,
     is_known_dropship,
+    matches_attribute,
     normalize_tokens,
     parse_price,
 )
@@ -1233,11 +1236,31 @@ def _apply_taste_sourcing(
         # title "H&M Regular Fit Tee" normalizes to "h m regular fit tee" — and they never meet.
         # Measured: H&M was the ONLY item to survive a feed that rejected fast fashion, while the
         # trace still read `resolved: true, matched: 2`. Same class for "A.P.C." and "Levi's".
+        # R4 Pass C (C0) — the per-NAME half of that decision. `match` is a per-ROW flag, so a row
+        # mixing a common-noun name (`gap`) with safe ones (`shein`, `primark`) cannot be authored
+        # correctly: one setting governs all sixteen. `ORDINARY_ENGLISH_NAMES` demotes just the
+        # colliding names to source+brand, whatever the row said. See that set for the measurement.
+        # R4 Pass C (C3) — three ways a name lands in the source-only set, and all three are needed:
+        #   the ROW says so                    the shipped per-row flag, unchanged
+        #   the row marks that NAME            `source_only`, the authored per-name override
+        #   it is an ordinary English word     ORDINARY_ENGLISH_NAMES, the code-side backstop
+        # The backstop does NOT retire when the schema ships, because the schema only gives an
+        # author the ABILITY to mark `gap`; until `rejection_lexicon.jsonl` actually carries the
+        # marking — a founder-authored, separately-guarded file — the backstop is the only thing
+        # standing between Richard's fast-fashion rejection and the Bonobos trouser. Retire it when
+        # the data lands, not when the schema does.
         expanded_any: set[str] = set()
         expanded_src: set[str] = set()
         for exp in expansions.values():
-            target = expanded_src if exp["match"] == "source_only" else expanded_any
-            target.update(n for m in exp["names"] if (n := _alnum_phrase(m)))
+            row_source_only = exp["match"] == "source_only"
+            marked = {a for m in (exp.get("names_source_only") or []) if (a := _alnum_phrase(m))}
+            for m in exp["names"]:
+                if not (n := _alnum_phrase(m)):
+                    continue
+                if row_source_only or n in marked or n in ORDINARY_ENGLISH_NAMES:
+                    expanded_src.add(n)
+                else:
+                    expanded_any.add(n)
         # R3 Pass B (I1). Same keep/drop decision as before for `drop` — only the bookkeeping is
         # new. The acceptance criterion is "every rejection term in the ledger resolves", and these
         # terms never touch brand_gate, so instrumenting only the gate would let the criterion pass
@@ -1251,7 +1274,22 @@ def _apply_taste_sourcing(
             hits = [n for n in drop_norms if n in hay]
             all_fields = (_src_of(p), _brand_of(p), _title_of(p))
             src_fields = (_src_of(p), _brand_of(p))
-            hits += [n for n in (exact_norms | expanded_any) if _matches_name_set(all_fields, frozenset({n}))]
+            # Declared ATTRIBUTE terms take the number-agreeing, negation-aware matcher; expanded
+            # lexicon NAMES keep exact word-bounded matching, because a brand name has no plural and
+            # no negated form and stemming one would only widen it. Two matchers because they match
+            # two different kinds of thing — see `matches_attribute`.
+            #
+            # PRECEDENCE, R4 Pass C (C1b). The two lanes OVERLAP by design: `logos`, `basic`,
+            # `boring`, `fussy` and `flashy` are all live declared terms AND candidates for a C3
+            # lexicon row, so once authored a term fires on both. There is no winner and none is
+            # needed — `hits` is a list and the product is dropped ONCE (`if not hits`), so a term in
+            # both lanes cannot double-drop. What it DOES do is count twice in `matched`, which is
+            # already the documented contract of that number ("name HITS, not distinct products —
+            # one H&M listing matches both 'h m' and 'hm' and counts twice"). `dropped` alongside it
+            # is the product count and stays exact. Stated because a reader hitting a `matched: 2`
+            # on a single-product need should not have to re-derive that this is intended.
+            hits += [n for n in exact_norms if matches_attribute(all_fields, n, widen=n not in NO_NUMBER_WIDENING)]
+            hits += [n for n in expanded_any if _matches_name_set(all_fields, frozenset({n}))]
             hits += [n for n in expanded_src if _matches_name_set(src_fields, frozenset({n}))]
             for n in hits:
                 matched[n] += 1

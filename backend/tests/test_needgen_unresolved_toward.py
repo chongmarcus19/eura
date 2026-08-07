@@ -103,7 +103,11 @@ def test_marcus_wk4_pivot_now_produces_a_feed_focus_line():
     `refined` were filtered out, leaving one signal, below _NARROW_AT."""
     p = build_generation_prompt({**_BASE, "mart_signals": _MARCUS_WK4})
     assert "FEED FOCUS" in p
-    assert "tailored" in p and "refined" in p  # the lane he actually asked for
+    # R4 Pass C (C2) renamed the lane to its RESOLVED TAGS. `tailored` -> {classic} and `refined` ->
+    # {classic, minimalist} (B2's vocabulary), so his pivot still reaches the prompt — through the
+    # tags it resolves to rather than through his wording. The Pass G regression this test exists
+    # for is that a FEED FOCUS line EXISTS at all, and it still does.
+    assert "classic" in p and "minimalist" in p  # the lane he actually asked for, resolved
     assert "tightly" in p.lower()  # 2 toward + 1 away = 3 signals -> full intensity
     assert "and you MUST include a MIX, not only gaps:" not in p  # exploratory line replaced
 
@@ -154,7 +158,7 @@ def test_two_unresolved_terms_alone_are_enough():
 def test_resolved_only_behaviour_is_unchanged():
     """The pre-Pass-G path, pinned: one tag toward + one tag away still narrows at 'noticeably'."""
     p = build_generation_prompt({**_BASE, "mart_signals": _sig(toward=["old-money"], away=["streetwear"])})
-    assert "FEED FOCUS" in p and "old-money" in p
+    assert "FEED FOCUS" in p and "classic" in p and "prep" in p  # C2: named by resolved tags
     assert "KEEP DIALING DOWN" in p and "streetwear" in p
     assert "noticeably" in p.lower()
 

@@ -499,10 +499,13 @@ def test_a_missing_lexicon_changes_nothing(monkeypatch, tmp_path):
     import services.fashion.rejection_lexicon as rl
 
     monkeypatch.setattr(rl, "_singleton", RejectionLexicon(tmp_path / "nope.jsonl"))
+    # `source_only` joins the shape in R4 Pass C (C3) — the per-NAME match override. Present
+    # always, empty here, so "no lexicon" stays exactly today's behaviour.
     assert expand_rejection("fast fashion") == {
         "brands": [],
         "merchants": [],
         "match": "any",
+        "source_only": [],
         "resolved": False,
     }
     rows = [_product()]

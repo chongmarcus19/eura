@@ -727,11 +727,16 @@ def test_zero_need_splits_pool_empty_from_m1_ship_short():
     # tell "M1 did not fire" from "M1 was never measured".
     # `age_dropped` joins the block for the same reason (R4 Pass A, 8d): this config does not run
     # the age gate, and a measured 0 says so where a missing key would not.
+    # `rejections_declared` / `rejections_unresolved` join for the same reason again (R4 Pass C,
+    # C0b): this config declares no rejections, and `declared: 0` is what says so — an empty
+    # unresolved list on its own would read identically to "every rejection enforces".
     assert res["coverage"] == {
         "pool_empty": 1,
         "rejection_short": 0,
         "needs_at_pool_depth_le_1": 2,
         "age_dropped": 0,
+        "rejections_declared": 0,
+        "rejections_unresolved": [],
     }
 
     # The covered need had exactly one candidate — the pool-depth leading indicator.

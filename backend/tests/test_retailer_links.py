@@ -128,16 +128,19 @@ def test_resolve_immersive_picks_the_best_store_not_the_first(monkeypatch):
     assert out["thumbnails"][1] == "https://gstatic/side"
 
 
-def test_resolve_immersive_first_store_behaviour_survives_behind_the_flag(monkeypatch):
-    # `resolve_immersive` is shared by the feed, the shop and the look resolver, so the pre-Pass-B
-    # behaviour has to remain one env var away — byte-identical, including the thumbnails.
+def test_resolve_immersive_always_picks_the_best_store_now_that_the_flag_is_gone(monkeypatch):
+    """FLAG-REMOVAL SAFETY NET (R4 Pass C). This used to pin the pre-Pass-B first-store-with-a-link
+    behaviour one env var away. `EURA_MART_BEST_STORE` shipped ON by config default and is now baked
+    in, so the assertion is inverted: best-store selection must be unconditional. `resolve_immersive`
+    is shared by the feed, the shop and the look resolver, so a missed call site would regress all
+    three — this is what catches it."""
     import services.mart.search_service as ss
     import utils.config as cfg
 
+    assert not hasattr(cfg, "EURA_MART_BEST_STORE"), "flag must be gone, not defaulted"
     monkeypatch.setattr(ss.requests, "get", lambda *a, **k: _FakeResp(_MULTI_STORE_PAYLOAD))
-    monkeypatch.setattr(cfg, "EURA_MART_BEST_STORE", False)
     out = SearchService(api_key="x").resolve_immersive("TOK")
-    assert out["link"] == "https://nordstromrack.com/s/boot/123"
+    assert out["link"] != "https://nordstromrack.com/s/boot/123", "the first-store branch is deleted"
     assert out["thumbnails"][1] == "https://gstatic/side"
 
 

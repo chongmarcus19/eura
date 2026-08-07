@@ -253,15 +253,10 @@ class SearchService:
                 data = response.json()
                 pr = data.get("product_results") or {}
                 stores = pr.get("stores") or []
-                # R3 Pass B (Step 17). Flagged so this shared resolver — feed, shop and looks all
-                # call it — has ONE flip-back if link quality regresses. Off => the original
-                # first-store-with-a-link behavior, byte for byte.
-                import utils.config as _cfg
-
-                if getattr(_cfg, "EURA_MART_BEST_STORE", True):
-                    link = self._pick_best_store(stores)
-                else:
-                    link = next((c for s in stores if (c := (s.get("link") or "").strip())), "")
+                # R3 Pass B (Step 17), baked in R4 Pass C. Best-store selection is unconditional —
+                # the flag shipped ON by config default, so this is the behaviour prod has run since
+                # Step 17. The original first-store-with-a-link branch is deleted.
+                link = self._pick_best_store(stores)
                 thumbnails = [t for t in (pr.get("thumbnails") or []) if isinstance(t, str) and t]
                 if not link and not thumbnails:
                     return None

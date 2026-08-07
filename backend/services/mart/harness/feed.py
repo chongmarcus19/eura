@@ -610,6 +610,40 @@ async def build_feed(
     # pool-depth cliff `_rotate_picks` documents. Counted over COVERED needs too: a need that
     # shipped on its last surviving candidate is the interesting case, not the one that already died.
     needs_at_pool_depth_le_1 = sum(1 for r in per_need_rows if (r.get("candidates_considered") or 0) <= 1)
+    # R4 Pass C (C0b) — WHICH declared rejections resolved to nothing, rolled up over the drop.
+    #
+    # The per-need trace has existed since R3 Pass B and is already persisted into
+    # `users.mart_state` (see the `taste_sourcing` note on the per-need row above). Nothing outside
+    # `mart_mcp`'s HTML report has ever read it, so the ONLY way to learn that a rejection is inert
+    # was to open a harness report and read one summary line. That is how Pass C found 8 of the
+    # roster's 13 rejection terms sitting unenforceable across two full validation rounds — by
+    # accident, and two rounds late.
+    #
+    # A rejection the system accepts and then silently no-ops is not a filter bug. The user stated a
+    # preference, it was taken, and the rejected thing comes back; that inverts the compounding
+    # promise, and the honesty principle that governs capability probes applies here too. So this is
+    # a WARNING, not a debug line, and it names the terms.
+    #
+    # Rolled up the same way `mart_mcp._rejection_rollup` does — a term counts as resolved if ANY
+    # need resolved it — so the report and this counter can never disagree about a term.
+    _resolved_any: dict[str, bool] = {}
+    for r in per_need_rows:
+        for term, d in ((r.get("taste_sourcing") or {}).get("drop_resolution") or {}).items():
+            _resolved_any[term] = _resolved_any.get(term, False) or bool(d.get("resolved"))
+    rejections_unresolved = sorted(t for t, ok in _resolved_any.items() if not ok)
+    if rejections_unresolved:
+        # "unresolved" is MECHANISM-level and deliberately narrow: no lexicon row, no graph brand, no
+        # taste tag. It does NOT mean "enforced nothing" — since C1 a declared attribute term also
+        # has a LITERAL path, so `logos` can drop "Box Logo Tee" while sitting on this list. Saying
+        # "enforce nothing" here was measured wrong on exactly that case. The distinction is the
+        # point: these are the terms with no authored meaning, which is what the C3 worklist needs.
+        logger.warning(
+            "rejections_unresolved: %d of %d declared terms resolve to no lexicon row, graph brand or "
+            "taste tag (a literal attribute match may still apply): %s",
+            len(rejections_unresolved),
+            len(_resolved_any),
+            ", ".join(rejections_unresolved),
+        )
     short_reasons = {
         k: v
         for k, v in (
@@ -657,6 +691,18 @@ async def build_feed(
             # has corrected five times, and shipping a sixth inside the fix for the fifth would
             # be its own joke. Zero is a result here — it says the gate ran and found nothing.
             "age_dropped": sum(int((r.get("floors") or {}).get("audience_age") or 0) for r in per_need_rows),
+            # R4 Pass C (C0b). Two values, and the DENOMINATOR is the load-bearing one. This block's
+            # contract is that a suppressed zero cannot be told from a counter that never ran — and
+            # an unresolved-rejection count has exactly that ambiguity built in, because zero means
+            # either "every declared rejection enforces" (the state Pass C is trying to reach, and
+            # one the roster has never once been in) or "nothing was declared" (nothing to compute).
+            # `rejections_declared` separates them, so neither reading has to be inferred.
+            #
+            # The list rather than a bare count because the count alone cannot be acted on: the
+            # authoring worklist reads straight off a run. Bounded at a handful of terms, so it is
+            # safe in the persisted mart_state ledger alongside `rejection_resolution`.
+            "rejections_declared": len(_resolved_any),
+            "rejections_unresolved": rejections_unresolved,
         },
         # R3 Pass D (P-D2) — the local-index read, aggregated from the per-need rows. Same
         # presence-is-the-signal contract as `coverage` above: the key exists ONLY when the

@@ -204,6 +204,32 @@ _TASTE_ALIASES: dict[str, set[str]] = {
     # his own ledger converged to at wk1 on a single positive.
     "tailored": {"classic"},
     "refined": {"classic", "minimalist"},
+    # R4 Pass C (C3, CD board id 18). Not a rejection term — the same vocabulary hole seen from the
+    # other end. `techwear` resolved to the empty set, which is why Kai's taste string resolved to
+    # NOTHING on both cold channels, which is why `_serve_nothing`'s positive look floor was gated
+    # off for him and `EURA_MART_LOOK_SERVE_NOTHING` looked broken on his arc. One missing alias, two
+    # symptoms, three board posts.
+    #
+    # {outdoor, streetwear} rather than the wider set, measured both ways first:
+    #   coverage — of the twelve brands a person means by "techwear", the graph carries five
+    #     (arcteryx, stone_island, nike, salomon, the_north_face). {outdoor, streetwear} covers 5/5.
+    #     Adding `minimalist` still covers 5/5 while selecting 17 MORE graph brands, so it buys
+    #     dilution and no reach.
+    #   look candidates — the check that actually gated this, because the alias MOVES Kai onto the
+    #     positive floor and a lane with no look above 0.0 would empty his look slot every drop,
+    #     which is precisely what the has_lane gate exists to prevent. Measured: Streetwear-Everyday
+    #     and Rugged-Casual Fall both score 0.50, so he clears it. Adding `minimalist` puts a third
+    #     look in the same tie and discriminates less, not more.
+    #   blast radius — kai is the ONLY roster profile whose resolution moves, 1 of 11. Same shape
+    #     as B2, and measured the same way before landing.
+    #
+    # HONEST LIMIT, recorded rather than papered over: this makes `techwear` and `gorpcore` near
+    # synonyms in a ten-tag vocabulary that cannot express "technical urban" as distinct from
+    # "technical outdoor". And seven of the twelve techwear brands have no graph row at all
+    # (acronym, veilance, and_wander, guerrilla_group, cp_company, y3, descente) — so the TERM now
+    # resolves while the GRAPH still cannot serve the lane deeply. That second half is brand-graph
+    # authoring and is Marcus's.
+    "techwear": {"outdoor", "streetwear"},
 }
 
 # Board R4 P3 — fold the aesthetic vocabulary's taste tags in as the SINGLE SOURCE OF TRUTH, so the

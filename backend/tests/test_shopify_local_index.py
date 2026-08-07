@@ -771,6 +771,22 @@ def _spec_taste(taste_identity: str, gender: str = "men") -> ProductSpec:
     )
 
 
+# R4 Pass C. A taste string measured to resolve to NO graph tag, shared by every test below that
+# needs the UNRESOLVED-lane branch. It is a constant with a guard rather than a literal per test
+# because `techwear` — the previous choice — stopped being unresolved the moment C3 authored its
+# alias, and three tests here silently became matched-branch tests. The guard fails loudly the next
+# time the vocabulary grows into this fixture, instead of letting the coverage evaporate again.
+_UNRESOLVED_TASTE = "cottagecore avant-garde y2k"
+
+
+def test_the_unresolved_fixture_is_actually_unresolved():
+    """If this fails, `_UNRESOLVED_TASTE` now resolves and every test using it is testing the wrong
+    branch. Re-point it at a term that still resolves to nothing — do not delete this guard."""
+    from services.mart.harness.brand_gate import _parse_taste
+
+    assert _parse_taste(_UNRESOLVED_TASTE) == set()
+
+
 def _row(brand: str) -> dict:
     return {"brand": brand, "title": f"{brand} Sweater", "shopify_id": 1, "price_cents": 9000}
 
@@ -780,7 +796,7 @@ def test_lane_gate_off_is_passthrough(monkeypatch):
 
     monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", False)
     rows = [_row("Taylor Stitch"), _row("Noah")]
-    assert _lane_gate(rows, _spec_taste("techwear dark futuristic")) == rows  # untouched, even off-lane
+    assert _lane_gate(rows, _spec_taste(_UNRESOLVED_TASTE)) == rows  # untouched, even off-lane
 
 
 def test_lane_gate_keeps_on_lane_brand(monkeypatch):
@@ -809,16 +825,21 @@ def test_lane_gate_unresolved_taste_degrades_to_unrestricted(monkeypatch):
     intent it encoded (an unresolved lane is a real state that must be handled deliberately)
     survives; only the correct answer changed.
 
-    Kai is the case where no amount of resolution creates supply — techwear brands are not in the
-    index — so failing OPEN costs nothing and failing closed costs everything. Every brand here is
-    founder-vouched, so unfiltered local supply still beats the mass-retail open web beside it.
+    An unresolved lane is the case where no amount of resolution creates supply, so failing OPEN
+    costs nothing and failing closed costs everything. Every brand here is founder-vouched, so
+    unfiltered local supply still beats the mass-retail open web beside it.
+
+    FIXTURE RE-POINTED (R4 Pass C). This was written on kai's "techwear" string as THE unresolved
+    lane; C3 authored the `techwear` alias, so that string now resolves via tier 2 and the test
+    stopped exercising the unresolved branch. Third instance of this staleness class in two rounds —
+    hence `_UNRESOLVED_TASTE` and its guard below, so the next vocabulary row fails loudly here.
     """
     from services.shopify.query import _lane_gate
 
     monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
     rows = [_row("Taylor Stitch"), _row("Noah")]
     trace: dict = {}
-    kept = _lane_gate(rows, _spec_taste("techwear urban ninja"), trace=trace)
+    kept = _lane_gate(rows, _spec_taste(_UNRESOLVED_TASTE), trace=trace)
 
     assert kept == rows  # no lane restriction — NOT []
     assert trace["tier"] == "none"
@@ -842,14 +863,14 @@ def test_trace_separates_an_unresolved_lane_from_an_empty_index(monkeypatch):
     monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
     rows = [_row("Taylor Stitch"), _row("Noah")]
     unresolved: dict = {}
-    assert _lane_gate(rows, _spec_taste("techwear"), trace=unresolved) == rows
+    assert _lane_gate(rows, _spec_taste(_UNRESOLVED_TASTE), trace=unresolved) == rows
     assert unresolved["lane_unresolved"] is True
     assert unresolved.get("lane_gated", 0) == 0  # fell through — nothing was gated
     assert unresolved["tier"] == "none"
 
     # An index that genuinely had nothing: also [], and NOT flagged — there was nothing to lose.
     empty: dict = {}
-    assert _lane_gate([], _spec_taste("techwear"), trace=empty) == []
+    assert _lane_gate([], _spec_taste(_UNRESOLVED_TASTE), trace=empty) == []
     assert empty.get("lane_unresolved") is None
 
 
@@ -879,7 +900,7 @@ def test_trace_keeps_the_weaker_tier_across_a_requery(monkeypatch):
     t: dict = {}
     # Call 1 resolves via tier 2 and gates Noah off a workwear lane; call 2 resolves nothing.
     _lane_gate([_row("Taylor Stitch"), _row("Noah")], _spec_taste("workwear"), trace=t)
-    _lane_gate([_row("Taylor Stitch")], _spec_taste("techwear"), trace=t)
+    _lane_gate([_row("Taylor Stitch")], _spec_taste(_UNRESOLVED_TASTE), trace=t)
     assert t["tier"] == "none"  # the weaker of the two, not the last one written
     assert t["lane_gated"] == 1  # accumulated from call 1, not overwritten by call 2's zero
 

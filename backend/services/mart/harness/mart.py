@@ -194,39 +194,11 @@ def _feed_brands(feed: dict[str, Any] | None) -> list[str]:
 def build_feedback_prompt(message: str, *, feed_brands: list[str] | None = None) -> str:
     """Pure + deterministic given (message, feed_brands) — doubles as a cache key.
 
-    Two prompts live here, selected by `EURA_MART_MAGNITUDE_CLASSIFIER`. The flag is read at CALL
-    time so a test can flip it without a reimport, and the legacy prompt is returned BYTE-IDENTICAL
-    when it is off — this doubles as a cache key, so any drift would silently invalidate every
-    cached parse."""
-    import utils.config as config
-
-    if getattr(config, "EURA_MART_MAGNITUDE_CLASSIFIER", False):
-        return _build_magnitude_prompt(message, feed_brands=feed_brands)
-    ctx = ""
-    if feed_brands:
-        ctx = (
-            "\nBrands/items currently in the feed (resolve 'this'/'that one' to one of these): "
-            f"{', '.join(feed_brands)}\n"
-        )
-    return (
-        "You parse a user's TYPED FEEDBACK in Eura's mart. The mart shows a CURATED feed "
-        "(Eura's proactive picks); the feedback box is how the user shapes it. The message is "
-        "ALWAYS feedback (never a search request — that lives in the coaching session). Extract "
-        "the taste direction.\n"
-        f"{ctx}\n"
-        "Return ONLY a JSON object:\n"
-        '{"toward": [], "away": [], "target_negative": []}\n'
-        '- toward: aesthetics/brands/colors to lean INTO ("more old-money", "love earth tones").\n'
-        '- away: broad directions to lean AWAY from ("less streetwear", "too flashy") AND explicit '
-        'brand-negative language ("stop showing me Nike", "not into Patagonia"). A soft dial-down of '
-        "a direction OR a brand — NOT a specific item (a strongly on-taste piece can still surface).\n"
-        '- target_negative: a SPECIFIC item or attribute rejected ("I don\'t like that jacket", '
-        '"no logos") — the item/attribute named, NOT a whole brand.\n'
-        "'less streetwear, more old-money' -> toward=['old-money'], away=['streetwear']. "
-        "'stop showing me Nike' -> away=['Nike']. "
-        "'I don't like that jacket' -> target_negative=['jacket'].\n\n"
-        f'Message: "{message}"'
-    )
+    R4 Pass C: `EURA_MART_MAGNITUDE_CLASSIFIER` is baked ON and the pre-classifier prompt is
+    deleted. The flag shipped ON by config default, so this IS the behaviour prod has been running;
+    the losing branch is gone rather than left reachable by a now-missing env var.
+    """
+    return _build_magnitude_prompt(message, feed_brands=feed_brands)
 
 
 # R3 Pass E §2 — the strength vocabulary the classifier emits, and what each is worth.

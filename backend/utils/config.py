@@ -290,21 +290,6 @@ EURA_SHOP_SOURCE_QUALITY = os.getenv("EURA_SHOP_SOURCE_QUALITY", "on").strip().l
     "on",
 )
 
-# EURA_MART_BEST_STORE (R3 Pass B, Step 17 / Problem 17): when the Immersive Product API returns
-# several stores for one product, pick the best by source tier instead of taking stores[0].
-# SerpAPI orders that list "Best price" first, which points at the cheapest — and therefore often
-# the greyest — merchant. Measured on drops already on disk: Theo's feed resolved to
-# evejewelrycreations.com / footballerzkicks.com / newtonjames.com, and one Dev drop resolved to
-# winniemodo.com, a storefront already on the KNOWN_DROPSHIP blocklist. Zero extra API calls — the
-# full `stores` list is already in the response we paid for.
-# FLAGGED because `resolve_immersive` is shared by the feed, the shop and the look resolver, so a
-# regression in link quality needs one flip-back rather than three reverts. DEFAULT ON.
-EURA_MART_BEST_STORE = os.getenv("EURA_MART_BEST_STORE", "on").strip().lower() in (
-    "1",
-    "true",
-    "yes",
-    "on",
-)
 
 # EURA_SHOP_AGE_FILTER (Problem 8 R2, FIX 1): hard-drop kids/children's items from the
 # conversational shop results by a whole-word title match on the PLURAL/possessive kids forms
@@ -432,32 +417,6 @@ EURA_SHOP_PENDING_TTL_SEC = float(os.getenv("EURA_SHOP_PENDING_TTL_SEC", "120"))
 # MiraController._fire_shop_search.
 EURA_SHOP_SEARCH_TIMEOUT = float(os.getenv("EURA_SHOP_SEARCH_TIMEOUT", "25"))
 
-# EURA_MART_MAGNITUDE_CLASSIFIER (R3 Pass E, Step 4): parse the STRENGTH of typed mart feedback,
-# not just its direction, so the magnitude ladder has an input.
-#
-# The shipped classifier cuts on direction and SCOPE only. Absoluteness is collapsed into the soft
-# bucket by the prompt itself — its literal example maps "stop showing me Nike" to `away`, the
-# bucket its own next clause calls "a soft dial-down". So "less Nike" and "never show me Nike
-# again" produce byte-identical state today. That is the gap Section 2's ladder exists to close.
-#
-# DEFAULT ON since Marcus's ruling on the four boundary judgements (board id 8): a hedge makes
-# "a bit too flashy" soft; absolute language about an ATTRIBUTE still earns -10 and expresses as a
-# hard demote because only brand targets can cross the drop threshold (G9); positives cap at
-# `strong`; and an unsure call defaults to `strong`, never `eliminate`.
-#
-# It stayed off through review because a mis-parse at the elimination tier removes a brand from the
-# feed off one sentence — and the review earned its keep: the first prompt named the middle tier
-# after the sign axis and INVERTED "a little less denim would be good" into a positive.
-#
-# Set to 0/false for an instant revert. OFF => every typed term takes the SOFT tier, which is a
-# coherent state rather than a broken one: still 3x a card tap, and nothing can be eliminated by
-# language.
-EURA_MART_MAGNITUDE_CLASSIFIER = os.getenv("EURA_MART_MAGNITUDE_CLASSIFIER", "on").strip().lower() in (
-    "1",
-    "true",
-    "yes",
-    "on",
-)
 
 # EURA_MART_DISABLE_SCORE_DECAY (R3 Pass E, Step 5): pin score decay OFF so a run is not a function
 # of the wall clock. Same precedent and same reason as the reasoner's OFFLINE_DISABLE_DECAY.
