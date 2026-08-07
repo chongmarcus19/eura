@@ -837,10 +837,21 @@ def test_constraint_filter_floor_keeps_cheapest_when_all_over():
     out = run_spec_through_engine(
         spec, {"name": "cf", "constraint_filter": True}, _fake_search(items), counters=counters
     )
-    # Nothing is in budget -> floor backfills the 3 cheapest rather than an empty feed.
-    assert len(out) == 3
-    assert max(p.price_amount for p in out) == 170.0  # the $320 is dropped, $100/120/170 kept
-    assert counters["constraint_filter"]["dropped"] == 1
+    # Nothing is in budget -> the floor still backfills rather than returning an empty feed, but
+    # R4 Pass B caps the backfill at _BACKFILL_CEILING_MULTIPLE (2.0) x the ceiling.
+    #
+    # This test previously asserted 3 kept with a $170 max, from when the backfill was UNCAPPED.
+    # That is the behaviour the hybrid validation caught serving a $1,195 Drake's blazer against a
+    # $300 cold-start ceiling: cheapest-of-the-violations is only a RELATIVE rule, so with nothing
+    # in budget and nothing near it, the cheapest violation can still be four times the ceiling.
+    # Against budget_max=50 the cap is $100, so only the $100 item is close enough to offer and
+    # the need ships short instead — which is the point of the cap.
+    assert len(out) == 1
+    assert out[0].price_amount == 100.0
+    assert max(p.price_amount for p in out) <= 50 * 2.0  # never beyond the capped stretch
+    # Was 1 when the uncapped backfill readmitted three of the four. The cap readmits only the
+    # one within stretch, so the stage now genuinely drops three.
+    assert counters["constraint_filter"]["dropped"] == 3
 
 
 def test_constraint_filter_off_by_default_for_raw():

@@ -12,6 +12,7 @@ the real brand graph.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -495,10 +496,24 @@ def test_typed_feedback_reports_that_it_regenerated():
 
     from services.mart.harness.mart import Mart
 
-    mart = Mart({"gender": "men", "taste_identity": "rugged-casual"}, looks=[])
+    # BOTH completers are injected. `feedback_completer` alone was not enough: apply_feedback
+    # calls ensure_feed() before it classifies, and feed building runs NEED GENERATION — so the
+    # test reached Anthropic for a v0 it never asserts on. It passed locally on a real key (~30s
+    # of paid calls) and 401'd in CI, where the key is a placeholder. The assertion is about the
+    # TURN, not the feed, so neither call should ever leave the process.
+    async def _needs(_prompt):
+        return json.dumps(
+            [{"category": "outerwear", "query": "field jacket", "intent": "open", "origin": "gap", "rationale": "r"}]
+        )
+
+    mart = Mart(
+        {"gender": "men", "taste_identity": "rugged-casual"},
+        looks=[],
+        need_completer=_needs,
+        search_fn=lambda *a, **k: [],
+    )
 
     async def _go():
-        # Injected so nothing reaches the network; the assertion is about the TURN, not the feed.
         mart.feedback_completer = lambda _p: '{"toward": ["tailored"], "away": [], "target_negative": []}'
         return await mart.apply_feedback("more tailored please", regen_now=False)
 

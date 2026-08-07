@@ -480,11 +480,40 @@ def test_reset_starts_a_new_run_document_instead_of_appending_to_the_old_one(tmp
     key = server._session_key("dev", None, "cold", "eura_mart_looks")
     server._MART_RUNS.pop(key, None)
 
+    # Stub need generation at the MODULE seam, not via the session registry.
+    #
+    # The `reset=True` call below deliberately drops the session and REBUILDS, so a Mart seeded in
+    # the registry cannot survive it — the rebuild uses live seams by construction. That reached
+    # Anthropic for a feed this test never asserts on: green locally on a real key, 401 in CI. The
+    # assertion is about run-document bookkeeping, so no model call belongs anywhere in it.
+    import services.mart.harness.looks_grader as looks_grader
+    import services.mart.harness.need_generator as needgen
+
+    async def _needs(_prompt):
+        return json.dumps(
+            [{"category": "outerwear", "query": "field jacket", "intent": "open", "origin": "gap", "rationale": "r"}]
+        )
+
+    async def _judge(_prompt):
+        return json.dumps({"score": 0.8, "reasoning": "stub"})
+
+    monkeypatch.setattr(needgen, "_default_completer", _needs)
+    # The looks grader is the one that actually reached Anthropic here — `grade_looks` defaults
+    # to True on mart_surface, so a regen judges every resolved look. Both seams are stubbed so
+    # the path is exercised end to end without a model call.
+    monkeypatch.setattr(looks_grader, "_default_completer", _judge)
+
     async def go():
         _seed_tool_session(server, "dev")
         first = await server.mart_surface(regen=True, persona_id="dev", report=True)
         await server.mart_surface(persona_id="dev", reset=True)
-        _seed_tool_session(server, "dev")  # the tool would build a live Mart; inject the fake
+        # Re-seed IMMEDIATELY after the reset, before any call that could build a feed.
+        #
+        # The reset drops the session, and the next mart_surface with no feedback/signal builds
+        # and returns the current feed — with a LIVE Mart, because the fake went with the session.
+        # That reached need generation and hit Anthropic: green locally on a real key, 401 in CI
+        # where the key is a placeholder. The re-seed was already here but sat one line too late.
+        _seed_tool_session(server, "dev")
         second = await server.mart_surface(regen=True, persona_id="dev", report=True)
         return first, second
 

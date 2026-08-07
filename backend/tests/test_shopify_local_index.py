@@ -1025,7 +1025,14 @@ def test_regression_pin_richard_no_longer_loses_a_stocked_lane(monkeypatch):
     trace: dict = {}
 
     assert _lane_gate(rows, _spec_taste(richard), trace=trace) == rows  # was [] — this is P-D1
-    assert trace["tier"] == "none"
+    # The OUTCOME above is the pin and it still holds: Richard keeps his whole stocked lane.
+    #
+    # The MECHANISM moved. This asserted tier == "none", i.e. he kept his supply by falling through
+    # to the Constraint 3 fallback after resolving nothing — the vocabulary miss was the premise.
+    # R4 Pass B taught the gate to hear the positive lane ("refined casual", "elevated basics"), so
+    # he now resolves through parse_taste and keeps the same rows for a better reason. Pinning
+    # "none" would re-assert the vocabulary miss as if it were the desired state.
+    assert trace["tier"] == "parse_taste"
 
 
 def test_tier_2_still_resolves_so_the_existing_roster_is_unmoved(monkeypatch):

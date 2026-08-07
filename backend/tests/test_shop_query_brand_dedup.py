@@ -85,10 +85,15 @@ def test_resolve_brand_accepts_a_feed_dict():
 
 def test_resolve_brand_falls_back_to_source_on_graph_miss():
     # Non-graph brand + a source that is neither a known retailer nor a bare domain -> keep the
-    # source (board #19 dropped the garbage-prone title-prefix guess). Grailed is deliberately
-    # NOT in KNOWN_RETAILERS, so the retailer recovery path never fires.
-    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Grailed")
-    assert rc._resolve_brand(p) == "Grailed"
+    # source (board #19 dropped the garbage-prone title-prefix guess).
+    #
+    # The source used to be "Grailed", chosen because it was deliberately absent from
+    # KNOWN_RETAILERS. CD #240's two-tier resale work added it to CURATED_RESALE_NAMES, so it IS
+    # a known retailer now and the recovery path fires — which is correct for a real Grailed
+    # listing and meaningless against this synthetic title. The CONTRACT here is unchanged and
+    # still worth pinning; only the fixture needed a source that is genuinely unrecognised.
+    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Kestrel Trading Post")
+    assert rc._resolve_brand(p) == "Kestrel Trading Post"
 
 
 def test_resolve_brand_falls_back_to_source_when_no_title():
@@ -187,9 +192,10 @@ def test_resolve_brand_two_word_before_gender_marker_unchanged():
 
 def test_resolve_brand_non_listed_retailer_still_falls_back_to_source():
     # A retailer NOT on the recovery list -> retailer path never fires, source is preserved
-    # (guards the pre-existing graph-miss fallback contract). Grailed is deliberately not added.
-    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Grailed")
-    assert rc._resolve_brand(p) == "Grailed"
+    # (guards the pre-existing graph-miss fallback contract). Was "Grailed" until CD #240 made it
+    # a known curated-resale retailer; the fixture now uses a source that is actually off-list.
+    p = FakeProduct(title="Some Unknown Maker Waxed Trucker Jacket", source="Kestrel Trading Post")
+    assert rc._resolve_brand(p) == "Kestrel Trading Post"
 
 
 # --- R2 Pass D2 (board #14): the six multi-brand retailers now recover the real brand ---------

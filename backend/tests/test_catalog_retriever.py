@@ -61,6 +61,19 @@ class _Serp:
         return [{"title": "SerpAPI Row", "engine": "serpapi", "need_category": need_category}]
 
 
+@pytest.fixture(autouse=True)
+def _pin_tier2(monkeypatch):
+    """Pin EURA_CATALOG_TIER2_UNGATED off for every case in this file.
+
+    These tests assert Branch A accounting — which needs took a Catalog call and which went
+    straight to SerpAPI. Tier 2 legitimately moves Branch A needs off SerpAPI, so unpinned the
+    assertions silently depend on whether the developer happens to have the flag in their .env.
+    Five of them fail locally and pass in CI for exactly that reason, which reads as a phantom
+    regression. Tier-2 routing has its own suite; this file owns the pre-tier-2 accounting.
+    """
+    monkeypatch.setattr("utils.config.EURA_CATALOG_TIER2_UNGATED", False, raising=False)
+
+
 def _retriever(**kw):
     return CatalogRetriever(
         client=kw.pop("client", _Client()), serpapi=kw.pop("serpapi", _Serp()), graph=_Graph(), **kw

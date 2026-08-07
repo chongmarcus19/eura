@@ -229,8 +229,15 @@ def _raw(title, source="brand.com", price="$80.00"):
 def _query_search(query, brands, max_results, start, max_price=None):
     """A product per query — distinct titles so dedup/assembly are exercised. A distinct
     BRAND per query too, so the CD #207 P2-A per-brand cap doesn't collapse the fixture (the
-    engine prepends 'mens ' to every query, which would otherwise make every brand 'mens')."""
-    r = _raw(f"{query} item")
+    engine prepends 'mens ' to every query, which would otherwise make every brand 'mens').
+
+    The distinct brand has to come from a distinct SOURCE, not from the `brand` key. build_feed
+    runs with resolve_brands=True (R2 Pass D2), so `resolve_brand` overwrites whatever `brand`
+    says: the title carries no graph brand, so it falls through to the source, and a shared
+    source domain collapsed all three products onto one brand and tripped max_per_brand. The
+    fixture was expressing its intent in the one field the pipeline is designed to replace."""
+    slug = "".join(ch for ch in query.split()[-1] if ch.isalnum()) or "house"
+    r = _raw(f"{query} item", source=f"{slug}.com")
     r["brand"] = query
     return [r][:max_results]
 
