@@ -489,3 +489,73 @@ EURA_MART_LOOK_SERVE_NOTHING = os.getenv("EURA_MART_LOOK_SERVE_NOTHING", "").str
     "yes",
     "on",
 )
+
+
+# --- Retrieval engine selection (CD board id 13/14) ----------------------------------------
+# EURA_RETRIEVAL_ENGINE picks which engine the mart retrieves products from.
+#
+#   serpapi  DEFAULT. Today's behaviour, byte-identical. This is also the ROLLBACK value —
+#            because it is the default, an unset variable and a fresh environment are both
+#            already rolled back. No code change, no redeploy dependency, no data reversal.
+#   hybrid   THE SHIPPING MODE. Shopify Catalog primary for vouched brands that resolve
+#            first-party, SerpAPI fallback for non-resolved brands, guard-thinned needs and
+#            off-graph queries. This is a routing change, not a replacement.
+#   catalog  Catalog only, NO fallback. Exists ONLY so the contract test and compare_engines
+#            can isolate one engine. NEVER a production value — a need with no resolved brand
+#            returns empty rather than falling back.
+#
+# Deliberately independent of every SHOPIFY_* and EURA_SHOP_* flag: none of them are read by
+# the retrieval layer, so the local-index and shop flags can move without touching the engine.
+# Call-time read so a test or build-loop can monkeypatch it per run.
+EURA_RETRIEVAL_ENGINE = os.getenv("EURA_RETRIEVAL_ENGINE", "serpapi").strip().lower()
+
+# Shopify Catalog credentials. The MCP endpoint is ONE canonical public URL — it is not
+# per-developer and nothing needs copying out of the Dev Dashboard. The dashboard's "Copy URL"
+# belongs to a SAVED catalog, which we deliberately do not use: saved filters act as a boundary
+# that cannot be widened at request time, so a saved catalog would silently cap coverage at our
+# own config rather than measuring Shopify's index.
+SHOPIFY_CATALOG_CLIENT_ID = os.getenv("SHOPIFY_CATALOG_CLIENT_ID", "").strip()
+SHOPIFY_CATALOG_CLIENT_SECRET = os.getenv("SHOPIFY_CATALOG_CLIENT_SECRET", "").strip()
+SHOPIFY_CATALOG_MCP_URL = os.getenv("SHOPIFY_CATALOG_MCP_URL", "").strip()
+
+# EURA_CATALOG_TAXONOMY_FILTER (Commit 0 spike): send filters.categories with the Shopify
+# taxonomy id matching the need category. MEASURED: this kills silhouette substitution at the
+# API level — a chelsea-boot query against a brand with no boots returns 0 instead of sneakers,
+# and a belt query returns 0 instead of trousers. An honest empty is detectable and routes to
+# the SerpAPI fallback; a plausible wrong product is not detectable by anything downstream.
+# ON by default because off means shipping the known-bad behaviour.
+EURA_CATALOG_TAXONOMY_FILTER = os.getenv("EURA_CATALOG_TAXONOMY_FILTER", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+# EURA_CATALOG_GUARD_ENABLED: the silhouette guard. Demoted from load-bearing to BACKSTOP by
+# the taxonomy filter above — it now only catches what the taxonomy filter cannot (a need
+# category with no taxonomy mapping, or a merchant who mis-categorised their own product).
+# Kept ON and kept tested: a false flag silently drops a good product, which is the dangerous
+# direction, so it stays narrow rather than clever.
+EURA_CATALOG_GUARD_ENABLED = os.getenv("EURA_CATALOG_GUARD_ENABLED", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+# EURA_CATALOG_MIN_SURVIVING: below this many surviving products, a need falls back to SerpAPI
+# (Branch B). The Catalog survivors are KEPT as additional candidates rather than discarded —
+# they passed the guard, there were simply too few, and throwing away measured-good products to
+# hit a count is strictly worse. NOTE: this rule was proposed by CC and is pending ratification.
+EURA_CATALOG_MIN_SURVIVING = int(os.getenv("EURA_CATALOG_MIN_SURVIVING", "3"))
+
+# EURA_CATALOG_ACCESSORIES_SERP: route accessory needs straight to SerpAPI without spending a
+# Catalog call. Measured: accessories failed 3 of 3 feed runs, same shape every time, because
+# accessory inventory is thin at DTC menswear brands so a belt query returns whatever the shop
+# stocks heavily (trousers, suit jackets). Flippable if brand-graph accessory coverage improves.
+EURA_CATALOG_ACCESSORIES_SERP = os.getenv("EURA_CATALOG_ACCESSORIES_SERP", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)

@@ -340,6 +340,11 @@ def _blend_board(result: dict[str, Any]) -> list:
             fetched = fetch_image_bytes(it.get("image_url") or "")
             if fetched:
                 board.append(Image(data=fetched[0], format=fetched[1]))
+    # NOTE on the Catalog image constraint: this board is a TRANSIENT MCP response for founder
+    # review, not a persisted artifact — closest to the guideline's "rendered in real-time".
+    # `_embed_images` is different: it bakes base64 into a SAVED report that persists
+    # indefinitely, so that path skips Catalog rows. The distinction is deliberate rather than
+    # an oversight, and it is part of the open legal read, not settled by it.
     if result.get("items"):
         board.append("\n=== STANDALONE PIECES ===")
     for it in result.get("items", []):
@@ -373,6 +378,15 @@ def _embed_images(items: list[dict[str, Any]], *, max_px: int | None = None, qua
     from services.mart.harness.preview import downscale_image, fetch_image_bytes
 
     for it in items:
+        # Shopify Catalog usage guidelines, quoted: "Images may only be used in connection
+        # with the related merchant's product listing and must be rendered in real-time (not
+        # downloaded to servers)." Baking base64 IS downloading to a server, and a saved
+        # report persists it indefinitely. So Catalog-sourced rows keep their URL and are
+        # never fetched. Marcus's legal read is still open; until it lands the safe direction
+        # is not to fetch, and confining the behaviour to this one check keeps it a one-line
+        # reversal if the read comes back permissive.
+        if (it.get("engine") or "") == "catalog":
+            continue
         fetched = fetch_image_bytes(it.get("image_url") or "")
         if not fetched:
             continue

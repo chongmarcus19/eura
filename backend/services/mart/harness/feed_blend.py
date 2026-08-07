@@ -110,6 +110,10 @@ def look_to_feed_entry(resolved: dict[str, Any], grade: dict[str, Any] | None = 
                 "url": p.get("retailer_url") or p.get("url"),
                 "image_url": p.get("image_url"),
                 "retailer_url": p.get("retailer_url"),
+                # Same provenance carry as the standalone entry builder — a look's internal
+                # pieces are retrieved too, so they are equally mixed-engine under Branch B.
+                "engine": p.get("engine") or "",
+                "seller_domain": p.get("seller_domain") or "",
             }
         )
     s = resolved.get("set", {}) or {}

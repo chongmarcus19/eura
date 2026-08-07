@@ -19,11 +19,25 @@ from typing import Any
 from services.mart.harness import grader
 from services.mart.harness.engine import (
     SearchFn,
-    default_search_fn,
     resolve_config,
     run_spec_through_engine,
 )
 from services.mart.harness.specs import ProductSpec, get_spec_set
+
+
+def _engine_search_fn() -> SearchFn:
+    """The DEFAULT search_fn when a caller injects none — resolved through the retrieval
+    factory (EURA_RETRIEVAL_ENGINE) rather than hardcoded to SerpAPI.
+
+    With the flag unset this returns the SerpAPI retriever, which wraps this module's own
+    `default_search_fn`, so behaviour is unchanged. Critically, an INJECTED search_fn still
+    wins: the frozen A/B harness, the fixture recorder and every test pass their own `fn`,
+    so none of them are routed through the flag and the recorded baselines cannot move.
+    """
+    from services.mart.retrieval import get_search_fn
+
+    return get_search_fn()
+
 
 # Bounded in-process cache so inspect_result() can re-open a recent run.
 _RESULTS: dict[str, dict[str, Any]] = {}
@@ -64,7 +78,7 @@ async def run_spec(
     via their own detect_brands_in_text fallback, so pre-resolving here changes their scores by
     nothing (see grader.grade_allowlist / _legitimacy_for)."""
     cfg = resolve_config(config)
-    fn = search_fn or default_search_fn()
+    fn = search_fn or _engine_search_fn()
     counters: dict[str, Any] = {}
 
     # Shopify Local Product Index (board #1): when enabled, wrap the search_fn so each
@@ -150,7 +164,7 @@ async def run_spec_set(
 ) -> dict[str, Any]:
     """Run a batch (sequential — SerpAPI rate-friendly) and aggregate scores."""
     batch = specs if specs is not None else get_spec_set(set_id)
-    fn = search_fn or default_search_fn()
+    fn = search_fn or _engine_search_fn()
 
     per_spec: list[dict[str, Any]] = []
     result_ids: list[str] = []
@@ -218,7 +232,7 @@ async def compare_engines(
     """Run the same spec set through two configs; report per-axis deltas (b - a).
     This is the harness's headline use case — settling each W1 change by a number.
     Pass a frozen search_fn + judge_fn for a fully deterministic A/B."""
-    fn = search_fn or default_search_fn()
+    fn = search_fn or _engine_search_fn()
     run_a = await run_spec_set(
         set_id, config_a, search_fn=fn, with_taste=with_taste, check_links=check_links, judge_fn=judge_fn
     )

@@ -264,7 +264,25 @@ def resolve_brand(p: Any) -> str:
 
     Pure + side-effect free given `p` (reads `.title`/`.source`). Callers assign the result back
     onto `p.brand` (Product is a non-frozen dataclass) BEFORE dedup / max_per_brand read it.
+
+    CATALOG ROWS ARE EXEMPT (Marcus ruling, validation run). This whole function exists because
+    SerpAPI's `source` is a RETAILER, so the brand has to be recovered from the title. On a
+    Shopify Catalog row the seller IS the brand — the router only gates to vouched shop GIDs, so
+    the merchant is structurally known and already on `brand`. Re-deriving it from title tokens
+    can therefore only make it worse, and it did: an Alex Mill sweater whose STYLE NAME is
+    "Jordan" came back branded Jordan Brand, because `detect_brands_in_text` matched the style
+    name. That misfeeds dedup, max_per_brand and every brand-share metric.
     """
+    from services.mart.retrieval.base import ENGINE_CATALOG
+
+    if _brand_field(p, "engine").strip().lower() == ENGINE_CATALOG:
+        existing = _brand_field(p, "brand").strip()
+        if existing:
+            return existing
+        # No brand on a Catalog row should be impossible (the mapper sets it from the seller),
+        # but falling through to the title heuristic is a worse answer than the seller name.
+        return _brand_field(p, "source").strip()
+
     title = _brand_field(p, "title").strip()
     if title:
         try:

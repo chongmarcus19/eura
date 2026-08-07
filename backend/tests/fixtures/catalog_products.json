@@ -1,0 +1,312 @@
+[
+ {
+  "id": "gid://shopify/p/4hiJVjnlAVQDbhtAK7VYiC",
+  "title": "Men's Linen Shirt in White",
+  "description": {
+   "plain": "A breathable, extra fine linen shirt from an Italian mill, offering exceptional softness and comfort for warm weather."
+  },
+  "options": [
+   {
+    "name": "Color",
+    "values": [
+     {
+      "label": "Cool Blue"
+     },
+     {
+      "label": "Gnjc"
+     },
+     {
+      "label": "Hazelwood"
+     },
+     {
+      "label": "Light Blue"
+     },
+     {
+      "label": "Navy"
+     },
+     {
+      "label": "Navy Melange"
+     },
+     {
+      "label": "Stol"
+     },
+     {
+      "label": "Walnut"
+     },
+     {
+      "label": "White"
+     },
+     {
+      "label": "White/Navy"
+     }
+    ]
+   }
+  ],
+  "metadata": {
+   "unique_selling_points": [
+    "Crafted from premium Italian extra fine linen and washed for superior softness and relaxation."
+   ],
+   "top_features": "Extra fine linen fabric ensures exceptional breathability for hot weather\nItalian mill origin provides a luxurious, high-quality feel\nExtra wash treatment delivers an exceptionally soft, relaxed texture\nRegular fit allows versatile styling as a standalone or layered piece\nTimeless design makes it suitable for both casual and seasonal wear",
+   "tech_specs": "Material: 100% extra fine linen\nOrigin: Italy\nFit: Regular\nColor: White\nCare: Machine washable"
+  },
+  "media": [
+   {
+    "type": "image",
+    "url": "https://cdn.shopify.com/s/files/1/0588/2177/1316/files/msht2106-whaa-1_f946ba34-7dfe-4335-a9d4-aec088b9978e.jpg",
+    "alt_text": "Men's Linen Shirt in White"
+   }
+  ],
+  "variants": [
+   {
+    "id": "gid://shopify/ProductVariant/45672032862260",
+    "title": "Men's Linen Shirt in White",
+    "description": {
+     "plain": "The perfect summer shirt. Cool and breathable, it\u2019s crafted from the highest quality, extra-fine linen from a renowned Italian mill. It\u2019s given an extra wash for an exceptionally soft, relaxed feel. With a regular fit, it can be worn on its own or layered open over a T-shirt. An effortless seasonal essential. Product Code: MSHT2106-WHAA"
+    },
+    "url": "https://us.sunspel.com/products/mens-linen-shirt-in-white-msht2106-whaa?variant=45672032862260&_gsid=em8XmMV6UDip",
+    "price": {
+     "amount": 25500,
+     "currency": "USD"
+    },
+    "availability": {
+     "available": true
+    },
+    "options": [
+     {
+      "name": "Color",
+      "label": "White"
+     },
+     {
+      "name": "Size",
+      "label": "XS"
+     }
+    ],
+    "media": [
+     {
+      "type": "image",
+      "url": "https://cdn.shopify.com/s/files/1/0588/2177/1316/files/msht2106-whaa-1_f946ba34-7dfe-4335-a9d4-aec088b9978e.jpg",
+      "alt_text": "Men's Linen Shirt in White"
+     }
+    ],
+    "seller": {
+     "id": "gid://shopify/Shop/58821771316",
+     "name": "Sunspel US",
+     "url": "https://us.sunspel.com",
+     "domain": "sunspel-us.myshopify.com"
+    },
+    "checkout_url": "https://us.sunspel.com/cart/45672032862260:1?_gsid=em8XmMV6UDip",
+    "condition": [
+     "new"
+    ],
+    "eligible": {
+     "native_checkout": false
+    }
+   }
+  ],
+  "price_range": {
+   "min": {
+    "amount": 25500,
+    "currency": "USD"
+   },
+   "max": {
+    "amount": 25500,
+    "currency": "USD"
+   }
+  }
+ },
+ {
+  "id": "gid://shopify/p/5B3PU5szs9YPvUHyQ34mGu",
+  "title": "Men's Short Sleeve Cotton Linen Shirt in Ecru",
+  "description": {
+   "plain": "A premium Italian-spun cotton linen shirt blending linen's breathability with cotton's softness for versatile summer layering."
+  },
+  "options": [
+   {
+    "name": "Size",
+    "values": [
+     {
+      "label": "XS"
+     },
+     {
+      "label": "S"
+     },
+     {
+      "label": "M"
+     },
+     {
+      "label": "L"
+     },
+     {
+      "label": "XXL"
+     }
+    ]
+   }
+  ],
+  "metadata": {
+   "unique_selling_points": [
+    "Combines the airy feel of linen with the softness and structure of cotton, featuring a natural slub effect and micro-textured finish inspired by archive designs."
+   ],
+   "top_features": "Italian-spun cotton linen fabric: Delivers lightweight breathability and comfort for warm weather\nNatural slub effect: Provides a unique micro-textured finish for visual interest\nRegular fit with front pocket and curved hem: Ensures ease of movement and classic style\nVersatile layering: Can be worn over a t-shirt or vest for multiple looks\nClassic collar and button closure: Offers timeless, easy-to-style details",
+   "tech_specs": "Material: 85% cotton, 15% linen\nFit: Regular\nClosure: Front button\nSleeve: Short\nHem: Slightly curved\nAvailable sizes: XS, S, M, L, XL, XXL"
+  },
+  "media": [
+   {
+    "type": "image",
+    "url": "https://cdn.shopify.com/s/files/1/0588/2177/1316/files/msht2141-whcr-1_5ab6399a-9325-4b26-bf86-e959a6d3c203.jpg",
+    "alt_text": "Men's Short Sleeve Cotton Linen Shirt in Ecru"
+   }
+  ],
+  "variants": [
+   {
+    "id": "gid://shopify/ProductVariant/47289471303732",
+    "title": "Men's Short Sleeve Cotton Linen Shirt in Ecru",
+    "description": {
+     "plain": "Crafted from an Italian-spun fabric, this cotton-linen shirt combines the airiness of linen with the softness and structure of cotton. With a natural slub effect and a micro-texture inspired by our archive, it is a casual, versatile piece for spring through summer. Cut to a regular fit with a front pocket and a slightly curved hem, it can be layered over a T-shirt or vest. Product Code: MSHT2141-WHCR"
+    },
+    "url": "https://us.sunspel.com/products/mens-short-sleeve-cotton-linen-shirt-in-ecru-msht2141-whcr?variant=47289471303732&_gsid=em8XmMV6UDip",
+    "price": {
+     "amount": 19500,
+     "currency": "USD"
+    },
+    "availability": {
+     "available": true
+    },
+    "options": [
+     {
+      "name": "Size",
+      "label": "XS"
+     }
+    ],
+    "media": [
+     {
+      "type": "image",
+      "url": "https://cdn.shopify.com/s/files/1/0588/2177/1316/files/msht2141-whcr-1_5ab6399a-9325-4b26-bf86-e959a6d3c203.jpg",
+      "alt_text": "Men's Short Sleeve Cotton Linen Shirt in Ecru"
+     }
+    ],
+    "seller": {
+     "id": "gid://shopify/Shop/58821771316",
+     "name": "Sunspel US",
+     "url": "https://us.sunspel.com",
+     "domain": "sunspel-us.myshopify.com"
+    },
+    "checkout_url": "https://us.sunspel.com/cart/47289471303732:1?_gsid=em8XmMV6UDip",
+    "condition": [
+     "new"
+    ],
+    "eligible": {
+     "native_checkout": false
+    }
+   }
+  ],
+  "price_range": {
+   "min": {
+    "amount": 19500,
+    "currency": "USD"
+   },
+   "max": {
+    "amount": 19500,
+    "currency": "USD"
+   }
+  }
+ },
+ {
+  "id": "gid://shopify/p/4WejkZiz2stcl4yK1pFJZJ",
+  "title": "Men's Oxford Shirt in White/Navy",
+  "description": {
+   "plain": "A classic white navy oxford shirt made from Italian woven cotton for everyday comfort and style."
+  },
+  "options": [
+   {
+    "name": "Size",
+    "values": [
+     {
+      "label": "XS"
+     },
+     {
+      "label": "S"
+     },
+     {
+      "label": "M"
+     },
+     {
+      "label": "L"
+     },
+     {
+      "label": "XL"
+     },
+     {
+      "label": "XXL"
+     }
+    ]
+   }
+  ],
+  "metadata": {
+   "unique_selling_points": [
+    "Fabric-washed Italian woven oxford cotton offers extra softness and a refined casual look."
+   ],
+   "top_features": "Italian woven oxford cotton provides durability and a premium feel\nFabric-washed treatment delivers extra softness for all-day comfort\nClean pared back style ensures a timeless, versatile look\nTrue-to-size fit accommodates a range of body types\nPairs easily with classic chinos or denim for smart casual or casual wear",
+   "tech_specs": "Material: Italian woven oxford cotton\nColor: White/Navy\nFit: True to size\nCare: Fabric-washed\nProduct code: MSHT2128 STKT"
+  },
+  "media": [
+   {
+    "type": "image",
+    "url": "https://cdn.shopify.com/s/files/1/0588/2177/1316/files/msht2128-stkt-1_143a957c-68be-4002-9f09-4ecd61e0d843.jpg",
+    "alt_text": "Men's Oxford Shirt in White/Navy"
+   }
+  ],
+  "variants": [
+   {
+    "id": "gid://shopify/ProductVariant/45672034238516",
+    "title": "Men's Oxford Shirt in White/Navy",
+    "description": {
+     "plain": "The perfect everyday shirt with a clean, pared back style, ideal for work or the weekend. The Italian woven Oxford cotton is fabric washed for an extra soft handle and casual look. Fits true to size. Wear with classic chinos for a smart-casual look, or dress down with denim. Product Code: MSHT2128-STKT"
+    },
+    "url": "https://us.sunspel.com/products/mens-oxford-shirt-in-white-navy-msht2128-stkt?variant=45672034238516&_gsid=em8XmMV6UDip",
+    "price": {
+     "amount": 18500,
+     "currency": "USD"
+    },
+    "availability": {
+     "available": true
+    },
+    "options": [
+     {
+      "name": "Size",
+      "label": "XS"
+     }
+    ],
+    "media": [
+     {
+      "type": "image",
+      "url": "https://cdn.shopify.com/s/files/1/0588/2177/1316/files/msht2128-stkt-1_143a957c-68be-4002-9f09-4ecd61e0d843.jpg",
+      "alt_text": "Men's Oxford Shirt in White/Navy"
+     }
+    ],
+    "seller": {
+     "id": "gid://shopify/Shop/58821771316",
+     "name": "Sunspel US",
+     "url": "https://us.sunspel.com",
+     "domain": "sunspel-us.myshopify.com"
+    },
+    "checkout_url": "https://us.sunspel.com/cart/45672034238516:1?_gsid=em8XmMV6UDip",
+    "condition": [
+     "new"
+    ],
+    "eligible": {
+     "native_checkout": false
+    }
+   }
+  ],
+  "price_range": {
+   "min": {
+    "amount": 18500,
+    "currency": "USD"
+   },
+   "max": {
+    "amount": 18500,
+    "currency": "USD"
+   }
+  }
+ }
+]

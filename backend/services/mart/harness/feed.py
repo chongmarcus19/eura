@@ -256,6 +256,15 @@ def _flat(p: dict[str, Any]) -> dict[str, Any]:
         # Present only when the retailer link was resolved (board #133) — lets the
         # report show resolved-vs-fallback. None when enrichment was off or fell back.
         "retailer_url": p.get("retailer_url"),
+        # Retrieval provenance. This is the THIRD fixed-field boundary the fields have to
+        # cross — retriever dict, then Product, then this display dict — and each one
+        # silently drops what it does not name. The retrieval contract test and the Product
+        # test both passed while every feed row still read engine=None, because the loss
+        # happened here. Under Branch B a single need's pool is mixed-engine, so without
+        # this a graded-bad product cannot be attributed to the engine that produced it.
+        "engine": p.get("engine") or "",
+        "seller_domain": p.get("seller_domain") or "",
+        "need_category": p.get("need_category"),
     }
 
 

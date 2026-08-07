@@ -144,4 +144,12 @@ def augment_search_fn(
         # per_need=1 + max_per_brand + dedup cap it to one local per need; only the index tiebreak flips.
         return (local + list(rows)) if lead_local else (list(rows) + local)
 
+    # Inherit the `need_category` capability from the wrapped fn. `_augmented` already
+    # forwards **kwargs to base_fn, so the kwarg reaches the engine either way — but
+    # `engine._call_search` only SENDS it to a fn that advertises it, and without this the
+    # wrapper would silently swallow the capability whenever the local index is enabled.
+    # That would leave the Catalog engine with no taxonomy filter on exactly the feeds that
+    # mix local product in, which is the configuration prod actually runs.
+    if getattr(base_fn, "accepts_need_category", False):
+        _augmented.accepts_need_category = True  # type: ignore[attr-defined]
     return _augmented

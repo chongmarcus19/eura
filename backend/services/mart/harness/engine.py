@@ -80,6 +80,19 @@ class Product:
     # (row_to_feed_dict) since `url` IS the destination — so the frontend reads one field
     # across both sources instead of special-casing local (CD board id 28, F2 mirror).
     retailer_url: str | None = None
+    # Retrieval provenance. Branch B puts BOTH engines into a single need's pool, so without
+    # this a graded-bad product cannot be attributed to an engine, and max_per_brand now spans
+    # two brand-attribution mechanisms that work completely differently (Catalog's structural
+    # shop-GID gate versus SerpAPI's title substring match).
+    #
+    # These three live on the dataclass rather than only on the raw dict because `from_raw`
+    # reads a FIXED field list — anything not named here is silently discarded at this
+    # boundary. The retrieval contract test asserts both engines EMIT them; that test passed
+    # while the feed still showed engine=None on every row, because the drop happens one layer
+    # below where it looks. Named here, they survive to the feed and the reports.
+    engine: str = ""
+    seller_domain: str = ""
+    need_category: str | None = None
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> Product:
@@ -102,6 +115,9 @@ class Product:
             extensions=list(raw.get("extensions") or []),
             immersive_token=raw.get("immersive_token", "") or "",
             retailer_url=raw.get("retailer_url"),
+            engine=raw.get("engine", "") or "",
+            seller_domain=raw.get("seller_domain", "") or "",
+            need_category=raw.get("need_category"),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -122,6 +138,9 @@ class Product:
             "immersive_token": self.immersive_token,
             "retailer_url": self.retailer_url,
             "taste_tier": self.taste_tier,
+            "engine": self.engine,
+            "seller_domain": self.seller_domain,
+            "need_category": self.need_category,
         }
 
 
@@ -383,6 +402,37 @@ def _build_query(
     if counters is not None:
         counters["brand_gate"] = debug
     return query, brands, bool(debug.get("apply_floor"))
+
+
+def _call_search(
+    search_fn: SearchFn,
+    query: str,
+    brands: list[str] | None,
+    max_results: int,
+    start: int,
+    max_price: float | None,
+    spec: Any = None,
+) -> list[dict[str, Any]]:
+    """Invoke `search_fn`, passing `need_category` ONLY to engines that advertise it.
+
+    The Catalog engine needs the need's category to pick a taxonomy filter and to stamp
+    results. But `default_search_fn`, every frozen fixture, every recorded fake and every
+    test double has the five-argument signature and would raise TypeError on an extra kwarg.
+
+    So it is OPT-IN via an attribute the retrieval factory sets, rather than a try/except
+    on TypeError — which would silently swallow a genuine TypeError raised from INSIDE a
+    search_fn and turn a real bug into a silent empty result set.
+    """
+    if getattr(search_fn, "accepts_need_category", False):
+        return search_fn(
+            query,
+            brands,
+            max_results,
+            start,
+            max_price=max_price,
+            need_category=(getattr(spec, "category", "") or None),
+        )
+    return search_fn(query, brands, max_results, start, max_price=max_price)
 
 
 def _stage_counter(before: list[Product], after: list[Product]) -> dict[str, Any]:
@@ -1277,7 +1327,7 @@ def run_spec_through_engine(
                 "fit_suppressed_by_taste": list(shaped.fit_suppressed),
             }
 
-    raw = search_fn(q_sent, brands, cfg.max_results, 0, max_price=cap) or []
+    raw = _call_search(search_fn, q_sent, brands, cfg.max_results, 0, cap, spec) or []
     if counters is not None:
         counters["search_calls"] = counters.get("search_calls", 0) + 1
         counters.setdefault("queries", []).append({"query": q_sent, "brands": list(brands) if brands else None})
