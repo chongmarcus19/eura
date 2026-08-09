@@ -152,11 +152,23 @@ def test_the_denominator_separates_all_enforce_from_nothing_declared():
     assert _declared(all_enforce) == 2
 
 
+# The roster terms that STILL resolve to nothing after #543's five lexicon rows. Shared with the
+# C0b end-to-end test below, which needs a genuinely-unresolved fixture to assert anything at all —
+# see its docstring for why that sharing is the point rather than a convenience.
+_STILL_UNRESOLVED = {"slim fits", "tight"}
+
+
 def test_the_roster_today_is_the_finding_this_counter_exists_to_surface():
-    """Pass C's headline, pinned as a behavioural fact rather than a board claim: of the thirteen
-    distinct rejection terms the eleven-profile roster declares, only `fast fashion` drops anything
-    and only four more demote. If a later pass closes these, this test fails loudly and should be
-    updated — that is the point."""
+    """Pass C's headline, pinned as a behavioural fact rather than a board claim.
+
+    R5. THE TRIPWIRE FIRED AS DESIGNED, and this is the update it asked for. Pass C measured 8 of
+    the roster's thirteen declared rejection terms resolving to nothing. #543 authored five
+    rejection-lexicon rows (logos, flashy, fussy, basic, boring) and six of those eight now
+    resolve; `slim fits` and `tight` remain, both fit-shape terms that no lexicon row addresses.
+
+    The count is the finding, so it is kept as an assertion rather than deleted — that is what made
+    this visible at all. If a later pass closes the last two, it fails here again and should be
+    updated again."""
     from services.mart.harness.engine import _names_a_brand, _parse_taste_tags
 
     roster_terms = [
@@ -175,17 +187,8 @@ def test_the_roster_today_is_the_finding_this_counter_exists_to_surface():
         "trendy",
     ]
     unresolved = [t for t in roster_terms if not (_parse_taste_tags(t) or _names_a_brand(t))]
-    assert len(unresolved) == 8, unresolved
-    assert set(unresolved) == {
-        "nothing flashy",
-        "slim fits",
-        "logos",
-        "fussy",
-        "tight",
-        "flashy",
-        "basic",
-        "boring",
-    }
+    assert len(unresolved) == 2, unresolved
+    assert set(unresolved) == _STILL_UNRESOLVED
 
 
 # ---------------------------------------------------------------------------
@@ -672,16 +675,26 @@ def _build(needs, by_query):
 
 
 def test_e2e_c0b_the_coverage_block_reports_unresolved_rejections_from_a_real_build():
-    """The wiring, not the rollup. `logos` and `fussy` resolve to nothing without a lexicon row, so
-    a real drop must SAY so on its coverage block — that reporting is the whole point of C0b, and
-    nothing above this line actually exercises `build_feed` emitting it."""
+    """The wiring, not the rollup. A term that resolves to nothing must be SAID SO on a real drop's
+    coverage block — that reporting is the whole point of C0b, and nothing above this line actually
+    exercises `build_feed` emitting it.
+
+    R5. RE-POINTED, NOT WEAKENED. This was built on `logos` and `fussy`, which #543 gave lexicon
+    rows — so the assertion became `== []` and the test would have gone on passing while exercising
+    an EMPTY list, asserting nothing about the wiring it exists to guard.
+
+    That is the fourth instance of the class Pass C named: a fixture chosen because it is
+    UNRESOLVED is a fixture whose validity a later pass can silently revoke. So it moves to the two
+    terms the roster still cannot resolve, and `_STILL_UNRESOLVED` is shared with
+    `test_the_roster_today_is_the_finding_this_counter_exists_to_surface` — close those and BOTH
+    fail loudly instead of this one going quietly vacuous."""
     res = _build(
-        [_need_with("tees", "a tee", ["logos", "fussy"])],
+        [_need_with("tees", "a tee", list(_STILL_UNRESOLVED))],
         {"a tee": [_raw("t1", "Merino Pocket Tee")]},
     )
     cov = res["coverage"]
     assert cov["rejections_declared"] == 2
-    assert cov["rejections_unresolved"] == ["fussy", "logos"]
+    assert cov["rejections_unresolved"] == sorted(_STILL_UNRESOLVED)
 
 
 def test_e2e_c0b_a_resolvable_rejection_is_not_reported_unresolved():
