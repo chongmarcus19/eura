@@ -1370,7 +1370,7 @@ def test_activity_panel_renders_signals_and_delta():
         {"kind": "interest", "ref": "white sneakers", "reply": ""},
     ]
     html = _activity_panel_html(history)
-    assert "Mart activity" in html
+    assert "class='chatpanel'" in html
     assert "i-feedback" in html and "i-positive" in html and "i-interest" in html
     assert "feed regenerated" in html and "penny loafers item" in html  # delta block
     assert "liked" in html  # positive glyph
@@ -1410,7 +1410,7 @@ def test_surface_report_round_trips_through_parser():
         "chat_html": _activity_panel_html([{"kind": "feedback", "message": "more old money", "reply": "Got it."}]),
     }
     html = _blend_report_html([result])
-    assert "Mart activity" in html
+    assert "class='chatpanel'" in html
     parsed = _parse_report(html)
     assert [c["title"] for c in parsed[0]["items"]] == ["penny loafers item"]
 
@@ -1428,7 +1428,7 @@ def test_tool_report_writes_surface_with_activity_panel():
     out = asyncio.run(go())
     assert "report_path" in out
     html = Path(out["report_path"]).read_text(encoding="utf-8")
-    assert "Mart activity" in html
+    assert "class='chatpanel'" in html
     assert "i-feedback" in html and "i-positive" in html
 
 
@@ -1570,3 +1570,310 @@ def test_get_report_digest_mode_is_the_tool_contract(tmp_path, monkeypatch):
     assert full["images"] is True and digest["images"] is False
     assert "Filson Cruiser" in digest["html"]
     assert digest["kb"] < full["kb"]
+
+
+# --------------------------------------------------------------------------- #
+# R5 Pass A (Problem 12) — a week renders ITS OWN signals, in causal order
+# --------------------------------------------------------------------------- #
+
+
+def test_a_gesture_renders_in_the_week_whose_feed_it_reacted_to(tmp_path, monkeypatch):
+    """CD board id 7, the placement ruling — and the THIRD arrangement this pass has had, so why
+    each earlier one was wrong is recorded here rather than in a commit nobody re-reads.
+
+    Cut 1 rendered the whole run in every week. Cut 2 closed a week at the NEXT drop's history
+    length, which reopened a closed week and relocated the cumulative defect from the last week to
+    the first (id 5). Cut 3 froze each week at its own creating drop, which moved gestures one week
+    FORWARD of the feed they reacted to and contradicted the panel heading (id 7).
+
+    The rule that survives: a negative on a card in week N's feed is a reaction to week N and
+    belongs in week N's panel; the drop that commits it closes week N and opens week N+1.
+    """
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    mart = _seed_tool_session(server, "dev")
+    server._MART_RUNS.pop(server._session_key("dev", None, "cold", "eura_mart_looks"), None)
+
+    async def go():
+        await mart.ensure_feed()
+        await server.mart_surface(regen=True, persona_id="dev", report=True)  # -> wk1
+        await server.mart_surface(feedback="on wk1", persona_id="dev", regen_now=False, report=True)
+        await server.mart_surface(regen=True, persona_id="dev", report=True)  # -> wk2
+        await server.mart_surface(feedback="on wk2", persona_id="dev", regen_now=False, report=True)
+        return await server.mart_surface(regen=True, persona_id="dev", report=True)  # -> wk3
+
+    out = asyncio.run(go())
+    assert out["run_weeks"] == 3
+    weeks = Path(out["report_path"]).read_text(encoding="utf-8").split("<div class='persona'>")[1:]
+    body = "".join(weeks)
+
+    assert body.count("on wk1") == 1 and body.count("on wk2") == 1, "each turn lives in exactly one week"
+    assert "on wk1" in weeks[0], "a gesture on week 1's cards belongs to week 1"
+    assert "on wk2" in weeks[1]
+    assert "on wk1" not in weeks[1] + weeks[2]
+
+
+def test_each_drop_names_the_week_it_actually_produced(tmp_path, monkeypatch):
+    """CD board id 5: "Two drops cannot both produce week 2. The suffix is being computed from the
+    week count at render time rather than at drop time."
+
+    Each drop now stamps the week it made as it makes it — a value that cannot change afterwards.
+    Asserted across the whole document, so a label that is right in one week and duplicated in
+    another still fails."""
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    mart = _seed_tool_session(server, "dev")
+    server._MART_RUNS.pop(server._session_key("dev", None, "cold", "eura_mart_looks"), None)
+
+    async def go():
+        await mart.ensure_feed()
+        for _ in range(3):
+            await server.mart_surface(regen=True, persona_id="dev", report=True)
+        return await server.mart_surface(persona_id="dev", report=True)
+
+    out = asyncio.run(go())
+    body = Path(out["report_path"]).read_text(encoding="utf-8")
+    assert body.count("feed regenerated") == 3, "three drops, three drop turns, none lost or doubled"
+    for wk in (1, 2, 3):
+        assert body.count(f"&rarr; wk{wk}") == 1, f"exactly one drop claims to have produced wk{wk}"
+
+
+def test_signals_render_below_the_grid_not_above_it(tmp_path, monkeypatch):
+    """Problem 12b. Signals above the grid implied they produced the feed beneath them. They did
+    not — the user sees the feed, reacts to cards in it, and the NEXT drop reflects those
+    reactions. The template order is the causal claim."""
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    mart = _seed_tool_session(server, "dev")
+    server._MART_RUNS.pop(server._session_key("dev", None, "cold", "eura_mart_looks"), None)
+
+    async def go():
+        await mart.ensure_feed()
+        await server.mart_surface(regen=True, persona_id="dev", report=True)
+        return await server.mart_surface(feedback="a reaction", persona_id="dev", regen_now=False, report=True)
+
+    out = asyncio.run(go())
+    body = Path(out["report_path"]).read_text(encoding="utf-8")
+    assert body.index("class='grid'") < body.index("class='chatpanel'")
+    assert "shape the NEXT drop" in body
+
+
+def test_the_seam_banner_stays_at_the_top_of_its_week(tmp_path, monkeypatch):
+    """The seam banner rode `chat_html` because that slot already existed. Moving the chat panel
+    below the grid would have carried it down with it — and a banner reading "this run crosses a
+    state reset" is only useful before the reader has read the week."""
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    week = {"who": {"name": "dev"}, "profile": {}, "items": [], "looks": [], "chat_html": "<i>panel</i>"}
+    html = server.write_run_report(
+        [week], "dev", run_id="t", seams=[{"after_week": 0, "before_state": {}, "after_state": {}}]
+    )
+    body = Path(html).read_text(encoding="utf-8")
+    assert "RUN CONTINUES ACROSS A STATE RESET" in body
+    assert body.index("RUN CONTINUES ACROSS A STATE RESET") < body.index("<i>panel</i>")
+
+
+def test_no_drop_turn_falls_between_two_weeks(tmp_path, monkeypatch):
+    """CAUGHT IN SELF-REVIEW, and it is the defect this pass exists to remove wearing the fix's
+    clothes.
+
+    The watermark advanced to `len(history)` on EVERY drop. On the first one there is no previous
+    week to close, so the drop that CREATED week 1 — the turn carrying its v0->v1 delta — landed
+    past week 1's slice and inside no week at all. Measured on a two-drop run before the fix: week
+    1 rendered drop 2 and drop 1 appeared nowhere in the document.
+
+    Every drop turn must live in exactly one week. Asserted as a count over the whole document, so
+    a turn that is dropped AND a turn that is duplicated both fail.
+    """
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    mart = _seed_tool_session(server, "dev")
+    server._MART_RUNS.pop(server._session_key("dev", None, "cold", "eura_mart_looks"), None)
+
+    async def go():
+        await mart.ensure_feed()
+        for _ in range(3):
+            await server.mart_surface(regen=True, persona_id="dev", report=True)
+        return await server.mart_surface(persona_id="dev", report=True)
+
+    out = asyncio.run(go())
+    body = Path(out["report_path"]).read_text(encoding="utf-8")
+    assert body.count("feed regenerated") == 3, "three drops, three drop turns, none lost or doubled"
+
+
+def test_an_earlier_week_is_never_recomputed(tmp_path, monkeypatch):
+    """The structural guarantee behind every arrangement this pass has tried: only `weeks[-1]` is
+    ever written. The CURRENT week is open and accumulates its reactions; a week that a later drop
+    has closed is never touched again.
+
+    That is what makes the relocation at id 5 impossible rather than merely absent — that cut was
+    still deriving a closed week's panel from live history at render time."""
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    mart = _seed_tool_session(server, "dev")
+    server._MART_RUNS.pop(server._session_key("dev", None, "cold", "eura_mart_looks"), None)
+    key = server._session_key("dev", None, "cold", "eura_mart_looks")
+
+    async def go():
+        await mart.ensure_feed()
+        await server.mart_surface(regen=True, persona_id="dev", report=True)
+        await server.mart_surface(regen=True, persona_id="dev", report=True)  # wk1 is now closed
+        closed = server._MART_RUNS[key]["weeks"][0]["chat_html"]
+        await server.mart_surface(feedback="later", persona_id="dev", regen_now=False, report=True)
+        await server.mart_surface(regen=True, persona_id="dev", report=True)
+        await server.mart_surface(persona_id="dev", report=True)
+        return closed, server._MART_RUNS[key]["weeks"][0]["chat_html"]
+
+    closed, after = asyncio.run(go())
+    assert after == closed, "week 1's panel must be byte-identical after three later calls"
+    assert "later" not in after
+
+
+def test_an_unnamed_product_is_dropped_and_attributed_through_a_real_blend(monkeypatch):
+    """R5 Pass A (Problem 15). The counter only helps if it survives the trip to
+    `standalone_meta["short_reasons"]`, where `_short_line` renders it — and that dict is an
+    EXPLICIT KEY LIST, which is exactly how `signal_effect` was silently dropped at this layer for
+    a full round while `build_feed` emitted it correctly.
+
+    Driven through a real `build_blended_feed` with one bare-SKU product in the candidate pool, so
+    a key dropped anywhere between the filter and the meta fails here."""
+    import mart_mcp.server as server
+    from services.mart.harness import feed_blend
+
+    def _search_with_a_bare_sku(query, brands, max_results, start, max_price=None):
+        cands = [
+            _raw("8438", source="schott.com"),  # names nothing — must not ship
+            _raw(f"{query} alt", source="brand-b.com"),
+            _raw(f"{query} pick", source="brand-c.com"),
+        ]
+        start = start or 0
+        return cands[start : start + max_results] if max_results else cands[start:]
+
+    mart = _mart()
+    mart.search_fn = _search_with_a_bare_sku
+    monkeypatch.setattr(feed_blend, "_RESERVE_PER_NEED", 2)
+    server._MART_SESSIONS[server._session_key("dev", None, "cold", "eura_mart_looks")] = mart
+
+    asyncio.run(mart.ensure_feed())
+    meta = mart.feed.get("standalone_meta") or {}
+
+    titles = [it.get("title") for it in (mart.feed.get("items") or [])]
+    assert "8438" not in titles, "a product whose whole title is a SKU must never reach the feed"
+    assert meta["short_reasons"].get("unnamed_dropped"), "and the drop must be attributable, not silent"
+    assert "unnamed_dropped" in server._short_line({"standalone_meta": meta})
+
+
+def test_the_catalog_block_survives_the_blend_layer(monkeypatch):
+    """R5 Pass A (Problem 13). `standalone_meta` is an EXPLICIT KEY LIST, and that is how
+    `signal_effect` was silently dropped at this layer for a full round while `build_feed` emitted
+    it correctly — a clean absence that read as "the feature never ran".
+
+    Written because deleting the carry-up line broke NOTHING in the suite. `build_feed`'s own
+    output was covered; the fifteen lines between it and the report were not.
+    """
+    from collections import Counter
+
+    import mart_mcp.server as server
+    import utils.config as config
+
+    class _FakeRetriever:
+        def __init__(self):
+            self.stats = Counter()
+
+    r = _FakeRetriever()
+    monkeypatch.setattr(config, "EURA_RETRIEVAL_ENGINE", "hybrid", raising=False)
+    monkeypatch.setattr("services.mart.retrieval.factory.get_retriever", lambda **_kw: r)
+
+    def _search(query, brands, max_results, start, max_price=None):
+        # what a Catalog-served need does to the counters
+        r.stats.update({"needs": 1, "served_by_catalog": 1, "tier2_calls": 1, "tier2_served_branch_b": 0})
+        return _query_search(query, brands, max_results, start, max_price)
+
+    mart = _mart()
+    mart.search_fn = _search
+    asyncio.run(mart.ensure_feed())
+
+    meta = mart.feed.get("standalone_meta") or {}
+    assert "catalog" in meta, "the block reached build_feed and must survive to the report"
+    assert meta["catalog"]["needs"] > 0
+    assert "catalog {" in server._short_line({"standalone_meta": meta})
+
+
+def test_the_seed_weeks_turns_survive_into_the_week_that_absorbed_them(tmp_path, monkeypatch):
+    """CD's harness pattern, which none of the tests above actually exercised: `report=True` from
+    SESSION CREATION, so the run opens with a provisional week that the first drop replaces.
+
+    Turns made before that first drop reacted to the seed feed, and the entry holding it is gone
+    (entries == drops, R4 Pass B). Without an explicit prologue they are recomputed away by the
+    next gesture's watermark slice — taking the FIRST DROP'S DELTA out of the document, which is
+    the loss `test_no_drop_turn_falls_between_two_weeks` exists to prevent, arriving through a
+    different door.
+
+    Verified by deletion: removing the prologue carry leaves 177 tests passing, which is why this
+    one is here.
+    """
+    import mart_mcp.server as server
+
+    monkeypatch.setattr(server, "_BACKEND", tmp_path / "backend")
+    _seed_tool_session(server, "dev")
+    server._MART_RUNS.pop(server._session_key("dev", None, "cold", "eura_mart_looks"), None)
+
+    async def go():
+        await server.mart_surface(persona_id="dev", report=True)  # provisional week
+        await server.mart_surface(feedback="seed reaction", persona_id="dev", regen_now=False, report=True)
+        await server.mart_surface(regen=True, persona_id="dev", report=True)  # -> wk1, absorbs the seed
+        await server.mart_surface(feedback="wk1 reaction", persona_id="dev", regen_now=False, report=True)
+        return await server.mart_surface(regen=True, persona_id="dev", report=True)  # -> wk2
+
+    out = asyncio.run(go())
+    assert out["run_weeks"] == 2, "entries == drops: the provisional week is replaced, not appended after"
+    body = Path(out["report_path"]).read_text(encoding="utf-8")
+    weeks = body.split("<div class='persona'>")[1:]
+
+    assert body.count("feed regenerated") == 2, "both drops are in the document; neither fell between weeks"
+    assert "seed reaction" in weeks[0], "the pre-drop turn rides with the week that absorbed its feed"
+    assert "wk1 reaction" in weeks[0]
+    assert body.count("&rarr; wk1") == 1 and body.count("&rarr; wk2") == 1
+    # The prologue is carried forward on every refresh of the OPEN week, so a leak would make it
+    # reappear in week 2 — the cumulative defect returning through the one field exempt from the
+    # watermark.
+    assert body.count("seed reaction") == 1, "the prologue belongs to one week and must not follow the run"
+    assert "seed reaction" not in weeks[1]
+
+
+def test_both_run_creation_paths_produce_the_same_document(tmp_path, monkeypatch):
+    """A run reported from session creation and one first reported at its opening drop take
+    different branches, and they diverged silently through two of this pass's three arrangements.
+    The reader should not be able to tell which door a run came through."""
+    import mart_mcp.server as server
+
+    def _run(tag, pre_report):
+        # tag/backend, not just tag: the manifest dir is `_BACKEND.parent / evals / run_state`, so
+        # two _BACKENDs sharing a parent share a manifest directory — and the second run loads the
+        # first's manifest and appends to it. Caught by this test failing 4 weeks vs 2.
+        monkeypatch.setattr(server, "_BACKEND", tmp_path / tag / "backend")
+        server._MART_SESSIONS.clear()
+        server._MART_RUNS.clear()
+        mart = _seed_tool_session(server, "dev")
+
+        async def go():
+            if pre_report:
+                await server.mart_surface(persona_id="dev", report=True)
+            else:
+                await mart.ensure_feed()
+            await server.mart_surface(feedback="a reaction", persona_id="dev", regen_now=False, report=True)
+            await server.mart_surface(regen=True, persona_id="dev", report=True)
+            return await server.mart_surface(regen=True, persona_id="dev", report=True)
+
+        out = asyncio.run(go())
+        body = Path(out["report_path"]).read_text(encoding="utf-8")
+        # Strip the run stamp, which is a timestamp and legitimately differs.
+        return out["run_weeks"], body.count("feed regenerated"), body.count("&rarr; wk1"), body.count("&rarr; wk2")
+
+    assert _run("seeded", True) == _run("unseeded", False)

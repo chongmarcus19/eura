@@ -38,7 +38,7 @@ import logging
 import re
 from typing import Any
 
-from services.mart.garment_vocab import canonical_garment
+from services.mart.garment_vocab import canonical_garment, has_usable_name
 from services.mart.harness.identity import product_identity
 
 logger = logging.getLogger(__name__)
@@ -142,6 +142,17 @@ def look_to_feed_entry(resolved: dict[str, Any], grade: dict[str, Any] | None = 
             "flags": grade.get("flags"),
         }
     return entry
+
+
+def _drop_unnamed(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Split feed entries into (kept, dropped_count) on whether the product names anything.
+
+    Returns the count rather than logging it: an unnamed product that vanishes silently is the same
+    unaccountable gap as the cards this fixes, one layer down. The count reaches `short_reasons` as
+    its own key so an underfill traceable to this is never misread as pool exhaustion.
+    """
+    kept = [e for e in entries if has_usable_name(e.get("title"))]
+    return kept, len(entries) - len(kept)
 
 
 def _item_entry(item: dict[str, Any]) -> dict[str, Any]:
@@ -839,8 +850,21 @@ async def build_blended_feed(
         reserve_per_need=_RESERVE_PER_NEED,
         diagnostics=diagnostics,
     )
-    item_entries = [_item_entry(x) for x in standalone.get("feed", [])]
-    reserve_entries = [_item_entry(x) for x in standalone.get("reserves", [])]
+    # R5 Pass A (Problem 15, second half). A product with NO USABLE NAME is dropped, not served.
+    # `8438` and `8533` (schott n.y.c.) shipped as cards whose entire title was a bare SKU — a card
+    # reading 8438 has no product identity at all, which is worse than a missing card.
+    #
+    # HERE, and not in the renderer: `_display_title` is display-only by construction and its
+    # everything-peeled fallback deliberately returns the raw title rather than nothing. Dropping is
+    # a decision about what the feed CONTAINS, so it belongs where products become feed entries —
+    # before `assemble_blend`, which means an unnamed product is never a candidate. That is upstream
+    # of the ranker and the resolver and touches neither.
+    #
+    # RESERVES ARE FILTERED BY THE SAME RULE, which is what makes this cost a slot only when the
+    # pool is genuinely exhausted: `assemble_blend` already backfills from reserves for brand-cap
+    # displacements, so the dropped card refills through the existing door at no extra SerpAPI cost.
+    item_entries, unnamed_dropped = _drop_unnamed([_item_entry(x) for x in standalone.get("feed", [])])
+    reserve_entries, _ = _drop_unnamed([_item_entry(x) for x in standalone.get("reserves", [])])
     # R3 Pass C (C1): how many of this drop's standalone items carry NO garment key. An empty key
     # silently bypasses `max_per_garment` entirely, which is how a feed ships two sneakers from one
     # drop — measured at 27.9% of 215 drops on disk carrying at least one, and 8.4% carrying two or
@@ -941,7 +965,16 @@ async def build_blended_feed(
         # CD Pass C: stage attribution for a short mix, from BOTH assembly layers, plus what
         # the backfill recovered. build_feed's own losses (zero-result need, junk resale, dedup,
         # per-category cap) and the blend's (brand cap, no-repeat window) are named separately.
-        "short_reasons": {**(standalone.get("short_reasons") or {}), **(blend.get("short_reasons") or {})},
+        # R5 Pass A (Problem 15): `unnamed_dropped` is its OWN key, not folded into `pool_empty`.
+        # Stage attribution stays sparse (a reason that did not happen is not a reason), so it only
+        # appears when something was actually dropped. This is the number that says an underfill
+        # came from the name rule rather than from the pool — the Problem 7 surface Pass C owns, and
+        # one this must never be able to masquerade as.
+        "short_reasons": {
+            **(standalone.get("short_reasons") or {}),
+            **(blend.get("short_reasons") or {}),
+            **({"unnamed_dropped": unnamed_dropped} if unnamed_dropped else {}),
+        },
         "backfilled": blend.get("backfilled") or {},
         # R3 Pass C (C1, revised) — the ALWAYS-PRESENT diagnostic block, carried up from
         # build_feed and extended with the blend-layer garment counters. Zeros included: see
@@ -964,6 +997,11 @@ async def build_blended_feed(
         # have read as "the fallback never fired" when the truth was "the counter never arrived".
         # That is the render-nowhere class reproducing itself inside the fix for it.
         **({"signal_effect": standalone["signal_effect"]} if standalone.get("signal_effect") else {}),
+        # R5 Pass A (Problem 13) — carried up UNCHANGED, same conditional contract as the two
+        # blocks above. This dict is an EXPLICIT KEY LIST, which is precisely how `signal_effect`
+        # was silently dropped at this layer for a whole round while build_feed emitted it
+        # correctly. Not making that mistake a second time in the same function.
+        **({"catalog": standalone["catalog"]} if standalone.get("catalog") else {}),
     }
     if blend["thin"]:
         logger.warning(

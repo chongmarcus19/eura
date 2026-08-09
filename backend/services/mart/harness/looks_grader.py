@@ -28,6 +28,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from services.fashion.brand_graph_research import parse_json_object
+from services.mart.garment_vocab import has_usable_name
 from services.mart.harness.looks_resolver import color_match
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,17 @@ def grade_deterministic(resolved: dict[str, Any]) -> dict[str, Any]:
     for slot in missing:
         flags.append(f"missing required role: {slot}")
 
+    # R5 Pass A (Problem 15, CD board id 3 Q2): a look item that names nothing is FLAGGED, not
+    # dropped. Standalone pieces are dropped at `_item_entry` and backfilled from reserves, but a
+    # look is a UNIT with role coverage — removing an item moves `covered`/`role_total`, which moves
+    # look SELECTION, which is scoring-path behaviour Pass A forbids. So the reviewer is told and
+    # the look ships intact. The coverage consequence is Pass D's, which owns the look half.
+    for r in roles:
+        if r.get("covered") and not has_usable_name((r.get("product") or {}).get("title")):
+            flags.append(
+                f"unnamed product: {r['slot']} — title names nothing ({(r.get('product') or {}).get('title')!r})"
+            )
+
     # palette_cohesion — did each color-targeted role resolve to an ON-palette product?
     # Same color_match the resolver re-ranks on (extensions + title + family), board #163.
     targeted = [r for r in roles if r.get("color_target") and r.get("product")]
@@ -81,7 +93,17 @@ def grade_deterministic(resolved: dict[str, Any]) -> dict[str, Any]:
         if on is None:
             on = color_match(r["product"], color)
         if not on:
-            title = (r["product"] or {}).get("title") or ""
+            # R5 Pass A (Problem 15). Collapse whitespace runs BEFORE truncating. Merchant titles
+            # arrive with them ("ALD  / New Balance  650R" is the measured case, in 4 reports), and
+            # this flag is read by a human deciding whether the palette call was right — spending
+            # 6 of the 48 characters on padding is the difference between naming the product and
+            # cutting it off mid-word.
+            #
+            # Collapse only, deliberately NOT the renderer's `_display_title`: that lives in
+            # `mart_mcp` and a harness service importing from the MCP layer inverts the dependency
+            # for no gain. Whitespace is the whole observed defect here; spec tails are the card's
+            # problem and the card already handles them.
+            title = " ".join(((r["product"] or {}).get("title") or "").split())
             entry = {"slot": r["slot"], "color": color, "title": title[:60]}
             # Provenance (#166): show whether vision was even tried, so the learning flags
             # distinguish "text couldn't confirm + no key" from "vision looked and disagreed".

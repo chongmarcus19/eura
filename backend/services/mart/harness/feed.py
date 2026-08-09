@@ -100,6 +100,88 @@ def _rotate_picks(
     return ranked[:per_need], {"considered": len(products), "excluded": excluded}
 
 
+def _catalog_snapshot() -> dict[str, int] | None:
+    """The Catalog retriever's CUMULATIVE counters right now, or None when Catalog is not the
+    engine. Paired with `_catalog_delta` to turn a process-lifetime counter into a per-drop read.
+
+    R5 Pass A (Problem 13). `factory` memoises the retriever per engine value, process-wide and
+    deliberately — a per-need retriever made `stats_summary` per-need and therefore useless as the
+    measurement the tier decision depends on. The consequence nobody had to face until now is that
+    the counters are cumulative across every drop in the process, so rendering them straight into a
+    per-drop block would ship Problem 12 (cumulative numbers presented as this week's) inside the
+    fix for Problem 13.
+
+    Reads the flag rather than the retriever's type, and does NOT call `get_retriever` under
+    SerpAPI: that path constructs a fresh instance per call, which would be pure waste here.
+    """
+    import utils.config as cfg
+    from services.mart.retrieval.base import ENGINE_CATALOG
+
+    engine = (getattr(cfg, "EURA_RETRIEVAL_ENGINE", "") or "").strip().lower()
+    if engine not in (ENGINE_CATALOG, "hybrid"):
+        return None
+    from services.mart.retrieval.factory import get_retriever
+
+    stats = getattr(get_retriever(), "stats", None)
+    return dict(stats) if isinstance(stats, dict) else None
+
+
+def _catalog_delta(before: dict[str, int] | None) -> dict[str, Any] | None:
+    """THIS DROP's tier-split counters, as `after - before`.
+
+    Absent (None) unless Catalog is the engine AND it actually served this drop. The second half
+    matters: a harness run that injects its own `search_fn` never touches the retriever, and a
+    fabricated block of zeros there would read as "Catalog ran and found nothing" — the exact
+    ambiguity the presence-is-the-signal contract exists to prevent. `needs` moves on every search
+    the retriever performs, so it is the honest liveness check.
+
+    `fallback_rate_pct` is RECOMPUTED from the delta rather than carried from `stats_summary`,
+    which reports the run-to-date rate. Same complement-of-served derivation as the original, and
+    for the same reason: summing named reasons undercounts the moment a new reason string is added,
+    and this is the number the tier decision gets made against.
+    """
+    after = _catalog_snapshot()
+    if after is None or before is None:
+        return None
+    d = {k: int(after.get(k, 0)) - int(before.get(k, 0)) for k in set(after) | set(before)}
+    needs = d.get("needs", 0)
+    if needs <= 0:
+        return None
+    tier2_served = d.get("tier2_served_branch_a", 0) + d.get("tier2_served_branch_b", 0)
+    served = d.get("served_by_catalog", 0) + tier2_served
+    return {
+        "needs": needs,
+        "served_by_catalog_tier1": d.get("served_by_catalog", 0),
+        "served_by_catalog_tier2": tier2_served,
+        "tier2_served_branch_a": d.get("tier2_served_branch_a", 0),
+        "tier2_served_branch_b": d.get("tier2_served_branch_b", 0),
+        "tier2_calls": d.get("tier2_calls", 0),
+        "tier2_products": d.get("tier2_products", 0),
+        "tier2_guard_drops": d.get("tier2_guard_drops", 0),
+        "fallback_rate_pct": round(100.0 * (needs - served) / needs, 1),
+        # R5 Pass A (CD board id 7) — WHY A ZERO HAPPENED, not just that it did. CD's slice read
+        # `tier2 calls 0` on every drop and the block could not say which of four things caused it:
+        # the taxonomy gate, a tier-2 transport failure, a tier-1 transport failure (which returns
+        # to SerpAPI WITHOUT offering the need to tier 2), or no Catalog-routable brand at all.
+        # Shipping eight counters that show a zero without showing why is the same instrument
+        # failure this pass exists to fix, one counter over.
+        "why": {
+            k: d.get(k, 0)
+            for k in (
+                "tier2_skipped_unmapped",
+                "tier2_error",
+                "catalog_error",
+                "no_catalog_brand",
+                "taxonomy_unmapped",
+            )
+            # ATTRIBUTION, so sparse — the same split `short_reasons` keeps from `coverage`. A
+            # reason that did not happen is not a reason, and five permanent zeros beside the
+            # always-on counters would make a healthy drop read as though five things went wrong.
+            if d.get(k, 0)
+        },
+    }
+
+
 def _local_rollup(per_need_rows: list[dict[str, Any]]) -> dict[str, Any]:
     """R3 Pass D (P-D2): the feed-level local-index read, summed from the per-need traces.
 
@@ -362,7 +444,12 @@ async def build_feed(
                 local_policy="alternate",  # standalone feed: C1 per-need alternation (CD board id 37)
             )
 
+    # R5 Pass A (Problem 13): bracket the whole retrieval phase, so the block below is THIS DROP's
+    # numbers and not the process's. Taken here rather than at function entry because everything
+    # above is pure assembly setup and cannot touch the retriever.
+    catalog_before = _catalog_snapshot()
     results = await asyncio.gather(*[_run(need) for need in needs])
+    catalog = _catalog_delta(catalog_before)
 
     for need, res in zip(needs, results):
         # One ranked slice, split: the first `per_need` are the feed's picks, the rest are
@@ -724,6 +811,15 @@ async def build_feed(
         # were previously one silent zero: no garment key in the need, nothing in the index, or
         # the lane gate discarding rows that existed (`lane_zeroed`).
         **({"shopify_local": _local_rollup(per_need_rows)} if any("shopify_local" in r for r in per_need_rows) else {}),
+        # R5 Pass A (Problem 13) — the tier-split read, same presence-is-the-signal contract as
+        # `shopify_local` directly above. The Shopify Catalog hybrid is the PRIMARY retrieval
+        # engine and shipped without its observability: `stats_summary` has emitted all eight of
+        # these since the day it was written, and its only caller anywhere in the tree is
+        # `scripts/validate_catalog_hybrid.py`. Nothing on the feed path had ever read it, so two
+        # of the three numbers a full validation run was asked to answer — branch_a vs branch_b,
+        # and guard drops against the gated rate — were structurally unanswerable off a report.
+        # Sixth instance of the render-nowhere class, and this one on the primary engine.
+        **({"catalog": catalog} if catalog else {}),
         # R3 Pass E (C1) — the signal-effect read, same presence-is-the-signal contract. The key
         # exists only when at least one need carried one of the three counters, so a config that
         # never reranked and never re-queried renders nothing rather than a fabricated zero.

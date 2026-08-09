@@ -15,6 +15,7 @@ lowercased string with a crude trailing-`s` plural strip, so "boots" hits "boot"
 from __future__ import annotations
 
 import re
+from typing import Any
 
 # Singular base forms (plus the plural-only nouns jeans/chinos/trousers/shorts).
 GARMENT_NOUNS: frozenset[str] = frozenset(
@@ -380,3 +381,24 @@ def reinject_modifiers(item: str, utterance: str) -> str:
     if not missing:
         return item
     return " ".join(missing) + " " + item
+
+
+# R5 Pass A (Problem 15). A product NAMES something if its title carries a run of at least three
+# letters. Lives here rather than in either caller because two layers need the identical rule: the
+# blend DROPS an unnamed standalone piece, and the look grader FLAGS an unnamed look item (a look is
+# a unit — removing an item moves role coverage, which moves selection). Two copies of a rule that
+# decides what ships is how the two surfaces drift apart.
+#
+# Deliberately weak. This is not a quality bar: "1.75 Leather Belt" is a strap width used as a
+# product name and it PASSES, because "Leather Belt" is a real thing a reviewer can judge. The rule
+# only catches a title that names nothing at all — a bare SKU ("8438", "8533", both real cards), an
+# empty string, a lone size token. Anything stricter starts deciding which real products are well
+# enough named, which is an editorial judgment with no mandate behind it.
+#
+# `[^\W\d_]` rather than `[a-z]`: a title is a merchant string and may be non-ASCII.
+_USABLE_NAME_RE = re.compile(r"[^\W\d_]{3,}")
+
+
+def has_usable_name(title: Any) -> bool:
+    """Does this title name a product at all? See `_USABLE_NAME_RE` for why the bar is this low."""
+    return bool(_USABLE_NAME_RE.search(str(title or "")))

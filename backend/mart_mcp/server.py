@@ -951,6 +951,34 @@ def _short_line(r: dict[str, Any]) -> str:
             # because which brand left the pool is the reviewable fact.
             shown.append("pool -" + str(len(sig["pool_excluded"])) + " {" + ", ".join(sig["pool_excluded"]) + "}")
         bits.append("signals {" + ", ".join(_html.escape(s) for s in shown) + "}")
+    # R5 Pass A (Problem 13) — the tier-split read for the PRIMARY retrieval engine. Same contract
+    # as `coverage` / `local` / `signals`: rendered whenever the block is present, zeros included.
+    # `tier2_calls 0` is a result — it says the waterfall never reached tier 2 — and suppressing it
+    # would be indistinguishable from the state this whole block exists to correct, which is that
+    # the counters were computed from day one and read by nothing on the feed path.
+    #
+    # The two numbers a validation run was asked for and could not answer are both here: branch_a
+    # against branch_b, and guard drops over tier-2 products.
+    cat = meta.get("catalog")
+    if cat is not None:
+        needs = int(cat.get("needs") or 0)
+        t1, t2 = int(cat.get("served_by_catalog_tier1") or 0), int(cat.get("served_by_catalog_tier2") or 0)
+        shown = [
+            f"served t1 {t1} · t2 {t2} of {needs} needs",
+            f"branch a {int(cat.get('tier2_served_branch_a') or 0)} · b {int(cat.get('tier2_served_branch_b') or 0)}",
+            f"tier2 calls {int(cat.get('tier2_calls') or 0)}",
+            # Printed as a RATIO, not two numbers a reader has to divide: the guarded rate is the
+            # question ("what share of what tier 2 returned did the guard reject"), and a bare pair
+            # invites reading the drop count as an absolute.
+            f"guard drops {int(cat.get('tier2_guard_drops') or 0)} of {int(cat.get('tier2_products') or 0)} products",
+            f"fallback {cat.get('fallback_rate_pct')}%",
+        ]
+        # R5 Pass A (CD board id 7). WHY the numbers above are what they are. Sparse by
+        # construction — see `_catalog_delta`. Rendered last so the always-on counters keep their
+        # fixed reading order and this reads as the footnote it is.
+        if cat.get("why"):
+            shown.append("why {" + ", ".join(f"{k} {v}" for k, v in sorted(cat["why"].items())) + "}")
+        bits.append("catalog {" + ", ".join(_html.escape(s) for s in shown) + "}")
     # STAGE ATTRIBUTION — stays sparse. A reason that did not happen is not a reason, and
     # permanent zeros here would make a full feed read as though four things went wrong.
     if reasons:
@@ -1117,8 +1145,68 @@ _TITLE_TAILS: tuple[re.Pattern[str], ...] = tuple(
         # Retailer suffix after a pipe — the card renders `source` in its own field already, so
         # this is duplication paid for in title space.
         r"\s*\|\s*(?:end clothing|end\.|ssense|farfetch|mr porter)\s*$",
+        # R5 Pass A (Problem 15). Five more tails, measured on the 170 distinct titles across the
+        # R4 validation reports. Same construction as the nine above: end-anchored, delimiter-led,
+        # so a title with no appended spec field still returns byte-identical.
+        #
+        # A trailing COLOUR + SIZE pair — "…, Black, 2XL" / "… Brown XL". The size half alone is
+        # already covered; what was not is the size arriving as the second of two appended fields,
+        # which is how UNIQLO and the marketplace sources write it.
+        rf"{_D}(?:xx?x?[sml]|[2-5]xl|one size)\s*$",
+        # A trailing size with NO delimiter at all — "Brown XL", "Black 2XL". Restricted to the
+        # multi-character forms: a whitespace-led bare "L" or "M" is indistinguishable from a real
+        # last word, and the delimiter-led pattern above already covers those. `\S` before it so
+        # the size is a TAIL on something, never the whole title.
+        r"(?<=\S)\s+(?:xx?x?l|[2-5]xl)\s*$",
+        rf"{_D}size\s+\d{{1,2}}\s+waist\s*$",  # "size 30 waist" — `size` tail stops at the delimiter
+        # Merchandising, not description. NWT/FINAL SALE say something about the LISTING; the card
+        # is judged on the garment. Both observed as trailing tails and mid-title.
+        r"\s*[-|;,–—]?\s*\b(?:nwt|nwot|final\s+sale)\b\s*$",  # noqa: RUF001
+        r"\s*\$\s?\d[\d,]*(?:\.\d{2})?\s*$",  # a trailing price — the card renders price in `meta`
+        # PARENTHESISED spec. "Wool Tailored Trouser (36W X 29.5L)" is a real row and the
+        # delimiter-led patterns above cannot see it: the delimiter is a bracket.
+        r"\s*\(\s*(?:\d{1,2}(?:\.\d)?\s*w?\s*[x×]\s*\d{1,2}(?:\.\d)?\s*[lr]?"  # noqa: RUF001
+        r"|xx?x?[sml]|[2-5]xl)\s*\)\s*$",
+        # R5 Pass A (CD board id 5). Two shapes measured on CD's validation slice, neither of which
+        # any pattern above could see. They shipped on LOOK cards, which briefly looked like a
+        # third path bypassing this function — it is not: looks and standalone pieces share one
+        # `_card` helper and both normalise. The rules simply did not cover these tails.
+        #
+        # A SLASH-SEPARATED size after a colour: "… Dress Shirt - White / M". Only the size half is
+        # stripped, leaving "- White": the R4 belt case ("| Classic Brown") established that a
+        # colour is part of the description and a size is not.
+        #
+        # `x{0,3}[sml]` and not the `xx?x?[sml]` used above, because that spelling requires a
+        # LITERAL leading x — it matches XS and XL and has never matched a bare S, M or L. This is
+        # the only rule that needs the bare letter, and it is safe here because a lone letter after
+        # a slash at the end of a title is not a word.
+        #
+        # LETTER SIZES ONLY. A numeric branch here was measured eating "Nike Air Force 1 / 07",
+        # where the number IS the model — the same over-reach as the whitespace-led SKU rule CD
+        # caught at board id 3. The comma-led rule below covers the numeric case that was observed.
+        r"\s*/\s*(?:x{0,3}[sml]|[2-5]xl)\s*$",
+        # A gendered numeric size after a comma: "… in White, Men's 14". The bare-number rule above
+        # requires a delimiter and a lone digit run, so the gender token hid it.
+        rf"{_D}(?:men|women|kid|youth)(?:'?s)?\s+\d{{1,2}}(?:\.\d)?\s*$",
     )
 )
+# R5 Pass A (Problem 15) — a LEADING SKU. New direction: every pattern above is end-anchored.
+#
+# DELIMITER-LED ONLY, and the delimiter is the entire guard (CD board id 3, amendment 1). The first
+# draft of this rule allowed a whitespace-led run too, guarded by "something with letters must
+# remain" — which protects nothing. Measured against real model numbers, that draft produced:
+#
+#     '501 Original Fit' -> 'Original Fit'      '875 Moc Toe'  -> 'Moc Toe'
+#     '574 Core'         -> 'Core'              '1000 Mile Boot' -> 'Mile Boot'
+#
+# A leading digit run separated by whitespace alone is INDISTINGUISHABLE from a heritage model
+# number without brand knowledge, and the collateral lands precisely on the brands the graph
+# vouches for. A space-padded dash is a merchant's field separator and carries no such ambiguity:
+# "6042 - Arsenal Cargo Pants", "1227 - RockinLeather".
+#
+# So `83605 Irish Setter Men's Ashby` ships UNSTRIPPED and has a named test saying so. If we want
+# it, it is a brand-graph-informed rule and belongs with the tiering work in Pass C.
+_TITLE_HEAD = re.compile(r"^\d{3,6}\s*[|;,–—-]\s*")  # noqa: RUF001 — same dash set as _D
 _TITLE_MAX = 78
 
 
@@ -1135,6 +1223,7 @@ def _display_title(raw: Any) -> str:
         before = s
         for pat in _TITLE_TAILS:
             s = pat.sub("", s)
+        s = _TITLE_HEAD.sub("", s)
         if s == before:
             break
     s = s.rstrip(" |;,–—-")  # noqa: RUF001 — same dash set as _D
@@ -1254,9 +1343,22 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
                 prefers=_html.escape(", ".join(prof.get("preferences", []) or []) or "—"),
                 avoids=_html.escape(", ".join(prof.get("rejections", []) or []) or "—"),
                 owns=_html.escape(", ".join(prof.get("owns", []) or [])),
-                # Phase 2: the chat panel above the feed (the MART surface = chat + feed).
-                # Empty for the plain blended_feed tool, filled by mart_surface.
+                # Phase 2: the chat panel (the MART surface = chat + feed). Empty for the plain
+                # blended_feed tool, filled by mart_surface.
+                #
+                # R5 Pass A (Problem 12b): this now renders BELOW the grids. It sat above them,
+                # which implied the signals produced the feed beneath. They did not — the user sees
+                # the feed, reacts to cards in it, and the NEXT drop reflects those reactions. The
+                # template order is the causal claim, and it was making the wrong one.
                 chat=r.get("chat_html", ""),
+                # R5 Pass A (Problem 12b): the seam banner gets its OWN slot rather than riding
+                # `chat_html`. It rode there because that slot already existed and no new template
+                # key could go missing — but a banner reading "this run crosses a state reset" has
+                # to be at the TOP of the week, and moving the chat panel down would have carried
+                # it along. `.substitute` (not `safe_substitute`) raises KeyError on a missing key,
+                # and this is the only PERSONA call site, so the risk it was hedging against does
+                # not apply to an explicit slot.
+                seam=r.get("seam_html", ""),
                 summary=summary,
                 rejections=_rejection_panel(r),
                 flag=flag,
@@ -1287,7 +1389,12 @@ def _signal_card_html(card: dict[str, Any] | None) -> str:
 
     if not card:
         return ""
-    title = str(card.get("title") or card.get("name") or "")
+    # R5 Pass A (Problem 15). This read the raw title, which is how the whitespace corruption the
+    # founder reported reached the artifact: `_display_title` has collapsed whitespace runs since
+    # R4 Pass A, and NOT ONE product card carries a multi-space run — every observed instance
+    # ("ALD / New     Balance       475", 5 of them) is here, in a path that bypassed it. The
+    # signal card is the same product judged in a different place; it gets the same treatment.
+    title = _display_title(card.get("title") or card.get("name"))
     img = str(card.get("image_url") or "")
     # Thumbnail only, and lazy — see _SIGNAL_THUMB_PX. Remote src by design: this markup is for
     # the combined multi-week document, where inlining a data URL per signal is what blows it up.
@@ -1315,12 +1422,26 @@ def _signal_card_html(card: dict[str, Any] | None) -> str:
     )
 
 
-def _activity_panel_html(history: list[dict[str, Any]]) -> str:
+def _activity_panel_html(history: list[dict[str, Any]], *, produced_week: int | None = None) -> str:
     """Render the Mart interaction history into the activity panel (CD #200): each entry =
     the user action (typed feedback, or a +/-/tap signal on a card) + Eura's utility reply,
     signal-badged, with a regen's delta inlined. Reuses the CHAT/CHATTURN sub-templates so
     the format stays in the template, and uses classes the report parser ignores (it only
-    reads .card), so the saved report still round-trips through open_report/view_report."""
+    reads .card), so the saved report still round-trips through open_report/view_report.
+
+    R5 Pass A (Problem 12a): `history` is now ONE WEEK's slice, not the whole run. The caller
+    owns the watermark — see `mart_surface`.
+
+    `produced_week` names the week this regen PRODUCED, and the caller computes it AT DROP TIME.
+    It was derived from the run's week count during a later render, so every drop named whatever
+    week the run had reached by then and two drops both read `-> wk2` (CD board id 5). A label
+    computed from live state, inside the fix for live state leaking across weeks.
+
+    THE LABEL GOES ON THE LAST DELTA-BEARING TURN ONLY. A week's slice can hold two of them —
+    week 1 holds the drop that CREATED it as well as the drop that closes it — and labelling both
+    `-> wk2` states, in the artifact, that a drop produced a week it did not. Writing a false
+    causal claim into the report is the exact defect this pass exists to remove, so it must not be
+    introduced by the fix for it."""
     import html as _html
 
     if not history:
@@ -1328,8 +1449,11 @@ def _activity_panel_html(history: list[dict[str, Any]]) -> str:
     t = _load_blend_template()
     # what the user "said"/did, per signal kind.
     glyph = {"positive": "👍 liked", "negative": "👎 not my style", "interest": "👁 opened"}
+    # The index of the turn that CLOSES this week — see the `produced_week` note above. Only that one
+    # is labelled; an earlier delta in the same slice produced this week, not the next.
+    closer = max((i for i, h in enumerate(history) if h.get("delta")), default=-1)
     turns: list[str] = []
-    for h in history:
+    for i, h in enumerate(history):
         kind = str(h.get("kind") or "feedback")
         action = str(h.get("message") or "") if kind == "feedback" else f"{glyph.get(kind, kind)}: {h.get('ref') or ''}"
         extra = _signal_card_html(h.get("card"))
@@ -1361,8 +1485,9 @@ def _activity_panel_html(history: list[dict[str, Any]]) -> str:
             # entry key = (type, title|look_id, [source]); k[1] is the human-readable name.
             new = ", ".join(k[1] for k in d.get("new_items", []) if len(k) > 1) or "—"
             drop = ", ".join(k[1] for k in d.get("dropped_items", []) if len(k) > 1) or "—"
+            produced = f" &rarr; wk{produced_week}" if produced_week is not None and i == closer else ""
             extra += (
-                f"<div class='extra delta'>feed regenerated · kept {d.get('kept')} · "
+                f"<div class='extra delta'>feed regenerated{produced} · kept {d.get('kept')} · "
                 f"<span class='new'>new {d.get('new')}: {_html.escape(new)}</span> · "
                 f"<span class='drop'>dropped {d.get('dropped')}: {_html.escape(drop)}</span> · "
                 f"moved {d.get('moved')}</div>"
@@ -1420,7 +1545,11 @@ def _state_digest(state: dict[str, Any] | None) -> str:
     if not state:
         return "no ledger recorded"
     bits = []
-    for key in ("toward", "away", "rejected", "disliked", "saved", "interest"):
+    # R5 Pass A (Problem 14): `demotions` joins the list. A seam banner reporting "ledger empty"
+    # on a side carrying four card negatives is the same wrong read the state block produced —
+    # every other bucket here is term- or item-keyed, so an accumulated brand demotion counted
+    # toward none of them.
+    for key in ("toward", "away", "demotions", "rejected", "disliked", "saved", "interest"):
         val = state.get(key)
         if isinstance(val, dict | list) and len(val):
             bits.append(f"{key} {len(val)}")
@@ -1478,7 +1607,9 @@ def write_run_report(
         who["tier"] = f"week {w.get('week', i)}" + (f" · change_rate {cr}" if cr is not None else "")
         w["who"] = who
         if i in by_index:
-            w["chat_html"] = "".join(_seam_banner_html(s) for s in by_index[i]) + (w.get("chat_html") or "")
+            # R5 Pass A: into `seam_html`, not `chat_html`. The chat panel now renders below the
+            # grids (Problem 12b) and this banner must stay at the top of the week.
+            w["seam_html"] = "".join(_seam_banner_html(s) for s in by_index[i]) + (w.get("seam_html") or "")
         stamped.append(w)
 
     ts = run_id or datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -1829,8 +1960,16 @@ def _turn_view(mart: Any, turn: dict[str, Any] | None) -> dict[str, Any]:
         "signal": (turn or {}).get("kind"),
         "regenerated": (turn or {}).get("regenerated", False),
         "state": mart.state_view(),
+        # R5 Pass A (CD board id 5) — THE FOURTH BYPASS. Both of these lists read the raw title, so
+        # `ALD / New     Balance       475` came back with its space runs intact on every turn. This
+        # is the surface CD reads on every call of an arc — more often than the report — and it was
+        # the one title path still going around the normaliser after F1 fixed the other two.
+        #
+        # `saved` is included even though the board only named `feed_digest`: it is the same read of
+        # the same field two lines apart, and fixing one of a matched pair is how the next reviewer
+        # ends up filing the other as a new defect.
         "saved": [
-            f"{(s.get('title') or s.get('name') or '')[:54]} | {s.get('brand') or '?'} | {s.get('price') or '?'}"
+            f"{_display_title(s.get('title') or s.get('name'))[:54]} | {s.get('brand') or '?'} | {s.get('price') or '?'}"
             for s in mart.saved_collection
         ],
     }
@@ -1843,7 +1982,8 @@ def _turn_view(mart: Any, turn: dict[str, Any] | None) -> dict[str, Any]:
         "looks": feed.get("looks_included"),
         "standalone": feed.get("standalone_included"),
         "items": [
-            f"[{e.get('type')}] {(e.get('name') or e.get('title') or '')[:48]}" for e in (feed.get("feed") or [])
+            f"[{e.get('type')}] {_display_title(e.get('name') or e.get('title'))[:48]}"
+            for e in (feed.get("feed") or [])
         ],
     }
     return out
@@ -1991,7 +2131,8 @@ async def mart_surface(
             feed = dict(mart.feed)
             feed["who"] = who
             feed["looks_note"] = view["looks_note"]
-            feed["chat_html"] = _activity_panel_html(mart.history)
+            # `chat_html` is set AFTER the week bookkeeping below — it needs this week's history
+            # watermark, which only the run knows (R5 Pass A, Problem 12a).
             feed["saved"] = mart.saved_collection
             _embed_images([it for le in feed.get("looks", []) for it in le.get("items", [])])
             _embed_images(feed.get("items", []))
@@ -2019,6 +2160,11 @@ async def mart_surface(
                     if run.get("boot_id") != _BOOT_ID:
                         run.setdefault("seams", []).append(_seam_for_restart(run, mart.state_view()))
                         run["boot_id"] = _BOOT_ID
+                        # R5 Pass A: the watermark indexes THIS process's `mart.history`, and the
+                        # new Mart's is empty. Carrying the old index forward would slice past the
+                        # end and render the resumed week's panel blank — a silent second loss on
+                        # top of the ledger the seam banner already reports.
+                        run["week_base"] = 0
                 else:
                     run = {
                         "run_id": _run_stamp(),
@@ -2058,25 +2204,84 @@ async def mart_surface(
             # performed, so it cannot disagree with what happened. Gestures pass `regen_now=False`
             # and report False, so they still accumulate into the current week (CD #207 P0-B)
             # rather than each starting one.
+            # R5 Pass A (Problem 12a, placement ruled at CD board id 7) — A WEEK'S PANEL IS THE
+            # REACTIONS TO THAT WEEK'S FEED, ENDING WITH THE DROP THAT CONSUMED THEM.
+            #
+            # Order within a week: items, then the gestures made on those items, then the drop that
+            # consumed them, labelled with the week it PRODUCED. A negative on a card in week 1's
+            # feed is a reaction to week 1 and belongs in week 1's panel; the drop that commits it
+            # closes week 1 and opens week 2. That is what the panel heading claims, so it is what
+            # the placement now does.
+            #
+            # This is the third arrangement in this pass and the reason is worth recording, because
+            # the first two were not arbitrary. Cut 1 rendered the whole run in every week. Cut 2
+            # closed a week at the NEXT drop's history length, which reopened a closed week and
+            # relocated the cumulative defect from the last week to the first (CD id 5). Cut 3 froze
+            # each week at its own creating drop, which moved gestures one week forward of the feed
+            # they reacted to and contradicted the heading (CD id 7). The invariant that survives
+            # all three: only `weeks[-1]` is ever written, so an earlier week cannot be recomputed.
+            #
+            # THE ONE THING THIS CANNOT PLACE is a turn made before the FIRST drop of a run. It
+            # reacted to the pre-drop seed feed, and the provisional entry holding that feed is
+            # replaced by the first drop rather than kept (entries == drops, R4 Pass B). Those turns
+            # therefore ride in week 1 — the entry that absorbed the seed week — rather than being
+            # dropped from the document. Reported to the board at id 8; it is a one-line change if
+            # the seed week should instead keep its own entry.
+            base = run.get("week_base", 0)
             if regen or (turn or {}).get("regenerated"):
+                end = len(mart.history)
                 if run.get("provisional"):
+                    # The seed week is absorbed. Its turns have no other home, so they are kept as
+                    # a PROLOGUE on the week that replaced it — carried forward explicitly rather
+                    # than left in `chat_html`, which the next gesture recomputes from the new
+                    # watermark and would silently overwrite. Measured: without this, the first
+                    # drop's delta disappears from the document entirely, which is the same loss
+                    # `test_no_drop_turn_falls_between_two_weeks` exists to prevent.
                     run["weeks"][-1] = feed
                     run["provisional"] = False
-                else:
+                    feed["chat_prologue"] = _activity_panel_html(mart.history[base:end], produced_week=1)
+                    feed["chat_html"] = feed["chat_prologue"]
+                elif run["weeks"]:
+                    # CLOSE THE OUTGOING WEEK with its own reactions plus the drop that consumed
+                    # them, then open the new one empty. The suffix names the week this drop
+                    # PRODUCED and is computed here, at drop time — it was derived from the run's
+                    # live week count during a later render, so a drop named whatever week the run
+                    # had since reached (CD id 5).
+                    run["weeks"][-1]["chat_html"] = run["weeks"][-1].get("chat_prologue", "") + _activity_panel_html(
+                        mart.history[base:end], produced_week=len(run["weeks"]) + 1
+                    )
+                    feed["chat_html"] = ""
                     run["weeks"].append(feed)
+                else:
+                    # THE VERY FIRST DROP OF A RUN, with no report call before it: there is no
+                    # outgoing week to close, and the turns behind this drop belong to the week it
+                    # is about to create — the same absorbed-seed case as the provisional branch,
+                    # reached by the door that never rendered a pre-drop report.
+                    feed["chat_prologue"] = _activity_panel_html(mart.history[base:end], produced_week=1)
+                    feed["chat_html"] = feed["chat_prologue"]
+                    run["weeks"].append(feed)
+                run["week_base"] = end
             elif run["weeks"]:
-                # Refresh the current week's panel in place — but CARRY THE DROP'S change_rate.
+                # Refresh the CURRENT week's panel in place — but CARRY THE DROP'S change_rate.
                 # A gesture turn has no delta, so overwriting blindly set change_rate back to
                 # None and erased it from the document. That matters more than it looks: the
                 # ratified protocol (board #12) gates signal-persistence fixes on this report
                 # PLUS coherence and change_rate, and drop-then-gesture is the ordinary usage
                 # pattern — so the acceptance instrument was silently losing one of its two
                 # gating metrics in normal use.
+                #
+                # The current week is OPEN until its drop closes it, so its panel accumulates from
+                # the watermark. Earlier weeks are never touched — this branch only ever writes
+                # `weeks[-1]`.
                 feed["change_rate"] = run["weeks"][-1].get("change_rate")
+                feed["chat_prologue"] = run["weeks"][-1].get("chat_prologue", "")
+                feed["chat_html"] = feed["chat_prologue"] + _activity_panel_html(mart.history[base:])
                 run["weeks"][-1] = feed
             else:
                 run["weeks"].append(feed)
                 run["provisional"] = True
+                run["week_base"] = 0
+                feed["chat_html"] = _activity_panel_html(mart.history)
             for i, w in enumerate(run["weeks"], start=1):
                 w["week"] = i
             # R4 Pass A (6a-bis): the ledger as of this week, so the NEXT restart's seam banner can

@@ -1447,11 +1447,56 @@ class Mart:
         rather than absent, because "this term reaches the need-gen prompt and nothing else" is a
         fact a reviewer needs, and 62.5% of measured away terms are in that state (Pass G §3.2).
         An absent key would read as "no data" and send them looking for a number that does not
-        exist."""
+        exist.
+
+        R5 Pass A (Problem 14) — SCOPE, stated because it was read as wider than it is. This is a
+        TERM -> RESOLUTION map, not a view of demotion state. It is keyed by what the USER SAID,
+        it iterates `self.away` and nothing else, and its zero-valued and `{}` entries (the
+        majority) are its actual value: they say which declared terms enforce nothing. A card
+        negative writes `brand_scores` + `disliked_items` and never touches `away`, so this
+        method is structurally incapable of seeing that channel. `demotions` is the complete
+        demotion view; see `state_view`."""
         out: dict[str, dict[str, float]] = {}
         for term in self.away:
             out[term] = {f"{kind}:{key}": self.score_for(kind, key) for kind, key in _score_targets(term)}
         return out
+
+    def demotions(self) -> dict[str, float]:
+        """EVERY actively-demoted target, whatever channel wrote it — the complete demotion view.
+
+        R5 Pass A (Problem 14). `away_scores` reads the score ledger through `self.away`, so a
+        target demoted by a channel that does not write an away TERM is invisible in it. Measured:
+        `mart_surface` returned `away_scores: {}` for a user carrying `brand:aime_leon_dore` at
+        -4.0 from four card negatives. The accumulated demotion existed only in the report ledger,
+        and reading the state block alone produced a wrong verdict on whether the negative path
+        fired at all.
+
+        THE RELATIONSHIP TO `away_scores`, stated because "two partial views" is the failure this
+        exists to end: this is a STRICT SUPERSET OF THE NEGATIVE CONTENT of `away_scores`, and
+        `test_demotions_is_a_strict_superset_of_away_scores_negatives` pins it. Both read the same
+        decayed seam (`score_for` -> `decay_score`) over the same three buckets, so any target
+        `away_scores` can show below zero is by construction present in a bucket and appears here
+        at the same value — plus every target the away channel cannot reach. It is NOT a superset
+        of `away_scores` outright and is not trying to be: that method's non-negative and unresolved
+        entries are term-keyed facts about declared vocabulary, not demotions.
+
+        Keyed `kind:key` exactly as `away_scores` keys its inner dicts, so the two read in one
+        vocabulary. Strictly negative — an exact cancellation (one like, one dislike, net 0.0) is
+        not a demotion, the same reading `_withdrawn` takes.
+
+        Iterates the buckets DIRECTLY rather than through `score_for`, which lowercases its key on
+        read while the write path stores whatever `_score_targets` produced. That asymmetry
+        predates this method; iterating raw keys means a target written under a non-lowercase key
+        is surfaced here rather than silently dropped, which is the safe direction for a view whose
+        whole job is completeness.
+        """
+        out: dict[str, float] = {}
+        for kind, bucket in (("brand", self.brand_scores), ("tag", self.tag_scores), ("cat", self.cat_scores)):
+            for key, entry in bucket.items():
+                score = decay_score(entry)
+                if score < 0:
+                    out[f"{kind}:{key}"] = score
+        return dict(sorted(out.items(), key=lambda kv: kv[1]))
 
     def state_view(self) -> dict[str, Any]:
         """A legible snapshot of the reshape ledger (for the turn report + the delta).
@@ -1466,11 +1511,18 @@ class Mart:
         still the record of how many times the user said it, and `mart_sim` / `sandbox` /
         `mart_variance_probe` all serialize this view into stored artifacts. See
         `away_magnitudes` for why it exists. It covers every away term, promoted or not, so a
-        reviewer reads one block instead of cross-referencing the blend summary."""
+        reviewer reads one block instead of cross-referencing the blend summary.
+
+        `demotions` (R5 Pass A, Problem 14) is the COMPLETE demotion view and the field to read
+        when the question is "is anything demoted": `away_scores` answers a different question —
+        which declared TERMS resolve to what — and cannot see a demotion that no away term
+        produced. Always present, possibly empty, matching `away_scores`' own contract: a missing
+        key would read as "no data" on exactly the question this pass exists to make answerable."""
         return {
             "toward": dict(self.toward),
             "away": {t: w for t, w in self.away.items() if not self._is_rejected(t)},
             "away_scores": self.away_magnitudes(),
+            "demotions": self.demotions(),
             "rejected": [t for t in self.away if self._is_rejected(t)] + list(self.hard_rejections),
             # len==2 guard mirrors _terminal_excludes — a hydrated ledger is external input.
             "disliked": [f"{x[0]} | {x[1]}" for x in self.disliked_items if len(x) == 2],
