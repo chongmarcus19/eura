@@ -1084,16 +1084,36 @@ def _look_selection_line(r: dict[str, Any]) -> str:
     t = r.get("look_selection") or {}
     if not t:
         return ""
+    # R5 Pass D (30b). THE LABEL USED TO BE WRONG ON EVERY DROP EVER RECORDED. It was chosen off
+    # `tier1_matched` alone, so anything that was not a tier-1 read printed as "tier2 lexical" —
+    # and `tier1_matched` is EMPTY in all 13 run_state ledgers on disk, because no roster or inline
+    # profile carries `resolved_taste_tags`. Measured: 12 of those 13 runs actually matched at tier
+    # 1.5 (the taste STRING resolved through `_parse_taste`), which has existed since R4 Pass B and
+    # was rendered nowhere. The cost of that was not cosmetic — `old_money_weekend` was a candidate
+    # on all six of Richard's Pass B drops via tier 1.5, and the report showed only `token-matched`,
+    # so a look that WAS selected read as a look that was never matched.
     how = (
         "FELL BACK (no lane match)"
         if t.get("fell_back")
-        else ("tier1 tags" if t.get("tier1_matched") else "tier2 lexical")
+        else (
+            "tier1 tags"
+            if t.get("tier1_matched")
+            else ("tier1.5 taste-string tags" if t.get("tier15_matched") else "tier2 lexical")
+        )
     )
     bits = [f"pool {t.get('pool_size', '?')}", f"via {how}"]
     if t.get("tier1_matched"):
         bits.append(f"tag-matched {', '.join(t['tier1_matched'])}")
+    if t.get("tier15_matched"):
+        bits.append(f"string-matched {', '.join(t['tier15_matched'])}")
     if t.get("lexical_matched"):
         bits.append(f"token-matched {', '.join(t['lexical_matched'])}")
+    # The score the SELECTOR ordered on, for the WHOLE pool. `taste` below (look_buckets) covers
+    # only looks that were RESOLVED, so before this a look the selector dropped had no number
+    # anywhere on the report — which is how seven empty drops went out with two +0.50 looks
+    # unresolved in the pool and nothing to show it.
+    if t.get("selection_scores"):
+        bits.append("selection " + ", ".join(f"{k}={v:+.2f}" for k, v in sorted(t["selection_scores"].items())))
     if t.get("truncated"):
         bits.append(f"CUT BY CAP {', '.join(t['truncated'])}")
     buckets = r.get("look_buckets") or {}
@@ -1405,6 +1425,17 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
                 f"judge {j.get('score_10', 'n/a')} · {le.get('covered')}/{le.get('role_total')} roles"
                 + (f" · taste {bkt}" if bkt is not None else "")
             )
+            # R5 Pass D (31a): why a role went uncovered, next to the grader's own
+            # "missing required role: feet". The grader can say a role is missing; only this can say
+            # what took it. `pool.arrived` is post-ENGINE, so a ceiling drop (31d, which runs inside
+            # `run_spec`) shows up as a small `arrived`, and an exclusion shows up as the
+            # after_taste -> after_rotation step. Both are visible when both fired.
+            flags = list(flags) + [
+                f"role {d.get('slot')} uncovered: pool "
+                + " -> ".join(f"{k} {v}" for k, v in (d.get("pool") or {}).items())
+                + (f" (rotation excluded {d['rotation'].get('excluded')})" if d.get("rotation") else "")
+                for d in (le.get("role_diag") or [])
+            ]
             flags_html = (
                 f"<div class='flags'>flags: {_html.escape('; '.join(str(x) for x in flags))}</div>" if flags else ""
             )

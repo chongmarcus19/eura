@@ -1877,3 +1877,45 @@ def test_both_run_creation_paths_produce_the_same_document(tmp_path, monkeypatch
         return out["run_weeks"], body.count("feed regenerated"), body.count("&rarr; wk1"), body.count("&rarr; wk2")
 
     assert _run("seeded", True) == _run("unseeded", False)
+
+
+def test_regenerate_hands_the_look_half_the_terminal_excludes_only():
+    """R5 Pass D (31a) — THE SEAM, which no other test crosses.
+
+    `Mart.regenerate` merges terminal excludes and the neutral N-week window into one `excl` set for
+    the standalone half. The look half may only receive the TERMINAL half: `_std_shown_ids` skips
+    look entries outright under CD #229 D2 (looks rotate on taste, their template may recur), so
+    windowing them would overturn a standing ruling. Once merged the two are indistinguishable,
+    which is why `terminal_exclude` is a separate parameter rather than a filter — and why a wiring
+    test is the only thing that can catch it being handed the wrong set.
+
+    Captures the kwargs `build_blended_feed` is called with rather than asserting on the feed, so a
+    silent no-op (the parameter accepted and never populated) fails here."""
+    import services.mart.harness.feed_blend as fb
+
+    seen: dict = {}
+    real = fb.build_blended_feed
+
+    async def _capture(*a, **kw):
+        seen.update(kw)
+        return await real(*a, **kw)
+
+    async def go():
+        m = _mart()
+        await m.ensure_feed()
+        # A gesture dislike is a TERMINAL exclude; the drop just recorded is the NEUTRAL window.
+        item = m.feed["items"][0]
+        await m.apply_signal("negative", (item["title"], item["source"]))
+        fb.build_blended_feed = _capture
+        try:
+            await m.regenerate()
+        finally:
+            fb.build_blended_feed = real
+        return item
+
+    item = asyncio.run(go())
+    terminal = {(item["title"], item["source"])}
+    assert seen["terminal_exclude"] == terminal, "the look half gets the gesture-rejected product"
+    assert seen["exclude"] >= terminal, "the standalone half still gets terminal + window"
+    assert seen["exclude"] - terminal, "and the window is genuinely wider — or this pins nothing"
+    assert "soft_demote_brands" in seen and seen.get("demote_keys") is not None

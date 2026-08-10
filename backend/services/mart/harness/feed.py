@@ -42,6 +42,8 @@ def _rotate_picks(
     exclude: set[tuple[str, str]],
     soft_demote_brands: set[str],
     demote_keys: set[tuple[str, str]] | None = None,
+    *,
+    brand_of: Any = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """L1 rotation (CD #229): from a need's RANKED candidates pick the top `per_need` NOT in
     `exclude` — the need slot persists, its product rotates. `soft_demote_brands` (prior drop's
@@ -65,16 +67,36 @@ def _rotate_picks(
     slot last week". Empty/None -> byte-identical to before.
 
     Demote, not drop, is what makes this safe next to the pool-depth cliff above: when a need's pool
-    is one candidate deep, a drop would delete the slot, and a demote still ships it."""
+    is one candidate deep, a drop would delete the slot, and a demote still ships it.
+
+    `brand_of` (R5 Pass D, 31b) resolves a candidate's brand for the demote comparison. Default is
+    today's raw `p["brand"]`, which is correct HERE because `build_feed` passes `resolve_brands=True`
+    to `run_spec`, so a standalone candidate's brand field already holds the real brand by the time
+    this runs. THE LOOK PATH DOES NOT, and that is why this hook exists: a look role's candidates
+    still carry the retailer-as-brand value ("Lord & Taylor" for a Brunello Cucinelli trouser,
+    OBSERVED in the Pass B ledger), so the demote key would never match and the whole wiring would
+    report as live while doing nothing.
+
+    The look path passes `normalize_key(resolve_brand(p))` — resolve_brand WITHOUT the `brand_slug`
+    step, which is what `Mart._demote_key` writes the key with. NOT `engine._score_slug`: that
+    returns "" for anything off-graph, so every off-graph demote key would normalise to the empty
+    string and match nothing — silently, on precisely the merchant class these keys exist for.
+
+    Turning `resolve_brands=True` on for the look path instead was considered and rejected: it
+    rewrites `p.brand` BEFORE the look path's own `_apply_source_quality` runs, and `classify_source`
+    falls back to display-name matching over (source, brand, title) because live SerpAPI hands back
+    a Google-redirect URL. Rewriting the field there deletes the merchant-name signal the source
+    tier is derived from — the exact ordering hazard `engine._score_slug` documents."""
     if not products:
         return [], {"considered": 0, "excluded": 0}
+    _brand_key = brand_of or (lambda p: normalize_key(p.get("brand")))
     ranked = products
     if soft_demote_brands or demote_keys:
         keys = demote_keys or set()
         brands = soft_demote_brands or set()
 
         def _sink(p: dict[str, Any]) -> tuple[bool, bool]:
-            brand = normalize_key(p.get("brand"))
+            brand = _brand_key(p)
             # R3 Pass E (G5). A STRONGLY-scored brand is exempt from the prior-drop rotation demote.
             # Without this the whole score model is capped: `_prior_drop_brands` is FEED-WIDE, this
             # boolean outranks everything the engine's sort computed, and it is applied before the

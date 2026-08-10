@@ -2003,6 +2003,10 @@ class Mart:
             # CD Pass C (C5): (brand, garment) families the user rejected an item from — a SOFT
             # sink in rotation, never an exclusion (R1). Same channel shape as soft_demote_brands.
             demote_keys=self.demote_keys(),
+            # R5 Pass D (31a): the TERMINAL subset, so the look half can honour a gesture-rejected
+            # product without inheriting the neutral N-week window — looks are never windowed
+            # (CD #229 D2), and by the time `excl` is merged above the two are indistinguishable.
+            terminal_exclude=self._terminal_excludes(),
             search_fn=self.search_fn,
             need_completer=self.need_completer,
             grade_completer=self.grade_completer,

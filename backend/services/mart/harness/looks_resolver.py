@@ -180,7 +180,7 @@ def role_to_spec(
     # standalone half of the same drop correctly dropped it.
     if mart_scores:
         user_context["mart_scores"] = mart_scores
-    return ProductSpec(
+    spec = ProductSpec(
         spec_id=f"{look.look_id}__{role.slot}_{role.canonical_category}",
         query=query,
         intent="vouched",
@@ -190,6 +190,44 @@ def role_to_spec(
         note=f"look {look.look_id} role {role.slot}",
         rationale=role.eura_pov,
     )
+    # R5 PASS D (31d) — THE CEILING IS NOW ENFORCED, NOT JUST REPORTED.
+    #
+    # The grader has printed "over-ceiling: bottom $523.13 > $150 trousers ceiling" on every drop of
+    # Richard's arc and nothing acted on it. The reason was here: this spec carried no `budget_max`,
+    # and `engine._apply_constraint_filter` returns the pool UNTOUCHED when the spec has neither a
+    # colour nor a budget to check. So the look half had NO post-fetch price enforcement at all,
+    # while the ceiling was being resolved two lines later for the gate to report.
+    #
+    # MEASURED over the 121 look-role items in evals/run_state/: 44 of the 118 that are priced and
+    # banded ship OVER their category ceiling, across 18 of 28 look-drops. The distribution has a
+    # clean gap — 36 items between 1.12x and 1.73x, nothing at all between 1.73x and 2.63x, then one
+    # at 2.63x and seven at 3.49x.
+    #
+    # Stamping the ceiling hands the whole existing, already-ruled machinery the number it was
+    # missing: over-ceiling candidates are dropped, the backfill re-admits only the CHEAPEST
+    # violations up to `_BACKFILL_CEILING_MULTIPLE` (2.0, Marcus's line from R4 Pass B — "$600 on a
+    # $300 budget is aspirational, $1,195 is a different customer"), and beyond that the role ships
+    # short. On the measured data 2.0x removes exactly the 2.63x and 3.49x clusters and nothing in
+    # the aspirational band. No new threshold and no new policy.
+    #
+    # THIS DOES NOT CONTRADICT THE "no flat budget_max" NOTE ABOVE — it satisfies it. The objection
+    # there is to one budget across every role ("boots != tee"). `resolve_budget_ceiling` is
+    # per-category by construction: trousers 150, shirts 130, knitwear 200, sneakers 165, boots 280.
+    # It also leaves the SEARCH-side cap unmoved: `budget_cap` resolves the same value, now from the
+    # `explicit` rung instead of the `cold_start_band` rung.
+    #
+    # ASSUMPTION RECORDED (CD's ask): `_apply_constraint_filter` runs inside the engine with
+    # min_results=3, so when nothing is in budget it re-admits up to three cheapest violations under
+    # the 2x cap. That is safe at today's pool depths because those three can only come from the
+    # aspirational band. If a later change thins the candidate pool — Pass C's source tiering is the
+    # live candidate — `ok` reaches 3 less often and this backfill fires more often. Revisit here.
+    from services.mart.harness.brand_gate import resolve_budget_ceiling
+    from services.mart.harness.engine import _safe_graph
+
+    cap = resolve_budget_ceiling(spec, graph=_safe_graph())
+    if cap:
+        spec.constraints["budget_max"] = int(cap)
+    return spec
 
 
 def _summary(p: dict[str, Any]) -> dict[str, Any]:
@@ -248,6 +286,9 @@ async def resolve_look(
     source_quality: bool = True,
     mart_signals: dict[str, Any] | None = None,
     mart_scores: dict[str, Any] | None = None,
+    # R5 Pass D (31a) — the NEGATIVE rotation channel, which never reached this half.
+    exclude: set[tuple[str, str]] | None = None,
+    demote_keys: set[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Resolve every role of a Look to a real product, IN PARALLEL, and assemble the
     SET. Returns per-role resolution (pick + score + coverage + the color it constrained
@@ -270,7 +311,22 @@ async def resolve_look(
     no-op. Each role gains a `color_confirmed_by` provenance ("text"|"vision"|"unconfirmed")
     and, when vision ran, a `vision` metadata block (color/wash/logo_loudness/confidence —
     the wash/logo signals are captured for a later board item). `vision_fn` injects a fake
-    checker in tests; None uses the env-gated default."""
+    checker in tests; None uses the env-gated default.
+
+    `exclude` / `demote_keys` (R5 Pass D, 31a) are the negative half of the rotation channel.
+    `build_blended_feed` has computed all three rotation inputs for a long time and handed them only
+    to `build_feed`; `resolve_look` did not accept them, so a product the user had explicitly
+    rejected could still fill a look role. The POSITIVE half always arrived, because it travels a
+    different route: `mart_signals`/`mart_scores` are ledger state carried on `spec.user_context`
+    and read by `_apply_taste_sourcing`, which this function invokes by hand. The three lists are
+    per-drop rotation state passed as `build_feed` PARAMETERS and consumed by `feed._rotate_picks`,
+    which this function never called. It does now, in the same pipeline position the standalone half
+    applies it.
+
+    `exclude` here is TERMINAL EXCLUDES ONLY — the exact products a gesture rejected. The neutral
+    N-week no-repeat window is deliberately NOT passed: `mart._std_shown_ids` skips look entries
+    outright, under a standing ruling (CD #229 D2) that looks rotate on taste and their template may
+    recur. `soft_demote_brands` is likewise held out, as a separate decision."""
     target_colors = [engine_color(role, look) for role in look.roles]
     specs = [
         role_to_spec(
@@ -324,6 +380,19 @@ async def resolve_look(
     roles_out: list[dict[str, Any]] = []
     for role, spec, res, target_color in zip(look.roles, specs, results, target_colors):
         products = res["products"]
+        # R5 Pass D (31a). THE POOL TRACE, and the ORDER it records is not the order the review
+        # assumed. 31d's ceiling does NOT run here — it runs INSIDE the engine
+        # (`engine._apply_constraint_filter`, before `run_spec` returns) because 31d works by
+        # stamping `budget_max` onto the spec rather than adding a pass to this loop. So the ceiling
+        # is ALWAYS upstream of the exclusion, by construction, and the two cannot be reordered
+        # without moving 31d out of the spec.
+        #
+        # That is exactly why this trace exists. A role the ceiling narrowed inside the engine, and
+        # the exclusion then emptied, would otherwise be attributed entirely to the exclusion — the
+        # last stage anyone can see. `arrived` is what survived the engine (ceiling included);
+        # `after_taste` is post-rejection/elimination; `after_rotation` is post-exclusion. An empty
+        # role can now name every stage that narrowed it.
+        pool_trace: dict[str, int] = {"arrived": len(products)}
         # CD #233 item 1: source quality — DROP of pure-P2P resale (Poshmark/eBay/Grailed) +
         # retailer-rank demote, BEFORE the color re-rank / pick so a role's product isn't a
         # stranger's secondhand listing (the #216 Todd Snyder/Poshmark case; look-resolution
@@ -370,6 +439,44 @@ async def resolve_look(
             from services.mart.harness.engine import _apply_taste_sourcing, _safe_graph
 
             products = _apply_taste_sourcing(products, spec, _safe_graph(), counters=res.setdefault("counters", {}))
+        pool_trace["after_taste"] = len(products)
+
+        # R5 Pass D (31a). THE ROTATION PASS, in the same pipeline position the standalone half
+        # applies it: after taste sourcing, before the colour re-rank.
+        #
+        # `per_need=len(products)` asks for the whole reordered-and-filtered list rather than a top
+        # pick — `_rotate_picks` truncates by design for the feed, and the look path wants only its
+        # ordering and its exclusion, because the colour re-rank below still needs a pool.
+        #
+        # NO FLOOR: a role whose entire candidate list is excluded goes UNCOVERED, which is the
+        # `allow_backfill=False` convention this path already uses two passes up ("no pick beats a
+        # junk pick"). The consequence is real and was ruled rather than discovered: an uncovered
+        # REQUIRED role sets `complete=False`, and `_look_taste_score` then clamps the look to
+        # min(taste, 0.0) — so honouring an exclusion inside a look can cost the whole look at
+        # looks_count=1. That is why `pool_trace` records where the pool went.
+        if (exclude or demote_keys) and products:
+            from services.mart.harness.brands import resolve_brand
+            from services.mart.harness.feed import _rotate_picks
+            from services.mart.harness.identity import normalize_key
+
+            products, rot_stats = _rotate_picks(
+                products,
+                len(products),
+                exclude or set(),
+                set(),  # soft_demote_brands held out — a separate decision (CD)
+                demote_keys or set(),
+                # See `_rotate_picks`: the raw brand field on this path is the RETAILER, so the
+                # default key would never match. `resolve_brand` WITHOUT the graph-slug step, which
+                # is what `Mart._demote_key` writes with — `_score_slug` would blank every
+                # off-graph key and this whole wiring would report live while doing nothing.
+                brand_of=lambda p: normalize_key(resolve_brand(p)),
+            )
+            if rot_stats.get("excluded"):
+                res.setdefault("counters", {})["rotation"] = {
+                    "excluded": rot_stats["excluded"],
+                    "considered": rot_stats["considered"],
+                }
+        pool_trace["after_rotation"] = len(products)
         # POST-HOC color re-rank (board #163): prefer candidates whose color matches
         # (over extensions+title+family), preserving the engine's taste/brand order within
         # the matches; if NONE match, keep the engine's top pick and let the grader flag it
@@ -431,6 +538,15 @@ async def resolve_look(
                 # drops included. Present only when the pass ran (signals present), so an absent key
                 # means "no signals", never "signals that did nothing".
                 **({"taste_sourcing": ts} if (ts := counters.get("taste_sourcing")) else {}),
+                # R5 Pass D (31a): what the ROTATION pass did — present only when it excluded
+                # something, same present-only convention as `taste_sourcing` above.
+                **({"rotation": rot} if (rot := counters.get("rotation")) else {}),
+                # R5 Pass D (31a). Where this role's pool went, stage by stage, so an UNCOVERED role
+                # names every stage that narrowed it rather than only the last one visible from here.
+                # `arrived` is post-engine and therefore ALREADY carries 31d's ceiling drop, which
+                # runs upstream inside `run_spec`; a role the ceiling narrowed and the exclusion then
+                # emptied would otherwise read as a pure exclusion failure.
+                "pool_trace": pool_trace,
                 "result_id": res["result_id"],
             }
         )

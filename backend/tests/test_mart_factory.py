@@ -184,7 +184,16 @@ def test_the_fallback_fix_is_inert_for_personas_that_actually_match():
     R4 Pass B (B4): richard MOVED, deliberately — he is the persona the pass exists for. His whole
     lane read was the token `casual`, a substring of BOTH "rugged-casual fall" and "minimalist
     smart-casual", so two looks tied at one hit and the tie broke on FILE ORDER. Tier 1.5 resolves
-    his string to {classic} and leads with the old-money look instead."""
+    his string to {classic, minimalist} and the off-lane look stops leading.
+
+    R5 PASS D (30a): richard's LEAD moved again, from old_money_weekend to minimalist_smart_casual,
+    and this is selection catching up with what was already shipping. Both are tier-1.5 matches, so
+    the tiers cannot separate them and the old order was file order. The SCORE can: his cold channel
+    resolves to {classic, minimalist}, which is 1/1 of the minimalist look's tags (+0.50) and 1/2 of
+    the old-money look's (+0.25). `assemble_blend` has always ordered on exactly that number, and
+    Minimalist Smart-Casual is what led all six of his Pass B drops
+    (evals/run_state/run_05d13e7d4c05de00.json). The selector was disagreeing with the ranker about
+    the same user; now it does not. What must NOT move is the defect this test was written for."""
     jules = select_looks_for_taste(
         _LOOK_SET,
         "intentional simplicity - taste without announcement",
@@ -195,8 +204,12 @@ def test_the_fallback_fix_is_inert_for_personas_that_actually_match():
     )
     dev = select_looks_for_taste(_LOOK_SET, "streetwear, baggy fits, bold but intentional")
     assert _ids(dev) == ["streetwear_everyday"]
-    assert _ids(richard)[0] == "old_money_weekend", "tier 1.5 must outrank the shared-adjective match"
+    assert _ids(richard)[0] == "minimalist_smart_casual", "the lead is the highest-scoring lane match"
     assert _ids(richard)[0] != "rugged_casual_fall", "the wk0 defect: a refined profile led with rugged"
+    # Still the tier property this test has always pinned: both tier-1.5 looks outrank the
+    # shared-adjective lexical match, which stays last.
+    assert _ids(richard)[:2] == ["minimalist_smart_casual", "old_money_weekend"]
+    assert _ids(richard)[-1] == "rugged_casual_fall", "tier 1.5 must outrank the shared-adjective match"
     # jules gains a second candidate from the tier-1 switch (item 6), NOT from the cap fix.
     assert set(_ids(jules)) == {"rugged_casual_fall", "minimalist_smart_casual"}
 
@@ -379,9 +392,14 @@ def test_resolved_tags_lead_selection_when_the_string_matches_nothing():
     # rugged_casual_fall (tags [outdoor, workwear]) where before it reached nothing at all. jules
     # therefore carries TWO candidates, which is the difference between a selector that can move
     # and one that cannot.
+    #
+    # R5 Pass D (30a): the two candidates are unchanged; their ORDER now comes from the score
+    # rather than from file position. jules's tags cover 1/1 of the minimalist look (+0.50) and
+    # only 1/2 of the rugged look's [outdoor, workwear] (+0.25), and the minimalist look is the one
+    # this test's own docstring calls "the correct look". Selection and ranking now say so together.
     assert _ids(select_looks_for_taste(_LOOK_SET, anchor, limit=3, tags=["minimalist", "workwear"])) == [
-        "rugged_casual_fall",
         "minimalist_smart_casual",
+        "rugged_casual_fall",
     ]
 
 
@@ -436,7 +454,11 @@ def test_tags_match_the_lane_only_not_the_id_or_name():
 _LOOK_TASTE_DOORS: dict[str, tuple[tuple[str, ...], int]] = {
     # P-D9: resolved graph tags reach look SELECTION. One prod call site since Pass F item 1
     # collapsed build_mart's redundant narrowing.
-    "select_looks_for_taste": (("tags",), 1),
+    # R5 Pass D (30a): `tag_scores` joins it. The stored tags are FROZEN AT ONBOARDING —
+    # `effective_profile` never rewrites them — so without the live ledger the selector could not
+    # see a pivot at all, and Marcus's w4 demote left `candidates` unchanged for seven drops while
+    # the ranker sank the one candidate to -0.50 and served nothing.
+    "select_looks_for_taste": (("tags", "tag_scores"), 1),
     # CD #207 P0-C + Pass F item 7: reaction signals AND the continuous ledger reach look ROLE
     # resolution, so a look's pieces respect the same rejections and eliminations the standalone
     # half does.
@@ -485,3 +507,211 @@ def test_every_look_taste_door_passes_its_channel():
     for name, (_, floor) in _LOOK_TASTE_DOORS.items():
         assert found[name] >= floor, f"expected >= {floor} call site(s) of {name}, found {found[name]}"
     assert not missing, "a look taste-read door that ignores its channel:\n  " + "\n  ".join(missing)
+
+
+# ---------------------------------------------------------------------------------------------
+# R5 Pass D (30c) — THE FROZEN PRE-REGISTRATION.
+#
+# CD's requirement for step 30: pre-register the expected routing for every roster persona plus
+# post-pivot Marcus, and freeze it as the offline check BEFORE the code is written. This is that
+# table. It was computed on 0d4dc737 by running the real `_select` and the real
+# `_look_taste_score`, and it is the contract 30a has to satisfy.
+#
+# It runs against the REAL look set on disk, not the `_LOOK_SET` fixture above, because the ruling
+# it protects ("the existing four looks cover every men's lane once the matcher reads the live
+# ledger") is a claim about the authored set. If a look is ever added, removed or re-tagged this
+# test fails — which is correct: the ruling was taken against this pool and a changed pool needs a
+# re-ruling, not a silently-updated expectation.
+#
+# The five `sweep:` lanes are inline profiles from evals/shopify_sweep/sweep_10persona.py. That
+# file was never committed and is gone from disk; the taste strings were recovered from its .pyc,
+# so the LANES are real and the persona names are inferred from the code comments referencing them.
+# ---------------------------------------------------------------------------------------------
+
+# (label, taste_identity, resolved_taste_tags, tag_scores, expected leading candidate)
+_PREREG: tuple[tuple[str, str, list[str] | None, dict[str, float] | None, str], ...] = (
+    (
+        "marcus (cold)",
+        "rugged-casual menswear, muted earthy tones, considered not fussy",
+        None,
+        None,
+        "rugged_casual_fall",
+    ),
+    # THE ROW THIS PASS EXISTS FOR. Same profile, same frozen taste string, plus the w4 pivot
+    # ledger. Before 30a: candidates ['rugged_casual_fall'] at -0.50 and SERVE_NOTHING, seven drops
+    # running. After: the +0.50 look he asked for.
+    (
+        "marcus POST-PIVOT",
+        "rugged-casual menswear, muted earthy tones, considered not fussy",
+        None,
+        {"classic": 10.0, "minimalist": 5.0, "outdoor": -5.0, "workwear": -5.0},
+        "old_money_weekend",
+    ),
+    ("dev", "streetwear, baggy fits, bold but intentional", None, None, "streetwear_everyday"),
+    ("theo", "clean old-money, tailored, neutral palette", None, None, "old_money_weekend"),
+    ("cole", "workwear, utilitarian, rugged", None, None, "rugged_casual_fall"),
+    (
+        "jules",
+        "intentional simplicity - taste without announcement",
+        ["minimalist", "workwear", "casual-default"],
+        None,
+        "minimalist_smart_casual",
+    ),
+    (
+        "richard",
+        "refined casual, quality-first, investment dressing, elevated basics, premium fabrics",
+        None,
+        None,
+        "minimalist_smart_casual",
+    ),
+    (
+        "sweep:preppy",
+        "classic preppy, tailored professional, polished, structured silhouettes",
+        None,
+        None,
+        "old_money_weekend",
+    ),
+    (
+        "sweep:techwear (kai)",
+        "techwear, dark futuristic, utilitarian, technical fabrics, urban ninja",
+        None,
+        None,
+        "streetwear_everyday",
+    ),
+    (
+        "sweep:outdoorsy (sam)",
+        "casual outdoorsy, earthy tones, durable and functional",
+        None,
+        None,
+        "rugged_casual_fall",
+    ),
+)
+
+
+def _real_look_set():
+    from services.mart.harness.looks import get_look_set
+    from services.mart.mart_factory import MART_LOOK_SET
+
+    looks = get_look_set(MART_LOOK_SET)
+    assert len(looks) == 4, "the pre-registration was ruled against a four-look pool; see the note above"
+    return looks
+
+
+def test_prereg_every_mens_lane_leads_with_its_scored_look():
+    """R5 Pass D (30c). The frozen table. One row per lane; the assertion is the LEADING candidate,
+    because that is what `assemble_blend` ships at looks_count=1."""
+    looks = _real_look_set()
+    for label, taste, tags, scores, expected in _PREREG:
+        got = select_looks_for_taste(looks, taste, tags=tags, tag_scores=scores)
+        assert got, f"{label}: a men's lane must never select zero candidates"
+        assert got[0].look_id == expected, f"{label}: expected {expected}, got {got[0].look_id}"
+
+
+def test_prereg_the_pivot_row_is_the_one_that_moves():
+    """The blast radius, pinned. Every lane's LEAD is identical with and without the ledger except
+    post-pivot Marcus — that is the claim the ruling was taken on, and a change to any other row is
+    a regression rather than an improvement."""
+    looks = _real_look_set()
+    for label, taste, tags, scores, expected in _PREREG:
+        if not scores:
+            continue
+        cold_only = select_looks_for_taste(looks, taste, tags=tags)
+        assert cold_only[0].look_id != expected, f"{label}: the ledger must be what moves this row"
+    moved = [
+        label
+        for label, taste, tags, scores, _ in _PREREG
+        if scores
+        and select_looks_for_taste(looks, taste, tags=tags, tag_scores=scores)[0].look_id
+        != select_looks_for_taste(looks, taste, tags=tags)[0].look_id
+    ]
+    assert moved == ["marcus POST-PIVOT"], f"exactly one row may move on the ledger, moved: {moved}"
+
+
+def test_prereg_a_demoted_lane_stops_leading_but_is_still_a_candidate():
+    """G9 is ratified: tags DEMOTE, they never DROP. So Marcus's rugged look must fall behind the
+    looks he asked for and still be selectable — the elimination decision belongs to
+    `_serve_nothing` at the ranking layer, not to the candidate filter."""
+    looks = _real_look_set()
+    pivot = {"classic": 10.0, "minimalist": 5.0, "outdoor": -5.0, "workwear": -5.0}
+    trace: dict = {}
+    got = select_looks_for_taste(
+        looks, "rugged-casual menswear, muted earthy tones, considered not fussy", tag_scores=pivot, trace=trace
+    )
+    ids = [lk.look_id for lk in got]
+    assert ids[0] == "old_money_weekend"
+    assert "rugged_casual_fall" in ids, "a demoted lane is ranked last, never removed by selection"
+    assert ids[-1] == "rugged_casual_fall"
+    assert trace["selection_scores"]["rugged_casual_fall"] == -0.5, "the observed R4 number, to the digit"
+    assert trace["selection_scores"]["old_money_weekend"] == 0.5
+
+
+def test_selection_never_yields_zero_candidates_from_a_non_empty_pool():
+    """Defect N6's guard. `_look_selection_line` renders "SERVED NO LOOK (every candidate
+    eliminated...)" only when `candidates` is non-empty, so a selector that cut to zero would make
+    a SERVE_NOTHING drop render identically to a standalone-only config — the exact state that
+    instrumentation exists to distinguish."""
+    looks = _real_look_set()
+    for scores in (
+        {
+            "outdoor": -10.0,
+            "workwear": -10.0,
+            "classic": -10.0,
+            "prep": -10.0,
+            "minimalist": -10.0,
+            "streetwear": -10.0,
+        },
+        {"athletic": -10.0},
+        {},
+    ):
+        for taste in ("rugged-casual menswear", "cyberpunk goblincore", ""):
+            got = select_looks_for_taste(looks, taste, tag_scores=scores)
+            assert got, f"empty candidate list for taste={taste!r} scores={scores}"
+
+
+def test_selection_scores_cover_the_whole_pool_not_just_the_survivors():
+    """30b. `look_buckets` on the report only ever carried scores for looks that were RESOLVED,
+    which is why two +0.50 looks sat unresolved in Marcus's pool for seven drops with no number
+    anywhere to show it."""
+    looks = _real_look_set()
+    trace: dict = {}
+    select_looks_for_taste(looks, "streetwear, baggy fits", trace=trace, tag_scores={"streetwear": 5.0})
+    assert set(trace["selection_scores"]) == {lk.look_id for lk in looks}
+    assert len(trace["candidates"]) < len(looks), "this fixture must actually cut something"
+
+
+def test_a_profile_with_no_lane_and_no_ledger_is_byte_identical():
+    """The score pass must not run at all for a profile whose taste resolves to nothing and whose
+    ledger is empty — that population keeps the fallback ceiling and the elimination-only
+    `_serve_nothing` predicate, and moving it would empty their look slot permanently."""
+    looks = _real_look_set()
+    from services.mart.harness.brand_gate import _parse_taste
+
+    unresolved = "cottagecore avant-garde y2k"
+    assert _parse_taste(unresolved) == set(), "fixture must actually be unresolved, or this tests nothing"
+    trace: dict = {}
+    got = select_looks_for_taste(looks, unresolved, trace=trace)
+    assert [lk.look_id for lk in got] == [lk.look_id for lk in looks]
+    assert trace["fell_back"] is True
+    assert trace["selection_scores"] == {}, "no lane and no ledger means the score pass never ran"
+
+
+def test_prereg_the_second_look_stays_on_lane_at_prod_ratio():
+    """R5 Pass D (30d) — CD's scheduled check, not a footnote.
+
+    30a changes candidate ORDER for five lanes, which is invisible at the pinned 1:7 validation
+    ratio and visible at the prod MART_LOOKS_COUNT=2, where the second candidate is a second SHIPPED
+    look. Measured here rather than assumed: no lane's second candidate may carry a negative score,
+    because a look the ledger says the user does not want must never be the thing a demote promotes
+    into the drop.
+
+    Post-pivot Marcus is the row that proves it does the right thing at 2 as well as at 1: his
+    second look is minimalist_smart_casual (+0.50), and rugged_casual_fall (-0.50) sorts third and
+    never ships."""
+    looks = _real_look_set()
+    for label, taste, tags, scores, _ in _PREREG:
+        got = select_looks_for_taste(looks, taste, tags=tags, tag_scores=scores)
+        trace: dict = {}
+        select_looks_for_taste(looks, taste, tags=tags, tag_scores=scores, trace=trace)
+        for rank, lk in enumerate(got[:MART_LOOKS_COUNT]):
+            score = trace["selection_scores"][lk.look_id]
+            assert score >= 0.0, f"{label}: look #{rank + 1} {lk.look_id} would ship at {score:+.2f}"

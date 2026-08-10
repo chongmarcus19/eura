@@ -60,7 +60,11 @@ def _token_hits(lk: Any, tokens: list[str]) -> int:
 
 
 def _select(
-    looks: list[Any], taste_identity: str, limit: int, tags: list[str] | None
+    looks: list[Any],
+    taste_identity: str,
+    limit: int,
+    tags: list[str] | None,
+    tag_scores: dict[str, float] | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
     """The ONE implementation of candidate selection, returning both the looks and the trace.
 
@@ -68,7 +72,44 @@ def _select(
     wrappers over this, so the trace can never describe a different computation than the one that
     actually ran. Reporting the selection from a second, parallel implementation is the same shape
     as the paired-implementation defect this pass keeps finding — a report that agrees with itself
-    and disagrees with production."""
+    and disagrees with production.
+
+    R5 PASS D (30a) — THE SELECTOR AND THE RANKER NOW READ ONE QUANTITY.
+
+    The tiers below decide MEMBERSHIP from the profile alone: `taste_identity` and
+    `resolved_taste_tags`, both frozen at onboarding — `Mart.effective_profile()` rewrites
+    preferences/rejections and ADDS `mart_signals`/`mart_scores`, and touches neither of these. The
+    RANKER (`feed_blend._look_taste_score`) reads the live ledger. So the two gates read different
+    data, and the negative half of the ledger could only ever reach the second one.
+
+    MEASURED, Marcus's R4 arc (evals/run_state/run_94d61778bce53a37.json): his w4 pivot writes
+    classic +10 / minimalist +5 / outdoor -5 / workwear -5, and `candidates` renders
+    ['rugged_casual_fall'] identically on w1 through w10, straight across the pivot. The one
+    candidate then scores -0.50, `_serve_nothing` fires correctly, and SEVEN CONSECUTIVE DROPS
+    served no look at all — while `old_money_weekend` (+0.50, precisely the tailored/refined/classic
+    lane he had just asked for) sat in the pool and was never resolved.
+
+    So this ranks the pool by the SAME score `assemble_blend` orders on, and the tiers become the
+    TIEBREAK rather than the selector. `tag_scores` is `Mart.mart_scores()["tag"]`; the cold channel
+    is derived HERE from `tags` + `_parse_taste(taste_identity)` rather than passed in, because that
+    is exactly what `feed_blend` hands the ranker and a second construction of it is a second thing
+    to keep in sync.
+
+    THREE PROPERTIES THIS MUST KEEP, each load-bearing:
+      * NEVER CUTS TO ZERO CANDIDATES. `_look_selection_line` renders "SERVED NO LOOK (every
+        candidate eliminated...)" only when `candidates` is non-empty and no look shipped
+        (mart_mcp/server.py). An empty candidate list would make a SERVE_NOTHING drop render
+        identically to a standalone-only config — defect N6, found and fixed once already. Negatives
+        are never filtered here; the `limit` cap is what drops them, and it always leaves `limit`.
+      * A PROFILE WITH NO LANE IS BYTE-IDENTICAL. Cold tags and scores both empty -> the score pass
+        is skipped entirely and the shipped tier order + fallback ceiling govern exactly as before.
+      * COST IS UNCHANGED. `limit` and MART_LOOK_FALLBACK_CANDIDATES are untouched: this changes
+        WHICH candidates resolve, never HOW MANY.
+
+    The scorer itself is NOT modified — it is R3's P1 and Pass D's rules put it off limits. It is
+    called. `complete=True` is passed because coverage is a RESOLUTION outcome and cannot be a
+    SELECTION input; the ranker keeps its own `complete is False` clamp, so the two numbers differ
+    by design and the report says so."""
     if not looks:
         return [], {
             "pool_size": 0,
@@ -79,6 +120,7 @@ def _select(
             "fell_back": False,
             "truncated": [],
             "candidates": [],
+            "selection_scores": {},
         }
 
     # Tier 1 — the user's resolved graph tags against the look's OWN graph tags. R3 Pass F (item 6)
@@ -153,7 +195,74 @@ def _select(
     # it at `limit` cuts the least relevant. The fallback has no relevance order at all, so cutting
     # it at `limit` cuts by array index — which is how the same look was excluded every drop.
     ordered = matched or looks
-    candidates = ordered[: (limit if matched else MART_LOOK_FALLBACK_CANDIDATES)]
+
+    # R5 Pass D (30a). THE SCORE PASS.
+    #
+    # MEMBERSHIP IS `matched` UNION `scores positively`, NOT the whole pool, and the difference is
+    # the whole safety of this change. A look the tiers never admitted has to be able to get in —
+    # that is the defect — but only on a POSITIVE claim from the ledger or the cold channel. Letting
+    # the score pass replace `matched` outright was tried first and is wrong: on a pool whose looks
+    # carry no `taste_tags` at all nothing can score, every look ties at 0.0, and the tier filter's
+    # work is silently discarded (caught by test_build_blended_feed_filters_look_pool_to_taste,
+    # which went from 1 surviving candidate to 3). A zero-scoring look that matched no tier has made
+    # no claim on this user and stays out, exactly as it does today.
+    #
+    # ORDERING is by score, with the tier position as the tiebreak — so two looks the ledger cannot
+    # separate keep the relevance order the tiers computed, and equal-tier looks keep their authored
+    # file order.
+    scores = {str(k).strip().lower(): float(v) for k, v in (tag_scores or {}).items()}
+    # The cold channel, in the RANKER's normalisation (strip+lower), NOT `_norm`. `_look_taste_score`
+    # compares against `[t.strip().lower() for t in look.taste_tags]`, so a `_norm`ed set would turn
+    # 'casual-default' into 'casualdefault' and silently match nothing — a zero that reads exactly
+    # like "this user has no lane".
+    cold = {t.strip().lower() for t in (tags or []) if isinstance(t, str) and t.strip()} | {
+        t.strip().lower() for t in _parse_taste(str(taste_identity or "")) if t.strip()
+    }
+    selection_scores: dict[str, float] = {}
+    _score_by_obj: dict[int, float] = {}
+    if scores or cold:
+        from services.mart.harness.feed_blend import _look_taste_score  # function-local: see module head
+
+        # STRONGEST tier wins, not the last one written. A look can appear in several groups —
+        # old_money_weekend resolves at tier 1.5 for "old-money prep..." AND matches the token
+        # "old" at tier 2 — and a plain dict comprehension over the groups in order lets the
+        # WEAKEST tier overwrite the strongest, because lexical is written last. That silently
+        # demoted a tier-1.5 look below a tier-1.5 look it was tied with on score, which is the
+        # `_stronger` ordering this function already exists to protect, undone in the tiebreak.
+        _tier_rank: dict[int, int] = {}
+        for i, group in enumerate((tag_matched, parsed_matched, lexical)):
+            for lk in group:
+                _tier_rank.setdefault(id(lk), i)
+        _file_order = {id(lk): i for i, lk in enumerate(looks)}
+
+        def _score(lk: Any) -> float:
+            entry = {"taste_tags": list(getattr(lk, "taste_tags", None) or []), "complete": True}
+            return round(_look_taste_score(entry, scores, cold), 4)
+
+        # SCORED PER LOOK, CARRIED POSITIONALLY — the same decision, for the same reason, that
+        # `feed_blend.assemble_blend` records one layer down: a `{look_id: score}` dict used as the
+        # SORT's lookup collapses two looks that share an id (or two carrying none) onto one key,
+        # and then BOTH sort on whichever was computed last. That was measured there before it was
+        # fixed — an eliminated look at -10 read as 0.0 and led the feed — and look_id uniqueness is
+        # still enforced nowhere. `selection_scores` below stays keyed by id for the REPORT, which
+        # is lossy by the same accepted trade-off `look_buckets` makes; nothing decides on it.
+        _score_by_obj = {id(lk): _score(lk) for lk in looks}
+        promoted = [lk for lk in looks if lk not in matched and _score_by_obj[id(lk)] > 0]
+        eligible = matched + promoted
+        if eligible:
+            ordered = sorted(
+                eligible,
+                key=lambda lk: (-_score_by_obj[id(lk)], _tier_rank.get(id(lk), 3), _file_order[id(lk)]),
+            )
+        selection_scores = {_look_id(lk): _score_by_obj[id(lk)] for lk in looks}
+
+    # N3's ceiling still guards the NO-BASIS case, and "scored" is not automatically a basis: a
+    # ledger whose tags no look carries produces an all-zero score map, which would order by file
+    # index exactly like the fallback it was written to fix. A basis means a tier matched, or some
+    # look earned a positive score. Read off the positional map, not the report dict, for the
+    # collapse reason above.
+    _has_basis = bool(matched) or any(v > 0 for v in _score_by_obj.values())
+    candidates = ordered[: (limit if _has_basis else MART_LOOK_FALLBACK_CANDIDATES)]
     return candidates, {
         "pool_size": len(looks),
         "tier1_tags": sorted(wanted),
@@ -170,6 +279,13 @@ def _select(
         "fell_back": not matched,
         "truncated": [_look_id(lk) for lk in ordered[len(candidates) :]],
         "candidates": [_look_id(lk) for lk in candidates],
+        # R5 Pass D (30b). The score the SELECTOR ordered on, for every look in the pool — including
+        # the ones that never became candidates, which is the whole point. `look_buckets` on the
+        # report has only ever carried scores for looks that were RESOLVED, so a look the selector
+        # dropped has been invisible: for the ten drops of Marcus's R4 arc the report showed one
+        # bucket, and nothing anywhere said that two looks scoring +0.50 were sitting in the pool.
+        # Empty dict when no lane and no ledger — i.e. when the score pass did not run at all.
+        "selection_scores": selection_scores,
     }
 
 
@@ -179,6 +295,7 @@ def explain_look_selection(
     *,
     limit: int = MART_LOOK_CANDIDATES,
     tags: list[str] | None = None,
+    tag_scores: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """The selection trace, JSON-safe (look IDs, never Look objects) — R3 Pass F item 1.
 
@@ -186,7 +303,7 @@ def explain_look_selection(
     which tier resolved, or which looks the candidate cap truncated: a reviewer read
     "Rugged-Casual Fall · set-coherence 0.83" off the report and could not tell a lane read from a
     fallback. Every look number in the Pass F Step 0 report had to be traced off control flow."""
-    return _select(looks, taste_identity, limit, tags)[1]
+    return _select(looks, taste_identity, limit, tags, tag_scores)[1]
 
 
 def select_looks_for_taste(
@@ -196,8 +313,14 @@ def select_looks_for_taste(
     limit: int = MART_LOOK_CANDIDATES,
     tags: list[str] | None = None,
     trace: dict[str, Any] | None = None,
+    tag_scores: dict[str, float] | None = None,
 ) -> list[Any]:
     """Pick the candidate looks that match the user's stated taste.
+
+    R5 Pass D (30a): `tag_scores` — the live decayed tag ledger (`Mart.mart_scores()["tag"]`) — now
+    reaches this stage, so the filter and the ranker order on ONE quantity. Absent (a plain profile,
+    a direct caller, a test) -> the score pass does not run and the tier order governs exactly as
+    before. See `_select` for why that mattered and what it was measured against.
 
     `trace` (R3 Pass F item 1): an OUT-parameter — when a dict is passed it is `update`d with the
     `explain_look_selection` payload for this call. It must be allocated PER BUILD, never per
@@ -249,7 +372,7 @@ def select_looks_for_taste(
 
     Byte-identical when `tags` is absent or matches nothing: the tag pass contributes an empty
     list and the lexical result is returned exactly as before."""
-    candidates, payload = _select(looks, taste_identity, limit, tags)
+    candidates, payload = _select(looks, taste_identity, limit, tags, tag_scores)
     if trace is not None:
         trace.update(payload)
     return candidates

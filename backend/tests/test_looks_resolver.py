@@ -157,9 +157,34 @@ def test_role_to_spec_folds_color_into_query_not_constraints():
     assert spec.category == "outerwear"
     assert spec.query == "brown flannel overshirt"  # color biases the query (#163)
     assert "color" not in spec.constraints  # NOT a hard constraint anymore — post-hoc re-rank handles it
-    assert "budget_max" not in spec.constraints
+    # R5 Pass D (31d): `budget_max` IS now stamped, per category. This assertion used to read
+    # `not in` and that absence was the whole defect — `_apply_constraint_filter` returns the pool
+    # untouched when the spec carries neither a colour nor a budget, so the look half had no price
+    # enforcement at all while the grader printed "over-ceiling" on every drop. 44 of 118 priced
+    # look-role items on disk shipped over their ceiling, one at 3.49x.
+    #
+    # The original note this replaces ("no flat budget_max — the gate resolves a PER-CATEGORY
+    # ceiling") is honoured rather than overridden: this IS the per-category ceiling. outerwear is
+    # 300 in `_CATEGORY_PRICE_BAND`, and a tees role on the same look would be 70.
+    assert spec.constraints["budget_max"] == 300
     assert spec.user_context == {"taste_identity": "rugged-casual", "budget_tier": "accessible", "gender": "men"}
     assert spec.rationale == "heavy"
+
+
+def test_role_to_spec_stamps_the_ceiling_per_category_not_one_flat_budget():
+    """R5 Pass D (31d). The reason the ceiling was never stamped was a concern about a FLAT budget
+    across roles ("boots != tee"). That concern is real and this is not that: every role resolves
+    its own category band, so one look carries several different ceilings."""
+    lk = _look(
+        roles=[
+            {"slot": "outer", "canonical_category": "outerwear", "descriptor": "overshirt", "required": True},
+            {"slot": "base", "canonical_category": "tees", "descriptor": "tee", "required": True},
+            {"slot": "feet", "canonical_category": "boots", "descriptor": "boot", "required": True},
+        ]
+    )
+    caps = [role_to_spec(lk, r, taste_identity="x", tier="accessible").constraints.get("budget_max") for r in lk.roles]
+    assert caps == [300, 70, 280], "each role takes its OWN category ceiling"
+    assert len(set(caps)) == len(caps), "a flat budget across roles is the thing this must not be"
 
 
 def test_role_to_spec_no_color_leaves_query_plain():
@@ -1064,3 +1089,255 @@ def test_the_look_carries_its_taste_tags_through_resolution():
         )
     )
     assert res["taste_tags"] == ["outdoor", "workwear"]
+
+
+# === R5 Pass D (31a / 31b) — the negative rotation channel reaches the look half ==============
+
+
+def _one_role_look(category="boots", descriptor="leather boot", palette=""):
+    return Look.from_dict(
+        {
+            "look_id": "rot_look",
+            "name": "Rot",
+            "taste_lane": "rugged-casual",
+            "taste_tags": ["outdoor", "workwear"],
+            "palette": palette,
+            "roles": [
+                {
+                    "slot": "feet",
+                    "canonical_category": category,
+                    "descriptor": descriptor,
+                    "required": True,
+                    "eura_pov": "x",
+                }
+            ],
+        }
+    )
+
+
+def _resolve(lk, fake, **kw):
+    # `config` defaults to raw_serpapi (this file's offline convention) but is overridable — the
+    # 31d ceiling tests need SHIP_CONFIG, which is the only one carrying constraint_filter.
+    kw.setdefault("config", "raw_serpapi")
+    return asyncio.run(resolve_look(lk, taste_identity="x", tier="accessible", search_fn=fake, with_taste=False, **kw))
+
+
+def test_a_terminal_exclude_reaches_the_look_half():
+    """R5 Pass D (31a). `build_blended_feed` has always computed the rotation lists and handed them
+    only to `build_feed`; `resolve_look` did not accept them, so a product a gesture had explicitly
+    rejected could still fill a look role while the standalone half of the same drop dropped it."""
+    lk = _one_role_look()
+    fake = _fake_search([_raw("rejected boot", brand="Acme"), _raw("fresh boot", brand="Other")])
+    baseline = _resolve(lk, fake)
+    assert baseline["roles"][0]["product"]["title"] == "rejected boot"
+
+    got = _resolve(lk, fake, exclude={("rejected boot", "huckberry.com")})
+    assert got["roles"][0]["product"]["title"] == "fresh boot", "the excluded product must leave the look"
+    assert got["roles"][0]["pool_trace"]["after_rotation"] == 1
+
+
+def test_an_exclusion_that_empties_a_role_leaves_it_uncovered_and_says_so():
+    """No floor, matching the `allow_backfill=False` convention this path already uses. The role
+    goes uncovered rather than shipping the rejected product — and `pool_trace` records that the
+    ROTATION is where the pool went, so the loss is attributable."""
+    lk = _one_role_look()
+    fake = _fake_search([_raw("rejected boot")])
+    got = _resolve(lk, fake, exclude={("rejected boot", "huckberry.com")})
+    role = got["roles"][0]
+    assert role["covered"] is False and role["product"] is None
+    assert got["set"]["complete"] is False, "an uncovered required role clamps the look at ranking"
+    assert role["pool_trace"] == {"arrived": 1, "after_taste": 1, "after_rotation": 0}
+    assert role["rotation"]["excluded"] == 1
+
+
+def test_the_demote_key_matches_an_OFF_GRAPH_brand():
+    """R5 Pass D (31b) — THE CASE THAT WOULD HAVE FAILED SILENTLY.
+
+    `_rotate_picks` keys the demote on the raw `brand` field, which is correct on the standalone
+    path (build_feed passes resolve_brands=True) and wrong here, where the field still holds the
+    RETAILER. So the look path passes `normalize_key(resolve_brand(p))`.
+
+    It must NOT be `engine._score_slug`: that returns "" for anything off-graph, so every off-graph
+    demote key would normalise to the empty string and match nothing — and off-graph is precisely
+    the merchant class these keys exist for. This fixture is deliberately a brand the curated graph
+    does not know."""
+    from services.fashion.brand_graph import brand_slug
+    from services.mart.harness.brands import resolve_brand
+
+    off_graph = _raw("Kettlewell moc toe boot", brand="Kettlewell Trading Co")
+    assert not brand_slug(resolve_brand(off_graph)), "fixture must be OFF-GRAPH or this tests nothing"
+
+    lk = _one_role_look()
+    fake = _fake_search([off_graph, _raw("fresh boot", brand="Other")])
+    assert _resolve(lk, fake)["roles"][0]["product"]["title"] == "Kettlewell moc toe boot"
+
+    # A rejection of (that brand, boot) must sink it below the fresh candidate.
+    from services.mart.garment_vocab import canonical_garment
+    from services.mart.harness.identity import normalize_key
+
+    key = (normalize_key(resolve_brand(off_graph)), canonical_garment("Kettlewell moc toe boot"))
+    assert key[1], "fixture title must carry a garment noun"
+    got = _resolve(lk, fake, demote_keys={key})
+    assert got["roles"][0]["product"]["title"] == "fresh boot", "an off-graph demote key must actually match"
+
+
+def test_the_look_half_is_byte_identical_with_no_rotation_inputs():
+    """Absent exclude/demote_keys the rotation pass does not run at all, so every frozen look
+    measurement and the grader tuning are untouched."""
+    lk = _one_role_look()
+    fake = _fake_search([_raw("boot a"), _raw("boot b")])
+    a = _resolve(lk, fake)
+    b = _resolve(lk, fake, exclude=set(), demote_keys=set())
+    assert a["roles"][0]["product"] == b["roles"][0]["product"]
+    assert a["roles"][0]["pool_trace"] == b["roles"][0]["pool_trace"]
+
+
+def test_pool_trace_records_the_stage_upstream_of_the_exclusion():
+    """31d's ceiling runs INSIDE the engine, before `run_spec` returns, because it works by stamping
+    `budget_max` on the spec. So it is always UPSTREAM of the exclusion and the two cannot be
+    reordered. `arrived` is therefore post-ceiling: a role the ceiling narrowed and the exclusion
+    then emptied is attributable to both, instead of reading as a pure exclusion failure."""
+    lk = _one_role_look()
+    # boots ceiling is 280; the 2x backfill cap is 560. The $900 boot is beyond both.
+    fake = _fake_search([_raw("gold boot", price="$900"), _raw("plain boot", price="$120")])
+    got = asyncio.run(
+        resolve_look(
+            lk,
+            taste_identity="x",
+            tier="accessible",
+            config=SHIP_CONFIG,  # the real look config — constraint_filter on
+            search_fn=fake,
+            with_taste=False,
+            exclude={("plain boot", "huckberry.com")},
+        )
+    )
+    role = got["roles"][0]
+    assert role["pool_trace"]["arrived"] == 1, "the ceiling dropped the $900 boot before the loop saw it"
+    assert role["pool_trace"]["after_rotation"] == 0, "the exclusion then took the only survivor"
+    assert role["covered"] is False
+
+
+def test_an_uncovered_role_carries_its_reason_into_the_feed_entry():
+    """R5 Pass D (31a). `pool_trace` is computed per role and `look_to_feed_entry` copies a FIXED
+    field set off each role and skips roles with no product — which is exactly the role the trace
+    exists to explain. So the diagnostic existed and reached no reader, which is the same
+    number-with-no-audience defect this whole pass keeps finding.
+
+    Present-only: a fully-covered look must carry no key at all, because this entry is persisted
+    into `users.mart_state`."""
+    from services.mart.harness.feed_blend import look_to_feed_entry
+
+    lk = _one_role_look()
+    fake = _fake_search([_raw("rejected boot")])
+
+    covered = look_to_feed_entry(_resolve(lk, fake), None)
+    assert "role_diag" not in covered, "a healthy look must not pay for this"
+
+    lost = look_to_feed_entry(_resolve(lk, fake, exclude={("rejected boot", "huckberry.com")}), None)
+    assert lost["role_diag"] == [
+        {
+            "slot": "feet",
+            "pool": {"arrived": 1, "after_taste": 1, "after_rotation": 0},
+            "rotation": {"excluded": 1, "considered": 1},
+        }
+    ]
+
+
+def test_two_looks_sharing_an_id_do_not_collapse_onto_one_score():
+    """R5 Pass D (30a). `feed_blend.assemble_blend` carries its taste scores POSITIONALLY and says
+    why: a {look_id: score} dict used as the SORT's lookup collapses two looks sharing an id onto
+    one key, and both then sort on whichever was computed last. That was measured there — an
+    eliminated look at -10 read as 0.0 and led the feed — and look_id uniqueness is enforced
+    nowhere. The selector must not reintroduce it.
+
+    Both looks score POSITIVE here so both are eligible and the ORDER is the discriminator: with
+    scores collapsed onto the shared id both read the last-written value, tie, and fall through to
+    file order — which is the reverse of the input. Scored positionally they order on their own
+    numbers (minimalist +0.50 capped, streetwear +0.40)."""
+    from services.mart.mart_factory import _select
+
+    def _mk(tags):
+        return Look.from_dict(
+            {
+                "look_id": "dupe",
+                "name": "Dupe",
+                "taste_lane": "x",
+                "taste_tags": tags,
+                "palette": "",
+                "roles": [{"slot": "feet", "canonical_category": "boots", "descriptor": "b", "required": True}],
+            }
+        )
+
+    minimal, street = _mk(["minimalist"]), _mk(["streetwear"])
+    got, trace = _select([street, minimal], "", 2, None, {"minimalist": 10.0, "streetwear": 2.0})
+    assert [lk.taste_tags for lk in got] == [["minimalist"], ["streetwear"]], (
+        "each look must sort on its OWN score, not on the last one written to its id"
+    )
+    # The REPORT dict is still keyed by id and therefore still lossy — the same accepted trade-off
+    # `look_buckets` makes. What matters is that nothing DECIDES on it.
+    assert set(trace["selection_scores"]) == {"dupe"}
+
+
+def test_the_ceiling_serves_the_aspirational_band_and_ships_short_beyond_it():
+    """R5 Pass D (31d) — MARCUS'S RULED MULTIPLIER, on the look path.
+
+    Stamping `budget_max` hands the role to `engine._apply_constraint_filter`, whose whole point is
+    that it is NOT a hard cut: with nothing in budget it re-admits the CHEAPEST violations up to
+    `_BACKFILL_CEILING_MULTIPLE` (2.0 — "$600 on a $300 budget is aspirational, $1,195 is a
+    different customer") and ships short past it. Enforcement that only ever dropped would delete
+    the 36 measured items sitting between 1.12x and 1.73x, which is not the ruling.
+
+    boots ceiling is 280, so the band ends at 560."""
+    from services.mart.harness.engine import _BACKFILL_CEILING_MULTIPLE
+
+    assert _BACKFILL_CEILING_MULTIPLE == 2.0, "the band this pins is Marcus's number from R4 Pass B"
+    lk = _one_role_look()
+
+    in_band = _resolve(lk, _fake_search([_raw("aspirational boot", price="$400")]), config=SHIP_CONFIG)
+    assert in_band["roles"][0]["covered"] is True, "1.43x with nothing in budget is the band, not a violation"
+    assert in_band["roles"][0]["product"]["title"] == "aspirational boot"
+
+    beyond = _resolve(lk, _fake_search([_raw("gold boot", price="$900")]), config=SHIP_CONFIG)
+    assert beyond["roles"][0]["covered"] is False, "3.2x is a different customer — the role ships short"
+    assert beyond["roles"][0]["pool_trace"]["arrived"] == 0, "the ceiling drops it inside the engine"
+
+
+def test_an_in_budget_candidate_beats_an_over_ceiling_one():
+    """The control for the test above: the backfill only fires when NOTHING is in budget. With a
+    compliant candidate present the over-ceiling one must not be chosen."""
+    lk = _one_role_look()
+    got = _resolve(
+        lk,
+        _fake_search([_raw("gold boot", price="$900"), _raw("plain boot", price="$120")]),
+        config=SHIP_CONFIG,
+    )
+    assert got["roles"][0]["product"]["title"] == "plain boot"
+
+
+def test_explain_look_selection_still_matches_selection_when_a_ledger_is_present():
+    """`explain_look_selection` and `select_looks_for_taste` are two views of ONE computation, and
+    that invariant is the reason `_select` exists. 30a added a parameter to both — a caller that
+    threads the ledger into one and not the other would resurrect exactly the
+    report-disagrees-with-production defect the single implementation was built to prevent."""
+    from services.mart.harness.looks import get_look_set
+    from services.mart.mart_factory import MART_LOOK_SET, explain_look_selection, select_looks_for_taste
+
+    looks = get_look_set(MART_LOOK_SET)
+    pivot = {"classic": 10.0, "minimalist": 5.0, "outdoor": -5.0, "workwear": -5.0}
+    taste = "rugged-casual menswear, muted earthy tones, considered not fussy"
+    explained = explain_look_selection(looks, taste, tag_scores=pivot)
+    selected = select_looks_for_taste(looks, taste, tag_scores=pivot)
+    assert explained["candidates"] == [lk.look_id for lk in selected]
+    assert explained["selection_scores"]["rugged_casual_fall"] == -0.5
+
+
+def test_role_diag_omits_the_rotation_key_when_rotation_was_not_what_took_the_role():
+    """The present-only branch on the other side. A role lost to the source-quality drop carries its
+    pool trace and NO rotation key — so a reader can tell which stage took it rather than seeing a
+    rotation block of zeros on every uncovered role."""
+    from services.mart.harness.feed_blend import look_to_feed_entry
+
+    lk = _one_role_look()
+    junk_only = _fake_search([_raw("secondhand boots", source="ebay.com")])
+    entry = look_to_feed_entry(_resolve(lk, junk_only), None)
+    assert entry["role_diag"] == [{"slot": "feet", "pool": {"arrived": 1, "after_taste": 0, "after_rotation": 0}}]

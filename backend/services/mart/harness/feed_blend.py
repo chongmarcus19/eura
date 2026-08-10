@@ -116,6 +116,32 @@ def look_to_feed_entry(resolved: dict[str, Any], grade: dict[str, Any] | None = 
                 "seller_domain": p.get("seller_domain") or "",
             }
         )
+    # R5 Pass D (31a). WHY AN UNCOVERED ROLE IS UNCOVERED, carried to a reader.
+    #
+    # `resolve_look` computes a per-role `pool_trace` (arrived / after_taste / after_rotation) and a
+    # rotation counter, and this whitelist is where they died: it copies a fixed field set off each
+    # role and `continue`s on roles with no product — which is precisely the role the trace exists
+    # to explain. Everything below it (the blend, the persisted ledger, the report) therefore saw an
+    # uncovered role with no reason attached, and CD's requirement to attribute a lost role would
+    # have been satisfied in the computation and nowhere else.
+    #
+    # UNCOVERED ROLES ONLY, and present-only. This dict is persisted into `users.mart_state` (the
+    # reason `build_blended_feed` has a `diagnostics` flag at all), so it must stay near-zero in the
+    # healthy case: a fully-covered look carries no key at all, and a broken one carries a handful
+    # of ints for the roles that actually failed.
+    #
+    # `arrived` is post-ENGINE, so it already reflects 31d's ceiling drop — that filter runs inside
+    # `run_spec` before the role loop begins. A role the ceiling narrowed and the exclusion then
+    # emptied shows both stages here rather than reading as a pure exclusion failure.
+    role_diag = [
+        {
+            "slot": r.get("slot"),
+            "pool": r.get("pool_trace") or {},
+            **({"rotation": rot} if (rot := r.get("rotation")) else {}),
+        }
+        for r in roles
+        if not r.get("covered") and r.get("pool_trace")
+    ]
     s = resolved.get("set", {}) or {}
     entry: dict[str, Any] = {
         "type": LOOK_ENTRY,
@@ -135,6 +161,8 @@ def look_to_feed_entry(resolved: dict[str, Any], grade: dict[str, Any] | None = 
         # set_coherence drives ordering when a grade is present; None falls back to set_score.
         "set_coherence": (grade or {}).get("set_coherence") if grade else None,
     }
+    if role_diag:  # present-only — absent on a fully-covered look
+        entry["role_diag"] = role_diag
     if grade is not None:
         entry["grade"] = {
             "set_coherence": grade.get("set_coherence"),
@@ -744,6 +772,13 @@ async def build_blended_feed(
     soft_demote_brands: set[str] | None = None,  # CD #229 D4: prior drop's brands, soft-demoted in rotation
     # R3 Pass C (C5): (brand, garment) families a dislike implies — sunk in rotation, never excluded.
     demote_keys: set[tuple[str, str]] | None = None,
+    # R5 Pass D (31a). The TERMINAL subset of `exclude` — exact products a gesture rejected, which
+    # bypass the N-week window by design. It is a separate parameter rather than a filter over
+    # `exclude` because by the time the merged set arrives here the two are indistinguishable, and
+    # only this subset may reach the look half: `mart._std_shown_ids` excludes look entries from the
+    # neutral window outright, under the standing CD #229 D2 ruling that looks rotate on taste and
+    # their template may recur. Absent -> the look half sees no exclusions and is byte-identical.
+    terminal_exclude: set[tuple[str, str]] | None = None,
     # injectable seams (offline tests / A-B) ----------------------------------
     search_fn: Any = None,
     need_completer: Any = None,
@@ -817,7 +852,17 @@ async def build_blended_feed(
         # whole set — so `look_trace` describes the real pool rather than an already-narrowed one.
         # Allocated per build, never on the Mart: a Mart lives across a whole arc, so a trace it
         # owned would render week 0's numbers on week 7's report.
-        looks = select_looks_for_taste(looks, taste_identity, tags=profile.get("resolved_taste_tags"), trace=look_trace)
+        # R5 Pass D (30a): the live tag ledger reaches SELECTION, not just the ranker below. Read
+        # off the profile here rather than from the `scores` local further down — that local is
+        # computed after the looks have already been resolved, and a selector that reads its input
+        # from a variable defined 120 lines later is a refactor away from silently reading {}.
+        looks = select_looks_for_taste(
+            looks,
+            taste_identity,
+            tags=profile.get("resolved_taste_tags"),
+            trace=look_trace,
+            tag_scores=(profile.get("mart_scores") or {}).get("tag"),
+        )
 
     # --- origin 3: resolve (+ grade) the candidate looks, concurrently --------
     async def _resolve_one(look: Any) -> dict[str, Any]:
@@ -842,6 +887,12 @@ async def build_blended_feed(
             # look resolved its roles with empty brand/tag scores, so an eliminated brand could
             # still ship as a look piece while the standalone half of the same drop dropped it.
             mart_scores=profile.get("mart_scores") or {},
+            # R5 Pass D (31a): and so does the NEGATIVE rotation channel, which is the last of the
+            # three that only reached the standalone half. `exclude` carries TERMINAL excludes only
+            # — the neutral no-repeat window is filtered out below, because looks are never windowed
+            # (CD #229 D2) — and `soft_demote_brands` is held out entirely as a separate decision.
+            exclude=terminal_exclude,
+            demote_keys=demote_keys,
         )
         grade = None
         if grade_looks:
