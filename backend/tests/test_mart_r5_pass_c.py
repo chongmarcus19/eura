@@ -1050,7 +1050,7 @@ def test_a_strong_away_records_how_many_candidates_it_demoted(wired):
     assert "register_dropped" not in ts and "register_pool_wipe" not in ts
 
 
-def test_a_clean_pool_records_zero_demoted_rather_than_nothing_at_all():
+def test_a_clean_pool_records_zero_demoted_rather_than_nothing_at_all(wired):
     """THE CLOSURE ARC'S GAP. The counter was guarded `if demoted:`, so a drop where the axis found
     nothing off-register left to demote wrote no key — and the renderer, whose whole purpose is to
     separate absent from zero, correctly reported "not measured". Observed on weeks 2, 3 and 4 of a
@@ -1058,7 +1058,13 @@ def test_a_clean_pool_records_zero_demoted_rather_than_nothing_at_all():
 
     The suppressed value was the GOOD news: zero demoted on a late drop means the pool came back
     with nothing on the rejected register at all, which is the outcome Problem 1 exists to produce.
-    `feed.py`'s coverage block already states the rule — a measurement of zero is a result."""
+    `feed.py`'s coverage block already states the rule — a measurement of zero is a result.
+
+    TAKES `wired` LIKE EVERY OTHER TEST THAT TOUCHES THE AXIS. Without it this reads the real
+    singleton, which finds `register_lexicon.jsonl` in a local working tree and finds NOTHING on
+    CI — the file lives on the data branch by the curated-data guard. It passed locally and failed
+    in CI for exactly the reason this pass has been warning about all round: a green run against a
+    lexicon that is not on the branch is a false read."""
     counters: dict = {}
     _apply_taste_sourcing(
         [_p("Ami Paris Pleated Wool Trouser", "Ami Paris"), _p("Sunspel Merino Crew", "Sunspel")],
