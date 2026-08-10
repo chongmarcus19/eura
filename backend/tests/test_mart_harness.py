@@ -408,7 +408,13 @@ def test_brand_gate_steer_selects_brands_for_covered_category():
     assert gate["bypassed"] is False
     assert gate["requery"] is False
     assert gate["selected"], "expected graph sneaker brands to be selected"
-    assert fn.calls[0]["brands"] == gate["selected"]  # the bias reached the call
+    # R5 Pass F (symptom 3): the gate still selects SLUGS and the search is now sent the brands'
+    # NAMES, because `"carhartt_wip"` is a token no merchant uses and it was reaching a
+    # user-clickable URL. The property this line pins — the bias reached the call — is unchanged;
+    # membership and order are preserved and only the spelling differs.
+    from services.mart.harness.engine import _search_brand_names
+
+    assert fn.calls[0]["brands"] == _search_brand_names(gate["selected"])  # the bias reached the call
 
 
 def test_gate_empty_requeries_open_web():

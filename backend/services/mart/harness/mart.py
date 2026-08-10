@@ -91,6 +91,28 @@ INTEREST_THRESHOLD = 2
 # Typed/spoken feedback outranks card gestures at every tier BY MAGNITUDE, which is the whole
 # mechanism — a spoken elimination outweighs ten card likes without needing a priority rule.
 W_GESTURE = 1.0  # a card like / dislike. Ambiguous per tap; 3 on one brand should be noticeable.
+
+# R5 Pass E (36d) — A CARD DISLIKE ON A BRAND IS WORTH MORE THAN A CARD LIKE. Marcus, board id 59:
+# "A user who dislikes a brand four times has given a clearer signal than someone who checked a box
+# once at onboarding. The current system weights the onboarding checkbox at more than double."
+#
+# The ladder this produces, which is the behaviour being validated:
+#   1-2 dislikes  -2.7 / -5.4   ranked lower, still eligible. D3 preserved.
+#   3 dislikes    -8.1          crosses SCORE_DROP_AT (-8). The brand leaves retrieval.
+#   4 dislikes    -10.8         clamps to SCORE_FLOOR, matching the typed eliminate band.
+#
+# 2.7 RATHER THAN 2.5, and the difference is not cosmetic. Board id 59 specified -2.5 and stated
+# that three dislikes "crosses the -8 drop threshold" — but 3 x -2.5 is -7.5, and the predicate is
+# `score <= SCORE_DROP_AT`, so -7.5 does not cross and suppression would have begun at the FOURTH
+# dislike. Nothing would have failed; the ruling's own third row simply would not have happened.
+# Flagged at board id 61, and Marcus approved 2.7 at id 62.
+#
+# ITS OWN CONSTANT, NOT A RETUNE OF W_GESTURE, per CD ruling 2a. The same constant is the positive
+# like and is used on the tag channel; moving it globally would make a card LIKE worth 2.7 and shift
+# a channel that was not on the ruling set. This is card-dislike-on-brand and nothing else — spoken
+# negatives keep routing through W_SOFT / W_DIRECTION / W_ELIMINATION.
+W_BRAND_DISLIKE = 2.7
+
 W_INTEREST = 0.5  # a passive tap. Two ≈ one like, which is the intended equivalence.
 # R4 Pass D (D1) — the CATEGORY affinity a like deposits beside its brand boost. Deliberately HALF
 # the brand weight, per CD board id 21: "the category signal is lighter than the brand signal
@@ -134,6 +156,61 @@ SCORE_DROP_AT = -8.0
 # flagged back to CD rather than silently split.
 ACCUM_FLOOR = SCORE_DROP_AT + 1.0
 
+# R5 Pass E (36a/36d) — THE BRAND CHANNEL IS EXEMPT, and this reverses the ruling above for it.
+#
+# Marcus, board id 59: "A user who dislikes a brand four times has given a clearer signal than
+# someone who checked a box once at onboarding. The current system weights the onboarding checkbox
+# at more than double. That is backwards." So accumulation on a BRAND may reach removal, which is
+# exactly what ACCUM_FLOOR was written to prevent on a LANE.
+#
+# THE TWO RULINGS DO NOT CONFLICT, because they are about different objects. The -7.0 cap exists
+# because "less rugged workwear" must not become "no rugged workwear" by repetition — a lane is a
+# direction and a direction has no natural zero. "I don't like Uniqlo" four times is not a direction;
+# it is four statements about one brand, and the honest reading of the fourth is that the user means
+# it. Board id 22's phantom-elimination hazard (a duplicate tool call supplying the second signal)
+# also does not transfer: that was a SPOKEN path where one utterance could double-send, and this is
+# a card gesture on four distinct products.
+#
+# SET TO SCORE_FLOOR rather than removed, which Marcus offered as equivalent ("removed, or set to
+# -10"). Keeping the clamp in place preserves the MONOTONIC property `_score` documents — a term an
+# eliminate already put at -10, hit with a further negative, must stay at -10 and never be lifted.
+# Deleting the clamp for brand would drop that guarantee along with the cap.
+ACCUM_FLOOR_BRAND = SCORE_FLOOR
+
+# R5 Pass E (Marcus, board id 71/74) — WHERE THE BRAND LEDGER STARTS TOUCHING RETRIEVAL.
+#
+# Marcus: one dislike is too aggressive. A card tap is ambiguous between "not this brand" and "not
+# this item" and is far more often the second — which is D3's whole point: card gestures are ITEM
+# dislikes and the brand effect is EMERGENT from accumulation. "Eligible" is a claim about the
+# SERVED FEED, not only the pool.
+#
+# WHY IT MUST EQUAL SCORE_DROP_AT, and this is a structural argument rather than a tidy one.
+# `select_brands` returns an OR-FILTER passed whole to the search: membership is all that reaches
+# SerpAPI and order inside the list does nothing. So a fit penalty at the gate is never "ranked
+# lower" — it is INVISIBLE (thin lane: sweatpants keeps a brand at -5.4) or TOTAL (deep shelf:
+# outerwear, boots and belts all drop it at -2.7), at any magnitude. A threshold anywhere but the
+# drop threshold therefore creates a band whose INTENT is soft and whose EFFECT is binary.
+#
+# "RANKED LOWER BUT ELIGIBLE" ALREADY EXISTS one layer down: `engine._candidate_score` reads
+# `brand_scores` directly on the post-fetch reorder, on both halves. This constant does not build a
+# soft band — it removes a hard one standing in front of the soft band that was always there.
+#
+# ITS OWN CONSTANT, NOT DERIVED (CD's condition). It equals SCORE_DROP_AT for a REASON — one door,
+# not two — and that is the opposite of the ACCUM_FLOOR case, where the coupling to SCORE_DROP_AT
+# was arithmetic and turned out to need breaking. If the weight ever moves, this is re-ruled rather
+# than recomputed.
+BRAND_GATE_AT = -8.0
+
+
+def _accum_floor(kind: str) -> float:
+    """The floor ACCUMULATION may reach on this channel — R5 Pass E (36d).
+
+    Per-channel because permanence is per-channel: a taste direction evolves and a brand preference
+    is durable. See ACCUM_FLOOR_BRAND for why the two rulings are compatible rather than in tension.
+    """
+    return ACCUM_FLOOR_BRAND if kind == "brand" else ACCUM_FLOOR
+
+
 # Score at or above which a brand is STRONG enough to reach taste tier +2 — the top sort tier, and
 # the tier that survives the prior-drop rotation demote (feed._rotate_picks).
 #
@@ -166,6 +243,16 @@ class Feedback:
     toward: list[str] = field(default_factory=list)  # lean INTO (affinity)
     away: list[str] = field(default_factory=list)  # broad lean AWAY (soft, compounds)
     target_negative: list[str] = field(default_factory=list)  # specific dislike ("that jacket"/"not Nike")
+    # R5 Pass F (F1) — brand ADJACENCY asks, which are questions rather than preferences.
+    # `[{"brand": "Filson", "edge": "lateral"}]`. Kept off `toward` deliberately: OBSERVED in the
+    # Pass C Cole probe, "who else makes stuff like Filson" wrote Filson to toward, the reply
+    # confirmed a Filson preference, and the next drop served a Filson cap. The user asked who ELSE.
+    adjacent: list[dict[str, str]] = field(default_factory=list)
+    # R5 Pass F (F2) — a stated PRICE CEILING, as a number. `[{"ceiling": 100.0, "category": ""}]`,
+    # empty category meaning every category. OBSERVED in the Pass C Cole probe: "nothing over 100
+    # dollars please" put the literal STRING into the rejection ledger, no numeric enforcement
+    # followed, and items over the stated ceiling kept serving.
+    budget: list[dict[str, Any]] = field(default_factory=list)
     # R3 Pass E — term -> SIGNED magnitude, parsed from the strength axis. Additive: the three lists
     # above keep their exact shape, so every existing consumer is untouched and the magnitude
     # channel is purely extra. Empty when the magnitude classifier is off, and `apply_feedback`
@@ -251,7 +338,7 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         f"{ctx}\n"
         "Return ONLY a JSON object. Every entry in `toward` and `away` is "
         '{"term": "...", "strength": "..."}:\n'
-        '{"toward": [], "away": [], "target_negative": []}\n\n'
+        '{"toward": [], "away": [], "target_negative": [], "adjacent_to": [], "budget": []}\n\n'
         "DECIDE IN THREE STEPS, IN THIS ORDER.\n\n"
         "STEP 0 — SEPARATE THE TARGET FROM THE REASON. Most feedback names a TARGET and gives a "
         "REASON for it. ONLY THE TARGET BECOMES A TERM. A reason never becomes a term of its own, "
@@ -281,7 +368,29 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         'worded, and whatever approving words surround it. "a little less denim would be good" is '
         "`away`, because the user wants less denim; the friendly tone does not make it a positive.\n"
         '- target_negative: a SPECIFIC item or attribute rejected ("I don\'t like that jacket", '
-        '"no logos") — the item/attribute named, NOT a whole brand. Plain strings, no strength.\n\n'
+        '"no logos") — the item/attribute named, NOT a whole brand. Plain strings, no strength.\n'
+        "- adjacent_to: the user is asking WHO ELSE is like a brand, not saying they want more of "
+        "it. This is a QUESTION about the brand, not a preference for it. Entries are "
+        '{"brand": "...", "edge": "..."} with no strength. Three edges:\n'
+        '    "lateral"    — similar to it, same level. "who else makes stuff like X", '
+        '"anything similar to X", "brands like X", "more in that vein as X".\n'
+        '    "budget"     — the same idea for less money. "cheaper than X", '
+        '"something like X but affordable", "a budget version of X".\n'
+        '    "aspiration" — a step up from it. "a step up from X", "nicer than X", '
+        '"if I wanted to spend more than X".\n'
+        "  THE BRAND GOES IN `adjacent_to` AND NOWHERE ELSE. Do not also put it in `toward` — "
+        "asking who else makes something like X is not asking for more X.\n"
+        '  "more X" / "I love X" is a PREFERENCE and belongs in `toward`, never here. The tell is '
+        "whether the user is asking to be shown OTHER brands.\n"
+        "- budget: a stated PRICE CEILING, as a NUMBER. Entries are "
+        '{"ceiling": <number>, "category": "<category or empty>"}. No strength, no currency symbol, '
+        "just the number.\n"
+        '    "nothing over 100 dollars" -> {"ceiling": 100, "category": ""}\n'
+        '    "keep shoes under 200" -> {"ceiling": 200, "category": "shoes"}\n'
+        "  A ceiling is NOT a rejection. Do NOT also put the price phrase in `away` or "
+        "`target_negative` — those hold taste, not numbers.\n"
+        '  Only emit this when the user states an actual NUMBER. "nothing too expensive" has no '
+        "number, so it is not a budget — leave it out entirely.\n\n"
         "STEP 2 — HOW HARD THEY SAID IT. Three values:\n"
         '- "soft": hedged, comparative or mild. "isn\'t really my thing", "not my favorite", '
         '"a bit too loud", "a little less", "maybe slightly fewer", "I\'m not sure about".\n'
@@ -329,7 +438,22 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         "'More jackets that hold up in the rain' -> "
         'toward=[{"term":"jackets","strength":"strong"}]\n'
         "'Less J.Crew, their blazers are cut too boxy' -> "
-        'away=[{"term":"J.Crew","strength":"strong"}]\n\n'
+        'away=[{"term":"J.Crew","strength":"strong"}]\n'
+        "'who else makes stuff like Filson' -> "
+        'adjacent_to=[{"brand":"Filson","edge":"lateral"}]   '
+        "(NOT toward Filson — they asked who ELSE)\n"
+        "'anything similar to Taylor Stitch but cheaper' -> "
+        'adjacent_to=[{"brand":"Taylor Stitch","edge":"budget"}]\n'
+        "'what would be a step up from Uniqlo' -> "
+        'adjacent_to=[{"brand":"Uniqlo","edge":"aspiration"}]\n'
+        "'more Filson' -> "
+        'toward=[{"term":"Filson","strength":"strong"}]   '
+        "(a plain preference, NOT an adjacency ask)\n"
+        "'nothing over 100 dollars please' -> "
+        'budget=[{"ceiling":100,"category":""}]   '
+        "(a NUMBER, not a rejection — nothing goes in `away`)\n"
+        "'I'd spend more on boots than tees' -> "
+        "budget=[]   (no number stated)\n\n"
         f'Message: "{message}"'
     )
 
@@ -354,6 +478,171 @@ def _term_of(x: Any) -> str:
     if isinstance(x, dict):
         return str(x.get("term") or "").strip()
     return str(x).strip()
+
+
+# R5 Pass F (F1). The edge names the classifier may emit, and the one it falls back to.
+# LATERAL IS THE FALLBACK because it is the least-committal answer to a mis-labelled ask: showing a
+# same-level neighbour when the user wanted a cheaper one is a weaker answer, while showing a
+# luxury house to someone who asked for a budget option is a wrong one.
+_ADJACENCY_EDGES: frozenset[str] = frozenset({"lateral", "budget", "aspiration"})
+_DEFAULT_EDGE = "lateral"
+
+# R5 Pass F (F4) — how a neighbour set was derived. `graph` is founder-authored adjacency; `catalog`
+# is a lane read off the seed merchant's own products and mapped onto vouched brands. The NAMES are
+# equally vouched either way; the RELATIONSHIP CLAIM is not, which is the whole reason this is
+# recorded rather than collapsed.
+_ADJACENCY_SOURCES: frozenset[str] = frozenset({"graph", "catalog"})
+_DEFAULT_SOURCE = "graph"
+
+# The sentence each edge earns. DRAFT COPY, PENDING VOICE SIGN-OFF — the mechanism is settled, the
+# wording is Marcus's. Each says the same three things: the question was understood, the seed brand
+# is not being ordered up, and the answer is coming in the next drop.
+_ADJACENCY_PHRASING: dict[str, str] = {
+    "lateral": "I'll find you some brands like {brand}",
+    "budget": "I'll find you something like {brand} for less",
+    "aspiration": "I'll find you a step up from {brand}",
+}
+
+# R5 Pass F (F4) — THE HEDGED HALF. Marcus ruled at board id 62: yes, light hedge. A Catalog-derived
+# neighbour set reads differently from a graph-authored one, because the two make claims at
+# different confidence. "Patagonia is adjacent to Filson" is authored; "Patagonia is like Some Indie
+# Co" is inferred this turn from what that merchant happens to list today, which is perishable
+# signal under the confidence-governance rule.
+#
+# LIGHT is the ruling and light is what this is: one leading clause, no apology, and the promise
+# itself is unchanged. She is not less useful on this path, she is honest about how she knows.
+#
+# "from what I can see of them" — deliberately NOT "from their catalog", "from what the index
+# returned", or any phrasing that names the retrieval layer. `eura_persona._PHRASE_SUPPRESSION_TAIL`
+# is explicit that internal names for how a read was computed are not words a stylist says, and F3
+# was the whole pass that removed the last of them.
+#
+# DRAFT COPY, PENDING VOICE SIGN-OFF, on the same bucket-four precedent the lines above carry.
+_ADJACENCY_PHRASING_CATALOG: dict[str, str] = {
+    "lateral": "From what I can see of {brand}, I'll find you some brands in that vein",
+    "budget": "From what I can see of {brand}, I'll find you something in that vein for less",
+    "aspiration": "From what I can see of {brand}, I'll find you a step up",
+}
+
+
+def _as_adjacency(v: Any) -> list[dict[str, str]]:
+    """Parse the `adjacent_to` list. Tolerant in the same way `_term_of` is — a model that emits a
+    bare brand string still yields a usable lateral ask rather than nothing.
+
+    THE BRAND IS NOT RESOLVED HERE. It stays the user's own word and is slugged at the LOOKUP, per
+    the Pass B do-not-regress item: canonicalisation at the lookup, never at storage.
+    """
+    if not isinstance(v, list):
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for x in v:
+        brand = str(x.get("brand") or "").strip() if isinstance(x, dict) else str(x).strip()
+        if not brand:
+            continue
+        edge = str(x.get("edge") or "").strip().lower() if isinstance(x, dict) else ""
+        if edge not in _ADJACENCY_EDGES:
+            edge = _DEFAULT_EDGE
+        key = f"{brand.lower()}|{edge}"
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"brand": brand, "edge": edge})
+    return out
+
+
+def _as_budget(v: Any) -> list[dict[str, Any]]:
+    """Parse the `budget` list into `[{"ceiling": float, "category": str}]`.
+
+    A CEILING MUST BE A POSITIVE NUMBER. A model that emits "100 dollars", "$100" or "under 100"
+    gets the number pulled out of it; one that emits something with no number at all is dropped,
+    because the whole point of F2 is that a ceiling is enforceable and a phrase is not.
+    """
+    if not isinstance(v, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for x in v:
+        raw = x.get("ceiling") if isinstance(x, dict) else x
+        if isinstance(raw, bool):  # bool is an int subclass, and True as a ceiling is nonsense
+            continue
+        try:
+            ceiling = float(raw)
+        except (TypeError, ValueError):
+            m = re.search(r"\d+(?:\.\d+)?", str(raw or ""))
+            if not m:
+                continue
+            ceiling = float(m.group())
+        if ceiling <= 0:
+            continue
+        category = str(x.get("category") or "").strip().lower() if isinstance(x, dict) else ""
+        if category in seen:
+            continue
+        seen.add(category)
+        out.append({"ceiling": ceiling, "category": category})
+    return out
+
+
+# A term that is a PRICE PHRASE rather than a taste. OBSERVED: "nothing over 100 dollars please"
+# landed the literal string in the rejection ledger, where it enforced nothing and was read back to
+# the user as a rejection he had made. Anchored on a NUMBER plus a money word, so "flashy" and
+# "boring jeans" are untouched and the zero-over-reach line from Pass B holds.
+_PRICE_PHRASE = re.compile(
+    r"\d.*\b(?:dollars?|usd|bucks?|quid|pounds?|eur|euros?)\b|[$£€]\s*\d|\d+\s*(?:k\b)"
+    r"|\b(?:over|under|below|above|max|maximum|less than|more than|cheaper than|no more than)\b[^a-z]*\d",
+    re.I,
+)
+
+
+def _drop_price_phrases(terms: list[str]) -> list[str]:
+    """Drop terms that state a PRICE rather than a taste — R5 Pass F (F2).
+
+    DETERMINISTIC, NOT A PROMPT RULE, and the third guard of this shape after `_drop_contentless`
+    and `_drop_adjacency_seeds`. The prompt is told a ceiling is not a rejection; that ask is
+    unenforceable, and the cost of it failing is not a missed filter but a WRONG LEDGER — the
+    activity panel reads the away bucket back to the user, so "nothing over 100 dollars" persisted
+    as a standing taste rejection of a phrase, forever, enforcing nothing.
+
+    A price phrase is not a contentless term and does not belong in `_drop_contentless`: it carries
+    real meaning, it is simply meaning that belongs in the `budget` channel. Kept separate so the
+    two logs say different things.
+    """
+    kept = [t for t in terms if not _PRICE_PHRASE.search(str(t))]
+    if len(kept) != len(terms):
+        logger.info(
+            "mart: dropped %d price phrase(s) from the taste ledger — a ceiling is a number, not a rejection: %s",
+            len(terms) - len(kept),
+            [t for t in terms if t not in kept],
+        )
+    return kept
+
+
+def _drop_adjacency_seeds(toward: list[str], adjacent: list[dict[str, str]]) -> list[str]:
+    """Remove a brand from `toward` when the same message asked who ELSE makes things like it.
+
+    DETERMINISTIC, NOT A PROMPT RULE — the same argument as `_drop_contentless`. The prompt is told
+    plainly that the brand goes in `adjacent_to` and nowhere else, and that ask is unenforceable: a
+    model that emits it in both lists would write a standing Filson preference off a question about
+    Filson, which is the Pass C defect exactly. A guard at the boundary cannot drift with a model
+    version.
+
+    MATCHED ON THE SLUG, not the string, so "Filson" in one list and "filson" in the other still
+    collapse. An off-graph brand falls back to a casefolded compare, which is the best available
+    answer when `brand_slug` has nothing to say.
+    """
+    if not adjacent or not toward:
+        return toward
+    from services.fashion.brand_graph import brand_slug
+
+    seeds = {(brand_slug(a["brand"]) or a["brand"].strip().lower()) for a in adjacent}
+    kept = [t for t in toward if (brand_slug(t) or str(t).strip().lower()) not in seeds]
+    if len(kept) != len(toward):
+        logger.info(
+            "mart: dropped %d adjacency seed(s) from toward — the ask was who else, not more: %s",
+            len(toward) - len(kept),
+            [t for t in toward if t not in kept],
+        )
+    return kept
 
 
 def _as_weighted(v: Any, sign: float) -> dict[str, float]:
@@ -515,10 +804,14 @@ async def classify_feedback(
         return Feedback(raw={"error": str(e)})
     if not isinstance(obj, dict):
         return Feedback(raw={"unparsed": str(obj)[:200]})
+    adjacent = _as_adjacency(obj.get("adjacent_to"))
+    budget = _as_budget(obj.get("budget"))
     return Feedback(
-        toward=_drop_contentless(_as_list(obj.get("toward"))),
-        away=_drop_contentless(_as_list(obj.get("away"))),
-        target_negative=_drop_contentless(_as_list(obj.get("target_negative"))),
+        toward=_drop_adjacency_seeds(_drop_contentless(_as_list(obj.get("toward"))), adjacent),
+        away=_drop_price_phrases(_drop_contentless(_as_list(obj.get("away")))),
+        target_negative=_drop_price_phrases(_drop_contentless(_as_list(obj.get("target_negative")))),
+        adjacent=adjacent,
+        budget=budget,
         # Parsed unconditionally, not behind the flag. With the legacy prompt every entry is a bare
         # string, so this yields the soft tier for every term — which is exactly what the flag-off
         # path wants anyway, and it means the two paths differ ONLY in what the model was asked.
@@ -585,15 +878,44 @@ def _join(terms: list[str]) -> str:
     return ", ".join(terms[:-1]) + " and " + terms[-1]
 
 
-# R5 Pass B (B4). What a typed term actually reached, as four outcomes the reply may distinguish.
+# R5 Pass B (B4). What a typed term actually reached, as the outcomes the reply may distinguish —
+# four at Pass B, five as of R5 Pass F (F0b). MEMBERSHIP GREW, THE SHAPE DID NOT: `RES_ROUTED` is
+# split out of `RES_PROMPT` on a value `_resolution` already agreed with, per the id 25 constraint.
 # Written by `apply_feedback` from values it already computes; see `_resolution` below.
 RES_SCORE = "score"  # a brand or tag score target — moves the rerank
 RES_COLOR = "color"  # the colour channel (`preferred_colors`) — a real channel, just not the lane
 RES_PROMPT = "prompt"  # carried into the generation prompt only — steers, but moves no target
 RES_NONE = "none"  # nothing at all
+# R5 Pass F (F0). The fifth outcome, split OUT of RES_PROMPT — a term that routed to a named
+# garment slot or to a bounded set of categories. See `_resolution` for why it was invisible.
+RES_ROUTED = "routed"  # routed to a slot / a bounded category set — a steer that can be NAMED
 
 
-def _feedback_reply(toward: list[str], away: list[str], resolution: dict[str, str] | None = None) -> str:
+def _routed_phrase(term: str, route: dict[str, Any] | None) -> str:
+    """One routed term, said the way a person would say it — R5 Pass F, board id 32 ruling 1.
+
+    NAMES THE CATEGORY ONLY WHERE IT ADDS SOMETHING, which is a mechanism distinction rather than a
+    style one. A SLOT route means the term IS the garment ("scarves" -> the scarves slot), so naming
+    the slot restates the word: "scarves scarves", or worse "chelsea boots boots". A MODIFIER route
+    means the term is a material and the categories are the garments it will be looked for in
+    ("linen" -> shirts, trousers, knitwear) — there the category is the new information, and it is
+    what Marcus's reversal at id 32 asked for.
+    """
+    cats = [str(c) for c in (route or {}).get("route_categories") or []]
+    if (route or {}).get("route") == "modifier" and cats:
+        return f"{term} {_join(cats)}"
+    return term
+
+
+def _feedback_reply(
+    toward: list[str],
+    away: list[str],
+    resolution: dict[str, str] | None = None,
+    *,
+    adjacency: list[dict[str, Any]] | None = None,
+    budget: list[dict[str, Any]] | None = None,
+    routes: dict[str, dict[str, Any]] | None = None,
+) -> str:
     """The utility-voice acknowledgement for typed feedback.
 
     R5 Pass B (Problem 3, cheap half — CD board id 3 §4 as amended by board id 5 ruling A1). This
@@ -624,6 +946,52 @@ def _feedback_reply(toward: list[str], away: list[str], resolution: dict[str, st
     def _of(kind: str, terms: list[str]) -> list[str]:
         return [t for t in terms if res.get(t, RES_SCORE) == kind]
 
+    # R5 Pass F (F1) — THE ADJACENCY SENTENCE. It leads, because it answers a question the user
+    # asked, and an answer that arrives after two taste acknowledgements reads as an afterthought.
+    #
+    # OBSERVED, Pass C probe on Cole: "who else makes stuff like Filson" -> "leaning into Filson",
+    # unhedged, followed by a Filson cap. The reply was correct for the term as classified and
+    # wrong about what the user wanted. THE CLAIM THIS SENTENCE MAKES IS DELIBERATELY NARROW: it
+    # names the seed brand and says others are coming. It does NOT name the neighbours, because
+    # they are a generation instruction rather than a promise — the model proposes from the
+    # allowlist and search may still return nothing for one of them, and a reply that lists four
+    # brands the drop then fails to contain is the over-claim of Pass B in a new place.
+    #
+    # DRAFT COPY, PENDING VOICE SIGN-OFF, on the bucket-four precedent.
+    adjacency_bits: list[str] = []
+    for ask in adjacency or []:
+        brand = str(ask.get("brand") or "").strip()
+        if not brand:
+            continue
+        if ask.get("neighbours"):
+            # R5 Pass F (F4) — the hedge is selected by PROVENANCE, not by edge. Both tables carry
+            # the same three edges; which table is read depends on whether the relationship being
+            # claimed was authored by a human or inferred from a merchant's shelf this turn.
+            # An unstamped row is graph-authored (every row written before F4), so the default
+            # keeps pre-F4 replies byte-identical.
+            table = _ADJACENCY_PHRASING_CATALOG if ask.get("source") == "catalog" else _ADJACENCY_PHRASING
+            adjacency_bits.append(table[ask.get("edge", _DEFAULT_EDGE)].format(brand=brand))
+        else:
+            # THE HONEST MISS ON THIS CHANNEL, and it needs its own sentence for the same reason
+            # bucket four does: a bare acknowledgment over a question the user asked reads as an
+            # answer. The seed is off-graph or has no authored edges of that type, and either way
+            # there is nothing to show — saying so is the only truthful option.
+            adjacency_bits.append(f"I don't know {brand} well enough yet to say who's near it")
+
+    # R5 Pass F (F2) — THE STATED CEILING, named as a constraint rather than echoed as a
+    # rejection. OBSERVED, Pass C probe on Cole: "nothing over 100 dollars please" produced a
+    # reply acknowledging a taste rejection of that phrase, and items over 100 kept serving. The
+    # sentence has to say the NUMBER, because a number is the thing the user can check us on.
+    #
+    # DRAFT COPY, PENDING VOICE SIGN-OFF, on the bucket-four precedent.
+    budget_bits: list[str] = []
+    for b in budget or []:
+        cap = b.get("ceiling")
+        if not cap:
+            continue
+        amount = f"${cap:,.0f}" if float(cap) == int(cap) else f"${cap:,.2f}"
+        budget_bits.append(f"keeping {b.get('category') or 'everything'} under {amount}")
+
     bits = []
     if firm_toward := _of(RES_SCORE, toward):
         bits.append(f"leaning more into {_join(firm_toward)}")
@@ -634,6 +1002,35 @@ def _feedback_reply(toward: list[str], away: list[str], resolution: dict[str, st
     if colors := _of(RES_COLOR, toward):
         name = _join(colors)
         tail.append(f"{name[:1].upper()}{name[1:]} noted as a colour to lean on.")
+    # BUCKET FIVE — THE ROUTED STEER (R5 Pass F, F0b). The mirror of the Pass B over-claim, and the
+    # last population in this function that was being described wrongly.
+    #
+    # OBSERVED, Pass C: `scarves` routed to the scarves slot, a scarf was served on three
+    # consecutive drops, and the reply said the lane could not be pinned down. The hedge below is
+    # honest about a term that reached only the prompt's raw string; said over a term that named a
+    # SLOT it is an under-claim, and the user cannot tell the two apart. Pass B fixed the reply
+    # claiming a steer it did not have; this is the same defect arriving from the other side.
+    #
+    # DRAFT COPY — PENDING VOICE SIGN-OFF. Shipped as draft deliberately, on the precedent of
+    # bucket four below, which shipped as draft, was measured across the Richard arc, and was
+    # ratified afterward. The sentence claims the steer and stops there.
+    #
+    # WHAT IT DELIBERATELY DOES NOT DO IS NAME THE CATEGORY. `route_categories` is in hand here and
+    # the mechanism could say "I'll look for scarves in knitwear" — but that would be the first
+    # time this surface names a garment category back to the user conversationally, and that is a
+    # VOICE decision rather than a consequence of this bucket existing. It is Marcus's to make
+    # separately. Note also that a slot route often echoes the term itself (`scarves` -> scarves),
+    # so naming the category needs a rule for when it adds anything at all.
+    # ONE "too" PER REPLY (id 32 ruling 1). "too" marks a clause as an addition to something firmer
+    # that preceded it. Said twice in one message it stops marking anything and starts sounding like
+    # a system enumerating its own state, which is exactly the tone Marcus flagged on the compound
+    # cases. The FIRST clause that follows something firmer earns it; later ones do not.
+    said_too = False
+    if routed := _of(RES_ROUTED, toward):
+        named = _join([_routed_phrase(t, (routes or {}).get(t)) for t in routed])
+        said_too = bool(bits)
+        tail.append(f"I'll find some {named}{' too' if bits else ''}.")
+
     # ONE SENTENCE, BUT THE DIRECTION IS KEPT. A user who said "more X, less Y" where neither
     # resolves should get one honest sentence rather than two identical-sounding hedges — but the
     # two halves must not be merged into a single list, because the away half includes rejections.
@@ -641,18 +1038,24 @@ def _feedback_reply(toward: list[str], away: list[str], resolution: dict[str, st
     # which is the same over-claim in a new place.
     carried_to, carried_away = _of(RES_PROMPT, toward), _of(RES_PROMPT, away)
     if carried_to or carried_away:
+        # EACH HALF CARRIES ITS OWN VERB (id 32 ruling 1). The old shape was "I'll steer {toward X /
+        # away from Y}", one verb governing two prepositional phrases — which is why dropping `steer`
+        # broke the grammar rather than just the register. A human says what they will do to each
+        # side, so each half is now a clause instead of a phrase.
         halves = []
         if carried_to:
-            halves.append(f"toward {_join(carried_to)}")
+            halves.append(f"keep an eye out for {_join(carried_to)}")
         if carried_away:
-            halves.append(f"away from {_join(carried_away)}")
+            halves.append(f"ease off {_join(carried_away)}")
         # "too" only when something firmer preceded it, or the sentence reads as a correction to
         # nothing. Same reason the lead-in below drops ", noted." once a tail exists: "Got it,
         # noted." is the reply for a message that produced NO signal at all, and it stops being
         # true the moment there is something to report.
-        also = " too" if bits else ""
-        plural = "those aren't lanes" if len(carried_to) + len(carried_away) > 1 else "that's not a lane"
-        tail.append(f"I'll steer {_join(halves)}{also}, though {plural} I can pin down yet.")
+        # `routed` counts as something firmer for the same reason `bits` does — it is an unhedged
+        # claim, so a hedge following it is a correction to something.
+        also = " too" if (bits or routed) and not said_too else ""
+        plural = "those aren't things" if len(carried_to) + len(carried_away) > 1 else "that's not something"
+        tail.append(f"I'll {_join(halves)}{also}, though {plural} I can pin to a category yet.")
 
     # BUCKET FOUR — THE HONEST MISS, and it needs its own sentence as of R5 Pass C §22b.
     #
@@ -684,13 +1087,22 @@ def _feedback_reply(toward: list[str], away: list[str], resolution: dict[str, st
     # mechanism call, and the wording stands.
     if missed := _of(RES_NONE, toward):
         verb = "aren't" if len(missed) > 1 else "isn't"
-        tail.append(f"I've noted {_join(missed)}, though that {verb} something I can steer with yet.")
+        tail.append(f"I've noted {_join(missed)}, though that {verb} something I can act on yet.")
 
     if bits:
         lead = f"Got it — {_join(bits)}."
     else:
-        lead = "Got it." if tail else "Got it, noted."
-    return " ".join([lead, *tail])
+        # An adjacency ask alone is not a "noted" — it is a question being answered, so the bare
+        # acknowledgment would be as wrong here as it is over a bucket-four term.
+        lead = "Got it." if (tail or adjacency_bits or budget_bits) else "Got it, noted."
+    return " ".join(
+        [
+            lead,
+            *([f"{_join(adjacency_bits)}."] if adjacency_bits else []),
+            *([f"{_join(budget_bits)[:1].upper()}{_join(budget_bits)[1:]}."] if budget_bits else []),
+            *tail,
+        ]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -849,7 +1261,27 @@ SCORE_HALF_LIFE_DAYS = 56.0
 SCORE_EPSILON = 0.25
 
 
-def decay_score(entry: Any, *, now: Any = None) -> float:
+# R5 Pass E (Marcus, board id 59) — THE CHANNELS THAT DO NOT FADE.
+#
+# "Tag scores decaying makes sense — less rugged is a taste direction that evolves. But 'I don't
+# like Uniqlo' is a brand preference and those are durable." Under the 56-day half-life a -10 decays
+# past the -8 drop threshold in about 18 days: the user rejects a brand four times and it is back in
+# three weeks, which would feel broken.
+#
+# THE MODEL: accumulated brand removal is permanent until the user explicitly reverses it. They
+# disliked their way out, they can talk their way back in. A real stylist stops bringing you Uniqlo
+# after four rejections and does not start again on her own three months later.
+#
+# WHAT THIS COSTS, recorded because it is now the ONLY reversal path and was previously one of two.
+# A brand at -10 climbs +1.0 per card like and ships again above -8, so three likes — symmetrical in
+# COUNT with the three dislikes that removed it, and asymmetrical in WEIGHT (2.7 each down, 1.0 each
+# up). A spoken positive clears it in one. That asymmetry is deliberate (a user saying "I want Uniqlo
+# back" is a stronger signal than a tap) and is said out loud here so a future pass does not read the
+# three-and-three as designed symmetry. Ratified at board id 66, ruling 2b.
+_DECAY_EXEMPT_KINDS: frozenset[str] = frozenset({"brand"})
+
+
+def decay_score(entry: Any, *, now: Any = None, kind: str | None = None) -> float:
     """A score entry's EFFECTIVE value: its stored magnitude, faded by time since the last signal.
 
     Pure and deterministic given (entry, now). Returns 0.0 for a missing entry, a missing timestamp
@@ -868,8 +1300,29 @@ def decay_score(entry: Any, *, now: Any = None) -> float:
         return 0.0
     if not score:
         return 0.0
+    # R5 Pass E — the per-channel permanence split. Returns BEFORE the timestamp is consulted, so a
+    # brand score is the value the ledger stores no matter how old its stamp is.
+    #
+    # THE EPSILON CUTOFF STILL APPLIES (Marcus, board id 66 ruling 2c): decay being off does not
+    # take the noise floor off with it. Without this a -0.2 brand score — the residue of two likes
+    # against a dislike — would persist for the life of the account, and the bucket would only ever
+    # grow. The cutoff lived inside the decay path by accident of where it was written, not because
+    # it is about decay.
+    if kind in _DECAY_EXEMPT_KINDS:
+        return 0.0 if abs(score) < SCORE_EPSILON else score
     ts = entry.get("ts")
-    if not ts or _decay_disabled():
+    # R5 Pass E (E1) — AN EXPLICIT `now` OVERRIDES THE DETERMINISM SWITCH, and the switch's own
+    # docstring is the argument for it. `EURA_MART_DISABLE_SCORE_DECAY` exists because "read-time
+    # decay makes feed output a function of the WALL CLOCK", which is unreproducible in a
+    # 5-runs-averaged protocol. An injected `now` removes the wall clock from the equation — the
+    # same simulated instant yields the same number on every run, forever — so the reason the switch
+    # exists does not apply to a caller that supplied one.
+    #
+    # Without this the seam is inert where it matters most: the flag is set in the working `.env`
+    # (line 70), so a replay would thread a clock through four layers and still read undecayed
+    # scores, which is precisely the confidently-wrong-with-no-tell failure E1 is meant to remove.
+    # A caller that passes no `now` is unaffected and the switch keeps its full force there.
+    if not ts or (now is None and _decay_disabled()):
         return score
     days = _days_since(ts, now=now)
     if days is None:
@@ -1058,6 +1511,167 @@ def _clean_terms(raw: Any) -> list[str]:
     return out
 
 
+def _clean_adjacency_asks(raw: Any) -> list[dict[str, Any]]:
+    """Sanitize the adjacency bucket coming back from persistence (R5 Pass F, F1).
+
+    Sibling of `_clean_terms`, and an external-input boundary for the same reason `load_state`'s
+    comment gives: prod hands this a DB blob, so it defends itself regardless of what wrote the row.
+    A row missing its brand, or carrying an edge this build does not know, is dropped rather than
+    coerced — an ask whose edge cannot be read is a question we can no longer answer, and guessing
+    `lateral` for it would silently answer a different one.
+    """
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for x in raw or []:
+        if not isinstance(x, dict):
+            continue
+        brand = _clean_term(x.get("brand"))
+        edge = str(x.get("edge") or "").strip().lower()
+        if not brand or edge not in _ADJACENCY_EDGES:
+            continue
+        key = f"{brand.lower()}|{edge}"
+        if key in seen:
+            continue
+        seen.add(key)
+        row: dict[str, Any] = {
+            "brand": brand,
+            "edge": edge,
+            "neighbours": _clean_terms(x.get("neighbours")),
+        }
+        # R5 Pass F (F4) — the provenance survives a round-trip through persistence, but only if it
+        # was there to begin with. PRESENT-ONLY, matching `_record_adjacency_resolution`'s rule and
+        # F0a's `route`: a row written before F4 carries no source, and defaulting it to "graph"
+        # here would make an old blob claim a distinction that build never measured. An unknown
+        # value is dropped rather than kept — this is an external-input boundary, and a source the
+        # reply cannot phrase is worse than no source at all (it would pick the unhedged copy).
+        source = str(x.get("source") or "").strip().lower()
+        if source in _ADJACENCY_SOURCES:
+            row["source"] = source
+        # R5 Pass F (F4, board id 66) — the resolution reason and its timing survive persistence,
+        # PRESENT-ONLY like `source`. Without this the report reads the reason on the drop the ask
+        # was made and loses it on every drop after, while the ask itself persists and keeps
+        # rendering — so the line would degrade back to the single string CD could not read.
+        reason = str(x.get("reason") or "").strip()
+        if reason:
+            row["reason"] = reason
+        try:
+            latency = x.get("latency_ms")
+            if latency is not None and not isinstance(latency, bool):
+                row["latency_ms"] = float(latency)
+        except (TypeError, ValueError):
+            pass  # an unreadable timing is dropped, never coerced — same rule as `_clean_ceilings`
+        out.append(row)
+    return out
+
+
+def _clean_ceilings(raw: Any) -> dict[str, float]:
+    """Sanitize the budget bucket coming back from persistence (R5 Pass F, F2).
+
+    Sibling of `_clean_adjacency_asks`, and an external-input boundary for the same reason. A
+    non-numeric or non-positive ceiling is DROPPED rather than coerced: a ceiling that cannot be
+    compared to a price filters nothing while making the report state a cap that never applied,
+    which is the silent-wrong-state class this round keeps finding.
+    """
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for k, v in raw.items():
+        if isinstance(v, bool):
+            continue
+        try:
+            ceiling = float(v)
+        except (TypeError, ValueError):
+            continue
+        if ceiling > 0:
+            out[str(k).strip().lower()] = ceiling
+    return out
+
+
+def resolve_adjacency(brand: str, edge: str) -> list[str]:
+    """A brand and an edge type -> the authored neighbour slugs, or [] if the graph has none.
+
+    THE ONE PLACE THE GRAPH IS WALKED for an adjacency ask. Returns DISPLAY NAMES rather than slugs
+    or records. The only consumer is a brand allowlist interpolated into the generation prompt, and
+    a slug reaches it as "taylor_stitch" — a string no merchant uses and no search matches. The
+    score channel, which is what would want slugs, is deliberately not written by an adjacency ask.
+    Falls back to the slug when a row carries no `full_name`, so a thin record still names something.
+
+    Off-graph seeds return [] and that is a real outcome, not an error: 109 brands are in the graph
+    and a user may name any brand at all. The reply has to be able to say so, which is why this
+    returns a list rather than raising.
+    """
+    from services.fashion.brand_graph import get_brand_graph
+
+    if not brand or edge not in _ADJACENCY_EDGES:
+        return []
+    try:
+        neighbours = get_brand_graph().get_adjacencies(brand, edge=edge)
+    except Exception as e:  # a graph load failure must not take the feedback path down with it
+        logger.warning(f"mart: adjacency lookup failed for {brand!r}/{edge} ({e}); no neighbours")
+        return []
+    return [
+        str(b.get("full_name") or b.get("brand") or "").strip()
+        for b in neighbours
+        if str(b.get("full_name") or b.get("brand") or "").strip()
+    ]
+
+
+def _is_off_graph(brand: str) -> bool:
+    """Does the curated graph know this brand at all, by slug, full name or alias?
+
+    The discriminator F4 turns on, and it is deliberately NARROWER than "the graph returned no
+    neighbours". An ON-graph brand with no authored edges of the asked type is a CURATION gap: its
+    row already carries a founder-authored `tier` and `taste_directions`, which is strictly better
+    evidence than anything a merchant's product titles could infer. Sending that case to the
+    Catalog would answer a question the graph could answer better, and would file an authored lane
+    under `source: catalog`. It keeps today's honest decline; the opportunity is real and is a
+    board item, not a silent widening of this pass.
+    """
+    from services.fashion.brand_graph import get_brand_graph
+
+    try:
+        return get_brand_graph().get_brand(brand) is None
+    except Exception as e:
+        # Fail CLOSED: a graph we cannot read is not evidence that a brand is off-graph, and
+        # guessing "off-graph" would fire a network call on every ask during an outage.
+        logger.warning(f"mart: graph membership check failed for {brand!r} ({e}); treating as on-graph")
+        return False
+
+
+def resolve_adjacency_with_source(brand: str, edge: str) -> tuple[list[str], str, dict[str, Any]]:
+    """A brand and an edge -> (neighbour names, how they were derived, diagnostics).
+
+    THE ONE PLACE THE TWO RESOLVERS ARE ORDERED, and the order is not negotiable: the graph is
+    asked first and the Catalog only answers what the graph could not. Founder-authored adjacency
+    outranks an inferred lane every time, so a brand in the graph never takes the Catalog path.
+
+    Extends the resolver SET rather than restructuring the channel, per board id 25 — same
+    `adjacency_asks` row, same allowlist, same downstream consumer. The row simply gains a `source`
+    so the reply can hedge the inferred half (Marcus, board id 62) and the report can tell the two
+    apart.
+    """
+    neighbours = resolve_adjacency(brand, edge)
+    if neighbours:
+        return neighbours, "graph", {"reason": "graph"}
+
+    import utils.config as _config
+
+    if not getattr(_config, "EURA_MART_F4_CATALOG_ADJACENCY", True):
+        return [], _DEFAULT_SOURCE, {"reason": "f4_disabled"}
+    if not _is_off_graph(brand):
+        # On-graph seed, unauthored edge. See `_is_off_graph` — this is a curation gap and the
+        # honest decline is still the right answer.
+        return [], _DEFAULT_SOURCE, {"reason": "on_graph_unauthored_edge"}
+
+    from services.mart.harness.catalog_adjacency import resolve_adjacency_via_catalog
+
+    names, diag = resolve_adjacency_via_catalog(brand, edge)
+    # The SOURCE stamp follows the ANSWER, not the attempt. A Catalog call that resolved nothing
+    # leaves the row unstamped, so a reply for it takes the plain decline rather than a hedged
+    # sentence about brands it does not have — the hedge qualifies a claim, and there is no claim.
+    return (names, "catalog", diag) if names else ([], _DEFAULT_SOURCE, diag)
+
+
 def _signal_card(payload: dict[str, Any] | None) -> dict[str, Any] | None:
     """The signalled item's renderable record, carried ON the turn (board #6 P18).
 
@@ -1144,6 +1758,11 @@ class Mart:
         # candidate array to measure a liked brand's RANK rather than its bare appearance.
         diagnostics: bool = False,
         vision_fn: Any = None,
+        # R5 Pass E (E1, spec step 34) — THE CLOCK. `decay_score` and `score_for` have taken a
+        # `now` since Step 5; `mart_scores()` did not, and the write side had no seam at all, so
+        # EURA_MART_DISABLE_SCORE_DECAY=1 was the only way to get comparable runs. A callable
+        # returning a tz-aware datetime, used by BOTH halves — see `_clock`.
+        now_fn: Any = None,
     ) -> None:
         self.profile = dict(profile)
         self.looks = list(looks or [])
@@ -1166,6 +1785,7 @@ class Mart:
         self.use_vision = use_vision
         self.diagnostics = diagnostics
         self.vision_fn = vision_fn
+        self.now_fn = now_fn
 
         # --- local sim STATE the signals reshape (persistence-agnostic) -----
         self.toward: dict[str, int] = {}  # affinity (positive + feedback toward), weighted
@@ -1177,6 +1797,33 @@ class Mart:
         # record of something the user said, and it is what promotes a term to `rejected` now that
         # a repetition COUNT no longer does.
         self.eliminated: list[str] = []
+        # R5 Pass F (F1) — brand ADJACENCY asks, resolved. `[{"brand", "edge", "neighbours": [...]}]`.
+        # A SEPARATE BUCKET, not a `toward` entry, and that is the whole mechanism: "who else makes
+        # stuff like Filson" must reach the feed WITHOUT becoming a standing Filson affinity. The
+        # neighbours are stored resolved because the graph read happens once, at the ask; re-walking
+        # it on every `effective_profile` would make a report unattributable to the edge the user
+        # actually asked for if the data changed underneath.
+        #
+        # PERSISTENCE: STANDING. Ruled by Marcus at board id 32 — an adjacency ask holds until the
+        # user says otherwise, with no expiry window for TestFlight. CD had recommended it expire
+        # after one drop, on the argument that a question has a shorter shelf life than a
+        # constraint, and retracted it on the ruling: the original defect was writing the seed to
+        # the WRONG channel (`toward`). This is the correct channel, and persisting a
+        # correctly-shaped signal is not the same problem as persisting a wrongly-shaped one.
+        # If a user reports an adjacency overstaying, add a window then — do not build one now.
+        self.adjacency_asks: list[dict[str, Any]] = []
+        # R5 Pass F (F2) — USER-STATED price ceilings. `{category_or_empty: float}`, where the
+        # empty key is the global ceiling. PER-CATEGORY BECAUSE THE ARCHITECTURE ALREADY IS:
+        # `resolve_budget_ceiling` has resolved per-category since #66 ("boots != tee"), so a
+        # global-only design would have been the one needing new machinery, not this. A global
+        # ask simply writes the empty key and applies to every category.
+        #
+        # PERSISTENCE: STANDING. Ruled by Marcus at board id 32 — a stated ceiling holds until
+        # restated. One qualifier he named and it is NOT built: a ceiling scoped in TIME ("nothing
+        # over a hundred FOR NOW") is not a standing global. The per-category key already handles
+        # the item-scoped case ("nothing over a hundred on jackets"); the time-bounded case has no
+        # mechanism, is deliberately out of scope, and is logged here rather than built.
+        self.budget_ceilings: dict[str, float] = {}
         # R3 Pass E — the CONTINUOUS score ledger, which is what the rerank actually reads.
         # `{target: {"score": float, "ts": iso8601}}`, keyed by resolved brand SLUG / graph taste
         # TAG (never a display string — see `_score_targets`). The integer buckets above are
@@ -1285,6 +1932,17 @@ class Mart:
         # accumulated -10, and `_is_rejected` reads the live score as well as this list, so
         # hydrating one does not silently un-reject a lane.
         self.eliminated = _clean_terms(state.get("eliminated"))
+        # R5 Pass F (F1). Absent on every blob written before this change -> [], the same
+        # absent-key-tolerant idiom `eliminated` and `disliked_keys` established. No migration:
+        # there is nothing to derive an adjacency ask FROM, because no earlier mechanism recorded
+        # one — the ask used to land in `toward` as a plain brand preference and is indistinguishable
+        # there from a real one. Inventing asks out of toward entries would fabricate questions the
+        # user never asked.
+        self.adjacency_asks = _clean_adjacency_asks(state.get("adjacency_asks"))
+        # R5 Pass F (F2). Absent-key tolerant, same idiom. A non-numeric or non-positive value
+        # from a blob is dropped rather than coerced — a ceiling that cannot be compared to a
+        # price is not a ceiling, and admitting one would filter nothing while reporting a cap.
+        self.budget_ceilings = _clean_ceilings(state.get("budget_ceilings"))
         # R3 Pass E — the continuous ledger. ABSENT on any blob written before this change, which
         # is the migration: derive it from the integer buckets at the gesture weight (±1 each,
         # which is exactly what those counts meant) rather than shipping a migration script for a
@@ -1450,23 +2108,70 @@ class Mart:
                         t[:60],
                     )
             return []
-        now = _utc_now_iso()
+        now = self._write_stamp()  # R5 Pass E (E1) — the write half of the clock seam
         for kind, key in targets:
             bucket = self._score_bucket(kind)
             base = 0.0 if assign else float((bucket.get(key) or {}).get("score") or 0.0)
             new = round(base + delta, 4)
             if not assign and delta < 0:
-                new = max(new, min(base, ACCUM_FLOOR))
+                # R5 Pass E (36d) — PER-CHANNEL. `kind` was already in scope here; the floor simply
+                # was not asking which channel it was clamping.
+                new = max(new, min(base, _accum_floor(kind)))
             bucket[key] = {"score": max(SCORE_FLOOR, new), "ts": now}
         return targets
 
+    def _clock(self) -> Any:
+        """This Mart's notion of NOW, or None for wall clock — R5 Pass E (E1).
+
+        ON THE INSTANCE, NOT ONLY ON THE PARAMETER, and that is the part that makes a replay
+        trustworthy rather than merely possible. `effective_profile` reads scores through
+        `mart_scores()` AND through `mart_signals()` -> `_withdrawn` -> `score_for`. Threading `now`
+        only into the first would make ONE call decay two ways — half at simulated time, half at
+        wall clock — and produce a confidently wrong number with no tell. That is the silent-failure
+        class this round has hit repeatedly, so the clock is a property of the Mart and every
+        read-time consumer inside it asks the same question.
+
+        Returns None when unset, which is exactly what `decay_score` already means by "no now given",
+        so an unconfigured Mart is byte-identical to before.
+        """
+        return self.now_fn() if self.now_fn else None
+
+    def _resolve_now(self, now: Any) -> Any:
+        """Resolve the instant a read should use — R5 Pass E (E1), board id 48 item 2a.
+
+        FORBIDS THE CONFLICT rather than documenting a precedence order. CD's argument is the right
+        one: once the object has a clock, a caller disagreeing with it is a bug and not a feature.
+        An instance clocked at +42 with a call passing +90 would read two instants in one chain,
+        which is the same split-clock hazard the instance clock was introduced to eliminate between
+        `mart_scores` and `_withdrawn` — reintroduced one level up.
+
+        A LOUD FAILURE, because the quiet version of this defect is the one this round keeps
+        finding. Nothing in production passes `now` to any of these methods and no driver sets
+        `now_fn` today, so this can only fire on a replay that contradicts itself.
+        """
+        if now is not None and self.now_fn is not None:
+            raise ValueError(
+                "Mart has a now_fn and an explicit now was passed — two clocks in one read. "
+                "Advance the Mart's clock instead of overriding it per call."
+            )
+        return now if now is not None else self._clock()
+
+    def _write_stamp(self) -> str:
+        """The ISO stamp a score write records. The write half of the same seam — `_days_since` needs
+        a datetime and a stored `ts` needs a string, so the conversion lives here rather than making
+        every caller remember which side it is on."""
+        dt = self._clock()
+        return dt.isoformat() if dt is not None else _utc_now_iso()
+
     def score_for(self, kind: str, key: str, *, now: Any = None) -> float:
         """Read one target's DECAYED score. The read seam."""
-        return decay_score(self._score_bucket(kind).get(str(key).strip().lower()), now=now)
+        return decay_score(
+            self._score_bucket(kind).get(str(key).strip().lower()), now=self._resolve_now(now), kind=kind
+        )
 
     # -- state projection ---------------------------------------------------
 
-    def effective_profile(self) -> dict[str, Any]:
+    def effective_profile(self, *, now: Any = None) -> dict[str, Any]:
         """The base persona profile with the nudge ledger PROJECTED on top — the feed
         regen's input. CONSERVATIVE (CD #195/#200): `toward` -> preference; `away` is a
         soft "less X" lean until seen PROMOTE_THRESHOLD times, then a hard rejection; a
@@ -1499,6 +2204,42 @@ class Mart:
             if count >= INTEREST_THRESHOLD and not self._withdrawn(term):
                 _toward(term)
 
+        # R5 Pass F (F1) — THE ADJACENCY BRANDS REACH THE GENERATOR, and they reach it as an
+        # ALLOWLIST rather than as taste. OBSERVED, Pass C probe on Cole: "who else makes stuff like
+        # Filson" served a Filson cap on the next drop, because the only channel the ask could reach
+        # was the one that says "more of this brand". The five authored neighbours were unreachable.
+        #
+        # WHY `adjacency_brands` AND NOT `preferences`. A preference string is taste language the
+        # generation prompt blends with everything else; a neighbour set is a bounded list of brand
+        # names that answer one question the user asked. Folding them into `preferences` would make
+        # "who else is like Filson" indistinguishable, one drop later, from "I love Patagonia,
+        # Taylor Stitch, Red Wing and Timberland" — four standing affinities the user never stated.
+        # That is the same over-claim as writing the seed to `toward`, one hop downstream.
+        #
+        # THE SEED IS NEVER IN THE ALLOWLIST. `who else` excludes the brand asked about; a list
+        # containing Filson is how the observed defect would come back through the new channel.
+        adjacency_brands: list[str] = []
+        for ask in self.adjacency_asks:
+            seed = str(ask.get("brand") or "").strip().lower()
+            for n in ask.get("neighbours") or []:
+                if str(n).strip().lower() != seed:
+                    adjacency_brands.append(str(n))
+        if adjacency_brands:
+            prof["adjacency_brands"] = _dedup(adjacency_brands)
+        if self.adjacency_asks:
+            # R5 Pass F (F5) — THE PROVENANCE, carried separately from the allowlist because the two
+            # answer different questions. `adjacency_brands` is the flat, seed-excluded list the
+            # generation prompt consumes; this is the structure the REPORT needs — which seed, which
+            # edge, what the graph returned. OBSERVED at board id 36: the first live F1 probe served
+            # two brands from Filson's lateral set and criterion 2 could not be filed, because both
+            # were also in the persona's existing lane and nothing on the report could separate
+            # "the mechanism worked" from "the lane pool produced them unaided".
+            prof["adjacency_asks"] = [dict(a) for a in self.adjacency_asks]
+        # R5 Pass F (F2) — the user-stated ceilings reach the generator, where
+        # `resolve_budget_ceiling`'s per-category machinery has been waiting for a number it could
+        # never be given. Absent-key, so a profile with no stated ceiling is byte-identical.
+        if self.budget_ceilings:
+            prof["budget_ceilings"] = dict(self.budget_ceilings)
         prof["preferences"] = _dedup(prefs)
         prof["rejections"] = _dedup(rej)
         if color_prefs:
@@ -1517,7 +2258,7 @@ class Mart:
         prof["mart_signals"] = self.mart_signals()
         # R3 Pass E — the continuous ledger, carried alongside the list-shaped signals. This is what
         # the post-fetch rerank actually sorts on; `mart_signals` remains the prompt + look channel.
-        prof["mart_scores"] = self.mart_scores()
+        prof["mart_scores"] = self.mart_scores(now=now)  # R5 Pass E (E1)
         return prof
 
     def mart_signals(self) -> dict[str, list[str]]:
@@ -1569,7 +2310,7 @@ class Mart:
             "drop_exact": _dedup(declared),
         }
 
-    def mart_scores(self) -> dict[str, dict[str, float]]:
+    def mart_scores(self, *, now: Any = None) -> dict[str, dict[str, float]]:
         """The CONTINUOUS ledger as the rerank contract (R3 Pass E) — `{"brand": {...}, "tag": {...}}`.
 
         A SEPARATE channel from `mart_signals()` rather than two more keys on it, for a reason the
@@ -1591,10 +2332,11 @@ class Mart:
         spreads or compares this dict (`looks_resolver`, the frozen arms, `feed._spec_scores`) sees
         a byte-identical two-key shape until a category signal actually exists.
         """
-        cat = {k: s for k, v in self.cat_scores.items() if (s := decay_score(v))}
+        at = self._resolve_now(now)  # R5 Pass E (E1): one clock per read — see `_resolve_now`
+        cat = {k: s for k, v in self.cat_scores.items() if (s := decay_score(v, now=at, kind="cat"))}
         return {
-            "brand": {k: s for k, v in self.brand_scores.items() if (s := decay_score(v))},
-            "tag": {k: s for k, v in self.tag_scores.items() if (s := decay_score(v))},
+            "brand": {k: s for k, v in self.brand_scores.items() if (s := decay_score(v, now=at, kind="brand"))},
+            "tag": {k: s for k, v in self.tag_scores.items() if (s := decay_score(v, now=at, kind="tag"))},
             **({"cat": cat} if cat else {}),
         }
 
@@ -1717,7 +2459,7 @@ class Mart:
         out: dict[str, float] = {}
         for kind, bucket in (("brand", self.brand_scores), ("tag", self.tag_scores), ("cat", self.cat_scores)):
             for key, entry in bucket.items():
-                score = decay_score(entry)
+                score = decay_score(entry, now=self._clock(), kind=kind)
                 if score < 0:
                     out[f"{kind}:{key}"] = score
         return dict(sorted(out.items(), key=lambda kv: kv[1]))
@@ -1775,6 +2517,11 @@ class Mart:
                 "hard_rejections": list(self.hard_rejections),
                 "interest": dict(self.interest),
                 "eliminated": list(self.eliminated),
+                # R5 Pass F (F1) — see `adjacency_asks` in __init__ for why this is its own bucket
+                # rather than a `toward` entry, and for the open persistence ruling.
+                "adjacency_asks": [dict(a) for a in self.adjacency_asks],
+                # R5 Pass F (F2) — see `budget_ceilings` in __init__ for the open persistence ruling.
+                "budget_ceilings": dict(self.budget_ceilings),
                 # R3 Pass E — the continuous ledger. Written alongside the integer buckets for one
                 # release; `load_state` derives them from toward/away when absent, so a blob
                 # written before this change hydrates without a migration script.
@@ -2186,7 +2933,20 @@ class Mart:
         res = classify_directions({"toward": [t]}).get(t) or {}
         if res.get("class") == "color":
             return RES_COLOR
-        return RES_PROMPT if res.get("counted") else RES_NONE
+        # R5 Pass F (F0). THE MIRROR OF THE PASS B OVER-CLAIM, and the answer was already on the
+        # wire. `classify_directions` returns `route` on the same dict this line has always read
+        # `counted` off; the routing outcome has been in hand here since Pass C §22b and was
+        # discarded. So bucket 3 said "that's not a lane I can pin down yet" over `scarves`, which
+        # had pinned down the scarves slot — an UNDER-claim, said in the voice of an honest hedge.
+        #
+        # For an unresolved term `route != ROUTE_NONE` IS `counted` (need_generator §22b defines it
+        # that way), so this splits an existing bucket on a value it already agreed with rather
+        # than introducing a second opinion about where a term went.
+        if res.get("counted"):
+            from services.mart.harness.need_generator import ROUTE_NONE
+
+            return RES_PROMPT if res.get("route", ROUTE_NONE) == ROUTE_NONE else RES_ROUTED
+        return RES_NONE
 
     # -- signal intake (the four signals, CD #200) --------------------------
 
@@ -2264,11 +3024,84 @@ class Mart:
             # A typed SPECIFIC negative is the existing "immediate avoid" bucket — explicit
             # language, not an accumulated lean — so it takes the elimination level by ASSIGNMENT.
             resolution[t] = self._resolution(t, self._score(t, W_ELIMINATION, assign=True), toward=False)
+        # R5 Pass F (F1) — the adjacency asks. Recorded AFTER the three direction loops and
+        # deliberately outside them: an adjacency ask writes no score and moves no lane, so it must
+        # not touch `_score`, `_bump`, or `resolution`. It is a question, and the ledger records
+        # that the question was asked and what the graph answered.
+        adjacency: list[dict[str, Any]] = []
+        for ask in fb.adjacent:
+            # R5 Pass F (F4) — graph first, Catalog for the off-graph remainder. See
+            # `resolve_adjacency_with_source` for why that order is fixed.
+            neighbours, source, adj_diag = resolve_adjacency_with_source(ask["brand"], ask["edge"])
+            row = {"brand": ask["brand"], "edge": ask["edge"], "neighbours": neighbours}
+            if neighbours and source in _ADJACENCY_SOURCES:
+                # PRESENT-ONLY, and only on an answered ask. An unanswered row carrying
+                # `source: graph` would report a resolver that ran and found nothing as though it
+                # had authored the emptiness.
+                row["source"] = source
+            # R5 Pass F (F4, board id 66) — THE REASON RIDES THE ROW, because logging it was not
+            # enough. CD's F4 probe could not be filed: the report rendered one string,
+            # "✗ NO NEIGHBOURS", for nine distinct failure paths, and four of them are different
+            # findings with different owners — `f4_disabled`/`client_unconfigured` means F4 never
+            # ran and the probe tested nothing, `no_products` is a Shopify coverage fact, `no_lane`
+            # is a gap in OUR lexicons, `no_candidates` is a curation gap.
+            #
+            # I wrote at id 63 that the resolution "logs it". It did. The report reads the PROFILE,
+            # not the log, so the value stopped one layer short of where it was needed — the exact
+            # shape this round has now found seven times, committed by the person who wrote the
+            # rule about it.
+            if adj_diag.get("reason"):
+                row["reason"] = str(adj_diag["reason"])
+            if adj_diag.get("latency_ms") is not None:
+                # PRESENT-ONLY, so a graph-resolved row carries no timing. The graph lookup is
+                # in-memory and a number next to it would invite comparison with a network call.
+                # On a persisted row this is the latency of the resolution WHEN IT HAPPENED, which
+                # is the right reading: an ask is resolved once and then rides subsequent drops.
+                row["latency_ms"] = float(adj_diag["latency_ms"])
+            adjacency.append(row)
+            if source == "catalog":
+                # The latency question board id 34 could not settle on paper, answered by the
+                # mechanism's own first arc rather than by a bespoke timing probe.
+                logger.info(
+                    "mart: adjacency ask %r/%s resolved via CATALOG in %sms — %d neighbour(s), lane=%s",
+                    ask["brand"],
+                    ask["edge"],
+                    adj_diag.get("latency_ms"),
+                    len(neighbours),
+                    (adj_diag.get("lane") or {}).get("directions"),
+                )
+            if not neighbours:
+                # The honest miss on this channel. It used to name two possible causes in prose
+                # because it could not tell them apart; F4's resolver returns the reason, so the
+                # line now RECORDS which one happened. The distinctions are all different facts:
+                # an on-graph seed with no authored edge is a curation gap, `no_products` is a
+                # Shopify coverage fact, `no_lane` is a gap in our own lexicons, and
+                # `no_candidates` means the lane read fine and the graph had nothing on it.
+                logger.info(
+                    "mart: adjacency ask %r/%s resolved to no neighbours — reason=%s",
+                    ask["brand"],
+                    ask["edge"],
+                    adj_diag.get("reason"),
+                )
+            self.adjacency_asks = [
+                a
+                for a in self.adjacency_asks
+                if not (a["brand"].lower() == row["brand"].lower() and a["edge"] == row["edge"])
+            ]
+            self.adjacency_asks.append(row)
+        # R5 Pass F (F2) — the stated ceilings. Like the adjacency asks, these write no score and
+        # move no lane: a price ceiling is a CONSTRAINT, not a taste, and routing it through the
+        # taste ledger is precisely the defect (the literal string "nothing over 100 dollars" sat
+        # in the rejection bucket enforcing nothing).
+        for b in fb.budget:
+            self.budget_ceilings[b["category"]] = b["ceiling"]
         # The ledger is now written. Arm the guard HERE, before the rebuild, not after it — the
         # rebuild is the part that fails (it is the only part that calls out to Anthropic), and a
         # guard armed after it would miss the exact retry it exists to catch.
         self._last_feedback = message
-        reply = _feedback_reply(fb.toward, fb.away + fb.target_negative, resolution)
+        reply = _feedback_reply(
+            fb.toward, fb.away + fb.target_negative, resolution, adjacency=adjacency, budget=fb.budget
+        )
         return await self._commit_turn(
             {"turn": self.turn, "kind": "feedback", "message": message, "reply": reply}, regen_now=regen_now
         )
@@ -2389,18 +3222,36 @@ class Mart:
             # revisit if it ever does.
             #
             # R3 Pass E §7/§9 changes ONE half of this and CD reconciled it explicitly: a card
-            # dislike now also writes -W_GESTURE to the BRAND SCORE. D3 still holds because D3
-            # forbids a brand-level BLOCK, and a score delta is not a block — one tap is -1 against
-            # a -8 drop threshold, so eight independent dislikes are needed before a brand stops
-            # shipping, and any positive lifts it straight back. The integer `away` bucket is
-            # deliberately NOT written here: that bucket is the legacy prompt channel, where a
-            # single tap would promote to a hard AVOID line at PROMOTE_THRESHOLD=2.
+            # dislike also writes to the BRAND SCORE. D3 still holds because D3 forbids a
+            # brand-level BLOCK, and a score delta is not a block — the predicate is recomputed
+            # from the live score on every drop and any positive lifts the brand straight back.
+            #
+            # R5 PASS E (36d) — THE ARITHMETIC IN THIS COMMENT WAS REWRITTEN, NOT DELETED, because
+            # it is the D3 argument and a stale one is exactly what a future pass reads as a
+            # ratified constraint. It used to say "one tap is -1 against a -8 drop threshold, so
+            # eight independent dislikes are needed before a brand stops shipping". At
+            # W_BRAND_DISLIKE it is THREE, by Marcus's ruling.
+            #
+            # D3 IS STILL SATISFIED AND MORE DELIBERATELY THAN BEFORE. It used to hold by accident
+            # of the weight being small; it now holds by design of the band — Marcus ruled that 1-2
+            # dislikes produce no visible suppression ("ranked lower but eligible"), so the "said no
+            # to one Nike tee, never shown Nike again" failure is still structurally impossible. The
+            # difference is that eight taps used to be the accidental cost of removal and three is
+            # now the intended one.
+            #
+            # The integer `away` bucket is deliberately NOT written here: that bucket is the legacy
+            # prompt channel, where a single tap would promote to a hard AVOID line at
+            # PROMOTE_THRESHOLD=2.
             if _kind == "item" and self._add_disliked(payload):
                 for t in terms:
                     # `brand_only`: the comment above says this writes "the BRAND SCORE", and until
                     # CD board id 28 it silently did not — an off-graph brand fell through to a lane.
                     # Marcus's Magellan Outdoors chukka moved `tag:outdoor` a full point off one tap.
-                    self._score(t, -W_GESTURE, brand_only=True)
+                    #
+                    # `brand_only` is also what keeps W_BRAND_DISLIKE off the tag channel: the
+                    # weight is a statement about a BRAND, and a term that resolves to a lane
+                    # instead no-ops here rather than dialling a whole direction down by 2.7.
+                    self._score(t, -W_BRAND_DISLIKE, brand_only=True)
                 reply = "Got it — I won't show that one again."
             elif _kind == "item":
                 self._note_unpinnable(payload)

@@ -291,6 +291,28 @@ def _parse_taste(taste_identity: str) -> set[str]:
     return tags
 
 
+# R5 PASS F (symptom 1). Board id 41 measured the allowlist reaching the generation PROMPT and
+# never binding retrieval: across two personas and eight allowlist slots, the only neighbours that
+# arrived were ones the persona's lane was already serving, and the drop degraded because the prompt
+# widened the query without widening the constraint.
+#
+# THE BONUS IS THE SAME SHAPE AS THE OTHER THREE SIGNALS and lands on the same `fit` scale, because
+# `select_brands`' own docstring says membership in the returned list is the only lever that reaches
+# the search. A brand in the allowlist is already ELIGIBLE — it is a graph brand — it is simply not
+# PREFERRED, since ranking is taste-fit only and a lateral neighbour carries no taste signal the
+# ranker can see.
+#
+# W_DIRECTION-SIZED, matching `_toward_verdict` and `_category_verdict`, so a stated adjacency is
+# worth about what a stated direction is worth and the three compete rather than one dominating.
+def _adjacency_verdict(slug: str, allowlist: set[str], *, default_score: float) -> float:
+    """The bonus a brand earns for being an answer to "who else makes things like X" — or 0.0.
+
+    Membership, not similarity. The graph already decided these brands are adjacent; this function
+    only decides whether that decision reaches the OR-filter.
+    """
+    return default_score if slug and slug in allowlist else 0.0
+
+
 def _away_verdict(
     dirs: set[str],
     away_tags: set[str],
@@ -344,6 +366,46 @@ def _away_verdict(
     if worst >= 0.0:
         return "keep", 0.0
     return ("drop" if worst <= drop_at else "demote"), abs(worst)
+
+
+def _brand_verdict(slug: str, brand_scores: dict[str, float], *, drop_at: float) -> tuple[str, float]:
+    """How the BRAND ledger treats one candidate: ("keep" | "drop", score magnitude).
+
+    R5 PASS E (symptom 2, Marcus's 36a ruling). `select_brands` read `mart_scores["tag"]` and
+    `["cat"]` and never `["brand"]`. Its only removal predicates were a rejection-lexicon hit on the
+    name or an eliminate-band TAG score, so a brand the user had dialled down four times sat in the
+    OR-filter at full strength and what eventually removed it was the engine's POST-FETCH exclude —
+    after the search had already spent a slot on it.
+
+    Marcus, board id 59: "A user who dislikes a brand four times has given a clearer signal than
+    someone who checked a box once at onboarding. The current system weights the onboarding checkbox
+    at more than double. That is backwards." This is the seam where that stops being true.
+
+    THE STRUCTURAL MIRROR OF `_away_verdict`, minus the tag intersection: the slug IS the key, so
+    there is no set to match and no max-over-matched-tags to take. Everything else is deliberately
+    identical — the score is read SIGNED so a later positive ends the demote rather than leaving it
+    to outlive its correction, and the drop is a threshold on a live value rather than a latch.
+
+    NO DEFAULT PENALTY, and that is the one asymmetry with `_away_verdict`. That function falls back
+    to `default_penalty` because a plain profile carries `away` as a bare list with no ledger behind
+    it — an unmagnitude'd term that still means something. There is no such thing as an unmagnitude'd
+    brand score: absence here means the user has never reacted to this brand, which is not evidence
+    of anything. A default would invent a verdict for every brand in the graph.
+
+    NO DEMOTE BAND, and its absence is the ruling (Marcus, board id 71/74). This returned a third
+    state until the first curve attempt, and it was the wrong shape for this layer: the gate is a
+    membership filter, so a fit penalty here is invisible on a thin lane and total on a deep one and
+    is never the "ranked lower but eligible" the ruling asks for. See `BRAND_GATE_AT`. The soft band
+    lives at `engine._candidate_score`, post-fetch, where ranking actually means something — so a
+    brand above the threshold is returned UNTOUCHED here and ranked down there.
+
+    The dead branch was REMOVED rather than left unreachable, per CD: a half-live verdict is a trap
+    for the next pass.
+    """
+    score = brand_scores.get(str(slug or "").strip().lower())
+    if score is None or score > drop_at:
+        return "keep", 0.0
+    return "drop", abs(score)
 
 
 def _toward_verdict(
@@ -681,7 +743,7 @@ def select_brands(
     # changes. `SCORE_DROP_AT` / `W_DIRECTION` are imported lazily, the idiom this module already
     # uses for `canonical_categories`, so brand_gate keeps its small import graph and the two
     # constants stay single-sourced rather than becoming a third literal copy.
-    from services.mart.harness.mart import SCORE_DROP_AT, W_DIRECTION
+    from services.mart.harness.mart import BRAND_GATE_AT, SCORE_DROP_AT, W_DIRECTION
 
     _tag_scores = {
         str(k).strip().lower(): float(v)
@@ -695,6 +757,24 @@ def select_brands(
         str(k).strip().lower(): float(v)
         for k, v in ((spec.user_context or {}).get("mart_scores") or {}).get("cat", {}).items()
     }
+    # R5 PASS E (symptom 2) — THE BRAND CHANNEL, which this function has never read. Same
+    # present-only shape as the two above: a profile that has never reacted to a brand yields {},
+    # `_brand_verdict` returns "keep" for every candidate, and the gate's output is byte-identical.
+    _brand_scores = {
+        str(k).strip().lower(): float(v)
+        for k, v in ((spec.user_context or {}).get("mart_scores") or {}).get("brand", {}).items()
+    }
+    # R5 PASS F (symptom 1) — the adjacency allowlist, resolved to SLUGS for comparison against the
+    # graph's own keys. `resolve_adjacency` hands back display names because its other consumer is a
+    # prompt; the gate keys on slugs, so the conversion happens here at the LOOKUP rather than at
+    # storage — the Pass B do-not-regress rule, applied one more time.
+    from services.fashion.brand_graph import brand_slug  # lazy, same idiom as SCORE_DROP_AT above
+
+    _adjacency: set[str] = set()
+    for _b in (spec.user_context or {}).get("adjacency_brands") or []:
+        _s = brand_slug(str(_b)) or str(_b).strip().lower()
+        if _s:
+            _adjacency.add(_s)
     # Lexicon-resolved brand SLUGS — the concrete brands an abstract term ("fast fashion") actually
     # means. This is the pre-query half of the fix: a rejected brand never enters the OR-filter, so
     # it is never searched for. The post-fetch half (engine._apply_taste_sourcing) catches merchants
@@ -748,6 +828,16 @@ def select_brands(
         # rendered and the `lane_zeroed` name P-D1 killed.
         "eliminated_by_rejection": [],  # lexicon-named, or an `eliminate`-band tag score
         "demoted_by_rejection": [],  # {brand, penalty} — sunk in the ranking, still in the pool
+        # R5 Pass E (symptom 2) — the BRAND ledger's own two outcomes, kept separate from the two
+        # above rather than merged into them. A lane demote and a brand demote are different facts
+        # about different objects: one says "less of this direction", the other says "not this
+        # house". Merging them would make the accumulation curve unreadable off the report, which
+        # is the measurement the fresh 36d validation depends on.
+        "eliminated_by_brand_score": [],  # {brand, score} — accumulation reached BRAND_GATE_AT
+        # The THIRD STATE (board id 74): a negative brand score the gate deliberately ignored. Not
+        # "demoted" — the gate does nothing to it at all — and naming it so would be a lie the
+        # report would then repeat. The ranking effect is real and happens post-fetch.
+        "below_brand_gate": [],  # {brand, score} — seen, under the threshold, untouched here
         # R4 Pass B (B3) — the POSITIVE mirror of `demoted_by_rejection`. Without it a toward term
         # that steered nothing would be indistinguishable from one that was never read, which is
         # Problem 7's failure shape reproduced on the lane this pass exists to open.
@@ -755,6 +845,12 @@ def select_brands(
         # R4 Pass D (D1) — same reason, one axis over: a category affinity that lifted nothing has
         # to be distinguishable from one that was never read.
         "promoted_by_category": [],  # {brand, bonus, on} — lifted by the category affinity ledger
+        # R5 PASS F (symptom 1). Carries `fit_without` as well as the bonus, because the acceptance
+        # criterion agreed at board id 50 is an ATTRIBUTION test, not an outcome one: a served brand
+        # must appear here AND its fit without the bonus must have placed it outside `max_brands`.
+        # Recording only the bonus would leave the counterfactual unreadable, and the criterion
+        # would degrade back to "a lateral brand appeared", which id 41 proved satisfiable by luck.
+        "promoted_by_adjacency": [],  # {brand, bonus, fit_without}
         # And the positive mirror of `rejection_resolution`. `need_generator._record_taste_resolution`
         # already WARNs on an unresolved toward term, but that log lives one layer up and never
         # reaches the artifact the acceptance run reads. `resolved: false` here is "the user stated
@@ -821,6 +917,13 @@ def select_brands(
         _verdict, _penalty = _away_verdict(
             dirs, away_tags, _tag_scores, drop_at=SCORE_DROP_AT, default_penalty=W_DIRECTION
         )
+        # R5 Pass E (symptom 2) — the brand ledger's verdict, computed beside the lane's. Gated at
+        # BRAND_GATE_AT, which is a DIFFERENT constant from the lane's `drop_at` even though the two
+        # hold the same value today — see its comment for why that identity is a decision.
+        _bverdict, _bpenalty = _brand_verdict(str(_slug or ""), _brand_scores, drop_at=BRAND_GATE_AT)
+        if _bverdict == "drop":
+            debug["eliminated_by_brand_score"].append({"brand": _slug, "score": round(-_bpenalty, 3)})
+            continue
         if _slug in _rejected_slugs or _verdict == "drop":
             # REMOVED from the pool. After R3 Pass G only two things reach here: the lexicon named
             # this brand outright, or an away tag's score crossed the drop threshold — the
@@ -845,6 +948,27 @@ def select_brands(
             for _term, _res in debug["rejection_resolution"].items():
                 if _term in _away_set and (dirs & _term_tags[_term]):
                     _res["brands_demoted"].append(_slug)
+        # R5 Pass E (board id 74) — A BRAND BELOW THE GATE THRESHOLD IS RECORDED AND NOT TOUCHED.
+        # This is the THIRD STATE and the one Marcus's 1-2 band is made of: the user has reacted to
+        # this brand, the gate can see it, and the gate deliberately does nothing. It reaches `fit`
+        # nowhere; the ranking effect happens post-fetch at `_candidate_score`.
+        #
+        # Recorded because an unrecorded third state is indistinguishable from the channel not
+        # running, which is the single easiest misreading on this report — it is what cost the first
+        # curve attempt.
+        # ONE key expression, read once. The test and the lookup used to derive it differently
+        # (`str(_slug or "")` vs `str(_slug)`), which is a latent KeyError on a None slug — harmless
+        # today only because the guard's `.get` returns 0.0 for the empty key and short-circuits.
+        # A hot loop is the wrong place to leave that standing.
+        _bkey = str(_slug or "").strip().lower()
+        if _bverdict == "keep" and _brand_scores.get(_bkey, 0.0) < 0:
+            debug["below_brand_gate"].append({"brand": _slug, "score": round(_brand_scores[_bkey], 3)})
+        # THE SUPPRESSION PREDICATE. CD ruling 2d asked whether a brand demote needs to join it; with
+        # the threshold at BRAND_GATE_AT there is no brand demote left to join — a brand is either
+        # dropped outright or untouched — so it stays the lane's verdict alone and no second
+        # predicate is needed. Kept as a named local because that reasoning is worth reading once
+        # rather than re-deriving at each of the three bonus sites below.
+        _demoted = _verdict == "demote"
         # R4 Pass B (B3) — the positive lane lifts fit, on the SAME scale the away penalty subtracts
         # from, so the two compete rather than one silently dominating.
         #
@@ -859,8 +983,10 @@ def select_brands(
         # outerwear, no demoted brand reaches the top `max_brands` under either policy, so
         # suppressing changes no shipped output today. It is a safety property against the
         # cancellation class, not a behavioural win, and it should not be credited as one.
-        elif toward_tags and (
-            _bonus := _toward_verdict(dirs, toward_tags, _tag_scores, idf, default_score=W_DIRECTION)
+        if (
+            not _demoted
+            and toward_tags
+            and (_bonus := _toward_verdict(dirs, toward_tags, _tag_scores, idf, default_score=W_DIRECTION))
         ):
             fit += _bonus
             debug["promoted_by_direction"].append({"brand": _slug, "bonus": round(_bonus, 3)})
@@ -875,7 +1001,19 @@ def select_brands(
         # dialled down. It is a SEPARATE `if` rather than another `elif`, because a category
         # affinity and a toward lane are independent evidence and a brand may legitimately earn
         # both — chaining them would make the weaker signal silently cancel the stronger one.
-        if _verdict != "demote" and _cat_scores:
+        # R5 PASS F (symptom 1). SEPARATE `if` rather than another `elif`, for the reason the
+        # category block states: an adjacency answer and a toward lane are independent evidence and
+        # a brand may legitimately earn both — chaining them would let the weaker silently cancel
+        # the stronger. SUPPRESSED ON A DEMOTED BRAND for the reason the other two are: asking who
+        # else is like Filson is not consent to re-admit a brand the user has dialled down.
+        if not _demoted and _adjacency:
+            _abonus = _adjacency_verdict(str(_slug or ""), _adjacency, default_score=W_DIRECTION)
+            if _abonus:
+                debug["promoted_by_adjacency"].append(
+                    {"brand": _slug, "bonus": round(_abonus, 3), "fit_without": round(fit, 3)}
+                )
+                fit += _abonus
+        if not _demoted and _cat_scores:
             _cbonus, _con = _category_verdict(best, _cat_scores, graph_cat, default_score=W_DIRECTION)
             if _cbonus:
                 fit += _cbonus

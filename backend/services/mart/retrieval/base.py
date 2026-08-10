@@ -58,6 +58,7 @@ PRODUCT_FIELDS: tuple[str, ...] = (
     "engine",
     "seller_domain",
     "need_category",
+    "catalog_tier",
 )
 
 ENGINE_SERPAPI = "serpapi"
@@ -107,4 +108,13 @@ def blank_product(engine: str) -> dict[str, Any]:
         "engine": engine,
         "seller_domain": "",
         "need_category": None,
+        # R5 Pass E (Marcus, board id 74) — WHICH CATALOG TIER SERVED THIS ROW. 1 = the GID-gated
+        # call, where the seller is structurally the brand; 2 = the ungated call across 2M+
+        # merchants, where it is whoever happens to stock the item. `resolve_brand`'s Catalog
+        # exemption is only true of tier 1 and this is the field that says so.
+        #
+        # A FIELD RATHER THAN AN INFERENCE, per CD: "an inference about which tier served a row is
+        # exactly the kind of thing that will be wrong six months from now with nothing to catch
+        # it." None on every SerpAPI row and on any caller that does not say.
+        "catalog_tier": None,
     }

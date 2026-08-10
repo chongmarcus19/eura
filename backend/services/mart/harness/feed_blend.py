@@ -887,6 +887,8 @@ async def build_blended_feed(
             # look resolved its roles with empty brand/tag scores, so an eliminated brand could
             # still ship as a look piece while the standalone half of the same drop dropped it.
             mart_scores=profile.get("mart_scores") or {},
+            # R5 Pass F (4b) — the stated ceiling reaches the look half, same door.
+            budget_ceilings=profile.get("budget_ceilings") or {},
             # R5 Pass D (31a): and so does the NEGATIVE rotation channel, which is the last of the
             # three that only reached the standalone half. `exclude` carries TERMINAL excludes only
             # — the neutral no-repeat window is filtered out below, because looks are never windowed
@@ -1048,6 +1050,9 @@ async def build_blended_feed(
     # `ledger["feed"]` is what prod persists to `users.mart_state`.
     if needgen_trace.get("taste_resolution"):
         blend["taste_resolution"] = needgen_trace["taste_resolution"]
+    # R5 Pass F (F5) — same present-only treatment, same reason.
+    if needgen_trace.get("adjacency_resolution"):
+        blend["adjacency_resolution"] = needgen_trace["adjacency_resolution"]
     blend["origins"] = {
         "looks": blend["looks_included"],
         **{

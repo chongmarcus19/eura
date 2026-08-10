@@ -156,6 +156,7 @@ def role_to_spec(
     color: str | None = None,
     mart_signals: dict[str, Any] | None = None,
     mart_scores: dict[str, Any] | None = None,
+    budget_ceilings: dict[str, Any] | None = None,
 ) -> ProductSpec:
     """Turn one Look role into a vouched ProductSpec the existing engine resolves.
 
@@ -180,6 +181,16 @@ def role_to_spec(
     # standalone half of the same drop correctly dropped it.
     if mart_scores:
         user_context["mart_scores"] = mart_scores
+    # R5 PASS F (4b) — THE USER'S STATED CEILING REACHES THE LOOK HALF. Same door, same reason as
+    # `mart_scores` two lines up: a Need has carried the ceiling since F2 and a look role never did,
+    # so the look path resolved its ceiling from the GRAPH alone and a stated number never reached it.
+    #
+    # OBSERVED, CD's F2 probe on Cole: "nothing over $100" and the look stayed byte-identical across
+    # all three drops — Filson Cruiser $279.30, permanently, at 2.8x the stated ceiling. That is a
+    # regression I introduced in F2, which applied the ceiling inside `need_generator.generate_needs`
+    # and nowhere else. It is not an unfinished mechanism; it is a half-finished one.
+    if budget_ceilings:
+        user_context["budget_ceilings"] = budget_ceilings
     spec = ProductSpec(
         spec_id=f"{look.look_id}__{role.slot}_{role.canonical_category}",
         query=query,
@@ -225,6 +236,18 @@ def role_to_spec(
     from services.mart.harness.engine import _safe_graph
 
     cap = resolve_budget_ceiling(spec, graph=_safe_graph())
+    # R5 PASS F (4b) — the user's own number, applied on the same terms the feed half applies it:
+    # the TIGHTER of the two wins, because a ceiling is not a target. `_user_ceiling` reads the
+    # per-category key first and falls back to the global one, so "nothing over $100" binds every
+    # role and "keep boots under $300" binds only the boots role.
+    from services.mart.harness.need_generator import _user_ceiling
+
+    user_cap = _user_ceiling({"budget_ceilings": budget_ceilings or {}}, role.canonical_category)
+    if user_cap is not None:
+        cap = min(cap, user_cap) if cap else user_cap
+        # The discriminator 4a reads to refuse the 2x backfill stretch. Without this stamp the look
+        # half would enforce the number and then relax it, which is the standalone defect exactly.
+        spec.constraints["budget_ceiling_source"] = "user_stated"
     if cap:
         spec.constraints["budget_max"] = int(cap)
     return spec
@@ -286,6 +309,7 @@ async def resolve_look(
     source_quality: bool = True,
     mart_signals: dict[str, Any] | None = None,
     mart_scores: dict[str, Any] | None = None,
+    budget_ceilings: dict[str, Any] | None = None,
     # R5 Pass D (31a) — the NEGATIVE rotation channel, which never reached this half.
     exclude: set[tuple[str, str]] | None = None,
     demote_keys: set[tuple[str, str]] | None = None,
@@ -339,6 +363,7 @@ async def resolve_look(
             color=tc,
             mart_signals=mart_signals,
             mart_scores=mart_scores,
+            budget_ceilings=budget_ceilings,
         )
         for role, tc in zip(look.roles, target_colors)
     ]

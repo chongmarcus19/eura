@@ -164,13 +164,43 @@ class BrandGraph:
             return self.brands.get(alias_target)
         return None
 
-    def get_adjacencies(self, slug: str, depth: int = 1) -> list[dict[str, Any]]:
+    # R5 Pass F (F1). The three authored edge sets, and the utterance shape each answers.
+    # Measured on the current graph: 356 lateral, 232 budget, 273 aspiration across 109 brands.
+    # The mapping from phrasing to edge type is CD's read at board id 25 and is pending Marcus's
+    # ratification — it lives here, next to the data, rather than in the classifier prompt, so the
+    # ruling changes one dict and not a model instruction.
+    EDGE_FIELDS: dict[str, str] = {
+        "lateral": "adjacencies",  # "who else makes stuff like X"
+        "budget": "budget_alternatives",  # "something cheaper than X"
+        "aspiration": "aspiration_alternatives",  # "a step up from X"
+    }
+
+    def get_adjacencies(self, slug: str, depth: int = 1, edge: str = "lateral") -> list[dict[str, Any]]:
         """Return brands adjacent to `slug`. depth=1 returns direct adjacencies;
         depth>=2 returns adjacencies-of-adjacencies (transitively, deduped,
         excluding `slug` itself). Targets missing from the graph are dropped
         silently with a debug log.
+
+        `edge` (R5 Pass F, F1) selects WHICH authored edge set to walk — lateral, budget or
+        aspiration. It defaults to `lateral`, which is the field this method has always walked, so
+        every existing caller is byte-identical.
+
+        THE DEFECT THIS OPENS A DOOR FOR. OBSERVED, Pass C probe on Cole: "who else makes stuff
+        like Filson" wrote `toward Filson`, the reply confirmed leaning into Filson, and the next
+        drop served a Filson cap. The user asked who ELSE and got more of the same brand. Filson
+        has five authored lateral neighbours and none of them were reachable from typed feedback,
+        because nothing above this method could ask for them.
+
+        TRANSITIVITY STAYS ON THE CHOSEN EDGE. A depth-2 budget walk means "a cheaper alternative
+        to a cheaper alternative", not "a lateral neighbour of a cheaper alternative" — mixing edge
+        types across hops would make the result unattributable to any question the user asked.
+        Every live caller uses depth=1; depth>=2 is kept because it already existed.
         """
         depth = max(1, depth)
+        field_name = self.EDGE_FIELDS.get(edge)
+        if field_name is None:
+            logger.debug(f"brand_graph: unknown edge type {edge!r}; no adjacencies returned")
+            return []
         start = self.get_brand(slug)
         if start is None:
             return []
@@ -190,7 +220,7 @@ class BrandGraph:
             current_record = self.brands.get(current_key)
             if current_record is None:
                 continue
-            for adj_slug in current_record.get("adjacencies", []) or []:
+            for adj_slug in current_record.get(field_name, []) or []:
                 if not isinstance(adj_slug, str):
                     continue
                 adj_key = adj_slug.strip().lower()

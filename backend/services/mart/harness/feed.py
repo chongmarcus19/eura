@@ -335,9 +335,22 @@ def _signal_effect_rollup(per_need_rows: list[dict[str, Any]]) -> dict[str, Any]
     for r in per_need_rows:
         for k, v in (r.get("mart_scores") or {}).items():
             active.setdefault(k, v)
+    # R5 Pass E (board id 72) — THE BRAND-LEDGER ROLLUP. Unioned across needs and kept SEPARATE
+    # from `pool_excluded` (the lane's), because "the user dialled down a direction this brand sits
+    # in" and "the user rejected this brand three times" are different facts and the accumulation
+    # curve is only readable if they can be told apart on the page.
+    brand_elim: dict[str, float] = {}
+    brand_seen: dict[str, float] = {}
+    for r in per_need_rows:
+        for row in r.get("eliminated_by_brand_score") or []:
+            brand_elim.setdefault(str(row.get("brand")), float(row.get("score") or 0.0))
+        for row in r.get("below_brand_gate") or []:
+            brand_seen.setdefault(str(row.get("brand")), float(row.get("score") or 0.0))
     return {
         "needs": len(per_need_rows),
         **({"scores": dict(sorted(active.items(), key=lambda kv: -abs(kv[1])))} if active else {}),
+        **({"brand_eliminated": dict(sorted(brand_elim.items(), key=lambda kv: kv[1]))} if brand_elim else {}),
+        **({"brand_below_gate": dict(sorted(brand_seen.items(), key=lambda kv: kv[1]))} if brand_seen else {}),
         "requeried": sum(1 for r in per_need_rows if r.get("gate_open_fallback")),
         **({"requery_reasons": reasons} if reasons else {}),
         "reranked": len(reranked),
@@ -605,6 +618,19 @@ async def build_feed(
                     if gate.get("demoted_by_rejection")
                     else {}
                 ),
+                # R5 Pass E (board id 72) — THE BRAND LEDGER'S OWN TWO OUTCOMES. E-c computed these
+                # keys specifically so the accumulation curve would be readable, and then did not
+                # carry them out of the gate debug onto the row the report rolls up — so CD's curve
+                # arc could observe a brand leaving the feed and could not say whether the channel
+                # did it. Third instance of this shape in the round, and the first inside a commit
+                # whose stated purpose was making a measurement possible.
+                # Present-only and bounded, same contract as the two lines above.
+                **(
+                    {"eliminated_by_brand_score": list(gate["eliminated_by_brand_score"])}
+                    if gate.get("eliminated_by_brand_score")
+                    else {}
+                ),
+                **({"below_brand_gate": list(gate["below_brand_gate"])} if gate.get("below_brand_gate") else {}),
                 # D0 diagnostics — cheap scalars, always on (bounded: one fit word, 1-2 rule ids).
                 "fit_default": rules.get("fit_default"),
                 "rules_applied": rules.get("applied") or [],

@@ -238,3 +238,54 @@ def test_a_tier2_pool_the_guard_empties_falls_through_to_tier_3(tier2_on):
     assert r.stats["tier2_products"] == 4 and r.stats["tier2_guard_drops"] == 4
     assert serp.calls == 1, "an empty guarded pool must not swallow the need"
     assert out, "tier 3 served it"
+
+
+# ---------------------------------------------------------------------------------------------
+# R5 Pass E (Marcus, board id 74) — the TIER STAMP.
+#
+# `resolve_brand` exempts Catalog rows from title-derived brand recovery on the premise that "the
+# router only gates to vouched shop GIDs". Tier 2 removed that premise, and the exemption then
+# handed a RETAILER back as the brand — which killed the whole card-dislike accumulation channel,
+# because `_resolve_card` uses the entry's brand as the ledger key.
+#
+# The exemption is now keyed on `catalog_tier`. THESE TESTS OWN THE SEAM between the field and the
+# fix: if the retriever ever stops stamping it, the exemption silently reverts to firing on every
+# row and the channel dies again with nothing to catch it.
+# ---------------------------------------------------------------------------------------------
+
+
+def test_the_ungated_call_stamps_tier_2(tier2_on):
+    """The row an ungated call produces must say so, or `resolve_brand` cannot tell it apart from a
+    gated one and keeps the retailer as the brand."""
+    r, _client, _serp = _retriever([], [_row("Pleated Wool Trouser A")])
+    out = r.search("mens pleated wool trousers", ["no_gid_brand"], 10, 0, need_category="trousers")
+    assert out and all(row["catalog_tier"] == 2 for row in out)
+
+
+def test_the_gated_call_stamps_tier_1(tier2_on):
+    """And the gated call must stamp 1 rather than nothing — the exemption is still correct there
+    (the seller IS the brand), and a missing stamp would work only by falling through to a default."""
+    # Enough survivors that Branch B does NOT broaden — below EURA_CATALOG_MIN_SURVIVING the
+    # gated pool is topped up from tier 2 and the assertion would be reading tier-2 rows.
+    r, client, _serp = _retriever([_row(f"Pleated Wool Trouser {c}") for c in "ABCD"], [])
+    out = r.search("mens pleated wool trousers", ["alex_mill"], 10, 0, need_category="trousers")
+    assert _shape(client.shops_seen) == ["gated"], "fixture must not broaden or it pins the wrong tier"
+    assert out and all(row["catalog_tier"] == 1 for row in out)
+
+
+def test_the_stamp_survives_into_the_brand_the_ledger_keys_on(tier2_on):
+    """END TO END, and the reason the stamp exists at all: an ungated row whose seller is a RETAILER
+    must resolve to the real brand, because that string becomes the score key on a card dislike."""
+    from services.fashion.brand_graph import brand_slug
+    from services.mart.harness.brands import resolve_brand
+
+    row = _row("Carhartt Men's Canvas Mesh Back Patch Cap")
+    row["variants"][0]["seller"] = {"name": "Work N Gear", "url": "https://worknwear.example/"}
+
+    r, _client, _serp = _retriever([], [row])
+    out = r.search("mens caps", ["no_gid_brand"], 10, 0, need_category="hats")
+    if not out:  # `hats` has no taxonomy mapping in some graph states — the seam is category-gated
+        pytest.skip("category not tier-2 mapped in this graph state")
+    resolved = resolve_brand(out[0])
+    assert resolved == "Carhartt", f"the retailer leaked through as the brand: {resolved!r}"
+    assert brand_slug(resolved) == "carhartt", "and it must reach a real ledger key, not ''"

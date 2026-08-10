@@ -66,4 +66,8 @@ class SerpApiRetriever:
             # compares KEY SETS, and a key that exists on one engine and not the other is
             # precisely the drift it exists to catch. It caught this one.
             row.setdefault("retailer_url", None)
+            # R5 Pass E (board id 74) — always None here, and present for the same reason
+            # `retailer_url` is: the contract test compares KEY SETS, and a field on one engine
+            # only is the drift it exists to catch. SerpAPI has no Catalog tier by construction.
+            row.setdefault("catalog_tier", None)
         return rows

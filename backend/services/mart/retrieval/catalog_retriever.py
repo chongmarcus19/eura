@@ -131,7 +131,7 @@ class CatalogRetriever:
             logger.warning("tier2_call_failed need=%r error=%s", need_category, exc)
             self.stats["tier2_error"] += 1
             return []
-        rows = map_products(raw, need_category=need_category)
+        rows = map_products(raw, need_category=need_category, tier=2)
         self.stats["tier2_products"] += len(rows)
         kept, flagged = apply_guard(rows, need_category)
         self.stats["tier2_guard_drops"] += len(flagged)
@@ -223,7 +223,7 @@ class CatalogRetriever:
                 return tier2
             return self._serp(query, brands, max_results, start, max_price, need_category, "catalog_error")
 
-        rows = map_products(raw, need_category=need_category)
+        rows = map_products(raw, need_category=need_category, tier=1)
         self.stats["catalog_products"] += len(rows)
 
         kept, flagged = apply_guard(rows, need_category)

@@ -329,17 +329,40 @@ def resolve_brand(p: Any) -> str:
     Pure + side-effect free given `p` (reads `.title`/`.source`). Callers assign the result back
     onto `p.brand` (Product is a non-frozen dataclass) BEFORE dedup / max_per_brand read it.
 
-    CATALOG ROWS ARE EXEMPT (Marcus ruling, validation run). This whole function exists because
-    SerpAPI's `source` is a RETAILER, so the brand has to be recovered from the title. On a
-    Shopify Catalog row the seller IS the brand — the router only gates to vouched shop GIDs, so
+    GATED CATALOG ROWS ARE EXEMPT (Marcus ruling, validation run). This whole function exists
+    because SerpAPI's `source` is a RETAILER, so the brand has to be recovered from the title. On a
+    GID-gated Catalog row the seller IS the brand — the router only gates to vouched shop GIDs, so
     the merchant is structurally known and already on `brand`. Re-deriving it from title tokens
     can therefore only make it worse, and it did: an Alex Mill sweater whose STYLE NAME is
     "Jordan" came back branded Jordan Brand, because `detect_brands_in_text` matched the style
     name. That misfeeds dedup, max_per_brand and every brand-share metric.
+
+    R5 PASS E (Marcus, board id 74) — NARROWED TO TIER 1, because R4 Pass B removed the premise the
+    exemption rests on. The sentence above says "the router only gates to vouched shop GIDs". Tier 2
+    is the UNGATED call — "the same query against 2M+ Shopify merchants, with NO brand filter" — so
+    on a tier-2 row the seller is whoever happens to stock the item, and the exemption was handing
+    back a RETAILER as the brand.
+
+    THE COST WAS NOT COSMETIC. `_resolve_card` uses the entry's `brand` as the gesture term, so a
+    card dislike wrote `_score("Work N Gear", brand_only=True)` -> `brand_slug` "" -> off-graph ->
+    DROPPED. The whole accumulation channel was dead for any tier-2 card served by a retailer,
+    at every magnitude, and the ledger line that would have shown it was empty because there was
+    nothing in it. OBSERVED on CD's r5e_curve27_cole arc, where tier 2 served 8 of 7 needs.
+
+    MARCUS ACCEPTS THE HEURISTIC RISK EXPLICITLY: a wrong brand on a card is a quality bug, a
+    silently dead accumulation channel is a correctness one. The Jordan case returns for tier-2
+    rows and is a known, accepted cost; if it recurs at rate it is a title-heuristic problem to fix
+    on its own terms, not an argument for restoring the exemption.
+
+    KEYED ON A STAMPED FIELD, NOT AN INFERENCE (CD's condition). `catalog_tier` is written where the
+    row is built — 1 gated, 2 ungated — because an inference about which tier served a row is the
+    kind of thing that goes wrong later with nothing to catch it. A Catalog row with NO tier stamp
+    keeps the exemption, so every pre-existing caller and fixture is byte-identical.
     """
     from services.mart.retrieval.base import ENGINE_CATALOG
 
-    if _brand_field(p, "engine").strip().lower() == ENGINE_CATALOG:
+    _tier = _brand_field(p, "catalog_tier")
+    if _brand_field(p, "engine").strip().lower() == ENGINE_CATALOG and _tier != 2:
         existing = _brand_field(p, "brand").strip()
         if existing:
             return canonical_brand_name(existing)

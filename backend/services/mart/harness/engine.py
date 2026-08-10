@@ -96,6 +96,11 @@ class Product:
     engine: str = ""
     seller_domain: str = ""
     need_category: str | None = None
+    # R5 Pass E (Marcus, board id 74) — which Catalog tier served this row: 1 gated, 2 ungated,
+    # None for SerpAPI. Named HERE for the reason the three fields above are: `from_raw` reads a
+    # FIXED field list, so a key it does not name is silently discarded at this boundary and
+    # `resolve_brand` would see None on every row and exempt nothing.
+    catalog_tier: int | None = None
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> Product:
@@ -121,6 +126,7 @@ class Product:
             engine=raw.get("engine", "") or "",
             seller_domain=raw.get("seller_domain", "") or "",
             need_category=raw.get("need_category"),
+            catalog_tier=raw.get("catalog_tier"),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -144,6 +150,7 @@ class Product:
             "engine": self.engine,
             "seller_domain": self.seller_domain,
             "need_category": self.need_category,
+            "catalog_tier": self.catalog_tier,
         }
 
 
@@ -407,6 +414,28 @@ def _build_query(
     return query, brands, bool(debug.get("apply_floor"))
 
 
+def _search_brand_names(brands: list[str] | None) -> list[str] | None:
+    """Graph slugs -> the names a search engine can actually match — R5 Pass F (symptom 3).
+
+    One name per brand, preferring `full_name` and falling back to the slug with underscores turned
+    into spaces, so a brand missing from the graph still reaches the query as words rather than as a
+    token no merchant uses. Order and length are preserved: the OR-filter's membership is what
+    reaches SerpAPI, and this changes how each member is SPELLED, not who they are.
+
+    Returns the input unchanged when there is nothing to expand, so every caller without a brand
+    steer is byte-identical.
+    """
+    if not brands:
+        return brands
+    graph = _safe_graph()
+    out: list[str] = []
+    for slug in brands:
+        rec = (getattr(graph, "brands", {}) or {}).get(str(slug)) if graph is not None else None
+        name = str((rec or {}).get("full_name") or "").strip()
+        out.append(name or str(slug).replace("_", " ").strip())
+    return out
+
+
 def _call_search(
     search_fn: SearchFn,
     query: str,
@@ -426,16 +455,34 @@ def _call_search(
     on TypeError — which would silently swallow a genuine TypeError raised from INSIDE a
     search_fn and turn a real bug into a silent empty result set.
     """
+    # R5 PASS F (symptom 3) — SEND THE BRAND'S NAME, NOT ITS SLUG.
+    #
+    # `select_brands` returns graph slugs and `search_service` interpolates them verbatim as
+    # `"carhartt_wip" OR "buck_mason" OR ...`. OBSERVED at board id 44: that string reached a
+    # user-clickable Google URL on Cole's drop, because the card link on an unresolved item IS the
+    # query the engine was handed. There is no separate render path to fix — one string, two
+    # symptoms.
+    #
+    # THE ASYMMETRY IS THE ARGUMENT. `_brand_match_strings` already expands a slug to full_name plus
+    # aliases, and its docstring says why: those are the "normalized names a RESULT must contain to
+    # count as from this brand". The system knows a slug is not the brand's name. It knew it only on
+    # the POST-fetch side, because a miss there was visible (a product failed to match) while a miss
+    # here is silent — a query that returns products looks successful whatever it asked for.
+    #
+    # EXPANDED HERE AND NOT AT THE RETURN, deliberately. `select_brands`' slug list has two other
+    # consumers — `_brand_match`, which keys on slugs, and the report's `selected_brands` — and
+    # changing the return type would break both for a problem that belongs to the search boundary.
+    sent = _search_brand_names(brands)
     if getattr(search_fn, "accepts_need_category", False):
         return search_fn(
             query,
-            brands,
+            sent,
             max_results,
             start,
             max_price=max_price,
             need_category=(getattr(spec, "category", "") or None),
         )
-    return search_fn(query, brands, max_results, start, max_price=max_price)
+    return search_fn(query, sent, max_results, start, max_price=max_price)
 
 
 def _stage_counter(before: list[Product], after: list[Product]) -> dict[str, Any]:
@@ -519,18 +566,45 @@ def _violates_constraints(p: Product, constraints: dict[str, Any]) -> bool:
 _BACKFILL_CEILING_MULTIPLE = 2.0
 
 
-def _backfill_price_cap(budget_max: Any) -> float | None:
+def _backfill_price_cap(budget_max: Any, *, source: Any = None) -> float | None:
     """The absolute price the constraint backfill may not exceed, or None when no usable budget was
     stated (in which case the backfill is uncapped, exactly as before).
 
     Defensive about the input because `budget_max` reaches here from `resolve_budget_ceiling` on the
     feed path but from a caller-supplied `constraints` dict on every other path, and a string or a
-    zero must degrade to "no cap" rather than to a cap of 0.0 that would empty every backfill."""
+    zero must degrade to "no cap" rather than to a cap of 0.0 that would empty every backfill.
+
+    R5 PASS F (4a) — A USER-STATED CEILING IS NOT STRETCHED. `source` is
+    `constraints["budget_ceiling_source"]`, and `user_stated` takes a multiple of 1.0.
+
+    THE 2x RULING WAS ABOUT A BAND, NOT ABOUT A NUMBER A PERSON SAID. Marcus's line at R4 Pass B is
+    quoted in `_apply_constraint_filter` below: "$600 against a $300 budget is aspirational and is
+    the stretch this backfill exists to allow". That $300 is a COLD-START BAND — a figure the system
+    inferred — and stretching an inference is reasonable. "Nothing over a hundred dollars" is the
+    user's own number, and stretching it to $200 is the precise thing they asked not to happen.
+
+    MEASURED, and this is why it is a defect rather than a preference. CD's F2 probe on Cole stated a
+    $100 ceiling and was served $125, then $120, $135 and $155 on the next drop — every one of them
+    inside 2 x 100, and one of them on the ask drop itself. The pool was thin on all three drops
+    (standalone 5, 4, 4 against target 7), and a thin pool is exactly the condition that fires the
+    backfill, so the relaxation ran routinely rather than exceptionally.
+
+    IT WAS PREDICTED. `looks_resolver` carries an ASSUMPTION RECORDED at CD's ask: the backfill "is
+    safe at today's pool depths… If a later change thins the candidate pool — Pass C's source
+    tiering is the live candidate — `ok` reaches 3 less often and this backfill fires more often.
+    Revisit here." The trigger fired. This is that revisit.
+
+    Beyond the cap the need SHIPS SHORT, which is the M1 principle `_apply_constraint_filter` already
+    invokes: an empty slot is a coverage gap, an unaffordable pick is a trust failure, and they are
+    not on the same scale. A pick the user explicitly ruled out is the second kind."""
     try:
         cap = float(budget_max)
     except (TypeError, ValueError):
         return None
-    return cap * _BACKFILL_CEILING_MULTIPLE if cap > 0 else None
+    if cap <= 0:
+        return None
+    multiple = 1.0 if str(source or "").strip().lower() == "user_stated" else _BACKFILL_CEILING_MULTIPLE
+    return cap * multiple
 
 
 def _apply_constraint_filter(
@@ -602,7 +676,9 @@ def _apply_constraint_filter(
     if len(ok) >= min_results:
         return ok
     bad = [p for p in products if _violates_constraints(p, constraints) and not price_uncomparable(p, constraints)]
-    cap = _backfill_price_cap(constraints.get("budget_max"))
+    cap = _backfill_price_cap(
+        constraints.get("budget_max"), source=constraints.get("budget_ceiling_source")
+    )  # R5 Pass F (4a)
     if cap is not None:
         affordable = [p for p in bad if p.price_amount is None or p.price_amount <= cap]
         if len(affordable) < len(bad):
@@ -1595,7 +1671,10 @@ def _apply_taste_sourcing(
     #
     #   `eliminate` (-10)  always drops. `_REGISTER_DROP_AT` mirrors `_SCORE_DROP_AT` exactly, so
     #                      accumulation — capped one band short at ACCUM_FLOOR (-7) — can never
-    #                      reach it. Only the user saying something absolute can.
+    #                      reach it. Only the user saying something absolute can. (R5 Pass E 36d:
+    #                      that cap is now per-channel and the -7 is the TAG value, which is the
+    #                      one this axis reads. The brand channel's floor is -10 and accumulation
+    #                      there DOES reach removal — deliberately, and it does not touch this.)
     #   `strong` (-5)      demotes, and escalates to a drop ONLY when the register class is the
     #                      whole surviving pool. Everywhere separation is achievable, "less" keeps
     #                      meaning less — which is the ratified rule board id 22/23 exist to hold.

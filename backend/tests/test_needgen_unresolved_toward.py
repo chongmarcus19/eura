@@ -294,12 +294,18 @@ def test_trace_records_every_term_and_the_narrowing_decision():
     tr = trace["taste_resolution"]
     assert tr["n_toward"] == 2 and tr["n_unresolved"] == 2
     assert tr["counted_signals"] == 3 and tr["narrowed"] is True and tr["intensity"] == "tightly"
+    # R5 Pass F (F0a) adds `route` / `route_categories`. Kept as an EXACT-EQUALITY assertion rather
+    # than relaxed to key-by-key: this row is the trace contract, it rides into `users.mart_state`,
+    # and a test that stops noticing new keys stops being the thing that made F0's lossy copy
+    # visible in the first place. "running shoes" routes via the `shoe` family bridge to sneakers.
     assert tr["terms"]["running shoes"] == {
         "class": "unresolved",
         "tags": [],
         "brand_slug": "",
         "counted": True,
         "in_lane": True,
+        "route": "slot",
+        "route_categories": ["sneakers"],
     }
 
 
@@ -352,13 +358,18 @@ def test_generate_needs_without_a_trace_is_unchanged():
 
 
 def test_report_line_names_the_unresolved_terms_and_the_narrowing():
+    """R5 Pass F (F0a) CHANGED WHAT THIS ASSERTS, and the change is the point. Both terms route to
+    a garment slot, and the line used to print ✗ UNRESOLVED over them — the same string it printed
+    over a term that reached nothing. It now names the slot. The narrowing half is untouched, which
+    is what keeps this a rendering change rather than a behaviour one."""
     from mart_mcp.server import _toward_resolution_line
 
     trace: dict = {}
     _run_generate({**_BASE, "mart_signals": _UNRESOLVED_WK4}, trace=trace)
     line = _toward_resolution_line({"taste_resolution": trace["taste_resolution"]})
-    assert "running shoes ✗ UNRESOLVED (in lane)" in line
-    assert "chelsea boots ✗ UNRESOLVED (in lane)" in line
+    assert "running shoes → slot sneakers (in lane)" in line
+    assert "chelsea boots → slot boots (in lane)" in line
+    assert "UNRESOLVED" not in line
     assert "3 counted, narrowed tightly" in line
     assert line.startswith(" · <span class='tasteres'>")
 

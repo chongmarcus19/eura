@@ -232,14 +232,17 @@ def test_a_brand_the_user_has_since_disliked_stops_being_a_stated_preference():
 
 
 def test_suppression_is_not_a_latch():
+    """R5 Pass E (36d): the RATIO moved, the property did not. A card dislike on a brand is now
+    worth W_BRAND_DISLIKE (2.7) against a like's 1.0, so two dislikes take six likes to overturn
+    rather than three. That asymmetry is Marcus's ruling, not a regression — the point this pin
+    exists for is that suppression remains a threshold on a live value and never a latch."""
     m = _mart([_item(f"Nike {i}", "Nike", "Nike", "sneakers") for i in range(8)])
     for i in (0, 1):
         _signal(m, "negative", f"Nike {i}", "Nike")
-    _signal(m, "positive", "Nike 2", "Nike")
-    _signal(m, "positive", "Nike 3", "Nike")
-    _signal(m, "positive", "Nike 4", "Nike")
+    for i in range(2, 8):
+        _signal(m, "positive", f"Nike {i}", "Nike")
     assert m.brand_scores["nike"]["score"] > 0
-    assert "Nike" in m.mart_signals()["toward"], "one later like brings it straight back"
+    assert "Nike" in m.mart_signals()["toward"], "enough later likes bring it straight back"
 
 
 def test_a_term_that_resolves_to_nothing_is_never_withdrawn():
@@ -260,10 +263,16 @@ def test_a_resolvable_term_nobody_has_scored_is_never_withdrawn():
 
 
 def test_an_exact_cancellation_is_not_a_withdrawal():
-    """One like and one dislike net to 0.0. Net-zero evidence is not a 'no'."""
+    """Net-zero evidence is not a 'no'.
+
+    R5 Pass E (36d): the cancellation is now CONSTRUCTED rather than arising from one like and one
+    dislike, because those no longer net to zero — a dislike is 2.7 and a like is 1.0, deliberately.
+    The property under test is the withdrawal predicate's reading of an exact 0.0, not the gesture
+    arithmetic that used to produce one, so the pin drives the score to 0.0 directly and keeps
+    asserting what it was written to assert."""
     m = _mart([_item("Nike 0", "Nike", "Nike", "sneakers"), _item("Nike 1", "Nike", "Nike", "sneakers")])
     _signal(m, "positive", "Nike 0", "Nike")
-    _signal(m, "negative", "Nike 1", "Nike")
+    m._score("Nike", -m.brand_scores["nike"]["score"])
     assert m.brand_scores["nike"]["score"] == 0.0
     assert "Nike" in m.mart_signals()["toward"]
 

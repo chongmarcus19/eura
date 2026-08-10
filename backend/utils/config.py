@@ -528,6 +528,26 @@ EURA_CATALOG_TIER2_UNGATED = os.getenv("EURA_CATALOG_TIER2_UNGATED", "").strip()
     "on",
 )
 
+# EURA_MART_F4_CATALOG_ADJACENCY (R5 Pass F, F4 — Marcus's ruling at board id 33): when a user asks
+# "who else makes things like X" and X is NOT one of the graph's 109 brands, read a lane off X's
+# products in the Shopify Catalog and answer with graph brands that match it, instead of declining.
+#
+# DEFAULT ON, unlike the tier-2 flag above, and the difference is deliberate. Tier 2 changes what
+# every need retrieves; this fires only on an off-graph adjacency ask, which is a rare turn, and it
+# can only replace a decline with an answer — there is no drop it can make worse. Shipping it dark
+# would mean no validation arc ever exercises it.
+#
+# WHAT THE FLAG IS ACTUALLY FOR: latency. Board id 34 named the Catalog call's cost as the one thing
+# the plan could not settle on paper, and it gates the inline-versus-deferred choice. The resolver
+# stamps `latency_ms` on every call so the first arc measures it; if that number is bad, this turns
+# the path off without reverting a commit. An unconfigured Catalog client no-ops regardless.
+EURA_MART_F4_CATALOG_ADJACENCY = os.getenv("EURA_MART_F4_CATALOG_ADJACENCY", "on").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # EURA_CATALOG_ACCESSORIES_SERP: route accessory needs straight to SerpAPI without spending a
 # Catalog call. Measured: accessories failed 3 of 3 feed runs, same shape every time, because
 # accessory inventory is thin at DTC menswear brands so a belt query returns whatever the shop

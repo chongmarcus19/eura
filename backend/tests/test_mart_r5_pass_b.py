@@ -417,7 +417,12 @@ def test_a_carried_term_is_not_denied():
     prompt. Telling the user it did nothing would be the same defect pointing the other way."""
     got = _reply({"toward": [_t("scarves")], "away": [], "target_negative": []})
     assert "leaning more into" not in got  # not over-claimed
-    assert "scarves" in got and "steer toward" in got  # not denied either
+    # R5 Pass F. Two changes land on this line and both strengthen it. F0b moved `scarves` out of
+    # the hedged bucket entirely — it routes to the scarves slot, so it is now an unhedged claim —
+    # and board id 32 ruling 1 replaced "steer" with a human verb. The property this test exists for
+    # is unchanged and now holds more strongly: the term is named and it is not denied.
+    assert "scarves" in got and "find some scarves" in got  # not denied either
+    assert "pin to a category" not in got  # and no longer even hedged
 
 
 def test_the_hedge_does_not_claim_to_know_what_the_term_was():
@@ -439,8 +444,11 @@ def test_a_rejection_that_resolved_to_nothing_is_not_announced_as_a_positive_ste
     of it, which is the same over-claim in a new place."""
     got = _reply({"toward": [], "away": [_t("Uniqlo", "eliminate")], "target_negative": ["shirts"]})
     assert "dialing back the Uniqlo" in got
-    assert "away from shirts" in got
+    # Wording moved at board id 32 ruling 1. The property is the load-bearing half: a term the user
+    # REJECTED must never be phrased as a promise to show more of it, whatever the verb is.
+    assert "ease off shirts" in got
     assert "toward shirts" not in got
+    assert "find some shirts" not in got
 
 
 def test_a_colour_is_neither_claimed_as_a_lane_nor_called_a_miss():

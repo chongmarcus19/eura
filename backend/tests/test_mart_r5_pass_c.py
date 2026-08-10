@@ -635,7 +635,10 @@ def test_a_term_that_routes_nowhere_is_named_rather_than_bare_acknowledged():
     A1's over-claim arriving from the other direction."""
     got = _feedback_reply(["elevated basics"], [], {"elevated basics": RES_NONE})
     assert "elevated basics" in got
-    assert "steer" in got
+    # R5 Pass F, board id 32 ruling 1: the verb was "steer", which is pipeline vocabulary and is
+    # banned by `eura_persona._PHRASE_SUPPRESSION_TAIL`. The PROPERTY is unchanged — the sentence
+    # names the term and makes a claim about it — so only the wording moved.
+    assert "act on" in got
     assert got != "Got it, noted."
 
 
@@ -650,7 +653,8 @@ def test_the_miss_sentence_does_not_reveal_what_kind_of_thing_the_term_was():
 def test_a_routed_term_keeps_its_carried_sentence():
     """`scarves` routes, so it is genuinely carried and must not be told it did nothing."""
     got = _feedback_reply(["scarves"], [], {"scarves": RES_PROMPT})
-    assert "steer toward scarves" in got
+    # Wording moved at board id 32 ruling 1; the carried-not-denied property is unchanged.
+    assert "keep an eye out for scarves" in got
 
 
 def test_a_message_with_no_terms_at_all_is_unchanged():

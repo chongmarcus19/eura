@@ -26,7 +26,7 @@ from services.mart.garment_vocab import has_usable_name
 from services.mart.harness.feed import _catalog_delta, _catalog_snapshot
 from services.mart.harness.feed_blend import _drop_unnamed, assemble_blend
 from services.mart.harness.looks_grader import grade_deterministic
-from services.mart.harness.mart import W_GESTURE, Mart
+from services.mart.harness.mart import SCORE_FLOOR, W_BRAND_DISLIKE, Mart
 
 # --------------------------------------------------------------------------- #
 # Harness — a Mart with a fixed feed and no network (same shape as Pass D's)
@@ -84,7 +84,9 @@ def test_four_card_negatives_are_invisible_in_away_scores_and_visible_in_demotio
 
     view = m.state_view()
     assert view["away_scores"] == {}, "the away channel cannot see a card negative — that is the defect"
-    assert view["demotions"] == {"brand:aime_leon_dore": -4 * W_GESTURE}
+    # R5 Pass E (36d): four card negatives now land on SCORE_FLOOR rather than -4.0, and that IS
+    # the ruling — 4 x -2.7 is -10.8, clamped to -10, "matching the typed eliminate band".
+    assert view["demotions"] == {"brand:aime_leon_dore": SCORE_FLOOR}
 
 
 def test_demotions_is_a_strict_superset_of_away_scores_negatives():
@@ -141,10 +143,13 @@ def test_demotions_is_strictly_negative_and_always_present():
     assert m.state_view()["demotions"] == {}, "always present, even on a virgin ledger"
 
     _signal(m, "negative", "Blazer", "nordstrom.com")
-    assert m.state_view()["demotions"] == {"brand:aime_leon_dore": -W_GESTURE}
+    assert m.state_view()["demotions"] == {"brand:aime_leon_dore": -W_BRAND_DISLIKE}
 
-    _signal(m, "positive", "Blazer", "nordstrom.com")
-    assert m.state_view()["demotions"] == {}, "one like cancels one dislike — not a demotion at 0.0"
+    # R5 Pass E (36d): a like no longer cancels a dislike one-for-one — 2.7 down against 1.0 up, by
+    # ruling. The property here is that an exact 0.0 is not a demotion, so the cancellation is
+    # driven directly rather than by a gesture pair that no longer nets to zero.
+    m._score("Aime Leon Dore", W_BRAND_DISLIKE)
+    assert m.state_view()["demotions"] == {}, "an exact cancellation is not a demotion at 0.0"
 
 
 def test_demotions_orders_hardest_first():
@@ -596,14 +601,25 @@ def test_demotions_reads_the_same_decay_seam_as_every_other_score(monkeypatch):
     m = _mart([_item("Blazer", "Aime Leon Dore", "nordstrom.com")])
     _signal(m, "negative", "Blazer", "nordstrom.com")
     m.brand_scores["aime_leon_dore"]["ts"] = "2020-01-01T00:00:00+00:00"  # far past any horizon
+    # R5 Pass E (36d): the DECAY half of this pin moved to the tag channel, because brand scores no
+    # longer fade at all and a brand-only exemplar would assert "does not fade" against a constant
+    # — passing whether or not `demotions` still went through the seam. The property under test,
+    # that it goes THROUGH `decay_score` rather than around it, is unchanged and needs a channel
+    # where the seam has a visible effect.
+    m._score("workwear", -3.0)
+    m.tag_scores["workwear"]["ts"] = "2020-01-01T00:00:00+00:00"
 
     monkeypatch.setattr(config, "EURA_MART_DISABLE_SCORE_DECAY", True)
-    assert m.state_view()["demotions"] == {"brand:aime_leon_dore": -W_GESTURE}, (
-        "under the determinism switch a demotion must NOT fade, or a 5-run average stops being one"
-    )
+    assert m.state_view()["demotions"] == {
+        "brand:aime_leon_dore": -W_BRAND_DISLIKE,
+        "tag:workwear": -3.0,
+    }, "under the determinism switch a demotion must NOT fade, or a 5-run average stops being one"
 
     monkeypatch.setattr(config, "EURA_MART_DISABLE_SCORE_DECAY", False)
-    assert m.state_view()["demotions"] == {}, "with decay live, a faded demotion is not an active one"
+    # The tag demotion fades out of the view; the brand demotion is durable by ruling and stays.
+    assert m.state_view()["demotions"] == {"brand:aime_leon_dore": -W_BRAND_DISLIKE}, (
+        "with decay live, a faded TAG demotion is not an active one — and a brand one never fades"
+    )
     assert m.state_view()["away_scores"] == {}, "and away_scores agrees — one seam, not two"
 
 

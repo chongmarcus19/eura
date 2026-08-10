@@ -30,10 +30,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from services.fashion.brand_graph import brand_slug
 from services.mart.harness import engine as eng
 from services.mart.harness.mart import (
-    ACCUM_FLOOR,
+    ACCUM_FLOOR_BRAND,
     SCORE_DROP_AT,
     SCORE_FLOOR,
     SCORE_STRONG,
+    W_BRAND_DISLIKE,
     W_DIRECTION,
     W_ELIMINATION,
     W_GESTURE,
@@ -138,16 +139,33 @@ def test_elimination_assigns_and_costs_exactly_three_to_escape():
     m = _mart()
     for _ in range(14):  # deep accumulated dislike, well past the floor...
         m._score("Red Wing", -W_GESTURE)
-    # ...clamps, does not run away. R3 validation (CD board id 23 item 1): the clamp is now
-    # ACCUM_FLOOR rather than SCORE_FLOOR — accumulation of NON-eliminate magnitudes stops one band
-    # short of the drop threshold, so fourteen card dislikes maximally demote a brand and never
-    # delete it. Only the explicit assignment below reaches SCORE_FLOOR, which is the distinction
-    # this test exists to hold.
-    assert m.score_for("brand", "red_wing") == ACCUM_FLOOR
-    assert m.score_for("brand", "red_wing") > SCORE_DROP_AT, "taps alone never cross the door"
+    # ...clamps, does not run away.
+    #
+    # R5 PASS E (36a) — THIS PIN'S PROPERTY WAS DELIBERATELY REVERSED FOR THE BRAND CHANNEL, and it
+    # is updated rather than weakened. It used to assert ACCUM_FLOOR (-7) and "taps alone never
+    # cross the door". Marcus, board id 59: "A user who dislikes a brand four times has given a
+    # clearer signal than someone who checked a box once at onboarding. The current system weights
+    # the onboarding checkbox at more than double. That is backwards."
+    #
+    # So on BRAND, accumulation may now reach removal. The clamp is ACCUM_FLOOR_BRAND (SCORE_FLOOR),
+    # kept in place rather than deleted so `_score`'s MONOTONIC guarantee survives — see below.
+    # The lane rule is untouched and is asserted on the tag channel in test_r3_validation_guards.
+    assert m.score_for("brand", "red_wing") == ACCUM_FLOOR_BRAND
+    assert m.score_for("brand", "red_wing") <= SCORE_DROP_AT, "36a: taps alone now DO cross the door"
+
+    # MONOTONIC, unchanged and still load-bearing: a further negative on a floored score must not
+    # lift it. This is why the brand clamp is set to SCORE_FLOOR rather than removed outright.
+    m._score("Red Wing", -W_GESTURE)
+    assert m.score_for("brand", "red_wing") == ACCUM_FLOOR_BRAND
+
     m._score("Red Wing", W_ELIMINATION, assign=True)
     assert m.score_for("brand", "red_wing") == SCORE_FLOOR
 
+    # THE REVERSAL, unchanged in mechanism and now MORE load-bearing than when it was written: with
+    # brand decay off (36d), a positive is the ONLY way back where time used to be a second path.
+    # Three card likes clear -10 to -7 — symmetrical in COUNT with the three dislikes that remove a
+    # brand at -2.7 each, asymmetrical in WEIGHT, and that asymmetry is deliberate (board id 66,
+    # ruling 2b): a user saying "I want them back" is a stronger signal than a tap.
     m._score("Red Wing", W_GESTURE)
     assert m.score_for("brand", "red_wing") <= SCORE_DROP_AT, "one stray tap must not un-eliminate"
     m._score("Red Wing", W_GESTURE)
@@ -247,7 +265,7 @@ def test_card_dislike_writes_a_brand_score_but_never_the_legacy_away_bucket():
     m = _mart()
     m.feed, m.dirty = _feed_with("Filson"), False
     asyncio.run(m.apply_signal("negative", {"title": "Waxed Trucker Jacket", "source": "filson.com"}))
-    assert m.score_for("brand", "filson") == -W_GESTURE
+    assert m.score_for("brand", "filson") == -W_BRAND_DISLIKE  # R5 Pass E (36d)
     assert m.away == {}, "a card dislike must not reach the legacy away bucket"
     assert m.disliked_items, "the exact-item exclusion is the other half and must still land"
 
@@ -666,20 +684,40 @@ def test_decay_can_be_pinned_off_for_reproducible_validation_runs(monkeypatch):
     now, old = _at(112)
     assert decay_score(old, now=now) == -1.25
     monkeypatch.setattr(config, "EURA_MART_DISABLE_SCORE_DECAY", True)
-    assert decay_score(old, now=now) == -5.0
+    # R5 Pass E (E1) NARROWED THIS FLAG, and the narrowing matches this test's own rationale rather
+    # than contradicting it. The docstring says validation cannot be a function of the WALL CLOCK.
+    # An explicit `now` is not the wall clock — the same simulated instant yields the same number on
+    # every run, forever — so the reason the switch exists does not apply to a caller that supplied
+    # one. Suppressing decay for an explicit instant too made the E1 clock seam inert wherever the
+    # flag is set, which is the working .env.
+    #
+    # The property this test protects is unchanged and is asserted below: an UNCLOCKED read is
+    # undecayed while the switch is on.
+    assert decay_score(old, now=now) == -1.25, "an explicit instant decays; it is not the wall clock"
+    assert decay_score(old) == -5.0, "an unclocked read is still pinned off — the guarantee that matters"
 
 
 def test_mart_scores_emits_decayed_values_and_omits_faded_targets():
     from datetime import datetime, timedelta, timezone
 
+    # R5 Pass E (36d): the exemplar moved from the BRAND channel to the TAG channel because brand
+    # scores no longer decay at all (Marcus, board id 59). The property under test — a faded target
+    # drops out rather than shipping a ~0.0 — is unchanged and is what the tag half still asserts.
     m = _mart()
-    m._score("Taylor Stitch", -W_SOFT)
-    m._score("Red Wing", -W_SOFT)
+    m._score("workwear", -W_SOFT)
+    m._score("streetwear", -W_SOFT)
     old = (datetime.now(timezone.utc) - timedelta(days=400)).isoformat()
+    m.tag_scores["streetwear"]["ts"] = old
+    scores = m.mart_scores()["tag"]
+    assert "workwear" in scores
+    assert "streetwear" not in scores, "a faded target must drop out, not ship a ~0.0"
+
+    # THE BRAND HALF, pinned from the other side: same age, no fade. "I don't like Uniqlo" is a
+    # brand preference and those are durable — a -10 used to decay past the drop threshold in ~18
+    # days, so four rejections came back in three weeks.
+    m._score("Red Wing", -W_SOFT)
     m.brand_scores["red_wing"]["ts"] = old
-    scores = m.mart_scores()["brand"]
-    assert "taylor_stitch" in scores
-    assert "red_wing" not in scores, "a faded target must drop out, not ship a ~0.0"
+    assert m.mart_scores()["brand"]["red_wing"] == -W_SOFT
 
 
 # --------------------------------------------------------------------------- #
@@ -900,9 +938,17 @@ def test_a_decayed_score_stops_steering_the_sort():
     not merely shrink."""
     from datetime import datetime, timedelta, timezone
 
+    # R5 Pass E (36d): exemplar moved to the TAG channel — brand no longer decays. The property is
+    # unchanged: decay is only real if it reaches the sort.
     m = _mart()
+    m._score("workwear", -W_SOFT)
+    assert m.mart_scores()["tag"]
+    m.tag_scores["workwear"]["ts"] = (datetime.now(timezone.utc) - timedelta(days=500)).isoformat()
+    assert m.mart_scores()["tag"] == {}, "a faded signal must leave the rerank's input entirely"
+    assert m.tag_scores["workwear"]["score"] == -W_SOFT, "the ledger itself is not mutated"
+
+    # And the brand channel's converse: 500 days old, still steering. This is the whole point of
+    # the split — a brand rejection the user has not reversed is still in force.
     m._score("Taylor Stitch", -W_SOFT)
-    assert m.mart_scores()["brand"]
     m.brand_scores["taylor_stitch"]["ts"] = (datetime.now(timezone.utc) - timedelta(days=500)).isoformat()
-    assert m.mart_scores()["brand"] == {}, "a faded signal must leave the rerank's input entirely"
-    assert m.brand_scores["taylor_stitch"]["score"] == -W_SOFT, "the ledger itself is not mutated"
+    assert m.mart_scores()["brand"] == {"taylor_stitch": -W_SOFT}

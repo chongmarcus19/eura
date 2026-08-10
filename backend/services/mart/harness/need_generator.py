@@ -804,6 +804,67 @@ def _focus_directive(profile: dict[str, Any]) -> tuple[str, str]:
     return focus, mix
 
 
+# R5 Pass F (F1). How many neighbour brands reach the prompt. Filson's widest edge set is 4 and the
+# graph's largest is well under this, so the cap is a bound on pathological data rather than a
+# curation choice — but it exists for the same reason `_LANE_MAX_TERMS` does: an unbounded list of
+# names interpolated into a prompt is a different failure from an unhelpful one.
+_ADJACENCY_MAX_BRANDS = 6
+
+
+def _user_ceiling(profile: dict[str, Any], category: str) -> float | None:
+    """The user's stated ceiling for one category — R5 Pass F (F2), Problem 21.
+
+    PER-CATEGORY FIRST, THEN GLOBAL. The empty key is the global ceiling ("nothing over 100"); a
+    named category overrides it for that category alone ("keep shoes under 200"), because the more
+    specific statement is the later thought and per-category is what the ceiling architecture has
+    resolved on since #66.
+
+    Returns None when nothing was stated, which is what keeps every non-stating profile on exactly
+    the graph-derived path it was on before.
+    """
+    ceilings = profile.get("budget_ceilings") or {}
+    if not isinstance(ceilings, dict):
+        return None
+    for key in (str(category or "").strip().lower(), ""):
+        v = ceilings.get(key)
+        if v is None:
+            continue
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if f > 0:
+            return f
+    return None
+
+
+def _adjacency_directive(profile: dict[str, Any]) -> str:
+    """The BRAND ALLOWLIST line — R5 Pass F (F1), Problem 23.
+
+    OBSERVED, Pass C probe on Cole: "who else makes stuff like Filson" resolved Filson to
+    `brand:filson`, the resolved-brand reply bucket fired, and the next drop served a Filson Bear
+    Trucker Cap. Both steps were correct for the term as classified. The defect was upstream — the
+    intent is an adjacency question and no channel could carry one, so 861 authored adjacency edges
+    were unreachable from typed feedback.
+
+    A NAMED SET, NOT TASTE LANGUAGE. This line says "propose from these brands", which is what an
+    adjacency ask actually means, and it is deliberately NOT merged into `Stated preferences` —
+    there it would read one drop later as a set of standing affinities the user never expressed.
+
+    ABSENT-KEY, so a profile carrying no adjacency ask produces a byte-identical prompt. That
+    matters more here than usual: `build_generation_prompt` is documented AND tested as a cache key.
+    """
+    brands = [str(b).strip() for b in (profile.get("adjacency_brands") or []) if str(b).strip()]
+    if not brands:
+        return ""
+    named = ", ".join(brands[:_ADJACENCY_MAX_BRANDS])
+    return (
+        f"- HE ASKED WHO ELSE IS LIKE A BRAND HE NAMED. Propose from these specific brands: {named}. "
+        f"These answer a question he asked; they are NOT a stated preference and NOT his taste lane. "
+        f"Do not propose the brand he asked about — he asked who ELSE makes things like it.\n"
+    )
+
+
 def build_generation_prompt(
     profile: dict[str, Any],
     *,
@@ -839,6 +900,7 @@ def build_generation_prompt(
     color_line = _color_guidance(profile.get("color_palette"), profile.get("preferred_colors"))
     season_line = _season_guidance(profile)
     focus_line, mix_lead = _focus_directive(profile)  # L1/L2: '' + original mix when not narrowing
+    adjacency_line = _adjacency_directive(profile)
     # CD Pass B: at cold tier the closet is too thin to assert absence, so frame the diverse
     # spread as affinity (never "you're missing X"). Keeps the LLM-written rationale coherent
     # with the deterministic gap->affinity relabel in generate_needs. '' when warm -> the
@@ -867,6 +929,7 @@ def build_generation_prompt(
         f"- Stated preferences: {prefs_str}\n"
         f"- AVOID (his dislikes — never surface these or anything close): {avoid_str}\n"
         f"- Already owns: {owns_str}\n"
+        f"{adjacency_line}"
         f"{focus_line}"
         f"{color_line}"
         f"{season_line}"
@@ -914,6 +977,7 @@ def _coerce_need(
     allowed: frozenset[str] | None = None,
     taste_tags: dict[str, Any] | None = None,
     mart_scores: dict[str, Any] | None = None,
+    adjacency_brands: list[str] | None = None,
 ) -> ProductSpec | None:
     """Turn one model object into a ProductSpec Need (no budget yet — resolved later)."""
     query = (d.get("query") or "").strip()
@@ -951,6 +1015,14 @@ def _coerce_need(
     # byte-identical `user_context`, so every prior harness measurement is unmoved.
     if mart_scores:
         user_context["mart_scores"] = mart_scores
+    # R5 PASS F (symptom 1) — THE ALLOWLIST REACHES THE GATE. Until now `adjacency_brands` had two
+    # readers and neither could bind retrieval: the generation prompt and the F5 report line. So the
+    # model was told to propose from these brands while `select_brands` computed its OR-filter from
+    # taste alone, and MEASURED across two personas and eight allowlist slots, the only neighbours
+    # that arrived were ones the lane was already serving. Same door as `mart_scores` directly
+    # above, and conditional for the same reason — no ask, byte-identical user_context.
+    if adjacency_brands:
+        user_context["adjacency_brands"] = list(adjacency_brands)
     # R3 Pass D (P-D1, CD review B2). The lane gate's tier-1 input. Without this the dict was
     # THREE FIXED KEYS and no caller could carry pre-resolved tags at all — so every persona
     # landed on tier 2 forever, including the new user-language one, and the forward pin would
@@ -1017,6 +1089,27 @@ def _record_taste_resolution(profile: dict[str, Any], trace: dict[str, Any] | No
                 "brand_slug": res["brand_slug"],
                 "counted": res["counted"],
                 "in_lane": res["counted"] and t in toward[:_LANE_MAX_TERMS],
+                # R5 Pass F (F0). A LOSSY COPY, NOT MISSING INSTRUMENTATION. `classify_directions`
+                # has written `route` and `route_categories` on every term since Pass C §22b; this
+                # dict copied five keys and dropped both, so a term that routed to a slot and a term
+                # that reached nothing arrived at the renderer identically. OBSERVED, Pass C: the
+                # line rendered `scarves` as UNRESOLVED while a scarf was served on three
+                # consecutive drops. Nothing is recomputed here — the values are already on `res`,
+                # and `classify_directions` stays pure.
+                #
+                # SIZE, MEASURED RATHER THAN ASSERTED — this dict rides into `users.mart_state`
+                # (see the docstring above), so "a couple of short strings" is an estimate and not
+                # a bound. Measured on the current vocabulary:
+                #   modifier  -> HARD-CAPPED AT 3 categories. Max over all 31 `_MATERIAL_ROUTES`
+                #                entries; linen, cotton, twill, wool and leather are the five that
+                #                reach it.
+                #   slot      -> bounded by how many distinct category words fit inside
+                #                `mart.TERM_MAX_LEN` (80). Adversarial packing reaches 15 of the 18
+                #                categories, rendering 112 chars; every real term measured is 1.
+                # So ~35 bytes per term typical, ~200 worst case. What is NOT bounded here is the
+                # NUMBER of toward terms — that is the ledger's business and predates this block.
+                "route": res["route"],
+                "route_categories": res["route_categories"],
             }
             for t, res in terms.items()
         },
@@ -1025,6 +1118,65 @@ def _record_taste_resolution(profile: dict[str, Any], trace: dict[str, Any] | No
         "counted_signals": counted,
         "narrowed": counted >= _NARROW_AT,
         "intensity": ("tightly" if counted >= _FULL_AT else "noticeably") if counted >= _NARROW_AT else None,
+    }
+
+
+def _record_adjacency_resolution(profile: dict[str, Any], trace: dict[str, Any] | None) -> None:
+    """Make a brand ADJACENCY ask visible on the report — R5 Pass F (F5), board id 36.
+
+    THE INSTRUMENT ARGUMENT, WON A THIRD TIME THIS ROUND. R5 Pass A made the register axis readable,
+    F0 made a routed term readable, and the first live F1 probe then produced a result nobody could
+    file: "who else makes stuff like Filson" served Taylor Stitch and Red Wing, both genuinely in
+    Filson's lateral set — and both also squarely in the persona's existing rugged lane, which had
+    already served a Taylor Stitch crew at baseline. The mechanism working and the lane pool
+    producing them unaided render identically. CD named it as R4's Sunspel error arriving again:
+    Sunspel served 8 of 10 drops FROM THE LANE POOL, not the toward channel, and was called a win
+    before anyone read the ledger.
+
+    So this records what a reader needs in order to attribute the drop: which seed, which edge, what
+    the graph actually returned, and — once F4 lands — whether the neighbours were graph-authored or
+    Catalog-derived.
+
+    PRESENT-ONLY and skipped entirely when no ask exists, matching `_record_taste_resolution`. This
+    rides `blend` into `Mart.feed`, which prod persists to `users.mart_state`, so a profile carrying
+    no adjacency ask has to produce a byte-identical blob.
+
+    `source` IS COPIED ONLY IF PRESENT rather than defaulted to "graph". F4 is not built, so no row
+    carries one yet, and stamping "graph" on every row now would make a pre-F4 report claim a
+    distinction it never measured. Same PRESENT vs ZERO rule as `register_demoted` and F0a's `route`.
+    """
+    asks = profile.get("adjacency_asks") or []
+    if not asks:
+        return
+    if trace is None:
+        return
+    rows = []
+    for a in asks:
+        row: dict[str, Any] = {
+            "brand": str(a.get("brand") or ""),
+            "edge": str(a.get("edge") or ""),
+            "neighbours": [str(n) for n in (a.get("neighbours") or [])],
+        }
+        if a.get("source"):
+            row["source"] = str(a["source"])
+        # R5 Pass F (F4, board id 66) — the failure reason and the Catalog timing, both PRESENT-ONLY
+        # on the same rule as `source`. `reason` is what lets the report tell nine failure paths
+        # apart instead of rendering one string for all of them; `latency_ms` is what answers board
+        # id 34's inline-versus-deferred question off a real arc rather than a bespoke probe.
+        if a.get("reason"):
+            row["reason"] = str(a["reason"])
+        if a.get("latency_ms") is not None:
+            row["latency_ms"] = a["latency_ms"]
+        rows.append(row)
+    trace["adjacency_resolution"] = {
+        "asks": rows,
+        # The ALLOWLIST as the prompt actually received it — deduped and seed-excluded. Recorded
+        # alongside the raw neighbour sets rather than derived from them at render time, because the
+        # gap between the two IS a finding: a seed that survived exclusion, or a neighbour dropped by
+        # dedup, is exactly what this line exists to make visible.
+        "allowlist": [str(b) for b in (profile.get("adjacency_brands") or [])],
+        "n_asks": len(rows),
+        "n_resolved": sum(1 for r in rows if r["neighbours"]),
     }
 
 
@@ -1050,6 +1202,7 @@ async def generate_needs(
     is documented and tested as a cache key and must stay pure."""
     fn = completer or _default_completer
     _record_taste_resolution(profile, trace)
+    _record_adjacency_resolution(profile, trace)  # R5 Pass F (F5), board id 36
     raw = await fn(
         build_generation_prompt(profile, n=n, knowledge_rules=knowledge_rules, hold_categories=hold_categories)
     )
@@ -1072,11 +1225,40 @@ async def generate_needs(
     needs = [
         s
         for i, d in enumerate(objs)
-        if (s := _coerce_need(d, gender, taste, owned_brands, i, mart_signals, allowed, taste_tags, mart_scores))
+        if (
+            s := _coerce_need(
+                d,
+                gender,
+                taste,
+                owned_brands,
+                i,
+                mart_signals,
+                allowed,
+                taste_tags,
+                mart_scores,
+                adjacency_brands=profile.get("adjacency_brands") or [],  # R5 Pass F (symptom 1)
+            )
+        )
     ]
     _apply_cold_origin_policy(needs, profile)  # CD Pass B: cold-tier gap->affinity + enhancement gate
     for nd in needs:  # per-category budget, infer-first (CD #66) — NOT from the model
         cap = resolve_budget_ceiling(nd, graph=g)
+        # R5 Pass F (F2) — THE USER'S OWN NUMBER, and it is the last word.
+        #
+        # OBSERVED, Pass C probe on Cole: "nothing over 100 dollars please" put the literal string
+        # into the rejection ledger and no numeric enforcement followed. The ceiling machinery was
+        # already here and already per-category; it had no way to hear a user.
+        #
+        # THE TIGHTER OF THE TWO WINS, which is not the same as "the user's wins". "Nothing over
+        # 100" is a CEILING, not a target: it must pull a $600 boots band down to 100, and it must
+        # NOT push a $70 tees band up to 100 — the user did not ask to be shown pricier tees.
+        user_cap = _user_ceiling(profile, nd.category)
+        if user_cap is not None:
+            cap = min(cap, user_cap) if cap else user_cap
+            # The report has to be able to say a HUMAN set this, distinctly from the graph-derived
+            # bands. `resolve_budget_ceiling_with_source` labels the rung it used, and none of its
+            # rungs mean "the user said so" — `explicit` means a per-query budget on the spec.
+            nd.constraints["budget_ceiling_source"] = "user_stated"
         if cap:
             nd.constraints["budget_max"] = int(cap)
     if not needs:

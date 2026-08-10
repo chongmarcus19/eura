@@ -520,6 +520,8 @@ async def _run_feed(
     result["who"] = who
     if needgen_trace.get("taste_resolution"):  # present-only, mirroring the blend path
         result["taste_resolution"] = needgen_trace["taste_resolution"]
+    if needgen_trace.get("adjacency_resolution"):  # R5 Pass F (F5), same treatment
+        result["adjacency_resolution"] = needgen_trace["adjacency_resolution"]
     if judge:
         result["judge"] = await judge_feed(result, prof)
     if log:
@@ -707,7 +709,15 @@ def _rejection_rollup(r: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], int
     def _row(term: str) -> dict[str, Any]:
         return terms.setdefault(
             term,
-            {"resolved": False, "excluded": set(), "matched": 0, "demoted": False, "expanded": [], "enforced_by": ""},
+            {
+                "resolved": False,
+                "excluded": set(),
+                "matched": 0,
+                "demoted": False,
+                "expanded": [],
+                "enforced_by": "",
+                "score": 0.0,
+            },
         )
 
     terms: dict[str, dict[str, Any]] = {}
@@ -743,7 +753,33 @@ def _rejection_rollup(r: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], int
     # Second pass, after every term is known: a term whose SLUG was eliminated is enforced, through
     # the score channel rather than the lexicon one. Matched on the slug because that is the key the
     # engine eliminates on, while this rollup is keyed on the user's own words.
-    if eliminated:
+    # R5 Pass E (E4 finding 4) — PASS C §24 TAUGHT THIS ONLY THE ELIMINATE BAND, and the same
+    # disagreement came back one band lower. `eliminated_brands` is written only when a score
+    # crosses SCORE_DROP_AT, so a brand carrying an ACTIVE ACCUMULATED demotion — Filson at -7,
+    # measured on the E4 arc — matched nothing here and rendered "NOT ENFORCEABLE, resolves to
+    # nothing" while the same drop's signals block rendered `scores {brand:filson -7}`. A founder
+    # reading the panel would conclude the demote never fired.
+    #
+    # AND IT IS NOT "ENFORCED" EITHER, WHICH IS THE WHOLE POINT. The E4 arc measured Filson SERVING
+    # at -3, -6 and -7; only the eliminate assignment removed it. Marking an accumulated demotion
+    # `resolved` would trade this under-claim for the over-claim Pass B exists to prevent, one band
+    # lower. So there are THREE states, not two, and the middle one is new:
+    #
+    #   eliminated   crossed the drop threshold, removed        -> "eliminated via score"
+    #   demoted      score is live and the brand still serves    -> "demoted via score"   (NEW)
+    #   unresolved   reaches no channel at all                   -> "NOT ENFORCEABLE"
+    #
+    # Read from `signal_effect.scores`, the same source the signals block prints, so the two
+    # channels cannot disagree again — they now read one value.
+    scored: dict[str, float] = {}
+    for k, v in ((r.get("standalone_meta") or r).get("signal_effect") or {}).get("scores", {}).items():
+        kind, _, key = str(k).partition(":")
+        if kind == "brand" and key:
+            try:
+                scored[key] = float(v)
+            except (TypeError, ValueError):
+                continue
+    if eliminated or scored:
         from services.fashion.brand_graph import brand_slug
 
         for term, row in terms.items():
@@ -753,9 +789,17 @@ def _rejection_rollup(r: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], int
                 slug = brand_slug(term)
             except Exception:  # a report renderer must never be the thing that raises
                 slug = ""
-            if slug and slug in eliminated:
+            if not slug:
+                continue
+            if slug in eliminated:
                 row["resolved"] = True
                 row["enforced_by"] = "score"
+            elif scored.get(slug):
+                # Deliberately NOT `resolved`. The term reached a real channel and moved a real
+                # number, and the brand is still in the feed. Both halves are true and the line has
+                # to carry both.
+                row["enforced_by"] = "demoted"
+                row["score"] = scored[slug]
     return terms, emptied
 
 
@@ -769,7 +813,13 @@ def _rejection_line(r: dict[str, Any]) -> str:
     bits = []
     for term, row in terms.items():
         if not row["resolved"]:
-            bits.append(f"{term} ✗ NOT ENFORCEABLE")
+            # R5 Pass E (E4 finding 4). A live accumulated demotion is neither enforced nor
+            # unenforceable, and saying either would be a measured lie in one direction or the
+            # other. It says what happened: the score moved, the brand is still here.
+            if row.get("enforced_by") == "demoted":
+                bits.append(f"{term} ~ demoted via score ({row['score']:+g}), still serving")
+            else:
+                bits.append(f"{term} ✗ NOT ENFORCEABLE")
             continue
         # R5 Pass C §24: a term enforced through the SCORE channel has no lexicon expansion and no
         # name hits, so every other branch here would describe it as "no offender" — technically
@@ -797,6 +847,13 @@ def _rejection_panel(r: dict[str, Any]) -> str:
     for term, row in terms.items():
         if row.get("enforced_by") == "score":
             verdict = "enforced via the score channel (no lexicon row needed)"
+        elif row.get("enforced_by") == "demoted":
+            # R5 Pass E (E4 finding 4). Measured on the E4 arc: Filson served at -3, -6 and -7.
+            # The demote is real and it does not suppress, and the panel now says exactly that.
+            verdict = (
+                f"demoted via the score channel ({row['score']:+g}) — the brand is still eligible; "
+                f"only an eliminate removes it"
+            )
         else:
             verdict = "resolved" if row["resolved"] else "NOT ENFORCEABLE — resolves to nothing"
         detail = [f"<b>{_html.escape(term)}</b> — {verdict}"]
@@ -975,6 +1032,20 @@ def _short_line(r: dict[str, Any]) -> str:
             top, more = _capped_scores(sig["scores"])
             body = ", ".join(f"{k} {v:+g}" for k, v in top) + (f", +{more} more" if more > 0 else "")
             shown.append("scores {" + body + "}")
+        # R5 Pass E (board id 72) — WHAT THE BRAND LEDGER DID AT THE GATE, which is the line CD's
+        # accumulation arc needed and could not get. `scores {...}` above says what the ledger HELD;
+        # these two say what it DID, and the gap between them is the finding. A brand carrying -5.4
+        # and appearing in neither line is a brand the gate deliberately left alone — which is a
+        # third state, and the one the threshold ruling turns on.
+        #
+        # Separate from `pool_excluded` (the lane's exclusions) on purpose: "the user dialled down a
+        # direction this brand sits in" and "the user rejected this brand three times" are different
+        # facts, and rolling them together is what would make the curve unreadable again.
+        for _key, _label in (("brand_eliminated", "brand-eliminated"), ("brand_below_gate", "brand-below-gate")):
+            if sig.get(_key):
+                _top, _more = _capped_scores(sig[_key])
+                _body = ", ".join(f"{k} {v:+g}" for k, v in _top) + (f", +{_more} more" if _more > 0 else "")
+                shown.append(f"{_label} {{" + _body + "}")
         if sig.get("eliminated"):
             # R3 Pass E. The one signal outcome a reviewer cannot infer from anything else on the
             # page: a brand that scored past the drop threshold and was removed post-fetch. Named,
@@ -1193,6 +1264,118 @@ def _register_line(r: dict[str, Any]) -> str:
     return " · <span class='registerres'>registers: " + _html.escape(terms + " · " + " · ".join(bits)) + "</span>"
 
 
+# Mirrors `need_generator.ROUTE_*` for the report copy only — same treatment and the same reason as
+# `_NARROW_AT_FOR_REPORT` below: importing would drag the whole harness into the renderer's import
+# path for three string constants. Held together by a pin test, not by an import.
+_ROUTE_SLOT_FOR_REPORT = "slot"
+_ROUTE_MODIFIER_FOR_REPORT = "modifier"
+_ROUTE_NONE_FOR_REPORT = "none"
+
+
+def _unresolved_how(res: dict[str, Any]) -> str:
+    """R5 Pass F (F0). An unresolved term -> where it steered, or that it steered nowhere.
+
+    THE DEFECT THIS CLOSES. `UNRESOLVED` used to be printed over three different outcomes: a term
+    routed to a garment SLOT, a term routed as a query MODIFIER on a bounded category set, and a
+    term that reached nothing at all. OBSERVED in Pass C — `scarves` rendered UNRESOLVED (in lane)
+    across three drops that each served a scarf. A routed term and a missed term were the same line.
+
+    THE SUFFIX WAS NOT THE INDICATOR, though it read like one. `in_lane` is
+    `counted AND t in toward[:_LANE_MAX_TERMS]` (cap 4), and `test_lane_max_terms_is_what_in_lane_
+    reports` pins that truncation deliberately — so `(not in lane)` ALSO covered "routed, counted,
+    and truncated out of the lane string by the cap". A routed fifth term printed exactly what an
+    unroutable term printed. The suffix survives here only on the routed outcomes, where it recovers
+    its documented meaning: reached the prompt's lane string, or did not.
+
+    PRESENT-ONLY, and this half is load-bearing rather than defensive. A trace recorded before F0
+    carries no `route` key, and rendering it as a routing outcome would make an archived report
+    claim a measurement that never ran — the same rule `_register_resolution_line` states in its own
+    PRESENT vs ZERO comment. A pre-F0 trace renders byte-identically to what it rendered before.
+    """
+    if "route" not in res:
+        return "✗ UNRESOLVED" + (" (in lane)" if res.get("in_lane") else " (not in lane)")
+    route = res.get("route")
+    if route == _ROUTE_NONE_FOR_REPORT:
+        # No lane suffix: an unrouted term cannot be counted (need_generator §22b), so the suffix
+        # could only ever read "(not in lane)" and would restate the ✗ it sits beside.
+        return "✗ UNRESOLVED"
+    cats = ",".join(res.get("route_categories") or []) or "?"
+    lane = " (in lane)" if res.get("in_lane") else " (not in lane)"
+    if route == _ROUTE_SLOT_FOR_REPORT:
+        return f"→ {'slot' if len(res.get('route_categories') or []) == 1 else 'slots'} {cats}{lane}"
+    if route == _ROUTE_MODIFIER_FOR_REPORT:
+        return f"→ modifier on {cats}{lane}"
+    # An unrecognised route value — a newer harness against an older renderer. Say the term routed
+    # somewhere rather than inventing a name for it, and never silently print UNRESOLVED over it.
+    return f"→ {route}{lane}"
+
+
+def _adjacency_resolution_line(r: dict[str, Any]) -> str:
+    """R5 Pass F (F5): what a brand ADJACENCY ask actually reached — board id 36.
+
+    THE READING THIS EXISTS TO MAKE POSSIBLE. The first live F1 probe asked "who else makes stuff
+    like Filson" and the next drop served Taylor Stitch and Red Wing. Both are in Filson's authored
+    lateral set, so the mechanism looks like it worked. Both are ALSO in the persona's existing
+    rugged lane, whose baseline drop had already served a Taylor Stitch crew — so the lane pool
+    producing them unaided looks identical. Criterion 2 could not be filed either way.
+
+    That is R4's Sunspel error: Sunspel served on 8 of 10 drops FROM THE LANE POOL rather than the
+    toward channel, and was recorded as a win before anyone opened the ledger. A drop that agrees
+    with a mechanism is not evidence the mechanism ran.
+
+    So the line names the SEED, the EDGE, and the resolved NEIGHBOUR SET, which is what turns
+    "these brands are consistent with the ask" into "these brands came from the ask".
+
+    Reads: `adjacency: Filson (lateral) [graph] → Patagonia,Taylor Stitch,Red Wing,Timberland · allowlist 4`
+    Or:    `adjacency: Samuel Zelig (lateral) 412ms ✗ NO NEIGHBOURS (no_products)`
+
+    `source`, `latency_ms` and `reason` all render PRESENT-ONLY. A pre-F4 row carries none of them
+    and must not be made to look as though it measured graph-vs-Catalog provenance, a network round
+    trip, or a failure path — the same absent-key rule `_toward_resolution_line` follows. Same markup
+    discipline too: inside the existing `$summary` slot, no new template key, no attribute on the
+    card or meta opening tags."""
+    import html as _html
+
+    a = r.get("adjacency_resolution") or {}
+    asks = a.get("asks") or []
+    if not asks:
+        return ""
+    bits = []
+    for ask in asks:
+        seed = str(ask.get("brand") or "?")
+        edge = str(ask.get("edge") or "?")
+        src = f" [{ask['source']}]" if ask.get("source") else ""
+        # R5 Pass F (F4, board id 66) — the Catalog round trip, PRESENT-ONLY. A graph-resolved row
+        # carries no timing, so this renders exactly where a network call happened and nowhere else.
+        # It is what answers board id 34's inline-versus-deferred question off a real arc.
+        lat = f" {ask['latency_ms']:.0f}ms" if ask.get("latency_ms") is not None else ""
+        neighbours = ask.get("neighbours") or []
+        if neighbours:
+            bits.append(f"{seed} ({edge}){src}{lat} → {','.join(str(n) for n in neighbours)}")
+        else:
+            # THE HONEST MISS, and it must be visible rather than absent. An off-graph seed and a
+            # seed with no authored edges of that type both reach here, and either way the drop that
+            # follows owes nothing to the ask — which is precisely what a reader would otherwise
+            # attribute to it.
+            #
+            # R5 Pass F (F4, board id 66) — NAMED, not merely marked. This rendered one string for
+            # nine failure paths and CD's F4 probe could not be filed against it: "F4 never ran",
+            # "Shopify has no such brand", "our lexicons could not read its products" and "the graph
+            # had nothing on that lane" are four different findings with four different fixes, and
+            # they looked identical. The reason has been computed since F4 shipped; it reached the
+            # log and not the page, which is the one-layer-short shape this round keeps finding.
+            why = f" ({ask['reason']})" if ask.get("reason") else ""
+            bits.append(f"{seed} ({edge}){src}{lat} ✗ NO NEIGHBOURS{why}")
+    allowlist = a.get("allowlist") or []
+    tail = f" · allowlist {len(allowlist)}"
+    # The GAP between what the graph returned and what the prompt received is itself a finding: a
+    # seed that survived exclusion, or a neighbour lost to dedup, shows up here and nowhere else.
+    total = sum(len(ask.get("neighbours") or []) for ask in asks)
+    if total != len(allowlist):
+        tail += f" (of {total} resolved)"
+    return " · <span class='adjres'>adjacency: " + _html.escape(" | ".join(bits) + tail) + "</span>"
+
+
 def _toward_resolution_line(r: dict[str, Any]) -> str:
     """R3 Pass G: how each POSITIVE direction resolved, in the persona summary.
 
@@ -1201,7 +1384,11 @@ def _toward_resolution_line(r: dict[str, Any]) -> str:
     like a term that steered the whole feed. `tailored` and `refined` sat in Marcus's ledger for five
     weeks and appear in no report on disk.
 
-    Reads: `toward: tailored ✗ unresolved (in lane) | old-money ✓ classic,prep | earth tones → colour`
+    Reads: `toward: scarves → slot scarves (in lane) | old-money ✓ classic,prep | Danner ✗ UNRESOLVED`
+
+    R5 Pass F (F0) moved the unresolved branch into `_unresolved_how`, which separates a term that
+    routed to a slot from one that reached nothing. See that docstring for what the old rendering
+    collapsed.
 
     Plain markup appended INSIDE the existing `$summary` slot, following `_look_selection_line`. No new
     `string.Template` slot (a missing key makes `substitute` raise) and no attribute on the card or meta
@@ -1222,7 +1409,7 @@ def _toward_resolution_line(r: dict[str, Any]) -> str:
         elif cls == "brand":
             how = f"→ brand {res.get('brand_slug') or '?'}"
         else:
-            how = "✗ UNRESOLVED" + (" (in lane)" if res.get("in_lane") else " (not in lane)")
+            how = _unresolved_how(res)
         bits.append(f"{term} {how}")
     tail = f" · {t.get('counted_signals')} counted"
     if t.get("narrowed"):
@@ -1465,7 +1652,8 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
             # R3 Pass C (C1): markup, appended OUTSIDE the escape above. `_blend_stat_line` stays
             # plain text because it carries user-derived rejection terms; `_short_line` escapes its
             # own values and returns a `.short` span.
-            f"{_short_line(r)}{_look_selection_line(r)}{_toward_resolution_line(r)}{_register_line(r)}"
+            f"{_short_line(r)}{_look_selection_line(r)}{_toward_resolution_line(r)}"
+            f"{_adjacency_resolution_line(r)}{_register_line(r)}"
         )
         personas.append(
             t["PERSONA"].substitute(
@@ -2241,6 +2429,27 @@ async def mart_surface(
                 with_taste=with_taste,
                 grade_looks=grade_looks,
                 resolve_links=resolve_links,  # CD Pass A: flip ON to review retailer-link quality
+                # R5 Pass E (E0). THE ARC HAD NO INSTRUMENT AND NOBODY COULD SEE THAT IT DIDN'T.
+                #
+                # `Mart.__init__` defaults `diagnostics=False` and its own comment says the flag is
+                # "opt-in for the validation harness" — this is that harness, and it never opted in.
+                # So `build_blended_feed` ran with diagnostics off, `standalone_diag.per_need` was
+                # never populated, and every per-need counter starved on the way to the report.
+                #
+                # MEASURED on the Pass D Marcus arc report: `per_need`, `taste_sourcing` and
+                # `register_resolution` appear ZERO times in the whole 4.5 MB document, while the
+                # toward line renders on all four drops — because that one travels a different
+                # route (needgen_trace -> blend -> result) which is not behind this flag. Two
+                # diagnostic channels, one wired unconditionally and one default-off.
+                #
+                # The cost of the gap was two wrong readings, both since retracted: that the
+                # register counter and its renderer were separately gated (they read the same
+                # value), and that the fresh-away hypothesis was disproved (it was never measured).
+                #
+                # HERE AND NOT IN `build_mart`, which is shared with `build_mart_for_user` — the
+                # production door. The blend is persisted to `users.mart_state` and `per_need` is
+                # the only unbounded part of that row, which is exactly why the default stays off.
+                diagnostics=True,
             )
             _MART_SESSIONS[key] = mart
 

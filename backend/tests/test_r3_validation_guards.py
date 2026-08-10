@@ -32,6 +32,7 @@ from services.mart.harness.mart import (
     ACCUM_FLOOR,
     SCORE_DROP_AT,
     SCORE_FLOOR,
+    W_BRAND_DISLIKE,
     W_ELIMINATION,
     W_GESTURE,
     W_SOFT,
@@ -437,7 +438,7 @@ def test_the_item_exclusion_still_lands_when_the_score_is_refused():
 def test_an_on_graph_brand_gesture_still_writes_its_brand_score():
     m = _carded()
     asyncio.run(m.apply_signal("negative", _ref("Taylor Stitch Moto Shirt", "taylorstitch.com")))
-    assert m.score_for("brand", "taylor_stitch") == -W_GESTURE
+    assert m.score_for("brand", "taylor_stitch") == -W_BRAND_DISLIKE  # R5 Pass E (36d)
     assert m.tag_scores == {}, "an on-graph brand resolves to a brand, never to its tags"
 
 
@@ -480,7 +481,7 @@ def test_the_refusal_is_logged_and_says_which_nothing_it_is(caplog):
         asyncio.run(m.apply_signal("negative", _ref("Magellan Outdoors Men's Chukka Boot", "academy.com")))
     msgs = [r.getMessage() for r in caplog.records]
     assert any("OFF-GRAPH BRAND" in m and "Magellan Outdoors" in m for m in msgs), msgs
-    assert any("-1.0" in m for m in msgs), "the lost delta is named"
+    assert any("-2.7" in m for m in msgs), "the lost delta is named"  # W_BRAND_DISLIKE (36d)
 
 
 def test_score_targets_brand_only_is_opt_in():

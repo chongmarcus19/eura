@@ -87,7 +87,9 @@ def _colour_extensions(product: dict[str, Any]) -> list[str]:
     return out
 
 
-def to_feed_dict(product: dict[str, Any], *, need_category: str | None = None) -> dict[str, Any] | None:
+def to_feed_dict(
+    product: dict[str, Any], *, need_category: str | None = None, tier: int | None = None
+) -> dict[str, Any] | None:
     """One Catalog product -> one normalized row, or None if it cannot be minimally represented.
 
     None means no variant, no title, or no usable destination — a row we could not render or
@@ -149,12 +151,17 @@ def to_feed_dict(product: dict[str, Any], *, need_category: str | None = None) -
             "retailer_url": checkout_url or product_url,
             "seller_domain": _public_host(seller_url) or _public_host(product_url),
             "need_category": need_category,
+            # R5 Pass E (board id 74) — see `blank_product`. The gated/ungated discriminator
+            # `resolve_brand` reads, stamped where the row is built rather than guessed later.
+            "catalog_tier": tier,
         }
     )
     return row
 
 
-def map_products(products: list[dict[str, Any]], *, need_category: str | None = None) -> list[dict[str, Any]]:
+def map_products(
+    products: list[dict[str, Any]], *, need_category: str | None = None, tier: int | None = None
+) -> list[dict[str, Any]]:
     """Map a Catalog result set, dropping unrepresentable rows and deduping by NORMALISED TITLE.
 
     Title, not product id: Catalog assigns DISTINCT ids to colourway siblings that carry
@@ -167,7 +174,7 @@ def map_products(products: list[dict[str, Any]], *, need_category: str | None = 
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     for product in products:
-        row = to_feed_dict(product, need_category=need_category)
+        row = to_feed_dict(product, need_category=need_category, tier=tier)
         if not row:
             continue
         key = normalize_key(row["title"])
