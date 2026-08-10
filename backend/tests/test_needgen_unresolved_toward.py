@@ -65,17 +65,42 @@ _MARCUS_WK4 = {
 # Chosen from real user phrasing and asserted-unresolved below, so this comment cannot rot into a
 # claim the code stopped honouring.
 _STILL_UNRESOLVED = ["elevated basics", "investment pieces"]
-_UNRESOLVED_WK4 = {**_MARCUS_WK4, "toward": list(_STILL_UNRESOLVED)}
+
+# R5 PASS C (22b) SPLIT `unresolved` IN TWO, and this suite's fixtures had to move again — the
+# fixture-revocation pattern firing a ninth time, in a new direction.
+#
+# Pass G's premise was "an unresolved positive reaches the generation prompt". CD board id 5,
+# Ruling 3 amendment 1 narrows that: it reaches the prompt only if it ROUTES to a slot it names.
+# The reason is measured — Richard's four unresolved terms were three garment nouns and a fabric,
+# they rendered into a FEED FOCUS line instructing the model to propose only things living inside
+# them, and the drop that followed put seven slots on three garment families and shipped 4 of 8.
+#
+# So `unresolved` is now two populations and this file needs one fixture for each:
+#   ROUTED   — genuinely unresolved, names a garment -> still counts, still reaches the prompt.
+#              These inherit every test Pass G wrote about counting, narrowing and rendering.
+#   UNROUTED — resolves to nothing and names nothing -> counts for nothing, by ruling.
+# The `_STILL_UNRESOLVED` pair are UNROUTED, so they keep their name and change their job: they now
+# pin the half that must NOT count.
+_UNROUTED = list(_STILL_UNRESOLVED)
+_ROUTED_UNRESOLVED = ["running shoes", "chelsea boots"]
+_UNRESOLVED_WK4 = {**_MARCUS_WK4, "toward": list(_ROUTED_UNRESOLVED)}
 
 
 def test_the_replacement_fixtures_are_actually_unresolved():
-    """The guard on the comment above. If B-something later resolves these two as well, this fails
+    """The guard on the comment above. If B-something later resolves these as well, this fails
     LOUDLY here rather than silently converting four `unresolved` tests into `tag` tests."""
-    got = classify_directions(_sig(toward=_STILL_UNRESOLVED))
-    assert all(got[t]["class"] == "unresolved" for t in _STILL_UNRESOLVED), got
+    got = classify_directions(_sig(toward=_STILL_UNRESOLVED + _ROUTED_UNRESOLVED))
+    assert all(got[t]["class"] == "unresolved" for t in _STILL_UNRESOLVED + _ROUTED_UNRESOLVED), got
     # ...and the terms B2 resolved really did move, which is B2's whole point.
     moved = classify_directions(_sig(toward=["tailored", "refined"]))
     assert moved["tailored"]["class"] == "tag" and moved["refined"]["class"] == "tag"
+
+
+def test_the_two_unresolved_populations_are_split_by_routing_not_by_resolution():
+    """R5 Pass C 22b. Both pairs resolve to nothing; only one pair names somewhere to steer."""
+    got = classify_directions(_sig(toward=_UNROUTED + _ROUTED_UNRESOLVED))
+    assert [got[t]["counted"] for t in _UNROUTED] == [False, False]
+    assert [got[t]["counted"] for t in _ROUTED_UNRESOLVED] == [True, True]
 
 
 def _sig(toward=None, away=None):
@@ -124,7 +149,9 @@ def test_marcus_wk4_still_holds_the_away_side():
 
 
 def test_classifier_assigns_the_four_classes():
-    got = classify_directions(_sig(toward=["old-money", "earth tones", "Rogue Territory", "elevated basics"]))
+    got = classify_directions(
+        _sig(toward=["old-money", "earth tones", "Rogue Territory", "elevated basics", "running shoes"])
+    )
     assert got["old-money"]["class"] == "tag"
     assert got["old-money"]["tags"] == ["classic", "prep"]
     assert got["earth tones"]["class"] == "color"
@@ -133,7 +160,10 @@ def test_classifier_assigns_the_four_classes():
     # `tailored` was the original example here and B2 turned it into a `tag`. The CLASS is what this
     # test is for, so it takes a term that still lands in it.
     assert got["elevated basics"]["class"] == "unresolved"
-    assert [t for t, r in got.items() if r["counted"]] == ["old-money", "elevated basics"]
+    assert got["running shoes"]["class"] == "unresolved"
+    # R5 Pass C 22b: `unresolved` no longer implies counted. Both terms above resolve to nothing;
+    # only `running shoes` names a slot to steer, so only it survives into the count.
+    assert [t for t, r in got.items() if r["counted"]] == ["old-money", "running shoes"]
 
 
 def test_colour_term_still_does_not_advance_the_threshold():
@@ -150,9 +180,24 @@ def test_brand_term_still_does_not_advance_the_threshold():
 
 
 def test_two_unresolved_terms_alone_are_enough():
-    """No tag anywhere in the ledger, and the user has still clearly shaped a direction."""
-    p = build_generation_prompt({**_BASE, "mart_signals": _sig(toward=["quality-first", "elevated basics"])})
-    assert "FEED FOCUS" in p and "quality-first" in p and "elevated basics" in p
+    """No tag anywhere in the ledger, and the user has still clearly shaped a direction.
+
+    R5 Pass C 22b re-points this at ROUTED terms and changes what it asserts is in the prompt. The
+    threshold behaviour is Pass G's and is unchanged — two counted signals still narrow. What moved
+    is the CHANNEL: the terms arrive named against the slot each one asked for, not smeared into a
+    lane sentence telling the model to stay inside them."""
+    p = build_generation_prompt({**_BASE, "mart_signals": _sig(toward=_ROUTED_UNRESOLVED)})
+    assert "HE ASKED FOR THESE SPECIFICALLY" in p
+    assert "sneakers: running shoes" in p and "boots: chelsea boots" in p
+
+
+def test_two_UNROUTED_terms_are_not_enough(caplog):
+    """The other side of the split, and the reason it is not merely cosmetic: a term that
+    contributes no direction must not push the count past `_NARROW_AT`, or the feed narrows on a
+    lane it has nothing to narrow toward."""
+    p = build_generation_prompt({**_BASE, "mart_signals": _sig(toward=_UNROUTED)})
+    assert "FEED FOCUS" not in p and "HE ASKED FOR THESE" not in p
+    assert "and you MUST include a MIX, not only gaps:" in p
 
 
 def test_resolved_only_behaviour_is_unchanged():
@@ -176,14 +221,29 @@ def test_classifier_dedupes_and_strips():
 def test_lane_string_is_bounded_in_both_length_and_count():
     """`mart._clean_term` bounds a term on the way into the LEDGER, but it only runs inside
     `Mart._bump` — a hand-authored profile dict (this test, the harness, mart_variance_probe)
-    never passes through it, and reaches the prompt directly."""
-    long_term = "x" * 500
-    sig = _sig(toward=[long_term, "a" * 500, "b" * 500, "c" * 500, "d" * 500, "e" * 500])
+    never passes through it, and reaches the prompt directly.
+
+    R5 Pass C 22b: the LANE no longer carries raw user text at all, so the bypass moved with the
+    text — onto the per-slot request line, which does. Re-pointed there, and it earned its keep: the
+    request line shipped unbounded until this test failed on it. The bound and its reason are
+    unchanged — an unbounded list of unbounded strings interpolated into a prompt is a different
+    failure from an unhelpful one.
+    """
+    sig = _sig(
+        toward=[
+            "sneakers " + "x" * 500,
+            "boots " + "a" * 500,
+            "denim " + "b" * 500,
+            "tees " + "c" * 500,
+            "shorts " + "d" * 500,
+            "chinos " + "e" * 500,
+        ]
+    )
     p = build_generation_prompt({**_BASE, "mart_signals": sig})
-    assert "FEED FOCUS" in p
-    assert "x" * _LANE_MAX_CHARS in p
+    assert "HE ASKED FOR THESE SPECIFICALLY" in p
+    assert "x" * (_LANE_MAX_CHARS - len("sneakers ")) in p
     assert "x" * (_LANE_MAX_CHARS + 1) not in p  # truncated, not passed through
-    assert "e" * _LANE_MAX_CHARS not in p  # the 6th term never renders
+    assert "e" * (_LANE_MAX_CHARS - len("chinos ")) not in p  # the 6th slot never renders
 
 
 def test_the_away_list_is_bounded_too():
@@ -197,8 +257,11 @@ def test_the_away_list_is_bounded_too():
 
 
 def test_the_count_is_over_the_full_list_not_the_rendered_one():
-    """A user with more signals than fit in the sentence is still at full intensity."""
-    sig = _sig(toward=["tailored", "refined", "polished", "structured", "considered", "elevated"])
+    """A user with more signals than fit in the sentence is still at full intensity.
+
+    R5 Pass C 22b: `polished`/`structured`/`considered`/`elevated` are UNROUTED and no longer count,
+    so the fixture takes six terms that do — four tags plus two routed garment asks."""
+    sig = _sig(toward=["tailored", "refined", "old-money", "streetwear", "running shoes", "chelsea boots"])
     p = build_generation_prompt({**_BASE, "mart_signals": sig})
     assert "tightly" in p.lower()  # 6 counted, not the 4 rendered
 
@@ -231,7 +294,7 @@ def test_trace_records_every_term_and_the_narrowing_decision():
     tr = trace["taste_resolution"]
     assert tr["n_toward"] == 2 and tr["n_unresolved"] == 2
     assert tr["counted_signals"] == 3 and tr["narrowed"] is True and tr["intensity"] == "tightly"
-    assert tr["terms"]["elevated basics"] == {
+    assert tr["terms"]["running shoes"] == {
         "class": "unresolved",
         "tags": [],
         "brand_slug": "",
@@ -258,7 +321,7 @@ def test_unresolved_positive_warns_even_without_a_trace(caplog):
         _run_generate({**_BASE, "mart_signals": _UNRESOLVED_WK4})
     warned = [rec.getMessage() for rec in caplog.records if "resolves to no taste tag" in rec.getMessage()]
     assert len(warned) == 2
-    assert any("elevated basics" in m for m in warned) and any("investment pieces" in m for m in warned)
+    assert any("running shoes" in m for m in warned) and any("chelsea boots" in m for m in warned)
 
 
 def test_a_resolved_positive_does_not_warn(caplog):
@@ -294,8 +357,8 @@ def test_report_line_names_the_unresolved_terms_and_the_narrowing():
     trace: dict = {}
     _run_generate({**_BASE, "mart_signals": _UNRESOLVED_WK4}, trace=trace)
     line = _toward_resolution_line({"taste_resolution": trace["taste_resolution"]})
-    assert "elevated basics ✗ UNRESOLVED (in lane)" in line
-    assert "investment pieces ✗ UNRESOLVED (in lane)" in line
+    assert "running shoes ✗ UNRESOLVED (in lane)" in line
+    assert "chelsea boots ✗ UNRESOLVED (in lane)" in line
     assert "3 counted, narrowed tightly" in line
     assert line.startswith(" · <span class='tasteres'>")
 
@@ -334,8 +397,9 @@ def test_lane_max_terms_is_what_in_lane_reports():
     """`in_lane` must mean 'rendered in the prompt', not 'counted' — otherwise the report claims a
     term steered a lane it was truncated out of."""
     trace: dict = {}
-    sig = _sig(toward=["tailored", "refined", "polished", "structured", "considered"])
+    # R5 Pass C 22b: unrouted terms no longer count, so the over-cap fixture takes five that do.
+    sig = _sig(toward=["tailored", "refined", "old-money", "streetwear", "running shoes"])
     _run_generate({**_BASE, "mart_signals": sig}, trace=trace)
     in_lane = [t for t, r in trace["taste_resolution"]["terms"].items() if r["in_lane"]]
     assert len(in_lane) == _LANE_MAX_TERMS
-    assert "considered" not in in_lane
+    assert "running shoes" not in in_lane

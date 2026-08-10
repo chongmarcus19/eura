@@ -24,7 +24,12 @@
 # ratifies — and it is MORE exposed than they are, because it is written during ordinary feature
 # work on the mart rather than by a dedicated merge tool. Guarding it from birth is the cheap
 # version; the expensive version is the 2026-07-06 leak described above.
-GUARDED='backend/services/fashion/data/brand_graph.jsonl backend/services/fashion/data/entries.jsonl backend/services/fashion/data/rejection_lexicon.jsonl'
+# register_lexicon.jsonl joins on the same rule and for the same reason, from birth (R5 Pass C,
+# step 21). It is the tokens an away term demotes a product on, so an unvouched row is a silent
+# quality decision about someone's feed — and like the rejection lexicon it gets written during
+# ordinary mart work rather than by a dedicated merge tool, which is the exposure the 2026-07-06
+# leak came through.
+GUARDED='backend/services/fashion/data/brand_graph.jsonl backend/services/fashion/data/entries.jsonl backend/services/fashion/data/rejection_lexicon.jsonl backend/services/fashion/data/register_lexicon.jsonl'
 
 branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
 case "$branch" in

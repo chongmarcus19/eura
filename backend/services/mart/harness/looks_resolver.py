@@ -357,10 +357,19 @@ async def resolve_look(
         # on the candidate DICTS, after the source-quality drop and BEFORE the color re-rank/pick,
         # so a rejected brand leaves the look; never drops to empty (the pass keeps the original
         # pool if a rejection matched everything). Only when signals are present.
+        #
+        # R5 Pass C: this call now also carries the REGISTER axis, which it gets for free — the
+        # register contribution lives inside `_candidate_score`, and this is the same pass. What it
+        # did NOT get for free was the trace: `counters` was omitted here, so every register demote
+        # on the look half would have measured as a clean zero, indistinguishable from an axis that
+        # never ran. That is the silent-zero trap this file's own comment three lines up describes,
+        # and it is the reason the counters are threaded rather than left to the standalone half.
+        # Merged into the role's existing counter dict so it reaches the same diagnostics the
+        # per-role read below already surfaces.
         if _apply_signals and products:
             from services.mart.harness.engine import _apply_taste_sourcing, _safe_graph
 
-            products = _apply_taste_sourcing(products, spec, _safe_graph())
+            products = _apply_taste_sourcing(products, spec, _safe_graph(), counters=res.setdefault("counters", {}))
         # POST-HOC color re-rank (board #163): prefer candidates whose color matches
         # (over extensions+title+family), preserving the engine's taste/brand order within
         # the matches; if NONE match, keep the engine's top pick and let the grader flag it
@@ -418,6 +427,10 @@ async def resolve_look(
                 "alternatives": [_summary(p) for p in picks[1:]],
                 "ceiling": gate.get("budget_ceiling"),
                 "ceiling_source": gate.get("ceiling_source"),
+                # R5 Pass C: what the shared taste pass did to THIS role — register resolution and
+                # drops included. Present only when the pass ran (signals present), so an absent key
+                # means "no signals", never "signals that did nothing".
+                **({"taste_sourcing": ts} if (ts := counters.get("taste_sourcing")) else {}),
                 "result_id": res["result_id"],
             }
         )

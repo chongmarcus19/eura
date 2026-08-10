@@ -456,21 +456,61 @@ def _stage_counter(before: list[Product], after: list[Product]) -> dict[str, Any
     }
 
 
+def price_uncomparable(p: Product, constraints: dict[str, Any]) -> bool:
+    """True when a BUDGET is stated and this product's price cannot honestly be compared to it.
+
+    R5 Pass C, board id 18 Ruling on the currency bug. The old rule was that an uncomparable
+    currency is NOT a violation, and as a statement about comparison that is right — £87 against a
+    $280 ceiling genuinely is not a comparison. What was wrong is where "cannot compare" resolved
+    to: it resolved to ADMIT, and so the budget check was skipped for every non-USD row in the
+    system.
+
+    MEASURED. `need_generator` stamps `constraints={"currency": "USD"}` on every feed need, and
+    `catalog_mapper` carries the seller's real currency onto the row. So:
+
+        price_amount=34976.0  price_currency=INR   budget_max=280  currency=USD  -> violates False
+
+    which is how "Men's Polished Leather Chelsea Boots" at a rendered 34976.00 was served to a
+    profile whose whole identity is investment dressing at a controlled ceiling, on a need whose
+    row reads ceiling 280.0 explicit, floors {constraint_filter: 5}. Marcus's Italian Shoes Company
+    card at 52798.40 is the same defect. Both are INR minor units read as USD.
+
+    IT WAS NEVER ONLY THE ABSURD ONES. Cordners at 87.00 GBP is a sensible price for the product
+    and it bypassed the ceiling by the identical route. Magnitude had nothing to do with it.
+
+    Kept as its OWN predicate rather than folded into `_violates_constraints`, because the two
+    answer different questions and the backfill needs to ask this one separately: a violation may
+    be re-admitted inside `_BACKFILL_CEILING_MULTIPLE`, and an uncomparable price cannot be
+    compared to that cap either. Marking it a violation alone would have closed the hole for
+    34976 (which fails 2x280) and left it open for 87 (which passes). Same bug, quieter.
+
+    THIS REACHES THE CONVERSATIONAL SHOP PATH TOO, not only the feed, and that is intended rather
+    than incidental. `recommend.py` sets `budget_max` AND `currency` together and only when the
+    user actually stated a budget, so a non-USD result is excluded there on exactly the same
+    reasoning — a price we cannot compare to the number he gave us is not a price we can promise
+    him. Where he states no budget, nothing changes on either path.
+    """
+    if constraints.get("budget_max") is None or p.price_amount is None:
+        return False
+    spec_cur = (constraints.get("currency") or "").upper() or None
+    return bool(spec_cur and p.price_currency and spec_cur != p.price_currency.upper())
+
+
 def _violates_constraints(p: Product, constraints: dict[str, Any]) -> bool:
     """True if a product fails a checkable hard constraint (color / budget). Mirrors
     grader._check_constraints so the filter moves the constraint axis: 'unknown'
-    (missing price, or a currency mismatch that makes the comparison meaningless)
-    is NOT a violation — only a real over-budget or wrong-color item is."""
+    (a missing price) is NOT a violation — only a real over-budget or wrong-color item is.
+
+    R5 Pass C: an UNCOMPARABLE currency is now a violation rather than a pass. See
+    `price_uncomparable` for why, and `_apply_constraint_filter` for the exclusion that follows.
+    A missing price keeps its existing treatment, unchanged."""
     color = constraints.get("color")
     if color and normalize_tokens(color) not in normalize_tokens(p.title):
         return True
+    if price_uncomparable(p, constraints):
+        return True
     budget = constraints.get("budget_max")
-    if budget is not None and p.price_amount is not None:
-        spec_cur = (constraints.get("currency") or "").upper() or None
-        currency_mismatch = bool(spec_cur and p.price_currency and spec_cur != p.price_currency.upper())
-        if not currency_mismatch and p.price_amount > float(budget):
-            return True
-    return False
+    return budget is not None and p.price_amount is not None and p.price_amount > float(budget)
 
 
 # R4 Pass B (Issue 1, Marcus's ruling). How far past a stated ceiling the constraint backfill may
@@ -493,7 +533,9 @@ def _backfill_price_cap(budget_max: Any) -> float | None:
     return cap * _BACKFILL_CEILING_MULTIPLE if cap > 0 else None
 
 
-def _apply_constraint_filter(products: list[Product], spec: Any, *, min_results: int = 3) -> list[Product]:
+def _apply_constraint_filter(
+    products: list[Product], spec: Any, *, min_results: int = 3, counters: dict[str, Any] | None = None
+) -> list[Product]:
     """Post-fetch pass (W1.1b): the gate biases toward a BRAND but the items it
     returns can be over the user's stated budget (it filtered on the brand's ENTRY
     price, not the item's). Drop the over-budget / off-color items so a stated budget
@@ -532,9 +574,34 @@ def _apply_constraint_filter(products: list[Product], spec: Any, *, min_results:
     if not any(constraints.get(k) is not None for k in ("color", "budget_max")):
         return products  # nothing checkable to filter on
     ok = [p for p in products if not _violates_constraints(p, constraints)]
+    # R5 Pass C — THE EXCLUSION (board id 18, option (b)), and it has to happen HERE as well as in
+    # `_violates_constraints`. The backfill re-admits violations inside `_BACKFILL_CEILING_MULTIPLE`,
+    # and an uncomparable price cannot be measured against that cap any more than against the
+    # ceiling. Without this, 34976 INR stays out (it fails 2x280) and 87 GBP walks straight back in
+    # — the same bug, one stage later and quieter.
+    #
+    # THE STAMP (option (c)), in the same commit as ruled. This is the number that tells Marcus what
+    # the exclusion cost in coverage, and therefore whether an FX table is ever worth building. It
+    # counts the population EXCLUDED, not the population uncomparable, because a row that was over
+    # budget anyway was never going to serve.
+    uncomparable = [p for p in products if price_uncomparable(p, constraints)]
+    if uncomparable:
+        if counters is not None:
+            counters["price_uncomparable"] = {
+                "excluded": len(uncomparable),
+                "pool": len(products),
+                "currencies": sorted({(p.price_currency or "?") for p in uncomparable}),
+            }
+        logger.info(
+            "price_uncomparable: excluded %d of %d candidates (spec %s, currencies %s)",
+            len(uncomparable),
+            len(products),
+            constraints.get("currency"),
+            sorted({(p.price_currency or "?") for p in uncomparable}),
+        )
     if len(ok) >= min_results:
         return ok
-    bad = [p for p in products if _violates_constraints(p, constraints)]
+    bad = [p for p in products if _violates_constraints(p, constraints) and not price_uncomparable(p, constraints)]
     cap = _backfill_price_cap(constraints.get("budget_max"))
     if cap is not None:
         affordable = [p for p in bad if p.price_amount is None or p.price_amount <= cap]
@@ -1100,6 +1167,60 @@ _TIER_SINK = -5.0
 # the two cannot drift silently — the paired-implementation shape this pass keeps finding.
 _SCORE_DROP_AT = -8.0
 
+# R5 Pass C §22a. Mirrors `_SCORE_DROP_AT` deliberately rather than being tuned independently: the
+# reversibility budget it encodes (accumulation stops at ACCUM_FLOOR = -7, one full band short of
+# the door, so no repetition of "less" can ever become "none") is a ratified property of the ladder,
+# not of the brand channel, and a second number here would be a second definition of "absolute".
+_REGISTER_DROP_AT = -8.0
+
+# The two bands the register axis reads, as magnitudes. Duplicated from `mart.W_DIRECTION` /
+# `mart.W_SOFT` rather than imported, keeping this module's small import graph — the same treatment,
+# and the same reason, as `_SCORE_DROP_AT` above. Held together by a pin test.
+W_DIRECTION = 5.0
+W_SOFT = 3.0
+
+
+def _resolve_register_scores(
+    terms: list[str], tag_scores: dict[str, float]
+) -> tuple[dict[str, float], dict[str, list[str]]]:
+    """Away terms -> ({register: signed score}, {term: [registers]}).
+
+    THE MAGNITUDE IS NOT RE-DERIVED, it is read off the tags the same term already deposited on.
+    "rugged workwear" resolves through `_parse_taste` to {outdoor, workwear}, and whatever strength
+    the classifier gave it is already sitting on those two tag scores — soft -3, strong -5, an
+    assigned eliminate -10, and capped at ACCUM_FLOOR under accumulation. Reading it back means the
+    register axis inherits the entire ratified ladder for free, including the cap, instead of
+    carrying a parallel one that could disagree with it.
+
+    A term whose tags carry no score (or that resolves to no tag at all) falls back to the SOFT
+    tier, matching `apply_feedback`'s own rule for a term the classifier returned without a
+    strength. Under-reacting costs the user one more sentence; over-reacting removes something they
+    never asked to lose.
+
+    Only NEGATIVE scores are emitted. A register is a thing to dial down; there is no authored
+    positive direction for one, and inventing an upward register push from an away list would be a
+    sign error with a very quiet failure mode.
+    """
+    if not terms:
+        return {}, {}
+    try:
+        from services.fashion.register_lexicon import resolve_registers
+    except Exception:  # lexicon optional, same discipline as the graph
+        return {}, {}
+    from services.mart.harness.brand_gate import _parse_taste
+
+    resolution = {t: regs for t, regs in resolve_registers(terms).items() if regs}
+    out: dict[str, float] = {}
+    for term, registers in resolution.items():
+        deposited = [tag_scores[t] for t in _parse_taste(term) if tag_scores.get(t, 0.0) < 0]
+        magnitude = min(deposited) if deposited else -W_SOFT
+        for r in registers:
+            # Most-negative wins when two away terms reach the same register: the user said the
+            # harder of the two things, and softening it because they also said a milder one would
+            # be the wrong direction to round in.
+            out[r] = min(out.get(r, 0.0), magnitude)
+    return out, resolution
+
 
 def _score_slug(p: Any) -> str:
     """The canonical graph slug for a candidate, resolved FOR THIS CALL and never written back.
@@ -1125,22 +1246,69 @@ def _score_slug(p: Any) -> str:
         return ""
 
 
-def _candidate_score(p: Any, dirs: set[str], brand_scores: dict[str, float], tag_scores: dict[str, float]) -> float:
-    """A candidate's continuous taste score: its brand score plus its lane contribution.
+def _candidate_score(
+    p: Any,
+    dirs: set[str],
+    brand_scores: dict[str, float],
+    tag_scores: dict[str, float],
+    register_scores: dict[str, float] | None = None,
+    hits: list[str] | None = None,
+) -> float:
+    """A candidate's continuous taste score: its brand score, plus its lane contribution, plus its
+    register contribution.
 
     The lane contribution is the MAX-MAGNITUDE matching tag, NOT the sum. Brands carry 2.42 taste
     directions on average, so summing would rank on BREADTH — a brand matching three of the user's
     tags would outscore a brand matching one, three-to-one, for the same single signal. That is the
     tag-mass defect `lane_purity` exists to fix one layer up, and it must not be reintroduced here.
     Max-magnitude (rather than plain max) so a strong NEGATIVE lane is not masked by a weak positive.
+
+    R5 PASS C — THE REGISTER AXIS, and it is here rather than one layer out because this is the only
+    function both halves of the taste sort read. The two shipped axes are both GRAPH-KEYED: the
+    brand axis looks up `_score_slug`, which is '' for anything off-graph, and the lane axis reads
+    `dirs`, which `_graph_brand_index` only ever populates for a curated row. So an off-graph
+    candidate scored exactly 0.0 — not "unknown", but "neutral" — and outranked every brand the
+    user had just dialled down. Measured on Marcus post-pivot: 5.11 Tactical and Billings Army Navy
+    at tier 0, Filson and Taylor Stitch at tier -2, from a request for LESS rugged workwear.
+
+    `register_scores` is keyed on the registers the CANDIDATE claims (see `_register_hits`), not on
+    anything about its seller, which is what makes it the one axis that behaves identically on a
+    vouched brand and on a merchant from Shopify's two million. Max-magnitude for the same reason
+    as the lane: a product claiming three rejected registers is not three times as rejected.
+
+    Absent (`None` / empty) the term is zero and this is byte-identical to the shipped two-axis
+    score — which is every non-Mart caller, every frozen A/B arm, and main between the code and data
+    merges.
     """
-    if not brand_scores and not tag_scores:
+    if not brand_scores and not tag_scores and not register_scores:
         return 0.0
     total = brand_scores.get(_score_slug(p), 0.0) if brand_scores else 0.0
     lane = [tag_scores[t] for t in dirs if t in tag_scores] if tag_scores else []
     if lane:
         total += max(lane, key=abs)
+    if register_scores:
+        hit = [register_scores[r] for r in (_register_hits(p, register_scores) if hits is None else hits)]
+        if hit:
+            total += max(hit, key=abs)
     return total
+
+
+def _register_hits(p: Any, register_scores: dict[str, float]) -> list[str]:
+    """Which of the scored registers this candidate's own words claim.
+
+    Reads (source, brand, title) — the same three fields the declared-rejection literal lane
+    matches against, and through the same `matches_attribute` matcher, so the negation guard and
+    number agreement come along for free. A sort key must never raise, so an unloadable lexicon is
+    simply no hits.
+    """
+    if not register_scores:
+        return []
+    try:
+        from services.fashion.register_lexicon import get_register_lexicon
+
+        return get_register_lexicon().matches((_src_of(p), _brand_of(p), _title_of(p)), list(register_scores))
+    except Exception:  # lexicon is best-effort enrichment, exactly like the graph
+        return []
 
 
 def _taste_tier(score: float, *, fallback: int = 0) -> int:
@@ -1339,6 +1507,53 @@ def _apply_taste_sourcing(
     brand_scores = {str(k).strip().lower(): float(v) for k, v in (scores.get("brand") or {}).items()}
     tag_scores = {str(k).strip().lower(): float(v) for k, v in (scores.get("tag") or {}).items()}
 
+    # R5 Pass C — THE REGISTER AXIS. The away terms the user spoke, resolved to the style registers
+    # they dial down, at the magnitude those same terms already deposited on their tags.
+    register_scores, register_resolution = _resolve_register_scores([*away, *demote_terms], tag_scores)
+    # MEMOISED PER CANDIDATE. `_register_hits` runs `matches_attribute` over every token of every
+    # scored register — measured at 0.31 ms per candidate against the five authored rows — and it
+    # is asked for the same answer four times per candidate: the demote count, the two band
+    # partitions, and `_candidate_score` inside the sort key. Recomputing it took
+    # `_apply_taste_sourcing` from 1.61 ms to 6.68 ms on a ten-candidate pool, and this pass is on
+    # the conversational shop path (`recommend.py`) as well as the feed, so the waste is not free.
+    # Keyed on id() because a Product is not hashable and this cache lives for one call only.
+    _hits_cache: dict[int, list[str]] = {}
+
+    def _hits_for(p: Any) -> list[str]:
+        key = id(p)
+        if key not in _hits_cache:
+            _hits_cache[key] = _register_hits(p, register_scores)
+        return _hits_cache[key]
+
+    if counters is not None and register_resolution:
+        ts_reg = counters.setdefault("taste_sourcing", {})
+        ts_reg["register_resolution"] = register_resolution
+        # R5 Pass C, board id 16 Ruling 1 — THE COUNTER THIS AXIS WAS MISSING.
+        #
+        # The other four register counters are sparse and correct: `register_dropped` and
+        # `register_pool_wipe` only fire on an `eliminate` or a whole-pool escalation, and on a
+        # `strong` away neither happens. Measured on the Marcus arc, four post-pivot drops: the
+        # trigger resolved to three registers every time and not one of those counters rendered,
+        # because a strong away DEMOTES. So the report could say the axis resolved and could not
+        # say what it moved, and a passing outcome was indistinguishable from a no-op.
+        #
+        # Counted over the pool AS FETCHED, before the band block prunes it, so the number means
+        # "candidates this axis had an opinion about" rather than "candidates that survived it".
+        #
+        # WRITTEN UNCONDITIONALLY, INCLUDING ZERO, and the first cut got this wrong. It was guarded
+        # `if demoted:`, so on a drop where the axis found nothing off-register left to demote the
+        # key was absent — and the renderer, whose whole purpose is to separate absent from zero,
+        # dutifully reported "not measured". Observed on the closure arc: weeks 2, 3 and 4 all read
+        # `demoted not measured (pre-counter run)` on a run that POSTDATES the counter.
+        #
+        # The suppressed value was the GOOD news. Zero demoted on a late drop means the pool came
+        # back with nothing on the rejected register at all, which is the outcome Problem 1 exists
+        # to produce — and the instrument was hiding it. `feed.py`'s coverage block states the rule
+        # this violated: these are MEASUREMENTS, and a measurement of zero is a result. Presence
+        # separates "not computed" from "computed as zero", so a computed zero has to be present.
+        ts_reg["register_demoted"] = sum(1 for p in products if _hits_for(p))
+        ts_reg["register_pool"] = len(products)
+
     # R3 Pass E §4 — ELIMINATION. A brand at or below the drop threshold stops shipping.
     #
     # BRAND TARGETS ONLY. A tag score can reach -10 too (two hard directions on one lane), and
@@ -1368,6 +1583,64 @@ def _apply_taste_sourcing(
         if not products:
             return []
 
+    # R5 Pass C §22a — THE REGISTER ELIMINATE BAND (CD board id 5, Ruling 2).
+    #
+    # A tier demote is a RELATIVE instrument. It works by putting something else above the demoted
+    # thing, so when the demoted class IS the pool there is nothing left to outrank and the demote
+    # reaches zero. That is not a hypothetical: measured live on merged main, Marcus post-pivot, the
+    # `boots` and `trousers` needs came back with 10 and 7 candidates and NONE on the graph, filled
+    # by the ungated tier-2 call — so a rerank could only reorder tactical against tactical.
+    #
+    # TWO BANDS, because one threshold could not satisfy both constraints at once.
+    #
+    #   `eliminate` (-10)  always drops. `_REGISTER_DROP_AT` mirrors `_SCORE_DROP_AT` exactly, so
+    #                      accumulation — capped one band short at ACCUM_FLOOR (-7) — can never
+    #                      reach it. Only the user saying something absolute can.
+    #   `strong` (-5)      demotes, and escalates to a drop ONLY when the register class is the
+    #                      whole surviving pool. Everywhere separation is achievable, "less" keeps
+    #                      meaning less — which is the ratified rule board id 22/23 exist to hold.
+    #
+    # Marcus's measured pivot was `strong`, not `eliminate`, which is why a flat -8 would not have
+    # fixed the case that motivated the ruling and a flat -5 would have broken "less is not none".
+    #
+    # M1 applies unchanged: this may empty the need. It does NOT mean the need ships short — see
+    # `run_spec_through_engine`, where a wipe re-queries the open web before short is permitted.
+    if register_scores and products:
+        hard = {r for r, s in register_scores.items() if s <= _REGISTER_DROP_AT}
+        soft = {r for r, s in register_scores.items() if s <= -W_DIRECTION}
+        matched_hard = [p for p in products if set(_hits_for(p)) & hard]
+        matched_soft = [p for p in products if set(_hits_for(p)) & soft]
+        wipe = bool(soft) and len(matched_soft) == len(products)
+        cut = matched_soft if wipe else matched_hard
+        if cut:
+            cut_ids = {id(p) for p in cut}
+            survivors = [p for p in products if id(p) not in cut_ids]
+            if counters is not None:
+                ts = counters.setdefault("taste_sourcing", {})
+                ts["register_dropped"] = len(cut)
+                ts["register_pool_wipe"] = wipe
+                ts["floor_fired"] = ts.get("floor_fired") or (not survivors)
+            logger.info(
+                "taste_sourcing: register axis dropped %d candidate(s) (wipe=%s) from %s",
+                len(cut),
+                wipe,
+                sorted(soft if wipe else hard),
+            )
+            products = survivors
+            if not products:
+                return []
+        elif counters is not None and matched_soft:
+            # NEAR MISS — the register class was all but one candidate. Without this the arc cannot
+            # tell "the mechanism held the line" from "retrieval happened to be kind this drop":
+            # the same candidate gets different treatment depending on what else came back, which
+            # is correct product behaviour and terrible measurement behaviour.
+            remaining = len(products) - len(matched_soft)
+            if remaining <= 1:
+                counters.setdefault("taste_sourcing", {})["register_near_miss"] = {
+                    "matched": len(matched_soft),
+                    "pool": len(products),
+                }
+
     def _key(i: int) -> tuple[int, bool, int, int]:
         p = products[i]
         hay = normalize_tokens(f"{_brand_of(p)} {_title_of(p)} {_src_of(p)}")
@@ -1384,7 +1657,10 @@ def _apply_taste_sourcing(
             taste += 1
         if (dirs & away_tags) or any(t in hay for t in away_raw):
             taste -= 1  # DEMOTE (dial-down), not dropped — CD #207 D2
-        tier = _taste_tier(_candidate_score(p, dirs, brand_scores, tag_scores), fallback=taste)
+        tier = _taste_tier(
+            _candidate_score(p, dirs, brand_scores, tag_scores, register_scores, hits=_hits_for(p)),
+            fallback=taste,
+        )
         # R3 Pass E §6. Taste is now ABOVE graph membership, which is the whole point of the change:
         # with `not in_graph` first, an in-graph brand with a terrible score still beat every
         # off-graph candidate, so a demote could not sink a curated brand — measured, on Marcus,
@@ -1596,7 +1872,7 @@ def run_spec_through_engine(
     # legitimacy_filter flag forces the legitimacy floor on every spec.
     if cfg.constraint_filter or apply_floor:
         before = products
-        products = _apply_constraint_filter(products, spec)
+        products = _apply_constraint_filter(products, spec, counters=counters)
         if counters is not None:
             counters["constraint_filter"] = _stage_counter(before, products)
     if cfg.legitimacy_filter or apply_floor:
@@ -1653,6 +1929,42 @@ def run_spec_through_engine(
                 "reordered": [p.product_id for p in products] != before_order,
                 "count": len(products),
             }
+        # R5 Pass C §22a — THE FLOOR. A register wipe may not ship short until the need has been
+        # asked a second time.
+        #
+        # The filter and the floor are one change (CD board id 5, Ruling 3) and this is the seam
+        # where they meet. The wipe fires exactly where the pool was measured to be 100% off-graph —
+        # Marcus's `boots` and `trousers` — so absorbing M1's ship-short as the default would take a
+        # full 7-card post-pivot feed to 5 and call it a fix.
+        #
+        # WHY THE OPEN WEB IS A DIFFERENT DRAW, not the same one twice. The measured door for the
+        # tactical class was the UNGATED CATALOG call (tier 2 fired on both wiped needs and served
+        # both). This requery goes to tier 3 with no brand constraint, which is a different index
+        # with different inventory — so the second pool is a genuine second opinion rather than a
+        # retry of the first.
+        #
+        # WHAT IT IS NOT: an excuse to serve the register anyway. The axis is re-applied to the
+        # second pool, and if that is also wholly register-matched the need ships short under M1
+        # exactly as before. `register_requery` reports which of the three happened, because "the
+        # floor rescued it" and "the floor fired and could not" are different findings and the arc
+        # has to be able to tell Marcus which one it measured.
+        if allow_requery and not products and ((counters or {}).get("taste_sourcing") or {}).get("register_pool_wipe"):
+            q_rw = _gender_query(spec.query, gender)
+            raw3 = search_fn(q_rw, None, cfg.max_results, 0, max_price=cap) or []
+            second = _apply_gender_filter([Product.from_raw(r) for r in raw3 if isinstance(r, dict)], gender)
+            if cfg.source_quality and second:
+                second = _apply_source_quality(
+                    second, ceiling=lift_ceiling, drop_low_credibility=cfg.drop_low_credibility
+                )
+            products = _apply_taste_sourcing(second, spec, _safe_graph(), ceiling=lift_ceiling) if second else []
+            if counters is not None:
+                counters["search_calls"] = counters.get("search_calls", 0) + 1
+                counters.setdefault("queries", []).append({"query": q_rw, "brands": None, "fallback": "register_wipe"})
+                counters["taste_sourcing"]["register_requery"] = {
+                    "fired": True,
+                    "fetched": len(second),
+                    "rescued": len(products),
+                }
     # Phase 3 post-stages (rerank, affiliate_wrap) slot in here.
     return products
 

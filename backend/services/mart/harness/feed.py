@@ -721,10 +721,33 @@ async def build_feed(
     #
     # Rolled up the same way `mart_mcp._rejection_rollup` does — a term counts as resolved if ANY
     # need resolved it — so the report and this counter can never disagree about a term.
+    #
+    # R5 PASS C §24 — THE SCORE CHANNEL COUNTS HERE TOO, or this counter and the report disagree.
+    # Step 24 taught `mart_mcp._rejection_rollup` to read `eliminated_brands`, because a term with
+    # no lexicon row can still be enforced by crossing SCORE_DROP_AT and the report was calling
+    # that "NOT ENFORCEABLE". Teaching only the report would have left this warning naming the
+    # same term as unresolved on the same drop — which is the two-channels-disagreeing defect
+    # step 24 exists to close, reproduced one layer up. Matched on the SLUG, because that is what
+    # the engine eliminates on while both rollups are keyed on the user's own words.
     _resolved_any: dict[str, bool] = {}
+    _eliminated: set[str] = set()
     for r in per_need_rows:
-        for term, d in ((r.get("taste_sourcing") or {}).get("drop_resolution") or {}).items():
+        ts = r.get("taste_sourcing") or {}
+        _eliminated.update(ts.get("eliminated_brands") or [])
+        for term, d in (ts.get("drop_resolution") or {}).items():
             _resolved_any[term] = _resolved_any.get(term, False) or bool(d.get("resolved"))
+    if _eliminated:
+        from services.fashion.brand_graph import brand_slug
+
+        for term, ok in list(_resolved_any.items()):
+            if ok:
+                continue
+            try:
+                slug = brand_slug(term)
+            except Exception:  # a counter must never be the thing that raises
+                slug = ""
+            if slug and slug in _eliminated:
+                _resolved_any[term] = True
     rejections_unresolved = sorted(t for t, ok in _resolved_any.items() if not ok)
     if rejections_unresolved:
         # "unresolved" is MECHANISM-level and deliberately narrow: no lexicon row, no graph brand, no

@@ -204,7 +204,23 @@ class CatalogRetriever:
             # by `_serp` via the reason string — incrementing it here as well would double-count,
             # and a counter that lies is worse than no counter when it is the number the
             # economic case gets confirmed against.
+            #
+            # R5 PASS C §24 — TIER 2 BEFORE TIER 3 HERE TOO. This was the one fallback route that
+            # skipped `_tier2` and went straight to the open web. Every other route reaches it (the
+            # Branch A precall above, the catalog-only branch, and Branch B below), so a tier-1
+            # TRANSPORT failure degraded the need by two tiers where every other cause degrades it
+            # by one — and tier 2 is a different call to a different endpoint, so a tier-1 failure
+            # says nothing about whether it would have worked.
+            #
+            # WHAT IT CHANGES ON THE NUMBERS: nothing measured. `catalog_error` is 0 on all six
+            # Richard drops and on both live Marcus drops. This ships because it is three lines and
+            # it is correct, not because it moves a rate.
             logger.warning("catalog_call_failed need=%r error=%s", need_category, exc)
+            tier2 = self._tier2(query, max_results, need_category)
+            if tier2:
+                self.stats["tier2_served_after_catalog_error"] += 1
+                self.stats["catalog_error"] += 1  # the DECISION still happened; count it once, here
+                return tier2
             return self._serp(query, brands, max_results, start, max_price, need_category, "catalog_error")
 
         rows = map_products(raw, need_category=need_category)
@@ -286,8 +302,13 @@ class CatalogRetriever:
         # two tier-2 counters are only incremented where the need was actually satisfied without a
         # SerpAPI call — a Branch B need that broadened and STILL fell through increments neither,
         # so this cannot drift below the truth in the direction the docstring forbids.
+        # R5 Pass C §24: a need tier 2 rescued from a tier-1 TRANSPORT failure is Catalog-served, on
+        # the same rule as the other two tier-2 counters — it was satisfied without a SerpAPI call.
         served = (
-            self.stats["served_by_catalog"] + self.stats["tier2_served_branch_a"] + self.stats["tier2_served_branch_b"]
+            self.stats["served_by_catalog"]
+            + self.stats["tier2_served_branch_a"]
+            + self.stats["tier2_served_branch_b"]
+            + self.stats["tier2_served_after_catalog_error"]
         )
         fell_back = needs - served
         return {
@@ -296,7 +317,11 @@ class CatalogRetriever:
             # Kept SPLIT rather than merged into one served figure: the whole economic argument for
             # tier 2 is how much of the fallback it absorbs, and a single number cannot say that.
             "served_by_catalog_tier1": self.stats["served_by_catalog"],
-            "served_by_catalog_tier2": self.stats["tier2_served_branch_a"] + self.stats["tier2_served_branch_b"],
+            "served_by_catalog_tier2": (
+                self.stats["tier2_served_branch_a"]
+                + self.stats["tier2_served_branch_b"]
+                + self.stats["tier2_served_after_catalog_error"]
+            ),
             "catalog_api_calls": self.stats["catalog_calls"] + self.stats["tier2_calls"],
             "throttled_429": getattr(self._client, "throttled", 0) if self._client else 0,
         }

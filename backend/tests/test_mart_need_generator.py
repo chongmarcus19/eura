@@ -330,7 +330,10 @@ def test_mens_pool_has_watches_and_no_jewelry_without_a_signal():
     pool = _category_pool(_PROFILE)
     assert "watches" in pool
     assert "jewelry" not in pool  # fine jewelry is signal-gated, never inferred from silence
-    assert "outerwear" in pool and "accessories" in pool  # base categories intact
+    # R5 Pass C §23: the `accessories` umbrella left the offered pool and belts/scarves/hats
+    # replaced it. It stays reachable as `_coerce_need`'s fallback, which the tests below pin.
+    assert "outerwear" in pool and {"belts", "scarves", "hats"} <= set(pool)
+    assert "accessories" not in pool
 
 
 def test_mens_jewelry_enters_the_pool_on_any_single_signal():
@@ -361,9 +364,12 @@ def test_gender_value_is_canonicalized():
 
 
 def test_off_pool_category_coerces_to_accessories():
+    # R5 Pass C §23 re-points the example: `hats` is a first-class category now, so it is no longer
+    # off-pool. `gloves` is the same shape the old fixture had — an accessory noun with no band and
+    # no pool entry — which is what this test is actually about.
     allowed = frozenset(_category_pool(_PROFILE))
     spec = _coerce_need(
-        {"category": "hats", "query": "wool beanie", "origin": "affinity"}, "men", "t", [], 0, None, allowed
+        {"category": "gloves", "query": "wool gloves", "origin": "affinity"}, "men", "t", [], 0, None, allowed
     )
     # an off-pool category has no price band -> no budget ceiling at all. Coerce, don't drop.
     assert spec.category == "accessories"
@@ -417,10 +423,13 @@ def test_off_pool_but_banded_category_keeps_its_own_budget():
     assert suit.category == "suits"
     assert resolve_budget_ceiling(suit, graph=None) == 600.0  # not the $100 accessories band
 
-    # an UNBANDED off-pool category still coerces — it would otherwise get no ceiling at all
-    hats = _coerce_need({"category": "hats", "query": "wool beanie", "origin": "gap"}, "men", "t", [], 1, None, allowed)
-    assert hats.category == "accessories"
-    assert resolve_budget_ceiling(hats, graph=None) == 100.0
+    # an UNBANDED off-pool category still coerces — it would otherwise get no ceiling at all.
+    # R5 Pass C §23: `hats` is banded and pooled now, so the fixture moves to `gloves`.
+    gloves = _coerce_need(
+        {"category": "gloves", "query": "wool gloves", "origin": "gap"}, "men", "t", [], 1, None, allowed
+    )
+    assert gloves.category == "accessories"
+    assert resolve_budget_ceiling(gloves, graph=None) == 100.0
 
 
 def test_policy_gated_categories_cannot_bypass_the_gender_or_signal_gate():

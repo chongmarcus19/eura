@@ -53,8 +53,19 @@ def _price_string(price: dict[str, Any] | None) -> tuple[str, str]:
         major = int(amount) / 100.0
     except (TypeError, ValueError):
         return "", currency
-    symbol = "$" if currency == "USD" else ""
-    return f"{symbol}{major:.2f}", currency
+    # R5 Pass C — the DISPLAY half of the currency defect. A non-USD row used to render as a bare
+    # number, so "Italian Crafted Suede Ludhovic Chelsea Boots" showed 52798.40 on the card with
+    # nothing to say those were rupees. Cosmetic on its own, and named as cosmetic: the BUDGET half
+    # of that defect lives in `engine.price_uncomparable`, keys on `price_currency` rather than on
+    # this string, and would still have been open with a perfectly formatted symbol here.
+    #
+    # ISO CODE rather than a symbol table for the non-USD case. A symbol table is a second piece of
+    # currency data to keep correct, and the code is unambiguous where a glyph is not ($ is nine
+    # currencies). USD keeps its "$" so every existing consumer and every frozen fixture is
+    # byte-identical.
+    if currency == "USD":
+        return f"${major:.2f}", currency
+    return f"{major:.2f} {currency}", currency
 
 
 def _colour_extensions(product: dict[str, Any]) -> list[str]:

@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Awaitable, Callable
+from functools import lru_cache
 from typing import Any
 
 from services.fashion.brand_graph_research import parse_json_array
@@ -147,13 +148,26 @@ _CATEGORY_TERMS: dict[str, tuple[str, ...]] = {
     "outerwear": ("outerwear", "jacket", "coat", "blazer", "parka", "trench", "overcoat"),
     "sneakers": ("sneaker", "trainer"),
     "boots": ("boot",),
+    # R5 PASS C §23 — belts / scarves / hats are FIRST-CLASS categories now, on the same argument
+    # (and by the same author's precedent) as watches and jewelry below.
+    #
+    # THE REASON IS RETRIEVAL, not taxonomy hygiene. `NEED_TAXONOMY` already carries belts (aa-2-6),
+    # scarves (aa-2-26) and hats/caps (aa-2-17) — mapped, and never once used, because the need
+    # generator only ever emitted the umbrella. `accessories` is deliberately UNMAPPED (it is a wide
+    # category over a narrow query and failed 3 of 3 measured feed runs), so every accessory need
+    # took `tier2_skipped_unmapped` and never reached tier 2 at all. Measured on Richard: that
+    # counter fired 1-4 times on every one of six drops and was his ONLY tier-2 blocker.
+    #
+    # So this retires the blocker without touching `taxonomy.py`: the mappings were already there,
+    # waiting for a generator that names the garment.
+    "belts": ("belt",),
+    "scarves": ("scarf",),
+    "hats": ("hat", "cap", "beanie"),
+    # `accessories` REMAINS, and not vestigially: `_coerce_need` folds every off-pool category into
+    # it, so it is the landing place for a category the model invents. It keeps the accessory nouns
+    # that have no first-class home and no taxonomy node of their own.
     "accessories": (
-        "belt",
         "bag",
-        "hat",
-        "cap",
-        "beanie",
-        "scarf",
         "sunglasses",
         "glove",
         "tie",
@@ -183,7 +197,12 @@ _BASE_CATEGORIES: tuple[str, ...] = (
     "boots",
     "tees",
     "sweatshirts",
-    "accessories",
+    # R5 Pass C §23: the three that replaced the `accessories` umbrella. `accessories` is NOT in the
+    # offered pool any more — it stays reachable only as `_coerce_need`'s fallback, which is what
+    # keeps an invented category from landing somewhere with no price band.
+    "belts",
+    "scarves",
+    "hats",
     "shorts",
     "sweatpants",
 )
@@ -357,6 +376,174 @@ _EXPLORATORY_MIX = "and you MUST include a MIX, not only gaps:"
 STYLE_CLASSES: frozenset[str] = frozenset({"tag", "unresolved"})
 
 
+# R5 PASS C §22b — WHERE AN UNRESOLVED TOWARD TERM GOES.
+#
+# Pass G's fix above was right to stop dropping unresolved terms in silence. What it did with them
+# was to hand their RAW STRING to `lane_terms`, which put it in the FEED FOCUS line — a sentence
+# that instructs the model to propose only things living INSIDE that lane. Measured, Richard, four
+# unresolved terms, all four raw:
+#
+#   "he keeps pulling toward Japanese raw denim, men's running shoes, running shoes, scarves.
+#    Tightly DEEPEN that lane — propose variations that live INSIDE [the same four]"
+#
+# The generator obeyed exactly: denim, denim, sneakers, sneakers, accessories, accessories,
+# accessories. Seven slots on three garment families, the caps cut the duplicates, and the feed
+# shipped 4 of 8 — with every need covered and 3-9 candidates each. Problem 7's headline case is a
+# prompt-content bug. The same channel also put the token `Japanese` into all seven queries,
+# including "Japanese raw denim belt vegetable tanned leather", which is P5-RETRIEVAL's damage.
+#
+# So a lane is for LANES. A term naming a garment belongs in that garment's slot, and a term naming
+# a material belongs in the query of the slots that material plausibly applies to. A term naming
+# neither reaches nothing at all — CD board id 5, Ruling 3 amendment 1: an unresolved term either
+# routes to a named slot or contributes nothing, no third path. Pass B's four-bucket reply already
+# tells the user we cannot steer on it; the FEED FOCUS line steering on it anyway is the same
+# dishonesty one layer down.
+#
+# SYMMETRY IS THE ARGUMENT. The AWAY half has always done this: `_style_directions` filters away
+# terms through `_parse_taste`, so an away term that resolves to no lane never reaches the "KEEP
+# DIALING DOWN" line. The toward half was the only side that leaked.
+ROUTE_SLOT = "slot"  # names a garment/category -> that category's slot
+ROUTE_MODIFIER = "modifier"  # names a material/craft -> query text on a bounded set of slots
+ROUTE_NONE = "none"  # names neither -> contributes nothing
+
+
+# Material and craft words -> the need categories they plausibly apply to.
+#
+# BOUNDED ON PURPOSE, and the bound is the whole point: "linen" reaching shirts/knitwear/trousers is
+# a steer; "linen" reaching all seven slots is the smear this replaces. Marcus's own example is the
+# acceptance case — "what good brands are there for linen" should work without authoring a linen
+# alias, and without putting linen in his boot query.
+#
+# Kept in code beside `_CATEGORY_TERMS` rather than in the curated data set, matching where
+# `MATERIAL_MODIFIERS` and `NEED_TAXONOMY` already live: this is a retrieval routing table, not a
+# taste judgement about a brand.
+_MATERIAL_ROUTES: dict[str, tuple[str, ...]] = {
+    "linen": ("shirts", "trousers", "knitwear"),
+    "cotton": ("tees", "shirts", "sweatshirts"),
+    "pique": ("tees", "shirts"),
+    "terry": ("sweatshirts", "tees"),
+    "chambray": ("shirts",),
+    "flannel": ("shirts",),
+    "seersucker": ("shirts", "trousers"),
+    "twill": ("trousers", "chinos", "shirts"),
+    "gabardine": ("trousers", "outerwear"),
+    "corduroy": ("trousers", "shirts"),
+    "wool": ("knitwear", "outerwear", "trousers"),
+    "merino": ("knitwear",),
+    "cashmere": ("knitwear",),
+    "silk": ("shirts", "accessories"),
+    "knit": ("knitwear",),
+    "cable-knit": ("knitwear",),
+    "ribbed": ("knitwear", "tees"),
+    "brushed": ("knitwear", "shirts"),
+    "quilted": ("outerwear",),
+    "waxed": ("outerwear",),
+    "canvas": ("outerwear",),
+    "leather": ("outerwear", "boots", "accessories"),
+    "suede": ("boots", "outerwear"),
+    # Craft words. Not materials, and not in `MATERIAL_MODIFIERS` — but they are the exact class
+    # P5-RETRIEVAL is about ("Japanese raw denim today, goodyear welted the day after"), and they
+    # route by the same rule for the same reason.
+    "selvedge": ("denim",),
+    "selvage": ("denim",),
+    "sanforized": ("denim",),
+    "unsanforized": ("denim",),
+    "goodyear": ("boots",),
+    "welted": ("boots",),
+    "blake": ("boots",),
+    "cordovan": ("boots",),
+}
+
+
+@lru_cache(maxsize=1)
+def _category_index() -> dict[str, str]:
+    """Word -> need category, DERIVED from `_CATEGORY_TERMS` rather than authored.
+
+    Derived is load-bearing, not tidiness: step 23 splits the umbrella `accessories` category into
+    `belts` / `scarves` / `hats`, and a hardcoded map would keep routing "scarves" to a category
+    that no longer exists. Deriving means the split self-heals and the two steps have no ordering
+    dependency at all.
+
+    Each category contributes its own name and every one of its `_CATEGORY_TERMS` words, both as
+    written and singularised by `_words`' rule, so "boots" and "boot" both land on `boots`.
+    """
+    idx: dict[str, str] = {}
+    for category, terms in _CATEGORY_TERMS.items():
+        for word in (category, *terms):
+            for form in {word, _singular(word), _plural(word)}:
+                if form:
+                    idx.setdefault(form, category)
+    return idx
+
+
+def _singular(word: str) -> str:
+    """`_words`' own crude rule, so the index and the query agree on what a singular is."""
+    return word[:-1] if len(word) > 3 and word.endswith("s") else word
+
+
+def _plural(word: str) -> str:
+    """The plural the USER is likely to type, indexed alongside the authored singular.
+
+    Needed because `_words` singularises by stripping one trailing `s`, which turns "scarves" into
+    "scarve" and never meets the authored "scarf". Measured: without this, a request for scarves
+    routes nowhere — and scarves is one of the two asks that demonstrably WORKED on the observed
+    run, so it would have been a regression introduced by the fix for a different one.
+
+    Deliberately three rules and no more. This is a lookup key generator, not a pluraliser, and an
+    over-clever one starts colliding words with no way to see it happen.
+    """
+    if word.endswith("f"):
+        return f"{word[:-1]}ves"  # scarf -> scarves
+    if word.endswith("y") and word[-2:-1] not in "aeiou":
+        return f"{word[:-1]}ies"  # (none today; here so the rule is complete)
+    return word if word.endswith("s") else f"{word}s"
+
+
+def route_toward_term(term: str) -> dict[str, Any]:
+    """An unresolved toward term -> where it is allowed to steer.
+
+    Returns `{"kind": slot|modifier|none, "categories": [...]}`.
+
+    Three resolvers, in precedence order, and the order matters: "Japanese raw denim" names BOTH a
+    craft word and a category, and the category is the more specific answer — it puts the whole
+    phrase in the denim slot's query rather than sprinkling `raw` across three others.
+
+      1. a category word anywhere in the term            -> SLOT
+      2. `canonical_garment` on the whole term           -> SLOT (catches "running shoes" -> shoe,
+                                                            whose family word is in no category tuple)
+      3. a material or craft word                        -> MODIFIER on a bounded category set
+      4. neither                                         -> NONE
+    """
+    from services.mart.garment_vocab import canonical_garment
+
+    words = _words([term])
+    idx = _category_index()
+    hits = [idx[w] for w in sorted(words) if w in idx]
+    if hits:
+        return {"kind": ROUTE_SLOT, "categories": list(dict.fromkeys(hits))}
+    family = canonical_garment(term)
+    if family and family in idx:
+        return {"kind": ROUTE_SLOT, "categories": [idx[family]]}
+    if family and (bridged := _FAMILY_TO_CATEGORY.get(family)):
+        return {"kind": ROUTE_SLOT, "categories": [bridged]}
+    cats: list[str] = []
+    for w in sorted(words):
+        for c in _MATERIAL_ROUTES.get(w, ()):
+            if c not in cats:
+                cats.append(c)
+    if cats:
+        return {"kind": ROUTE_MODIFIER, "categories": cats}
+    return {"kind": ROUTE_NONE, "categories": []}
+
+
+# The residue the derivation cannot reach: garment FAMILIES that no `_CATEGORY_TERMS` word produces.
+# Measured against the full category vocabulary — `shoe` is the only one, because "running shoes"
+# keys to the family `shoe` while the sneakers category is authored as sneaker/trainer. Deliberately
+# NOT fixed by adding "shoe" to `_CATEGORY_TERMS`: that tuple drives the enhancement OWNERSHIP gate,
+# which its own comment warns leaks the wrong way when widened.
+_FAMILY_TO_CATEGORY: dict[str, str] = {"shoe": "sneakers"}
+
+
 def classify_directions(mart_signals: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Every `toward` term -> how it resolved, and whether it counts as a style-lane signal.
 
@@ -387,7 +574,20 @@ def classify_directions(mart_signals: dict[str, Any]) -> dict[str, dict[str, Any
             cls = "brand"
         else:
             cls = "unresolved"
-        out[term] = {"class": cls, "tags": tags, "brand_slug": slug, "counted": cls in STYLE_CLASSES}
+        # R5 Pass C §22b. An unresolved term counts ONLY if it routes somewhere. Left counting while
+        # contributing nothing it would be pure harm: it still pushes the signal count past
+        # `_NARROW_AT`, so the feed narrows on a term that supplies no direction to narrow toward.
+        # Narrowing pressure with no steer is strictly worse than not counting it at all.
+        route = route_toward_term(term) if cls == "unresolved" else {"kind": ROUTE_NONE, "categories": []}
+        counted = cls == "tag" or (cls == "unresolved" and route["kind"] != ROUTE_NONE)
+        out[term] = {
+            "class": cls,
+            "tags": tags,
+            "brand_slug": slug,
+            "counted": counted,
+            "route": route["kind"],
+            "route_categories": list(route["categories"]),
+        }
     return out
 
 
@@ -455,8 +655,20 @@ def lane_terms(toward: list[str]) -> list[str]:
     path reaches them. The raw string was adding junk, not reach. The 5/7 shortfall is pool depth
     (Problem 9), which tier 2 addresses — not something to fix by polluting the query.
 
-    An unresolved term still contributes its raw string, because there is nothing else it could
-    contribute and dropping it would silently delete a lane signal.
+    R5 PASS C §22b — THE RAW-STRING FALLBACK IS GONE. It used to read "an unresolved term still
+    contributes its raw string, because there is nothing else it could contribute", and that was
+    true when this was the only channel. It no longer is: `route_toward_term` gives a garment term a
+    slot and a material term a bounded set of slots, so there IS somewhere else, and it is a place
+    where the term is a request rather than a lane.
+
+    Measured cost of the old fallback: Richard's four unresolved terms rendered as "he keeps pulling
+    toward Japanese raw denim, men's running shoes, running shoes, scarves" over a sentence
+    instructing the model to propose only things living inside them. Seven slots collapsed onto
+    three garment families and the feed shipped 4 of 8 — with every need covered. This is the line
+    that did it, and R4 Pass C's C2 change had already found the same defect one door over ("that
+    gave one term two channels ... both channels ran, and only one was intended").
+
+    A lane is now exactly what the name says: the resolved graph tags, and nothing else.
 
     Order-stable and deduped: the lane string truncates at `_LANE_MAX_TERMS`, so a term's position
     decides whether it survives at all.
@@ -465,9 +677,32 @@ def lane_terms(toward: list[str]) -> list[str]:
 
     out: list[str] = []
     for term in toward:
-        for t in sorted(_parse_taste(term)) or [term]:
+        for t in sorted(_parse_taste(term)):
             if t not in out:
                 out.append(t)
+    return out
+
+
+def requested_slots(toward: list[str]) -> dict[str, list[str]]:
+    """Category -> the user's own words for what he asked for in that slot.
+
+    The other half of §22b: what `lane_terms` stopped carrying does not vanish, it changes channel.
+    A term that routes lands here, against the category it named, and `_focus_directive` renders it
+    as a per-slot request instead of as a whole-feed lane.
+
+    This is also the whole of P5-RETRIEVAL. The material term still reaches the search query — it
+    always did — but it reaches ONE query instead of seven. "Japanese raw denim" lands on the denim
+    slot; the belt query goes back to being about belts.
+    """
+    out: dict[str, list[str]] = {}
+    for term in toward:
+        route = route_toward_term(term)
+        if route["kind"] == ROUTE_NONE:
+            continue
+        for category in route["categories"]:
+            bucket = out.setdefault(category, [])
+            if term not in bucket:
+                bucket.append(term)
     return out
 
 
@@ -501,22 +736,71 @@ def _focus_directive(profile: dict[str, Any]) -> tuple[str, str]:
     # lane the raw render would have kept. Measured: four toward terms resolve to five tags, and
     # `outdoor` fell off the end. Capping the input keeps the original intent (at most four of his
     # signals shape the lane) while never losing a tag one of those four produced.
-    lane = _bounded(lane_terms(toward[:_LANE_MAX_TERMS]), cap=None) if toward else "his established direction"
-    intensity = "tightly" if len(toward) + len(away) >= _FULL_AT else "noticeably"
-    focus = (
-        f"- FEED FOCUS (he has SHAPED this feed — lean IN, don't reset to a survey): he keeps "
-        f"pulling toward {lane}. {intensity.capitalize()} DEEPEN that lane — propose variations "
-        f"and completions that live INSIDE {lane}, not a fresh diverse spread.\n"
+    #
+    # R5 Pass C §22b — A LANE AND A REQUEST ARE DIFFERENT SENTENCES, and conflating them is the
+    # whole of Problem 7's headline case. `lane_terms` no longer falls back to raw strings, so a
+    # toward list whose terms all route to slots (Richard's four did) yields NO lane — and the
+    # honest render of that is not a lane sentence with a hole in it ("he keeps pulling toward .")
+    # nor a hedge standing in for one. It is no lane sentence at all, and the requests instead.
+    #
+    # THE AWAY-ONLY FALLBACK IS UNTOUCHED, and the distinction is exact. Two away signals and no
+    # toward has always rendered "he keeps pulling toward his established direction" — a real hedge
+    # meaning "deepen whatever he is already on", and the only lane there could be when the user has
+    # said nothing positive. §22b has no mandate over that case and must not silently delete it, so
+    # the fallback is keyed on `toward` being EMPTY, not on the lane being empty. What changed is
+    # only the NEW case: a non-empty toward whose terms all route elsewhere.
+    lane = _bounded(lane_terms(toward[:_LANE_MAX_TERMS]), cap=None) or (
+        "his established direction" if not toward else ""
     )
+    requested = requested_slots(toward)
+    intensity = "tightly" if len(toward) + len(away) >= _FULL_AT else "noticeably"
+    focus = ""
+    if lane:
+        focus += (
+            f"- FEED FOCUS (he has SHAPED this feed — lean IN, don't reset to a survey): he keeps "
+            f"pulling toward {lane}. {intensity.capitalize()} DEEPEN that lane — propose variations "
+            f"and completions that live INSIDE {lane}, not a fresh diverse spread.\n"
+        )
+    # The per-slot requests, which is where a routed term steers now. Named AGAINST THEIR CATEGORY,
+    # so the model re-plans one query instead of re-planning the spread — which is exactly what the
+    # lane string was measured doing once it started carrying garment nouns.
+    if requested:
+        # BOUNDED, on exactly the argument `lane_terms`' own bound was written on. This line is the
+        # channel that now carries the user's raw words into the prompt, so the writer bypass moves
+        # here with it: `mart._clean_term` bounds a term on its way into the LEDGER but only runs
+        # inside `Mart._bump`, and a hand-authored profile dict (the harness, mart_variance_probe, a
+        # direct `build_blended_feed`) reaches this untouched. An unbounded list of unbounded strings
+        # interpolated into a prompt is a different failure from an unhelpful one.
+        # ORDER-STABLE ON THE USER'S OWN ORDER, not alphabetical on the category. `requested_slots`
+        # builds in `toward` order, so the cap drops the thing he mentioned LAST rather than the
+        # category whose name happens to sort last — the same rule `lane_terms` states for itself
+        # ("a term's position decides whether it survives at all"). Sorting here would have made
+        # which request survives a fact about the alphabet.
+        asks = "; ".join(f"{cat}: {_bounded(terms)}" for cat, terms in list(requested.items())[:_LANE_MAX_TERMS])
+        focus += (
+            f"- HE ASKED FOR THESE SPECIFICALLY — put them in the slot named, and phrase that "
+            f"slot's `query` around his words. This changes WHAT you propose in those slots, not "
+            f"which slots exist and not what the other slots are: {asks}.\n"
+        )
     if away:
         focus += (
             f"- KEEP DIALING DOWN (he asked for LESS of these — steer away EVERY refresh, never let "
             f"them creep back as the feed evolves): {_bounded(away)}.\n"
         )
-    mix = (
-        f"and because he's shaped a clear direction, weight toward AFFINITY + ENHANCEMENT inside "
-        f"{lane} ('more like this'); include a gap ONLY for an obvious missing essential:"
-    )
+    # The mix line follows the same split: it can only point INSIDE a lane when there is one.
+    if lane:
+        mix = (
+            f"and because he's shaped a clear direction, weight toward AFFINITY + ENHANCEMENT inside "
+            f"{lane} ('more like this'); include a gap ONLY for an obvious missing essential:"
+        )
+    elif requested:
+        mix = (
+            "and because he's asked for specific things, weight toward AFFINITY + ENHANCEMENT in the "
+            "slots he named and keep the rest of the spread as it was; include a gap ONLY for an "
+            "obvious missing essential:"
+        )
+    else:
+        mix = _EXPLORATORY_MIX
     return focus, mix
 
 

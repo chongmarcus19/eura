@@ -34,7 +34,7 @@ jobs:
           BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
           set -euo pipefail
-          GUARDED_RE='^backend/services/fashion/data/(brand_graph|entries|rejection_lexicon)\.jsonl$'
+          GUARDED_RE='^backend/services/fashion/data/(brand_graph|entries|rejection_lexicon|register_lexicon)\.jsonl$'
           changed=$(git diff --name-only "$BASE" "$HEAD")
 
           touched=$(printf '%s\n' "$changed" | grep -E "$GUARDED_RE" || true)

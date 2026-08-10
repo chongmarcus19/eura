@@ -706,11 +706,25 @@ def _rejection_rollup(r: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], int
 
     def _row(term: str) -> dict[str, Any]:
         return terms.setdefault(
-            term, {"resolved": False, "excluded": set(), "matched": 0, "demoted": False, "expanded": []}
+            term,
+            {"resolved": False, "excluded": set(), "matched": 0, "demoted": False, "expanded": [], "enforced_by": ""},
         )
 
     terms: dict[str, dict[str, Any]] = {}
     emptied = 0
+    # R5 PASS C §24 — THE TWO CHANNELS DISAGREED, AND BOTH WERE RIGHT ABOUT THEIR OWN.
+    #
+    # This rollup reads `rejection_resolution` and `drop_resolution` only, so a term with no lexicon
+    # row, no graph brand and no taste tag renders "✗ NOT ENFORCEABLE" — while the SAME drop's
+    # signal block renders `scores brand:uniqlo -10`, because the elimination path writes somewhere
+    # else entirely (`taste_sourcing.eliminated_brands`, engine.py). Neither channel knew the other
+    # existed, and a reviewer read the first line as a failure on a working system.
+    #
+    # Render-only. Nothing about enforcement changes; the report just stops describing an enforced
+    # term as unenforceable.
+    eliminated: set[str] = set()
+    for pn in per_need:
+        eliminated.update((pn.get("taste_sourcing") or {}).get("eliminated_brands") or [])
     for pn in per_need:
         for term, res in (pn.get("rejection_resolution") or {}).items():
             row = _row(term)
@@ -726,6 +740,22 @@ def _rejection_rollup(r: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], int
             _row(term)["demoted"] = True
         if ts.get("floor_fired"):
             emptied += 1
+    # Second pass, after every term is known: a term whose SLUG was eliminated is enforced, through
+    # the score channel rather than the lexicon one. Matched on the slug because that is the key the
+    # engine eliminates on, while this rollup is keyed on the user's own words.
+    if eliminated:
+        from services.fashion.brand_graph import brand_slug
+
+        for term, row in terms.items():
+            if row["resolved"]:
+                continue
+            try:
+                slug = brand_slug(term)
+            except Exception:  # a report renderer must never be the thing that raises
+                slug = ""
+            if slug and slug in eliminated:
+                row["resolved"] = True
+                row["enforced_by"] = "score"
     return terms, emptied
 
 
@@ -741,7 +771,13 @@ def _rejection_line(r: dict[str, Any]) -> str:
         if not row["resolved"]:
             bits.append(f"{term} ✗ NOT ENFORCEABLE")
             continue
-        how = "demoted" if row["demoted"] else (f"dropped {row['matched']}" if row["matched"] else "no offender")
+        # R5 Pass C §24: a term enforced through the SCORE channel has no lexicon expansion and no
+        # name hits, so every other branch here would describe it as "no offender" — technically
+        # true of the channel it reads and wrong about the drop.
+        if row.get("enforced_by") == "score":
+            how = "eliminated via score"
+        else:
+            how = "demoted" if row["demoted"] else (f"dropped {row['matched']}" if row["matched"] else "no offender")
         if row["excluded"]:
             how += f", pool -{len(row['excluded'])}"
         bits.append(f"{term} ✓ {how}")
@@ -759,7 +795,10 @@ def _rejection_panel(r: dict[str, Any]) -> str:
         return ""
     rows = []
     for term, row in terms.items():
-        verdict = "resolved" if row["resolved"] else "NOT ENFORCEABLE — resolves to nothing"
+        if row.get("enforced_by") == "score":
+            verdict = "enforced via the score channel (no lexicon row needed)"
+        else:
+            verdict = "resolved" if row["resolved"] else "NOT ENFORCEABLE — resolves to nothing"
         detail = [f"<b>{_html.escape(term)}</b> — {verdict}"]
         if row["demoted"]:
             detail.append("posture → demoted (not dropped)")
@@ -1068,6 +1107,72 @@ def _look_selection_line(r: dict[str, Any]) -> str:
     return f" · <span class='looksel'>looks: {_html.escape(' | '.join(bits))}</span>"
 
 
+def _register_line(r: dict[str, Any]) -> str:
+    """R5 Pass C, board id 16 Ruling 1: what the REGISTER axis resolved and what it moved.
+
+    THE GAP THIS CLOSES. Every register counter reached the per-need row and the persisted ledger
+    from the day 22a shipped, and nothing read them — `grep -c "register_" server.py` returned 0.
+    Measured consequence, Marcus validation arc: `register_resolution` carried
+    `rugged workwear -> tactical, western, workwear_safety` on four of four post-pivot drops, and
+    the report showed the away term resolving through the OLD rejection path with no offender. A
+    passing outcome and a no-op were indistinguishable on the face of the report.
+
+    That is the same failure R3 Pass B fixed for the rejection rollup — "the instrument built to
+    certify the pass was invisible to the person certifying it" — reproduced while shipping a fix
+    for its sibling.
+
+    SPARSE, and the sparseness is the reading. `dropped` / `wipe` only fire on an `eliminate` or a
+    whole-pool escalation; on a `strong` away neither happens and their absence means the ratified
+    "less must not become none" rule held. `demoted` is the number that moves on a strong away, and
+    it is why an outcome is now attributable to a mechanism.
+
+    Same markup discipline as `_toward_resolution_line`: appended inside the existing `$summary`
+    slot, no new `string.Template` key, values escaped."""
+    import html as _html  # module-local elsewhere in this file; keep the convention
+
+    per_need = ((r.get("standalone_diag") or {}).get("per_need")) or r.get("per_need") or []
+    resolution: dict[str, list[str]] = {}
+    # PRESENT vs ZERO. A run recorded before the `register_demoted` counter existed has no key at
+    # all, and printing "demoted 0" for it would state that the axis moved nothing — which is a
+    # measurement it never took. feed.py's own coverage block states the rule: a counter suppressed
+    # at zero cannot be told apart from a counter that was never computed, so key PRESENCE is what
+    # separates them.
+    has_demoted = False
+    demoted = pool = dropped = near = 0
+    wiped = requery = None
+    for pn in per_need:
+        ts = pn.get("taste_sourcing") or {}
+        resolution.update(ts.get("register_resolution") or {})
+        if "register_demoted" in ts:
+            has_demoted = True
+            demoted += int(ts.get("register_demoted") or 0)
+        pool += int(ts.get("register_pool") or 0)
+        dropped += int(ts.get("register_dropped") or 0)
+        if ts.get("register_pool_wipe"):
+            wiped = (wiped or 0) + 1
+        if ts.get("register_near_miss"):
+            near += 1
+        if ts.get("register_requery"):
+            requery = ts["register_requery"]
+    if not resolution:
+        return ""
+    terms = " | ".join(f"{term} → {','.join(regs)}" for term, regs in resolution.items())
+    bits = []
+    if has_demoted:
+        bits.append(f"demoted {demoted}/{pool}" if pool else f"demoted {demoted}")
+    else:
+        bits.append("demoted not measured (pre-counter run)")
+    if dropped:
+        bits.append(f"dropped {dropped}")
+    if wiped:
+        bits.append(f"pool wiped x{wiped}")
+    if near:
+        bits.append(f"near-miss x{near}")
+    if requery:
+        bits.append(f"requery fired, rescued {requery.get('rescued')} of {requery.get('fetched')}")
+    return " · <span class='registerres'>registers: " + _html.escape(terms + " · " + " · ".join(bits)) + "</span>"
+
+
 def _toward_resolution_line(r: dict[str, Any]) -> str:
     """R3 Pass G: how each POSITIVE direction resolved, in the persona summary.
 
@@ -1329,7 +1434,7 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
             # R3 Pass C (C1): markup, appended OUTSIDE the escape above. `_blend_stat_line` stays
             # plain text because it carries user-derived rejection terms; `_short_line` escapes its
             # own values and returns a `.short` span.
-            f"{_short_line(r)}{_look_selection_line(r)}{_toward_resolution_line(r)}"
+            f"{_short_line(r)}{_look_selection_line(r)}{_toward_resolution_line(r)}{_register_line(r)}"
         )
         personas.append(
             t["PERSONA"].substitute(

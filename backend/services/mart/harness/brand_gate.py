@@ -68,6 +68,13 @@ _CATEGORY_TO_GRAPH: dict[str, str] = {
     "chinos": "chinos",
     "sweatshirts": "sweatshirts",
     "accessories": "accessories",
+    # R5 Pass C §23 — the three first-class accessory categories map to the SAME graph category the
+    # umbrella did. The split is about which taxonomy node the retrieval call carries, not about
+    # which brands the gate steers to: the graph has one `accessories` cell and re-cutting it is
+    # brand-graph work, which is deferred.
+    "belts": "accessories",
+    "scarves": "accessories",
+    "hats": "accessories",
     "suits": "suits",
     # casual categories (CD #118): sweatpants maps to the canonical `joggers` shelf.
     "shorts": "shorts",
@@ -101,6 +108,10 @@ _CATEGORY_NOUN: dict[str, str] = {
     "chinos": "chinos",
     "sweatshirts": "sweatshirt",
     "accessories": "accessory",
+    # R5 Pass C §23. Load-bearing on the open-web requery path, which anchors on this noun.
+    "belts": "belt",
+    "scarves": "scarf",
+    "hats": "hat",
     "suits": "suit",
     "shorts": "shorts",
     "sweatpants": "sweatpants",
@@ -138,6 +149,15 @@ _CATEGORY_PRICE_BAND: dict[str, float] = {
     "chinos": 110.0,
     "sweatshirts": 120.0,
     "accessories": 100.0,
+    # R5 Pass C §23. A belt and a scarf sit above the old umbrella's 100 because the umbrella
+    # averaged them against socks and bags; a hat sits below it. An unbanded category resolves to
+    # ceiling=None, which is NO ceiling at all rather than a default, so every one of these has to
+    # exist before the category can be offered.
+    #
+    # RATIFIED 2026-08-10, all three Marcus's numbers.
+    "belts": 120.0,
+    "scarves": 120.0,
+    "hats": 80.0,
     "suits": 600.0,
     "shorts": 80.0,
     "sweatpants": 100.0,

@@ -386,6 +386,8 @@ def _backfill(
     max_per_garment: int,
     dedup: bool,
     enabled: bool,
+    seed_cat: dict[str, int] | None = None,
+    seed_garment: dict[str, int] | None = None,
 ) -> dict[str, int]:
     """CD Pass C (P6): refill slots the main pass lost, so the brand cap DISPLACES an item
     instead of DELETING a slot. Mutates `chosen` / `per_brand` in place; returns what it took.
@@ -424,8 +426,12 @@ def _backfill(
         return {}
 
     chosen_ids = {_identity(it) for it in chosen}
-    per_cat: dict[str, int] = {}
-    per_garment: dict[str, int] = {}
+    # R5 Pass C §22d: `per_brand` and `per_garment` arrive already carrying the look's items (the
+    # caller seeds them), but `per_cat` is rebuilt here from `chosen` — so it needs the same seed
+    # explicitly, or the backfill would re-admit a category the look had already filled while the
+    # main pass would not. Two halves of one cap disagreeing is worse than neither having it.
+    per_cat: dict[str, int] = dict(seed_cat or {})
+    per_garment: dict[str, int] = dict(seed_garment or {})
     for it in chosen:
         cat = it.get("category")
         if cat:
@@ -580,14 +586,54 @@ def assemble_blend(
     # acceptable above: a duplicate id makes one report row ambiguous, but it made the SORT wrong.
     buckets = {str(le.get("look_id") or ""): s for le, s in scored}
 
+    # R5 PASS C §22d — THE CAPS NOW SEE WHAT THE LOOK ALREADY PLACED.
+    #
+    # `in_looks` has always crossed the look/standalone boundary, but it carries IDENTITY only: it
+    # stops the same product appearing twice and nothing else. `per_brand`, `per_garment` and
+    # `per_cat` were seeded empty, so a garment or brand the look had already used was invisible to
+    # the cap, and the cap is the only thing standing between the user and two of the same piece.
+    #
+    # Measured across four separate arcs on disk, not inferred:
+    #   run_94d61778 w2   look carries "Filson Leather Belt", standalone serves garment 'belt'
+    #   run_9e4ed595 w0   look carries a Timberland leather belt, standalone serves 'belt'
+    #   run_a37d372d w0-w3 look carries "FLEMING TRAINER", standalone serves 'sneaker', every drop
+    #   run_05d13e7d w0-w2 look carries ALD/New Balance 650R, standalone serves ALD/NB again
+    # That last one escapes the BRAND cap by the same hole, so this is not only a garment problem.
+    #
+    # It is also P17's mechanism. CD's hypothesis was that the cap runs before the underfill
+    # backfill; disproved — `_backfill` re-checks `max_per_garment` per item at its own admit gate.
+    # The cap was never late. It was blind.
+    #
+    # THIS SHRINKS FEEDS, and that is why it ships with 22a-c rather than before them: it converts a
+    # currently-invisible duplicate into a visible `garment_cap` short. The floor has to be in place
+    # first or this reads as a regression.
     in_looks: set[tuple[str, str]] = set()
-    for le in looks:
-        for it in le.get("items", []) or []:
-            in_looks.add(_identity(it))
-
     chosen: list[dict[str, Any]] = []
     per_brand: dict[str, int] = {}
     per_garment: dict[str, int] = {}
+    # Kept SEPARATE from the live counters above rather than derived back out of them: the main
+    # loop mutates those, and `_backfill` rebuilds its own `per_cat`/`per_garment` from `chosen`,
+    # so it needs the look contribution on its own to add back.
+    per_cat_looks: dict[str, int] = {}
+    per_garment_looks: dict[str, int] = {}
+    look_seeded: dict[str, int] = {"brand": 0, "garment": 0, "category": 0}
+    for le in looks:
+        for it in le.get("items", []) or []:
+            in_looks.add(_identity(it))
+            if brand := (it.get("brand") or "").strip().lower():
+                per_brand[brand] = per_brand.get(brand, 0) + 1
+                look_seeded["brand"] += 1
+            # The look's items are role dicts and carry no `garment` key — `_item_entry` stamps that
+            # on the STANDALONE side only. Derive it here through the same `canonical_garment` the
+            # stamp uses, so both sides of the boundary speak one key rather than two that agree by
+            # coincidence.
+            if gkey := canonical_garment(it.get("title") or ""):
+                per_garment[gkey] = per_garment.get(gkey, 0) + 1
+                per_garment_looks[gkey] = per_garment_looks.get(gkey, 0) + 1
+                look_seeded["garment"] += 1
+            if cat := (it.get("category") or "").strip():
+                per_cat_looks[cat] = per_cat_looks.get(cat, 0) + 1
+                look_seeded["category"] += 1
     deferred: list[dict[str, Any]] = []  # brand-capped — reconsidered in the backfill below
     skip_looks = skip_exclude = skip_garment = 0
     for it in sorted(item_entries, key=_item_rank):
@@ -632,6 +678,10 @@ def assemble_blend(
         max_per_garment=max_per_garment,
         dedup=dedup,
         enabled=backfill,
+        # R5 Pass C §22d — the backfill rebuilds these two locally from `chosen`, so the look seed
+        # has to be handed to it explicitly or the two halves of one cap would disagree.
+        seed_cat=per_cat_looks,
+        seed_garment=per_garment_looks,
     )
 
     feed = [*looks, *chosen]  # looks lead, then loose pieces (CD #189)
@@ -657,6 +707,12 @@ def assemble_blend(
         "thin": len(feed) < target,  # short of the requested blend (coverage signal)
         "short_reasons": short_reasons,  # CD Pass C: which stage cost the standalone mix a slot
         "backfilled": backfilled,  # CD Pass C: slots recovered ({} when backfill is off)
+        # R5 Pass C §22d, per Amendment 2's per-sub-change instrumentation. How much of the cap
+        # state came from the LOOK rather than from the standalone mix — the number that says
+        # whether a `garment_cap` short this drop is 22d working or the pool being thin. Sparse:
+        # absent when there are no looks, which is the same presence-is-the-signal contract the
+        # rest of this dict holds to.
+        **({"look_seeded": {k: v for k, v in look_seeded.items() if v}} if any(look_seeded.values()) else {}),
         # R3 Pass F (item 1): the taste bucket per CANDIDATE look (not just the chosen ones) — the
         # losers are the half of the decision the report never showed.
         "look_buckets": buckets,

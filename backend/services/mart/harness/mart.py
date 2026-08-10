@@ -407,6 +407,100 @@ def _parse_obj(raw: str) -> Any:
     return v
 
 
+def _drop_contentless(terms: list[str]) -> list[str]:
+    """Drop terms that carry no taste content at all — R5 Pass C, board id 18 Item 2.
+
+    OBSERVED. "I've got a wedding in September, show me things for that" put `things` into Cole's
+    toward ledger permanently. Not `wedding`, not `September` — the filler noun out of `show me
+    things`. It then sat in the ledger as a standing direction and the reply told him it had been
+    noted, which is honest about a term that should never have been taken.
+
+    A TERM IS CONTENTLESS ONLY IF EVERY TOKEN IS ONE, and the tokens that qualify are named here
+    rather than borrowed. The first cut of this reused `rejection_lexicon._canon` and asked whether
+    the canonical form was empty, which looked elegant and was wrong: `_WRAPPER_LEAD` carries
+    INTENSIFIERS as well as determiners, so `_canon("loud")`, `_canon("big")` and
+    `_canon("excessive")` are all '' — and a user rejecting "loud" would have been deleted in
+    silence. That is the worst failure this system has, and it would have shipped inside the guard
+    meant to prevent a milder version of it.
+
+    The lesson is about what `_canon` is FOR. It normalises a phrase for a LOOKUP, where stripping
+    too much costs a miss and the term survives to be enforced literally. Used as an EMPTINESS
+    TEST, stripping too much costs the whole term. Same function, opposite blast radius.
+
+    So `_WRAPPER_TAIL` is reused — those are genuinely content-free nouns and it is the vocabulary
+    this defect is actually about — and the leading half is authored here as determiners and
+    negation ONLY. No intensifiers, ever: "loud", "big" and "excessive" are things a user can
+    legitimately want less of.
+
+        'things'  -> dropped        'loud'          -> KEPT
+        'stuff'   -> dropped        'too loud'      -> KEPT
+        'that'    -> dropped        'looser fits'   -> KEPT
+        'some things' -> dropped    'chelsea boots' -> KEPT
+
+    An unroutable term is a MISS and earns bucket four; a contentless one was never a term at all.
+    Only one of the two is worth telling the user about, which is why this runs before the ledger
+    rather than inside the reply.
+
+    DETERMINISTIC, NOT A PROMPT RULE. The prompt could be asked to stop emitting fillers and the
+    ask would be unenforceable — the same reason the closing-signal work needed a fast path rather
+    than more instruction. A guard at the boundary cannot drift with a model version.
+
+    AT THE BOUNDARY, NOT IN `_clean_term`. `_clean_term` is the choke point on the way into the
+    ledger and the ledger is read back to the user in the activity panel; this is an emptiness
+    test on the way OUT of the classifier, and it changes nothing about how a surviving term is
+    stored. Pass B do-not-regress item 3 holds — canonicalisation stays at the lookup.
+    """
+    kept = [t for t in terms if not _is_contentless(str(t))]
+    if len(kept) != len(terms):
+        logger.info(
+            "mart: dropped %d contentless term(s) from the parse: %s",
+            len(terms) - len(kept),
+            [t for t in terms if _is_contentless(str(t))],
+        )
+    return kept
+
+
+# Determiners and negation. Content-free as a WHOLE TERM, which is the only way this set is used.
+# Deliberately NOT `rejection_lexicon._WRAPPER_LEAD`, which also carries intensifiers (loud, big,
+# excessive, overly, super) — those are strippable as a PREFIX and are real terms on their own.
+_CONTENTLESS_LEAD: frozenset[str] = frozenset(
+    {
+        "the",
+        "a",
+        "an",
+        "all",
+        "any",
+        "some",
+        "that",
+        "those",
+        "this",
+        "these",
+        "no",
+        "not",
+        "nothing",
+        "never",
+        "anything",
+        "it",
+        "them",
+        "one",
+        "ones",
+        "kind",
+        "sort",
+        "type",
+    }
+)
+
+
+def _is_contentless(term: str) -> bool:
+    """True when every token of `term` is a determiner, a negation, or a filler noun."""
+    from services.fashion.rejection_lexicon import _WRAPPER_TAIL, _norm
+
+    tokens = re.findall(r"[a-z0-9]+", _norm(term))
+    if not tokens:
+        return True
+    return all(t in _CONTENTLESS_LEAD or t in _WRAPPER_TAIL for t in tokens)
+
+
 async def classify_feedback(
     message: str, *, feed: dict[str, Any] | None = None, completer: Completer | None = None
 ) -> Feedback:
@@ -422,9 +516,9 @@ async def classify_feedback(
     if not isinstance(obj, dict):
         return Feedback(raw={"unparsed": str(obj)[:200]})
     return Feedback(
-        toward=_as_list(obj.get("toward")),
-        away=_as_list(obj.get("away")),
-        target_negative=_as_list(obj.get("target_negative")),
+        toward=_drop_contentless(_as_list(obj.get("toward"))),
+        away=_drop_contentless(_as_list(obj.get("away"))),
+        target_negative=_drop_contentless(_as_list(obj.get("target_negative"))),
         # Parsed unconditionally, not behind the flag. With the legacy prompt every entry is a bare
         # string, so this yields the soft tier for every term — which is exactly what the flag-off
         # path wants anyway, and it means the two paths differ ONLY in what the model was asked.
@@ -559,6 +653,38 @@ def _feedback_reply(toward: list[str], away: list[str], resolution: dict[str, st
         also = " too" if bits else ""
         plural = "those aren't lanes" if len(carried_to) + len(carried_away) > 1 else "that's not a lane"
         tail.append(f"I'll steer {_join(halves)}{also}, though {plural} I can pin down yet.")
+
+    # BUCKET FOUR — THE HONEST MISS, and it needs its own sentence as of R5 Pass C §22b.
+    #
+    # `RES_NONE` used to be nearly unreachable: every counted-but-unresolved toward term took
+    # `RES_PROMPT`, because it genuinely did reach the generation prompt through `lane_terms`' raw
+    # string. §22b closes that channel for a term that routes nowhere, which moves a real population
+    # into this bucket — and its only rendering was "Got it, noted.", copy authored for a message
+    # carrying NO TERMS AT ALL.
+    #
+    # A bare acknowledgment for a term the user actually named reads as confirmation. That is
+    # exactly the over-claim ruling A1 exists to close, arriving from the other direction: bucket
+    # four is the honest MISS, so it has to name what missed. Measured against the shipped tests,
+    # `Danner` gets a hedge today and would have silently become "Got it, noted."
+    #
+    # It cannot say WHAT the term was, for the same reason the hedge above cannot: an off-graph
+    # brand and an unresolved style phrase are indistinguishable here — the lookup that could have
+    # told them apart is the one that just returned nothing.
+    #
+    # THE TERM IS CARRIED VERBATIM, MID-SENTENCE. The colour bucket above capitalises its term
+    # because it leads the sentence; doing that here would re-case the user's own words, and
+    # `test_the_hedge_does_not_claim_to_know_what_the_term_was` compares the two hedges by
+    # substituting the term — a sentence that title-cases "elevated basics" and not "Danner" fails
+    # that comparison for a reason that is real: it is treating them as different kinds of thing.
+    #
+    # RATIFIED 2026-08-10. Shipped as draft and measured before it was signed off: four unresolved
+    # toward terms across the Richard validation arc, every one of them given this bucket, and zero
+    # false steer claims in the arc (against R4's 5 of 6 probes claiming a steer for a term that
+    # resolved to nothing). CD's read at board id 18 was that it is a wording call rather than a
+    # mechanism call, and the wording stands.
+    if missed := _of(RES_NONE, toward):
+        verb = "aren't" if len(missed) > 1 else "isn't"
+        tail.append(f"I've noted {_join(missed)}, though that {verb} something I can steer with yet.")
 
     if bits:
         lead = f"Got it — {_join(bits)}."
@@ -1767,6 +1893,75 @@ class Mart:
                 out.append(cat)
         return tuple(out)
 
+    def _held_categories(self, trace: dict[str, Any] | None = None) -> tuple[str, ...]:
+        """The held shape, with one slot SUBSTITUTED for a category the user just asked for by name.
+
+        R5 PASS C §22c. R4 Pass B's Issue 2 pinned the drop's category slots to the previous drop's,
+        so a typed signal re-plans the QUERY inside each slot instead of re-planning which slots
+        exist. That ruling is right and stays — 100% feed turnover from one comment was the thing it
+        fixed. But it has a consequence nobody measured until now: a slot the SEED DROP did not
+        choose can never come into existence, whatever the user says afterwards.
+
+        Measured on Richard, six drops. His seed drop chose denim, shirts, knitwear, accessories,
+        outerwear, sneakers, tees, and every later drop carries the same seven. He owns suede chelsea
+        boots and held a minimalist lane throughout, and no chelsea could ever be proposed, because
+        there was no `boots` slot to propose one into. The control is in the same data: "running
+        shoes" re-planned the SNEAKERS slot's query and served an ALD/New Balance running shoe, and
+        "scarves" re-planned ACCESSORIES and served three different scarves on three drops. Both
+        worked. Both had a slot. The footwear role was never unsteered — the steer landed in a slot
+        that existed, and the slot he wanted did not.
+
+        So: HOLD THE SIZE, NOT THE MEMBERSHIP. One slot may move; the rest hold. A nudge still does
+        not re-plan the spread.
+
+        ONLY A `slot` ROUTE MAY SUBSTITUTE. A material term routes as a MODIFIER over a bounded set
+        of categories, and those are slots it wants to SHADE, not slots it is asking to exist —
+        "more linen" is not a request for a knitwear slot. Letting a modifier create one would
+        rebuild §22b's smear out of a different part.
+
+        WHAT MAY BE DISPLACED is a Taste Ledger question, not a ranking one. The weakest slot is the
+        lowest-scoring need on the previous drop — but that is a machine's opinion about one pick,
+        and a slot can grade badly while being the one he keeps saving from. Any category carrying a
+        live positive `cat` score is exempt: that channel is written by his own gestures and decayed
+        at read time, so it says "he has reacted well in this slot recently", which outranks a
+        quality grade.
+
+        NO PRIOR SCORES -> APPEND rather than substitute. A restored or post-reset state has no
+        `per_need` to score, and refusing a named request because the diagnostics are missing would
+        be the worst of both.
+        """
+        held = self._prior_need_categories()
+        if not held:
+            return held
+        from services.mart.harness.need_generator import ROUTE_SLOT, route_toward_term
+
+        wanted: list[str] = []
+        for term in self.mart_signals().get("toward") or []:
+            route = route_toward_term(term)
+            if route["kind"] != ROUTE_SLOT:
+                continue
+            wanted += [c for c in route["categories"] if c not in held and c not in wanted]
+        if not wanted:
+            return held
+        new = wanted[0]  # one slot may move, per the ruling above
+        protected = {c for c, s in (self.mart_scores().get("cat") or {}).items() if s > 0}
+        per_need = ((self.feed or {}).get("standalone_diag") or {}).get("per_need") or []
+        scored = {str(r.get("category") or ""): r.get("overall") for r in per_need if r.get("overall") is not None}
+        candidates = [c for c in held if c not in protected and c in scored]
+        if not candidates:
+            if trace is not None:
+                trace["slot_substitution"] = {"added": new, "displaced": None, "reason": "nothing displaceable"}
+            return (*held, new)
+        weakest = min(candidates, key=lambda c: scored[c])
+        if trace is not None:
+            trace["slot_substitution"] = {
+                "added": new,
+                "displaced": weakest,
+                "score": round(float(scored[weakest]), 3),
+                "protected": sorted(protected & set(held)),
+            }
+        return tuple(new if c == weakest else c for c in held)
+
     async def regenerate(
         self, *, exclude: set[tuple[str, str]] | None = None, hold_shape: bool = False
     ) -> dict[str, Any]:
@@ -1786,6 +1981,7 @@ class Mart:
         if exclude:
             excl |= {(x[0], x[1]) for x in exclude}
         soft_demote_brands = self._prior_drop_brands()
+        shape_trace: dict[str, Any] = {}
         self.feed = await build_blended_feed(
             self.effective_profile(),
             self.looks,
@@ -1801,7 +1997,9 @@ class Mart:
             # R4 Pass B (Issue 2): pin the category slots to the drop being replaced, so a typed
             # signal re-plans the QUERY inside each slot instead of re-planning which slots exist.
             # Empty on the first build (no prior feed) and on a plain weekly drop.
-            hold_categories=self._prior_need_categories() if hold_shape else (),
+            # R5 Pass C §22c: the SIZE is held, not the membership — a category he asked for BY NAME
+            # displaces the weakest slot he has not reacted well in. See `_held_categories`.
+            hold_categories=self._held_categories(trace=shape_trace) if hold_shape else (),
             # CD Pass C (C5): (brand, garment) families the user rejected an item from — a SOFT
             # sink in rotation, never an exclusion (R1). Same channel shape as soft_demote_brands.
             demote_keys=self.demote_keys(),
@@ -1814,6 +2012,12 @@ class Mart:
             diagnostics=self.diagnostics,
             vision_fn=self.vision_fn,
         )
+        # R5 Pass C §22c — the substitution has to be READABLE, per Amendment 2's per-sub-change
+        # instrumentation. Stamped onto the drop rather than logged, so a validation arc can say
+        # WHICH slot moved and what it displaced; absent when nothing moved, which keeps the
+        # presence-is-the-signal contract the rest of `standalone_meta` already holds to.
+        if shape_trace and isinstance(self.feed, dict):
+            self.feed.setdefault("standalone_meta", {})["slot_substitution"] = shape_trace["slot_substitution"]
         self.dirty = False
         self._record_drop()
         return self.feed

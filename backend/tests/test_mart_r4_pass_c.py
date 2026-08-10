@@ -430,12 +430,29 @@ def test_c2_the_lane_is_named_by_resolved_tags_and_there_is_no_flag():
     assert "streetwear" in prompt
 
 
-def test_c2_an_unresolved_term_still_contributes_its_raw_string():
-    """There is nothing else it could contribute, and dropping it would silently delete a lane
-    signal — a second behaviour change riding along with the first."""
-    from services.mart.harness.need_generator import lane_terms
+def test_c2_an_unresolved_term_no_longer_contributes_its_raw_string():
+    """SUPERSEDED BY R5 PASS C 22b (CD board id 5, Ruling 3 amendment 1). Recorded, not deleted.
 
-    assert lane_terms(["elevated basics", "quiet luxury"]) == ["elevated basics", "classic", "minimalist"]
+    C2's own reasoning was "there is nothing else it could contribute", and that was true when the
+    lane was the only channel an unresolved term had. `route_toward_term` gives it two more — a
+    garment term gets the slot it names, a material term gets a bounded set of slots — so there is
+    now somewhere else, and it is a place where the term is a request rather than a lane.
+
+    The measurement that forced it is C2's own finding one turn further on. C2 removed the raw
+    string because it pulled a Tokyocanvas souvenir tee; the raw string came straight back through
+    this fallback, and on Richard it put four garment nouns into a sentence instructing the model to
+    propose only things living INSIDE them. Seven slots landed on three garment families and the
+    feed shipped 4 of 8 — every need covered, 3-9 candidates each.
+
+    The half of C2 that still stands is the half above: a term that RESOLVES is named by its tags
+    and never by the user's wording. That is untouched and pinned by the test before this one.
+    """
+    from services.mart.harness.need_generator import lane_terms, requested_slots
+
+    assert lane_terms(["elevated basics", "quiet luxury"]) == ["classic", "minimalist"]
+    # ...and the raw string is not deleted, it changes channel — when there is a channel for it.
+    assert requested_slots(["chelsea boots"]) == {"boots": ["chelsea boots"]}
+    assert requested_slots(["elevated basics"]) == {}
 
 
 def test_c2_the_render_is_order_stable_and_deduped():
