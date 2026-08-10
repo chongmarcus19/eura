@@ -252,11 +252,30 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         "Return ONLY a JSON object. Every entry in `toward` and `away` is "
         '{"term": "...", "strength": "..."}:\n'
         '{"toward": [], "away": [], "target_negative": []}\n\n'
-        "DECIDE IN TWO STEPS, IN THIS ORDER.\n\n"
+        "DECIDE IN THREE STEPS, IN THIS ORDER.\n\n"
+        "STEP 0 — SEPARATE THE TARGET FROM THE REASON. Most feedback names a TARGET and gives a "
+        "REASON for it. ONLY THE TARGET BECOMES A TERM. A reason never becomes a term of its own, "
+        "and it is never glued onto the target.\n"
+        "- The TARGET is the thing they want more or less OF.\n"
+        "- The REASON is why. It usually follows because, since, so, their X, that works for, "
+        "that holds up, with, for.\n"
+        "\"I don't like Uniqlo, their shirts don't fit me\" -> TARGET Uniqlo, REASON the shirts "
+        "don't fit. Emit Uniqlo. DO NOT emit shirts — the user is not rejecting shirts, they are "
+        "explaining Uniqlo.\n"
+        '"running shoes that work for flat feet" -> TARGET running shoes, REASON flat feet. Emit '
+        '"running shoes". DO NOT emit "flat feet", and DO NOT emit "running shoes for flat feet".\n'
+        '"Lululemon, their pants are too tight on me" -> TARGET Lululemon, REASON the pants are '
+        "too tight. Emit Lululemon. DO NOT emit pants.\n"
+        "KEEP THE TERM SHORT — the thing itself, usually one to three words. If your term is "
+        "longer than that, you have probably swallowed the reason into it.\n"
+        "A term is only a garment or category when the user is talking ABOUT that garment "
+        '("fewer sneakers"). A garment mentioned inside a reason is not a term.\n\n'
         "STEP 1 — WHICH LIST. This is about MORE vs LESS and nothing else. Settle it before you "
         "think about strength at all.\n"
         '- toward: the user wants MORE of it ("more old-money", "love earth tones", '
-        '"I prefer premium").\n'
+        '"I prefer premium"). ASKING FOR SOMETHING IS WANTING MORE OF IT: "show me boots", '
+        '"I need running shoes", "find me a good chore coat" are all `toward`. Never return an '
+        "empty result for a message that names something the user wants.\n"
         '- away: the user wants LESS of it, or none. ANY phrasing carrying "less", "fewer", '
         '"too much", "not into", "stop", "no more" puts the term in `away` — however softly it is '
         'worded, and whatever approving words surround it. "a little less denim would be good" is '
@@ -298,7 +317,19 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         'toward=[{"term":"tailored","strength":"strong"},'
         '{"term":"refined","strength":"strong"}], '
         'away=[{"term":"rugged workwear","strength":"strong"}]\n'
-        "'I don't like that jacket' -> target_negative=['jacket']\n\n"
+        "'I don't like that jacket' -> target_negative=['jacket']\n"
+        "'I do not like Uniqlo, their shirts do not fit me, stop showing me Uniqlo' -> "
+        'away=[{"term":"Uniqlo","strength":"eliminate"}]   '
+        "(shirts is the REASON, not a second rejection)\n"
+        "'running shoes that work for flat feet' -> "
+        'toward=[{"term":"running shoes","strength":"strong"}]   '
+        "(flat feet is the REASON; the user wants running shoes, they are not rejecting them)\n"
+        "'Show me boots that work for wide feet' -> "
+        'toward=[{"term":"boots","strength":"strong"}]\n'
+        "'More jackets that hold up in the rain' -> "
+        'toward=[{"term":"jackets","strength":"strong"}]\n'
+        "'Less J.Crew, their blazers are cut too boxy' -> "
+        'away=[{"term":"J.Crew","strength":"strong"}]\n\n'
         f'Message: "{message}"'
     )
 
@@ -460,13 +491,80 @@ def _join(terms: list[str]) -> str:
     return ", ".join(terms[:-1]) + " and " + terms[-1]
 
 
-def _feedback_reply(toward: list[str], away: list[str]) -> str:
+# R5 Pass B (B4). What a typed term actually reached, as four outcomes the reply may distinguish.
+# Written by `apply_feedback` from values it already computes; see `_resolution` below.
+RES_SCORE = "score"  # a brand or tag score target — moves the rerank
+RES_COLOR = "color"  # the colour channel (`preferred_colors`) — a real channel, just not the lane
+RES_PROMPT = "prompt"  # carried into the generation prompt only — steers, but moves no target
+RES_NONE = "none"  # nothing at all
+
+
+def _feedback_reply(toward: list[str], away: list[str], resolution: dict[str, str] | None = None) -> str:
+    """The utility-voice acknowledgement for typed feedback.
+
+    R5 Pass B (Problem 3, cheap half — CD board id 3 §4 as amended by board id 5 ruling A1). This
+    used to be built from the classifier's terms alone, so it said "leaning more into X" whether X
+    had moved anything or not. `_score` RETURNS the targets it landed on and `apply_feedback`
+    discarded that return at all three call sites — the honest answer was already on the wire,
+    eighteen lines above this function, and simply unread.
+
+    WHY NOT JUST THE SCORE RETURN, which was the first ruling and was withdrawn on measurement: an
+    empty `_score` return does NOT mean the term steers nothing. `elevated basics`, `running shoes`
+    and `scarves` all return [] and are all `counted=True` lane signals that reach `_focus_directive`
+    and the generation prompt. A reply built on the score return alone would tell those users their
+    words did nothing, which is the mirror image of the over-claim it set out to fix. Both halves of
+    the acceptance criterion now hold: no reply claims a steer for a term that resolved to nothing,
+    and no reply denies a steer for a term that is carried.
+
+    THE HEDGED CLAUSE CANNOT NAME WHAT THE TERM WAS, and that is a constraint rather than a
+    shortcut. The only mechanism that could tell "Danner" (an off-graph brand) from "elevated
+    basics" (a style phrase) at this point is the graph lookup that just returned nothing. One
+    sentence has to be true of both, so it says the term was taken and will steer, and claims no
+    knowledge of what kind of thing it is.
+
+    RESOLUTION IS OPTIONAL AND DEFAULTS TO `RES_SCORE`, so every caller that does not pass it — and
+    every existing test — gets the byte-identical sentence it got before.
+    """
+    res = resolution or {}
+
+    def _of(kind: str, terms: list[str]) -> list[str]:
+        return [t for t in terms if res.get(t, RES_SCORE) == kind]
+
     bits = []
-    if toward:
-        bits.append(f"leaning more into {_join(toward)}")
-    if away:
-        bits.append(f"dialing back the {_join(away)}")
-    return "Got it" + (f" — {_join(bits)}." if bits else ", noted.")
+    if firm_toward := _of(RES_SCORE, toward):
+        bits.append(f"leaning more into {_join(firm_toward)}")
+    if firm_away := _of(RES_SCORE, away):
+        bits.append(f"dialing back the {_join(firm_away)}")
+
+    tail = []
+    if colors := _of(RES_COLOR, toward):
+        name = _join(colors)
+        tail.append(f"{name[:1].upper()}{name[1:]} noted as a colour to lean on.")
+    # ONE SENTENCE, BUT THE DIRECTION IS KEPT. A user who said "more X, less Y" where neither
+    # resolves should get one honest sentence rather than two identical-sounding hedges — but the
+    # two halves must not be merged into a single list, because the away half includes rejections.
+    # "I'll steer with shirts" for a term the user REJECTED reads as a promise to show more of it,
+    # which is the same over-claim in a new place.
+    carried_to, carried_away = _of(RES_PROMPT, toward), _of(RES_PROMPT, away)
+    if carried_to or carried_away:
+        halves = []
+        if carried_to:
+            halves.append(f"toward {_join(carried_to)}")
+        if carried_away:
+            halves.append(f"away from {_join(carried_away)}")
+        # "too" only when something firmer preceded it, or the sentence reads as a correction to
+        # nothing. Same reason the lead-in below drops ", noted." once a tail exists: "Got it,
+        # noted." is the reply for a message that produced NO signal at all, and it stops being
+        # true the moment there is something to report.
+        also = " too" if bits else ""
+        plural = "those aren't lanes" if len(carried_to) + len(carried_away) > 1 else "that's not a lane"
+        tail.append(f"I'll steer {_join(halves)}{also}, though {plural} I can pin down yet.")
+
+    if bits:
+        lead = f"Got it — {_join(bits)}."
+    else:
+        lead = "Got it." if tail else "Got it, noted."
+    return " ".join([lead, *tail])
 
 
 # ---------------------------------------------------------------------------
@@ -1843,6 +1941,45 @@ class Mart:
             return ("look", terms or [key], e)
         return ("item", [e.get("brand") or key], e)
 
+    def _resolution(self, term: Any, targets: list[tuple[str, str]], *, toward: bool) -> str:
+        """What `term` actually reached — the read behind the honest reply (R5 Pass B, B4).
+
+        PURE, and it must stay that way: `_score` has already run and written by the time this is
+        called, so this only reports. It never writes, and it must never be the thing that decides
+        where a signal goes.
+
+        `targets` is `_score`'s own return value, so bucket 1 is not a re-derivation — it is the
+        same answer the ledger acted on, which is the whole point of reading a value that was
+        already on the wire rather than recomputing one that might disagree with it.
+
+        THE AWAY SIDE HAS NO `RES_NONE`, and that is a fact about `effective_profile` rather than an
+        omission. Every away term is projected into the generation prompt: `_is_rejected` decides
+        whether it lands in `rejections` or as `less {term}` in preferences, but one of the two
+        always happens, and the same is true of every `hard_rejections` entry. So an away term that
+        moves no score target is still carried, and telling the user otherwise would be the
+        under-claim this whole change exists to prevent.
+
+        THE COLOUR BUCKET IS A DEVIATION FROM THE RULING AS WRITTEN, flagged rather than smuggled.
+        CD board id 5 ruling A1 defines bucket 3 as "no score target, counted=FALSE — the honest
+        miss". A colour term satisfies that literally and IS NOT A MISS: `effective_profile` routes
+        it to `preferred_colors`, a real channel that `need_generator._color_guidance` reads. Under
+        the literal rule "more navy" would be told it did nothing, which is a third dishonesty of
+        exactly the kind ruling A1 was issued to close. Reported to CD.
+        """
+        if targets:
+            return RES_SCORE
+        t = _clean_term(term)
+        if not t:
+            return RES_NONE
+        if not toward:
+            return RES_PROMPT
+        from services.mart.harness.need_generator import classify_directions
+
+        res = classify_directions({"toward": [t]}).get(t) or {}
+        if res.get("class") == "color":
+            return RES_COLOR
+        return RES_PROMPT if res.get("counted") else RES_NONE
+
     # -- signal intake (the four signals, CD #200) --------------------------
 
     async def apply_feedback(self, message: str, *, regen_now: bool = True) -> dict[str, Any]:
@@ -1896,13 +2033,17 @@ class Mart:
         # the whole flag-off path and also the safety net for any term the model returned without a
         # strength. An `eliminate` ASSIGNS rather than adds — "I said never" is not "ten small
         # dislikes", and assignment is what makes ten-likes-immunity structurally impossible.
+        # R5 Pass B (B4): term -> what it actually reached. Built from the `_score` return, which
+        # was computed and thrown away at all three call sites below, plus one pure classification
+        # for the toward lane. Nothing new is computed for the ledger; only the reply reads this.
+        resolution: dict[str, str] = {}
         for t in fb.toward:
             self._bump(self.toward, t)
-            self._score(t, fb.weights.get(t, W_SOFT))
+            resolution[t] = self._resolution(t, self._score(t, fb.weights.get(t, W_SOFT)), toward=True)
         for t in fb.away:
             key = self._bump(self.away, t)
             w = fb.weights.get(t, -W_SOFT)
-            self._score(t, w, assign=w <= W_ELIMINATION)
+            resolution[t] = self._resolution(t, self._score(t, w, assign=w <= W_ELIMINATION), toward=False)
             # R3 validation (CD board id 23 item 1b): record the BAND, not just the count. This is
             # the only durable trace that the user said something absolute, and it is what lets an
             # UNROUTABLE term ("nothing flashy", "techwear") promote — 62.5% of measured away terms
@@ -1914,12 +2055,12 @@ class Mart:
             self._add_hard_rejection(t)
             # A typed SPECIFIC negative is the existing "immediate avoid" bucket — explicit
             # language, not an accumulated lean — so it takes the elimination level by ASSIGNMENT.
-            self._score(t, W_ELIMINATION, assign=True)
+            resolution[t] = self._resolution(t, self._score(t, W_ELIMINATION, assign=True), toward=False)
         # The ledger is now written. Arm the guard HERE, before the rebuild, not after it — the
         # rebuild is the part that fails (it is the only part that calls out to Anthropic), and a
         # guard armed after it would miss the exact retry it exists to catch.
         self._last_feedback = message
-        reply = _feedback_reply(fb.toward, fb.away + fb.target_negative)
+        reply = _feedback_reply(fb.toward, fb.away + fb.target_negative, resolution)
         return await self._commit_turn(
             {"turn": self.turn, "kind": "feedback", "message": message, "reply": reply}, regen_now=regen_now
         )

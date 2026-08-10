@@ -254,6 +254,65 @@ def _brand_field(p: Any, name: str) -> str:
     return v or ""
 
 
+# R5 Pass B (B3, CD board id 5 ruling A2). Region tags a MERCHANT DISPLAY NAME carries that its
+# brand does not: "Sunspel US", "Drakes US", "Kith Canada". Deliberately a SEPARATE regex from
+# `_COUNTRY_SUFFIX` above rather than a widening of it — that one is read by `_looks_like_domain`
+# and `_brand_from_domain`, both of which are about hosts, and neither should change behaviour on
+# the strength of a display-name fix.
+_REGION_TAG = re.compile(
+    r"\s+(?:US|USA|U\.S\.?A?\.?|UK|EU|CA|CAN|CANADA|AU|NZ|DE|FR|IT|JP|INTL|INTERNATIONAL|GLOBAL|"
+    r"NORTH\s+AMERICA|EUROPE)$",
+    re.I,
+)
+
+
+def canonical_brand_name(name: str) -> str:
+    """Fold a merchant/seller DISPLAY NAME onto its graph brand when the two differ only by a
+    region tag or by punctuation. Returns `name` unchanged when nothing better is found.
+
+    THE DEFECT (R5 Pass B step 7). `catalog_mapper` writes the seller's display name to `brand`,
+    and the seller display name carries the storefront's region: measured over the 60 feed reports
+    in `evals/`, `Sunspel US` appears 43 times and `Sunspel` once. `brand_slug("Sunspel US")` is
+    '' and `brand_slug("Sunspel")` is 'sunspel', so the SAME BRAND was two ledger keys and the
+    43-count one wrote nothing at all — every like on a Sunspel card was silently dropped by
+    `_score_targets(brand_only=True)`.
+
+    A MECHANISM, NOT AN ALIAS LIST, and that distinction is the whole reach of the fix. The gated
+    Catalog set is closed (30 vouched shop GIDs) and an alias list would have covered it; the open
+    SerpAPI side is not, and the same harvest contains `COS US` and `Zara USA`, which no Catalog
+    alias list could ever reach. Measured over the ten observed region variants: 7 resolve. The
+    three that do not are two domain forms (`us.bape.com`, `stussy.com`) and one genuinely
+    off-graph brand (`Dents US`) — none of them fixable by an alias list either.
+
+    A NAME THAT ALREADY RESOLVES IS RETURNED UNTOUCHED, before any stripping is attempted. This
+    can only turn an unresolvable name into a resolvable one; it can never rewrite a brand the
+    graph already agrees with.
+    """
+    raw = (name or "").strip()
+    if not raw:
+        return ""
+    from services.fashion.brand_graph import brand_slug, get_brand_graph
+
+    if brand_slug(raw):
+        return raw
+    stripped = _REGION_TAG.sub("", raw).strip()
+    # Punctuation fold catches the other observed shape, `Schott N.Y.C.` against `Schott NYC`.
+    # Applied to both the region-stripped and the raw form so the two are independent.
+    candidates = [stripped, re.sub(r"[.]", "", stripped).strip(), re.sub(r"[.]", "", raw).strip()]
+    for cand in candidates:
+        if not cand or cand == raw:
+            continue
+        slug = brand_slug(cand)
+        if not slug:
+            continue
+        try:
+            rec = get_brand_graph().brands.get(slug) or {}
+        except Exception:  # graph optional, same discipline as everywhere else in this module
+            rec = {}
+        return str(rec.get("full_name") or rec.get("brand") or cand).strip()
+    return raw
+
+
 def resolve_brand(p: Any) -> str:
     """Replace the retailer-as-brand with the real brand. Accepts a `Product` object OR a feed
     product dict (see `_brand_field`).
@@ -261,6 +320,11 @@ def resolve_brand(p: Any) -> str:
     (a) brand-graph match on the title -> canonical full_name; (b) else, when the raw source is
     a KNOWN RETAILER (R3 P4) or a bare DOMAIN (FIX 3), a title proper-noun guess (display-only);
     (c) else the raw source (retailer) — at least a real entity name.
+
+    Every branch that returns a SOURCE-DERIVED name passes it through `canonical_brand_name`
+    first (R5 Pass B, B3), so a storefront's region tag cannot open a second ledger key for a
+    brand the graph already knows. The title-derived branches are untouched: they already come
+    back as the graph's canonical `full_name`.
 
     Pure + side-effect free given `p` (reads `.title`/`.source`). Callers assign the result back
     onto `p.brand` (Product is a non-frozen dataclass) BEFORE dedup / max_per_brand read it.
@@ -278,10 +342,10 @@ def resolve_brand(p: Any) -> str:
     if _brand_field(p, "engine").strip().lower() == ENGINE_CATALOG:
         existing = _brand_field(p, "brand").strip()
         if existing:
-            return existing
+            return canonical_brand_name(existing)
         # No brand on a Catalog row should be impossible (the mapper sets it from the seller),
         # but falling through to the title heuristic is a worse answer than the seller name.
-        return _brand_field(p, "source").strip()
+        return canonical_brand_name(_brand_field(p, "source").strip())
 
     title = _brand_field(p, "title").strip()
     if title:
@@ -313,4 +377,7 @@ def resolve_brand(p: Any) -> str:
             guess = _brand_from_title(title)
             if guess:
                 return guess
-    return source
+    # The SerpAPI-side counterpart of the Catalog fold above. `COS US` and `Zara USA` arrive here,
+    # not through the Catalog branch, and an alias list scoped to the gated shop set would never
+    # have reached them.
+    return canonical_brand_name(source)

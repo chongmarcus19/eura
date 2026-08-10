@@ -68,11 +68,115 @@ def _norm(value: str) -> str:
     return re.sub(r"\s+", " ", str(value or "").strip().lower())
 
 
+# R5 Pass B (B2, CD board id 5 ruling A3). WRAPPER VOCABULARY — the content-free words a user puts
+# AROUND a rejection. Stripping them is what lets an authored row reach a user who phrased it their
+# own way, without authoring a row per phrasing.
+#
+# MEASURED GAP that motivated this: against the six shipped rows, 8 of 25 realistic phrasings
+# resolved. `logo-heavy` is an authored alias and resolved; `logo-heavy stuff` did not. `too basic`
+# is authored and resolved; `too flashy` is not authored and did not. `fast fashion brands` is
+# authored; `fast-fashion brands` is not. The lexicon's CONTENT was fine — the lookup was literal.
+#
+# THE LISTS ARE DELIBERATELY SMALL AND CONTAIN NO GARMENT OR MATERIAL WORDS. That is the whole
+# safety property. "flashy sneakers" must NOT resolve to the `flashy` row: the user constrained
+# their rejection to a category, and expanding it to every flashy brand would prune far more than
+# they asked for. Only words that carry no taste content at all may be dropped.
+_WRAPPER_LEAD: frozenset[str] = frozenset(
+    {
+        # determiners
+        "the",
+        "a",
+        "an",
+        "all",
+        "any",
+        "some",
+        "that",
+        "those",
+        "this",
+        "these",
+        # negation. Safe to drop ONLY here: this lexicon is consulted exclusively for terms the
+        # user has already rejected, so "no logos" and "logos" are the same request. `nothing
+        # flashy` and `no flashy` are both authored aliases today, which is this rule as data.
+        "no",
+        "not",
+        "nothing",
+        "never",
+        "anything",
+        # intensifiers
+        "too",
+        "very",
+        "really",
+        "so",
+        "overly",
+        "super",
+        "big",
+        "loud",
+        "excessive",
+        "excessively",
+    }
+)
+_WRAPPER_TAIL: frozenset[str] = frozenset(
+    {
+        "stuff",
+        "things",
+        "thing",
+        "brands",
+        "brand",
+        "pieces",
+        "piece",
+        "items",
+        "item",
+        "clothes",
+        "clothing",
+        "gear",
+        "looks",
+        "look",
+        "vibes",
+        "vibe",
+        "styles",
+        "style",
+        "details",
+        "detail",
+        "aesthetic",
+        "aesthetics",
+    }
+)
+
+
+def _canon(value: str) -> str:
+    """The wrapper-insensitive identity of a lexicon phrase. '' when nothing contentful is left.
+
+    Folds punctuation to space (so `fast-fashion` and `fast fashion` agree), strips leading and
+    trailing wrapper words, and singularises. Applied to BOTH the authored keys and the incoming
+    term — normalising only the query would fix `logo-heavy stuff` against the `logo-heavy` alias
+    and still miss `logo heavy` against it, and which side carries the hyphen is arbitrary.
+    """
+    t = re.sub(r"[^a-z0-9 &]+", " ", _norm(value))
+    toks = t.split()
+    while toks and toks[0] in _WRAPPER_LEAD:
+        toks.pop(0)
+    while toks and toks[-1] in _WRAPPER_TAIL:
+        toks.pop()
+    # Bare plural fold. Bounded at >3 chars and skips a doubled `s` so `basics`->`basic` and
+    # `logos`->`logo` while `dress` and `less` are untouched.
+    toks = [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in toks]
+    return " ".join(toks)
+
+
+# Sentinel for a canon key two different rows both claim. Not a row, never returned.
+_AMBIGUOUS: dict[str, Any] = {"term": "\x00ambiguous"}
+
+
 class RejectionLexicon:
     """Abstract term -> concrete brands/merchants. Missing file => empty lexicon, never raises."""
 
     def __init__(self, path: Path | None = None) -> None:
         self.rows: dict[str, dict[str, Any]] = {}  # normalized term/alias -> row
+        # R5 Pass B (B2): the wrapper-insensitive index, built from the SAME authored keys. Kept
+        # separate from `rows` rather than merged into it so the literal index stays exactly what it
+        # was — an exact hit can never be changed or shadowed by this, because `resolve` tries
+        # `rows` first and only falls through on a miss.
+        self._canon_rows: dict[str, dict[str, Any]] = {}
         if path is None:
             path = Path(__file__).parent / "data" / "rejection_lexicon.jsonl"
         self._load(path)
@@ -113,10 +217,53 @@ class RejectionLexicon:
             for key in (term, *(_norm(a) for a in (rec.get("aliases") or []))):
                 if key:
                     self.rows[key] = row
+                    self._index_canon(key, row)
+
+    def _index_canon(self, key: str, row: dict[str, Any]) -> None:
+        """Index one authored key under its wrapper-insensitive form, refusing collisions.
+
+        A canon key that two DIFFERENT rows both claim identifies neither of them, so it is dropped
+        rather than resolved to whichever row loaded last — the same ruling `_resolve_card` took for
+        an ambiguous card ref (board #6 P2). Today's six rows produce six distinct canon keys, so
+        this is a guard on future authoring rather than a live branch; it exists because the failure
+        it prevents is silent and the file is edited by hand.
+        """
+        canon = _canon(key)
+        if not canon:
+            return
+        existing = self._canon_rows.get(canon)
+        if existing is not None and existing["term"] != row["term"]:
+            logger.warning(
+                "rejection_lexicon: %r canonicalizes to %r, already claimed by %r — not indexed",
+                key,
+                canon,
+                existing["term"],
+            )
+            self._canon_rows[canon] = _AMBIGUOUS
+            return
+        if existing is _AMBIGUOUS:
+            return
+        self._canon_rows[canon] = row
 
     def resolve(self, term: str) -> dict[str, Any] | None:
-        """The row for `term` (or one of its aliases), else None."""
-        return self.rows.get(_norm(term))
+        """The row for `term` (or one of its aliases), else None.
+
+        R5 Pass B (B2). Two passes: the LITERAL index exactly as before, then the wrapper-insensitive
+        one. Literal first is load-bearing — an authored key always resolves to its own row and this
+        can only ever turn a MISS into a hit, never change an existing answer.
+
+        This is where canonicalisation lives, and deliberately NOT in `mart._clean_term` (CD board
+        id 5, ruling A3). `_clean_term` is the choke point on the way INTO the ledger, and the ledger
+        is read back to the user in the activity panel — canonicalising there would show them a
+        rejection they did not phrase. The ledger keeps the user's words; the LOOKUP is what
+        forgives them. Two users phrasing the same rejection differently each see their own words
+        and both get the same brands pruned.
+        """
+        row = self.rows.get(_norm(term))
+        if row is not None:
+            return row
+        row = self._canon_rows.get(_canon(term))
+        return None if row is None or row is _AMBIGUOUS else row
 
 
 def get_rejection_lexicon() -> RejectionLexicon:
