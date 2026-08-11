@@ -989,6 +989,107 @@ def test_resolve_look_source_quality_off_keeps_resale():
 
 
 # ---------------------------------------------------------------------------
+# R6 parity D2 — the look half had a lower floor than the drop it ships inside.
+#
+# The standalone half of a drop drops `low_credibility` (R4 Pass A 7a, `drop_low_credibility=True`
+# on the ship config); the look path never passed the flag, so a look ROLE could carry a source the
+# pieces beside it in that very drop were removed for. These pin both halves of the fix, including
+# the one that costs something: NO FLOOR, so a role with nothing else goes uncovered.
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_look_drops_low_credibility_pick():
+    """SHEIN and a clean retailer for the same role.
+
+    The pick assertion alone would NOT prove this fix: the retailer-rank demote has always sunk
+    low_credibility below a clean source, so filson would lead either way. `pool_trace` is what
+    separates a demote from a drop — it records the pool at each narrowing stage, and 2 -> 1 says
+    the row left the pool rather than the top of it."""
+    fake = _fake_search(
+        [
+            _raw("Flannel Overshirt", brand="Acme", source="shein.com"),
+            _raw("Flannel Overshirt Heavy", brand="Filson", source="filson.com"),
+        ]
+    )
+    res = asyncio.run(
+        resolve_look(
+            _one_role_look(),
+            taste_identity="workwear",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            resolve_links=False,
+            use_vision=False,
+        )
+    )
+    role = res["roles"][0]
+    assert role["product"]["source"] == "filson.com"
+    assert role["pool_trace"]["arrived"] == 2
+    assert role["pool_trace"]["after_taste"] == 1  # dropped from the pool, not demoted within it
+    assert all(a.get("source") != "shein.com" for a in role.get("alternatives") or [])
+
+
+def test_resolve_look_leaves_role_uncovered_when_only_low_credibility():
+    """THE COST OF THE RULING, pinned deliberately.
+
+    Unlike the junk-resale drop above it, `drop_low_credibility` carries NO floor (board id 10
+    ruling 1 — "a floor here would re-admit SHEIN in the only situation the ruling was written
+    about"). So a role whose entire pool is low-credibility is OMITTED, and the look ships with
+    fewer pieces — the same outcome C1 produces for a role that cannot resolve. If this test ever
+    needs changing, the ruling is what changed, not the code.
+
+    Both sources are low_credibility BY DOMAIN. An earlier draft of this test used temu.com for the
+    second row and failed: temu is `junk`, a different tier that `_apply_source_quality` does not
+    touch at all (the legitimacy filter owns it, and `raw_serpapi` runs without one). Worth keeping
+    in the comment — "obviously bad merchant" is not one tier, and the tiers drop on different
+    passes."""
+    fake = _fake_search(
+        [
+            _raw("Flannel Overshirt", brand="Acme", source="shein.com"),
+            _raw("Flannel Overshirt Two", brand="Acme", source="pillarsusa.com"),
+        ]
+    )
+    res = asyncio.run(
+        resolve_look(
+            _one_role_look(),
+            taste_identity="workwear",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            resolve_links=False,
+            use_vision=False,
+        )
+    )
+    assert res["roles"][0]["product"] is None  # no pick beats a junk pick, on this tier too
+
+
+def test_resolve_look_source_quality_off_keeps_low_credibility():
+    # The rollback path is untouched: with the look path's own gate off, nothing is dropped.
+    fake = _fake_search(
+        [
+            _raw("Flannel Overshirt", brand="Acme", source="shein.com"),
+            _raw("Flannel Overshirt Heavy", brand="Filson", source="filson.com"),
+        ]
+    )
+    res = asyncio.run(
+        resolve_look(
+            _one_role_look(),
+            taste_identity="workwear",
+            tier="accessible",
+            config="raw_serpapi",
+            search_fn=fake,
+            with_taste=False,
+            resolve_links=False,
+            use_vision=False,
+            source_quality=False,
+        )
+    )
+    assert res["roles"][0]["product"]["source"] == "shein.com"  # engine-first, not dropped
+
+
+# ---------------------------------------------------------------------------
 # R3 Pass F (item 7, defect N1) — the continuous ledger reaches look ROLES.
 # ---------------------------------------------------------------------------
 

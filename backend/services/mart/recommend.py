@@ -22,6 +22,9 @@ import re
 from typing import Any
 
 from services.mart.audience import AGE_RE, drop_age_items
+
+# R6 parity D1 — the SAME title rules the Mart feed applies in `app_feed.serialize_item`.
+from services.mart.display_title import display_title
 from services.mart.garment_vocab import detected_color, first_garment_noun, normalize_gender
 
 # Brand resolution moved to a shared module (CD R2 Pass D2) so the feed path (runner.run_spec)
@@ -119,9 +122,25 @@ def _card(p: Any) -> dict[str, Any]:
     label must hold even when source-quality FILTERING is off. `classify_source` is the
     single source of truth (services/mart/harness/domains.py). `_card` runs only on the
     final top_n slice, so this is at most top_n classifications.
+
+    R6 PARITY D1 — `title` is CLEANED here, by the same `display_title` the Mart feed applies in
+    `app_feed.serialize_item`. One rule, both doors: the discipline C4 established between the app
+    renderer and the harness renderer, extended to the third renderer nobody had counted. Without
+    it the voice shop strip showed the raw merchant string (SKU tails, bracketed heads, colourway
+    junk) while the feed showed the cleaned one — two names for the same product inside one app —
+    and Eura read the raw one out loud, because the narration summary reads this same field.
+
+    NOTHING ON THIS PATH KEYS ON IT, checked rather than assumed. The consumers are the narration
+    summary (`_narrate_products`, chat_handlers.py), the readback stash (`_SHOP_STASH_FIELDS`) and
+    the sidecar wire (`_SHOP_CARD_FIELDS`, api/routes/hume.py) — all display. The dislike filter
+    matches the Product object UPSTREAM of `_card`, so it still sees the raw title, and
+    `classify_source` below is deliberately still passed `p.title`: it reads the title as a
+    MERCHANT-NAME signal, and cleaning is exactly what would strip the merchant tail it looks for.
+    Same split `app_feed` makes — identity and classification off the raw record, display off
+    `display_title`.
     """
     return {
-        "title": p.title,
+        "title": display_title(p.title),
         "brand": p.brand,
         "price": p.raw_price,
         "source": p.source,

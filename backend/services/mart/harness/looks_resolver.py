@@ -520,10 +520,31 @@ async def resolve_look(
         # an eBay/Poshmark listing (the R1 eBay-watch leak). A dropped look role is safe: the
         # look still ships with its remaining pieces, so "no pick" beats "junk pick" here —
         # unlike the standalone feed, where the floor keeps a slot filled.
+        #
+        # R6 PARITY D2 — `drop_low_credibility` was NOT passed here, and the standalone half of the
+        # same drop has been dropping those names since R4 Pass A (7a). One feed, two floors: a
+        # look ROLE could carry a SHEIN/Temu/Aviva-Wholesale source that the pieces beside it in
+        # that very drop were removed for. C5's merchant sweep widened that tier to 45 names and
+        # made the gap wider rather than creating it.
+        #
+        # Marcus's ruling is about the SHELF, not about the config that reached it — "a stylist
+        # would never surface Shein", and a look role is a shelf. So the same argument that set
+        # `drop_low_credibility=True` on `brand_gate_filtered_sourced` sets it here.
+        #
+        # NO FLOOR, deliberately, and that is the ruling rather than an oversight (board id 10
+        # ruling 1: "a floor here would re-admit SHEIN in the only situation the ruling was written
+        # about"). Combined with `allow_backfill=False` above, a role whose whole pool is
+        # low-credibility now goes UNCOVERED — omitted from the look, exactly as C1 omits a role
+        # that cannot resolve. That is visible in the grader: `looks_grader` scores
+        # required_covered / required_total, so set-coherence can fall on a look that previously
+        # shipped complete with a junk-tier piece holding a slot. Shipping a piece we would not
+        # recommend, to protect a coverage number, is the trade the ruling already refused once.
         if source_quality and products:
             from services.mart.harness.engine import _apply_source_quality
 
-            products = _apply_source_quality(products, min_results=max(1, per_role), allow_backfill=False)
+            products = _apply_source_quality(
+                products, min_results=max(1, per_role), allow_backfill=False, drop_low_credibility=True
+            )
         # R4 Pass B (B6 validation): the look path had NO gender pass. It applies source-quality and
         # taste-sourcing to these candidate dicts and nothing that asks whether the garment is for
         # this user's gender at all — so a wrong-gender piece could fill a role and only the grader
