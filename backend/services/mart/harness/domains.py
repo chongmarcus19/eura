@@ -120,6 +120,67 @@ LOW_CREDIBILITY_NAMES: frozenset[str] = frozenset(
         "indigo1995",  # real selvedge product, Chinese fulfilment, not vouchable
         "shihiko",  # small US anime-inspired streetwear
         "overnightonsat",  # tiny designer label, sub-1K following, unverifiable
+        # ---------------------------------------------------------------------------------
+        # R6 C5 — the R5-validation merchant sweep (board id 2, mapping ratified at board id 6
+        # ruling 3). Forty names, four groups, one tier.
+        #
+        # READ THE TIER'S CONSEQUENCE BEFORE ADDING TO THIS LIST. `low_credibility` is DROPPED
+        # under the ship config, not demoted: `engine.SHIP` sets drop_low_credibility=True and
+        # `_apply_source_quality` applies it WITHOUT a floor, deliberately — "a floor here would
+        # re-admit SHEIN in the only situation the ruling was written about". So every name below
+        # is removed from the pool in production rather than sunk in it.
+        # ---------------------------------------------------------------------------------
+        # GROUP A — blank/wholesale/promotional. Real goods, real storefronts, not a source a
+        # stylist vouches, which is exactly what this tier means.
+        "aviva wholesale",
+        "independent trading company",
+        "tfashion mart",
+        "ai fashion mart",
+        "2nd to none",
+        "league outfitters",
+        "all american clothing co",
+        "shaka wear",
+        # "the hat pros inc." NORMALISED. `_matches_name_set` runs `_alnum_phrase` over the FIELD
+        # and not over the NAME, so a name carrying punctuation can never match anything. Verified
+        # against the matcher: 'the hat pros inc.' -> False, 'the hat pros' -> True.
+        "the hat pros",
+        "east american sports llc",
+        "valetpress",
+        "superline",
+        "ridge and river",
+        # GROUP C — no-name / marketplace-tier / dropship. "red ribbon" is NOT here: it is a
+        # plausible garment-title phrase ("Wool Overcoat with Red Ribbon Trim") and lives in
+        # `_SOURCE_ONLY_LOW_CREDIBILITY` below.
+        "dubinik",
+        "india ethnicity",
+        "fioboc",
+        "talentless",
+        "renova fashion",
+        "atorie",
+        "martin valen",
+        "aldridge and hart",
+        "babylon leather",
+        "cove usa",
+        "monvaline",
+        "justfab",
+        # GROUP E — western/workwear retailers. "nrs" is NOT here for the same reason as
+        # "red ribbon": a three-letter whole-word token that fires on "NRS Ranch Work Shirt".
+        "work world",
+        "workwear warehouse",
+        "boot country",
+        "country view western store",
+        "irvine tack and western wear",
+        "prineville mens wear",
+        # GROUP E — unverifiable unknowns.
+        "the cabot shop",
+        "the bear mountain",
+        "coontail",
+        "archery close",
+        "superette",
+        "less 17",
+        "108warehouse",
+        "uniforum",
+        "transports llc",
     }
 )
 # Low-credibility hosts (so a product URL host also classifies as low_credibility). temu/
@@ -127,8 +188,20 @@ LOW_CREDIBILITY_NAMES: frozenset[str] = frozenset(
 # so only shein.com — moved off VALUE_DOMAINS — needs a host entry here.
 # R4 Pass A (7b): the merchants Marcus ruled low_credibility are named by their domains, so they
 # get the host belt as well as the name token above.
+# R6 C5: three of the swept merchants are named by CD as bare DOMAINS. They belong here rather than
+# in the NAME set above for a mechanical reason, not a stylistic one — a name containing dots can
+# never match a field that `_alnum_phrase` has already stripped them from, so 'fas-bee.com' as a
+# NAME entry would be dead on arrival while looking perfectly applied.
 LOW_CREDIBILITY_DOMAINS: frozenset[str] = frozenset(
-    {"shein.com", "pillarsusa.com", "indigo1995.com", "overnightonsat.com"}
+    {
+        "shein.com",
+        "pillarsusa.com",
+        "indigo1995.com",
+        "overnightonsat.com",
+        "bigtopshirtshop.com",  # Group A
+        "fas-bee.com",  # Group C
+        "outbacktrading.com",  # Group E western
+    }
 )
 
 # Low-credibility merchants matched ONLY on the source field — the `_SOURCE_ONLY_*` treatment the
@@ -136,7 +209,20 @@ LOW_CREDIBILITY_DOMAINS: frozenset[str] = frozenset(
 # and a moon of Jupiter); as a NAME-set token it would whole-word match any product copy that used
 # it, and unlike those precedents this tier now DROPS under the shipping config, so a false match
 # removes the product outright instead of merely demoting it.
-_SOURCE_ONLY_LOW_CREDIBILITY: frozenset[str] = frozenset({"ananke"})
+#
+# R6 C5 adds two on the same reasoning, and the reasoning is sharper here than for "ananke" because
+# both were measured firing on constructed menswear copy rather than merely being suspected:
+#
+#     'red ribbon' vs "Wool Overcoat with Red Ribbon Trim"   -> would have matched
+#     'nrs'        vs "NRS Ranch Work Shirt"                 -> would have matched
+#
+# Across the 520 distinct cards on disk neither fires on a title today, so this is a guard against
+# a hazard rather than a fix for an observed break — cheap insurance on a tier that DROPS.
+#
+# NOTE ON `nrs`: board id 6 ruling 3 states in passing that "true classic, steel city, and nrs are
+# in the deferred DTC set". The first two are; `nrs` is in the western/workwear group, which the
+# same ruling sends to `low_credibility`. So it ships, and it needs this treatment.
+_SOURCE_ONLY_LOW_CREDIBILITY: frozenset[str] = frozenset({"ananke", "red ribbon", "nrs"})
 
 # RESALE splits into two tiers (CD #240). JUNK resale = random-reseller P2P: no
 # authentication, variable quality, no affiliate path — floor-backed DROPPED (the #216/#237
@@ -165,6 +251,12 @@ JUNK_RESALE_DOMAINS: frozenset[str] = frozenset(
         "loopi.com",
         "messinahembry.com",
         "arvadasurplus.com",
+        # R6 C5 (board id 6 ruling 3) — GREY-MARKET WATCH DEALERS. Ruling 4 of board id 2: demote
+        # the merchants; the category question (investment pieces read as literal investment goods)
+        # is a need-gen fix and is NOT addressed here. Domains rather than names because CD names
+        # them as domains and a dotted NAME entry cannot match — see LOW_CREDIBILITY_DOMAINS.
+        "jomashop.com",
+        "reussprivate.li",
     }
 )
 # "reversible" is deliberately ABSENT here — see _SOURCE_ONLY_JUNK_RESALE below. "whatnot" and
@@ -176,7 +268,42 @@ JUNK_RESALE_DOMAINS: frozenset[str] = frozenset(
 # "arvada surplus" would miss it. The bare town name cannot occur in a garment title.
 # "messina hembry" stays a PHRASE — "messina" alone is an Italian city and a plausible brand.
 JUNK_RESALE_NAMES: frozenset[str] = frozenset(
-    {"ebay", "poshmark", "mercari", "depop", "vinted", "whatnot", "loopi", "arvada", "messina hembry"}
+    {
+        "ebay",
+        "poshmark",
+        "mercari",
+        "depop",
+        "vinted",
+        "whatnot",
+        "loopi",
+        "arvada",
+        "messina hembry",
+        # R6 C5 — GROUP B, the half of it that is random-reseller P2P rather than authenticated
+        # marketplace. Board id 2's policy rulings 1 and 2 are what put these here rather than in
+        # CURATED_RESALE: marked-up resale of IN-PRODUCTION goods is a trust violation ("a $145
+        # Uniqlo AIRism tee"), and factory seconds are worse than resale. Both are floor-dropped.
+        #
+        # `kon nichiwa mart` and `fantasia moda` are the two merchants behind R6 C4's unreadable
+        # titles — the Japanese Patagonia chino and the Italian Timberland listing. Tiering them
+        # out reduces that class at the source; it does not replace C4, because a new merchant of
+        # the same kind will surface and the display rule is what catches it then.
+        "shop lindas stuff",
+        "snagged and bagged",
+        "walk into fashion",
+        "kmluxury",
+        "rubbersoled",
+        "kon nichiwa mart",
+        "fantasia moda",
+        # `berkeley supply` MOVED HERE from CURATED_RESALE (board id 10, ruling 2). Board id 6 first
+        # tiered it as authenticated resale; its actual inventory settled the question. All three of
+        # its cards across the R5 arcs are FACTORY SECONDS —
+        #     "Red Wing Seconds - Heritage - 875D-WIDTH - CLASSIC MOC MEN'S 6-INCH BOOT"
+        #     "Red Wing Seconds - IRON RANGER MEN'S 6-INCH BOOT IN COPPER ROUGH & TOUGH"
+        # — which is precisely what policy ruling 2 of board id 2 was written about: "B-grade stock
+        # as a recommendation is worse than resale." Worse than resale cannot also mean the
+        # authenticated-resale treatment, which KEEPS the merchant in the feed.
+        "berkeley supply",
+    }
 )
 
 # Junk-resale merchants matched ONLY on the source field — never via the (source, brand, title)
@@ -219,7 +346,25 @@ CURATED_RESALE_DOMAINS: frozenset[str] = frozenset(
 # "sneak in peace" added R4 Pass A (7b) — authenticated sneaker consignment, the StockX / GOAT /
 # SNKRDUNK sibling, not P2P junk. A contiguous three-word phrase, so it cannot over-match.
 CURATED_RESALE_NAMES: frozenset[str] = frozenset(
-    {"grailed", "realreal", "vestiaire", "thredup", "stockx", "snkrdunk", "marrkt", "sneak in peace"}
+    {
+        "grailed",
+        "realreal",
+        "vestiaire",
+        "thredup",
+        "stockx",
+        "snkrdunk",
+        "marrkt",
+        "sneak in peace",
+        # R6 C5 — GROUP B, the AUTHENTICATED half. Demoted below an authorised retailer and KEPT,
+        # which is the distinction CD #240 created this tier to hold. `stockx` and `marrkt` were
+        # already here and ruling 3 says leave them as-is; that they were already classified this
+        # way is a small independent confirmation that the split is drawn in the right place.
+        #
+        # `berkeley supply` was here in the first draft and MOVED to JUNK_RESALE at board id 10 —
+        # its inventory is factory seconds, not authenticated pre-owned. The distinction this tier
+        # holds is about what the merchant SELLS, not how well it sells it.
+        "hypeselection",
+    }
 )
 # Curated-resale merchants matched ONLY as an exact, case-sensitive source-field value — never
 # via the (source, brand, title) name matcher — because the token collides with product-title
