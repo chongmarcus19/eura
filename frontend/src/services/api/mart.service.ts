@@ -41,6 +41,28 @@ export async function getBookmarkIds(): Promise<string[]> {
   return http.get<string[]>("/mart/bookmarks/ids");
 }
 
+export type MartSignal = "positive" | "negative" | "interest";
+
+/**
+ * Record a taste signal on a card — the shaping loop's entry point.
+ *
+ * FIRE AND FORGET, DELIBERATELY. The route is dark behind a backend flag and answers 404 while
+ * it is off, and a taste signal is never worth failing a bookmark (or a tap) over. Errors are
+ * swallowed here rather than at each call site so no caller has to remember to.
+ *
+ * `product_id` IS THE ONLY IDENTIFIER THE BACKEND WILL ACCEPT, and that is not an arbitrary
+ * choice: the backend resolves it against the drop it stored, and the *title* we render has been
+ * cleaned for display, so it no longer matches the record the server holds. Sending a title
+ * would fail to resolve every time — and would still answer 200.
+ */
+export async function sendSignal(productId: string, signal: MartSignal): Promise<void> {
+  try {
+    await http.post("/mart/signal", { product_id: productId, signal });
+  } catch {
+    // Dark flag, offline, stale drop — none of these should surface to the user.
+  }
+}
+
 /**
  * Get full bookmarked products (for Saved view)
  */
@@ -78,6 +100,7 @@ export const martService = {
   removeBookmark,
   getBookmarkIds,
   getBookmarks,
+  sendSignal,
   prefetchFeed,
   resetPrefetch,
 };

@@ -277,6 +277,19 @@ export function MartScreen() {
     async (item: MartProduct) => {
       const isBookmarked = bookmarkedIds.has(item.product_id);
       trackEvent(isBookmarked ? "unlike" : "like", item.product_id, item.origin);
+      // The same tap, now also a TASTE signal (CD ruling 1): saving is the positive gesture, so
+      // Eura leans toward this lane and stops re-showing the piece you already picked. Analytics
+      // keeps its own write above — the two are different questions ("what did they touch" vs
+      // "what do they like") and the tracking table has never fed the feed.
+      //
+      // ONLY THE SAVE DIRECTION. There is no un-signal: `negative` is a rejection with a terminal
+      // exclude, and un-saving is "I changed my mind about keeping it", not "never show me this".
+      // The engine's counterpart is `Mart.remove_saved`, which has no route yet — so un-saving
+      // currently leaves the ledger's saved shelf untouched. Flagged on the board, not papered
+      // over here.
+      if (!isBookmarked) {
+        martService.sendSignal(item.product_id, "positive");
+      }
       // Optimistic update
       setBookmarkedIds((prev) => {
         const next = new Set(prev);

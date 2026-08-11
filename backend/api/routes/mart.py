@@ -29,7 +29,11 @@ from api.auth import get_current_user
 # Bound as a MODULE (not `from … import build_mart_for_user`) so the name resolves at call
 # time — keeps the factory patchable in tests and avoids a stale binding.
 from services.mart import mart_factory
-from services.mart.app_feed import build_app_feed_response
+
+# `_product_id_of` is imported, NOT reimplemented: it is the function that MINTED the id the client
+# is holding (including the `syn_` hash for rows SerpAPI gave no id), so recomputing it over the
+# stored drop is the only mapping guaranteed to agree with what was served. Read-only use.
+from services.mart.app_feed import _product_id_of, build_app_feed_response
 from services.storage.closet_db import ClosetDatabase
 
 logger = logging.getLogger(__name__)
@@ -129,6 +133,445 @@ async def get_feed(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to load mart feed",
             headers={"X-Error-Code": "MART_FEED_FAILED"},
+        )
+
+
+# ---------------------------------------------------------------------------
+# Signal intake (Slice 2) — the shaping loop's production entry point
+# ---------------------------------------------------------------------------
+
+# The Mart's four signals have been built and validated for five rounds behind `apply_signal`,
+# reachable only from the harness MCP. Until this route, a user could see a drop and not shape it:
+# no tap persisted, and the feed on day one was the feed on day thirty.
+#
+# Three decisions are load-bearing enough to state here rather than in the handler:
+#
+# 1. THE CLIENT SENDS `product_id`, NEVER THE TITLE. `_resolve_card`'s identity path matches on the
+#    RAW `(title, source)` of the stored entry, and since R6 C4 the app renders a CLEANED title —
+#    so forwarding the displayed string would fail the identity match, return immediately as
+#    ("term", …, None), and no-op EVERY gesture while looking healthy. `app_feed` predicted this in
+#    a comment addressed to this slice. Resolving the id server-side against the stored drop
+#    bypasses the string matcher entirely: no ambiguity class, no C4 collision, no engine change.
+# 2. A GESTURE COSTS NOTHING. `apply_signal` opens with `ensure_feed`, which returns a hydrated
+#    stored drop as-is. No SerpAPI, no LLM. That is what lets it run inside a row lock at all — and
+#    it is why the no-stored-drop case returns early instead of hydrating (a Mart with no feed
+#    would REBUILD inside the lock, ~50s, holding every other writer for that user behind it).
+# 3. SIGNALS ACCUMULATE, THEY DO NOT REGEN (CD #207 P0-B). `regen_now` is left at its default
+#    False, so state lands immediately and the rebuild waits for the drop. The engine's own default
+#    governs; this route asserts nothing about cadence.
+SIGNAL_KINDS = ("positive", "negative", "interest")
+
+# `history` grows one entry per turn and is serialized into the ledger — in the harness it lives in
+# a process dict and dies with it, but here it is one JSONB column that only ever grows. Capped at
+# the PERSISTENCE BOUNDARY rather than inside `snapshot()`, deliberately: the engine is validated
+# and the harness reads the full history for its reports. 50 turns is far past what any reply or
+# delta reads back.
+_HISTORY_CAP = 50
+
+
+class MartSignalRequest(BaseModel):
+    """A gesture on one card, or on one look.
+
+    Exactly one of `product_id` / `look_id`. `product_id` is the id the feed served for that card
+    (`MartProduct.product_id`) — the same value the app already sends to /tracking/mart/events.
+    """
+
+    signal: str
+    product_id: str | None = None
+    look_id: str | None = None
+
+
+# `app_feed.serialize_look` gives a LOOK a `product_id` too — `look:<look_id>` — and it sits in the
+# same response, on the same field name, as every card's id. So a client that sends "the product_id
+# of the thing that was tapped" will hand us one of these sooner or later. Without this, that lands
+# in `_find_feed_entry`, which skips look entries by design, and the gesture is honestly-but-
+# silently lost. Route it to the look ref instead: same value the client would have sent as
+# `look_id`, one prefix removed.
+_LOOK_ID_PREFIX = "look:"
+
+
+def _find_feed_entry(state: dict[str, Any] | None, product_id: str) -> dict[str, Any] | None:
+    """The RAW stored blend entry whose serialized id is `product_id`.
+
+    Raw, because that is what `_resolve_card`'s identity short-circuit compares against. Looks are
+    skipped here — a look is addressed by `look_id` and reacts as a UNIT (CD #200), so matching one
+    by a member piece's id would credit the whole look for a gesture aimed at one garment.
+    """
+    feed = ((state or {}).get("feed") or {}).get("feed") or []
+    for entry in feed:
+        if entry.get("type") != "look" and _product_id_of(entry) == product_id:
+            return entry
+    return None
+
+
+def _signal_response(turn: dict[str, Any] | None) -> dict[str, Any]:
+    """The turn dict -> the app's contract (C-1/C-2 on the board).
+
+    `reply` travels because the engine always produces one, INCLUDING for the honest failures
+    ("I couldn't find that card"). Those are harness/debug strings by their own comments, not
+    coaching voice — the client is expected to run on local optimistic state and ignore them until
+    they get a voice pass.
+    """
+    if not turn:
+        # The mutation never produced a turn — the stored drop went away between the cheap read and
+        # the lock. Rare, and `unresolved` is the client's ONLY signal that a tap did not land, so
+        # it must not answer False over an empty reply.
+        turn = {"reply": "No drop to react to yet.", "unresolved": True}
+    unresolved = bool(turn.get("unresolved"))
+    return {
+        "reply": turn.get("reply") or "",
+        "unresolved": unresolved,
+        "ambiguous": bool(turn.get("ambiguous")),
+        "saved": turn.get("kind") == "positive" and not unresolved,
+        "turn": turn.get("turn", 0),
+    }
+
+
+@router.post("/signal")
+async def post_signal(
+    body: MartSignalRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Record a gesture on a card or a look against the user's taste ledger (Slice 2).
+
+    Dark by default behind `EURA_MART_SURFACE_ENABLED` — the pre-placed gate this flag was written
+    for. The four existing mart routes are untouched.
+    """
+    import utils.config as _cfg  # call-time read, so the gate can flip without a restart
+
+    if not _cfg.EURA_MART_SURFACE_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Not found",
+            headers={"X-Error-Code": "MART_SIGNALS_DISABLED"},
+        )
+
+    signal = (body.signal or "").strip().lower()
+    if signal not in SIGNAL_KINDS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"signal must be one of {list(SIGNAL_KINDS)}",
+            headers={"X-Error-Code": "MART_SIGNAL_INVALID"},
+        )
+    product_id = (body.product_id or "").strip()
+    look_id = (body.look_id or "").strip()
+    # BEFORE the rewrite below, not after: the rewrite moves a value from one field to the other,
+    # so checking afterwards would let `{product_id: "look:a", look_id: "b"}` through by silently
+    # discarding "b" — a caller contradicting itself, answered 200.
+    if bool(product_id) == bool(look_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="exactly one of product_id / look_id is required",
+            headers={"X-Error-Code": "MART_SIGNAL_INVALID"},
+        )
+    if product_id.startswith(_LOOK_ID_PREFIX):  # a look's own serialized id — see the constant
+        product_id, look_id = "", product_id[len(_LOOK_ID_PREFIX) :]
+        if not look_id:  # a bare "look:" identifies nothing
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="exactly one of product_id / look_id is required",
+                headers={"X-Error-Code": "MART_SIGNAL_INVALID"},
+            )
+
+    user_id = current_user["user_id"]
+    try:
+        # The profile projection happens HERE, outside the lock, because it reads the DB and
+        # `apply_mart_state`'s contract forbids a second connection while the row is held.
+        state = await asyncio.to_thread(db.get_mart_state, user_id)
+        if not (isinstance(state, dict) and state.get("feed")):
+            # Nothing to react to yet (first open, build still in flight). A benign race, not an
+            # error: answer honestly and write nothing rather than 4xx-ing a tap.
+            return {
+                "success": True,
+                "data": {
+                    "reply": "No drop to react to yet.",
+                    "unresolved": True,
+                    "ambiguous": False,
+                    "saved": False,
+                    "turn": 0,
+                },
+                "error": None,
+            }
+        profile = (await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)).profile
+
+        captured: dict[str, Any] = {}
+
+        def _mutate(locked: dict[str, Any] | None) -> dict[str, Any] | None:
+            """Runs INSIDE the transaction, on the freshly-locked blob. CPU only — no DB.
+
+            The state read above is used for the CHEAP checks; this one is the read that counts,
+            because a tap that landed between them must not be overwritten.
+            """
+            if not (isinstance(locked, dict) and locked.get("feed")):
+                return None
+            ref: Any
+            if product_id:
+                entry = _find_feed_entry(locked, product_id)
+                if entry is None:
+                    # The id is not in the drop the user is looking at (a stale client, an old
+                    # drop). The engine would record nothing for an unresolvable ref anyway, so
+                    # skip the write and say so — same answer, no lock time, no turn burned.
+                    captured["turn"] = {"reply": "I couldn't find that card.", "unresolved": True, "turn": 0}
+                    return None
+                ref = entry  # the RAW entry — identity, not the rendered title
+            else:
+                ref = {"look_id": look_id}
+
+            mart = mart_factory.build_mart(profile, state=locked)
+            captured["turn"] = asyncio.run(mart.apply_signal(signal, ref))
+            ledger = mart.snapshot()["ledger"]
+            ledger["history"] = (ledger.get("history") or [])[-_HISTORY_CAP:]
+            return ledger
+
+        wrote = await asyncio.to_thread(db.apply_mart_state, user_id, _mutate)
+        logger.info(
+            f"[Mart] Signal - user={user_id[:8]}, signal={signal}, "
+            f"ref={_LOOK_ID_PREFIX + look_id if look_id else product_id}, persisted={wrote}"
+        )
+        return {"success": True, "data": _signal_response(captured.get("turn")), "error": None}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[Mart] Signal failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to record signal",
+            headers={"X-Error-Code": "MART_SIGNAL_FAILED"},
+        )
+
+
+# ---------------------------------------------------------------------------
+# Typed feedback + the explicit drop (Slice 2, PR-2)
+# ---------------------------------------------------------------------------
+
+# These two differ from a gesture in the one way that matters to a request handler: they are NOT
+# free. Typed feedback classifies through an LLM; a drop is a full rebuild (need-gen + a SerpAPI
+# sweep + judge, ~50s). `apply_mart_state` holds a row lock across its callback, so neither may
+# simply be dropped into it, and each solves that differently:
+#
+#   FEEDBACK — CLASSIFY OUTSIDE, APPLY INSIDE. The LLM call is made first, through the engine's own
+#   `classify_feedback`, with a completer that CAPTURES the raw response. The locked mutation then
+#   constructs the Mart with a completer that REPLAYS that captured text, so `apply_feedback` runs
+#   for real — same parse, same ledger writes — with no network inside the transaction. One LLM
+#   call total, and the nudge applies to the blob the lock read rather than to a stale copy.
+#
+#   DROP — REBUILD OUTSIDE, GUARD INSIDE. A 50s rebuild cannot be held under a lock at all, so it
+#   runs in a background task exactly like the first build, and the write is guarded by the ledger's
+#   own `turn` counter: if a gesture landed while the rebuild was in flight, the fresh drop is
+#   DISCARDED rather than written over it. That trade is deliberate — a discarded rebuild costs a
+#   SerpAPI sweep and one more tap on the button; a silently overwritten gesture violates "no signal
+#   at any magnitude is irreversible", and the user cannot even see that it happened.
+_DROPS_IN_FLIGHT: dict[str, asyncio.Task] = {}
+
+
+class MartFeedbackRequest(BaseModel):
+    """Typed feedback — the only text input the mart takes ("less streetwear, more old-money")."""
+
+    message: str
+
+
+def _capped_ledger(mart: Any) -> dict[str, Any]:
+    ledger = mart.snapshot()["ledger"]
+    ledger["history"] = (ledger.get("history") or [])[-_HISTORY_CAP:]
+    return ledger
+
+
+@router.post("/feedback")
+async def post_feedback(
+    body: MartFeedbackRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Apply a typed taste nudge to the ledger. Same gate, same lock, no regen on the request.
+
+    `regen_now` is left FALSE deliberately, against the engine's own default of True: the engine
+    default was written for the harness, where a regen is a local call and the operator is waiting
+    for the delta. Here it would put a ~50s rebuild on a request. The nudge lands immediately and
+    the feed dirties; the rebuild is POST /mart/drop.
+
+    NOT GUARDED AGAINST DUPLICATES, and that is a known gap rather than an oversight: the engine's
+    duplicate window is `_last_feedback`, which is session-local and explicitly never persisted, so
+    in prod — where a Mart is rebuilt per request — it can never fire. A double-submitted nudge
+    lands twice, which board id 23 item 3 records as a doubled magnitude, not a harmless repeat.
+    The client-side submit guard is the current answer (CD's ruling); persisting the last message
+    with the ledger would touch the snapshot contract and is a follow-on, not a blocker.
+    """
+    import utils.config as _cfg
+
+    if not _cfg.EURA_MART_SURFACE_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Not found",
+            headers={"X-Error-Code": "MART_SIGNALS_DISABLED"},
+        )
+
+    message = (body.message or "").strip()
+    if not message:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="message is required",
+            headers={"X-Error-Code": "MART_FEEDBACK_INVALID"},
+        )
+
+    user_id = current_user["user_id"]
+    try:
+        state = await asyncio.to_thread(db.get_mart_state, user_id)
+        if not (isinstance(state, dict) and state.get("feed")):
+            return {
+                "success": True,
+                "data": {"reply": "No drop to shape yet.", "unresolved": True, "turn": 0, "dirty": False},
+                "error": None,
+            }
+
+        probe = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
+
+        # --- the LLM half, outside the lock ---------------------------------
+        from services.mart.harness.mart import _default_completer, classify_feedback
+
+        captured_raw: dict[str, str] = {}
+
+        async def _capture(prompt: str) -> str:
+            out = await _default_completer(prompt)
+            captured_raw["raw"] = out
+            return out
+
+        await classify_feedback(message, feed=probe.feed, completer=_capture)
+        if "raw" not in captured_raw:
+            # The model was unreachable. `classify_feedback` would degrade to an empty Feedback (a
+            # no-op turn), but recording a turn that changed nothing reads to the user like their
+            # nudge was heard. Say it wasn't, and write nothing.
+            logger.warning(f"[Mart] Feedback classify failed for user={user_id[:8]} — nothing recorded")
+            return {
+                "success": True,
+                "data": {
+                    "reply": "I couldn't read that just now — try again?",
+                    "unresolved": True,
+                    "turn": 0,
+                    "dirty": False,
+                },
+                "error": None,
+            }
+
+        async def _replay(prompt: str) -> str:
+            return captured_raw["raw"]
+
+        profile = probe.profile
+        captured: dict[str, Any] = {}
+
+        def _mutate(locked: dict[str, Any] | None) -> dict[str, Any] | None:
+            if not (isinstance(locked, dict) and locked.get("feed")):
+                return None
+            mart = mart_factory.build_mart(profile, state=locked, feedback_completer=_replay)
+            captured["turn"] = asyncio.run(mart.apply_feedback(message, regen_now=False))
+            ledger = _capped_ledger(mart)
+            captured["dirty"] = bool(ledger.get("dirty"))
+            return ledger
+
+        wrote = await asyncio.to_thread(db.apply_mart_state, user_id, _mutate)
+        turn = captured.get("turn") or {}
+        logger.info(f"[Mart] Feedback - user={user_id[:8]}, persisted={wrote}, turn={turn.get('turn')}")
+        return {
+            "success": True,
+            "data": {
+                # Same honesty rule as `_signal_response`: no turn means the drop went away between
+                # the cheap read and the lock, and nothing was recorded. Say so rather than
+                # answering `unresolved: False` over an empty reply.
+                "reply": turn.get("reply") or ("" if turn else "No drop to shape yet."),
+                "unresolved": not turn,
+                "turn": turn.get("turn", 0),
+                # The engine's OWN staleness flag, read off the ledger that was persisted — not
+                # inferred from the turn. It is what tells the client a drop is worth offering.
+                "dirty": bool(captured.get("dirty")),
+            },
+            "error": None,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[Mart] Feedback failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to record feedback",
+            headers={"X-Error-Code": "MART_FEEDBACK_FAILED"},
+        )
+
+
+async def _commit_drop_in_background(user_id: str, state: dict[str, Any]) -> None:
+    """Rebuild the drop, folding in everything accumulated since the last one. Never raises."""
+    baseline_turn = state.get("turn")
+    try:
+        mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
+        await mart.commit_drop()
+        ledger = _capped_ledger(mart)
+
+        def _mutate(locked: dict[str, Any] | None) -> dict[str, Any] | None:
+            if not isinstance(locked, dict):
+                return None
+            if locked.get("turn") != baseline_turn:
+                # A gesture landed while the sweep was running. Writing now would erase it — see
+                # the section header for why that loses to discarding a rebuild.
+                logger.warning(
+                    f"[Mart] Drop discarded for user={user_id[:8]}: ledger moved during rebuild "
+                    f"(turn {baseline_turn} -> {locked.get('turn')})"
+                )
+                return None
+            return ledger
+
+        wrote = await asyncio.to_thread(db.apply_mart_state, user_id, _mutate)
+        logger.info(f"[Mart] Drop committed for user={user_id[:8]}, persisted={wrote}")
+    except Exception as e:
+        logger.error(f"[Mart] Drop rebuild failed for user={user_id[:8]}: {e}", exc_info=True)
+    finally:
+        _DROPS_IN_FLIGHT.pop(user_id, None)
+
+
+@router.post("/drop")
+async def post_drop(
+    current_user: dict = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Ask for a fresh drop — the batch regen that folds in accumulated signals (CD #207 P0-B).
+
+    Returns `building: true` immediately; the client polls GET /mart/feed exactly as it already
+    does for the first build (C-3 on the board). Idempotent per user while one is in flight, for
+    the same reason the first build is: a second sweep would double the spend and race the write.
+    """
+    import utils.config as _cfg
+
+    if not _cfg.EURA_MART_SURFACE_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Not found",
+            headers={"X-Error-Code": "MART_SIGNALS_DISABLED"},
+        )
+
+    user_id = current_user["user_id"]
+    try:
+        state = await asyncio.to_thread(db.get_mart_state, user_id)
+        if not (isinstance(state, dict) and state.get("feed")):
+            # There is nothing to refresh yet. The FEED route owns the first build (it holds the
+            # in-flight guard and the building/poll contract), so send the client there rather
+            # than starting a second kind of first build here.
+            return {"success": True, "data": {"building": False, "reply": "Open your drop first."}, "error": None}
+
+        if user_id not in _DROPS_IN_FLIGHT:
+            task = asyncio.create_task(_commit_drop_in_background(user_id, state))
+            _DROPS_IN_FLIGHT[user_id] = task  # hold a ref so the task isn't GC'd mid-flight
+        logger.info(f"[Mart] Drop requested - user={user_id[:8]}")
+        return {
+            "success": True,
+            "data": {"building": True, "reply": "Putting a fresh drop together…"},
+            "error": None,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[Mart] Drop failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to start drop",
+            headers={"X-Error-Code": "MART_DROP_FAILED"},
         )
 
 

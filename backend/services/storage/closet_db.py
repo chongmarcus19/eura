@@ -227,6 +227,49 @@ class ClosetDatabase:
                 logger.warning(f"save_mart_state: no users row for user_id={user_id[:8]} — drop not persisted")
             return wrote
 
+    def apply_mart_state(self, user_id: str, mutate) -> bool:
+        """Read-modify-write `users.mart_state` under a ROW LOCK, in one transaction (Slice 2).
+
+        `save_mart_state` above is last-write-wins, which was correct while its only writer was the
+        one-shot first build. A SIGNAL writer is different in kind: it reads the ledger, mutates it
+        in memory and writes the whole JSONB blob back, so two taps arriving together interleave as
+        read-A, read-B, write-A, write-B and tap A is not partially applied — it is LOST. That is
+        the failure this method exists to prevent, and it is the one `save_mart_state`'s docstring
+        has been promising.
+
+        `mutate` is a SYNCHRONOUS callable taking the currently-stored state (or None) and
+        returning either the new state to persist or None to abort the write. It runs INSIDE the
+        transaction, while the row lock is held, which is the whole point — and also the whole
+        constraint:
+
+          * IT MUST NOT TOUCH THE DATABASE. Taking a second connection from the pool while holding
+            this one is how a pool gets exhausted by callers waiting on each other. Do the profile
+            projection (or any other read) BEFORE calling this, and hand the mutation only CPU work
+            — for the mart path that means constructing the `Mart` outside and calling `load_state`
+            on the freshly-locked blob inside.
+          * IT MUST BE FAST. A lock held across a ~50s feed rebuild would serialise every other
+            writer for that user behind it. The gesture path does no I/O by construction (a stored
+            drop hydrates and `ensure_feed` returns it as-is); a REBUILD belongs outside this call.
+
+        `FOR UPDATE` on a users row not yet inserted matches nothing — the same no-row case
+        `save_mart_state` warns about — so this returns False rather than writing a phantom row.
+
+        Returns True when a write landed; False when the row is missing or `mutate` returned None.
+        """
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT mart_state FROM users WHERE user_id = %s FOR UPDATE", (user_id,))
+            row = cursor.fetchone()
+            if row is None:
+                logger.warning(f"apply_mart_state: no users row for user_id={user_id[:8]} — signal not persisted")
+                return False
+            current = row.get("mart_state")
+            new_state = mutate(current if isinstance(current, dict) else None)
+            if new_state is None:
+                return False  # the caller decided there was nothing to record; lock releases on commit
+            cursor.execute("UPDATE users SET mart_state = %s WHERE user_id = %s", (Json(new_state), user_id))
+            return cursor.rowcount > 0
+
     def get_user_style_preferences(self, user_id: str) -> dict | None:
         """Get user's style and color preferences from user_style_dna table"""
         with self.get_connection() as conn:
