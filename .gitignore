@@ -343,3 +343,9 @@ evals/run_state/
 # dumps fresh p50/p95/p99 timings here). Machine-specific jitter, so tracking it just
 # dirtied the tree after every full-suite run. Kept on disk for the report generator.
 backend/tests/knowledge_layer/raw_responses/selector_perf.json
+
+# Round 4 sourced photos — real people's images, internal fixtures only, never committed
+backend/data/reddit_source/
+
+# Per-turn evaluation log — local working notes, regenerated on every run
+backend/evals/reasoner/coach_one_log.jsonl

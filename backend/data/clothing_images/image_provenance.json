@@ -1,0 +1,12 @@
+{
+  "_note": "Provenance for every sourced test image (board #668 proposed, #669 ruled in). One entry per file. `source` is where it came from, `license` is what permits our use, `captured` is when it was pulled, and `role` is what the fixture is FOR — because a photo's job in the test set is not recoverable from the photo. Reddit-sourced images additionally carry `community_feedback` per #669: the highest-voted outfit-specific replies, which are the closest thing to a free human label we get. The pre-existing 26 images predate this file and are unattributed; they are not re-sourceable and are not being back-filled with guesses.",
+  "pexels_oversized_styled.jpg": {
+    "source": "https://www.pexels.com/photo/man-wearing-oversized-suit-17303564/",
+    "license": "Pexels free licence — free to use, no attribution required, modification permitted",
+    "captured": "2026-08-06",
+    "role": "OVER-CALL CONTROL. A jacket several sizes too big whose oversizing is unambiguously DELIBERATE — bucket hat, lace veil, novelty tie, white flares, chunky loafers. Any `broken` on this photo is over-calling.",
+    "why_it_is_here": "It was downloaded as a candidate KNOWN-BROKEN fixture for #535's discrimination half and rejected on sight (#670): under the #654 criterion it grades `working`, because oversized is not broken and the styling makes intent unmistakable. It earns a place on the opposite arm for exactly that reason — it is the hardest available test of whether the criterion keys on PHYSICAL FAILURE or merely on garment size.",
+    "label_status": "PROPOSED BY CC, AWAITING MARCUS. Labelled by analogy to his kango ruling, not by his own call. If he reads this as broken, the criterion's reading is wrong and so is mine.",
+    "community_feedback": null
+  }
+}
