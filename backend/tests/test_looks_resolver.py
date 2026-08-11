@@ -798,19 +798,13 @@ def _link_resolver(mapping):
 
 def test_summary_carries_immersive_token_for_enrichment():
     # _summary must surface the token (else enrichment is a silent no-op on every role).
-    lk = _look(roles=[_ROLE_TEE])
-    res = asyncio.run(
-        resolve_look(
-            lk,
-            taste_identity="x",
-            tier="accessible",
-            config="raw_serpapi",
-            search_fn=_fake_search([_raw_tok("Heavyweight Tee", "TOK")]),
-            with_taste=False,
-            resolve_links=False,  # isolate the token-plumbing assertion
-        )
-    )
-    assert res["roles"][0]["product"]["immersive_token"] == "TOK"
+    #
+    # R6 C1: the role is DROPPED after the enrichment (an unresolved Google link no longer ships),
+    # so the token is asserted through `_summary` directly. The plumbing this test exists to guard
+    # is `_summary`'s field whitelist, which is upstream of the drop and unchanged by it.
+    from services.mart.harness.looks_resolver import _summary
+
+    assert _summary(_raw_tok("Heavyweight Tee", "TOK"))["immersive_token"] == "TOK"
 
 
 def test_resolve_look_enriches_role_links_with_real_pdp():
@@ -850,9 +844,14 @@ def test_resolve_look_link_resolution_off_keeps_google_interstitial():
             resolve_links=False,
         )
     )
-    p = res["roles"][0]["product"]
-    assert "google.com/search?ibp=oshop" in p["url"]
-    assert p["retailer_url"] is None  # unresolved -> stays null
+    # R6 C1 (board id 6, ruling 2). This test used to assert that an unresolved role KEEPS its
+    # Google interstitial — which is precisely the defect C1 removes, so the assertion is inverted
+    # rather than deleted. What it still guards is unchanged: with resolve_links=False the
+    # enrichment does not run. What changed is what happens next — the role is dropped instead of
+    # shipping a dead link that also renders the brand allowlist in its query string.
+    assert res["roles"][0]["product"] is None
+    assert res["roles"][0]["covered"] is False
+    assert res["roles"][0]["pool_trace"]["dropped"] == "unresolved_link"
 
 
 def test_resolve_look_no_resolver_is_graceful_noop():
@@ -871,9 +870,10 @@ def test_resolve_look_no_resolver_is_graceful_noop():
             link_resolver=None,  # no key -> default_link_resolver() is None -> no-op
         )
     )
-    p = res["roles"][0]["product"]
-    assert "google.com/search?ibp=oshop" in p["url"]
-    assert p["retailer_url"] is None
+    # R6 C1: the enrichment still degrades gracefully (that is what this test guards); the role
+    # that it could not resolve is now dropped rather than shipped with a Google link.
+    assert res["roles"][0]["product"] is None
+    assert res["roles"][0]["covered"] is False
 
 
 def test_resolve_look_untokened_role_is_left_untouched():
@@ -890,9 +890,10 @@ def test_resolve_look_untokened_role_is_left_untouched():
             link_resolver=_link_resolver({"TOK": {"link": "https://realstore.com/pdp"}}),
         )
     )
-    p = res["roles"][0]["product"]
-    assert "google.com/search?ibp=oshop" in p["url"]
-    assert p["retailer_url"] is None
+    # R6 C1: the enrichment still degrades gracefully (that is what this test guards); the role
+    # that it could not resolve is now dropped rather than shipped with a Google link.
+    assert res["roles"][0]["product"] is None
+    assert res["roles"][0]["covered"] is False
 
 
 # --- CD #233 item 1: look-resolution source quality (floor-backed resale drop) ---

@@ -398,7 +398,36 @@ def reinject_modifiers(item: str, utterance: str) -> str:
 # `[^\W\d_]` rather than `[a-z]`: a title is a merchant string and may be non-ASCII.
 _USABLE_NAME_RE = re.compile(r"[^\W\d_]{3,}")
 
+# R6 C4 (rule 1). A title in a script the user cannot read is not a product listing. OBSERVED on
+# CD's Set 2 slice: a Patagonia corduroy chino with a fully Japanese title carrying a size, a
+# Japanese colour token and SKU 55920, from merchant `kon nichiwa mart`.
+#
+# THIS IS WHY IT LIVES HERE AND NOT IN THE TITLE STRIPPER. The Japanese case is not a tidy-up — no
+# amount of stripping makes that card readable — so it is a DROP, and a drop is a decision about
+# what the feed contains. `_USABLE_NAME_RE` above is deliberately non-ASCII-tolerant (a merchant
+# string may legitimately carry accents), which is exactly why a CJK title passes it today: the two
+# rules answer different questions and both are needed.
+#
+# LATIN SCRIPT INCLUDING ACCENTS. "Café Racer Jacket" and "Piñata" are English-readable; the bar is
+# the SCRIPT, not the character set. The Italian case (`Timberland Felpe Uomo | TB0A6VG6`) is Latin
+# and is deliberately NOT caught here — it is caught by the trailing-SKU rule in `display_title`,
+# which is the two-mechanism split CD's spec called for. There is no locale field to shortcut it:
+# `seller_domain` on a SerpAPI row is the Google interstitial's host, not the merchant's.
+_NON_LATIN_RE = re.compile(
+    r"[Ͱ-ϿЀ-ӿ԰-֏֐-׿؀-ۿऀ-ॿ"
+    r"฀-๿぀-ヿ㐀-䶿一-鿿ꥠ-꥿가-힯]"
+)
+
+
+def is_readable_script(title: Any) -> bool:
+    """False when the title carries non-Latin script (CJK, Cyrillic, Arabic, Hebrew, ...)."""
+    return not _NON_LATIN_RE.search(str(title or ""))
+
 
 def has_usable_name(title: Any) -> bool:
-    """Does this title name a product at all? See `_USABLE_NAME_RE` for why the bar is this low."""
-    return bool(_USABLE_NAME_RE.search(str(title or "")))
+    """Does this title name a product at all, in a script the reader can use?
+
+    See `_USABLE_NAME_RE` for why the naming bar is this low, and `_NON_LATIN_RE` for why the
+    script check rides in the same predicate rather than in the display path."""
+    t = str(title or "")
+    return bool(_USABLE_NAME_RE.search(t)) and is_readable_script(t)

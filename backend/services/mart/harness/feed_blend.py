@@ -40,6 +40,7 @@ from typing import Any
 
 from services.mart.garment_vocab import canonical_garment, has_usable_name
 from services.mart.harness.identity import product_identity
+from services.mart.harness.variant_key import variant_key
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,16 @@ def _identity(entry: dict[str, Any]) -> tuple[str, str]:
 
     R3 Pass C (C3): one shared normalizer across every identity site — see `harness/identity`."""
     return product_identity(entry)
+
+
+def _variant_identity(entry: dict[str, Any]) -> tuple[str, str]:
+    """R6 C2 dedup key that sees through a colourway change — see `harness/variant_key`.
+
+    DELIBERATELY NOT added to `identity.IDENTITY_SITES`. That registry exists to force six functions
+    to agree on ONE key; this is a SECOND key with different semantics, and enrolling it there would
+    invite exactly the merge the commit is built to avoid. `_identity` above is untouched, so
+    `_entry_key` and `change_rate` are untouched."""
+    return variant_key(entry)
 
 
 # ---------------------------------------------------------------------------
@@ -408,6 +419,10 @@ def _backfill(
     deferred: list[dict[str, Any]],
     in_looks: set[tuple[str, str]],
     exclude: set[tuple[str, str]],
+    # R6 C2 — the variant channels, defaulted empty so a direct caller is byte-identical.
+    in_look_variants: set[tuple[str, str]] | None = None,
+    exclude_variants: set[tuple[str, str]] | None = None,
+    chosen_variants: set[tuple[str, str]] | None = None,
     standalone_count: int,
     max_per_brand: int,
     max_per_category: int,
@@ -454,6 +469,15 @@ def _backfill(
         return {}
 
     chosen_ids = {_identity(it) for it in chosen}
+    # R6 C2. `chosen_variants` is REBUILT from `chosen` when the caller passes none, exactly as
+    # `chosen_ids` is on the line above — a direct `_backfill` caller (the tests, the sim) then gets
+    # same-drop variant dedup for free without having to know the parameter exists.
+    _chosen_variants: set[tuple[str, str]] = (
+        chosen_variants if chosen_variants is not None else {_variant_identity(it) for it in chosen}
+    )
+    _chosen_variants.discard(("", ""))
+    _exclude_variants: set[tuple[str, str]] = exclude_variants or set()
+    _in_look_variants: set[tuple[str, str]] = in_look_variants or set()
     # R5 Pass C §22d: `per_brand` and `per_garment` arrive already carrying the look's items (the
     # caller seeds them), but `per_cat` is rebuilt here from `chosen` — so it needs the same seed
     # explicitly, or the backfill would re-admit a category the look had already filled while the
@@ -474,6 +498,14 @@ def _backfill(
             return False
         if dedup and ident in in_looks:
             return False
+        # R6 C2 — same three tests on the variant key. An entry that cannot be keyed (no title or
+        # no source) skips these rather than matching on a shared empty key.
+        vk = _variant_identity(it)
+        if vk[0] and vk[1]:
+            if vk in _chosen_variants or vk in _exclude_variants:
+                return False
+            if dedup and vk in _in_look_variants:
+                return False
         cat = it.get("category")
         if cat and max_per_category and per_cat.get(cat, 0) >= max_per_category:
             return False
@@ -486,6 +518,9 @@ def _backfill(
     def _take(it: dict[str, Any]) -> None:
         chosen.append(it)
         chosen_ids.add(_identity(it))
+        vk = _variant_identity(it)
+        if vk[0] and vk[1]:
+            _chosen_variants.add(vk)
         cat = it.get("category")
         if cat:
             per_cat[cat] = per_cat.get(cat, 0) + 1
@@ -530,6 +565,7 @@ def assemble_blend(
     cold_tags: list[str] | None = None,
     max_per_brand: int = 2,
     exclude: set[tuple[str, str]] | None = None,
+    exclude_variants: set[tuple[str, str]] | None = None,
     reserves: list[dict[str, Any]] | None = None,
     max_per_category: int = 2,
     backfill: bool = False,
@@ -567,9 +603,16 @@ def assemble_blend(
     NOT counted, because a look is a styled outfit, not a wasted slot. Unlike the brand cap this
     one is never relaxed — a garment-capped item is DROPPED, not held in `deferred` for tier 3.
 
+    R6 C2 (`exclude_variants`, default empty = no behaviour change): the VARIANT twin of `exclude`,
+    keyed on `(stem, merchant)` so a rejected product does not return one drop later in another
+    colourway. It ALSO governs same-drop dedup — the Patagonia Long/Short inseam pair is the same
+    defect inside a single feed — which is why the chosen set below tracks both keys. Deliberately
+    NOT fed the neutral no-repeat window: see `variant_key`'s module docstring.
+
     Defaults keep every existing caller byte-identical: no reserves, no backfill, no garment cap.
     Pure + deterministic; the orchestrator and the simulator both call it."""
     exclude = exclude or set()
+    exclude_variants = exclude_variants or set()
     # R3 Pass F (item 5): the taste term was computed inside the sort key and DISCARDED, so the one
     # quantity that decides which look leads was unreadable off the report. Compute it once, keep
     # it, sort on it.
@@ -645,9 +688,15 @@ def assemble_blend(
     per_cat_looks: dict[str, int] = {}
     per_garment_looks: dict[str, int] = {}
     look_seeded: dict[str, int] = {"brand": 0, "garment": 0, "category": 0}
+    # R6 C2: the variant twin of `in_looks`. A standalone piece that is a COLOURWAY of something
+    # already inside a chosen look is the same duplicate the exact-key dedup exists to stop.
+    in_look_variants: set[tuple[str, str]] = set()
     for le in looks:
         for it in le.get("items", []) or []:
             in_looks.add(_identity(it))
+            vk = _variant_identity(it)
+            if vk[0] and vk[1]:
+                in_look_variants.add(vk)
             if brand := (it.get("brand") or "").strip().lower():
                 per_brand[brand] = per_brand.get(brand, 0) + 1
                 look_seeded["brand"] += 1
@@ -664,13 +713,19 @@ def assemble_blend(
                 look_seeded["category"] += 1
     deferred: list[dict[str, Any]] = []  # brand-capped — reconsidered in the backfill below
     skip_looks = skip_exclude = skip_garment = 0
+    # R6 C2: variant keys of what this drop has already taken — the same-drop half of the fix.
+    chosen_variants: set[tuple[str, str]] = set()
     for it in sorted(item_entries, key=_item_rank):
         if len(chosen) >= max(0, standalone_count):
             break
-        if dedup and _identity(it) in in_looks:
+        vk = _variant_identity(it)
+        keyed = bool(vk[0] and vk[1])
+        if dedup and (_identity(it) in in_looks or (keyed and vk in in_look_variants)):
             skip_looks += 1
             continue
-        if _identity(it) in exclude:  # CD #212 no-repeat: shown in a prior drop
+        # CD #212 no-repeat: shown in a prior drop. R6 C2 adds the variant channel — a terminal
+        # rejection covers the colourway, and a variant already taken THIS drop is a duplicate.
+        if _identity(it) in exclude or (keyed and (vk in exclude_variants or vk in chosen_variants)):
             skip_exclude += 1
             continue
         brand = (it.get("brand") or "").strip().lower()
@@ -688,6 +743,8 @@ def assemble_blend(
             skip_garment += 1
             continue
         chosen.append(it)
+        if keyed:
+            chosen_variants.add(vk)
         if brand:
             per_brand[brand] = per_brand.get(brand, 0) + 1
         if gkey:
@@ -700,6 +757,12 @@ def assemble_blend(
         deferred=deferred,
         in_looks=in_looks,
         exclude=exclude,
+        # R6 C2: the backfill admits from a DIFFERENT pool (reserves, then brand-capped deferrals),
+        # so it needs both variant channels or a colourway the main pass just rejected walks back
+        # in through the refill door.
+        in_look_variants=in_look_variants,
+        exclude_variants=exclude_variants,
+        chosen_variants=chosen_variants,
         standalone_count=standalone_count,
         max_per_brand=max_per_brand,
         max_per_category=max_per_category,
@@ -769,6 +832,9 @@ async def build_blended_feed(
     dedup: bool = True,
     resolve_links: bool = True,
     exclude: set[tuple[str, str]] | None = None,  # CD #212/#229 no-repeat window: exact ids to keep out
+    # R6 C2: the TERMINAL-only variant twin of `exclude` — a rejected product's other colourways.
+    # Never carries the neutral window (`variant_key` docstring says why).
+    exclude_variants: set[tuple[str, str]] | None = None,
     soft_demote_brands: set[str] | None = None,  # CD #229 D4: prior drop's brands, soft-demoted in rotation
     # R3 Pass C (C5): (brand, garment) families a dislike implies — sunk in rotation, never excluded.
     demote_keys: set[tuple[str, str]] | None = None,
@@ -894,6 +960,10 @@ async def build_blended_feed(
             # — the neutral no-repeat window is filtered out below, because looks are never windowed
             # (CD #229 D2) — and `soft_demote_brands` is held out entirely as a separate decision.
             exclude=terminal_exclude,
+            # R6 C2: `exclude_variants` is already terminal-only by construction (Mart passes
+            # `_terminal_variant_excludes()`), so unlike `exclude` above it needs no filtering
+            # before it reaches this half.
+            exclude_variants=exclude_variants,
             demote_keys=demote_keys,
         )
         grade = None
@@ -952,6 +1022,9 @@ async def build_blended_feed(
         # instead of the blend dropping it to an empty slot. assemble_blend's `exclude` stays as a
         # final guard below.
         exclude=exclude,
+        # R6 C2: and the variant twin, so the rotation picks a genuinely different product rather
+        # than a colourway the blend would then reject — which would cost the need its slot.
+        exclude_variants=exclude_variants,
         soft_demote_brands=soft_demote_brands,
         demote_keys=demote_keys,
         # CD Pass C (P6): carry each need's next-best products so the blend can refill a slot
@@ -1012,6 +1085,7 @@ async def build_blended_feed(
         standalone_count=standalone_count,
         dedup=dedup,
         exclude=exclude,
+        exclude_variants=exclude_variants,
         tag_scores=scores.get("tag"),
         cold_tags=cold_tags,
         reserves=reserve_entries,

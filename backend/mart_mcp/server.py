@@ -37,6 +37,10 @@ sys.path.insert(0, str(_BACKEND))
 load_dotenv(_BACKEND / ".env")
 
 with contextlib.redirect_stdout(sys.stderr):
+    # R6 C4 — the shared title rules. Same "one rule, both doors" discipline as MART_CONFIG
+    # above, and for the same reason: this renderer and `app_feed` must not drift on what a
+    # card is called.
+    from services.mart.display_title import display_title
     from services.mart.harness import runner
     from services.mart.harness.specs import (
         ProductSpec,
@@ -1426,125 +1430,13 @@ def _toward_resolution_line(r: dict[str, Any]) -> str:
 _NARROW_AT_FOR_REPORT = 2
 
 
-# R4 Pass A (Problem 11). Merchant titles carry the listing's whole spec sheet, and the card
-# rendered it raw: "Vegetable Tanned Leather Belt | Classic Brown - XXXL - Waist 126-136 cm /
-# 50"-54" / No" is a real row from Richard wk3/wk9, trailing bare token and all. 43 of the 722
-# distinct titles across the reports on disk (6%) carry size, waist, fabric, seller notes or a
-# retailer suffix.
+# R4 Pass A (Problem 11) / R6 C4. The title rules MOVED to `services/mart/display_title.py` so the
+# app response and this report render the same string — `app_feed` passed the raw title straight
+# through, which made every rule here report-only. See that module for the reasoning and the guard.
 #
-# RENDER-TIME ONLY. The raw title stays the link text's source of truth for the href, stays on the
-# item, and above all stays the IDENTITY key — `identity.normalize_key` feeds `_entry_key` and
-# therefore change_rate 1.75, and the identity module's docstring is explicit that re-keying it
-# moves that number for reasons unrelated to behaviour.
-# Each pattern strips ONE trailing spec segment. Applied repeatedly until the title stops changing,
-# so "…in Olive, Size XL, Merino Wool" peels both tails. Every pattern is anchored at the end and
-# requires a leading delimiter, which is what keeps this from eating real product words: a title
-# with no appended spec field is returned byte-identical.
-_D = r"\s*[|;,–—-]\s*"  # noqa: RUF001 — en/em dashes are literally what merchants append with
-_TITLE_TAILS: tuple[re.Pattern[str], ...] = tuple(
-    re.compile(p, re.I)
-    for p in (
-        rf"{_D}(?:size|sizes)\b[^|;,]*$",  # "Size L", "Size 32 Waist"
-        rf"{_D}waist\b.*$",  # "Waist 126-136 cm / 50\"-54\" / No"
-        rf"{_D}(?:100%\s*)?(?:waxed\s+|organic\s+|heavyweight\s+)?"
-        r"(?:cotton(?:\s*canvas)?|merino(?:\s*wool)?|wool|linen|cashmere|leather|suede|nylon|"
-        r"polyester|denim|silk|canvas|fleece|corduroy)\s*$",
-        rf"{_D}(?:xx?x?[sml]|s/m|m/l|l/xl|\d{{1,2}}(?:\.\d)?[rwl]?)\s*$",  # XXXL, 38R, 30W, S/M
-        rf"{_D}\d{{1,2}}\s*[wx]\s*\d{{1,2}}[lr]?$",  # "30W x 30L", "32x34"
-        rf"{_D}\d{{1,2}}(?:\.\d)?\s+\d{{1,2}}$",  # "17.5 34" (collar/sleeve)
-        rf"{_D}(?:no|n/a|none|regular|tall|one size)\s*$",  # the trailing bare token
-        r"\s*[;,]\s*fits\b[^;,]*$",  # "; Fits Chest: 42 in. to 44 in."
-        # Retailer suffix after a pipe — the card renders `source` in its own field already, so
-        # this is duplication paid for in title space.
-        r"\s*\|\s*(?:end clothing|end\.|ssense|farfetch|mr porter)\s*$",
-        # R5 Pass A (Problem 15). Five more tails, measured on the 170 distinct titles across the
-        # R4 validation reports. Same construction as the nine above: end-anchored, delimiter-led,
-        # so a title with no appended spec field still returns byte-identical.
-        #
-        # A trailing COLOUR + SIZE pair — "…, Black, 2XL" / "… Brown XL". The size half alone is
-        # already covered; what was not is the size arriving as the second of two appended fields,
-        # which is how UNIQLO and the marketplace sources write it.
-        rf"{_D}(?:xx?x?[sml]|[2-5]xl|one size)\s*$",
-        # A trailing size with NO delimiter at all — "Brown XL", "Black 2XL". Restricted to the
-        # multi-character forms: a whitespace-led bare "L" or "M" is indistinguishable from a real
-        # last word, and the delimiter-led pattern above already covers those. `\S` before it so
-        # the size is a TAIL on something, never the whole title.
-        r"(?<=\S)\s+(?:xx?x?l|[2-5]xl)\s*$",
-        rf"{_D}size\s+\d{{1,2}}\s+waist\s*$",  # "size 30 waist" — `size` tail stops at the delimiter
-        # Merchandising, not description. NWT/FINAL SALE say something about the LISTING; the card
-        # is judged on the garment. Both observed as trailing tails and mid-title.
-        r"\s*[-|;,–—]?\s*\b(?:nwt|nwot|final\s+sale)\b\s*$",  # noqa: RUF001
-        r"\s*\$\s?\d[\d,]*(?:\.\d{2})?\s*$",  # a trailing price — the card renders price in `meta`
-        # PARENTHESISED spec. "Wool Tailored Trouser (36W X 29.5L)" is a real row and the
-        # delimiter-led patterns above cannot see it: the delimiter is a bracket.
-        r"\s*\(\s*(?:\d{1,2}(?:\.\d)?\s*w?\s*[x×]\s*\d{1,2}(?:\.\d)?\s*[lr]?"  # noqa: RUF001
-        r"|xx?x?[sml]|[2-5]xl)\s*\)\s*$",
-        # R5 Pass A (CD board id 5). Two shapes measured on CD's validation slice, neither of which
-        # any pattern above could see. They shipped on LOOK cards, which briefly looked like a
-        # third path bypassing this function — it is not: looks and standalone pieces share one
-        # `_card` helper and both normalise. The rules simply did not cover these tails.
-        #
-        # A SLASH-SEPARATED size after a colour: "… Dress Shirt - White / M". Only the size half is
-        # stripped, leaving "- White": the R4 belt case ("| Classic Brown") established that a
-        # colour is part of the description and a size is not.
-        #
-        # `x{0,3}[sml]` and not the `xx?x?[sml]` used above, because that spelling requires a
-        # LITERAL leading x — it matches XS and XL and has never matched a bare S, M or L. This is
-        # the only rule that needs the bare letter, and it is safe here because a lone letter after
-        # a slash at the end of a title is not a word.
-        #
-        # LETTER SIZES ONLY. A numeric branch here was measured eating "Nike Air Force 1 / 07",
-        # where the number IS the model — the same over-reach as the whitespace-led SKU rule CD
-        # caught at board id 3. The comma-led rule below covers the numeric case that was observed.
-        r"\s*/\s*(?:x{0,3}[sml]|[2-5]xl)\s*$",
-        # A gendered numeric size after a comma: "… in White, Men's 14". The bare-number rule above
-        # requires a delimiter and a lone digit run, so the gender token hid it.
-        rf"{_D}(?:men|women|kid|youth)(?:'?s)?\s+\d{{1,2}}(?:\.\d)?\s*$",
-    )
-)
-# R5 Pass A (Problem 15) — a LEADING SKU. New direction: every pattern above is end-anchored.
-#
-# DELIMITER-LED ONLY, and the delimiter is the entire guard (CD board id 3, amendment 1). The first
-# draft of this rule allowed a whitespace-led run too, guarded by "something with letters must
-# remain" — which protects nothing. Measured against real model numbers, that draft produced:
-#
-#     '501 Original Fit' -> 'Original Fit'      '875 Moc Toe'  -> 'Moc Toe'
-#     '574 Core'         -> 'Core'              '1000 Mile Boot' -> 'Mile Boot'
-#
-# A leading digit run separated by whitespace alone is INDISTINGUISHABLE from a heritage model
-# number without brand knowledge, and the collateral lands precisely on the brands the graph
-# vouches for. A space-padded dash is a merchant's field separator and carries no such ambiguity:
-# "6042 - Arsenal Cargo Pants", "1227 - RockinLeather".
-#
-# So `83605 Irish Setter Men's Ashby` ships UNSTRIPPED and has a named test saying so. If we want
-# it, it is a brand-graph-informed rule and belongs with the tiering work in Pass C.
-_TITLE_HEAD = re.compile(r"^\d{3,6}\s*[|;,–—-]\s*")  # noqa: RUF001 — same dash set as _D
-_TITLE_MAX = 78
-
-
-def _display_title(raw: Any) -> str:
-    """A merchant title trimmed to the part a human is judging.
-
-    Conservative by construction: it only ever strips TRAILING delimited segments that are entirely
-    metadata, so a clean title comes back unchanged. Truncation is the last resort, not the
-    mechanism — a title that is long because it is descriptive keeps its words."""
-    s = " ".join(str(raw or "").split())
-    if not s:
-        return ""
-    for _ in range(6):  # bounded: each pass strips at most one tail, and six is far past observed
-        before = s
-        for pat in _TITLE_TAILS:
-            s = pat.sub("", s)
-        s = _TITLE_HEAD.sub("", s)
-        if s == before:
-            break
-    s = s.rstrip(" |;,–—-")  # noqa: RUF001 — same dash set as _D
-    if not s:
-        # Everything peeled. A title that is ENTIRELY spec ("- XXXL", "| END Clothing") would
-        # otherwise render a card with no title and an empty link — strictly worse than the noisy
-        # title this exists to tidy. Same never-render-nothing discipline as the filters' floors.
-        return " ".join(str(raw or "").split())
-    return s if len(s) <= _TITLE_MAX else s[: _TITLE_MAX - 1].rstrip() + "…"
+# Re-exported under the original private name because ~20 test imports and both card renderers in
+# this file already speak it. The alias is the whole compatibility story; there is no second rule set.
+_display_title = display_title
 
 
 def _blend_report_html(results: list[dict[str, Any]]) -> str:

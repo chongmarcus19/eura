@@ -25,6 +25,8 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
+from services.mart.display_title import display_title
+
 # The standalone origins the engine emits (gap/affinity/enhancement). Used as the non-null
 # fallback for `origin` when an entry omits it, so the field is always a stable key.
 _DEFAULT_ORIGIN = "affinity"
@@ -67,8 +69,19 @@ def serialize_item(entry: dict[str, Any]) -> dict[str, Any]:
     and pins the retired closet-gap fields to safe defaults."""
     return {
         # --- live product fields ------------------------------------------------
+        # `_product_id_of` reads the RAW entry and must keep doing so: it hashes (title, source)
+        # when SerpAPI gave no id, so cleaning the title first would re-key every synthetic
+        # bookmark. Identity off the raw record, display off `display_title` — R6 C4.
+        #
+        # THE FUTURE HAZARD, recorded here because the swept code is not where it will appear:
+        # nothing today matches on this string (mart_bookmarks and mart_events both key on
+        # product_id, and the app uses `title` for display and accessibility labels only). But
+        # `Mart._resolve_card` resolves a gesture ref by TITLE, so when the Slice 2 feedback
+        # endpoints land they must send `product_id`, never the rendered title — a cleaned title
+        # would silently fail to resolve against the raw one, which is the P1/P2 mis-target class
+        # `harness/identity` was written to close.
         "product_id": _product_id_of(entry),
-        "title": entry.get("title"),
+        "title": display_title(entry.get("title")),
         "brand": entry.get("brand"),
         "price": entry.get("price"),
         "currency": entry.get("price_currency") or "USD",
@@ -102,8 +115,9 @@ def serialize_item(entry: dict[str, Any]) -> dict[str, Any]:
 def serialize_look_item(it: dict[str, Any]) -> dict[str, Any]:
     """A piece INSIDE a look → a ``MartLookItem`` dict (a leaner product shape + role fields)."""
     return {
+        # Same split as `serialize_item`: identity off the raw record, display cleaned.
         "product_id": _product_id_of(it),
-        "title": it.get("title"),
+        "title": display_title(it.get("title")),
         "brand": it.get("brand"),
         "price": it.get("price"),
         "currency": it.get("price_currency") or "USD",

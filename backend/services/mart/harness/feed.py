@@ -22,6 +22,7 @@ from services.mart.harness import runner
 from services.mart.harness.engine import SearchFn, _is_junk_resale
 from services.mart.harness.identity import normalize_key, product_identity
 from services.mart.harness.specs import ProductSpec
+from services.mart.harness.variant_key import variant_key
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,12 @@ def _identity(p: dict[str, Any]) -> tuple[str, str]:
     return product_identity(p)
 
 
+def _variant_identity(p: dict[str, Any]) -> tuple[str, str]:
+    """R6 C2 colourway-blind key — see `harness/variant_key`. A SECOND key, never a replacement:
+    `_identity` above is one of the six `IDENTITY_SITES` and is untouched."""
+    return variant_key(p)
+
+
 def _rotate_picks(
     products: list[dict[str, Any]],
     per_need: int,
@@ -44,6 +51,11 @@ def _rotate_picks(
     demote_keys: set[tuple[str, str]] | None = None,
     *,
     brand_of: Any = None,
+    # R6 C2: the variant twin of `exclude`. Threaded HERE and not only at the blend, because this is
+    # where a need's product actually rotates: excluded at the blend alone, the rotation would keep
+    # handing up a colourway of a rejected item and the blend would keep dropping it, costing the
+    # need its slot. Here it simply picks the next genuinely different candidate.
+    exclude_variants: set[tuple[str, str]] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """L1 rotation (CD #229): from a need's RANKED candidates pick the top `per_need` NOT in
     `exclude` — the need slot persists, its product rotates. `soft_demote_brands` (prior drop's
@@ -115,8 +127,19 @@ def _rotate_picks(
 
         ranked = sorted(products, key=_sink)
     excluded = 0
-    if exclude:
-        kept = [p for p in ranked if _identity(p) not in exclude]
+    if exclude or exclude_variants:
+        _ev = exclude_variants or set()
+
+        def _keep(p: dict[str, Any]) -> bool:
+            if _identity(p) in exclude:
+                return False
+            vk = _variant_identity(p)
+            return not (_ev and vk[0] and vk[1] and vk in _ev)
+
+        kept = [p for p in ranked if _keep(p)]
+        # `excluded` stays ONE number covering both channels. It feeds the pool-depth read that
+        # established underfill is a cliff on `considered` rather than a slope on exclusion size,
+        # and splitting it would silently change what that measurement means.
         excluded = len(ranked) - len(kept)
         ranked = kept
     return ranked[:per_need], {"considered": len(products), "excluded": excluded}
@@ -406,6 +429,9 @@ async def build_feed(
     resolve_links: bool = True,
     link_resolver: Any = None,
     exclude: set[tuple[str, str]] | None = None,
+    # R6 C2: TERMINAL-only variant twin of `exclude` — a rejected product's other colourways.
+    # Empty default keeps every existing caller byte-identical.
+    exclude_variants: set[tuple[str, str]] | None = None,
     soft_demote_brands: set[str] | None = None,
     demote_keys: set[tuple[str, str]] | None = None,
     max_concurrency: int = 8,
@@ -452,6 +478,7 @@ async def build_feed(
     all_queries: list[dict[str, Any]] = []  # the actual searches Eura fired (cost + tuning)
     serp_calls = 0
     exclude = exclude or set()
+    exclude_variants = exclude_variants or set()
     soft_demote_brands = soft_demote_brands or set()
     demote_keys = demote_keys or set()
 
@@ -491,7 +518,12 @@ async def build_feed(
         # reserves. Ranking already applied the no-repeat window + brand soft-demote, so a
         # reserve inherits both for free.
         ranked, rot_stats = _rotate_picks(
-            res["products"], per_need + max(0, reserve_per_need), exclude, soft_demote_brands, demote_keys
+            res["products"],
+            per_need + max(0, reserve_per_need),
+            exclude,
+            soft_demote_brands,
+            demote_keys,
+            exclude_variants=exclude_variants,
         )
         picks = ranked[:per_need]
         counters = res.get("counters") or {}

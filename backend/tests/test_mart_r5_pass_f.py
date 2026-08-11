@@ -207,7 +207,7 @@ def test_the_routed_bucket_still_claims_a_steer():
     from services.mart.harness.need_generator import classify_directions
 
     reply = _feedback_reply([_SLOT], [], {_SLOT: RES_ROUTED}, routes=classify_directions({"toward": [_SLOT]}))
-    assert reply != "Got it, noted."
+    assert reply != "I can't handle a request like that just yet."
     assert "I'll find some scarves" in reply
 
 
@@ -367,7 +367,7 @@ def test_the_reply_names_the_adjacency_and_claims_no_preference():
     reply = _feedback_reply([], [], {}, adjacency=[ask])
     assert "Filson" in reply
     assert "leaning more into" not in reply
-    assert reply != "Got it, noted."
+    assert reply != "I can't handle a request like that just yet."
 
 
 def test_each_edge_type_earns_a_different_sentence():
@@ -389,7 +389,7 @@ def test_an_off_graph_seed_says_so_rather_than_acknowledging():
     reply = _feedback_reply([], [], {}, adjacency=[{"brand": "Some Indie Co", "edge": "lateral", "neighbours": []}])
     assert "Some Indie Co" in reply
     assert "I'll pull" not in reply
-    assert reply != "Got it, noted."
+    assert reply != "I can't handle a request like that just yet."
 
 
 def test_the_neighbours_reach_the_generation_prompt_as_an_allowlist():
@@ -569,7 +569,7 @@ def test_the_reply_names_the_number_rather_than_echoing_a_rejection():
     reply = _feedback_reply([], [], {}, budget=[{"ceiling": 100.0, "category": ""}])
     assert "$100" in reply
     assert "dialing back" not in reply
-    assert reply != "Got it, noted."
+    assert reply != "I can't handle a request like that just yet."
 
     scoped = _feedback_reply([], [], {}, budget=[{"ceiling": 200.0, "category": "shoes"}])
     assert "shoes" in scoped and "$200" in scoped

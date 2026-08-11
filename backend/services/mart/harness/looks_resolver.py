@@ -290,6 +290,95 @@ def _summary(p: dict[str, Any]) -> dict[str, Any]:
 SIGNAL_KEYS: tuple[str, ...] = ("toward", "away", "drop", "drop_exact")
 
 
+# R6 C1. A Google Shopping INTERSTITIAL is not a product page. Two defects in one URL, and only one
+# of them is about the link:
+#
+#   1. it does not resolve — the user lands on a search page, and affiliate attribution is lost
+#   2. THE BRAND ALLOWLIST IS IN IT. `search_service` builds `{query} ("BrandA" OR "BrandB" ...)`
+#      and Google echoes `q` back inside `product_link`, so our curation logic renders in a string
+#      the user can read. That half is a leak whether or not the link resolves.
+#
+# WHY THE HOST IS THE WHOLE TEST. Measured across the six R5 validation arcs: 13 of 166 look-role
+# cards are interstitials and 0 of 194 standalone cards are. Catalog rows are born resolved
+# (`catalog_mapper` sets retailer_url from checkout_url at emit), so anything still pointing at
+# google.com after the enrichment pass is a SerpAPI row that did not resolve. `serpapi_retriever`
+# already computes exactly this host into `seller_domain` and says so in its docstring.
+_INTERSTITIAL_HOSTS = ("google.com", "google.co.uk", "googleadservices.com")
+
+# How deep to look for a natively-resolvable replacement. Bounded because the candidates below the
+# pick are ranked WORSE on taste, and a role filled from position 8 has stopped being the role the
+# look asked for — at which point dropping it is the more honest outcome.
+_SUBSTITUTE_DEPTH = 5
+
+
+def drop_unresolved_roles(
+    roles_out: list[dict[str, Any]], role_pools: list[list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """R6 C1 (board id 6, ruling 2). NO ROLE SHIPS AN INTERSTITIAL, under any outcome.
+
+    Runs AFTER the retailer-link enrichment, and the order is the mechanism:
+      1. the enrichment fires (it is already wired to this path — the R5 read that it was not was
+         wrong; what was actually happening is that the harness defaults `resolve_links` False for
+         cost while prod's `mart_factory` defaults it True)
+      2. if the pick STILL points at google.com, substitute from the runners-up
+      3. if nothing substitutes, DROP the role — a missing role beats a dead link
+
+    SUBSTITUTION IS FREE, NOT A SECOND API CALL. It only accepts a candidate that is ALREADY
+    natively resolvable, which in practice means a Catalog row: `catalog_mapper` sets `retailer_url`
+    from `checkout_url` at emit, so those rows never needed the enrichment at all. Paying another
+    Immersive call per runner-up to find out would multiply the cost of the cheapest half of the fix.
+
+    AN OPTIONAL ROLE DOES NOT ATTEMPT SUBSTITUTION. Marcus's ruling is "drop accent unconditionally",
+    and accent is `required: false` in all three looks that carry one while ALSO being structurally
+    SerpAPI — `retrieval/router.route` short-circuits accessories to SerpAPI pre-call,
+    unconditionally — so its pool is interstitials the whole way down. Verified against the grader
+    rather than assumed: `looks_grader` computes `required_covered / required_total`, and an optional
+    role is in neither term, so dropping one cannot move set-coherence's coverage axis at all.
+
+    Mutates `roles_out` in place and returns it. Module-level and public so the tests exercise THIS
+    function rather than a copy of it — a mirrored loop in a test file is worth exactly as much as
+    its fidelity to the original, which decays silently.
+    """
+    for role_out, pool in zip(roles_out, role_pools):
+        product = role_out.get("product")
+        if not product or not _is_interstitial(product):
+            continue
+        replacement = None
+        if role_out.get("required"):
+            replacement = next((s for c in pool if not _is_interstitial(s := _summary(c))), None)
+        if replacement is not None:
+            role_out["product"] = replacement
+            role_out["substituted"] = "unresolved_link"
+        else:
+            # UNCOVERED, not silently blanked. `covered` feeds `set.covered` / `required_covered`,
+            # and `pool_trace` is where Pass D 31a established that a lost role must carry the
+            # reason it was lost — a role that vanishes with no attribution is the same
+            # unaccountable gap as the card this fixes, one layer down.
+            role_out["product"] = None
+            role_out["covered"] = False
+            role_out["alternatives"] = []
+            role_out.setdefault("pool_trace", {})["dropped"] = "unresolved_link"
+    return roles_out
+
+
+def _effective_url(product: dict[str, Any] | None) -> str:
+    """The URL a card would actually open — what `app_feed` and `_look_entry` both emit."""
+    p = product or {}
+    return str(p.get("retailer_url") or p.get("url") or "")
+
+
+def _is_interstitial(product: dict[str, Any] | None) -> bool:
+    """Does this product still point at a Google Shopping interstitial rather than a retailer?"""
+    from urllib.parse import urlparse
+
+    try:
+        host = urlparse(_effective_url(product).strip()).netloc.lower()
+    except ValueError:
+        return False
+    host = host[4:] if host.startswith("www.") else host
+    return any(host == h or host.endswith("." + h) for h in _INTERSTITIAL_HOSTS)
+
+
 async def resolve_look(
     look: Look,
     *,
@@ -312,6 +401,8 @@ async def resolve_look(
     budget_ceilings: dict[str, Any] | None = None,
     # R5 Pass D (31a) — the NEGATIVE rotation channel, which never reached this half.
     exclude: set[tuple[str, str]] | None = None,
+    # R6 C2 — the variant twin, TERMINAL only, same contract as `exclude` on this path.
+    exclude_variants: set[tuple[str, str]] | None = None,
     demote_keys: set[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Resolve every role of a Look to a real product, IN PARALLEL, and assemble the
@@ -403,6 +494,8 @@ async def resolve_look(
     )
 
     roles_out: list[dict[str, Any]] = []
+    # R6 C1: parallel to `roles_out`, index for index. Local, never returned, never persisted.
+    role_pools: list[list[dict[str, Any]]] = []
     for role, spec, res, target_color in zip(look.roles, specs, results, target_colors):
         products = res["products"]
         # R5 Pass D (31a). THE POOL TRACE, and the ORDER it records is not the order the review
@@ -479,7 +572,7 @@ async def resolve_look(
         # REQUIRED role sets `complete=False`, and `_look_taste_score` then clamps the look to
         # min(taste, 0.0) — so honouring an exclusion inside a look can cost the whole look at
         # looks_count=1. That is why `pool_trace` records where the pool went.
-        if (exclude or demote_keys) and products:
+        if (exclude or exclude_variants or demote_keys) and products:
             from services.mart.harness.brands import resolve_brand
             from services.mart.harness.feed import _rotate_picks
             from services.mart.harness.identity import normalize_key
@@ -490,6 +583,10 @@ async def resolve_look(
                 exclude or set(),
                 set(),  # soft_demote_brands held out — a separate decision (CD)
                 demote_keys or set(),
+                # R6 C2: a gesture rejection covers the colourway on this half too. Same TERMINAL-only
+                # contract as `exclude` above — the neutral window never reaches the look path at all
+                # (CD #229 D2), so there is nothing here for the variant key to over-reach into.
+                exclude_variants=exclude_variants or set(),
                 # See `_rotate_picks`: the raw brand field on this path is the RETAILER, so the
                 # default key would never match. `resolve_brand` WITHOUT the graph-slug step, which
                 # is what `Mart._demote_key` writes with — `_score_slug` would blank every
@@ -513,6 +610,24 @@ async def resolve_look(
             pool = products
         picks = pool[: max(1, per_role)]
         pick = picks[0] if picks else None
+        # R6 C1: keep a bounded slice of the runners-up for the interstitial substitution below.
+        # LOCAL ONLY — deliberately not stashed on the role dict, which is persisted into
+        # `users.mart_state` (the reason `build_blended_feed` has a `diagnostics` flag at all).
+        #
+        # DRAWN FROM `pool` THEN `products`, not from `pool` alone. `pool` is the COLOUR-re-ranked
+        # list and collapses to the colour matches when any exist — measured: a one-match colour
+        # re-rank leaves `pool` a single element, so a perfectly good resolvable candidate sitting
+        # in `products` was invisible to the substitution and the role dropped instead. Colour is a
+        # preference and a dead link is a defect, so the colour matches are still tried FIRST and
+        # the rest of the pool is the fallback behind them.
+        _seen_sub = {id(pick)}
+        substitutes: list[dict[str, Any]] = []
+        for cand in [*pool, *products]:
+            if id(cand) in _seen_sub or len(substitutes) >= _SUBSTITUTE_DEPTH:
+                continue
+            _seen_sub.add(id(cand))
+            substitutes.append(cand)
+        role_pools.append(substitutes)
         on_color = bool(target_color and pick and color_match(pick, target_color))
 
         # Vision color deep-check (board #166): vision NEVER changes which product was
@@ -589,6 +704,35 @@ async def resolve_look(
         if resolver and final_products:
             # one Immersive Product API call per tokened final pick — the added cost.
             await resolve_retailer_links(final_products, resolver=resolver)
+
+    # R6 C1 (board id 6, ruling 2). NO ROLE SHIPS AN INTERSTITIAL, under any outcome.
+    #
+    # THE ORDER IS THE MECHANISM, and it is three steps in this sequence:
+    #   1. the enrichment above fires (it is already wired to this path — the R5 read that it was
+    #      not was wrong; what was actually happening is that the harness defaults resolve_links
+    #      False for cost while prod's `mart_factory` defaults it True)
+    #   2. if the pick STILL points at google.com, substitute from the runners-up
+    #   3. if nothing substitutes, DROP the role — a missing role beats a dead link
+    #
+    # SUBSTITUTION IS FREE, NOT A SECOND API CALL. It only accepts a candidate that is ALREADY
+    # natively resolvable, which in practice means a Catalog row: `catalog_mapper` sets
+    # retailer_url from checkout_url at emit, so those rows never needed the enrichment at all.
+    # Paying another Immersive call per runner-up to find out would multiply the cost of the
+    # cheapest half of the fix.
+    #
+    # AN OPTIONAL ROLE DOES NOT ATTEMPT SUBSTITUTION. Marcus's ruling is "drop accent
+    # unconditionally", and the accent role is `required: false` in all three looks that carry one
+    # while ALSO being structurally SerpAPI — `retrieval/router.route` short-circuits accessories to
+    # SerpAPI pre-call, unconditionally — so its pool is interstitials the whole way down. Verified
+    # against the grader rather than assumed: `looks_grader` computes
+    # coverage_score = required_covered / required_total, and an optional role is in neither term,
+    # so dropping one cannot move set-coherence's coverage axis at all.
+    # `zip` below pairs these POSITIONALLY, and the two appends sit ~30 lines apart inside one long
+    # loop body. A future edit adding an early `continue` between them would misalign every
+    # subsequent role — role N would substitute from role N+1's candidates — and `zip` would
+    # truncate rather than complain. Cheap assertion, silent and expensive failure.
+    assert len(role_pools) == len(roles_out), "role_pools desynced from roles_out"
+    drop_unresolved_roles(roles_out, role_pools)
 
     required = [r for r in roles_out if r["required"]]
     required_covered = [r for r in required if r["covered"]]

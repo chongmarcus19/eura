@@ -463,7 +463,7 @@ def test_a_colour_is_neither_claimed_as_a_lane_nor_called_a_miss():
 
 
 def test_a_message_that_produced_no_signal_at_all_still_says_so():
-    assert _reply({"toward": [], "away": [], "target_negative": []}) == "Got it, noted."
+    assert _reply({"toward": [], "away": [], "target_negative": []}) == "I can't handle a request like that just yet."
 
 
 def test_resolution_is_optional_and_defaults_to_the_old_sentence():
@@ -472,7 +472,7 @@ def test_resolution_is_optional_and_defaults_to_the_old_sentence():
     from services.mart.harness.mart import _feedback_reply
 
     assert _feedback_reply(["a"], ["b"]) == "Got it — leaning more into a and dialing back the b."
-    assert _feedback_reply([], []) == "Got it, noted."
+    assert _feedback_reply([], []) == "I can't handle a request like that just yet."
 
 
 # ---------------------------------------------------------------------------------------------

@@ -776,6 +776,17 @@ _CONTENTLESS_LEAD: frozenset[str] = frozenset(
         "kind",
         "sort",
         "type",
+        # R6 W24, riding with C3. The guard caught `things` (out of "show me things") and MISSED
+        # `something` (out of "show me something for a wedding"), producing the degenerate bucket-four
+        # reply "I've noted something, though that isn't something I can act on yet."
+        #
+        # HERE AND NOT IN `_WRAPPER_TAIL`. That set lives in `services/fashion/rejection_lexicon.py`
+        # and is read by the rejection canonicaliser, so a token added there changes matching for the
+        # whole fashion layer — a blast radius the mart parse does not need. The comment above this
+        # frozenset already establishes that the leading half is authored locally for exactly this
+        # kind of reason.
+        "something",
+        "everything",
     }
 )
 
@@ -1094,7 +1105,29 @@ def _feedback_reply(
     else:
         # An adjacency ask alone is not a "noted" — it is a question being answered, so the bare
         # acknowledgment would be as wrong here as it is over a bucket-four term.
-        lead = "Got it." if (tail or adjacency_bits or budget_bits) else "Got it, noted."
+        #
+        # BUCKET FIVE — THE ZERO-WRITE CASE (R6 C3, copy authored by Marcus, board id 5).
+        #
+        # OBSERVED, Set 2 wedding probe: "I've got a wedding in September, show me things for that"
+        # produced an empty toward, no occasion mechanism exists, the feed was unchanged in register
+        # — and the reply was "Got it, noted." The drop that followed contained a flannel plaid
+        # shirt, a wax bucket hat and two blank crewnecks. Better than R4 (which falsely claimed a
+        # steer) and worse than an honest decline.
+        #
+        # THIS BRANCH WAS ALREADY CORRECTLY TARGETED. It is reached only when `bits`, `tail`,
+        # `adjacency_bits` and `budget_bits` are ALL empty — which is exactly "nothing was written
+        # to state". The bucket existed; the sentence was wrong. So C3 is a change to one string
+        # and not a restructure, and bucket membership is extended rather than rebuilt.
+        #
+        # NO "GOT IT" PREFIX, and that is the whole ruling. The other four buckets lead with "Got
+        # it" because they CONFIRM ACCEPTANCE. This bucket is the opposite: it has to say that
+        # nothing was taken. A "Got it" here would reproduce the exact over-claim C3 exists to
+        # close, in the one place where the system knows for certain it did nothing.
+        #
+        # Distinct from bucket four, which is the honest MISS — a term the user named that reached
+        # no channel. That has its own ratified copy above and the two are disjoint by construction:
+        # bucket four requires a term, this branch requires none.
+        lead = "Got it." if (tail or adjacency_bits or budget_bits) else "I can't handle a request like that just yet."
     return " ".join(
         [
             lead,
@@ -2571,6 +2604,34 @@ class Mart:
                 excl |= {(x[0], x[1]) for x in drop if len(x) == 2}
         return excl
 
+    def _terminal_variant_excludes(self) -> set[tuple[str, str]]:
+        """The VARIANT twin of `_terminal_excludes` — R6 C2.
+
+        Same population (saved + gesture-disliked), keyed on `(stem, merchant)` instead of
+        `(title, source)`, so a rejection of `Premier Low Top | Tobacco` also covers Hickory and
+        Camel. Returned as a SEPARATE set rather than merged into `_terminal_excludes`, because the
+        two are consulted at different breadths: the exact key governs the neutral no-repeat window
+        as well, and the variant key must never reach it (see `variant_key`'s module docstring — a
+        colourway resurfacing after N weeks is churn working as designed).
+
+        `disliked_items` stores `[title, source]` pairs, so the stem is recomputed from the stored
+        title rather than persisted alongside it. That is deliberate: a stored stem would freeze the
+        vocabulary at the moment of the dislike, and an item rejected before a colourway word was
+        added to `COLOURWAY_TOKENS` would keep the old, weaker key forever.
+        """
+        from services.mart.harness.variant_key import variant_key, variant_keys
+
+        # The saved half is a list of product dicts, which is exactly `variant_keys`' contract
+        # (including its skip-the-unkeyable rule). The disliked half is `[title, source]` PAIRS,
+        # so it is rebuilt into the dict shape below rather than duplicating that rule here.
+        out: set[tuple[str, str]] = variant_keys(self.saved_collection)
+        for x in self.disliked_items:
+            if len(x) == 2 and x[0] and x[1]:
+                k = variant_key({"title": x[0], "source": x[1]})
+                if k[0] and k[1]:
+                    out.add(k)
+        return out
+
     def demote_keys(self) -> set[tuple[str, str]]:
         """The `(brand, garment)` families the user has rejected an item from — R3 Pass C (C5),
         Problem 6, under Marcus R1 DEMOTE semantics.
@@ -2754,6 +2815,10 @@ class Mart:
             # product without inheriting the neutral N-week window — looks are never windowed
             # (CD #229 D2), and by the time `excl` is merged above the two are indistinguishable.
             terminal_exclude=self._terminal_excludes(),
+            # R6 C2 — the VARIANT twin of the two exclusion channels above. Additive: `excl` and
+            # `terminal_exclude` are unchanged, and this set is consulted alongside them at the
+            # admit sites. It carries TERMINAL excludes only, never the neutral window.
+            exclude_variants=self._terminal_variant_excludes(),
             search_fn=self.search_fn,
             need_completer=self.need_completer,
             grade_completer=self.grade_completer,

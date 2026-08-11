@@ -639,7 +639,7 @@ def test_a_term_that_routes_nowhere_is_named_rather_than_bare_acknowledged():
     # banned by `eura_persona._PHRASE_SUPPRESSION_TAIL`. The PROPERTY is unchanged — the sentence
     # names the term and makes a claim about it — so only the wording moved.
     assert "act on" in got
-    assert got != "Got it, noted."
+    assert got != "I can't handle a request like that just yet."
 
 
 def test_the_miss_sentence_does_not_reveal_what_kind_of_thing_the_term_was():
@@ -658,7 +658,7 @@ def test_a_routed_term_keeps_its_carried_sentence():
 
 
 def test_a_message_with_no_terms_at_all_is_unchanged():
-    assert _feedback_reply([], []) == "Got it, noted."
+    assert _feedback_reply([], []) == "I can't handle a request like that just yet."
 
 
 # ---------------------------------------------------------------------------------------------
