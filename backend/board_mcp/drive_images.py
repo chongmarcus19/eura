@@ -18,6 +18,11 @@ This module works under EITHER. Under drive.file you see the app-uploaded set; r
 drive.readonly and the same code sees hand-seeded folders too, with no change here. list_folders()
 exists precisely so the failure is legible: if a folder you can see in the browser is missing from
 that listing, the scope is the reason, not the code.
+
+WRITING (board #696): save_file() puts TEXT artifacts — audit reports and the shared state manifest
+— into Drive on the same credential. It is here rather than in its own module because the auth, the
+folder resolution and the scope trap are all the same ones; a separate module would import all three
+from this one anyway.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from __future__ import annotations
 import io
 import os
 import time
+from pathlib import PurePosixPath
 from typing import Any
 
 _CACHE_TTL = 300  # seconds; a listing is cheap but not free, and calibration re-lists constantly
@@ -67,11 +73,15 @@ def _client():
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
 
-def list_folders() -> list[dict[str, str]]:
+def list_folders(svc: Any = None) -> list[dict[str, str]]:
     """Folders this credential can SEE. Under drive.file that is only app-created ones — which is the
     single most useful diagnostic here, because a folder visible in the browser but absent from this
-    list means the scope is too narrow, not that the folder is missing."""
-    svc = _client()
+    list means the scope is too narrow, not that the folder is missing.
+
+    `svc` lets a caller that already built a client hand it in. Every _client() call REFRESHES THE
+    TOKEN over the network, so a write that resolved its folder the naive way paid three round trips
+    to Google's token endpoint before it sent a byte of the file."""
+    svc = svc or _client()
     res = (
         svc.files()
         .list(
@@ -84,11 +94,16 @@ def list_folders() -> list[dict[str, str]]:
     return [{"id": f["id"], "name": f["name"]} for f in res.get("files", [])]
 
 
+def _looks_like_id(folder: str) -> bool:
+    """Drive ids are long and space-free; folder names people type are neither."""
+    return len(folder) > 25 and " " not in folder
+
+
 def resolve_folder(folder: str | None = None) -> str:
     """Folder id from: an explicit id, a folder NAME, or EURA_TEST_IMAGES_FOLDER_ID. Names are
     resolved so callers can say "Eura Test Images" without carrying an opaque id around."""
     folder = folder or os.getenv("EURA_TEST_IMAGES_FOLDER_ID") or "Eura Test Images"
-    if len(folder) > 25 and " " not in folder:
+    if _looks_like_id(folder):
         return folder  # already an id
     for f in list_folders():
         if f["name"].lower() == folder.lower():
@@ -116,6 +131,207 @@ def list_images(folder: str | None = None) -> list[dict[str, str]]:
     ]
     _cache[key] = (time.time(), out)
     return out
+
+
+_TEXT_MIMES = {
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".json": "application/json",
+    ".csv": "text/csv",
+    ".md": "text/markdown",
+    ".txt": "text/plain",
+}
+
+
+def _q(value: str) -> str:
+    """Escape a string literal for a Drive `q` query. A filename with an apostrophe in it would
+    otherwise terminate the literal early and the lookup would silently match nothing — which here
+    means silently writing a DUPLICATE instead of overwriting."""
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+
+def ensure_folder(folder: str, svc: Any = None) -> tuple[str, bool]:
+    """Folder id for a name or an id, CREATING the folder if that name is not already visible.
+
+    Returns (folder_id, created).
+
+    THE SCOPE TRAP AGAIN, and it bites differently on the write path: under drive.file a folder
+    somebody made BY HAND in the browser is invisible to this credential, so a name that already
+    exists in Drive still misses here and we create a SECOND folder with the same name. That is the
+    correct outcome for this tool — the app can only read back what it created, so writing into a
+    folder we cannot see would strand the file — but two same-named folders in the browser is a
+    confusing sight, which is why `created` comes back to the caller rather than staying silent.
+    """
+    if _looks_like_id(folder):
+        return folder, False  # an explicit id is taken at its word, same as resolve_folder
+    svc = svc or _client()
+    for f in list_folders(svc):
+        if f["name"].lower() == folder.lower():
+            return f["id"], False
+    made = (
+        svc.files()
+        .create(body={"name": folder, "mimeType": "application/vnd.google-apps.folder"}, fields="id")
+        .execute()
+    )
+    fid = made["id"]
+    # Link-readable, matching scripts/upload_test_images_to_drive.py: these files are OWNED by the
+    # mira account, so without this a founder signed in as themselves cannot open the report we just
+    # told them to go read. Only ever applied to a folder WE created — an existing folder's sharing
+    # is the founders' call, not a side effect of a save.
+    svc.permissions().create(fileId=fid, body={"type": "anyone", "role": "reader"}).execute()
+    return fid, True
+
+
+def save_file(filename: str, content: str, folder: str) -> dict[str, Any]:
+    """Write TEXT (HTML report, JSON state manifest) into a Drive folder, overwriting by name.
+
+    Overwrite is by NAME WITHIN THE FOLDER and is deliberate: Drive happily holds ten files called
+    audit_state.json in one folder, and a state manifest that forks into ten copies is worse than no
+    manifest at all. Reports carry a date in the name, so they accumulate; the manifest does not, so
+    it is replaced. Overwriting keeps the file id stable, so a link to a report stays a link.
+    """
+    from googleapiclient.http import MediaIoBaseUpload
+
+    name = filename.strip()
+    if not name:
+        raise ValueError("filename is required")
+    if "/" in name or "\\" in name:
+        raise ValueError(f"filename must be a bare filename, not a path: {filename!r}")
+
+    svc = _client()
+    fid, folder_created = ensure_folder(folder, svc)
+    mime = _TEXT_MIMES.get(PurePosixPath(name).suffix.lower(), "text/plain")
+    data = content.encode("utf-8")
+    media = MediaIoBaseUpload(io.BytesIO(data), mimetype=mime, resumable=False)
+
+    existing = (
+        svc.files()
+        .list(
+            q=f"'{_q(fid)}' in parents and name = '{_q(name)}' and trashed = false",
+            fields="files(id,name)",
+            orderBy="modifiedTime desc",
+            pageSize=10,
+        )
+        .execute()
+        .get("files", [])
+    )
+
+    if existing:
+        # Newest first, so a folder that somehow already holds duplicates gets the live one updated
+        # rather than an abandoned older copy. `duplicates` surfaces that state instead of hiding it.
+        f = svc.files().update(fileId=existing[0]["id"], media_body=media, fields="id,name,webViewLink").execute()
+        action = "overwrote"
+    else:
+        f = (
+            svc.files()
+            .create(body={"name": name, "parents": [fid]}, media_body=media, fields="id,name,webViewLink")
+            .execute()
+        )
+        action = "created"
+
+    return {
+        "action": action,
+        "id": f["id"],
+        "name": f.get("name", name),
+        "mime": mime,
+        "bytes": len(data),
+        "folder": folder,
+        "folder_id": fid,
+        "folder_created": folder_created,
+        "duplicates": len(existing) - 1 if existing else 0,
+        "link": f.get("webViewLink", ""),
+    }
+
+
+# Small on purpose. This content is returned THROUGH AN MCP TOOL RESULT and lands in a model's
+# context: 256KB of HTML is already ~60k tokens, and a megabyte would evict the conversation that
+# asked for it. The tool exists to read the STATE MANIFEST, which is small; a full report is meant
+# to be opened in a browser via its link, not inlined.
+_MAX_READ_BYTES = 256_000
+
+
+def read_file(filename: str, folder: str) -> dict[str, Any]:
+    """Read a TEXT file back out of a Drive folder by name. The other half of save_file().
+
+    NOT CACHED, deliberately, unlike the image reads above. The whole point of the manifest is that
+    two machines take turns writing it; a 5-minute cache would hand the second machine the state it
+    had before the first machine's run and quietly duplicate the work. A photo does not change once
+    uploaded — state does, and that is the difference.
+
+    A MISSING FILE IS NOT AN ERROR — `found: False` comes back, and so does a missing folder. First
+    run has no manifest yet, and the caller should not have to tell "nothing written yet" apart from
+    "Drive is broken" by parsing an exception string. Broken credentials still raise.
+    """
+    svc = _client()  # first, so a credentials failure raises instead of reading as "not found"
+
+    fid = folder if _looks_like_id(folder) else None
+    if fid is None:
+        match = [f for f in list_folders(svc) if f["name"].lower() == folder.lower()]
+        if not match:
+            return {
+                "found": False,
+                "reason": f"no folder named {folder!r} is visible to this credential",
+                "folder": folder,
+            }
+        fid = match[0]["id"]
+
+    files = (
+        svc.files()
+        .list(
+            q=f"'{_q(fid)}' in parents and name = '{_q(filename.strip())}' and trashed = false",
+            fields="files(id,name,mimeType,size,webViewLink)",
+            orderBy="modifiedTime desc",
+            pageSize=10,
+        )
+        .execute()
+        .get("files", [])
+    )
+    if not files:
+        return {"found": False, "reason": "no such file in that folder", "folder": folder, "folder_id": fid}
+
+    f = files[0]  # newest, matching save_file's overwrite target — read what a save would replace
+    meta = {
+        "found": True,
+        "id": f["id"],
+        "name": f["name"],
+        "mime": f.get("mimeType", ""),
+        "folder": folder,
+        "folder_id": fid,
+        "duplicates": len(files) - 1,
+        "link": f.get("webViewLink", ""),
+    }
+
+    size = int(f.get("size") or 0)
+    if size > _MAX_READ_BYTES:
+        # No silent truncation: half a JSON manifest parses as corruption, and half a report reads
+        # as a finished one. Report the size and hand back the link instead.
+        return {
+            **meta,
+            "content": "",
+            "bytes": size,
+            "oversize": True,
+            "reason": f"{size} bytes is over the {_MAX_READ_BYTES}-byte read cap — open `link` in a browser instead",
+        }
+
+    from googleapiclient.http import MediaIoBaseDownload
+
+    buf = io.BytesIO()
+    dl = MediaIoBaseDownload(buf, svc.files().get_media(fileId=f["id"]))
+    done = False
+    while not done:
+        _, done = dl.next_chunk()
+    raw = buf.getvalue()
+
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return {
+            **meta,
+            "content": "",
+            "bytes": len(raw),
+            "error": "not a UTF-8 text file — for photos use view_drive_images",
+        }
+    return {**meta, "content": text, "bytes": len(raw)}
 
 
 def fetch_image(file_id: str) -> bytes:

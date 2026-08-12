@@ -217,6 +217,63 @@ def list_drive_folders() -> list[str]:
 
 
 @mcp.tool()
+def save_to_drive(filename: str, content: str, folder: str) -> dict[str, Any]:
+    """WRITE a text file — an HTML report, a JSON state manifest — into a GOOGLE DRIVE folder
+    (board #696). The counterpart to the read tools above.
+
+    Exists because the coaching-audit skill runs from two different machines: state ("which photos
+    have been tested, how often, under which scenario") and the reports themselves have to live
+    somewhere both of us reach, and a local file is by definition not that.
+
+    filename: a bare filename, no path — e.g. "audit_2026-08-12.html" or "audit_state.json". The
+              extension picks the MIME type (html/json/csv/md/txt; anything else is text/plain), and
+              MIME is what decides whether Drive previews the report or offers to download it.
+    content:  the whole file body as a string. Written UTF-8.
+    folder:   Drive folder NAME ("Eura Coaching Audit") or id, same convention as list_drive_images.
+              CREATED IF MISSING, and a folder created here is made link-readable — the files are
+              owned by the mira account, so otherwise a founder signed in as themselves cannot open
+              the report. Sharing on a folder that already exists is left alone.
+
+    OVERWRITES BY NAME within that folder — same name in, same file id back out, so a link to a
+    report stays valid across a re-run and the state manifest cannot fork into ten copies. Give
+    reports a dated name if you want them to accumulate.
+
+    SCOPE CAVEAT, the one that produces the confusing outcome: under drive.file this credential
+    cannot see folders made BY HAND in the browser, so passing the name of a hand-made folder does
+    not write into it — it creates a second folder with the same name that only the app can see.
+    `folder_created: true` in the result when you expected false is that situation. Pass the folder
+    id, or let this tool own the folder from the start.
+    """
+    try:
+        from board_mcp.drive_images import save_file
+
+        return save_file(filename, content, folder)
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+@mcp.tool()
+def read_from_drive(filename: str, folder: str) -> dict[str, Any]:
+    """READ a text file back out of a GOOGLE DRIVE folder (board #696) — the state manifest the
+    audit skill wrote on its last run, or an earlier report. For PHOTOS use view_drive_images.
+
+    filename: the bare filename, e.g. "audit_state.json".
+    folder:   Drive folder NAME or id. Not created if missing — reading is not a reason to make one.
+
+    Returns {"found": true, "content": "...", ...}. A MISSING FILE OR FOLDER IS NOT AN ERROR: it
+    comes back as {"found": false, "reason": ...}, because on the first run there is legitimately no
+    manifest yet and that has to be tellable apart from Drive being down. Never cached — the manifest
+    is the thing the OTHER machine just changed, so a stale read is the one failure that matters.
+    """
+    try:
+        from board_mcp.drive_images import read_file
+
+        return read_file(filename, folder)
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+@mcp.tool()
 def view_drive_images(names: str | None = None, folder: str | None = None) -> list:
     """See outfit photos from GOOGLE DRIVE inline (board #516) — the shared, seedable library.
 
