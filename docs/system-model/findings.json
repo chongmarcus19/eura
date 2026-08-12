@@ -19,17 +19,17 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "distilled_sessions.items_worn is written and never read",
-      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at prompts/eura_coaching_fork.py:407, prompts/eura_coaching_system.py:1414. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at prompts/eura_coaching_fork.py:362, prompts/eura_coaching_system.py:1414. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "eura_mcp/profiles.py:383",
+        "eura_mcp/profiles.py:405",
         "services/memory/distillation_service.py:268",
-        "possible arg-read: prompts/eura_coaching_fork.py:407",
+        "possible arg-read: prompts/eura_coaching_fork.py:362",
         "possible arg-read: prompts/eura_coaching_system.py:1414"
       ],
       "subject": "distilled_sessions.items_worn",
       "candidate_only": true,
       "possible_arg_reads": [
-        "prompts/eura_coaching_fork.py:407",
+        "prompts/eura_coaching_fork.py:362",
         "prompts/eura_coaching_system.py:1414"
       ]
     },
@@ -84,19 +84,19 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "mart_events.product_id is written and never read",
-      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at services/mart/harness/feed.py:246, services/mart/harness/looks_resolver.py:203, services/mart/search_service.py:291 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by api; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at services/mart/harness/feed.py:416, services/mart/harness/looks_resolver.py:264, services/mart/search_service.py:286 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "api/routes/tracking.py:71",
-        "possible arg-read: services/mart/harness/feed.py:246",
-        "possible arg-read: services/mart/harness/looks_resolver.py:203",
-        "possible arg-read: services/mart/search_service.py:291"
+        "possible arg-read: services/mart/harness/feed.py:416",
+        "possible arg-read: services/mart/harness/looks_resolver.py:264",
+        "possible arg-read: services/mart/search_service.py:286"
       ],
       "subject": "mart_events.product_id",
       "candidate_only": true,
       "possible_arg_reads": [
-        "services/mart/harness/feed.py:246",
-        "services/mart/harness/looks_resolver.py:203",
-        "services/mart/search_service.py:291",
+        "services/mart/harness/feed.py:416",
+        "services/mart/harness/looks_resolver.py:264",
+        "services/mart/search_service.py:286",
         "services/mart_cache/pipeline.py:361",
         "services/shopify/feed_hook.py:54"
       ]
@@ -118,9 +118,9 @@
         "api/routes/bridge.py:127",
         "api/routes/color_analysis.py:89",
         "api/routes/hume.py:937",
-        "api/routes/mart.py:98",
-        "api/routes/mart.py:151",
-        "api/routes/mart.py:168"
+        "api/routes/mart.py:102",
+        "api/routes/mart.py:276",
+        "api/routes/mart.py:416"
       ]
     },
     {
@@ -129,7 +129,7 @@
       "title": "outfit_outcomes.notes is written and never read",
       "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/storage/closet_db.py:972"
+        "services/storage/closet_db.py:1015"
       ],
       "subject": "outfit_outcomes.notes",
       "candidate_only": true,
@@ -141,7 +141,7 @@
       "title": "outfit_outcomes.rejection_reason is written and never read",
       "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/storage/closet_db.py:1000"
+        "services/storage/closet_db.py:1043"
       ],
       "subject": "outfit_outcomes.rejection_reason",
       "candidate_only": true,
@@ -153,7 +153,7 @@
       "title": "outfits.preview_image is written and never read",
       "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in api + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/storage/closet_db.py:2176"
+        "services/storage/closet_db.py:2219"
       ],
       "subject": "outfits.preview_image",
       "candidate_only": true,
@@ -272,19 +272,19 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "style_signals.thumbnail is written and never read",
-      "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at methods/reverse_search.py:590, methods/reverse_search.py:649, services/mart/search_service.py:296. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by api; no production reader anywhere. It IS pulled into scope by a SELECT * in api and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at methods/reverse_search.py:590, methods/reverse_search.py:649, services/mart/search_service.py:291. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "api/models.py:1848",
         "possible arg-read: methods/reverse_search.py:590",
         "possible arg-read: methods/reverse_search.py:649",
-        "possible arg-read: services/mart/search_service.py:296"
+        "possible arg-read: services/mart/search_service.py:291"
       ],
       "subject": "style_signals.thumbnail",
       "candidate_only": true,
       "possible_arg_reads": [
         "methods/reverse_search.py:590",
         "methods/reverse_search.py:649",
-        "services/mart/search_service.py:296"
+        "services/mart/search_service.py:291"
       ]
     },
     {
@@ -386,9 +386,9 @@
         "api/routes/bridge.py:127",
         "api/routes/color_analysis.py:89",
         "api/routes/hume.py:937",
-        "api/routes/mart.py:98",
-        "api/routes/mart.py:151",
-        "api/routes/mart.py:168"
+        "api/routes/mart.py:102",
+        "api/routes/mart.py:276",
+        "api/routes/mart.py:416"
       ]
     },
     {
@@ -558,9 +558,9 @@
         "api/routes/bridge.py:127",
         "api/routes/color_analysis.py:89",
         "api/routes/hume.py:937",
-        "api/routes/mart.py:98",
-        "api/routes/mart.py:151",
-        "api/routes/mart.py:168"
+        "api/routes/mart.py:102",
+        "api/routes/mart.py:276",
+        "api/routes/mart.py:416"
       ]
     },
     {
@@ -593,7 +593,7 @@
         "services/compatibility.py:522",
         "services/compatibility.py:544",
         "services/compatibility.py:597",
-        "services/storage/closet_db.py:2555"
+        "services/storage/closet_db.py:2598"
       ],
       "subject": "item_compatibility.layer_a"
     },
@@ -606,7 +606,7 @@
         "services/compatibility.py:522",
         "services/compatibility.py:544",
         "services/compatibility.py:597",
-        "services/storage/closet_db.py:2555"
+        "services/storage/closet_db.py:2598"
       ],
       "subject": "item_compatibility.layer_b"
     },
@@ -616,8 +616,8 @@
       "title": "outfits.name is read but nothing writes it",
       "detail": "Read by storage; no production writer. Either it is always empty, or it is populated outside this codebase.",
       "evidence": [
-        "services/storage/closet_db.py:2242",
-        "services/storage/closet_db.py:2521"
+        "services/storage/closet_db.py:2285",
+        "services/storage/closet_db.py:2564"
       ],
       "subject": "outfits.name"
     },
@@ -644,8 +644,8 @@
     {
       "class": "derived-static",
       "severity": "orphan",
-      "title": "125 production functions are defined and never referenced",
-      "detail": "Concentrated in other (49), coaching (17), api (16), storage (15). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
+      "title": "124 production functions are defined and never referenced",
+      "detail": "Concentrated in other (49), api (16), coaching (16), storage (15). Most sit in the dormant generation / compatibility / visualization surfaces CLAUDE.md already marks as gated off, which is corroboration rather than news \u2014 but the list is the current one, not a remembered one.",
       "evidence": [
         "api/auth.py:183 get_current_user_optional",
         "api/models.py:351 get_user_with_style_dna",

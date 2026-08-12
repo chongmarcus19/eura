@@ -137,12 +137,14 @@ def test_an_impatient_second_message_joins_the_run_instead_of_failing(monkeypatc
     assert me.state.verdict == {"derived": {"disposition": "almost"}}
 
 
-def test_text_branch_is_gated_on_modality_and_the_flag():
-    """WIRING ASSERTION (not behaviour — board #497 flagged these greps as claiming more than they
-    check). The synchronous wait is TEXT-ONLY. Voice keeps its two-beat flow — it has a head-start and a
-    next beat, and making it wait would undo the whole latency campaign."""
+def test_text_branch_is_gated_on_modality():
+    """WIRING ASSERTION (not behaviour - board #497 flagged these greps as claiming more than they
+    check). The synchronous wait is TEXT-ONLY. Voice keeps its two-beat flow - it has a head-start and
+    a next beat, and making it wait would undo the whole latency campaign. The flag half of the gate
+    went with the flag (board #711)."""
     src = inspect.getsource(RatingHandlersMixin._rate_or_analyze_outfit)
-    assert 'self.modality == "text" and coaching_fork_enabled()' in src
+    assert '_text_fork = self.modality == "text"' in src
+    assert "coaching_fork_enabled" not in src
 
 
 def test_prod_scorer_runs_concurrently_not_serially():

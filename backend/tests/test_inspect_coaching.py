@@ -154,26 +154,16 @@ def test_two_personas_are_two_cache_entries(stub):
     assert stub.calls[0]["user_id"] != stub.calls[1]["user_id"]
 
 
-def test_used_fork_false_comes_back_rather_than_raising(stub):
-    """A silent tool is worse for debugging than a loud wrong one. The tool reports; the report
-    voids the row."""
-    stub.used_fork = False
-    stub.lines = ["a line built from an empty score_result"]
-
-    out = _coach()
-
-    assert out["used_fork"] is False
-    assert out["spoken"] == "a line built from an empty score_result"
-
-
 def test_the_narrator_falling_back_is_not_reported_as_coaching(stub):
-    """used_fork is set BEFORE the model call, so it stays true when the call fails. Without this
-    check the fallback line would be graded as a real (bad) coaching line."""
+    """The ONLY honesty bit left after board #711 deleted the flag and used_fork with it. A failed
+    model call returns the narrator fallback line, which reads like a real (bad) coaching line and
+    would be graded as one."""
     stub.lines = [FALLBACK]
 
     out = _coach()
 
-    assert out["narration_failed"] is True and out["used_fork"] is True
+    assert out["narration_failed"] is True
+    assert "used_fork" not in out, "one coaching path means no branch left to have taken wrongly"
 
 
 def test_a_real_line_is_not_flagged_as_a_fallback(stub):
@@ -195,24 +185,6 @@ def test_no_occasion_is_reported_as_unknown(stub):
 def test_the_utterance_handed_to_the_narrator_is_the_last_line(stub):
     _coach(said=["I have a meeting", "is this ok for work"])
     assert stub.calls[0]["user_input"] == "is this ok for work"
-
-
-def test_the_flag_being_off_is_refused_rather_than_answered(stub, monkeypatch):
-    """THE FAILURE THE FIRST LIVE RUN ACTUALLY PRODUCED. The five other stages call the reasoner
-    directly and never see this flag; coaching goes through the controller, which does. With it off
-    the narrator built a line from the empty score_result — "a 0 means I don't actually know what
-    you're wearing" — a fluent, confident sentence that is not coaching and would be graded as it.
-
-    Refusing costs an operator one env var. Answering costs a round its credibility."""
-    monkeypatch.delenv("EURA_REASONED_COACHING", raising=False)
-    monkeypatch.delenv("EURA_COACHING_FORK_ENABLED", raising=False)
-
-    out = _coach()
-
-    assert out["flag_off"] is True and out["used_fork"] is False
-    assert "spoken" not in out, "no line at all beats a line that cannot be trusted"
-    assert "EURA_REASONED_COACHING" in out["error"]
-    assert stub.calls == [], "and it must refuse BEFORE paying for a pipeline run"
 
 
 def test_the_tool_is_registered_and_returns_errors_as_data():

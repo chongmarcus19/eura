@@ -46,12 +46,17 @@ def test_fork_turn_never_falls_back_to_the_scored_template():
     assert text == FORK_READ_FAILED_LINE  # text has no later beat; it uses the path's own line
 
 
-def test_prod_turns_keep_their_template_fallback():
-    """The fix must not touch turns the fork never engaged on — that template is prod's behaviour."""
-    base = "You're at a solid 8 out of 10 — the jacket's working."
-    assert RatingHandlersMixin._rating_narration_fallback(_me(used_fork=False), base) == base
-    # ...including when the attribute was never set at all (older call paths / partial doubles).
-    assert RatingHandlersMixin._rating_narration_fallback(SimpleNamespace(), base) == base
+def test_every_failure_gets_an_honest_line_not_the_score_template():
+    """INVERTED BY BOARD #711, deliberately. There are no prod turns left, so base_response - which
+    leads with "X out of 10" over the prod scorer - is never the right answer. Every failure gets a
+    line that does not invent a read of an outfit nothing actually read."""
+    base = "You are at a solid 8 out of 10 - the jacket is working."
+    assert RatingHandlersMixin._rating_narration_fallback(_me(used_fork=False), base) != base
+    assert RatingHandlersMixin._rating_narration_fallback(SimpleNamespace(), base) != base
+    voice = RatingHandlersMixin._rating_narration_fallback(SimpleNamespace(modality="voice"), base)
+    text = RatingHandlersMixin._rating_narration_fallback(SimpleNamespace(modality="text"), base)
+    assert "another second" in voice and "out of 10" not in voice
+    assert "come through on my end" in text and "out of 10" not in text
 
 
 def test_voice_fallback_is_graceful_and_scoreless():
@@ -60,11 +65,12 @@ def test_voice_fallback_is_graceful_and_scoreless():
     assert len(out.split()) <= 14
 
 
-def test_both_fallback_sites_go_through_the_helper():
-    """There are two returns of base_response in the narrator — the empty-response guard and the
-    except. Fixing one and not the other would leave the invariant broken half the time."""
+def test_every_fallback_site_goes_through_the_helper():
+    """THREE returns now, not two (board #711): the empty-response guard, the except, and the new
+    no-verdict return that replaced the score-derived message. Fixing some and not others would leave
+    the invariant broken a fraction of the time."""
     src = inspect.getsource(RatingHandlersMixin._narrate_rating_coaching)
-    assert src.count("_rating_narration_fallback(base_response)") == 2
+    assert src.count("_rating_narration_fallback(base_response)") == 3
     assert "return base_response" not in src
 
 
@@ -106,11 +112,11 @@ def test_improvement_handler_consults_the_fork_before_the_prod_stash():
     assert src.index("_fork_improvement_answer") < src.index("self.state.last_rating")
 
 
-def test_fork_improvement_answer_is_gated_like_every_other_fork_surface():
+def test_improvement_answer_is_gated_on_the_verdict_like_every_other_reasoned_surface():
     src = inspect.getsource(SelectionHandlersMixin._fork_improvement_answer)
-    assert "fork_active(coaching_ctx)" in src
+    assert "verdict_present(coaching_ctx)" in src
     assert "_verdict_matches_frame(" in src
-    assert "return None" in src  # falls through to prod rather than inventing
+    assert "return None" in src  # declines rather than inventing
 
 
 def test_fork_improvement_answer_carries_the_held_read_and_the_no_invention_rule():

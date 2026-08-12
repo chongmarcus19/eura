@@ -166,18 +166,15 @@ def test_the_success_return_and_the_fallback_return_are_marked_differently():
     assert "False" in fallback_block
 
 
-def test_not_ready_and_fork_off_are_deliberately_not_marked():
-    """The two declines that must stay NULL. `not_ready` has no stored artifact to mark yet — the
-    verdict is still computing or absent — and `fork_off` is a steady state rather than an event, so
-    marking it would record a refusal nobody made."""
+def test_not_ready_is_deliberately_not_marked():
+    """The decline that must stay NULL: `not_ready` has no stored artifact to mark yet - the verdict
+    is still computing or absent. (`fork_off` was the other one and went with the flag, board #711.)"""
     import inspect
 
     src = inspect.getsource(rh.RatingHandlersMixin._has_fresh_fork_read)
-    off_line = src[src.index('"fork_off"') - 200 : src.index('"fork_off"')]
     not_ready_line = src[src.index('"not_ready"') - 200 : src.index('"not_ready"')]
-
-    assert "_mark_read_narrated" not in off_line
     assert "_mark_read_narrated" not in not_ready_line
+    assert '"fork_off"' not in src, "the flag is deleted; the decline reason must be gone with it"
     # ...while the three that ARE about this held verdict being unusable do get marked.
     for reason in ('"malformed"', '"frame_mismatch"', '"occasion_mismatch"'):
         window = src[src.index(reason) - 260 : src.index(reason)]

@@ -62,11 +62,6 @@ def test_a_fresh_fork_verdict_is_ready_without_any_prod_stash(monkeypatch):
     assert RatingHandlersMixin._has_fresh_fork_read(me, "date night", True) is True
 
 
-def test_flag_off_is_never_ready(monkeypatch):
-    monkeypatch.delenv("EURA_COACHING_FORK_ENABLED", raising=False)
-    assert RatingHandlersMixin._has_fresh_fork_read(_me(), "date night", True) is False
-
-
 def test_a_verdict_for_another_photo_is_not_ready(monkeypatch):
     """Same guard as the narrator (#484 Q1) — a gate that ignored photo identity would hand the
     delivery path a read of the previous outfit."""

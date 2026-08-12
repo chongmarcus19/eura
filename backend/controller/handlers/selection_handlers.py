@@ -42,13 +42,13 @@ class SelectionHandlersMixin:
         untouched (#438) — only the brain behind the answer changes.
         """
         try:
-            from prompts.eura_coaching_fork import fork_active
+            from prompts.eura_coaching_fork import verdict_present
             from prompts.reasoner_advisor import FOLLOW_UP_RULE, render_advisor_block
 
             from .rating_handlers import _verdict_matches_frame
 
             coaching_ctx = await self._build_coaching_context(user_input)
-            if not fork_active(coaching_ctx):
+            if not verdict_present(coaching_ctx):
                 return None
             frame_hash = self._frame_hash() if hasattr(self, "_frame_hash") else None
             if not _verdict_matches_frame(coaching_ctx.get("verdict_frame_hash"), frame_hash):

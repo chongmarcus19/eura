@@ -523,16 +523,6 @@ def test_opinion_hold_still_fires_with_the_flag_on_but_NO_verdict(monkeypatch):
     assert "OPINION HOLD:" in _prompt(_PUSHBACK_CTX)
 
 
-def test_the_flag_off_prompt_is_byte_identical_on_a_pushback_turn(monkeypatch):
-    """THE fork safety property, exercised on the context the gate actually touches. The existing
-    byte-identity tests cannot fail on this gate because OPINION HOLD never fires in their fixture;
-    a regression here would ship a prod-visible prompt change under a fork-only commit."""
-    for v in ("EURA_REASONED_COACHING", "EURA_COACHING_FORK_ENABLED"):
-        monkeypatch.delenv(v, raising=False)
-    baseline = _prompt(_PUSHBACK_CTX)
-    assert _prompt({**_PUSHBACK_CTX, "verdict": _A_VERDICT}) == baseline, "verdict must be inert with the flag off"
-
-
 # --- commit B: the advisor's new lines must not raise on malformed payloads ---------------
 
 

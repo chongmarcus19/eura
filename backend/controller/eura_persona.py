@@ -796,10 +796,14 @@ def get_system_prompt(
         # clone is a byte-copy at commit 1 so even the fork branch is currently identical to prod;
         # strip slices land on the clone AFTER the zero-strip reroute (Q3 inverted). The volatile
         # tails below are guarded IN PLACE via fork_strips_tail (empty registry at commit 1).
-        from prompts.eura_coaching_fork import build_coaching_prompt_fork, fork_active
+        from prompts.eura_coaching_fork import build_coaching_prompt_fork, verdict_present
         from prompts.eura_coaching_system import build_coaching_prompt
 
-        if fork_active(coaching_context):
+        # VERDICT-CONDITIONAL, NOT UNCONDITIONAL (board #712). The flag is gone but this branch is
+        # NOT: general_chat and fashion_question turns carry no verdict and must keep the normal
+        # prompt. Making this unconditional would route every conversational turn through the
+        # reasoned prompt — a far larger change than the routing deletion this PR is.
+        if verdict_present(coaching_context):
             prompt = build_coaching_prompt_fork(coaching_context)
         else:
             prompt = build_coaching_prompt(coaching_context)
@@ -937,9 +941,9 @@ def get_system_prompt(
         # Prod is untouched: with the flag off, fork_active is False and this fires exactly as today.
         _fork_reasoned = False
         try:
-            from prompts.eura_coaching_fork import fork_active
+            from prompts.eura_coaching_fork import verdict_present
 
-            _fork_reasoned = fork_active(coaching_context or {})
+            _fork_reasoned = verdict_present(coaching_context or {})
         except Exception:
             pass  # a broken import must never silently change prompt assembly
         if (

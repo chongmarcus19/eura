@@ -166,14 +166,6 @@ def test_guard_registry_names_resolve_to_real_constants():
 # --- The byte-identity safety property (CD Q1-safety: both cases) -------------------------
 
 
-def test_flag_off_verdict_present_is_byte_identical(monkeypatch):
-    """CASE B: flag OFF + verdict PRESENT must equal today's prompt (verdict is inert until strips)."""
-    monkeypatch.delenv("EURA_COACHING_FORK_ENABLED", raising=False)
-    baseline = _sysprompt(dict(_BASE_CTX))
-    with_verdict = _sysprompt({**_BASE_CTX, "verdict": _VERDICT})
-    assert with_verdict == baseline
-
-
 def test_flag_on_verdict_absent_is_byte_identical(monkeypatch):
     """CASE A: flag ON + verdict ABSENT must equal today's prompt (no verdict => full prompt)."""
     monkeypatch.delenv("EURA_COACHING_FORK_ENABLED", raising=False)
@@ -197,13 +189,13 @@ def _spy_fork(monkeypatch):
     return calls
 
 
-def test_fork_not_taken_flag_off_or_verdict_absent(monkeypatch):
+def test_reasoned_prompt_not_taken_without_a_verdict(monkeypatch):
+    """Board #711 deleted the flag; the VERDICT condition it was ANDed with survives. A turn with no
+    verdict - general_chat, fashion_question - must still render the normal prompt. The flag-off half
+    of this test went with the flag."""
     calls = _spy_fork(monkeypatch)
-    monkeypatch.delenv("EURA_COACHING_FORK_ENABLED", raising=False)
-    _sysprompt({**_BASE_CTX, "verdict": _VERDICT})  # flag off + verdict -> prod
-    monkeypatch.setenv("EURA_COACHING_FORK_ENABLED", "1")
-    _sysprompt(dict(_BASE_CTX))  # flag on + no verdict -> prod
-    assert calls == [], "fork branch engaged on a path that must stay on prod"
+    _sysprompt(dict(_BASE_CTX))  # no verdict -> normal prompt
+    assert calls == [], "reasoned prompt engaged on a turn carrying no verdict"
 
 
 def test_fork_taken_flag_on_and_verdict_present(monkeypatch):
@@ -218,13 +210,13 @@ def test_fork_taken_flag_on_and_verdict_present(monkeypatch):
     assert _STYLING_MARK in _sysprompt(dict(_BASE_CTX))  # the prod path keeps it too
 
 
-def test_fork_active_predicate(monkeypatch):
-    monkeypatch.setenv("EURA_COACHING_FORK_ENABLED", "1")
-    assert ecf.fork_active({"verdict": _VERDICT}) is True
-    assert ecf.fork_active({}) is False  # no verdict
-    assert ecf.fork_active({"verdict": None}) is False  # never a partial; None => prod
-    monkeypatch.delenv("EURA_COACHING_FORK_ENABLED", raising=False)
-    assert ecf.fork_active({"verdict": _VERDICT}) is False  # flag off
+def test_verdict_present_predicate(monkeypatch):
+    """The whole routing predicate now (board #711). It used to be half of fork_active, whose other
+    half was the flag."""
+    assert ecf.verdict_present({"verdict": _VERDICT}) is True
+    assert ecf.verdict_present({}) is False  # no verdict
+    assert ecf.verdict_present({"verdict": None}) is False  # never a partial; None => normal prompt
+    assert ecf.verdict_present(None) is False
 
 
 # --- Verdict lifetime on SessionState ----------------------------------------------------
@@ -292,32 +284,3 @@ def test_stripped_sections_registry_names_resolve_to_real_sections():
     split and any later whole-block strip."""
     for name in ecf.FORK_STRIPPED_SECTIONS:
         assert name in ecs._PROMPT_SECTIONS, f"declared drop-key {name!r} is not a real prod section"
-
-
-def test_the_flag_rename_cannot_ship_as_an_outage(monkeypatch):
-    """Board #505 renames the flag to EURA_REASONED_COACHING ("fork" describes a branch that is meant
-    to disappear). But the OLD name is what is set on the Railway deploy TODAY, and this flag being on
-    IS the product — so reading only the new name would have switched the reasoner off at the next
-    deploy, with nothing failing loudly to explain it.
-
-    Both names are honoured; the new one wins when both are set, so the old var can be deleted from
-    Railway after the new one lands, in either order, with no window where coaching goes dark.
-    """
-    from prompts.eura_coaching_fork import coaching_fork_enabled
-
-    monkeypatch.delenv("EURA_REASONED_COACHING", raising=False)
-    monkeypatch.delenv("EURA_COACHING_FORK_ENABLED", raising=False)
-    assert coaching_fork_enabled() is False
-
-    monkeypatch.setenv("EURA_COACHING_FORK_ENABLED", "1")  # today's prod
-    assert coaching_fork_enabled() is True
-
-    monkeypatch.setenv("EURA_REASONED_COACHING", "1")  # both set, mid-migration
-    assert coaching_fork_enabled() is True
-
-    monkeypatch.setenv("EURA_REASONED_COACHING", "0")  # the new name is authoritative
-    assert coaching_fork_enabled() is False
-
-    monkeypatch.delenv("EURA_COACHING_FORK_ENABLED")  # old var deleted, new one alone
-    monkeypatch.setenv("EURA_REASONED_COACHING", "1")
-    assert coaching_fork_enabled() is True

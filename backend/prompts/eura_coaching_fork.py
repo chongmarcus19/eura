@@ -11,12 +11,11 @@ Fork discipline (board #359/#381): a genuine prod hotfix to build_coaching_promp
 window gets applied TWICE (here + prod) and noted in the commit message; the drift test enforces
 that the clone stays a byte-copy of prod modulo the registry-declared strips (empty at commit 1).
 
-The route hook lives at controller/eura_persona.get_system_prompt (~:790): flag ON + verdict
-present -> build_coaching_prompt_fork; otherwise prod. Volatile eura_persona tails are guarded IN
-PLACE (fork_strips_tail), not cloned, because eura_persona.py is the actively-edited surface.
+The route hook lives at controller/eura_persona.get_system_prompt (~:790): verdict present ->
+build_coaching_prompt_fork; otherwise the normal prompt. (The flag that used to gate this too was
+deleted at #711.) Volatile eura_persona tails are guarded IN PLACE, not cloned, because
+eura_persona.py is the actively-edited surface.
 """
-
-import os
 
 from prompts.eura_coaching_system import (
     _CONDITIONAL_SECTIONS,
@@ -38,16 +37,14 @@ from prompts.eura_coaching_system import (
     strongest_meta,
 )
 
-# --- Fork activation + guard registry (board #381 Q1/Q4) -------------------------------
-# EURA_COACHING_FORK_ENABLED is a SEPARATE flag, default OFF, not coupled to any
-# reasoner/commerce/closet flag. Fork engages ONLY when the flag is on AND a verdict is
-# present in the coaching context (verdict-present, full stop -- #370). No verdict =>
-# today's prompt by construction (general_chat/fashion_q keep the full prompt).
-
-_TRUTHY = ("1", "true", "yes", "on")
+# --- Route predicate + guard registry (board #381 Q1/Q4, flag deleted at #711) ----------
+# The EURA_REASONED_COACHING flag is GONE: reasoned coaching is the coaching path. What survives
+# is the verdict condition -- reasoned rendering engages when a verdict is present in the coaching
+# context (verdict-present, full stop -- #370). No verdict => today's prompt by construction
+# (general_chat/fashion_q keep the full prompt), which is why that half was NOT deleted with the flag.
 
 # The SINGLE registry of eura_persona.py tail-constant names the fork strips when active.
-# Read by the guard (fork_strips_tail), iterated by the byte-identity test, indexed by
+# Iterated by the byte-identity test, indexed by
 # FORK_DRIFT.md. EMPTY at commit 1 (plumbing strips nothing); slice 2 adds _LAYERING_ADD,
 # _WEATHER_LAYER_16_1_* and _OCCUPATION_CALIBRATION here and wraps their append sites.
 FORK_STRIPPED_TAILS: set[str] = set()
@@ -135,59 +132,17 @@ FORK_REASON_REWRITES: dict[str, str] = {
 }
 
 
-def coaching_fork_enabled() -> bool:
-    """True iff reasoned coaching is on. Default OFF.
-
-    NAMING (board #505): "fork" retires as a name — it describes a branch that is meant to disappear,
-    and giving it a permanent noun would enshrine a distinction we are trying to erase. The flag is
-    EURA_REASONED_COACHING; the coaching path itself gets no new noun, because when this is permanent
-    there is nothing left to distinguish. The function keeps its name until Tier 2 (post-Aug-7), so
-    this change is env-var-only and touches no call site.
-
-    SCOPE: BOTH DOORS. This docstring used to say the text door always got the PROD brain, which was
-    true at the first flip (board #463 F7) and became FALSE at board #483/#488, when the text attach
-    was routed through receive_invocation_frame and the text rating turn began running the fork
-    synchronously. It sat here wrong long enough for a review to catch it (#497) — anyone auditing
-    flag scope was reading a lie about which surfaces the flag governs.
-
-    The two doors differ in SHAPE, not in whether the fork engages:
-      VOICE — two-beat. The reasoner is pre-warmed at frame arrival and the considered read is voiced
-        on a later beat; a failure just means the fork sits that beat out.
-      TEXT  — synchronous. The turn waits for the fork and answers once, complete; there is no later
-        beat and no fallback, so a failure is a failed turn that says so.
-    """
-    # BOTH NAMES ARE READ, AND THAT IS DELIBERATE (board #505 naming ruling).
-    #
-    # EURA_REASONED_COACHING is the name going forward: "fork" describes which BRANCH you are on,
-    # which stops being a meaningful thing to say the day this is permanent. But the OLD name is what
-    # is currently set on the Railway deploy, and this flag being ON is the whole product right now.
-    # Reading only the new name would have silently turned the reasoner off in prod at the next
-    # deploy — a rename that ships as an outage. So: new name wins if set, old name still works, and
-    # the old one can be deleted from Railway once the new one is in.
-    for var in ("EURA_REASONED_COACHING", "EURA_COACHING_FORK_ENABLED"):
-        val = os.getenv(var)
-        if val is not None:
-            return val.strip().lower() in _TRUTHY
-    return False
-
-
 def verdict_present(coaching_context: dict | None) -> bool:
     """True iff a complete verdict artifact is on the context. None (or missing) => False.
     A partial artifact never lands here: B failure yields None per the fail-loud precedent
-    (#381 Q2), so a truthy value is a complete artifact dict."""
+    (#381 Q2), so a truthy value is a complete artifact dict.
+
+    THE ONLY ROUTING PREDICATE LEFT (board #711). It used to be half of `fork_active`, whose other
+    half was the EURA_REASONED_COACHING flag — both are deleted. Reasoned coaching is the coaching
+    path now, so the only question a caller can still ask is whether a verdict EXISTS: a general-chat
+    or fashion-question turn legitimately has none and must render the normal prompt. That is why
+    this survived the deletion and the flag did not."""
     return bool((coaching_context or {}).get("verdict"))
-
-
-def fork_active(coaching_context: dict | None) -> bool:
-    """The route/guard predicate: flag on AND verdict present. When False the prod path and
-    all prod tails render unchanged -- the flag-off / verdict-absent byte-identity property."""
-    return coaching_fork_enabled() and verdict_present(coaching_context)
-
-
-def fork_strips_tail(name: str, coaching_context: dict | None) -> bool:
-    """True iff the fork should OMIT the eura_persona tail constant `name` on this turn.
-    Guards are commented with a ref to board #381 at their append sites (slice 2+)."""
-    return fork_active(coaching_context) and name in FORK_STRIPPED_TAILS
 
 
 def build_coaching_prompt_fork(context: dict, *, disable_knowledge_injection: bool = False) -> str:

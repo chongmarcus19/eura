@@ -149,34 +149,13 @@ async def _run_coaching(
     and analysis_mode, so CHANGED INPUTS ARE A NEW KEY AND A FRESH ANSWER — the cache pins only the
     case of an identical question in an identical run being given different words.
 
-    used_fork IS THE HONESTY BIT. _narrate_rating_coaching has two paths: the fork voices the
-    reasoner's verdict, and the prod path re-derives a line from score_result — which is passed
-    EMPTY here, i.e. score 0/10. The guard that selects them FAILS OPEN when the frame fingerprints
-    are unknown (rating_handlers._verdict_matches_frame), which is exactly why this harness seam
-    works — but fail-open is not a guarantee. A false here means the line did NOT come from the
-    layers displayed above it and the row is void, not a data point.
+    narration_failed IS THE HONESTY BIT, and after board #711 it is the ONLY one. used_fork and the
+    flag pre-flight are gone with the flag — there is one coaching path now, so there is nothing to
+    have taken the wrong branch. What remains possible is that the narration itself failed and the
+    narrator returned its fallback line, which reads like a real (bad) coaching line and would be
+    graded as one. That is what this flags, and a true still voids the row.
     """
     from eura_mcp.profiles import resolve_user_id
-    from prompts.eura_coaching_fork import coaching_fork_enabled
-
-    # PRE-FLIGHT, BEFORE SPENDING A PIPELINE RUN. The other five stages call the reasoner directly
-    # and never see this flag; coaching goes through the CONTROLLER, which does. With it off the
-    # narrator takes the prod path and writes a line from the EMPTY score_result this seam passes —
-    # "a 0 means I don't actually know what you're wearing" — which is a confident, fluent sentence
-    # that is not coaching and would be graded as coaching. Refusing loudly beats returning it.
-    if not coaching_fork_enabled():
-        return {
-            "stage": "COACHING — what the user actually hears",
-            "error": (
-                "EURA_REASONED_COACHING is not set in this process, so coaching would render the PROD "
-                "path from an empty score_result — a deflection line that reads like a real (bad) "
-                "coaching line. Set EURA_REASONED_COACHING=1 in backend/.env and restart the client. "
-                "Railway already runs it on under the older name EURA_COACHING_FORK_ENABLED."
-            ),
-            "used_fork": False,
-            "flag_off": True,
-            "one_sample": True,
-        }
 
     uid = resolve_user_id(user_id)
     utterance = (said[-1] if said else "") or ""
@@ -204,19 +183,16 @@ async def _run_coaching(
         occasion_known=bool(occasion),
     )
     spoken = (spoken or "").strip()
-    used_fork = bool(getattr(controller, "_last_narration_used_fork", False))
 
-    # DID THE NARRATION ACTUALLY HAPPEN? used_fork is set BEFORE the model call, so it stays true
-    # when the call fails and the narrator returns its fallback line — which reads like a real (bad)
-    # coaching line and would be graded as one. Asking the controller what its fallback WOULD be
-    # right now, rather than hardcoding the string, so this cannot drift from the real one.
+    # DID THE NARRATION ACTUALLY HAPPEN? A failed model call returns the narrator's fallback line,
+    # which reads like a real (bad) coaching line and would be graded as one. Asked of the controller
+    # rather than hardcoded, so it cannot drift from the real fallback.
     narration_failed = spoken == (controller._rating_narration_fallback("(template)") or "").strip()
 
     out = {
         "stage": "COACHING — what the user actually hears",
         "owns": "the spoken line; the only layer downstream of THE CALL that is persona-aware",
         "spoken": spoken,
-        "used_fork": used_fork,
         "narration_failed": narration_failed,
         "model": getattr(getattr(controller, "persona_llm", None), "model", None) or "unknown",
         "occasion_known": bool(occasion),

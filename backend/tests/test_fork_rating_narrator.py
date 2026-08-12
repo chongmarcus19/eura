@@ -156,10 +156,12 @@ def test_engages_after_r3_without_execution_score():
     assert _build_fork_rating_user_msg(v2, "x", "y", False, False) is None
 
 
-def test_narrator_gates_on_fork_active_and_is_additive():
-    """The narrator override is gated on fork_active and applied AFTER the prod user_msg is built,
-    so flag-off / verdict-absent leaves prod byte-identical."""
+def test_narrator_gates_on_verdict_present_and_has_no_score_path():
+    """Board #711: the narrator is no longer ADDITIVE over a prod message - the score-built user_msg
+    is deleted, so a turn with no voiceable verdict returns the honest failure line instead of
+    falling back to a score-derived read."""
     src = inspect.getsource(rh.RatingHandlersMixin._narrate_rating_coaching)
-    assert "fork_active(coaching_ctx)" in src
+    assert "verdict_present(coaching_ctx)" in src
     assert "_build_fork_rating_user_msg(" in src
-    assert "if _fork_msg:" in src
+    assert "if not _fork_msg:" in src
+    assert "score_result.get(" not in src, "the score-derived message must be gone"

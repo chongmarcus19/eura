@@ -761,16 +761,15 @@ class RatingHandlersMixin:
           - it was computed for the occasion THIS turn is asking about (F2).
         """
         try:
-            from prompts.eura_coaching_fork import coaching_fork_enabled
-
-            # Each decline says WHICH of the five it was. They are five different problems wearing
+            # Each decline says WHICH of the four it was. They are four different problems wearing
             # one return value: not_ready is the ~23s pipeline losing the race to the user's next
-            # beat (a LATENCY cost), while frame/occasion mismatch is a LOGIC cost and fork_off is
-            # neither. Collapsed into a bare False, "the fork didn't narrate" was untriageable from
-            # logs and we could not answer how often the considered read is actually reached — the
-            # same trap #497 called out ten lines down, where one line covered three situations.
-            if not coaching_fork_enabled():
-                return self._fork_ready(False, "fork_off")
+            # beat (a LATENCY cost), while frame/occasion mismatch is a LOGIC cost. Collapsed into a
+            # bare False, "the read didn't narrate" was untriageable from logs and we could not
+            # answer how often the considered read is actually reached — the same trap #497 called
+            # out ten lines down, where one line covered three situations.
+            #
+            # `fork_off` was a FIFTH reason and is gone with the flag (board #711). Nothing else
+            # collapses: the remaining four stay distinguishable for exactly the reason above.
             verdict = self.state.get_verdict()
             if not isinstance(verdict, dict):
                 return self._fork_ready(False, "not_ready", "verdict still computing or absent")
@@ -906,9 +905,7 @@ class RatingHandlersMixin:
         turn warms it the old way. Never raises: a prewarm miss must not cost the frame.
         """
         try:
-            from prompts.eura_coaching_fork import coaching_fork_enabled
-
-            if not coaching_fork_enabled() or not self.state.current_frame:
+            if not self.state.current_frame:
                 return
             try:
                 loop = asyncio.get_running_loop()
@@ -1231,11 +1228,9 @@ class RatingHandlersMixin:
                 # replays the stashed prod read. Re-warm here too (fire-and-forget; a run already in
                 # flight is JOINED rather than duplicated — board #497 R2) so the fork's considered
                 # read can land on a later beat. Frame is present here; the run reads current_frame.
-                from prompts.eura_coaching_fork import coaching_fork_enabled
-
                 _held = self.state.get_verdict()
                 _held_occ = ((_held or {}).get("subject") or {}).get("occasion")
-                if coaching_fork_enabled() and (_held is None or _held_occ != occasion):
+                if _held is None or _held_occ != occasion:
                     _weather = params.get("weather", self.state.context.get("weather", "mild"))
                     _rw = asyncio.create_task(self._fire_background_reasoner(occasion, user_input, _weather))
                     if hasattr(self, "_pending_bg_tasks"):
@@ -1290,8 +1285,6 @@ class RatingHandlersMixin:
                 # so the fork's considered read is ready by the user's next beat. Only when the fork is
                 # enabled (no point running a 3-call reasoner if the fork narrator won't voice it), and
                 # only once per frame (a fresh verdict already in hand means it ran on a prior beat).
-                from prompts.eura_coaching_fork import coaching_fork_enabled
-
                 # F2 (fable flag-ON review): the reasoner must be computed for the ACTUAL occasion. Pass
                 # the user-provided occasion, or None when it is unknown (run_ab then skips the situation
                 # call -> structural 'on'). (RE-)warm when there is no verdict yet OR the stale verdict was
@@ -1300,7 +1293,7 @@ class RatingHandlersMixin:
                 _reasoner_occasion = occasion if user_provided_occasion else None
                 _held_verdict = self.state.get_verdict()
                 _held_occasion = ((_held_verdict or {}).get("subject") or {}).get("occasion")
-                if coaching_fork_enabled() and (_held_verdict is None or _held_occasion != _reasoner_occasion):
+                if _held_verdict is None or _held_occasion != _reasoner_occasion:
                     reasoner_task = asyncio.create_task(
                         self._fire_background_reasoner(_reasoner_occasion, user_input, weather)
                     )
@@ -1340,9 +1333,7 @@ class RatingHandlersMixin:
             # until it is deleted, before Aug 7) — but it runs CONCURRENTLY with the reasoner rather
             # than ahead of it, so keeping the comparison costs the user nothing. The reasoner is the
             # long pole either way; this just stops the two long-ish calls being serial.
-            from prompts.eura_coaching_fork import coaching_fork_enabled
-
-            _text_fork = self.modality == "text" and coaching_fork_enabled()
+            _text_fork = self.modality == "text"
             if _text_fork:
                 _reasoner_occasion = occasion if user_provided_occasion else None
                 score_result, _verdict_ready = await asyncio.gather(
@@ -1473,10 +1464,6 @@ class RatingHandlersMixin:
         no verdict / not conditional / verdict computed for a different occasion / already asked this
         frame / no question to ask). None -> the caller proceeds with the normal read.
         """
-        from prompts.eura_coaching_fork import coaching_fork_enabled
-
-        if not coaching_fork_enabled():
-            return None
         verdict = self.state.get_verdict()
         if not isinstance(verdict, dict):
             return None
@@ -1633,16 +1620,6 @@ class RatingHandlersMixin:
         self._last_narration_used_fork = False
 
         try:
-            score = score_result.get("score", 0)
-            verdict = score_result.get("verdict") or score_result.get("reasoning") or ""
-            # Pick the single most important fix + the single most important strength
-            fix_obj = score_result.get("fix") or {}
-            fix_suggestion = fix_obj.get("suggestion") if isinstance(fix_obj, dict) else None
-            improvements = score_result.get("improvements") or []
-            top_fix = fix_suggestion or (improvements[0] if improvements else "")
-            strengths = score_result.get("strengths") or []
-            top_strength = strengths[0] if strengths else ""
-
             coaching_ctx = await self._build_coaching_context(user_input)
             system_msg = get_system_prompt(
                 "rating",
@@ -1651,79 +1628,55 @@ class RatingHandlersMixin:
                 coaching_context=coaching_ctx,
             )
 
-            if analysis_mode:
-                length_hint = (
-                    "2 short sentences, under 35 words total. NO numeric score. "
-                    "One thing that's working + ONE fix + one short reaction question."
-                )
-                score_line = f"(Internal score: {score}/10 — do NOT mention the number to the user.)"
-            else:
-                length_hint = (
-                    "1-2 short sentences, under 30 words total. Lead with the score "
-                    "('Solid 8.' / 'I'd give it a 7.'), one reason, one short reaction question."
-                )
-                score_line = f"The score to deliver: {score}/10."
-
-            # When the occasion is known, commit to the read. Don't ask qualifying
-            # questions about venue details the user didn't ask to be asked — they
-            # already told us what this is for.
-            if occasion_known:
-                length_hint += (
-                    " The user ALREADY told you the occasion — do NOT ask a qualifying "
-                    "question ('are you getting in the water', 'what time', 'indoors or outdoors'). "
-                    "Commit to the read. The reaction question at the end should be about the "
-                    "outfit (how's that sit, does that feel right), not about venue details."
-                )
-
-            user_msg = (
-                f'User said: "{user_input[:400]}"\n'
-                f"Occasion context: {occasion}\n\n"
-                f"Rating data to translate into Eura's voice:\n"
-                f"- {score_line}\n"
-                f"- Verdict: {verdict[:300]}\n"
-                f"- What's working: {top_strength[:200]}\n"
-                f"- The single most important fix: {top_fix[:200]}\n\n"
-                f"{length_hint}\n"
-                "STRICT RULES:\n"
-                "- Never output raw schema labels like 'formality_alignment' or 'silhouette_balance'.\n"
-                "- Never say 'what's working here' or 'the weak spot' — those are template leakage.\n"
-                "- Operate within the outfit's intent. If it's casual, don't recommend making it more formal "
-                "unless the occasion explicitly requires it.\n"
-                "- Respond as Eura, plain text, no preamble, no quotes."
-            )
-
-            # Slice 3A (board #383/#384/#388): on a FORK rating turn (flag on + verdict present) VOICE
-            # the reasoner's handed verdict/fix instead of re-selecting from score_result. Render-only.
-            # Falls back to the prod user_msg built above on flag-off / no-verdict / malformed verdict,
-            # so prod behaviour is byte-identical — the fork is the ONLY path this changes.
-            from prompts.eura_coaching_fork import fork_active
+            # THE ONLY MESSAGE (board #711). There used to be a prod message built from score_result
+            # here, with the reasoned message overwriting it when a verdict was present. The score
+            # message is deleted, so there is nothing to fall back TO — a turn without a voiceable
+            # verdict returns the honest failure line instead of a score-derived read.
+            #
+            # THIS IS WHAT THE TEXT DOOR ALREADY DID. See the no-verdict return ~250 lines up:
+            # "NO FALLBACK (#488): the fork is the product... would hide fork failures behind a
+            # plausible answer". #711 applies that existing decision to the voice door. Voice keeps
+            # its own wording, because on voice there is a next beat to recover on.
+            from prompts.eura_coaching_fork import verdict_present
 
             # FRAME IDENTITY (board #484 Q1): a verdict computed for a different PHOTO must not be
             # voiced for this one. The occasion guard inside the builder cannot see photo identity —
             # same occasion, different outfit reads as fresh to it.
             _frame_ok = _verdict_matches_frame(coaching_ctx.get("verdict_frame_hash"), self._frame_hash())
             if not _frame_ok:
-                logger.info("[REASONER_DIVERGENCE] fork skipped | reason=verdict_is_for_another_frame")
-            if _frame_ok and fork_active(coaching_ctx):
+                logger.info("[REASONER_DIVERGENCE] read skipped | reason=verdict_is_for_another_frame")
+
+            _fork_msg = None
+            if _frame_ok and verdict_present(coaching_ctx):
                 _fork_msg = _build_fork_rating_user_msg(
                     coaching_ctx.get("verdict"), user_input, occasion, analysis_mode, occasion_known
                 )
-                if _fork_msg:
-                    user_msg = _fork_msg
-                    self._last_narration_used_fork = True
-                    # F4 (board #463): MEASURE-ONLY. Record how often the fork's read disagrees with
-                    # prod's score-implied read for this frame, so the cross-beat-flip divergence rate
-                    # is knowable from logs before anyone adds latency to catch it (option iii).
-                    _div = _divergence_record(score_result, coaching_ctx.get("verdict"))
-                    if _div is not None:
-                        logger.info(
-                            "[REASONER_DIVERGENCE] diverged=%s | prod=%s(score=%s) | fork=%s | occasion=%r",
-                            _div["diverged"],
-                            _div["prod_disposition"],
-                            _div["prod_score"],
-                            _div["fork_disposition"],
-                            _div["occasion"],
-                        )
+
+            if not _fork_msg:
+                # No verdict, wrong frame, or a verdict the builder refused as malformed. All three
+                # mean the same thing to the user: there is no considered read to voice this turn.
+                logger.info("[REASONER_DIVERGENCE] no voiceable verdict | frame_ok=%s", _frame_ok)
+                _mark_read_narrated(coaching_ctx.get("verdict"), False, getattr(self, "_pending_bg_tasks", None))
+                return self._rating_narration_fallback(base_response)
+
+            user_msg = _fork_msg
+            self._last_narration_used_fork = True
+
+            # F4 (board #463): MEASURE-ONLY, and it OUTLIVES the routing deletion on purpose. The
+            # scorer is still computed upstream until PR #2, so this keeps measuring how often the
+            # reasoned read disagrees with the score-implied one — the diagnostic surface that has to
+            # stay alive ACROSS this change, so a spoken-quality shift after it can be attributed to
+            # routing rather than guessed at. It goes with the scorer, not with the flag.
+            _div = _divergence_record(score_result, coaching_ctx.get("verdict"))
+            if _div is not None:
+                logger.info(
+                    "[REASONER_DIVERGENCE] diverged=%s | prod=%s(score=%s) | fork=%s | occasion=%r",
+                    _div["diverged"],
+                    _div["prod_disposition"],
+                    _div["prod_score"],
+                    _div["fork_disposition"],
+                    _div["occasion"],
+                )
 
             result = await self.persona_llm.analyze_with_text_async(
                 prompt=user_msg,
@@ -1767,8 +1720,14 @@ class RatingHandlersMixin:
         that path uses; voice gets a scoreless graceful line, because on voice a silent beat is worse
         than an honest one and there IS a next beat to recover on. Prod turns are untouched.
         """
-        if not getattr(self, "_last_narration_used_fork", False):
-            return base_response
+        # BOARD #711: the `not used_fork -> base_response` branch is gone with the flag. base_response
+        # is format_rating_response over the PROD scorer and leads with "X out of 10"; returning it
+        # was only ever correct on a prod turn, and there are no prod turns now. Every failure —
+        # no verdict, wrong frame, malformed verdict, a narration call that failed — lands here and
+        # gets an honest line rather than a score-derived read of an outfit nothing actually read.
+        #
+        # base_response stays on the signature: it is still passed by three call sites and still
+        # rendered upstream, and removing it belongs with the scorer in PR #2, not here.
         if getattr(self, "modality", "voice") == "text":
             return FORK_READ_FAILED_LINE
         return "Give me another second on that one — my read didn't come together."

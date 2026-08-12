@@ -572,12 +572,12 @@ class ChatHandlersMixin:
         what it is today. Never raises: a follow-up must not die on a malformed artifact.
         """
         try:
-            from prompts.eura_coaching_fork import fork_active
+            from prompts.eura_coaching_fork import verdict_present
             from prompts.reasoner_advisor import render_followup_context
 
             from .rating_handlers import _verdict_matches_frame
 
-            if not fork_active(coaching_ctx):
+            if not verdict_present(coaching_ctx):
                 return ""
             ctx = coaching_ctx or {}
             frame_hash = self._frame_hash() if hasattr(self, "_frame_hash") else None

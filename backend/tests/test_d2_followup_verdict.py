@@ -55,9 +55,9 @@ def test_held_read_reaches_a_followup_turn(monkeypatch):
     assert FOLLOW_UP_RULE in out
 
 
-def test_flag_off_injects_nothing(monkeypatch):
-    monkeypatch.delenv("EURA_COACHING_FORK_ENABLED", raising=False)
-    assert ChatHandlersMixin._fork_followup_context(_me(), _ctx()) == ""
+def test_no_verdict_injects_nothing(monkeypatch):
+    """Board #711: the flag is gone, the verdict condition is not. No verdict, nothing injected."""
+    assert ChatHandlersMixin._fork_followup_context(_me(), {}) == ""
 
 
 def test_no_verdict_injects_nothing(monkeypatch):

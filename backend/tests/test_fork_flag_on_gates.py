@@ -335,14 +335,15 @@ def test_both_proactive_hint_sites_are_fork_guarded():
 
 
 # --- F4 re-fire: the deep-read cache-hit path re-warms the reasoner ----------------------------
-def test_deep_read_cache_hit_rewarms_reasoner_when_fork_on():
+def test_deep_read_cache_hit_rewarms_reasoner():
+    """A failed first prewarm must still let the considered read engage on a later beat. The flag
+    half of this assertion went with the flag (board #711); the re-warm is now unconditional."""
     import inspect
 
     src = inspect.getsource(RatingHandlersMixin._rate_or_analyze_outfit)
-    # isolate the cache-hit branch that returns the stashed prod narration
     hit = src.split("Deep-read cache hit")[1].split("_narrate_from_stashed_rating")[0]
-    assert "coaching_fork_enabled()" in hit  # only re-warms when the fork is on
-    assert "_fire_background_reasoner" in hit  # ...so a failed first prewarm still lets the fork engage
+    assert "_fire_background_reasoner" in hit
+    assert "coaching_fork_enabled" not in hit, "the flag is deleted; this branch must not gate on it"
 
 
 # --- F6 behavioral: the real stashed-rating call site honours the fork-voiced flag -------------

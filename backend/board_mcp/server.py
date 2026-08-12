@@ -547,12 +547,12 @@ async def inspect_coaching(
     the spoken line. Same photo, two personas, two clearly different lines is the direct evidence for
     the product claim. Two lines that read the same is a finding.
 
-    READ THESE THREE FIELDS BEFORE THE LINE:
-      used_fork        false means the line did NOT come from the layers above it — it was built
-                       from an empty score_result on the prod path. VOID THE ROW; it is a failed run,
-                       not a data point.
+    READ THESE TWO FIELDS BEFORE THE LINE:
       narration_failed true means the model call fell through to the narrator's fallback line, which
                        reads like a real (bad) coaching line and would otherwise be graded as one.
+                       VOID THE ROW; it is a failed run, not a data point. Since board #711 this is
+                       the only such signal — used_fork went with the flag, because there is one
+                       coaching path now and no wrong branch left to take.
       one_sample       always true. The line is ONE sample from a stochastic call — treat similarity
                        between two personas' lines as advisory, never as a hard flag.
 

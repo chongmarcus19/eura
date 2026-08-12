@@ -59,21 +59,22 @@ def test_prewarm_passes_none_when_occasion_unstated(monkeypatch):
     assert seen["occasion"] is None  # unstated -> None; the rating turn re-warms if an occasion arrives
 
 
-def test_prewarm_skips_when_fork_off(monkeypatch):
-    monkeypatch.delenv("EURA_COACHING_FORK_ENABLED", raising=False)
+def test_prewarm_skips_without_a_frame():
+    """The flag half of this gate went with the flag (board #711). The frame half is the one that was
+    always load-bearing: there is nothing to pre-read without a photo."""
     called = {"n": 0}
 
     async def fake_fire(*a):
         called["n"] += 1
 
-    me = _me(fire=fake_fire)
+    me = _me(frame=None, fire=fake_fire)
 
     async def run():
         RatingHandlersMixin.prewarm_reasoner_from_frame(me)
         await asyncio.sleep(0)
 
     asyncio.run(run())
-    assert called["n"] == 0 and me._pending_bg_tasks == []  # flag off -> no prewarm
+    assert called["n"] == 0 and me._pending_bg_tasks == []
 
 
 def test_prewarm_noop_without_running_loop(monkeypatch):

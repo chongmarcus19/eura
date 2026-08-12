@@ -64,9 +64,10 @@ def _run_gate(me, occasion="a night out", occasion_known=True):
 
 
 # --- guard exits: defer-and-ask must NOT fire -------------------------------------------------
-def test_gate_skips_when_fork_off(monkeypatch):
-    monkeypatch.delenv("EURA_COACHING_FORK_ENABLED", raising=False)
-    assert _run_gate(_gate_self(verdict=_verdict())) is None
+def test_gate_skips_without_a_verdict():
+    """The flag half of this gate went with the flag (board #711); no-verdict is the condition that
+    was always doing the work - there is no conditional read to defer on."""
+    assert _run_gate(_gate_self(verdict=None)) is None
 
 
 def test_gate_skips_when_no_verdict(monkeypatch):
