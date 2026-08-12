@@ -524,6 +524,54 @@ async def inspect_call(
         return _inspect_err(e)
 
 
+@mcp.tool()
+async def inspect_coaching(
+    image: str,
+    user_id: str,
+    occasion: str | None = None,
+    weather: str | None = None,
+    said: str | None = None,
+    analysis_mode: bool = False,
+    model: str | None = None,
+    folder: str | None = None,
+) -> dict[str, Any]:
+    """COACHING — the sentence the user actually hears (board #700). The sixth stage.
+
+    Read off the SAME cached run as the other five, so the line and the CALL displayed above it came
+    from one pipeline run rather than two that were asked the same question.
+
+    WHY THIS ONE MATTERS MOST: THE CALL is persona-invariant by construction — two opposite taste
+    identities return the same yes/almost/no. THE TASTE differentiates and then that differentiation
+    vanishes before anything the user would hear. Coaching is rendered through a controller built for
+    a specific user_id, so it is the ONLY stage that can show whether taste survives all the way into
+    the spoken line. Same photo, two personas, two clearly different lines is the direct evidence for
+    the product claim. Two lines that read the same is a finding.
+
+    READ THESE THREE FIELDS BEFORE THE LINE:
+      used_fork        false means the line did NOT come from the layers above it — it was built
+                       from an empty score_result on the prod path. VOID THE ROW; it is a failed run,
+                       not a data point.
+      narration_failed true means the model call fell through to the narrator's fallback line, which
+                       reads like a real (bad) coaching line and would otherwise be graded as one.
+      one_sample       always true. The line is ONE sample from a stochastic call — treat similarity
+                       between two personas' lines as advisory, never as a hard flag.
+
+    The line is CACHED per (run, utterance, analysis_mode), so a regenerated report shows the same
+    line. Changed inputs are a new key and a fresh answer — the cache pins only the case of an
+    identical question in an identical run being given different words.
+
+    analysis_mode: defaults to False, the voice coaching path the audit grades. True is the
+                   score-led variant ("Solid 8.") and is not what the report is about.
+    """
+    try:
+        from board_mcp.pipeline_inspect import _run_coaching, load_image
+
+        lines = [ln.strip() for ln in (said or "").splitlines() if ln.strip()]
+        return await _run_coaching(load_image(image, folder), user_id, occasion, weather, lines, analysis_mode, model)
+    except Exception as e:
+        return _inspect_err(e)
+
+
 def main() -> None:
     mcp.run()
 

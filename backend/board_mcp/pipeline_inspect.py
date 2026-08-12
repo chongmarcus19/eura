@@ -79,6 +79,12 @@ async def _run_ab(
         provenance="camera",
         occasion=occasion,
         weather=weather,
+        # THE CURRENT TURN (board #700 ruling 1). Inspect used to leave this unset while prod and
+        # scripts/coach_one both fill it, so every stage below was reading a subject PRODUCTION NEVER
+        # USES — and a report that certifies a pipeline which is not the shipping one is not a
+        # cheaper report, it is a report about something else. `said` is one turn per line, so the
+        # LAST line is the utterance and the whole list stays as the conversation behind it.
+        utterance=(said[-1] if said else None),
         raw_ref=RawRef(),
         situational_context=list(said or ()),
     )
@@ -118,6 +124,108 @@ async def _run_full(
     )
     _art_cache[key] = (time.time(), art)
     return art
+
+
+_coach_cache: dict[tuple, tuple[float, Any]] = {}
+
+
+async def _run_coaching(
+    image: bytes,
+    user_id: str,
+    occasion: str | None,
+    weather: str | None,
+    said: list[str] | None,
+    analysis_mode: bool = False,
+    verdict_model: str | None = None,
+    fit_model: str | None = None,
+) -> dict[str, Any]:
+    """...and finally the SPOKEN LINE, off the same artifact the other five stages are read from.
+
+    THE LINE IS CACHED, and that is a v1 requirement rather than an optimisation (board #700 ruling
+    2). Unlike THE CALL, coaching is a SECOND LLM CALL — not arithmetic over the artifact — so two
+    inspections of one cached run can return different words. A regenerated report would show the
+    spoken line move while every layer above it stayed put: the same species of lie as showing a
+    line built from a different run, one layer lower. Keyed on the _run_full key plus the utterance
+    and analysis_mode, so CHANGED INPUTS ARE A NEW KEY AND A FRESH ANSWER — the cache pins only the
+    case of an identical question in an identical run being given different words.
+
+    used_fork IS THE HONESTY BIT. _narrate_rating_coaching has two paths: the fork voices the
+    reasoner's verdict, and the prod path re-derives a line from score_result — which is passed
+    EMPTY here, i.e. score 0/10. The guard that selects them FAILS OPEN when the frame fingerprints
+    are unknown (rating_handlers._verdict_matches_frame), which is exactly why this harness seam
+    works — but fail-open is not a guarantee. A false here means the line did NOT come from the
+    layers displayed above it and the row is void, not a data point.
+    """
+    from eura_mcp.profiles import resolve_user_id
+    from prompts.eura_coaching_fork import coaching_fork_enabled
+
+    # PRE-FLIGHT, BEFORE SPENDING A PIPELINE RUN. The other five stages call the reasoner directly
+    # and never see this flag; coaching goes through the CONTROLLER, which does. With it off the
+    # narrator takes the prod path and writes a line from the EMPTY score_result this seam passes —
+    # "a 0 means I don't actually know what you're wearing" — which is a confident, fluent sentence
+    # that is not coaching and would be graded as coaching. Refusing loudly beats returning it.
+    if not coaching_fork_enabled():
+        return {
+            "stage": "COACHING — what the user actually hears",
+            "error": (
+                "EURA_REASONED_COACHING is not set in this process, so coaching would render the PROD "
+                "path from an empty score_result — a deflection line that reads like a real (bad) "
+                "coaching line. Set EURA_REASONED_COACHING=1 in backend/.env and restart the client. "
+                "Railway already runs it on under the older name EURA_COACHING_FORK_ENABLED."
+            ),
+            "used_fork": False,
+            "flag_off": True,
+            "one_sample": True,
+        }
+
+    uid = resolve_user_id(user_id)
+    utterance = (said[-1] if said else "") or ""
+    key = (hash(image), uid, occasion, weather, tuple(said or ()), verdict_model, fit_model, utterance, analysis_mode)
+    hit = _coach_cache.get(key)
+    if hit and time.time() - hit[0] < _CACHE_TTL:
+        return {**hit[1], "cache": "hit"}
+
+    from controller.mira_controller import MiraController
+    from services.reasoner import artifact_to_dict
+
+    art = await _run_full(image, uid, occasion, weather, said, verdict_model, fit_model)
+
+    # The coach_one path (scripts/coach_one.py), unchanged — a bare controller with the artifact
+    # handed in through the one seam that exists for it. No FSM position, no session row, no
+    # conversation history. rating_handlers.py is CRITICAL and is CALLED here, never edited.
+    controller = MiraController(user_id=uid, modality="voice")
+    controller.state.set_verdict(artifact_to_dict(art))
+    spoken = await controller._narrate_rating_coaching(
+        base_response="(template)",
+        score_result={},
+        user_input=utterance,
+        analysis_mode=analysis_mode,
+        occasion=occasion or "casual",
+        occasion_known=bool(occasion),
+    )
+    spoken = (spoken or "").strip()
+    used_fork = bool(getattr(controller, "_last_narration_used_fork", False))
+
+    # DID THE NARRATION ACTUALLY HAPPEN? used_fork is set BEFORE the model call, so it stays true
+    # when the call fails and the narrator returns its fallback line — which reads like a real (bad)
+    # coaching line and would be graded as one. Asking the controller what its fallback WOULD be
+    # right now, rather than hardcoding the string, so this cannot drift from the real one.
+    narration_failed = spoken == (controller._rating_narration_fallback("(template)") or "").strip()
+
+    out = {
+        "stage": "COACHING — what the user actually hears",
+        "owns": "the spoken line; the only layer downstream of THE CALL that is persona-aware",
+        "spoken": spoken,
+        "used_fork": used_fork,
+        "narration_failed": narration_failed,
+        "model": getattr(getattr(controller, "persona_llm", None), "model", None) or "unknown",
+        "occasion_known": bool(occasion),
+        "analysis_mode": analysis_mode,
+        "one_sample": True,
+        "cache": "fresh",
+    }
+    _coach_cache[key] = (time.time(), out)
+    return out
 
 
 def _phase_ms(art, phase: str) -> str:
