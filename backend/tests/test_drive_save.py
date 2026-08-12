@@ -453,3 +453,74 @@ def test_utf8_content_round_trips(drive, monkeypatch):
 
     assert _body_bytes(drive.created[0]["media_body"]).decode("utf-8") == text
     assert out["bytes"] == len(text.encode("utf-8")) and out["mime"] == "text/markdown"
+
+
+# --------------------------------------------------------------------------- #
+# listing carries the per-file link (board #719)                               #
+# --------------------------------------------------------------------------- #
+def test_listing_carries_the_id_and_a_view_link(drive, monkeypatch):
+    """A report card titled with a filename cannot link to the photo without its id. Asking Drive
+    for webViewLink means nobody hand-builds drive.google.com/file/d/{id}/view."""
+    monkeypatch.setattr(drive_images, "resolve_folder", lambda folder=None: "fold-1")
+    drive_images._cache.clear()
+    drive.list_result = [
+        {
+            "id": "img-1",
+            "name": "a.jpg",
+            "mimeType": "image/jpeg",
+            "modifiedTime": "2026-08-07T10:00:00Z",
+            "webViewLink": "https://drive.google.com/file/d/img-1/view",
+        },
+    ]
+
+    out = drive_images.list_images("Eura Visual QA (pipeline)")
+
+    assert out[0]["id"] == "img-1"
+    assert out[0]["link"] == "https://drive.google.com/file/d/img-1/view"
+    fields = next(kw["fields"] for name, kw in drive.calls if name == "list")
+    assert "webViewLink" in fields
+    assert "webContentLink" not in fields, "that is the DOWNLOAD url; a report click should preview"
+
+
+def test_a_file_without_a_link_degrades_to_empty_rather_than_raising(drive, monkeypatch):
+    monkeypatch.setattr(drive_images, "resolve_folder", lambda folder=None: "fold-1")
+    drive_images._cache.clear()
+    drive.list_result = [{"id": "i", "name": "a.jpg", "mimeType": "image/jpeg", "modifiedTime": "2026-08-07T10:00:00Z"}]
+
+    assert drive_images.list_images("f")[0]["link"] == ""
+
+
+def test_the_listing_tool_returns_rows_not_strings(drive, monkeypatch):
+    """SHAPE CHANGE, stated plainly: this tool used to return "name  (date)" strings. A filename with
+    no id cannot become a link, which is the whole ask at #719."""
+    from board_mcp import server as s
+
+    monkeypatch.setattr(drive_images, "resolve_folder", lambda folder=None: "fold-1")
+    drive_images._cache.clear()
+    drive.list_result = [
+        {
+            "id": "img-1",
+            "name": "a.jpg",
+            "mimeType": "image/jpeg",
+            "modifiedTime": "2026-08-07T10:00:00Z",
+            "webViewLink": "https://drive.google.com/file/d/img-1/view",
+        },
+    ]
+
+    rows = s.list_drive_images("f")
+
+    assert rows == [
+        {"name": "a.jpg", "modified": "2026-08-07", "id": "img-1", "link": "https://drive.google.com/file/d/img-1/view"}
+    ]
+
+
+def test_the_listing_tool_reports_drive_failure_as_a_row(drive, monkeypatch):
+    """The error shape has to change with the return type — a bare string in a list of dicts would
+    make the caller's `row["name"]` throw on the failure path."""
+    from board_mcp import server as s
+
+    def _boom(folder=None):
+        raise drive_images.DriveUnavailable("missing Drive credentials")
+
+    monkeypatch.setattr(drive_images, "list_images", _boom)
+    assert "error" in s.list_drive_images("f")[0]

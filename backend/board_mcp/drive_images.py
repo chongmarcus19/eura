@@ -125,9 +125,23 @@ def list_images(folder: str | None = None) -> list[dict[str, str]]:
     svc = _client()
     fid = resolve_folder(folder)
     q = f"'{fid}' in parents and trashed=false and (" + " or ".join(f"mimeType='{m}'" for m in _IMG_MIMES) + ")"
-    res = svc.files().list(q=q, fields="files(id,name,mimeType,modifiedTime)", orderBy="modifiedTime desc").execute()
+    # webViewLink is Drive's OWN canonical view URL — the one its web UI opens a file with — so the
+    # caller never constructs drive.google.com/file/d/{id}/view by hand and never has to know that
+    # shape. Deliberately NOT webContentLink, which is the DOWNLOAD url: clicking a photo in an audit
+    # report should preview it, not put a jpg in your downloads folder (board #719).
+    res = (
+        svc.files()
+        .list(q=q, fields="files(id,name,mimeType,modifiedTime,webViewLink)", orderBy="modifiedTime desc")
+        .execute()
+    )
     out = [
-        {"id": f["id"], "name": f["name"], "mime": f["mimeType"], "modified": f.get("modifiedTime", "")}
+        {
+            "id": f["id"],
+            "name": f["name"],
+            "mime": f["mimeType"],
+            "modified": f.get("modifiedTime", ""),
+            "link": f.get("webViewLink", ""),
+        }
         for f in res.get("files", [])
     ]
     _cache[key] = (time.time(), out)

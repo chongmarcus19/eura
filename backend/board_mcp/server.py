@@ -178,7 +178,7 @@ def view_test_images(names: str | None = None, folder: str | None = None) -> lis
 
 
 @mcp.tool()
-def list_drive_images(folder: str | None = None) -> list[str]:
+def list_drive_images(folder: str | None = None) -> list[dict[str, str]]:
     """List outfit photos in a GOOGLE DRIVE folder (board #516) — the SHARED library.
 
     The point of Drive over the local set: any machine can seed it. Marcus or CD drops photos into
@@ -187,16 +187,23 @@ def list_drive_images(folder: str | None = None) -> list[str]:
 
     folder: a Drive folder NAME ("Eura Test Images") or id. Defaults to EURA_TEST_IMAGES_FOLDER_ID,
             else "Eura Test Images". Call with no argument first to see what is there.
+
+    Returns one dict per photo: {name, modified, id, link}. `link` is Drive's own view URL, so a
+    report can make each filename a link to THAT photo (board #719) — landing a reviewer in a folder
+    view to hunt 83 filenames is a worse experience than not linking at all.
     """
     try:
         from board_mcp.drive_images import list_images
 
         imgs = list_images(folder)
     except Exception as e:
-        return [f"drive unavailable: {e}"]
+        return [{"error": f"drive unavailable: {e}"}]
     if not imgs:
-        return ["(folder is empty — or the scope cannot see its contents)"]
-    return [f"{i['name']}  ({i['modified'][:10]})" for i in imgs]
+        return [{"error": "folder is empty — or the scope cannot see its contents"}]
+    return [
+        {"name": i["name"], "modified": (i.get("modified") or "")[:10], "id": i["id"], "link": i.get("link", "")}
+        for i in imgs
+    ]
 
 
 @mcp.tool()
