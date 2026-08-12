@@ -1644,3 +1644,58 @@ def test_low_credibility_demoted_never_dropped_on_feed():
     assert any(p is shein for p in legit)  # low_credibility survives the legitimacy floor
     # grade_junk telemetry buckets the new tier explicitly (Pass A Stage-1 fix).
     assert grader.grade_junk([shein, clean]).detail["low_credibility_count"] == 1
+
+
+# --- BGX: the open requery routes through `_call_search` --------------------------------------
+
+
+def _requery_probe():
+    """A search_fn that records the FULL call shape. The gated call (brands truthy) returns
+    nothing, so the open requery always fires."""
+    calls: list = []
+
+    def _fn(query, brands, max_results, start, max_price=None, **kw):
+        calls.append({"brands": brands, "kwargs": dict(kw)})
+        if brands:
+            return []
+        return [_raw("o1", "Clean White Sneaker", "Reebok", "$80.00", "reebok.com", "https://reebok.com/o1")]
+
+    return _fn, calls
+
+
+def test_requery_keeps_the_five_argument_call_for_a_plain_search_fn():
+    """THE FROZEN-FIXTURE GUARANTEE, asserted rather than reasoned. Routing the requery through
+    `_call_search` (BGX) must not start passing kwargs to a search_fn that never advertised them —
+    every frozen fixture, recorded fake and test double has the five-argument signature. The open
+    requery must also still be UNGATED: brands=None is the whole point of the call."""
+    fn, calls = _requery_probe()
+    run_spec_through_engine(_thin_spec(), "brand_gate_filtered", fn, counters={})
+    assert len(calls) == 2, "gated call then open requery"
+    assert calls[1]["brands"] is None
+    assert calls[1]["kwargs"] == {}, f"a plain search_fn must get no extra kwargs: {calls[1]['kwargs']}"
+
+
+def test_requery_carries_the_need_category_to_an_engine_that_advertises_it():
+    """The BGX fix. Under the hybrid engine `search_fn` IS the retriever, and the requery used to
+    reach it with no category at all — so `taxonomy_ids_for(None)` was empty, `_tier2` bailed
+    before calling, and the widening pull could never touch ungated Shopify. It jumped straight to
+    the open web, which inverts the ratified waterfall."""
+    fn, calls = _requery_probe()
+    fn.accepts_need_category = True
+    fn.accepts_widening = True
+    run_spec_through_engine(_thin_spec(), "brand_gate_filtered", fn, counters={})
+    assert calls[1]["brands"] is None
+    # `max_price` binds to the probe's own named parameter, so **kwargs holds only the two
+    # opt-in fields — which is exactly what this asserts.
+    assert calls[1]["kwargs"] == {"need_category": "streetwear_sneakers", "widening": True}
+
+
+def test_requery_omits_widening_for_a_category_aware_engine_that_does_not_take_it():
+    """Two independent opt-ins. A retriever migrated for `need_category` but not for `widening`
+    must still get the category — one combined flag would make a half-migrated seam silently drop
+    the field that already worked."""
+    fn, calls = _requery_probe()
+    fn.accepts_need_category = True
+    run_spec_through_engine(_thin_spec(), "brand_gate_filtered", fn, counters={})
+    assert "widening" not in calls[1]["kwargs"]
+    assert calls[1]["kwargs"]["need_category"] == "streetwear_sneakers"

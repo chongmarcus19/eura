@@ -109,3 +109,41 @@ def test_engine_constants_are_distinct():
 
 def test_product_fields_contract_has_no_duplicates():
     assert len(PRODUCT_FIELDS) == len(set(PRODUCT_FIELDS))
+
+
+# --- BGX: the `widening` opt-in --------------------------------------------------------------
+
+
+def test_widening_is_absorbed_and_not_forwarded_to_serpapi(monkeypatch, fake_serp):
+    """SerpApiRetriever has no `widening` parameter and must never be handed one. The seam
+    absorbs the kwarg on its behalf — same shape as `need_category` above — so no retriever
+    signature and none of the hand-rolled retriever fakes in the suite have to change."""
+    monkeypatch.setattr("utils.config.EURA_RETRIEVAL_ENGINE", "serpapi")
+    rows = factory.get_search_fn()("waxed jacket", None, 5, 0, widening=True, need_category="outerwear")
+    assert "widening" not in fake_serp[0]
+    assert rows, "absorbing the flag must not swallow the results"
+
+
+def test_the_seam_always_advertises_widening(monkeypatch, fake_serp):
+    """`engine._call_search` asks the CLOSURE, not the retriever. The closure can always take the
+    kwarg and decides for itself whether to forward it — advertising conditionally would push the
+    retriever's capability up into the engine, which is the coupling this seam exists to prevent."""
+    monkeypatch.setattr("utils.config.EURA_RETRIEVAL_ENGINE", "serpapi")
+    assert getattr(factory.get_search_fn(), "accepts_widening", False) is True
+
+
+def test_widening_is_forwarded_when_the_retriever_advertises_it(monkeypatch):
+    """And the other half: a retriever carrying `accepts_widening` DOES receive the flag."""
+    seen = {}
+
+    class _R:
+        name = ENGINE_CATALOG
+        accepts_widening = True
+
+        def search(self, query, brands, max_results, start, max_price=None, *, need_category=None, widening=False):
+            seen["widening"] = widening
+            return []
+
+    monkeypatch.setattr(factory, "get_retriever", lambda **_kw: _R())
+    factory.get_search_fn()("trousers", None, 5, 0, widening=True, need_category="trousers")
+    assert seen == {"widening": True}

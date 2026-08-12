@@ -135,3 +135,92 @@ def test_malformed_graph_does_not_break_retrieval():
             raise RuntimeError("graph on fire")
 
     assert resolve_shop_gids(["sunspel"], _Broken()) == ([], [])
+
+
+# --- the vocabulary the router is actually handed (BGX Step 0 §1) --------------------------------
+#
+# Every test above this line feeds SLUGS, which is why a name/slug mismatch could ship green for
+# twelve consecutive validation drops. `engine._call_search` expands the gate's slug list to
+# DISPLAY NAMES before the search call, so these are the strings the router really receives.
+
+
+class _RealisticGraph:
+    """A fake with `BrandGraph`'s resolution, not just its dict. Mirrors `get_brand`: direct slug,
+    then normalized slug, then the alias index over full_name + authored aliases."""
+
+    def __init__(self, brands):
+        self.brands = brands
+        self.aliases = {}
+        for slug, rec in brands.items():
+            for cand in [rec.get("full_name", ""), *(rec.get("aliases") or [])]:
+                norm = str(cand).strip().lower().replace("-", " ").replace("_", " ")
+                if norm:
+                    self.aliases[norm] = slug
+
+    def get_brand(self, slug):
+        direct = self.brands.get(str(slug).strip().lower())
+        if direct is not None:
+            return direct
+        norm = str(slug).strip().lower().replace("-", " ").replace("_", " ")
+        return self.brands.get(self.aliases.get(norm, ""), None)
+
+
+@pytest.fixture
+def named_graph():
+    return _RealisticGraph(
+        {
+            "taylor_stitch": {"shopify_gid": "gid://shopify/Shop/1", "full_name": "Taylor Stitch"},
+            "bape": {"shopify_gid": "gid://shopify/Shop/2", "full_name": "A Bathing Ape", "aliases": ["bape"]},
+            "arcteryx": {
+                "shopify_gid": ARCTERYX,
+                "full_name": "Arc'teryx",
+                "seller_class": "excluded",
+            },
+        }
+    )
+
+
+def test_display_names_route_to_catalog(named_graph):
+    """THE REGRESSION. `_search_brand_names` sends "Taylor Stitch", the graph is keyed
+    `taylor_stitch`, and the old exact-dict lookup resolved nothing — so every need took Branch A
+    with reason `no_catalog_brand` and tier 1 served zero."""
+    decision = route(["Taylor Stitch", "A Bathing Ape"], "tees", graph=named_graph)
+    assert decision.engine == CATALOG
+    assert decision.reason == "catalog"
+    assert len(decision.shop_gids) == 2
+
+
+def test_exclusion_still_holds_when_the_brand_arrives_by_display_name(named_graph):
+    """The seller_class hole must not reopen through the resolution path — an excluded brand is
+    excluded however it is spelled."""
+    gids, resolved = resolve_shop_gids(["Arc'teryx"], named_graph)
+    assert gids == []
+    assert resolved == []
+
+
+def test_a_brands_only_graph_still_resolves(graph):
+    """BACK-COMPAT, asserted rather than assumed. Five fakes in this suite expose `.brands` and no
+    `get_brand`; without the getattr fallback they would resolve nothing and pass anyway."""
+    assert not hasattr(graph, "get_brand")
+    gids, resolved = resolve_shop_gids(["sunspel"], graph)
+    assert gids == [SUNSPEL]
+    assert resolved == ["sunspel"]
+
+
+def test_end_to_end_the_real_graph_routes_what_the_engine_actually_sends():
+    """The two modules together, against the live brand_graph.jsonl — the seam neither module's
+    own tests cover. Asserted as "at least one routable" rather than on a named brand, so editing
+    a GID in the curated file cannot make this flaky."""
+    from services.fashion.brand_graph import get_brand_graph
+    from services.mart.harness.engine import _search_brand_names
+
+    g = get_brand_graph()
+    slugs = [s for s, r in g.brands.items() if str(r.get("shopify_gid") or "").strip()][:4]
+    if not slugs:  # a graph with no migrated rows is a valid state — nothing to assert
+        pytest.skip("no shopify_gid rows in the graph")
+
+    sent = _search_brand_names(slugs)
+    assert sent != slugs, "expected display names, not slugs — the premise of this test"
+    decision = route(sent, "tees", graph=g)
+    assert decision.engine == CATALOG
+    assert decision.shop_gids

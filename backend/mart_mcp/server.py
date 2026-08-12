@@ -1087,6 +1087,12 @@ def _short_line(r: dict[str, Any]) -> str:
             f"guard drops {int(cat.get('tier2_guard_drops') or 0)} of {int(cat.get('tier2_products') or 0)} products",
             f"fallback {cat.get('fallback_rate_pct')}%",
         ]
+        # BGX — the open requery's own read, rendered BEFORE `why` so the footnote stays last.
+        # Sparse by construction (see `_catalog_delta`): present only when widening actually
+        # fired, because a permanent zero here is indistinguishable from a mechanism that was
+        # never triggered — the same rule the `why` block below is built on.
+        if cat.get("widening"):
+            shown.append("widening {" + ", ".join(f"{k} {v}" for k, v in sorted(cat["widening"].items())) + "}")
         # R5 Pass A (CD board id 7). WHY the numbers above are what they are. Sparse by
         # construction — see `_catalog_delta`. Rendered last so the always-on counters keep their
         # fixed reading order and this reads as the footnote it is.
@@ -1380,6 +1386,46 @@ def _adjacency_resolution_line(r: dict[str, Any]) -> str:
     return " · <span class='adjres'>adjacency: " + _html.escape(" | ".join(bits) + tail) + "</span>"
 
 
+def _catalog_tier_line(r: dict[str, Any]) -> str:
+    """BGX: which tier served each NEED, by category.
+
+    THE GAP THIS CLOSES. `CatalogRetriever.stats` is a flat process-level Counter and
+    `_catalog_delta` reduces it to drop-level scalars, so the catalog block can say "t2 2 of 7
+    needs" and nothing on the page can say WHICH two. Three board posts asked for the
+    per-category read and every one of them had to be answered by inferring the category from a
+    shipped product's brand — which only works when that product survived the caps, and could name
+    one of Marcus's two broadened needs and not the other.
+
+    Reads: `tiers: boots t2 (pool 1:1 2:4) | outerwear t1 | watches serpapi`
+
+    POOL SPLIT ONLY WHEN IT IS MIXED. Under Branch B one need's pool holds Catalog survivors plus
+    a tier-2 or SerpAPI extension, and that is the state worth seeing — it is the difference
+    between "tier 1 could not serve this" and "tier 1 served it thinly and something topped it
+    up". A single-tier pool adds nothing over `served_tier`, so it is suppressed.
+
+    Render-only. Same markup discipline as `_toward_resolution_line`: appended inside the existing
+    `$summary` slot, no new `string.Template` key, values escaped."""
+    import html as _html  # module-local elsewhere in this file; keep the convention
+
+    per_need = ((r.get("standalone_diag") or {}).get("per_need")) or r.get("per_need") or []
+    bits = []
+    for pn in per_need:
+        # PRESENCE, not truthiness. A run recorded before this field existed has no key at all,
+        # and rendering those needs as "serpapi" would state a measurement never taken.
+        if "served_tier" not in pn and not pn.get("pool_tiers"):
+            continue
+        cat = str(pn.get("category") or pn.get("need") or "?")
+        served = pn.get("served_tier")
+        label = f"{cat} {'t' + served if served in ('1', '2') else (served or 'unserved')}"
+        pool = pn.get("pool_tiers") or {}
+        if sum(1 for v in pool.values() if v) > 1:
+            label += " (pool " + " ".join(f"{k}:{v}" for k, v in pool.items() if v) + ")"
+        bits.append(label)
+    if not bits:
+        return ""
+    return " · <span class='short'>tiers: " + " | ".join(_html.escape(b) for b in bits) + "</span>"
+
+
 def _toward_resolution_line(r: dict[str, Any]) -> str:
     """R3 Pass G: how each POSITIVE direction resolved, in the persona summary.
 
@@ -1544,7 +1590,7 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
             # R3 Pass C (C1): markup, appended OUTSIDE the escape above. `_blend_stat_line` stays
             # plain text because it carries user-derived rejection terms; `_short_line` escapes its
             # own values and returns a `.short` span.
-            f"{_short_line(r)}{_look_selection_line(r)}{_toward_resolution_line(r)}"
+            f"{_short_line(r)}{_catalog_tier_line(r)}{_look_selection_line(r)}{_toward_resolution_line(r)}"
             f"{_adjacency_resolution_line(r)}{_register_line(r)}"
         )
         personas.append(

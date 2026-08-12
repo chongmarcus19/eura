@@ -69,8 +69,15 @@ def get_search_fn(*, timeout: float | None = None, max_retries: int | None = Non
     keyword-only `max_price`, so every existing caller is unaffected. `need_category` is
     accepted as an optional kwarg for callers that know it (the feed does) and ignored by
     callers that do not (the harness fixtures do not).
+
+    `widening` (BGX) is forwarded to the retriever only when the retriever ADVERTISES it, the
+    same opt-in shape `engine._call_search` uses one layer up. SerpApiRetriever has no use for
+    it and — more to the point — the five hand-rolled retriever fakes in the test suite expose
+    a fixed `search` signature, so forwarding unconditionally would TypeError in exactly the
+    places router.py's `_graph_row` note warns about.
     """
     retriever = get_retriever(timeout=timeout, max_retries=max_retries)
+    _retriever_takes_widening = bool(getattr(retriever, "accepts_widening", False))
 
     def _search(
         query: str,
@@ -80,13 +87,23 @@ def get_search_fn(*, timeout: float | None = None, max_retries: int | None = Non
         max_price: float | None = None,
         *,
         need_category: str | None = None,
+        widening: bool = False,
         **_ignored: Any,
     ) -> list[dict[str, Any]]:
-        return retriever.search(query, brands, max_results, start, max_price=max_price, need_category=need_category)
+        extra: dict[str, Any] = {"widening": True} if (widening and _retriever_takes_widening) else {}
+        return retriever.search(
+            query, brands, max_results, start, max_price=max_price, need_category=need_category, **extra
+        )
 
     _search.engine_name = retriever.name  # type: ignore[attr-defined]
     # Opt-in marker read by `engine._call_search`. Only search_fns carrying this get the
     # `need_category` kwarg — every frozen fixture and test double has the five-argument
     # signature and would TypeError on it.
     _search.accepts_need_category = True  # type: ignore[attr-defined]
+    # Advertised from the SEAM, not from the retriever, and unconditionally: `_call_search` asks
+    # this closure whether it can take the kwarg, and it always can — the closure absorbs it and
+    # decides for itself whether the retriever underneath wants it. A conditional attribute here
+    # would push the retriever's capability up into the engine, which is the coupling the seam
+    # exists to prevent.
+    _search.accepts_widening = True  # type: ignore[attr-defined]
     return _search

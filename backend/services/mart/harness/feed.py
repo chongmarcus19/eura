@@ -204,6 +204,28 @@ def _catalog_delta(before: dict[str, int] | None) -> dict[str, Any] | None:
         "tier2_products": d.get("tier2_products", 0),
         "tier2_guard_drops": d.get("tier2_guard_drops", 0),
         "fallback_rate_pct": round(100.0 * (needs - served) / needs, 1),
+        # BGX — the OPEN REQUERY's own line, kept OUT of `why` and out of every counter above.
+        # A widening pull is a second call inside a need, so it is neither a need nor a fallback
+        # reason; folding it into either would corrupt the two numbers this block exists to
+        # report. Sparse for the same reason `why` is: widening fired 0 of 7 on both BGX
+        # validation drops, and a permanent zero row would read as a mechanism that ran and
+        # found nothing rather than one that was never triggered.
+        **(
+            {
+                "widening": {
+                    k[len("widening_") :]: d.get(k, 0)
+                    for k in (
+                        "widening_calls",
+                        "widening_served_tier2",
+                        "widening_served_serpapi",
+                        "widening_tier2_skipped_unmapped",
+                    )
+                    if d.get(k, 0)
+                }
+            }
+            if d.get("widening_calls", 0)
+            else {}
+        ),
         # R5 Pass A (CD board id 7) — WHY A ZERO HAPPENED, not just that it did. CD's slice read
         # `tier2 calls 0` on every drop and the block could not say which of four things caused it:
         # the taxonomy gate, a tier-2 transport failure, a tier-1 transport failure (which returns
@@ -413,7 +435,28 @@ def _flat(p: dict[str, Any]) -> dict[str, Any]:
         "engine": p.get("engine") or "",
         "seller_domain": p.get("seller_domain") or "",
         "need_category": p.get("need_category"),
+        # BGX — WHICH CATALOG TIER SERVED THIS ROW. 1 gated, 2 ungated, None for SerpAPI. The
+        # FOURTH field to cross this boundary for exactly the reason the note above gives: the
+        # stamp has ridden Product since R5 Pass E and `to_dict` has carried it, but this dict
+        # names a fixed field list and drops everything else — so three board posts running, the
+        # tier was present on every row in memory and absent from every report on disk.
+        "catalog_tier": p.get("catalog_tier"),
     }
+
+
+def _tier_label(p: dict[str, Any] | None) -> str | None:
+    """A row's served tier as the report speaks it: "1", "2", or "serpapi".
+
+    None for no row at all (a need that shipped nothing), which is distinct from "serpapi" —
+    the same present-versus-zero rule the coverage block is built on. A row that came back with
+    no stamp reads `serpapi` because that is what an unstamped row IS: both engines emit
+    `catalog_tier` (base.PRODUCT_FIELDS) and SerpAPI's is explicitly None."""
+    # `is None`, not falsiness. An empty dict is a degenerate ROW, not the absence of one, and
+    # `not p` would report it as "did not serve" — the one distinction this function exists for.
+    if p is None:
+        return None
+    tier = p.get("catalog_tier")
+    return str(int(tier)) if tier in (1, 2) else "serpapi"
 
 
 async def build_feed(
@@ -546,6 +589,25 @@ async def build_feed(
             "audience_age",  # R4 Pass A (8c)
         )
         floors = {k: counters[k]["dropped"] for k in _stages if counters.get(k, {}).get("dropped")}
+        # BGX — PER-NEED TIER ATTRIBUTION. The retrieval counters are a flat process-level Counter
+        # (`CatalogRetriever.stats`) and `_catalog_delta` reduces them to drop-level scalars, so
+        # for three board posts running nothing could say WHICH category broadened to tier 2 or
+        # WHICH one fell to the open web — the exact per-category input the authoring ruling
+        # needs. The stamp was on every product the whole time; nothing summarised it per need.
+        #
+        # BOTH numbers, because one cannot stand in for the other. `served_tier` is what SHIPPED
+        # (the top pick's tier), `pool_tiers` is what the need had to CHOOSE from. Under Branch B
+        # a single need's pool is mixed — Catalog survivors plus a tier-2 or SerpAPI extension —
+        # so collapsing to the winner's tier would report a broadened need as a clean tier-1 one.
+        #
+        # Bounded on purpose: a scalar and a three-key int dict. `per_need` rides `standalone_diag`
+        # into `Mart.state["ledger"]["feed"]` and prod persists that to `users.mart_state`, so this
+        # follows the same rule as the `diagnostics` block below — cheap scalars unconditionally,
+        # nothing unbounded. That is also why it is NOT gated on `diagnostics`: production is
+        # exactly where a per-category tier read is worth having, and it costs three ints.
+        pool_tiers: dict[str, int] = {"1": 0, "2": 0, "serpapi": 0}
+        for _p in res["products"]:
+            pool_tiers[_tier_label(_p) or "serpapi"] += 1
         # CD Pass D (D0) — instrument before optimizing. A per-stage DROP COUNT tells you a slot
         # lost an item; it can't tell you the baggy trouser survived and the straight one didn't.
         # The engine already ranks the full candidate list and `_rotate_picks` throws away
@@ -592,6 +654,11 @@ async def build_feed(
                 # shipping short, and nothing on the report could previously say so.
                 "candidates_considered": rot_stats["considered"],
                 "candidates_excluded": rot_stats["excluded"],
+                # BGX. `served_tier` is absent (not "serpapi") on a need that shipped nothing —
+                # key presence separates "did not serve" from "served off the open web", the same
+                # rule the coverage block states.
+                **({"served_tier": _tier_label(picks[0])} if picks else {}),
+                "pool_tiers": pool_tiers,
                 "serp_calls": counters.get("search_calls", 0),
                 "fired_queries": [q.get("query") for q in fired],
                 "ceiling": gate.get("budget_ceiling"),

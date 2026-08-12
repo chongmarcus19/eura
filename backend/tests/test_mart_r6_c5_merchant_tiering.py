@@ -289,3 +289,46 @@ def test_patagonia_worn_wear_is_not_tiered_here():
 def test_a_patagonia_product_is_untouched_by_that_absence():
     """And the phrase must not leak into matching Patagonia itself."""
     assert classify_source("Patagonia", "", "", "Better Sweater Fleece Jacket") == "ok"
+
+
+# ---------------------------------------------------------------------------
+# BGX Step 0 — the blank BRAND, after the merchant sweep failed to hold it
+# ---------------------------------------------------------------------------
+
+
+def test_pro_club_is_caught_from_a_merchant_that_is_not_on_the_list():
+    """THE POINT OF A BRAND-LEVEL ENTRY. C5 tiered three of the four storefronts serving Pro Club
+    on disk; the blanks kept shipping from "BROTHERS", which is not one of them. Each new merchant
+    is a new row, and the brand is one row for all of them."""
+    assert (
+        classify_source("BROTHERS", "", "Pro Club", "Pro Club Men's Heavyweight 13oz Crew Neck Fleece Pullover")
+        == "low_credibility"
+    )
+
+
+def test_brooks_brothers_survives_the_pro_club_entry():
+    """THE NAME NOT ADDED, PINNED. "brothers" was the obvious merchant to tier and it hits
+    "Brooks Brothers Men's Braided Cotton Belt" through the whole-word matcher — on a tier that
+    DROPS, that deletes Brooks Brothers from every feed. If a future sweep adds it, this fails."""
+    assert (
+        classify_source("Brooks Brothers", "", "Brooks Brothers", "Brooks Brothers Men's Braided Cotton Belt") == "ok"
+    )
+
+
+def test_gildan_is_caught_by_brand_not_only_by_its_merchant():
+    """On disk Gildan arrived via Aviva Wholesale, which was already tiered — so this changes
+    nothing measured and everything prospective: the merchant catch does not survive a new
+    storefront."""
+    assert (
+        classify_source("Some New Blank Shop", "", "Gildan", "18000 Gildan Heavy Blend Adult Crewneck Sweatshirt")
+        == "low_credibility"
+    )
+
+
+def test_hanes_is_source_only_because_hanes_owns_champion():
+    """A CORPORATE COLLISION, NOT A LINGUISTIC ONE. `champion` carries a routable shop GID, so the
+    tier-1 fix on this branch makes it a Catalog-served brand — and a NAME-set "hanes" would drop
+    any licensed title that names the parent. Source-only tiers the blank merchant and leaves the
+    graph brand alone."""
+    assert classify_source("Champion", "", "Champion", "Champion Powerblend Fleece Hoodie by Hanes") == "ok"
+    assert classify_source("Hanes", "", "", "") == "low_credibility"

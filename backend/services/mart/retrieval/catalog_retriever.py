@@ -37,6 +37,10 @@ class CatalogRetriever:
     """
 
     name = ENGINE_CATALOG
+    # Read by `factory.get_search_fn` (which in turn is asked by `engine._call_search`). Absence
+    # means "do not pass me the flag", which is how SerpApiRetriever and every test fake opt out
+    # without a signature change.
+    accepts_widening = True
 
     def __init__(
         self,
@@ -77,7 +81,9 @@ class CatalogRetriever:
             return []
         return self.serpapi.search(query, brands, max_results, start, max_price=max_price, need_category=need_category)
 
-    def _tier2(self, query: str, max_results: int, need_category: str | None) -> list[dict[str, Any]]:
+    def _tier2(
+        self, query: str, max_results: int, need_category: str | None, *, widening: bool = False
+    ) -> list[dict[str, Any]]:
         """TIER 2 — the same query against 2M+ Shopify merchants, with no brand filter.
 
         R4 Pass B, Marcus's waterfall ruling. Tier 1 is the vouched-brand call; tier 3 (SerpAPI)
@@ -113,14 +119,20 @@ class CatalogRetriever:
 
         Returns guarded rows, or [] for any reason the caller should treat as "tier 2 could not
         serve" — flag off, no taxonomy mapping, or a transport failure. A CatalogError here is NOT
-        allowed to fail the need: tier 3 is still underneath it."""
+        allowed to fail the need: tier 3 is still underneath it.
+
+        `widening` (BGX) namespaces the one DECISION counter here. `tier2_skipped_unmapped` feeds
+        `_catalog_delta`'s `why` block, which is read as per-NEED fallback attribution — so a
+        widening pull that found no taxonomy mapping must not land in it and make a served need
+        look like a blocked one. The VOLUME counters below stay shared on purpose: a tier-2 call
+        costs the same whoever asked for it, and `catalog_api_calls` must not understate spend."""
         import utils.config as cfg
 
         if not getattr(cfg, "EURA_CATALOG_TIER2_UNGATED", False):
             return []
         taxonomy_ids = taxonomy_ids_for(need_category)
         if not taxonomy_ids:
-            self.stats["tier2_skipped_unmapped"] += 1
+            self.stats["widening_tier2_skipped_unmapped" if widening else "tier2_skipped_unmapped"] += 1
             return []
         try:
             raw = self.client.search(query, shops=None, taxonomy_ids=taxonomy_ids, limit=max_results)
@@ -149,8 +161,43 @@ class CatalogRetriever:
         max_price: float | None = None,
         *,
         need_category: str | None = None,
+        widening: bool = False,
     ) -> list[dict[str, Any]]:
         import utils.config as cfg
+
+        # --- BGX: the WIDENING pull. A second call inside a need, not a need. ----------------
+        # `engine._call_search` sets this on the open requery — the ungated re-pull fired when the
+        # gated pool came back thinner than `requery_below`. It arrives with `brands=None` on
+        # purpose and it must be accounted for differently from a first call on two counters:
+        #
+        #   `needs`            — the denominator of `fallback_rate_pct`. A widening call is the
+        #                        SAME need asking again. Counting it would let the widening
+        #                        mechanism improve its own reported rate, which is the one
+        #                        direction `stats_summary` documents the rate as never allowed
+        #                        to drift.
+        #   `no_catalog_brand` — the caller passed no brands DELIBERATELY. A brand steer that was
+        #                        never attempted is not a brand steer that failed, and this is the
+        #                        counter the tier-1 regression was read off. Letting a widening
+        #                        call bump it would make the instrument report the opposite of the
+        #                        truth a second time, one cause over.
+        #
+        # Everything else it does is ordinary: tier 2 first (the whole point — ungated Shopify IS
+        # Catalog, so widening stays on the primary engine), tier 3 underneath when the category is
+        # unmapped or tier 2 comes back empty.
+        if widening:
+            self.stats["widening_calls"] += 1
+            tier2 = self._tier2(query, max_results, need_category, widening=True)
+            if tier2:
+                self.stats["widening_served_tier2"] += 1
+                return tier2
+            logger.info("retrieval_route engine=serpapi widening=1 need=%r", need_category)
+            rows = self._serp(query, None, max_results, start, max_price, need_category, "widening", count=False)
+            if rows:
+                # Counted where it actually SERVED, matching `tier2_served_branch_b`'s discipline.
+                # `catalog` mode (fallback off) returns [] from `_serp`, and a served counter that
+                # moves on an empty return would report an isolation run as SerpAPI-backfilled.
+                self.stats["widening_served_serpapi"] += 1
+            return rows
 
         self.stats["needs"] += 1
 

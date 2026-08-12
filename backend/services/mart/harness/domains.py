@@ -140,6 +140,28 @@ LOW_CREDIBILITY_NAMES: frozenset[str] = frozenset(
         "league outfitters",
         "all american clothing co",
         "shaka wear",
+        # BGX Step 0 §3 — THE BRAND, NOT ANOTHER MERCHANT. C5 swept the merchants and the blanks
+        # kept shipping: three of the four storefronts serving Pro Club on disk (2nd To None,
+        # TFashion Mart, AI Fashion Mart) are ALREADY in this list, and the fourth — "BROTHERS" —
+        # is not, because each new merchant is a new row. Naming the brand catches it from all
+        # four and from the fifth nobody has seen yet, which is the whack-a-mole break.
+        #
+        # MEASURED against all 528 distinct cards on disk: "pro club" hits 6, every one of them a
+        # genuine Pro Club blank, zero title collisions. "proclub" hits 0 and is spelling
+        # insurance — it cannot occur in menswear copy.
+        #
+        # "brothers" WAS CONSIDERED AND REJECTED, and this is the reason, recorded so nobody adds
+        # the merchant later: it hits 2 cards, and one is "Brooks Brothers Men's Braided Cotton
+        # Belt" from source "Brooks Brothers". `_matches_name_set` whole-word matches a single
+        # token and this tier DROPS, so adding the storefront that served the blank would have
+        # silently deleted Brooks Brothers from every feed. Guarded by a test.
+        "pro club",
+        "proclub",
+        # "gildan" is the definitional blank. It is on disk once, served BY Aviva Wholesale, which
+        # is already caught one row up — and that is exactly the argument for the brand-level
+        # entry rather than against it: the merchant catch does not survive a new merchant.
+        # 0 of 528 title collisions. "hanes" is NOT here — see `_SOURCE_ONLY_LOW_CREDIBILITY`.
+        "gildan",
         # "the hat pros inc." NORMALISED. `_matches_name_set` runs `_alnum_phrase` over the FIELD
         # and not over the NAME, so a name carrying punctuation can never match anything. Verified
         # against the matcher: 'the hat pros inc.' -> False, 'the hat pros' -> True.
@@ -222,7 +244,18 @@ LOW_CREDIBILITY_DOMAINS: frozenset[str] = frozenset(
 # NOTE ON `nrs`: board id 6 ruling 3 states in passing that "true classic, steel city, and nrs are
 # in the deferred DTC set". The first two are; `nrs` is in the western/workwear group, which the
 # same ruling sends to `low_credibility`. So it ships, and it needs this treatment.
-_SOURCE_ONLY_LOW_CREDIBILITY: frozenset[str] = frozenset({"ananke", "red ribbon", "nrs"})
+#
+# BGX Step 0 — `hanes` lands HERE rather than in the NAME set, and the collision is a corporate
+# one rather than a linguistic one. HANES OWNS CHAMPION, and `champion` is one of the 28 routable
+# GID brands in the graph — so the tier-1 fix in this same branch promotes it to a Catalog-served
+# brand. A NAME-set entry matches over source, brand, domain AND title, so a product titled
+# "Champion Powerblend Fleece by Hanes" would classify low_credibility and DROP: the graph brand
+# deleted from the feed in order to catch the blank. Source-only keeps the blank-tee merchant
+# tiered and leaves the licensed product alone.
+# MEASURED: "hanes" hits 0 of 528 cards on disk, so this is prospective, same standing as the two
+# above. The hole it leaves is deliberate — a Hanes product sold through a merchant whose source
+# field does not say Hanes stays in the pool. That is the price of not dropping Champion.
+_SOURCE_ONLY_LOW_CREDIBILITY: frozenset[str] = frozenset({"ananke", "red ribbon", "nrs", "hanes"})
 
 # RESALE splits into two tiers (CD #240). JUNK resale = random-reseller P2P: no
 # authentication, variable quality, no affiliate path — floor-backed DROPPED (the #216/#237

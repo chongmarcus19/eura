@@ -444,6 +444,8 @@ def _call_search(
     start: int,
     max_price: float | None,
     spec: Any = None,
+    *,
+    widening: bool = False,
 ) -> list[dict[str, Any]]:
     """Invoke `search_fn`, passing `need_category` ONLY to engines that advertise it.
 
@@ -454,6 +456,14 @@ def _call_search(
     So it is OPT-IN via an attribute the retrieval factory sets, rather than a try/except
     on TypeError — which would silently swallow a genuine TypeError raised from INSIDE a
     search_fn and turn a real bug into a silent empty result set.
+
+    `widening` (BGX) marks the SECOND call inside one need — the open requery below, fired
+    because the gated pool came back too thin. It rides the SAME opt-in discipline as
+    `need_category` and for the same reason: only the Catalog retriever has anything to do
+    with it, and a search_fn that does not advertise it must keep the five-argument call
+    exactly. What it buys is on the retriever side (it must not count a deliberate widening
+    as a coverage failure), but it has to be told, because the retriever cannot tell a
+    second call apart from a first one.
     """
     # R5 PASS F (symptom 3) — SEND THE BRAND'S NAME, NOT ITS SLUG.
     #
@@ -474,6 +484,12 @@ def _call_search(
     # changing the return type would break both for a problem that belongs to the search boundary.
     sent = _search_brand_names(brands)
     if getattr(search_fn, "accepts_need_category", False):
+        extra: dict[str, Any] = {}
+        # Two independent opt-ins, checked separately. A retriever that knows about categories
+        # but not about widening still gets the category — the alternative (one combined flag)
+        # would make a half-migrated seam silently drop the field that already worked.
+        if widening and getattr(search_fn, "accepts_widening", False):
+            extra["widening"] = True
         return search_fn(
             query,
             sent,
@@ -481,6 +497,7 @@ def _call_search(
             start,
             max_price=max_price,
             need_category=(getattr(spec, "category", "") or None),
+            **extra,
         )
     return search_fn(query, sent, max_results, start, max_price=max_price)
 
@@ -1893,7 +1910,21 @@ def run_spec_through_engine(
     if brands and not cfg.brand_match and _serp_count < requery_below and allow_requery:
         thin = bool(products)  # distinguish a thin (1-2) backfill from a genuine empty
         q_fb = _gender_query(spec.query, gender)
-        raw2 = search_fn(q_fb, None, cfg.max_results, 0, max_price=cap) or []
+        # BGX — THROUGH `_call_search`, NOT A BARE CALL, so the widening pull carries the need's
+        # CATEGORY. This line used to call `search_fn` directly and positionally, which meant
+        # `need_category` never arrived. Under the hybrid engine `search_fn` IS the retriever
+        # (factory.get_search_fn), so a category-less call resolves no shop GIDs, routes Branch A,
+        # and then `_tier2` bails at `taxonomy_ids_for(None) -> []` — the widening call could
+        # NEVER reach ungated Shopify and jumped straight to the open web. That is backwards
+        # against the ratified architecture (Catalog is primary AND backfill; SerpAPI is for
+        # brands not on Shopify), and it was invisible because the default `requery_below=1`
+        # fires only on a genuinely empty need — 0 of 7 on both BGX validation drops.
+        #
+        # `brands=None` is preserved: this is deliberately the UNGATED pull. `_search_brand_names`
+        # returns its input unchanged when there is nothing to expand, and a search_fn without the
+        # opt-in attributes takes the same five-argument path, so every frozen fixture, recorded
+        # fake and test double is byte-identical.
+        raw2 = _call_search(search_fn, q_fb, None, cfg.max_results, 0, cap, spec, widening=True) or []
         if counters is not None:
             counters["search_calls"] = counters.get("search_calls", 0) + 1
             reason = "thin_result" if thin else "empty_gated_result"
@@ -1918,6 +1949,12 @@ def run_spec_through_engine(
             }
         if floored and allow_requery:
             q_bm = _gender_query(spec.query, gender)
+            # BGX — DELIBERATELY NOT ROUTED THROUGH `_call_search`, unlike the empty/thin requery
+            # above. This branch is reachable only under `cfg.brand_match`, which no shipping
+            # config sets (`brand_gate_filtered_sourced` has it off; only `brand_gate_matched`
+            # turns it on, and nothing ships that). Carrying the category here would be a change
+            # to a config that never runs, measured by nothing. If a brand_match config ever
+            # ships on the hybrid engine, this line wants the same treatment as :1927.
             raw2 = search_fn(q_bm, None, cfg.max_results, 0, max_price=cap) or []
             if counters is not None:
                 counters["search_calls"] = counters.get("search_calls", 0) + 1
@@ -2029,6 +2066,26 @@ def run_spec_through_engine(
         # has to be able to tell Marcus which one it measured.
         if allow_requery and not products and ((counters or {}).get("taste_sourcing") or {}).get("register_pool_wipe"):
             q_rw = _gender_query(spec.query, gender)
+            # BGX — DO NOT ROUTE THIS THROUGH `_call_search`. It is the same bare shape the
+            # empty/thin requery at :1927 had, and that one was a bug — but HERE THE MISSING
+            # CATEGORY IS LOAD-BEARING, and that asymmetry is the whole reason this note exists.
+            #
+            # The paragraph above states the contract: this pull must be "a different index with
+            # different inventory", a genuine second opinion rather than "a retry of the first",
+            # because the tier-2 ungated Catalog call is precisely the door that already fired on
+            # both measured wiped needs. It lands on tier 3 ONLY because `need_category` never
+            # arrives: without it `taxonomy_ids_for(None)` is empty, `_tier2` returns before
+            # calling, and the need falls to SerpAPI. Pass the category and this becomes a second
+            # ungated CATALOG call — exactly the retry R5 Pass C §22a ruled out — and the floor
+            # would report a rescue it did not earn.
+            #
+            # The counter cost is accepted and named rather than hidden: under the hybrid engine
+            # this call still lands as needs +1 / no_catalog_brand +1 / tier2_skipped_unmapped +1
+            # on `CatalogRetriever.stats`, so a drop where the register floor fires reads one
+            # phantom need. `widening=True` would fix that accounting and break the routing above,
+            # because the flag currently means both "do not count me" and "use tier 2". Splitting
+            # those two meanings is the correct fix and it is NOT taken here — it is a change to a
+            # validated surface (§22a) for an accounting nit, and it wants its own measurement.
             raw3 = search_fn(q_rw, None, cfg.max_results, 0, max_price=cap) or []
             second = _apply_gender_filter([Product.from_raw(r) for r in raw3 if isinstance(r, dict)], gender)
             if cfg.source_quality and second:

@@ -58,8 +58,36 @@ class RouteDecision:
 
 
 def _graph_row(brand: str, graph: Any) -> dict[str, Any]:
+    """The graph record for a brand, resolved the way the REST of the system resolves one.
+
+    THIS IS THE TIER-1 REGRESSION FIX (BGX Step 0 §1). The body used to be a bare
+    `graph.brands.get(brand)` — an exact, case-sensitive lookup against the slug key. That was
+    correct until `engine._call_search` started expanding the gate's slug list to DISPLAY NAMES
+    before the search call (R5 Pass F symptom 3, #553, which was itself right: `"carhartt_wip"`
+    was reaching a user-clickable Google URL, board id 44). From that commit the router has been
+    handed "Taylor Stitch" and looking up `taylor_stitch`, so `resolve_shop_gids` returned nothing
+    for EVERY need and every drop routed Branch A with reason `no_catalog_brand`.
+
+    MEASURED off the stored reports: tier 1 served 1-6 of 7 needs on every run through
+    2026-08-10 16:40, and exactly 0 on all twelve runs after, across every persona. Branch B has
+    been unreachable in the same window — it requires a non-empty gid list, which required slugs.
+
+    `BrandGraph.get_brand` is the resolver the whole system already shares (direct slug ->
+    normalized slug -> alias index over full_name + authored aliases), so preferring it means the
+    router stops caring which vocabulary its caller speaks. The `getattr` check is NOT defensive
+    padding: five hand-rolled test fakes expose `.brands` and nothing else
+    (test_catalog_router, test_catalog_retriever, test_retrieval_concurrency, and two in
+    test_mart_r5_pass_c), and calling a method they lack would fall into the `except` below and
+    return {} — the tests would go GREEN while resolving nothing, which is the same silent shape
+    as the bug itself.
+    """
     try:
-        return (graph.brands.get(brand) or {}) if graph is not None else {}
+        if graph is None:
+            return {}
+        getter = getattr(graph, "get_brand", None)
+        if callable(getter):
+            return getter(brand) or {}
+        return graph.brands.get(brand) or {}
     except Exception:  # a malformed graph must never break retrieval
         return {}
 

@@ -289,3 +289,74 @@ def test_the_stamp_survives_into_the_brand_the_ledger_keys_on(tier2_on):
     resolved = resolve_brand(out[0])
     assert resolved == "Carhartt", f"the retailer leaked through as the brand: {resolved!r}"
     assert brand_slug(resolved) == "carhartt", "and it must reach a real ledger key, not ''"
+
+
+# --- BGX: the OPEN REQUERY as a widening call -------------------------------------------------
+#
+# `engine._call_search` fires an ungated re-pull when the gated pool comes back thinner than
+# `requery_below`. Until BGX that call reached the retriever with `need_category=None`, because the
+# engine called `search_fn` directly and positionally, so `taxonomy_ids_for(None)` was empty and
+# `_tier2` bailed before it ever made a call — the widening pull could never touch ungated Shopify
+# and jumped straight to the open web. That inverts the ratified waterfall (Catalog is primary AND
+# backfill; SerpAPI is for brands not on Shopify at all).
+
+
+def test_widening_reaches_ungated_shopify_instead_of_the_open_web(tier2_on):
+    """The behaviour change. A widening pull on a MAPPED category makes the tier-2 call and
+    SerpAPI is never reached — previously impossible, whatever the category."""
+    r, client, serp = _retriever([], [_row(f"Pleated Wool Trouser {c}") for c in "ABC"])
+    out = r.search("mens pleated wool trousers", None, 10, 0, need_category="trousers", widening=True)
+    assert _shape(client.shops_seen) == ["ungated"], "no gated call: a widening pull carries no brands"
+    assert serp.calls == 0
+    assert len(out) == 3 and all(row["catalog_tier"] == 2 for row in out)
+    assert r.stats["widening_calls"] == 1 and r.stats["widening_served_tier2"] == 1
+
+
+def test_widening_on_an_unmapped_category_still_falls_to_serpapi(tier2_on):
+    """Tier 3 stays underneath. `watches` has no taxonomy node, so tier 2 cannot serve it and the
+    open web still does — which is the correct outcome, not a regression."""
+    r, client, serp = _retriever([], [_row("Field Watch")])
+    out = r.search("mens field watch", None, 10, 0, need_category="watches", widening=True)
+    assert client.shops_seen == [], "an unmapped category must not spend a tier-2 call"
+    assert serp.calls == 1 and out
+    assert r.stats["widening_served_serpapi"] == 1
+
+
+def test_widening_does_not_count_as_a_need_or_as_a_coverage_failure(tier2_on):
+    """THE COUNTER HYGIENE, and the reason it matters: `needs` is the denominator of
+    `fallback_rate_pct` and `no_catalog_brand` is the counter the tier-1 regression was read off.
+    A widening pull arrives with brands=None DELIBERATELY — a brand steer that was never attempted
+    is not one that failed — so neither may move, or the widening mechanism improves its own
+    reported rate."""
+    r, _client, _serp = _retriever([_row(f"Trouser {c}") for c in "ABCD"], [_row("Ungated Trouser")])
+    r.search("mens pleated wool trousers", ["alex_mill"], 10, 0, need_category="trousers")
+    baseline = r.stats_summary()
+
+    r.search("mens pleated wool trousers", None, 10, 0, need_category="trousers", widening=True)
+    after = r.stats_summary()
+
+    assert after["needs"] == baseline["needs"] == 1
+    # `.get` rather than `[...]`: `stats` is a Counter spread into the summary, so a counter that
+    # never moved is ABSENT rather than zero. Absent is the passing state here.
+    assert after.get("no_catalog_brand", 0) == 0
+    assert after["fallback_rate_pct"] == baseline["fallback_rate_pct"]
+    assert after["served_by_catalog_tier1"] == baseline["served_by_catalog_tier1"]
+    assert after["served_by_catalog_tier2"] == baseline["served_by_catalog_tier2"]
+
+
+def test_widenings_unmapped_skip_is_namespaced_away_from_the_why_block(tier2_on):
+    """`tier2_skipped_unmapped` feeds `_catalog_delta`'s `why`, which is read as per-NEED fallback
+    attribution. A widening pull that found no mapping must not land in it — that is how Richard's
+    single watches need would have read as two blocked needs."""
+    r, _client, _serp = _retriever([], [])
+    r.search("mens field watch", None, 10, 0, need_category="watches", widening=True)
+    assert r.stats["widening_tier2_skipped_unmapped"] == 1
+    assert r.stats["tier2_skipped_unmapped"] == 0
+
+
+def test_widening_costs_are_still_counted_as_spend(tier2_on):
+    """The volume counters stay SHARED on purpose. A tier-2 call costs the same whoever asked for
+    it, so `catalog_api_calls` must not understate the bill just because the caller was a requery."""
+    r, _client, _serp = _retriever([], [_row("Trouser A")])
+    r.search("mens pleated wool trousers", None, 10, 0, need_category="trousers", widening=True)
+    assert r.stats_summary()["catalog_api_calls"] == 1
