@@ -253,6 +253,33 @@ def save_to_drive(filename: str, content: str, folder: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+def save_local_file_to_drive(path: str, folder: str, filename: str | None = None) -> dict[str, Any]:
+    """Push a file that ALREADY EXISTS ON DISK to Drive, WITHOUT its bytes passing through this
+    conversation (board #698). Use this for generated reports; use save_to_drive only for content
+    you are composing inline, like the JSON state manifest.
+
+    WHY IT EXISTS: a one-photo audit report cost ~5k tokens to relay through save_to_drive, and a
+    ten-photo report ~25k — spent entirely on moving a file this server can open directly, since it
+    runs on the same machine as the script that wrote it. On a long audit run that is what exhausts
+    the context the run's own checkpointing depends on. Write the report to a local path, then hand
+    over the PATH.
+
+    path:     absolute path on THIS machine (the one running the MCP server).
+    folder:   Drive folder NAME or id — created if missing, same as save_to_drive.
+    filename: optional rename; defaults to the file's own basename.
+
+    Everything else matches save_to_drive exactly — same overwrite-by-name, same folder creation and
+    sharing, same return shape (plus `path`) — because both go through one shared write.
+    """
+    try:
+        from board_mcp.drive_images import save_local_file
+
+        return save_local_file(path, folder, filename)
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+@mcp.tool()
 def read_from_drive(filename: str, folder: str) -> dict[str, Any]:
     """READ a text file back out of a GOOGLE DRIVE folder (board #696) — the state manifest the
     audit skill wrote on its last run, or an earlier report. For PHOTOS use view_drive_images.
@@ -452,6 +479,9 @@ async def inspect_taste(
     to run the SAME photo against two user_ids — everything upstream should be identical and this
     layer should differ. If it doesn't, taste is not reaching the output.
 
+    user_id: EITHER the readable slug you seeded with ("test_audit_jordan") OR its UUID — they
+             resolve to the same user and share one cached run (board #698).
+
     Requires DB access and costs a full upstream run (~35s) the first time per photo+context.
     """
     try:
@@ -481,6 +511,8 @@ async def inspect_call(
     caused it instead of starting an argument about the verdict itself.
 
     Also returns per-stage timings from the real run — the honest latency breakdown.
+
+    user_id: readable slug or UUID, as for inspect_taste (board #698).
     """
     try:
         from board_mcp.pipeline_inspect import _run_full, load_image, render_call

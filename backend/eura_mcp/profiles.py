@@ -103,6 +103,28 @@ def slug_to_uuid(slug: str) -> str:
     return str(uuid.uuid5(_NAMESPACE, slug))
 
 
+def resolve_user_id(value: str) -> str:
+    """Take EITHER a readable slug or a UUID and return the UUID. Idempotent for UUID input.
+
+    THE TRAP THIS CLOSES (board #698): every seeding tool here speaks slugs — set_profile is called
+    with `test_audit_jordan` and hands back `resolved_uuid` — but the read-only inspect tools queried
+    `users` by UUID directly, so the natural next call died on a raw Postgres error:
+
+        InvalidTextRepresentation: invalid input syntax for type uuid: "test_audit_jordan"
+
+    which names neither the fix nor the fact that `resolved_uuid` exists. Anyone driving the harness
+    by hand loses time to it, and the audit skill worked around it by carrying UUIDs in its manifest.
+
+    Deliberately NOT guarded by require_test_slug: that guard protects WRITES. These callers only
+    read, and they could already be handed a real user's UUID before this existed — refusing the slug
+    form of the same thing would be a new restriction wearing a bug fix's clothes.
+    """
+    try:
+        return str(uuid.UUID(str(value)))  # already a UUID (normalised: case, braces, no hyphens)
+    except (ValueError, AttributeError, TypeError):
+        return slug_to_uuid(value)
+
+
 # --------------------------------------------------------------------------- #
 # Inert lifecycle_state sidecar                                               #
 # --------------------------------------------------------------------------- #

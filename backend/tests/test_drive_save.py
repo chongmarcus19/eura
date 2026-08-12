@@ -224,6 +224,100 @@ def test_rejects_an_empty_name_or_a_path(drive, monkeypatch, bad):
 
 
 # --------------------------------------------------------------------------- #
+# uploading from disk — the bytes never touch the agent (board #698)           #
+# --------------------------------------------------------------------------- #
+def test_local_file_uploads_with_its_own_basename(drive, monkeypatch, tmp_path):
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    src = tmp_path / "audit_2026-08-12.html"
+    src.write_text("<h1>ten photos</h1>", encoding="utf-8")
+
+    out = drive_images.save_local_file(str(src), "Audit")
+
+    assert out["action"] == "created" and out["mime"] == "text/html"
+    assert out["name"] == "audit_2026-08-12.html" and out["path"] == str(src)
+    assert out["bytes"] == src.stat().st_size
+    assert drive.created[0]["body"]["parents"] == ["fold-1"]
+
+
+def test_local_file_honours_a_rename(drive, monkeypatch, tmp_path):
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    src = tmp_path / "tmp_report.html"
+    src.write_text("x", encoding="utf-8")
+
+    out = drive_images.save_local_file(str(src), "Audit", filename="audit_2026-08-12.html")
+
+    assert out["name"] == "audit_2026-08-12.html"
+    assert drive.created[0]["body"]["name"] == "audit_2026-08-12.html"
+
+
+def test_local_file_overwrites_by_name_like_the_inline_writer(drive, monkeypatch, tmp_path):
+    """#698 asked for behaviour identical to save_to_drive. Both go through _put, so this is really
+    asserting they still share it."""
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    drive.list_result = [{"id": "file-9", "name": "audit.html"}]
+    src = tmp_path / "audit.html"
+    src.write_text("second run", encoding="utf-8")
+
+    out = drive_images.save_local_file(str(src), "Audit")
+
+    assert out["action"] == "overwrote" and out["id"] == "file-9"
+    assert drive.created == []
+
+
+def test_local_file_creates_the_folder_and_shares_it_like_the_inline_writer(drive, monkeypatch, tmp_path):
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [])
+    src = tmp_path / "r.html"
+    src.write_text("x", encoding="utf-8")
+
+    out = drive_images.save_local_file(str(src), "Eura Coaching Audit")
+
+    assert out["folder_created"] is True
+    assert any(c[0] == "permissions.create" for c in drive.calls)
+    assert drive.client_builds == 1
+
+
+def test_a_binary_extension_is_not_called_text(drive, monkeypatch, tmp_path):
+    """text/plain on a PNG is what stops Drive previewing it. save_to_drive can default to text
+    because its content is a str by construction; a path on disk carries no such promise."""
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    src = tmp_path / "chart.png"
+    src.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    assert drive_images.save_local_file(str(src), "Audit")["mime"] == "image/png"
+
+
+def test_an_unknown_extension_falls_to_octet_stream(drive, monkeypatch, tmp_path):
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    src = tmp_path / "state.eura"
+    src.write_bytes(b"\x00\x01")
+
+    assert drive_images.save_local_file(str(src), "Audit")["mime"] == "application/octet-stream"
+
+
+def test_a_missing_path_says_so_before_touching_drive(drive, monkeypatch, tmp_path):
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    with pytest.raises(FileNotFoundError):
+        drive_images.save_local_file(str(tmp_path / "never_written.html"), "Audit")
+    assert drive.calls == []  # nothing was created, no folder was made
+
+
+def test_a_directory_is_rejected(drive, monkeypatch, tmp_path):
+    monkeypatch.setattr(drive_images, "list_folders", lambda svc=None: [{"id": "fold-1", "name": "Audit"}])
+    with pytest.raises(ValueError):
+        drive_images.save_local_file(str(tmp_path), "Audit")
+
+
+def test_the_local_upload_tool_is_registered_and_returns_errors_as_data(drive, monkeypatch):
+    import asyncio
+
+    from board_mcp import server as s
+
+    assert "save_local_file_to_drive" in {t.name for t in asyncio.run(s.mcp.list_tools())}
+    out = s.save_local_file_to_drive("C:/nope/missing.html", "Audit")
+    assert "FileNotFoundError" in out["error"]
+
+
+# --------------------------------------------------------------------------- #
 # reading it back — the other half of the pair                                 #
 # --------------------------------------------------------------------------- #
 def test_write_then_read_round_trips_the_manifest(drive, monkeypatch):

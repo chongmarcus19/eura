@@ -28,9 +28,10 @@ from this one anyway.
 from __future__ import annotations
 
 import io
+import mimetypes
 import os
 import time
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 _CACHE_TTL = 300  # seconds; a listing is cheap but not free, and calibration re-lists constantly
@@ -141,6 +142,7 @@ _TEXT_MIMES = {
     ".md": "text/markdown",
     ".txt": "text/plain",
 }
+_BINARY_FALLBACK = "application/octet-stream"
 
 
 def _q(value: str) -> str:
@@ -182,28 +184,30 @@ def ensure_folder(folder: str, svc: Any = None) -> tuple[str, bool]:
     return fid, True
 
 
-def save_file(filename: str, content: str, folder: str) -> dict[str, Any]:
-    """Write TEXT (HTML report, JSON state manifest) into a Drive folder, overwriting by name.
+def _clean_name(filename: str) -> str:
+    """A bare filename, or a loud error. Drive has no directories: "reports/audit.html" would become
+    a file whose NAME contains a slash, sitting in the folder you passed — a silent wrong answer."""
+    name = filename.strip()
+    if not name:
+        raise ValueError("filename is required")
+    if "/" in name or "\\" in name:
+        raise ValueError(f"filename must be a bare filename, not a path: {filename!r}")
+    return name
+
+
+def _put(svc, folder: str, name: str, media, mime: str, size: int) -> dict[str, Any]:
+    """The shared write: resolve the folder, overwrite by name if it is there, else create.
+
+    ONE implementation on purpose. save_file and save_local_file differ ONLY in where the bytes come
+    from, and #698 asked for their behaviour to match exactly — the cheapest way to guarantee that is
+    for there to be nothing to keep in sync.
 
     Overwrite is by NAME WITHIN THE FOLDER and is deliberate: Drive happily holds ten files called
     audit_state.json in one folder, and a state manifest that forks into ten copies is worse than no
     manifest at all. Reports carry a date in the name, so they accumulate; the manifest does not, so
     it is replaced. Overwriting keeps the file id stable, so a link to a report stays a link.
     """
-    from googleapiclient.http import MediaIoBaseUpload
-
-    name = filename.strip()
-    if not name:
-        raise ValueError("filename is required")
-    if "/" in name or "\\" in name:
-        raise ValueError(f"filename must be a bare filename, not a path: {filename!r}")
-
-    svc = _client()
     fid, folder_created = ensure_folder(folder, svc)
-    mime = _TEXT_MIMES.get(PurePosixPath(name).suffix.lower(), "text/plain")
-    data = content.encode("utf-8")
-    media = MediaIoBaseUpload(io.BytesIO(data), mimetype=mime, resumable=False)
-
     existing = (
         svc.files()
         .list(
@@ -234,13 +238,59 @@ def save_file(filename: str, content: str, folder: str) -> dict[str, Any]:
         "id": f["id"],
         "name": f.get("name", name),
         "mime": mime,
-        "bytes": len(data),
+        "bytes": size,
         "folder": folder,
         "folder_id": fid,
         "folder_created": folder_created,
         "duplicates": len(existing) - 1 if existing else 0,
         "link": f.get("webViewLink", ""),
     }
+
+
+def save_file(filename: str, content: str, folder: str) -> dict[str, Any]:
+    """Write TEXT the caller already holds in memory (the JSON state manifest) into a Drive folder.
+
+    For a file that already exists ON DISK, use save_local_file instead — routing it through here
+    means the bytes travel through the agent's context to get to Drive.
+    """
+    from googleapiclient.http import MediaIoBaseUpload
+
+    name = _clean_name(filename)
+    svc = _client()
+    mime = _TEXT_MIMES.get(PurePosixPath(name).suffix.lower(), "text/plain")
+    data = content.encode("utf-8")
+    media = MediaIoBaseUpload(io.BytesIO(data), mimetype=mime, resumable=False)
+    return _put(svc, folder, name, media, mime, len(data))
+
+
+def save_local_file(path: str, folder: str, filename: str | None = None) -> dict[str, Any]:
+    """Upload a file FROM DISK, so its bytes never pass through the agent (board #698).
+
+    THE MEASUREMENT THAT MOTIVATED THIS: a one-photo audit report cost ~5k tokens to move through
+    save_file, and a ten-photo report ~25k — spent entirely on relaying a file that the MCP server,
+    running on the same machine as the script that wrote it, can simply open. On a long run that is
+    what exhausts the context the run's own checkpointing depends on.
+
+    Identical to save_file in every other respect: it goes through the same _put, so overwrite,
+    folder creation, sharing and return shape cannot drift apart.
+    """
+    from googleapiclient.http import MediaFileUpload
+
+    src = Path(path).expanduser()
+    if not src.exists():
+        raise FileNotFoundError(f"no such file: {src}")
+    if not src.is_file():
+        raise ValueError(f"not a file: {src}")
+
+    name = _clean_name(filename or src.name)
+    # MIME by extension as for save_file, but a file on disk can legitimately be binary (a chart PNG
+    # beside a report), so unknown extensions fall to mimetypes and finally to octet-stream rather
+    # than to text/plain — claiming an image is text is what stops Drive previewing it.
+    mime = _TEXT_MIMES.get(PurePosixPath(name).suffix.lower()) or mimetypes.guess_type(name)[0] or _BINARY_FALLBACK
+    svc = _client()
+    media = MediaFileUpload(str(src), mimetype=mime, resumable=False)
+    out = _put(svc, folder, name, media, mime, src.stat().st_size)
+    return {**out, "path": str(src)}
 
 
 # Small on purpose. This content is returned THROUGH AN MCP TOOL RESULT and lands in a model's

@@ -97,9 +97,17 @@ async def _run_full(
     fit_model: str | None = None,
 ):
     """...then THE TASTE and THE CALL, for THIS user. Cached per user, since that is the one input
-    that legitimately changes the answer for the same photo."""
+    that legitimately changes the answer for the same photo.
+
+    user_id may be a readable slug OR a UUID (board #698). Resolution happens HERE, above the cache
+    key, for two reasons: it fixes inspect_taste and inspect_call in one place rather than two, and
+    it means `test_audit_jordan` and its UUID address the SAME cache entry instead of paying for two
+    identical ~35s runs and then inviting a comparison between them.
+    """
+    from eura_mcp.profiles import resolve_user_id  # lazy: profiles pulls the DB + CV stack
     from services.reasoner import run_c
 
+    user_id = resolve_user_id(user_id)
     key = (hash(image), user_id, occasion, weather, tuple(said or ()), verdict_model, fit_model)
     hit = _art_cache.get(key)
     if hit and time.time() - hit[0] < _CACHE_TTL:
