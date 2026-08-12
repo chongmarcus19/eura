@@ -18,6 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from board_mcp import pipeline_inspect as P
+from eura_mcp.profiles import resolve_user_id
 from services.reasoner import schema as S
 
 
@@ -224,7 +225,14 @@ def test_taste_is_keyed_on_the_user(monkeypatch):
     asyncio.run(P._run_full(b"img", "user-a", "drinks", None, None))
     asyncio.run(P._run_full(b"img", "user-b", "drinks", None, None))
     asyncio.run(P._run_full(b"img", "user-a", "drinks", None, None))
-    assert seen == ["user-a", "user-b"], "per-user keying broken"
+
+    # RESOLVED ids, not the strings passed in (board #698). _run_full now runs user_id through
+    # resolve_user_id above the cache key, so a slug and its UUID address ONE cached run instead of
+    # paying for two identical ~35s runs. This test asserts the PROPERTY it always asserted — two
+    # users are two runs, a repeat is a cache hit — rather than the spelling of the id, which is no
+    # longer the thing that matters.
+    assert seen == [resolve_user_id("user-a"), resolve_user_id("user-b")], "per-user keying broken"
+    assert seen[0] != seen[1], "two users must not collapse onto one cache entry"
 
 
 def test_missing_image_names_both_places_it_looked(monkeypatch):
