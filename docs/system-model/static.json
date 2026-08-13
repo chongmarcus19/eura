@@ -1,8 +1,8 @@
 {
   "counts": {
-    "tables": 32,
-    "columns": 336,
-    "files_parsed": 734
+    "tables": 34,
+    "columns": 361,
+    "files_parsed": 758
   },
   "schema": {
     "users": {
@@ -500,6 +500,41 @@
         "user_id"
       ],
       "defined_in": "migrations/055_add_verdict_artifacts.sql"
+    },
+    "onboarding_runs": {
+      "columns": [
+        "audio_manifest_version",
+        "completed_at",
+        "finalize_result",
+        "last_turn_at",
+        "prompt_set_version",
+        "reask_count",
+        "run_id",
+        "started_at",
+        "status",
+        "user_id"
+      ],
+      "defined_in": "migrations/060_add_onboarding_accumulator.sql"
+    },
+    "onboarding_accumulator": {
+      "columns": [
+        "audio_duration_ms",
+        "created_at",
+        "extracted",
+        "extraction_confidence",
+        "extraction_status",
+        "extractor_version",
+        "id",
+        "prompt_id",
+        "prompt_version",
+        "run_id",
+        "sequence_num",
+        "transcript",
+        "transcript_status",
+        "updated_at",
+        "user_id"
+      ],
+      "defined_in": "migrations/060_add_onboarding_accumulator.sql"
     }
   },
   "columns": {
@@ -553,7 +588,7 @@
       "readers": [
         "api/models.py:474",
         "api/models.py:486",
-        "services/closet/profile.py:474",
+        "services/closet/profile.py:480",
         "services/memory/session_memory.py:119",
         "services/outfit_candidates/preferences.py:92",
         "services/outfit_candidates/preferences.py:95"
@@ -801,7 +836,7 @@
         "api/models.py:699"
       ],
       "readers": [
-        "services/closet/profile.py:406",
+        "services/closet/profile.py:412",
         "services/memory/session_memory.py:128"
       ],
       "select_star": [
@@ -959,7 +994,8 @@
         "scripts/seed_test_data.py:89",
         "scripts/user_journey_harness.py:83",
         "services/storage/closet_db.py:168",
-        "services/visual_qa_service.py:142"
+        "services/visual_qa_service.py:142",
+        "tests/test_onboarding_accumulator.py:303"
       ],
       "readers": [
         "api/models.py:72",
@@ -1198,7 +1234,7 @@
         "services/visual_qa_service.py:161"
       ],
       "readers": [
-        "services/closet/profile.py:407",
+        "services/closet/profile.py:413",
         "services/memory/session_memory.py:132",
         "services/storage/closet_db.py:821",
         "services/storage/closet_db.py:828",
@@ -1279,7 +1315,8 @@
         "eura_mcp/profiles.py:214",
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/user_journey_harness.py:83",
-        "services/visual_qa_service.py:142"
+        "services/visual_qa_service.py:142",
+        "tests/test_onboarding_accumulator.py:303"
       ],
       "readers": [
         "api/models.py:55",
@@ -1366,6 +1403,8 @@
         "services/visual_qa_service.py:165",
         "tests/test_mart_signal_route.py:409",
         "tests/test_mart_state_locked_write.py:48",
+        "tests/test_onboarding_accumulator.py:311",
+        "tests/test_onboarding_accumulator.py:472",
         "tests/test_outfit_generation_scenarios.py:461"
       ],
       "select_star": [
@@ -3241,7 +3280,8 @@
       "readers": [
         "api/models.py:814",
         "api/models.py:825",
-        "api/models.py:840"
+        "api/models.py:840",
+        "api/routes/user.py:215"
       ],
       "select_star": [
         "api/routes/user.py"
@@ -4038,7 +4078,7 @@
         "services/storage/closet_db.py:2496"
       ],
       "readers": [
-        "api/routes/mart.py:627",
+        "api/routes/mart.py:656",
         "services/storage/closet_db.py:2517"
       ],
       "select_star": [
@@ -5828,8 +5868,8 @@
         "controller/taste_context.py:181",
         "controller/taste_context.py:186",
         "methods/retrieval.py:502",
-        "services/closet/profile.py:487",
-        "services/closet/profile.py:507",
+        "services/closet/profile.py:493",
+        "services/closet/profile.py:513",
         "services/outfit_candidates/preferences.py:111",
         "services/storage/closet_db.py:277",
         "services/storage/closet_db.py:637",
@@ -5912,7 +5952,7 @@
       "readers": [
         "controller/handlers/chat_handlers.py:1545",
         "controller/taste_context.py:134",
-        "services/closet/profile.py:486",
+        "services/closet/profile.py:492",
         "services/storage/closet_db.py:277",
         "services/storage/closet_db.py:637",
         "services/storage/closet_db.py:649",
@@ -6098,7 +6138,7 @@
         "api/routes/user.py:156",
         "controller/taste_context.py:132",
         "methods/retrieval.py:501",
-        "services/closet/profile.py:507",
+        "services/closet/profile.py:513",
         "services/outfit_candidates/preferences.py:71",
         "services/pinterest/sync.py:264",
         "services/storage/closet_db.py:277",
@@ -6527,7 +6567,7 @@
         "controller/taste_context.py:787",
         "controller/taste_context.py:871",
         "scripts/user_journey_harness.py:119",
-        "services/closet/profile.py:430",
+        "services/closet/profile.py:436",
         "services/memory/session_memory.py:67"
       ],
       "select_star": [
@@ -6670,7 +6710,7 @@
         "controller/taste_context.py:787",
         "controller/taste_context.py:871",
         "scripts/user_journey_harness.py:119",
-        "services/closet/profile.py:430"
+        "services/closet/profile.py:436"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -6747,7 +6787,7 @@
         "controller/taste_context.py:787",
         "controller/taste_context.py:871",
         "scripts/user_journey_harness.py:119",
-        "services/closet/profile.py:430"
+        "services/closet/profile.py:436"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -6773,7 +6813,7 @@
       "readers": [
         "controller/taste_context.py:787",
         "controller/taste_context.py:871",
-        "services/closet/profile.py:430",
+        "services/closet/profile.py:436",
         "services/memory/session_memory.py:67",
         "services/memory/session_memory.py:167",
         "services/storage/closet_db.py:1000"
@@ -8135,6 +8175,488 @@
       ],
       "readers": [],
       "select_star": []
+    },
+    "onboarding_runs.audio_manifest_version": {
+      "table": "onboarding_runs",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "memory"
+      ],
+      "writers": [
+        "services/onboarding/voice/store.py:258"
+      ],
+      "readers": [],
+      "select_star": [
+        "services/onboarding/voice/store.py",
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_runs.completed_at": {
+      "table": "onboarding_runs",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "memory"
+      ],
+      "writers": [
+        "services/onboarding/voice/store.py:347"
+      ],
+      "readers": [],
+      "select_star": [
+        "services/onboarding/voice/store.py",
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_runs.finalize_result": {
+      "table": "onboarding_runs",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "memory"
+      ],
+      "writers": [
+        "services/onboarding/voice/store.py:347"
+      ],
+      "readers": [],
+      "select_star": [
+        "services/onboarding/voice/store.py",
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_runs.last_turn_at": {
+      "table": "onboarding_runs",
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:431",
+        "tests/test_onboarding_accumulator.py:328",
+        "tests/test_onboarding_accumulator.py:347",
+        "tests/test_onboarding_accumulator.py:410"
+      ],
+      "readers": [
+        "services/onboarding/voice/store.py:230"
+      ],
+      "select_star": [
+        "services/onboarding/voice/store.py",
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_runs.prompt_set_version": {
+      "table": "onboarding_runs",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [
+        "memory"
+      ],
+      "writers": [
+        "services/onboarding/voice/store.py:258"
+      ],
+      "readers": [],
+      "select_star": [
+        "services/onboarding/voice/store.py",
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_runs.reask_count": {
+      "table": "onboarding_runs",
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:297"
+      ],
+      "readers": [
+        "services/onboarding/voice/store.py:297"
+      ],
+      "select_star": [
+        "services/onboarding/voice/store.py",
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_runs.run_id": {
+      "table": "onboarding_runs",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/onboarding/voice/store.py:249",
+        "services/onboarding/voice/store.py:283",
+        "services/onboarding/voice/store.py:297",
+        "services/onboarding/voice/store.py:319",
+        "services/onboarding/voice/store.py:347",
+        "services/onboarding/voice/store.py:392",
+        "services/onboarding/voice/store.py:431",
+        "services/onboarding/voice/store.py:498",
+        "tests/test_onboarding_accumulator.py:328",
+        "tests/test_onboarding_accumulator.py:347",
+        "tests/test_onboarding_accumulator.py:410"
+      ],
+      "select_star": [
+        "services/onboarding/voice/store.py",
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_runs.started_at": {
+      "table": "onboarding_runs",
+      "verdict": "dead",
+      "written_by": [],
+      "read_by": [],
+      "star_only_in": [
+        "memory"
+      ],
+      "writers": [],
+      "readers": [],
+      "select_star": [
+        "services/onboarding/voice/store.py",
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_runs.status": {
+      "table": "onboarding_runs",
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:249",
+        "services/onboarding/voice/store.py:319",
+        "services/onboarding/voice/store.py:347"
+      ],
+      "readers": [
+        "services/onboarding/voice/store.py:230",
+        "services/onboarding/voice/store.py:319",
+        "services/onboarding/voice/store.py:347",
+        "services/onboarding/voice/store.py:392",
+        "services/onboarding/voice/store.py:498"
+      ],
+      "select_star": [
+        "services/onboarding/voice/store.py",
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_runs.user_id": {
+      "table": "onboarding_runs",
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:258"
+      ],
+      "readers": [
+        "services/onboarding/voice/store.py:230",
+        "services/onboarding/voice/store.py:283",
+        "services/onboarding/voice/store.py:297",
+        "services/onboarding/voice/store.py:319",
+        "services/onboarding/voice/store.py:347",
+        "services/onboarding/voice/store.py:392",
+        "services/onboarding/voice/store.py:498",
+        "tests/test_onboarding_accumulator.py:477"
+      ],
+      "select_star": [
+        "services/onboarding/voice/store.py",
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.audio_duration_ms": {
+      "table": "onboarding_accumulator",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:402"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.created_at": {
+      "table": "onboarding_accumulator",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/onboarding/voice/store.py:498"
+      ],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.extracted": {
+      "table": "onboarding_accumulator",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:455"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.extraction_confidence": {
+      "table": "onboarding_accumulator",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:455"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.extraction_status": {
+      "table": "onboarding_accumulator",
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:455"
+      ],
+      "readers": [
+        "services/onboarding/voice/store.py:498"
+      ],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.extractor_version": {
+      "table": "onboarding_accumulator",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:455"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.id": {
+      "table": "onboarding_accumulator",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [],
+      "readers": [
+        "services/onboarding/voice/store.py:402",
+        "services/onboarding/voice/store.py:455"
+      ],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.prompt_id": {
+      "table": "onboarding_accumulator",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:402"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.prompt_version": {
+      "table": "onboarding_accumulator",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:402"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.run_id": {
+      "table": "onboarding_accumulator",
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:402"
+      ],
+      "readers": [
+        "services/onboarding/voice/store.py:402",
+        "services/onboarding/voice/store.py:424",
+        "services/onboarding/voice/store.py:475",
+        "services/onboarding/voice/store.py:498",
+        "tests/test_onboarding_accumulator.py:374"
+      ],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.sequence_num": {
+      "table": "onboarding_accumulator",
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:402"
+      ],
+      "readers": [
+        "services/onboarding/voice/store.py:402",
+        "services/onboarding/voice/store.py:424",
+        "services/onboarding/voice/store.py:475"
+      ],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.transcript": {
+      "table": "onboarding_accumulator",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:402"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.transcript_status": {
+      "table": "onboarding_accumulator",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:402"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.updated_at": {
+      "table": "onboarding_accumulator",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:455"
+      ],
+      "readers": [],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.user_id": {
+      "table": "onboarding_accumulator",
+      "verdict": "live",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:402"
+      ],
+      "readers": [
+        "services/onboarding/voice/store.py:498",
+        "tests/test_onboarding_accumulator.py:475"
+      ],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
     }
   },
   "fresh_db_tables": [
@@ -8153,6 +8675,8 @@
     "mart_bookmarks",
     "mart_events",
     "not",
+    "onboarding_accumulator",
+    "onboarding_runs",
     "outfit_feedback",
     "outfit_generations",
     "outfit_items",
