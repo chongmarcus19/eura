@@ -75,9 +75,16 @@ def get_search_fn(*, timeout: float | None = None, max_retries: int | None = Non
     it and — more to the point — the five hand-rolled retriever fakes in the test suite expose
     a fixed `search` signature, so forwarding unconditionally would TypeError in exactly the
     places router.py's `_graph_row` note warns about.
+
+    `gender` (board 26/27) rides the SAME opt-in shape, for the same reason and with one more:
+    only the Catalog retriever has a gender filter at all. SerpAPI takes its gender through the
+    QUERY (`engine._gender_query` prepends "mens"/"womens"), so forwarding it to that retriever
+    would be a second mechanism for one question — the seam this thread keeps re-opening. One
+    engine, one mechanism.
     """
     retriever = get_retriever(timeout=timeout, max_retries=max_retries)
     _retriever_takes_widening = bool(getattr(retriever, "accepts_widening", False))
+    _retriever_takes_gender = bool(getattr(retriever, "accepts_gender", False))
 
     def _search(
         query: str,
@@ -88,9 +95,12 @@ def get_search_fn(*, timeout: float | None = None, max_retries: int | None = Non
         *,
         need_category: str | None = None,
         widening: bool = False,
+        gender: str | None = None,
         **_ignored: Any,
     ) -> list[dict[str, Any]]:
         extra: dict[str, Any] = {"widening": True} if (widening and _retriever_takes_widening) else {}
+        if gender and _retriever_takes_gender:
+            extra["gender"] = gender
         return retriever.search(
             query, brands, max_results, start, max_price=max_price, need_category=need_category, **extra
         )
@@ -106,4 +116,5 @@ def get_search_fn(*, timeout: float | None = None, max_retries: int | None = Non
     # would push the retriever's capability up into the engine, which is the coupling the seam
     # exists to prevent.
     _search.accepts_widening = True  # type: ignore[attr-defined]
+    _search.accepts_gender = True  # type: ignore[attr-defined]
     return _search

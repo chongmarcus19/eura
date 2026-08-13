@@ -41,6 +41,9 @@ class CatalogRetriever:
     # means "do not pass me the flag", which is how SerpApiRetriever and every test fake opt out
     # without a signature change.
     accepts_widening = True
+    # Board 26/27. Same opt-in contract, and only THIS retriever advertises it: SerpAPI carries
+    # gender in the query text, not in a filter.
+    accepts_gender = True
 
     def __init__(
         self,
@@ -82,7 +85,13 @@ class CatalogRetriever:
         return self.serpapi.search(query, brands, max_results, start, max_price=max_price, need_category=need_category)
 
     def _tier2(
-        self, query: str, max_results: int, need_category: str | None, *, widening: bool = False
+        self,
+        query: str,
+        max_results: int,
+        need_category: str | None,
+        *,
+        widening: bool = False,
+        gender: str | None = None,
     ) -> list[dict[str, Any]]:
         """TIER 2 — the same query against 2M+ Shopify merchants, with no brand filter.
 
@@ -94,10 +103,13 @@ class CatalogRetriever:
 
         NO CLIENT CHANGE IS NEEDED FOR THIS. `CatalogClient.search` already treats `shops` as
         optional and only sets `filters.shops` when it is truthy, so omitting it IS the ungated
-        call. The `available` / `ships_to` filters and the hardcoded male `Target gender` attribute
-        live in the base request body outside that branch, so they survive ungating for free — worth
-        stating, because gender is the one filter whose loss would be a trust failure rather than a
-        quality one.
+        call. The `available` / `ships_to` filters and the `Target gender` attribute live in the base
+        request body outside that branch, so they survive ungating for free — worth stating, because
+        gender is the one filter whose loss would be a trust failure rather than a quality one.
+        (Board 26/27: that attribute is caller-supplied and validated now rather than hardcoded to
+        male. It still lives in the base body, so this paragraph's guarantee is unchanged — what
+        changed is which gender it carries, and it must be threaded to BOTH tiers or a women's feed
+        would come back gated-correct and ungated-wrong.)
 
         THE TAXONOMY MAPPING IS MANDATORY HERE, and that is the whole safety argument. Gated, an
         unmapped category is safe by accident: the pool is bounded by a handful of merchants and the
@@ -135,7 +147,7 @@ class CatalogRetriever:
             self.stats["widening_tier2_skipped_unmapped" if widening else "tier2_skipped_unmapped"] += 1
             return []
         try:
-            raw = self.client.search(query, shops=None, taxonomy_ids=taxonomy_ids, limit=max_results)
+            raw = self.client.search(query, shops=None, taxonomy_ids=taxonomy_ids, limit=max_results, gender=gender)
             self.stats["tier2_calls"] += 1
         except CatalogError as exc:
             # Same discipline as the tier-1 call: a transport failure is not a coverage finding,
@@ -145,7 +157,7 @@ class CatalogRetriever:
             return []
         rows = map_products(raw, need_category=need_category, tier=2)
         self.stats["tier2_products"] += len(rows)
-        kept, flagged = apply_guard(rows, need_category)
+        kept, flagged = apply_guard(rows, need_category, gender or "")
         self.stats["tier2_guard_drops"] += len(flagged)
         logger.info(
             "retrieval_route engine=catalog tier=2 need=%r products=%d kept=%d", need_category, len(rows), len(kept)
@@ -162,6 +174,7 @@ class CatalogRetriever:
         *,
         need_category: str | None = None,
         widening: bool = False,
+        gender: str | None = None,
     ) -> list[dict[str, Any]]:
         import utils.config as cfg
 
@@ -186,7 +199,7 @@ class CatalogRetriever:
         # unmapped or tier 2 comes back empty.
         if widening:
             self.stats["widening_calls"] += 1
-            tier2 = self._tier2(query, max_results, need_category, widening=True)
+            tier2 = self._tier2(query, max_results, need_category, widening=True, gender=gender)
             if tier2:
                 self.stats["widening_served_tier2"] += 1
                 return tier2
@@ -220,7 +233,7 @@ class CatalogRetriever:
             # `test_mixed_branches_under_concurrency_are_each_counted`, which exists to assert that
             # every branch lands on the right counter.
             self.stats[decision.reason] += 1
-            tier2 = self._tier2(query, max_results, need_category)
+            tier2 = self._tier2(query, max_results, need_category, gender=gender)
             if tier2:
                 self.stats["tier2_served_branch_a"] += 1
                 return tier2
@@ -235,7 +248,7 @@ class CatalogRetriever:
             # skipping tier 2 here would have made every future A/B report tier-1 coverage under the
             # label "Catalog" and understate the engine against SerpAPI. Same class as the counter
             # bug above — a measurement quietly answering a different question than the one asked.
-            return self._tier2(query, max_results, need_category)
+            return self._tier2(query, max_results, need_category, gender=gender)
 
         # --- the Catalog call --------------------------------------------------------------
         taxonomy_ids = taxonomy_ids_for(need_category) if getattr(cfg, "EURA_CATALOG_TAXONOMY_FILTER", True) else []
@@ -243,7 +256,9 @@ class CatalogRetriever:
             self.stats["taxonomy_unmapped"] += 1
 
         try:
-            raw = self.client.search(query, shops=decision.shop_gids, taxonomy_ids=taxonomy_ids, limit=max_results)
+            raw = self.client.search(
+                query, shops=decision.shop_gids, taxonomy_ids=taxonomy_ids, limit=max_results, gender=gender
+            )
             self.stats["catalog_calls"] += 1
         except CatalogError as exc:
             # A transport failure is NOT a coverage finding. Fall back and count it separately
@@ -263,7 +278,7 @@ class CatalogRetriever:
             # Richard drops and on both live Marcus drops. This ships because it is three lines and
             # it is correct, not because it moves a rate.
             logger.warning("catalog_call_failed need=%r error=%s", need_category, exc)
-            tier2 = self._tier2(query, max_results, need_category)
+            tier2 = self._tier2(query, max_results, need_category, gender=gender)
             if tier2:
                 self.stats["tier2_served_after_catalog_error"] += 1
                 self.stats["catalog_error"] += 1  # the DECISION still happened; count it once, here
@@ -273,7 +288,7 @@ class CatalogRetriever:
         rows = map_products(raw, need_category=need_category, tier=1)
         self.stats["catalog_products"] += len(rows)
 
-        kept, flagged = apply_guard(rows, need_category)
+        kept, flagged = apply_guard(rows, need_category, gender or "")
         self.stats["guard_drops"] += len(flagged)
         if flagged:
             self.stats[f"guard_drops:{need_category}"] += len(flagged)
@@ -285,7 +300,7 @@ class CatalogRetriever:
             # already calibrated to mean "this pool is too thin to serve", which is exactly the
             # broadening trigger, and a second constant would be a second definition of thin that
             # could drift. Only the ACTION changes.
-            tier2 = self._tier2(query, max_results, need_category)
+            tier2 = self._tier2(query, max_results, need_category, gender=gender)
             if tier2:
                 logger.info(
                     "retrieval_route engine=catalog branch=B reason=broadened need=%r gated=%d ungated=%d",

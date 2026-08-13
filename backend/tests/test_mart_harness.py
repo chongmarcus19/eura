@@ -134,8 +134,8 @@ def test_classify_domain():
     # amazon/etsy/walmart stay 'marketplace' (mixed, often brand-direct — not dropped).
     assert classify_domain("amazon.com") == "marketplace"
     assert classify_domain("etsy.com") == "marketplace"
-    assert classify_domain("drmartens.com") == "ok"
-    assert classify_domain("") == "ok"
+    assert classify_domain("drmartens.com") == "unclassified"
+    assert classify_domain("") == "unclassified"
 
 
 def test_classify_source_matches_display_names():
@@ -152,7 +152,7 @@ def test_classify_source_matches_display_names():
     # R4 Pass A (7b): Nordstrom moved ok -> mass on Marcus's ruling (full-line department store,
     # for consistency with Bloomingdale's). Huckberry takes over as the clean-retailer control.
     assert classify_source("Nordstrom", redirect) == "mass"
-    assert classify_source("Huckberry", redirect) == "ok"
+    assert classify_source("Huckberry", redirect) == "unclassified"
     # a real host in source still classifies via the domain path.
     assert classify_source("poshmark.com", "") == "junk_resale"
 
@@ -172,7 +172,7 @@ def test_pass_a_source_classification():
     assert classify_source("MensUSA - Formal Wear", redirect) == "low_credibility"
     assert classify_source("Fashion Nova", redirect) == "low_credibility"
     # whole-word / phrase matching: "wish" must NOT match "Wishlist Boutique".
-    assert classify_source("Wishlist Boutique", redirect) == "ok"
+    assert classify_source("Wishlist Boutique", redirect) == "unclassified"
 
 
 def test_r2_pass_a_resale_platforms_drop():
@@ -190,7 +190,7 @@ def test_r2_pass_a_resale_platforms_drop():
     assert classify_domain("loopi.com") == "junk_resale"
     assert classify_domain("shop.loopi.com") == "junk_resale"
     # ...but a segment-lookalike must NOT match (suffix walk, never substring).
-    assert classify_domain("myloopi.com") == "ok"
+    assert classify_domain("myloopi.com") == "unclassified"
 
 
 def test_r2_pass_a_reversible_never_matches_a_product_title():
@@ -203,9 +203,9 @@ def test_r2_pass_a_reversible_never_matches_a_product_title():
     from services.mart.harness.domains import classify_source
 
     redirect = "https://www.google.com/search?ibp=oshop&q=x"
-    assert classify_source("Huckberry", redirect, "Flint and Tinder", "Reversible Bomber Jacket") == "ok"
-    assert classify_source("Todd Snyder", redirect, "Todd Snyder", "Reversible Leather Belt") == "ok"
-    assert classify_source("Uniqlo", redirect, "Uniqlo", "Reversible Down Vest") == "ok"
+    assert classify_source("Huckberry", redirect, "Flint and Tinder", "Reversible Bomber Jacket") == "unclassified"
+    assert classify_source("Todd Snyder", redirect, "Todd Snyder", "Reversible Leather Belt") == "unclassified"
+    assert classify_source("Uniqlo", redirect, "Uniqlo", "Reversible Down Vest") == "unclassified"
 
 
 def test_r2_pass_a_source_only_match_is_case_and_suffix_tolerant():
@@ -217,7 +217,7 @@ def test_r2_pass_a_source_only_match_is_case_and_suffix_tolerant():
     for src in ("reversible", "Reversible", "REVERSIBLE", " Reversible ", "Reversible - discount-gifts"):
         assert classify_source(src, redirect) == "junk_resale", src
     # Never a substring: a merchant that merely contains the token stays ok.
-    assert classify_source("Reversible Threads Co", redirect) == "ok"
+    assert classify_source("Reversible Threads Co", redirect) == "unclassified"
 
 
 def test_r2_pass_a_scan_tiers_from_cd():
@@ -249,9 +249,9 @@ def test_r2_pass_a_scan_tiers_do_not_misfire():
     redirect = "https://www.google.com/search?ibp=oshop&q=x"
     # Huckberry, not Nordstrom: Nordstrom is `mass` since R4 Pass A (7b), and this test is about
     # the "messina" token NOT firing, so the control has to stay a clean-tier retailer.
-    assert classify_source("Huckberry", redirect, "Messina Denim Co", "Messina Slim Jean") == "ok"
-    assert classify_source("Todd Snyder", redirect, "Todd Snyder", "Army Surplus Field Jacket") == "ok"
-    assert classify_source("REI", redirect, "Marmot", "Marmot Precip Jacket") == "ok"
+    assert classify_source("Huckberry", redirect, "Messina Denim Co", "Messina Slim Jean") == "unclassified"
+    assert classify_source("Todd Snyder", redirect, "Todd Snyder", "Army Surplus Field Jacket") == "unclassified"
+    assert classify_source("REI", redirect, "Marmot", "Marmot Precip Jacket") == "unclassified"
 
 
 def test_r2_pass_a_source_only_tolerates_missing_source():
@@ -260,9 +260,9 @@ def test_r2_pass_a_source_only_tolerates_missing_source():
     from services.mart.harness.domains import classify_source
 
     redirect = "https://www.google.com/search?ibp=oshop&q=x"
-    assert classify_source(None, redirect) == "ok"
-    assert classify_source("", "") == "ok"
-    assert classify_source("   ", redirect) == "ok"
+    assert classify_source(None, redirect) == "unclassified"
+    assert classify_source("", "") == "unclassified"
+    assert classify_source("   ", redirect) == "unclassified"
     # ...and a None source must not mask a resale product_url.
     assert classify_source(None, "https://poshmark.com/x") == "junk_resale"
 
@@ -276,7 +276,7 @@ def test_r2_pass_a_aggregators_demote_without_a_brand_collision():
     assert classify_source("Lyst", redirect) == "marketplace"
     assert classify_domain("shop.simon.com") == "marketplace"
     # "simon" is domain-ONLY: a name-set entry would whole-word match the brand Simon Miller.
-    assert classify_source("Huckberry", redirect, "Simon Miller", "Simon Miller Trousers") == "ok"
+    assert classify_source("Huckberry", redirect, "Simon Miller", "Simon Miller Trousers") == "unclassified"
 
 
 def test_r2_pass_a_leaves_goat_alone():
@@ -285,7 +285,7 @@ def test_r2_pass_a_leaves_goat_alone():
 
     redirect = "https://www.google.com/search?ibp=oshop&q=x"
     assert classify_source("GOAT", redirect) == "curated_resale"
-    assert classify_source("Huckberry", redirect, "", "Goat Suede Chelsea Boot") == "ok"
+    assert classify_source("Huckberry", redirect, "", "Goat Suede Chelsea Boot") == "unclassified"
 
 
 def test_is_affiliate_link():
@@ -627,7 +627,10 @@ def test_select_brands_budget_filters_by_price_not_taste():
             "cheap_meh": {
                 "brand": "cheap_meh",
                 "best_categories": ["knitwear"],
-                "taste_directions": ["streetwear"],  # poor fit for the user
+                # BOARD 102: was `["streetwear"]` — labelled "poor fit" and actually ZERO fit, a
+                # discrepancy the fit floor made load-bearing. `classic` overlaps the user's
+                # {classic, prep} lane weakly, which is what "weak taste" was always meant to be.
+                "taste_directions": ["classic", "streetwear"],  # weak fit: one lane tag of two
                 "price_min": 40,
                 "price_max": 120,
             },
@@ -644,6 +647,13 @@ def test_select_brands_budget_filters_by_price_not_taste():
     selected, _dbg = bg.select_brands(spec, graph)
     assert "lux_perfect" not in selected  # perfect taste but over $200 -> dropped on PRICE
     assert "cheap_meh" in selected  # weak taste but in budget -> survives
+
+    # BOARD 102, pinned here so this test cannot be read as blessing a zero-fit seat: a brand with
+    # NO lane overlap at all does not survive on being in budget. Budget filters by price; the fit
+    # floor filters by taste; neither stands in for the other.
+    graph.brands["cheap_meh"]["taste_directions"] = ["streetwear"]
+    floored, fdbg = bg.select_brands(spec, graph)
+    assert floored == [] and "fit floor" in fdbg.get("reason", "")
 
 
 def test_select_brands_belt_picks_on_taste_over_sock_brands_real_graph():

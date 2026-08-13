@@ -20,6 +20,7 @@ from services.mart.retrieval.guard import (
     FLAG_HARD_WRONG,
     FLAG_SILHOUETTE,
     STAMPED,
+    STAMPED_CONFIRMED,
     apply_guard,
     classify,
 )
@@ -114,15 +115,118 @@ def test_unparseable_titles_are_stamped_not_dropped(title, need):
 
 @pytest.mark.parametrize("need", ["shirts", "outerwear", "accessories", "denim", None])
 def test_hard_wrong_flags_under_every_category(need):
-    verdict, _ = classify("Form Tube Dress | Coffee Bean", need)
+    # `"men"` is explicit since board 118 — it always WAS the question this asks ("must never be
+    # stamped as a MEN'S need"), and men was simply the only lane when it was written.
+    verdict, _ = classify("Form Tube Dress | Coffee Bean", need, "men")
     assert verdict == FLAG_HARD_WRONG
 
 
 def test_hard_wrong_outranks_a_compatible_noun():
     """ "Kith Women Elle U-Neck Active Bra" — the title also carries garment nouns. Hard-wrong
     must win, or a womenswear item stamps as a men's need."""
-    verdict, _ = classify("Kith Women Elle U-Neck Active Bra - Black", "knitwear")
+    verdict, _ = classify("Kith Women Elle U-Neck Active Bra - Black", "knitwear", "men")
     assert verdict == FLAG_HARD_WRONG
+
+
+# --- the guard is gender-scoped (board 116/118) -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("title", "need"),
+    [
+        ("Calvin Klein Classic Fit Non-Iron White Dress Shirt", "shirts"),
+        ("Allen Edmonds Park Avenue Dress Shoe", "dress_shoes"),
+        ("Leather Dress Belt", "belts"),
+        ("Tissot Classic Dress Watch", "accessories"),
+        ("Bonobos Dress Pant", "trousers"),
+    ],
+)
+def test_the_guard_no_longer_deletes_mens_formalwear(title, need):
+    """The men's-lane half of this fix, and the one nobody was looking for.
+
+    `dress` was matched as raw title text, and in menswear it is overwhelmingly a MODIFIER —
+    measured 59 times against 8 head-noun uses across the 274 eval reports on disk. So the guard
+    was dropping the most common formal menswear there is, in the false-flag direction this
+    module's docstring names as the dangerous one: invisible, and indistinguishable from a brand
+    having no stock. Judging the RESOLVED head noun reads all five correctly.
+    """
+    verdict, _ = classify(title, need, "men")
+    assert verdict != FLAG_HARD_WRONG, f"{title!r} is menswear and must not be hard-dropped"
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Stine Goya Floral Midi Dress",
+        "Stine Goya Echoes In Flowers Elastic Tank Crewneck Dress",
+        "Rouje Gabin Dress",
+        "Zaraya Sequin Mini Skirt",
+        "Silk Blouse",
+    ],
+)
+def test_womens_silhouettes_reach_a_womens_need(title):
+    """Trace 2's root cause. One gender-blind list meant `apply_guard(rows, 'dresses')` kept 1 of
+    11 real dress titles — and the one it kept was a men's shirt. Every women's need fell through
+    Catalog to SerpAPI, which is the one retrieval path the guard does not sit on.
+    """
+    verdict, _ = classify(title, "dresses", "women")
+    assert verdict != FLAG_HARD_WRONG
+
+
+def test_the_mens_protection_survives():
+    """The invariance pin. The point of scoping the guard was never to remove it — a dress must
+    still never be stamped as a men's need."""
+    assert classify("Stine Goya Floral Midi Dress", "shirts", "men")[0] == FLAG_HARD_WRONG
+    assert classify("Zaraya Sequin Mini Skirt", "trousers", "men")[0] == FLAG_HARD_WRONG
+    assert classify("Kith Women Elle U-Neck Active Bra", "knitwear", "men")[0] == FLAG_HARD_WRONG
+
+
+def test_the_womens_lane_gets_its_own_guard():
+    # Small on purpose — see `_WRONG_FOR_WOMEN`. Menswear has almost no silhouette womenswear
+    # lacks, so a symmetric list would be invented rather than evidenced.
+    assert classify("Calvin Klein Boxer Brief 3-Pack", "trousers", "women")[0] == FLAG_HARD_WRONG
+    # ...and a garment both genders wear is not menswear.
+    assert classify("Wool Flannel Trousers", "trousers", "women")[0] != FLAG_HARD_WRONG
+
+
+@pytest.mark.parametrize("title", ["Oversized Disc Layered Chandelier Earrings", "Miansai Cuban Chain Necklace"])
+@pytest.mark.parametrize("gender", ["men", "women"])
+def test_unisex_pieces_are_hard_dropped_for_neither_gender(title, gender):
+    """Marcus's ruling, board 116. Corpus evidence for it: "Todd Snyder Men's Miansai Cuban Chain
+    Necklace" is a real product that reached a real feed, and the old list dropped it."""
+    assert classify(title, "jewelry", gender)[0] != FLAG_HARD_WRONG
+
+
+@pytest.mark.parametrize(
+    ("title", "need"),
+    [
+        ("Stine Goya Floral Midi Dress", "dresses"),
+        ("STAUD Rio Coverup Dress", "dresses"),
+        ("FARM Rio Women's Banana Foliage Puffed Sleeve Midi Dress", "dresses"),
+        ("Zaraya Sequin Mini Skirt", "skirts"),
+        ("Edikted Women's Sabina Low-Rise Sequin Mini Skirt", "skirts"),
+    ],
+)
+def test_a_womens_need_can_now_confirm_its_own_silhouette(title, need):
+    """Board 118 G3. An unmapped need category stamps rather than flags ("no basis to flag"), so a
+    `dresses` need previously had no basis on which to reject anything — the guard was blind in the
+    one direction it exists for. These are real titles off the women's reports on disk.
+    """
+    verdict, _ = classify(title, need, "women")
+    assert verdict == STAMPED_CONFIRMED
+
+
+def test_a_womens_need_still_rejects_the_wrong_silhouette():
+    # The other half: having a basis means using it. A boot is not a dress.
+    verdict, _ = classify("Thursday Captain Boot", "dresses", "women")
+    assert verdict == FLAG_SILHOUETTE
+
+
+def test_unspecified_gender_hard_drops_nothing():
+    """Marcus's third case. The two lists are disjoint, so the "intersection only" alternative he
+    named is the empty set — same outcome, stated once."""
+    assert classify("Stine Goya Floral Midi Dress", "dresses", "")[0] != FLAG_HARD_WRONG
+    assert classify("Calvin Klein Boxer Brief 3-Pack", "trousers", "")[0] != FLAG_HARD_WRONG
 
 
 # --- behaviour ---------------------------------------------------------------------------------

@@ -207,7 +207,7 @@ def _source_distribution(blend: dict[str, Any]) -> dict[str, Any]:
         title = p.get("title") or ""
         tier = classify_source(src, url, brand, title)
         tiers[tier] = tiers.get(tier, 0) + 1
-        if tier != "ok":
+        if tier != "unclassified":
             continue  # already recognized AS a class (resale / marketplace / value / low_cred / junk)
         host = domain_of(p.get("retailer_url") or url)
         if not _recognized(brand, title, host):

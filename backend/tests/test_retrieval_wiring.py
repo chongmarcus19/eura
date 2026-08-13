@@ -157,7 +157,7 @@ def test_the_retrievers_own_branch_b_pre_empts_the_engine_requery(monkeypatch):
     class _Client:
         throttled = 0
 
-        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US"):
+        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
             calls.append("gated" if shops else "ungated")
             return [] if shops else _tier2_rows(4)
 
@@ -193,7 +193,7 @@ def test_widening_reaches_ungated_shopify_through_the_real_engine_factory_retrie
     class _Client:
         throttled = 0
 
-        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US"):
+        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
             calls.append({"shops": "gated" if shops else "ungated", "taxonomy_ids": taxonomy_ids})
             # Calls 1 (gated) and 2 (the retriever's own Branch B tier 2) come back empty, so the
             # need genuinely exhausts. Call 3 is the engine's widening pull.
@@ -224,3 +224,148 @@ def test_widening_reaches_ungated_shopify_through_the_real_engine_factory_retrie
     assert retriever.stats["widening_served_tier2"] == 1
     assert retriever.stats["needs"] == 1, "the widening pull must not be counted as a second need"
     assert retriever.stats_summary()["fallback_rate_pct"] == 100.0, "one need, tier-3-exhausted: unchanged by widening"
+
+
+# --- board 26/27: the account gender reaches the Catalog wire ------------------------------
+
+
+class _NoSerp:
+    """SerpAPI stub for the gender tests: it must never be the thing that served, and a bare
+    counter here is enough to say so."""
+
+    def __init__(self):
+        self.n = 0
+
+    def search(self, *a, **kw):
+        self.n += 1
+        return []
+
+
+def _gendered_spec(gender, query="pleated wool trousers"):
+    from services.mart.harness.specs import ProductSpec
+
+    return ProductSpec(
+        spec_id="v_trousers",
+        query=query,
+        category="trousers",
+        intent="vouched",
+        constraints={"budget_max": 300, "currency": "USD"},
+        user_context={"taste_identity": "minimalist, refined", "gender": gender},
+    )
+
+
+def test_a_womens_account_reaches_the_catalog_client_as_female(monkeypatch):
+    """THE COMPOSED PROOF for the gender slice, through the real engine -> factory -> retriever
+    chain rather than against the client alone.
+
+    Account gender already reached `engine._gender(spec)` before piece one and stopped there:
+    `Target gender` was hardcoded to `male`, so every Catalog call on a women's feed — gated tier 1
+    AND ungated tier 2 — came back male-filtered. Not thin, WRONG, and silently so.
+
+    THIS ASSERTION HAS NOW HELD THREE DIFFERENT MEANINGS, which is worth recording because it ends
+    at the value it started from:
+
+      1. `["gated", "ungated"]` — a women's account took a tier-1 call steered by MEN'S brands with
+         a female filter on top. It could only ever return nothing.
+      2. `["ungated"]` (board 73) — the gender filter existed and no women's rows did, so the gate
+         correctly selected NOTHING and she went straight to ungated Catalog. The UNSTEERED state,
+         predicted at board 64 before the drop rather than discovered on it.
+      3. `["gated", "ungated"]` again (board 92) — steps 3 and 4 authored women's rows, so the gate
+         steers her into WOMEN'S brands and tier 1 is reachable for the first time.
+
+    Same call sequence as (1), opposite meaning: the difference is WHOSE brands are in the gate, so
+    that is what this asserts rather than the shape of the sequence. The men's contrast stays,
+    because a gated call only means something next to a spec whose gate is populated differently."""
+    from services.mart.harness.engine import run_spec_through_engine
+
+    def _run(gender):
+        calls: list = []
+
+        class _Client:
+            throttled = 0
+
+            def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+                calls.append({"shops": "gated" if shops else "ungated", "gender": gender, "query": query})
+                return [] if shops else _tier2_rows(4)
+
+        _, search_fn = _wire(monkeypatch, _Client(), _NoSerp())
+        counters: dict = {}
+        run_spec_through_engine(_gendered_spec(gender), "brand_gate_filtered", search_fn, counters=counters)
+        return calls, counters
+
+    womens, w_counters = _run("women")
+    assert womens, "the chain must reach the client at all"
+    assert {c["gender"] for c in womens} == {"women"}, f"every call must carry the account gender: {womens}"
+    assert "gated" in [c["shops"] for c in womens], f"a women's account must now reach tier 1: {womens}"
+
+    from services.fashion.brand_graph import get_brand_graph
+
+    graph = get_brand_graph()
+    steered = [b["brand"] for b in (w_counters.get("brand_gate", {}).get("ranked") or [])]
+    assert steered, "the gate must actually steer her somewhere"
+    assert all("women" in (graph.brands[b].get("genders") or []) for b in steered), (
+        f"a women's account was steered into brands that do not sell to women: {steered}"
+    )
+
+    mens, _ = _run("men")
+    assert [c["shops"] for c in mens] == ["gated", "ungated"], f"a men's account still gets tier 1: {mens}"
+    assert {c["gender"] for c in mens} == {"men"}
+
+
+def test_a_mens_account_now_carries_unisex_and_is_no_longer_byte_identical(monkeypatch):
+    """SUPERSEDES `test_a_mens_account_is_byte_identical_to_the_hardcoded_era` (board 69, Marcus).
+
+    That test pinned the no-op claim: `men` mapped to `male`, the literal the hardcode sent, so the
+    gender slice was invisible to the shipped product. That claim is now DELIBERATELY false. Marcus
+    ruled unisex into both lanes on the grounds that most brands are genuinely unisex, so excluding
+    it encoded an assumption that was already mostly wrong.
+
+    It is not a coverage fix and must not be read as one. MEASURED at a fixed limit: 22 of 40 slots
+    changed hands across four queries, and a tote query replaced the entire men's set. Zero net rows
+    gained — the pool is limit-bound, not gender-bound. The displacement IS the change under review.
+
+    The no-caller default stays men's-only: adjacency and the GID resolver never asked for a gender,
+    and widening brand DISCOVERY is a different question from widening a user's feed."""
+    from services.mart.harness.engine import run_spec_through_engine
+    from services.mart.retrieval.catalog_client import _gender_attribute
+
+    calls: list = []
+
+    class _Client:
+        throttled = 0
+
+        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+            calls.append(gender)
+            return [] if shops else _tier2_rows(4)
+
+    _, search_fn = _wire(monkeypatch, _Client(), _NoSerp())
+    run_spec_through_engine(_gendered_spec("men"), "brand_gate_filtered", search_fn, counters={})
+
+    assert calls and set(calls) == {"men"}, "the engine still speaks men/women; only the wire widened"
+    assert _gender_attribute("men") == {"name": "Target gender", "values": ["male", "unisex"]}
+    assert _gender_attribute("women") == {"name": "Target gender", "values": ["female", "unisex"]}
+    # The no-caller path is NOT widened — that would change brand discovery as a side effect.
+    assert _gender_attribute(None) == {"name": "Target gender", "values": ["male"]}
+
+
+def test_an_explicit_cross_gender_request_wins_over_the_account(monkeypatch):
+    """`resolve_query_gender` owns this decision and nothing re-derives it downstream. A woman
+    asking for a "men's crewneck" must reach Catalog as MEN — otherwise the filter would contradict
+    the query text the same request already carries, and the feed would come back empty rather than
+    wrong, which is harder to see."""
+    from services.mart.harness.engine import run_spec_through_engine
+
+    calls: list = []
+
+    class _Client:
+        throttled = 0
+
+        def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
+            calls.append(gender)
+            return [] if shops else _tier2_rows(4)
+
+    _, search_fn = _wire(monkeypatch, _Client(), _NoSerp())
+    run_spec_through_engine(
+        _gendered_spec("women", query="men's pleated wool trousers"), "brand_gate_filtered", search_fn, counters={}
+    )
+    assert calls and set(calls) == {"men"}, f"the per-query override must reach the filter: {calls}"

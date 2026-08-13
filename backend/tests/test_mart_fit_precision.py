@@ -480,16 +480,34 @@ def test_breadth_no_longer_beats_lane_purity():
     spec = _spec("tees", "heavyweight boxy tee", DEV)
     before, _ = select_brands(spec, graph)
     after, _ = select_brands(spec, graph, lane_purity=True)
-    # A broad athletic/casual/streetwear brand tops the un-pure list on breadth of match, but
-    # lane_purity removes it — breadth of taste_directions shouldn't beat brands that sit squarely
-    # in the persona's lane. sporty_and_rich was this test's original #1 example until board id 52
-    # corrected its taste_directions (dropped minimalist+prep, the over-breadth this feature guards
-    # against); champion now tops `before` the same way. Both are still removed by lane_purity.
-    assert before[0] == "champion"
-    assert "champion" not in after
+    # BOARD 82 REWROTE HALF OF THIS TEST'S STORY, and the half that died is the premise.
+    #
+    # It used to read: a broad athletic/casual/streetwear brand TOPS the un-pure list ON BREADTH,
+    # and lane_purity removes it. The first clause is no longer true — the ship arm's tie-break no
+    # longer reads tag mass at all, so breadth wins nothing there. Every candidate below sits on an
+    # IDENTICAL fit of idf('streetwear'), which is what made mass the ranker in the first place.
+    #
+    # What still holds, and is the claim worth keeping: the broadest brands (champion and
+    # sporty_and_rich, both at distinct 7.414, the highest mass in this pool) are STILL the ones
+    # lane_purity removes. Purity is measuring the right thing; ship simply stopped paying for
+    # breadth before purity gets a chance to.
+    assert "champion" in before and "champion" not in after
     assert "sporty_and_rich" in before and "sporty_and_rich" not in after
-    # Puma (athletic + streetwear) is what returned the Hyrox crossfit collab.
-    assert "puma" in before and "puma" not in after
+
+    # PUMA IS NOW EXCLUDED FROM `before` ENTIRELY, and by the new tie-break rather than by taste:
+    # it carries no `shopify_gid`, so the router cannot reach it at tier 1 and would skip it
+    # silently. At an identical fit, a servable brand is preferred. Puma is the brand that returned
+    # the Hyrox crossfit collab, so losing it here is the intended direction.
+    assert "puma" not in before and "puma" not in after
+    assert not graph.brands["puma"].get("shopify_gid"), (
+        "this assertion is about routability — re-point it if puma gains a GID"
+    )
+
+    # THE RESIDUAL, RECORDED RATHER THAN HIDDEN: within one routability class the alphabet decides,
+    # because nothing else is left to decide with. These six are alphabetically ordered and they are
+    # all equally good on taste — every one scores exactly idf('streetwear') — so the arbitrariness
+    # is real but it is bounded to choosing between brands taste cannot separate.
+    assert before == sorted(before), "expected the alphabetical residual inside the routable group"
 
 
 def test_lane_purity_does_not_promote_a_brand_that_matches_less_of_the_lane():
@@ -500,8 +518,13 @@ def test_lane_purity_does_not_promote_a_brand_that_matches_less_of_the_lane():
     ranked = select_brands(_spec("trousers", "wool trousers", THEO), graph, lane_purity=True)[1]["ranked"]
     fits = [r["fit"] for r in ranked]
     assert fits == sorted(fits, reverse=True)
-    assert ranked[0]["brand"] == "spier_mackay"  # classic+prep, purity 1.0
-    assert ranked[0]["purity"] == 1.0
+    assert ranked[0]["brand"] == "spier_mackay"
+    # BOARD 84: purity was 1.0 when spier_mackay was exactly {classic, prep} and theo's lane was
+    # exactly {classic, prep}. The re-tag gave it `tailored` (which theo's lane now also carries)
+    # AND `business-casual` (which it does not), so it is no longer a pure-lane brand and purity
+    # reads 0.701. The CLAIM is unchanged and still checked above — fit stays the primary key and a
+    # brand matching more of the lane still leads. Purity simply measures something true now.
+    assert 0.6 < ranked[0]["purity"] < 1.0
 
 
 def test_zero_fit_brands_are_floored_not_starved():
@@ -670,3 +693,363 @@ def test_chained_knowledge_and_fit_floors_never_empty_the_slot():
         _search_returning(rows),
     )
     assert len(out) >= 3
+
+
+# --- board 71 step 1: the gate's tag vocabulary is DERIVED, not re-listed -------------------
+
+
+def test_the_gates_tag_set_cannot_drift_from_the_schema():
+    """`_GRAPH_TAGS` was a hand-maintained copy of `brand_graph_schema.TASTE_DIRECTIONS` — ten
+    literals equal to the schema's ten by luck, with nothing making them agree.
+
+    The seam has teeth because of what reads it: `_parse_taste` matches a user's taste string
+    against this set VERBATIM, so a token added to the schema alone would validate on a brand row,
+    rank through IDF, and still be unreachable the moment a user named it exactly. A vocabulary that
+    half-exists. This is the check the taste-direction expansion needs standing BEFORE it lands —
+    otherwise the expansion is where the drift would have been introduced and hidden.
+
+    Written as an equality against the schema rather than against a literal list, because a literal
+    here would BE the bug again."""
+    from services.fashion.brand_graph_schema import TASTE_DIRECTIONS
+    from services.mart.harness.brand_gate import _GRAPH_TAGS
+
+    assert sorted(_GRAPH_TAGS) == sorted(TASTE_DIRECTIONS)
+
+
+def test_every_controlled_token_is_reachable_from_a_users_own_words():
+    """The other half of "the vocabulary exists": a token nothing can RESOLVE to is inert, however
+    correctly it validates. Every controlled token must be reachable through `_parse_taste` — via an
+    alias fragment, or verbatim through the derived set above.
+
+    This is the test that will fail first when the expansion lands with tokens and no aliases, which
+    is the intended failure: it names the missing half instead of letting a token ship dead."""
+    from services.fashion.brand_graph_schema import TASTE_DIRECTIONS
+    from services.mart.harness.brand_gate import _parse_taste
+
+    unreachable = [t for t in sorted(TASTE_DIRECTIONS) if t not in _parse_taste(t)]
+    assert not unreachable, f"controlled tokens no user phrasing can reach: {unreachable}"
+
+
+# --- board 73: the vocabulary expansion, 10 tokens -> 21 ------------------------------------
+
+
+def test_the_eleven_new_directions_exist_and_are_all_reachable():
+    """Depth-measured before proposed (board 72): each token had to be carryable by three or more
+    existing rows, because IDF is log(N/(df+1))+1 and a token on ONE row scores 5.23 against
+    `classic`'s 1.74 — three times the weight on a lane too shallow to fill max_brands=6. `western`
+    was cut for exactly that.
+
+    Reachability is covered generically by
+    `test_every_controlled_token_is_reachable_from_a_users_own_words`, which now guards 21 tokens
+    instead of 10; this pins the membership so a token cannot quietly vanish."""
+    from services.fashion.brand_graph_schema import TASTE_DIRECTIONS
+
+    new = {
+        "heritage",
+        "staples",
+        "business-casual",
+        "tailored",
+        "contemporary",
+        "gorpcore",
+        "avant-garde",
+        "japanese-workwear",
+        "scandi",
+        "coastal",
+        "romantic",
+    }
+    assert new <= TASTE_DIRECTIONS
+    assert len(TASTE_DIRECTIONS) == 22  # board 102 added `print-led` as the twelfth
+    # The two that were renamed out of a collision, and the one that cannot exist at all.
+    assert "tailoring" not in TASTE_DIRECTIONS and "basics" not in TASTE_DIRECTIONS
+    assert "luxury" not in TASTE_DIRECTIONS, "luxury is a PRICE TIER — the axes must stay disjoint"
+
+
+def test_the_category_axis_guard_catches_the_collision_that_nearly_shipped():
+    """`basics` and `tailoring` are both CANONICAL_CATEGORIES and both were proposed as taste
+    directions in the same post — one of them by me. A row would then carry the same token in
+    `best_categories` and `taste_directions` meaning two different things, and nothing would have
+    caught it: the pre-existing guard covers the BUDGET axis only.
+
+    Proved by violating it rather than by trusting the import: the guard has to RAISE, not merely
+    exist."""
+    import pytest
+
+    import services.fashion.brand_graph_schema as schema
+
+    schema.assert_taste_category_disjoint()  # the real vocabulary is clean
+
+    original = schema.TASTE_DIRECTIONS
+    try:
+        schema.TASTE_DIRECTIONS = frozenset(original | {"tailoring"})
+        with pytest.raises(AssertionError) as exc:
+            schema.assert_taste_category_disjoint()
+        assert "tailoring" in str(exc.value)
+        assert "tailored" in str(exc.value), "the error should name the fix, not just the problem"
+    finally:
+        schema.TASTE_DIRECTIONS = original
+    schema.assert_taste_category_disjoint()
+
+
+def test_the_re_tag_landed_and_moved_only_what_it_should():
+    """SUPERSEDES `test_brand_selection_is_unchanged_until_the_rows_are_re_tagged` (board 84).
+
+    That test pinned the state BETWEEN the vocabulary expansion and the re-tagging: tokens existed,
+    no row carried them, so they had no IDF weight and no feed could move. It was written to hold
+    exactly until this commit, and this commit is the event it was waiting for — so it is replaced
+    rather than repaired.
+
+    What replaces it is the pair of claims that were predicted before the re-tag ran and are worth
+    keeping true afterwards:
+
+      1. THE NEW TOKENS ARE LIVE. They carry IDF weight because rows carry them.
+      2. EXISTING TAG WEIGHTS DID NOT MOVE AT ALL. This is the prediction that retired a standing
+         worry: IDF is log(N/(df+1))+1, and ADD-ONLY re-tagging changes neither N nor the df of any
+         existing tag. `classic` and `casual-default` are bit-identical to their pre-re-tag values,
+         so no lane was re-weighted by the edit — only lanes that gained a token moved.
+
+    The ongoing invariant (a re-tag cannot move a brand a lane MATCHES) is pinned separately by
+    `test_a_new_tag_cannot_move_the_brands_a_lane_actually_matches`."""
+    from services.mart.harness.brand_gate import _idf_weights
+
+    weights = _idf_weights(get_brand_graph())
+    new_tokens = {
+        "heritage": 15,
+        "staples": 13,
+        "business-casual": 10,
+        "tailored": 9,
+        "contemporary": 8,
+        "gorpcore": 7,
+        "avant-garde": 6,
+        "japanese-workwear": 5,
+        "scandi": 3,
+        "coastal": 3,
+    }
+    for token in new_tokens:
+        assert token in weights, f"{token} is in the vocabulary but no row carries it"
+
+    # Rarer token, higher weight — the property the depth measurement was built on.
+    assert weights["scandi"] > weights["heritage"] > weights["classic"]
+
+    # THE PREDICTION, AND ITS LIMIT (board 92). Add-only RE-TAGGING cannot move an existing tag's
+    # weight — it changes neither N nor any existing tag's df — and that is what retired the
+    # standing worry about IDF re-ranking every lane.
+    #
+    # AUTHORING ROWS IS A DIFFERENT OPERATION AND IT DOES MOVE THEM, which is why the values here
+    # are no longer pinned to literals. IDF is log(N/(df+1))+1: adding 14 rows raised N for every
+    # tag, and lowered `minimalist` outright because six of the new rows carry it. Measured:
+    # casual-default +0.097 (no new row carries it), classic +0.024 (five do), minimalist -0.066.
+    # The graph is a global model, not a list — the honest version of "not additive".
+    assert weights["casual-default"] > weights["classic"], "the two null tags keep their order"
+    assert all(w > 0 for w in weights.values())
+
+
+def test_the_new_aliases_add_rather_than_replace():
+    """Marcus's amendment, applied to the alias map as well as to the re-tagging: a phrase that
+    already resolved to something keeps it. `coastal` resolved to `casual-default` — the least
+    discriminating tag in the vocabulary, which is what promoting the token is meant to stop — and
+    `gorpcore` resolved to `outdoor` through AESTHETIC_VOCAB. Both keep what they had.
+
+    Subtracting would silently take a lane away from a user who had it yesterday, which is a
+    regression no test would otherwise notice."""
+    from services.mart.harness.brand_gate import _parse_taste
+
+    assert _parse_taste("coastal") == {"coastal", "casual-default"}
+    assert _parse_taste("gorpcore") == {"gorpcore", "outdoor"}
+    assert _parse_taste("heritage") == {"heritage", "classic", "workwear"}
+    assert _parse_taste("tailored") == {"tailored", "classic"}
+    # french-girl is an ALIAS and not a token — it collapses onto rows romantic/scandi will claim.
+    from services.fashion.brand_graph_schema import TASTE_DIRECTIONS
+
+    assert "french-girl" not in TASTE_DIRECTIONS
+    assert _parse_taste("french girl") == {"romantic", "minimalist", "classic"}
+
+
+# --- board 82: the tie-break stops reading taste tags ---------------------------------------
+#
+# 83-100% of a candidate pool sits on a TIED fit, so whatever breaks the tie IS the ranking. It was
+# `distinct` — the sum of a brand's tag IDFs — which ranks by how many words the graph says about a
+# brand. Simulated over the 67-brand re-tag that follows this commit: 34 of 35 persona x category
+# selections moved, including for personas whose lane contained no new token at all.
+
+
+def _retagged(graph, slug, token):
+    """The same graph with ONE brand given ONE extra taste direction, add-only."""
+    import copy
+
+    out = copy.deepcopy(graph)
+    out.brands[slug]["taste_directions"] = [*(out.brands[slug].get("taste_directions") or []), token]
+    return out
+
+
+def test_a_new_tag_cannot_move_the_brands_a_lane_actually_matches():
+    """THE INVARIANT, IN THE FORM THAT SURVIVED MEASUREMENT (board 82/83).
+
+    CD specified it as "a brand gaining a tag does not change selection for a persona whose lane has
+    no overlap". That is achievable only by ordering EVERY brand on a tag-independent key, and doing
+    so measured as a product regression: mainline `carhartt` (workwear-only, fit 0) climbed into a
+    STREETWEAR pool on routability plus the alphabet, which is exactly what the carhartt/carhartt_wip
+    split exists to prevent.
+
+    So the guarantee is scoped to where it can be kept without breaking that: RE-TAGGING NEVER MOVES
+    A BRAND THE LANE ACTUALLY MATCHES. Brands at fit 0 are padding — the lane says nothing about
+    them — and they stay ordered by distinctiveness, so they can still reshuffle. Which means a
+    re-tag drop reads: a change among MATCHED brands is a real taste change; a change among fillers
+    is expected noise.
+
+    Asserted on the matched half specifically, because that is the half the claim covers."""
+    graph = get_brand_graph()
+    dev = _spec("knitwear", "heavy knit", DEV)
+
+    def _matched(g):
+        picked, dbg = select_brands(dev, g)
+        fits = {r["brand"]: r["fit"] for r in dbg["ranked"]}
+        return [b for b in picked if fits.get(b, 0) > 0]
+
+    before = _matched(graph)
+    assert before, "fixture guard: dev must match something, or this proves nothing"
+    for slug, token in (("filson", "heritage"), ("cos", "scandi"), ("theory", "business-casual")):
+        after = _matched(_retagged(graph, slug, token))
+        assert after == before, f"tagging {slug} with {token} moved a MATCHED brand: {before} -> {after}"
+
+
+def test_the_tie_break_reads_no_taste_field_at_all():
+    """The structural version of the test above, and the reason a per-tag MEAN was rejected: any key
+    derived from `taste_directions` fails the invariant, however much it reduces the churn."""
+    from services.mart.harness.brand_gate import _tie_key
+
+    rec = {"brand": "acme", "shopify_gid": "gid://shopify/Shop/1", "taste_directions": ["classic"]}
+    rich = {**rec, "taste_directions": ["classic", "prep", "heritage", "tailored", "staples"]}
+    # Same brand, five times the tag mass, identical tie key.
+    assert _tie_key((0.0, 1.7, rec)) == _tie_key((0.0, 9.9, rich))
+
+
+def test_a_routable_brand_wins_a_tie_and_an_unroutable_one_does_not():
+    """Board 82 chose routability over plain slug because plain slug measured WORSE than the thing
+    it replaced: with most of the pool tied it made the alphabet the selector, and Marcus's knitwear
+    steer came back as five brands beginning with A.
+
+    A `shopify_gid` means the router can reach the brand at tier 1; without one it is skipped
+    silently. So when taste cannot separate two brands, prefer the one the system can serve."""
+    from services.mart.harness.brand_gate import _tie_key
+
+    routable = {"brand": "zzz_routable", "shopify_gid": "gid://shopify/Shop/1"}
+    unroutable = {"brand": "aaa_unroutable"}
+    # Routability outranks the alphabet: zzz sorts BEFORE aaa on an ascending sort.
+    assert _tie_key((1.0, 1.0, routable)) < _tie_key((1.0, 1.0, unroutable))
+    # ...and slug is the residual within one routability class, so the result is deterministic.
+    other = {"brand": "aaa_routable", "shopify_gid": "gid://shopify/Shop/2"}
+    assert _tie_key((1.0, 1.0, other)) < _tie_key((1.0, 1.0, routable))
+
+
+def test_selection_is_deterministic_under_graph_insertion_order():
+    """Ties used to fall through to dict order, which CPython makes stable and nothing guarantees.
+    A graph re-serialised in a different row order would have produced a different feed with no code
+    change at all — silent, and unattributable to anything a report shows."""
+    graph = get_brand_graph()
+    spec = _spec("trousers", "wool trousers", THEO)
+    baseline = select_brands(spec, graph)[0]
+
+    import copy
+
+    shuffled = copy.deepcopy(graph)
+    items = list(shuffled.brands.items())
+    shuffled.brands = dict(reversed(items))
+    assert select_brands(spec, shuffled)[0] == baseline
+
+
+def test_a_profile_with_no_taste_signal_still_ranks_by_distinctiveness():
+    """MARCUS'S RULING (board 82): keep `distinct` for the zero-lane case. With nothing to match,
+    "most described" is a defensible ranking and alphabetical is not — so the invariance holds for
+    users who HAVE a lane, and a user with none keeps the documented no-signal fallback.
+
+    The known cost, accepted on the record: such a user's selection DOES move when the graph is
+    re-tagged. Jules is the one roster persona in this state."""
+    graph = get_brand_graph()
+    jules = _spec("knitwear", "heavy knit", "intentional simplicity - taste without announcement")
+    picked = select_brands(jules, graph)[0]
+    assert picked, "the no-signal branch must still return a category-correct pool"
+    # Not alphabetical — that is the whole point of keeping `distinct` here.
+    assert picked != sorted(picked), f"the no-signal fallback fell through to the alphabet: {picked}"
+
+
+# --- board 102/106: the print-led token ------------------------------------------------------
+
+
+def test_print_led_exists_and_the_lane_that_resolved_to_nothing_now_resolves():
+    """The token was found by a lane that matched ZERO of 21 tokens. CD's maximalist persona —
+    "bold prints and color, statement dresses, playful maximalism, party pieces" — produced no lane,
+    so no steer, and after the fit floor not even a floor, because the floor deliberately requires
+    the lane to HAVE tokens (the board-82 Jules carve-out). This is what makes the floor reachable
+    for her at all.
+
+    `maximalist` and `bold color` are ALIASES, not tokens: Marcus rejected both names — maximalist
+    implies volume and excess, which is not what Ganni or Stine Goya are — and this is how the word
+    he rejected still works for the user who says it."""
+    from services.fashion.brand_graph_schema import TASTE_DIRECTIONS
+    from services.mart.harness.brand_gate import _parse_taste
+
+    assert "print-led" in TASTE_DIRECTIONS
+    assert "maximalist" not in TASTE_DIRECTIONS, "Marcus named the token print-led; maximalist is an alias"
+
+    assert _parse_taste("bold prints and color, statement dresses, playful maximalism, party pieces") == {"print-led"}
+    for phrasing in ("maximalist", "bold color", "colourful", "prints", "pattern", "statement"):
+        assert "print-led" in _parse_taste(phrasing), f"{phrasing!r} must reach the token"
+
+
+def test_print_led_carries_its_measured_depth_and_serves_both_genders():
+    """DEPTH DISCIPLINE, same bar that cut `western` at one brand. The 6 CD deferred (staud,
+    engineered_garments, percival, corridor, aime_leon_dore, prada) would have dropped the token to
+    3.13 and blurred the distinction it exists to make: print as the IDENTITY versus print as a
+    texture inside a larger idea.
+
+    13 CARRIERS AT N=156, IDF 3.411. Was 11 at N=152; ganni and doen were authored with the token at
+    board 122/125 and both are print-as-identity houses, so the growth is the token working rather
+    than drifting.
+
+    THE ORIGINAL DOCSTRING'S ORDERING CLAIM WAS WRONG AND IS REMOVED. It read "between
+    `business-casual` (3.53) and `japanese-workwear` (4.14)". MEASURED at the N=152 it was written
+    against, `business-casual` was **3.626**, not 3.53 — print-led at 3.539 was already BELOW it.
+    The claim was never true, so the four new rows did not break it. Recorded because the natural
+    reading of this test failing was "the merge diluted the token past its bar", and that reading is
+    false.
+
+    WHAT ACTUALLY GUARDS DILUTION is the band assertion below, and it is now a live tripwire: at 13
+    carriers the value is 3.411 against a 3.4 floor, so a 14th carrier lands at 3.342 and fails.
+    That is the intended behaviour — the next print-led addition has to be argued for.
+
+    NOT A WOMEN'S TOKEN — most carriers are men's houses, flattened into `creative` +
+    `fashion-forward` until this token existed, the same flattening `avant-garde` was added to fix."""
+    from services.mart.harness.brand_gate import _idf_weights
+
+    graph = get_brand_graph()
+    carriers = [s for s, rec in graph.brands.items() if "print-led" in (rec.get("taste_directions") or [])]
+    assert len(carriers) == 13, f"expected the 11 founding carriers plus ganni and doen, got {sorted(carriers)}"
+    assert {"farm_rio", "stine_goya", "bape", "supreme", "palace", "wtaps", "needles"} <= set(carriers)
+    assert {"ganni", "doen"} <= set(carriers), "the two authored at board 125 carry the token"
+    assert "staud" not in carriers, "the deferred six stay out — adding them dilutes the token"
+
+    weights = _idf_weights(graph)
+    assert 3.4 < weights["print-led"] < 3.7, f"depth moved: {weights['print-led']:.2f}"
+
+    # Both genders reach it, which is the point of a token found on a women's lane and carried
+    # mostly by men's houses.
+    womens = [s for s in carriers if "women" in (graph.brands[s].get("genders") or [])]
+    assert womens, "a women's print lane must have something to steer to"
+    assert len(carriers) - len(womens) >= 5, "most carriers are men's houses"
+
+
+def test_adding_the_token_does_not_move_a_lane_that_does_not_contain_it():
+    """Dev's lane is `streetwear`, and five carriers (bape, supreme, palace, wtaps, needles) already
+    matched him on it. `print-led` adds to their tag MASS and nothing else — and since the tie-break
+    stopped reading mass (ef75462d) and the floor stopped seating fit-0 brands (58db40aa), mass now
+    orders only PADDING. So he does not move.
+
+    Worth pinning because the expectation before those two commits would have been the opposite: a
+    re-tag used to reorder everyone. This is the invariance those commits bought, holding on a real
+    re-tag rather than a simulated one."""
+    graph = get_brand_graph()
+    for category in ("tees", "knitwear", "outerwear", "trousers"):
+        picked, debug = select_brands(_spec(category, "a thing", DEV), graph)
+        assert picked, f"{category}: dev must still steer"
+        matched = [r["brand"] for r in debug["ranked"] if r["fit"] > 0]
+        assert matched, f"{category}: dev's lane must still match brands"

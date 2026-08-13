@@ -415,7 +415,10 @@ def test_c2_the_lane_is_named_by_resolved_tags_and_there_is_no_flag():
     assert not hasattr(cfg, "EURA_MART_LANE_RENDER_TAGS"), "the measurement instrument must be gone"
 
     toward = ["more Japanese streetwear influence", "Japanese workwear"]
-    assert lane_terms(toward) == ["streetwear", "workwear"]
+    # BOARD 73: the lane gains `japanese-workwear`. This test's own subject is a Japanese-workwear
+    # user whose lane could only be spelled `workwear` — the exact flattening the token was added
+    # for, visible here as the lane naming itself correctly for the first time.
+    assert lane_terms(toward) == ["streetwear", "japanese-workwear", "workwear"]
 
     profile = {
         "gender": "men",
@@ -449,7 +452,10 @@ def test_c2_an_unresolved_term_no_longer_contributes_its_raw_string():
     """
     from services.mart.harness.need_generator import lane_terms, requested_slots
 
-    assert lane_terms(["elevated basics", "quiet luxury"]) == ["classic", "minimalist"]
+    # "elevated basics" was the unresolved example until board 73 gave `staples` its aliases. The
+    # CLAIM is that an unresolved term contributes no raw string, so the example is re-pointed to one
+    # that is still unresolved rather than the assertion being widened to accept the new tag.
+    assert lane_terms(["cottagecore", "quiet luxury"]) == ["classic", "minimalist"]
     # ...and the raw string is not deleted, it changes channel — when there is a channel for it.
     assert requested_slots(["chelsea boots"]) == {"boots": ["chelsea boots"]}
     assert requested_slots(["elevated basics"]) == {}
@@ -786,3 +792,70 @@ def test_the_matcher_survives_the_dict_row_path_the_looks_resolver_uses():
     ]
     kept = _apply_taste_sourcing(list(rows), _Spec(drop_exact=["logos"]), None)
     assert {r.get("title") for r in kept} == {"Merino Crew", None}
+
+
+# --- the requery hole, closed (BGX board 118 P3) -------------------------------------------------
+
+
+def _vouched_need(cat, query, rejections):
+    """Like `_need_with` but VOUCHED, which is the whole point: `plan_brand_gate_query` returns
+    immediately on an open intent, so an open need never steers and can never requery."""
+    spec = _need_with(cat, query, rejections)
+    spec.intent = "vouched"
+    return spec
+
+
+def _gated_empty_then(*rows):
+    """The requery's exact shape: the gated call (brands is not None) comes back EMPTY, which is
+    what trips `_serp_count < requery_below`, and the ungated re-pull that follows returns `rows`."""
+
+    def _fn(query, brands, max_results, start, max_price=None):
+        return [] if brands else list(rows)[:max_results]
+
+    return _fn
+
+
+def _build_with(needs, search_fn):
+    """`_build` wraps a query->rows MAP; these two need the search_fn itself, because what they
+    switch on is `brands` (gated vs ungated call), not the query text. Same ship config, and the
+    config is the load-bearing part — see `_build`."""
+    return asyncio.run(
+        build_feed(needs, "brand_gate_filtered_sourced", search_fn=search_fn, with_taste=False, max_size=10)
+    )
+
+
+_HM_SWEATPANT = {**_raw("hm1", "Loose-Fit Sweatpant", source="www2.hm.com"), "brand": "H&M"}
+
+
+def test_a_rejected_brand_cannot_walk_back_in_through_the_open_web_requery():
+    """BGX board 109/114/118. The gate excludes on taste BEFORE the query; the open-web requery it
+    triggers carries no brand constraint at all, so the concern was that a brand the user rejected
+    returns through the back door with nothing left to stop it — the hole
+    `rejection_lexicon.brand_display_names` documents.
+
+    It is already closed, and this is the witness. `_apply_taste_sourcing` runs at the END of
+    `run_spec_through_engine`, AFTER all three requery branches have replaced `products` wholesale,
+    and it matches the lexicon's expanded display names against brand/title/source. So the drop is
+    position-independent: it does not care which call produced the candidate.
+
+    `fast fashion` is Marcus's authored row and names `hm`, so H&M is the real worked example —
+    the same product that reached Richard on the drop that started this trace.
+    """
+    res = _build_with(
+        [_vouched_need("tees", "a tee", ["fast fashion"])],
+        _gated_empty_then(_HM_SWEATPANT),
+    )
+    assert "Loose-Fit Sweatpant" not in [c["title"] for c in res["feed"]]
+
+
+def test_the_requery_really_did_deliver_it_so_the_test_above_is_not_vacuous():
+    """The other half, and the reason the pair exists. If the requery never fired, or fired and
+    returned nothing, the assertion above would pass while proving nothing at all — a candidate
+    that never arrived cannot be dropped. Same need, same search_fn, rejection REMOVED: the H&M
+    sweatpant must reach the feed, which is what makes its absence above a real drop.
+    """
+    res = _build_with(
+        [_vouched_need("tees", "a tee", [])],
+        _gated_empty_then(_HM_SWEATPANT),
+    )
+    assert "Loose-Fit Sweatpant" in [c["title"] for c in res["feed"]]

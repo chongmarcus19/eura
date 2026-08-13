@@ -38,6 +38,7 @@ import math
 import re
 from typing import Any
 
+from services.fashion.brand_graph_schema import TASTE_DIRECTIONS
 from services.fashion.rejection_lexicon import rejected_brand_slugs
 from services.mart.aesthetic_vocab import AESTHETIC_VOCAB
 
@@ -68,6 +69,11 @@ _CATEGORY_TO_GRAPH: dict[str, str] = {
     "chinos": "chinos",
     "sweatshirts": "sweatshirts",
     "accessories": "accessories",
+    # Board 90. Without this a `dresses` need resolves to no graph category, `select_brands`
+    # returns "no graph-category mapping" and bypasses the gate entirely — the shelf would exist
+    # in the schema and be unreachable in practice, which is the state the whole pass exists to end.
+    "dresses": "dresses",
+    "skirts": "skirts",
     # R5 Pass C §23 — the three first-class accessory categories map to the SAME graph category the
     # umbrella did. The split is about which taxonomy node the retrieval call carries, not about
     # which brands the gate steers to: the graph has one `accessories` cell and re-cutting it is
@@ -181,7 +187,9 @@ def has_price_band(category: str) -> bool:
 _TASTE_ALIASES: dict[str, set[str]] = {
     "old-money": {"prep", "classic"},
     "old money": {"prep", "classic"},
-    "heritage": {"classic", "workwear"},
+    # Board 73: gains its own token. Additive — the classic/workwear resolution it has
+    # carried since the beginning is kept, so nobody loses a lane they had yesterday.
+    "heritage": {"classic", "workwear", "heritage"},
     "rugged": {"workwear", "outdoor"},
     "workwear": {"workwear"},
     "streetwear": {"streetwear"},
@@ -191,7 +199,9 @@ _TASTE_ALIASES: dict[str, set[str]] = {
     "classic": {"classic"},
     "prep": {"prep"},
     "creative": {"creative"},
-    "coastal": {"casual-default"},
+    # Board 73. This was the clearest case for promotion: a real user word that resolved
+    # ONLY to `casual-default`, the least discriminating tag in the vocabulary. Keeps it.
+    "coastal": {"casual-default", "coastal"},
     "relaxed": {"casual-default"},
     "outdoor": {"outdoor"},
     "athletic": {"athletic"},
@@ -222,7 +232,7 @@ _TASTE_ALIASES: dict[str, set[str]] = {
     # it: under {classic} alone Richard's candidate list is Old-Money Weekend ONLY, so the ranker
     # has nowhere to move and he has to pay a card tap to reach Minimalist Smart-Casual — the look
     # his own ledger converged to at wk1 on a single positive.
-    "tailored": {"classic"},
+    "tailored": {"classic", "tailored"},  # board 73: gains the token, keeps `classic`
     "refined": {"classic", "minimalist"},
     # R4 Pass C (C3, CD board id 18). Not a rejection term — the same vocabulary hole seen from the
     # other end. `techwear` resolved to the empty set, which is why Kai's taste string resolved to
@@ -250,6 +260,80 @@ _TASTE_ALIASES: dict[str, set[str]] = {
     # resolves while the GRAPH still cannot serve the lane deeply. That second half is brand-graph
     # authoring and is Marcus's.
     "techwear": {"outdoor", "streetwear"},
+    # --- board 73: the eleven new tokens, reachable from a user's own words ------------------
+    #
+    # A token nothing can RESOLVE to is inert however correctly it validates, so every new
+    # direction gets its phrasings here. `test_every_controlled_token_is_reachable_from_a_users_own_words`
+    # (landed at board 71 step 1) fails on any token that ships without them — which is the whole
+    # reason that test exists.
+    #
+    # ADDITIVE, NEVER SUBTRACTIVE, matching Marcus's re-tagging amendment. Where a phrase already
+    # resolved to something, the new token JOINS it rather than replacing it: nobody's existing
+    # resolution shrinks, so no user silently loses a lane they had yesterday. `coastal` and
+    # `gorpcore` are the two that matter — both were already user words collapsing onto a broad tag,
+    # and both keep that tag while gaining their own.
+    "staples": {"staples"},
+    "basics": {"staples"},
+    "essentials": {"staples"},
+    "wardrobe staples": {"staples"},
+    "elevated basics": {"staples", "minimalist"},
+    "business casual": {"business-casual"},
+    "business-casual": {"business-casual"},
+    "sartorial": {"classic", "tailored"},
+    "suiting": {"tailored"},
+    "contemporary": {"contemporary"},
+    "modern": {"contemporary"},
+    # `gorpcore` also arrives through AESTHETIC_VOCAB below, which UPDATES rather than overwrites —
+    # so the outdoor tag it carried since R4 P3 survives and the specific token is added beside it.
+    "gorpcore": {"outdoor", "gorpcore"},
+    "gorp core": {"outdoor", "gorpcore"},
+    "gorp-core": {"outdoor", "gorpcore"},
+    "avant-garde": {"avant-garde"},
+    "avant garde": {"avant-garde"},
+    "deconstructed": {"avant-garde", "creative"},
+    "experimental": {"avant-garde", "creative"},
+    "japanese-workwear": {"japanese-workwear"},
+    "japanese workwear": {"japanese-workwear"},
+    "japanese denim": {"japanese-workwear"},
+    "amekaji": {"japanese-workwear"},
+    "repro": {"japanese-workwear"},
+    # NO `selvedge` ALIAS, and the omission is deliberate. Adding one converted it from a FABRIC
+    # MODIFIER (which routes onto shirts/trousers/knitwear) into a taste tag, and `route` collapsed
+    # from "modifier" to "none" — a working mechanism destroyed to reach a token that four other
+    # phrasings already reach. R5 Pass F's truncation test caught it. A fabric is not a lane.
+    "scandi": {"scandi"},
+    "scandinavian": {"scandi"},
+    "nordic": {"scandi"},
+    "romantic": {"romantic"},
+    "prairie": {"romantic"},
+    # Board 70/73: an ALIAS, deliberately not a token. It collapses onto the same rows `romantic`
+    # and `scandi` will claim, so it earns a token only once brands exist that are french-girl and
+    # nothing else.
+    "french girl": {"romantic", "minimalist", "classic"},
+    "french-girl": {"romantic", "minimalist", "classic"},
+    "parisian": {"romantic", "minimalist", "classic"},
+    # --- board 102: print-led ---------------------------------------------------------------
+    # The lane that resolved to NOTHING. CD's maximalist persona — "bold prints and color,
+    # statement dresses, playful maximalism, party pieces" — matched zero of 21 tokens, so she got
+    # no lane, no steer, and (after the fit floor) not even a floor, because the floor deliberately
+    # requires the lane to HAVE tokens. This is what makes the floor reachable for her at all.
+    #
+    # `maximalist` and `bold color` are ALIASES, not tokens: Marcus rejected both names and this is
+    # how the word he rejected still works for the user who says it.
+    "print-led": {"print-led"},
+    "print": {"print-led"},
+    "prints": {"print-led"},
+    "printed": {"print-led"},
+    "bold print": {"print-led"},
+    "bold prints": {"print-led"},
+    "bold color": {"print-led"},
+    "bold colour": {"print-led"},
+    "colourful": {"print-led"},
+    "colorful": {"print-led"},
+    "statement": {"print-led"},
+    "maximalism": {"print-led"},
+    "maximalist": {"print-led"},
+    "pattern": {"print-led"},
 }
 
 # Board R4 P3 — fold the aesthetic vocabulary's taste tags in as the SINGLE SOURCE OF TRUTH, so the
@@ -263,18 +347,21 @@ for _aes_entry in AESTHETIC_VOCAB.values():
     for _aes_alias in _aes_entry.get("aliases") or ():
         _TASTE_ALIASES.setdefault(_aes_alias.lower(), set()).update(_aes_tags)
 
-_GRAPH_TAGS = {
-    "casual-default",
-    "classic",
-    "minimalist",
-    "streetwear",
-    "fashion-forward",
-    "workwear",
-    "prep",
-    "creative",
-    "outdoor",
-    "athletic",
-}
+# DERIVED, not re-listed (board 71 step 1). This was a hand-maintained copy of
+# `brand_graph_schema.TASTE_DIRECTIONS` — ten string literals that happened to equal the schema's
+# ten, by luck rather than by construction, with nothing anywhere making them agree.
+#
+# The seam has teeth because of what reads this set. `_parse_taste` matches a user's taste string
+# against it VERBATIM (the loop below the aliases), so a token added to the schema alone would
+# validate on a brand row, rank through IDF, and still be unreachable the moment a user named it
+# exactly — a vocabulary that half-exists. That is the same shape as `coverage_thin` vs `thin`,
+# `garment` vs `canonical_garment(title)`, and the category-noun vs garment-key seam: two lists for
+# one question, the agreement enforced by a comment.
+#
+# Landed on its own, BEFORE the taste-direction expansion that would have hidden it, and it is a
+# provable no-op today — the two sets are equal right now, which is exactly why this is the moment
+# to make that structural instead of coincidental.
+_GRAPH_TAGS = set(TASTE_DIRECTIONS)
 
 
 def _parse_taste(taste_identity: str) -> set[str]:
@@ -644,6 +731,60 @@ def _aspiration_inverse(graph: Any) -> dict[str, set[str]]:
     return inv
 
 
+def _tie_key(scored_row: tuple[float, float, dict[str, Any]]) -> tuple[int, str]:
+    """How a TIED fit is broken, and the one hard requirement is that it never reads a taste tag.
+
+    Board 82 (Marcus, option A3). Returns `(-routable, slug)` for ascending sorts.
+
+    THE INVARIANT THIS EXISTS FOR: adding a taste direction to a brand must not change what gets
+    selected for a user whose lane does not contain that direction. `distinct` — the sum of a
+    brand's tag IDFs — violated it on every re-tag, because it reads exactly the field being
+    edited. Anything derived from `taste_directions` fails the same way, which is why the measured
+    alternative of a per-tag MEAN was rejected too: less churn, same defect.
+
+    ROUTABILITY, NOT JUST DETERMINISM. A `shopify_gid` means the router can reach this brand at
+    tier 1; without one it is skipped silently (which is the whole finding `brand_gid_resolve`
+    exists for). So when taste cannot separate two brands, prefer the one the system can actually
+    serve. Plain slug was ruled first and measured worse than the thing it replaced: with most of
+    the pool tied it made the ALPHABET the selector, and Marcus's knitwear steer came back as five
+    brands beginning with A.
+
+    Slug remains as the residual, so the result is deterministic rather than dependent on graph
+    insertion order — which was never guaranteed anywhere, only stable in practice."""
+    _fit, _distinct, rec = scored_row
+    routable = 1 if str(rec.get("shopify_gid") or "").strip() else 0
+    return (-routable, str(rec.get("brand") or ""))
+
+
+def _rank_key(scored_row: tuple[float, float, dict[str, Any]], *, lane_purity: bool) -> tuple[float, float, int, str]:
+    """The whole brand ordering, in one place (board 82). Ascending.
+
+    THREE BEHAVIOURS, and they fall out of one rule rather than being special-cased:
+
+      fit > 0   taste has spoken about this brand -> rank on fit, then a TAG-INDEPENDENT tie.
+                This is the invariant the change exists for: re-tagging a brand cannot reorder the
+                brands a user's lane actually matches, because nothing after `fit` reads a tag.
+                (`purity` is the exception and only in the A/B arm, where measuring tag shape IS
+                the experiment.)
+      fit == 0  the lane says NOTHING about this brand -> `distinct` still orders it. Marcus's
+                zero-lane ruling applies per-brand for the same reason it applies per-user: with no
+                taste signal, most-described is defensible and alphabetical is not. Ordering these
+                by the alphabet measured as a real regression — mainline `carhartt` (workwear-only)
+                climbed into a STREETWEAR pool, which is precisely what the carhartt/carhartt_wip
+                split exists to prevent.
+      fit < 0   a rejection DEMOTE (`fit -= penalty`, allowed to go negative so a dialled-down
+                brand sinks below an untouched one). `fit` is the primary key always, so these land
+                last and the `max_brands` cut removes them — the only shape a demote can take here.
+
+    The tuple is type-consistent across all three so the sort is total: (float, float, int, str)."""
+    fit, distinct, _rec = scored_row
+    if fit > 0:
+        secondary = -_purity(fit, distinct) if lane_purity else 0.0
+    else:
+        secondary = -distinct
+    return (-fit, secondary, *_tie_key(scored_row))
+
+
 def _purity(fit: float, distinct: float) -> float:
     """Share of a brand's total distinctiveness that sits ON the user's lane (CD Pass D, D2).
 
@@ -669,6 +810,7 @@ def select_brands(
     learned_spend: float | None = None,
     substitute: bool = False,
     lane_purity: bool = False,
+    gender: str | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     """Pick category-appropriate graph brands for a vouched spec, IDF-ranked by
     taste fit and filtered to the budget ceiling. Returns (brand_slugs, debug).
@@ -689,8 +831,24 @@ def select_brands(
         next to on-lane ones — three of the six brands steering a streetwear knitwear query had
         zero streetwear overlap.
       - purity RANK: see `_purity`. Fit stays primary, purity breaks its ties, `distinct` is
-        the last resort."""
+        the last resort.
+
+    `gender` (board 26 piece 2, Marcus's Option A ruling) is the RESOLVED per-query gender, passed
+    in rather than read off the spec. The distinction is the whole point of the ruling: the account
+    gender and the query gender differ on exactly one case — a woman asking for a "men's crewneck" —
+    and `resolve_query_gender` owns that decision one layer up. Reading `user_context` here would
+    make this a SECOND reader of one question, which is the mechanism behind three of this round's
+    bugs. Falls back to the account gender when not supplied, so every direct caller and test double
+    is unchanged.
+
+    A brand whose `genders` does not include it is dropped. All 138 existing rows default to
+    ["men"] at load, so a men's spec keeps every candidate it has today, and a spec with no gender
+    at all (a frozen arm, any non-Mart caller) skips the filter entirely."""
     graph_cat = _CATEGORY_TO_GRAPH.get(spec.category)
+    # Option A's fallback. `_gender`'s contract, not a looser one: anything that is not men/women
+    # (absent, "both", a typo) means "do not filter", never "filter by something unrecognised".
+    _acct = (spec.user_context or {}).get("gender")
+    want_gender = gender if gender in ("men", "women") else (_acct if _acct in ("men", "women") else None)
     # Pass the graph so the ceiling can fall back to spend inferred from owned brands.
     ceiling, ceiling_source = resolve_budget_ceiling_with_source(spec, learned_spend, graph=graph)
     taste = _parse_taste((spec.user_context or {}).get("taste_identity", ""))
@@ -820,6 +978,14 @@ def select_brands(
         # CD Pass D (D2), [] unless lane_purity is on.
         "lane_purity": lane_purity,
         "eliminated_by_zero_fit": [],  # no taste overlap, while on-lane brands existed
+        # Board 26 piece 2, and NOT optional. Every other cut in the candidate loop records here;
+        # a gender filter that empties a lane silently would leave the next reader unable to tell
+        # "no women's rows in the graph" from "no category fit" — and this round produced two
+        # traces that existed only because a filter cut without saying so. `gender_filter` names
+        # what was asked for, because [] under an absent filter and [] under a filter that cut
+        # nothing are different facts.
+        "gender_filter": want_gender,  # what the pool was filtered to; None = not filtered at all
+        "eliminated_by_gender": [],  # {brand, genders} — sells to the other side only
         # R3 Pass G — these two used to be ONE key, and splitting them is what keeps the instrument
         # honest. `eliminated_by_rejection` now means REMOVED, and after the ruling only two things
         # remove: a lexicon hit (a named brand) or the `eliminate` band crossing the drop threshold.
@@ -902,6 +1068,13 @@ def select_brands(
         if graph_cat not in best:  # positive category fit is required
             continue
         if graph_cat in canonical_categories(rec.get("skip_categories")):
+            continue
+        # Board 26 piece 2. AFTER the category checks and BEFORE the taste/score verdicts, so a
+        # brand cut for gender is never also reported as a taste or rejection casualty — one cut,
+        # one reason. `_enrich` guarantees the key exists and is normalised, so a missing or
+        # misspelled value cannot reach here as an empty list and silently drop the row.
+        if want_gender and want_gender not in (rec.get("genders") or ["men"]):
+            debug["eliminated_by_gender"].append({"brand": rec.get("brand"), "genders": rec.get("genders")})
             continue
         # NOTE (CD Pass D): `avoid_for` is deliberately NOT read here, though it looked like
         # free precision. It is a MIXED vocabulary — the intake prompt asks for "use-cases or
@@ -1092,22 +1265,105 @@ def select_brands(
     # SerpAPI call on the open-web requery. A precision guard must never empty the slot it is
     # trying to improve. Backfill is ranked by the brand's own distinctiveness, and lands below
     # every on-lane brand anyway (fit is the primary sort key, and theirs is 0).
-    if lane_purity:
-        on_lane = [t for t in scored if t[0] > 0]
-        if on_lane:
-            zero = sorted((t for t in scored if t[0] <= 0), key=lambda x: x[1], reverse=True)
-            need = max(0, min_brands - len(on_lane))
-            debug["eliminated_by_zero_fit"] = [rec.get("brand") for _f, _d, rec in zero[need:]]
-            scored = on_lane + zero[:need]
+    # THE FIT FLOOR (board 102, Marcus's option (c)) — UNCONDITIONAL, where this block used to run
+    # only under `lane_purity`, which ship has never enabled.
+    #
+    # THE RULE IT ENFORCES: a wrong-but-vouched item is worse than a right-but-unknown one. That is
+    # Marcus's, and it does not stop being true because the user is a man. Until now `fit` was a
+    # RANKING quantity only — nothing stopped a brand with no taste relationship to the user from
+    # being seated, and the only limiter was six other brands ranking above it. Measured across 53
+    # lane x category cells: 20 seated a pool where NOTHING matched, and 15 more seated 46 fit-0
+    # brands beside one or two that did. Cotopaxi served a fleece scarf and a tech bucket hat to a
+    # prairie-dress persona at fit 0.000, ranked third on tag mass.
+    #
+    # WHY IT COULD NOT BE SEEN UNTIL THE WOMEN'S SWEEP: the tie-break is lane-INDEPENDENT by
+    # construction (that is what makes it safe against re-tagging), so every lane the graph cannot
+    # serve falls through to the SAME ordering. Thin lanes do not degrade into slightly-worse feeds;
+    # they collapse into one identical feed. Three different women received the same trousers, boot
+    # and blazer. Men's lanes have depth, so the same defect there looks like a plausible knit.
+    #
+    # NO MATCH AT ALL -> NO STEER. `select_brands`' own docstring already says an empty list means
+    # "no graph coverage for this category (caller should requery)", and `plan_brand_gate_query`
+    # already turns that into the open-web requery. The floor reuses that path rather than adding
+    # one. `debug["reason"]` distinguishes it from a category with no graph MAPPING — two different
+    # states that both return [], and an instrument that cannot tell them apart is the third one.
+    #
+    # BACKFILLED to `min_brands`, like every other floor in this pipeline (the engine's constraint /
+    # legitimacy / knowledge filters all keep min_results=3). Marcus chose this over strict positives
+    # because a one-brand OR-filter retrieves almost nothing and then burns the requery anyway — a
+    # precision guard must never empty the slot it is trying to improve.
+    # WHAT COUNTS AS "THE LANE SPOKE ABOUT THIS BRAND" IS `fit != 0`, NOT `fit > 0`, and the
+    # difference is two ratified rulings the first cut of this floor would have broken:
+    #
+    #   R3 PASS G / board id 10 — "less is not none". A dial-down DEMOTES rather than removes, and
+    #   a tag rejection must never empty a lane. A demoted brand carries NEGATIVE fit: the lane
+    #   matched it and then the user turned it down. That is a taste basis, not the absence of one.
+    #   Emptying there would restore exactly the hard-drop behaviour Marcus removed — and the
+    #   open-web requery it triggers is unconstrained, so it can return the very brand that was
+    #   rejected (`rejection_lexicon.brand_display_names` documents that hole).
+    #
+    #   BOARD 82 — the zero-lane case keeps `distinct`. A user whose taste string resolves to NOTHING
+    #   is not a user the graph failed to serve; there is nothing to serve against. Marcus ruled that
+    #   most-described beats alphabetical there, and this floor must not quietly reverse it. So the
+    #   floor only fires when the lane HAS tokens and none of them reached a brand — "we know what
+    #   she asked for and the graph cannot answer it", which is precisely the romantic case.
+    positives = [t for t in scored if t[0] > 0]
+    demoted = [t for t in scored if t[0] < 0]
+    padding = sorted((t for t in scored if t[0] == 0), key=_tie_key)
+    if taste and scored and not positives and not demoted:
+        debug["reason"] = "fit floor: no brand matched this lane"
+        debug["fit_floor"] = {"applied": True, "on_lane": 0, "padded": 0, "pool": len(scored)}
+        debug["selected"] = []
+        debug["ranked"] = []
+        return [], debug
+    if positives or demoted:
+        # SEATING ORDER IS THE RULING, not just the emptiness test. Positives first; then brands the
+        # lane is SILENT about, up to `min_brands`; then demoted brands ONLY if the shelf is still
+        # short. A dial-down must never be promoted over a neutral brand — that is what demoting
+        # means — but on a shelf too thin to fill any other way it still ships, which is R3 Pass G's
+        # "less is not none" and the reason `sweatpants` (a one-brand shelf) does not come back empty.
+        seats = list(positives)
+        if len(seats) < min_brands:
+            seats += padding[: min_brands - len(seats)]
+        if len(seats) < min_brands:
+            seats += demoted[: min_brands - len(seats)]
+        cut = [rec.get("brand") for _f, _d, rec in scored if (_f, _d, rec) not in seats]
+        debug["eliminated_by_zero_fit"] = [b for b in cut if b]
+        seated_before = min(max_brands, len(scored))
+        seated_after = min(max_brands, len(seats))
+        debug["fit_floor"] = {
+            "applied": seated_after < seated_before,
+            "on_lane": len(positives),
+            "padded": max(0, len(seats) - len(positives)),
+            "dropped": max(0, seated_before - seated_after),
+        }
+        scored = seats
 
-    if lane_purity:
-        # Fit first (a brand that matches MORE of the lane still wins), purity to break its
-        # ties — and ties are the norm, not the exception: a single-tag persona like
-        # "streetwear" scores every streetwear brand at exactly idf('streetwear'), so before
-        # this the tie-break WAS the ranking. `distinct` drops to last resort.
-        scored.sort(key=lambda x: (x[0], _purity(x[0], x[1]), x[1]), reverse=True)
-    else:
-        scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    # THE TIE IS THE RANKING, so what breaks it had to stop being tag mass (board 82, Marcus).
+    #
+    # MEASURED: 83-100% of a pool sits on a TIED fit — a single-tag persona like "streetwear" scores
+    # every streetwear brand at exactly idf('streetwear'), and even multi-tag lanes tie across most
+    # of the shelf. The comment below this block has said so since Pass D. `distinct` (the SUM of a
+    # brand's tag IDFs) was therefore the de-facto ranker in ship, and it ranks by BREADTH — how many
+    # words the graph happens to say about a brand.
+    #
+    # That became untenable when the vocabulary went 10 -> 21, because re-tagging pays the breadth
+    # bonus to exactly the brands we describe most carefully. Simulated over the 67-brand re-tag:
+    # 34 of 35 persona x category selections moved, INCLUDING for personas whose lane contained no
+    # new token at all — Dev (lane `streetwear`) moved 7 of 7 with none of his tags and none of his
+    # matching brands changed. Editorial effort was silently re-ranking the whole graph.
+    #
+    # `_tie_key` is INDEPENDENT OF TASTE TAGS, which is the property that fixes it: re-tagging now
+    # cannot move a persona whose lane does not contain the new token. Measured after: 0 of 21 on
+    # the no-overlap personas.
+    #
+    # WHY NOT PLAIN SLUG, which was the first ruling: measured, it makes the ALPHABET the selector.
+    # Marcus's knitwear steer became abercrombie, acne_studios, aime_leon_dore, alex_mill, ami_paris
+    # — five of six chosen for their first letter. Membership is the only lever that reaches the
+    # search (see this function's own docstring), so that is not a reordering, it is the steer going
+    # alphabetical. Routability carries a real preference — serve the brands the router can actually
+    # reach at tier 1 — and slug is the residual that makes it deterministic rather than dict-ordered.
+    scored.sort(key=lambda x: _rank_key(x, lane_purity=lane_purity))
     # If taste gave no signal at all (fit==0 everywhere), the ranking is still
     # category-correct — keep the most distinctive brands rather than nothing.
     selected = [str(rec.get("brand", "")) for _fit, _d, rec in scored if rec.get("brand")][:max_brands]
@@ -1146,6 +1402,7 @@ def plan_brand_gate_query(
     learned_spend: float | None = None,
     substitute: bool = False,
     lane_purity: bool = False,
+    gender: str | None = None,
 ) -> tuple[str, list[str] | None, dict[str, Any]]:
     """Decide the single search call for the brand_gate engine. Behavior depends on
     the category's gate_mode (steer/floor/none — see brand_graph_schema).
@@ -1181,7 +1438,7 @@ def plan_brand_gate_query(
         return spec.query, None, {**base, "bypassed": True, "reason": "brand graph unavailable"}
 
     selected, debug = select_brands(
-        spec, graph, learned_spend=learned_spend, substitute=substitute, lane_purity=lane_purity
+        spec, graph, learned_spend=learned_spend, substitute=substitute, lane_purity=lane_purity, gender=gender
     )
     debug["gate_mode"] = mode
     if selected:

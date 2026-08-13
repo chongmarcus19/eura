@@ -306,9 +306,9 @@ def test_all_brand_domains_and_display_names_classify_ok():
     for brand in BRANDS:
         product_url = f"{brand.store_url}/products/x"
         # feed dict uses the display name as `source`; classification must still be 'ok'
-        assert classify_source(brand.canonical_brand, product_url) == "ok", brand.key
+        assert classify_source(brand.canonical_brand, product_url) == "unclassified", brand.key
         # the bare domain is also not on any junk/resale/marketplace tier
-        assert classify_source(brand.domain, product_url) == "ok", brand.key
+        assert classify_source(brand.domain, product_url) == "unclassified", brand.key
 
 
 def test_stussy_stored_as_graph_form():
@@ -776,7 +776,7 @@ def _spec_taste(taste_identity: str, gender: str = "men") -> ProductSpec:
 # because `techwear` — the previous choice — stopped being unresolved the moment C3 authored its
 # alias, and three tests here silently became matched-branch tests. The guard fails loudly the next
 # time the vocabulary grows into this fixture, instead of letting the coverage evaporate again.
-_UNRESOLVED_TASTE = "cottagecore avant-garde y2k"
+_UNRESOLVED_TASTE = "cottagecore y2k balletcore"
 
 
 def test_the_unresolved_fixture_is_actually_unresolved():
@@ -1091,7 +1091,11 @@ def test_out_of_vocabulary_tags_never_steer_the_gate(monkeypatch):
     monkeypatch.setattr(config, "SHOPIFY_LANE_GATE_ENABLED", True)
     rows = [_row("Noah"), _row("Drake's")]
     trace: dict = {}
-    assert _lane_gate(rows, _spec_tags(["techwear", "gorpcore"], taste="zzz"), trace=trace) == rows
+    # BOARD 84: was ["techwear", "gorpcore"]. `gorpcore` became a first-class taste direction in the
+    # board-73 expansion, so it is no longer out-of-vocabulary and this fixture was half-testing the
+    # opposite branch. Re-pointed at terms that are genuinely invented; `techwear` stays because it
+    # is an ALIAS and not a token, which is exactly the distinction the gate re-validates.
+    assert _lane_gate(rows, _spec_tags(["techwear", "cottagecore"], taste="zzz"), trace=trace) == rows
     assert trace["tier"] == "none"  # not "tags" — nothing survived validation
 
 

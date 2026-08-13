@@ -121,7 +121,9 @@ class BrandGraph:
     @staticmethod
     def _enrich(record: dict[str, Any]) -> None:
         """Parse price_range string into price_min / price_max if not already
-        provided. In-place mutation. Tolerates missing or malformed strings."""
+        provided, and default/normalise the gender fields. In-place mutation.
+        Tolerates missing or malformed strings."""
+        BrandGraph._enrich_genders(record)
         if "price_min" in record and "price_max" in record:
             return
         pr = record.get("price_range")
@@ -135,6 +137,39 @@ class BrandGraph:
             record["price_max"] = int(m.group(2))
         except (TypeError, ValueError):
             pass
+
+    @staticmethod
+    def _enrich_genders(record: dict[str, Any]) -> None:
+        """Default and normalise `genders` / `gender_lean` AT LOAD (board 26 piece 2).
+
+        THE CURATED FILE IS NEVER EDITED FOR THIS, and that is the load-bearing part rather than a
+        convenience. `brand_graph.jsonl` is human-vouched: `.githooks/pre-commit` refuses it outside
+        a `brand-graph-update-*` branch and a CI guard fails any PR where it moves beside code. A
+        138-row mechanical field addition would have to spend that whole ceremony — which exists to
+        protect editorial judgement — on a value no human judged. Defaulting here costs one line and
+        the file never moves. Precedent is directly above: `price_min`/`price_max` are synthesised
+        from `price_range` for exactly this reason.
+
+        NORMALISATION, NOT JUST A DEFAULT. `setdefault` alone leaves a hole: a row reading
+        `["womens"]` HAS the key, so the default never fires, the plural resolves to nothing, and
+        the brand matches neither a men's spec nor a women's — it vanishes from every feed with no
+        error anywhere. That vocabulary is real (`mart_cache/gap_mapper.py` uses `mens`/`womens`,
+        the Catalog wire uses `male`/`female`), so the spelling is normalised through
+        `canonical_gender` and an unusable value FALLS BACK to the default rather than deleting the
+        row. `validate_entry` warns about the same token, but a warning is diagnosis after the fact
+        and this is prevention.
+
+        `gender_lean` is defaulted and NOT read by anything — ranking, later. It is here now because
+        the re-author pass over the womenswear houses is imminent and one editorial pass beats two.
+        """
+        from services.fashion.brand_graph_schema import GENDER_LEANS, canonical_genders
+
+        resolved = canonical_genders(record.get("genders"))
+        # Falls back when the key is absent AND when every token was unusable — the two cases a
+        # bare `setdefault` cannot tell apart.
+        record["genders"] = resolved or ["men"]
+        lean = str(record.get("gender_lean") or "").strip().lower()
+        record["gender_lean"] = lean if lean in GENDER_LEANS else "men"
 
     def get_brand(self, slug: str) -> dict[str, Any] | None:
         """Return the brand record by slug, full_name, or alias.

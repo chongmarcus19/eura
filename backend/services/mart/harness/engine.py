@@ -392,7 +392,7 @@ def _guard_unimplemented(cfg: EngineConfig) -> None:
 
 
 def _build_query(
-    spec: Any, cfg: EngineConfig, *, counters: dict[str, Any] | None = None
+    spec: Any, cfg: EngineConfig, *, counters: dict[str, Any] | None = None, gender: str | None = None
 ) -> tuple[str, list[str] | None, bool]:
     """Map a spec to (query, brands, apply_floor) for the search call.
 
@@ -403,12 +403,20 @@ def _build_query(
     open intent bypass to identical raw behavior. A steer category with no graph
     coverage falls through to an open-web requery (no off-category brands). The
     selection trace is stashed in counters['brand_gate']; `apply_floor` tells the
-    caller to run the constraint filter even when cfg.constraint_filter is off."""
+    caller to run the constraint filter even when cfg.constraint_filter is off.
+
+    `gender` (board 26 piece 2) is the RESOLVED per-query gender, handed down so the gate filters
+    the brand pool with the same value the search filters product with. It is passed, never
+    re-derived: `resolve_query_gender` runs immediately above this call and owns the decision, and
+    a second derivation here would disagree with it on the fluid case by construction. Omitted ->
+    the gate falls back to the account gender, which is what every direct caller and test gets."""
     if not cfg.brand_gate:
         return spec.query, None, False
     from services.mart.harness.brand_gate import plan_brand_gate_query
 
-    query, brands, debug = plan_brand_gate_query(spec, substitute=cfg.budget_substitution, lane_purity=cfg.lane_purity)
+    query, brands, debug = plan_brand_gate_query(
+        spec, substitute=cfg.budget_substitution, lane_purity=cfg.lane_purity, gender=gender
+    )
     if counters is not None:
         counters["brand_gate"] = debug
     return query, brands, bool(debug.get("apply_floor"))
@@ -446,6 +454,7 @@ def _call_search(
     spec: Any = None,
     *,
     widening: bool = False,
+    gender: str | None = None,
 ) -> list[dict[str, Any]]:
     """Invoke `search_fn`, passing `need_category` ONLY to engines that advertise it.
 
@@ -464,6 +473,13 @@ def _call_search(
     exactly. What it buys is on the retriever side (it must not count a deliberate widening
     as a coverage failure), but it has to be told, because the retriever cannot tell a
     second call apart from a first one.
+
+    `gender` (board 26/27) rides the same opt-in for the third time, and it is the RESOLVED
+    per-query value the caller already computed — never re-derived here. `resolve_query_gender`
+    owns that decision (a woman asking for a "men's crewneck" gets men's), and deriving it a
+    second time at this seam would be two readers for one question, which is the defect class
+    this thread has spent itself on. What it buys is the Catalog `Target gender` filter; SerpAPI
+    is unaffected because its gender is already in the query text via `_gender_query`.
     """
     # R5 PASS F (symptom 3) — SEND THE BRAND'S NAME, NOT ITS SLUG.
     #
@@ -490,6 +506,8 @@ def _call_search(
         # would make a half-migrated seam silently drop the field that already worked.
         if widening and getattr(search_fn, "accepts_widening", False):
             extra["widening"] = True
+        if gender and getattr(search_fn, "accepts_gender", False):
+            extra["gender"] = gender
         return search_fn(
             query,
             sent,
@@ -764,7 +782,7 @@ def _is_junk(p: Product) -> bool:
     backfill a thin feed (less-bad than a known scam). Mirrors the grader's 0.10
     legitimacy tier; 'value' / 'marketplace' / own-domain / graph are NOT junk."""
     verdict = classify_domain(p.source)
-    if verdict == "ok":
+    if verdict == "unclassified":
         verdict = classify_domain(p.product_url)
     return verdict == "junk"
 
@@ -1100,7 +1118,11 @@ def _retailer_rank(p: Any, *, lift: bool = False) -> int:
     if not discount and _OUTLET_RE.search(_src_of(p)):
         return 0 if lift else 1
     return {
-        "ok": 0,
+        # Board 102: `unclassified`, renamed from `ok`. This key would have kept WORKING after the
+        # rename by pure coincidence — `.get(cls, 0)` defaults to 0 and `ok` ranked 0 — so a stale
+        # key here would have read as authoritative while matching nothing. That is the eighth
+        # gating site and the one my own re-enumeration missed.
+        "unclassified": 0,
         "value": 1,
         "outlet": 1,
         "off_price": 1,
@@ -1845,7 +1867,9 @@ def run_spec_through_engine(
     # cross-gender cue in the query overrides it for this query (the fluid case).
     gender = resolve_query_gender(spec.query, _gender(spec))
 
-    query, brands, apply_floor = _build_query(spec, cfg, counters=counters)
+    # The gate gets the RESOLVED gender (Marcus, board 65 Option A) — same value the Catalog
+    # filter carries, so the brand steer and the product filter can never disagree.
+    query, brands, apply_floor = _build_query(spec, cfg, counters=counters, gender=gender)
     q_sent = _gender_query(query, gender)
 
     # Knowledge-layer fit rules (board #88): fold the entry's fit_default into the query
@@ -1875,7 +1899,7 @@ def run_spec_through_engine(
                 "fit_suppressed_by_taste": list(shaped.fit_suppressed),
             }
 
-    raw = _call_search(search_fn, q_sent, brands, cfg.max_results, 0, cap, spec) or []
+    raw = _call_search(search_fn, q_sent, brands, cfg.max_results, 0, cap, spec, gender=gender) or []
     if counters is not None:
         counters["search_calls"] = counters.get("search_calls", 0) + 1
         counters.setdefault("queries", []).append({"query": q_sent, "brands": list(brands) if brands else None})
@@ -1924,7 +1948,7 @@ def run_spec_through_engine(
         # returns its input unchanged when there is nothing to expand, and a search_fn without the
         # opt-in attributes takes the same five-argument path, so every frozen fixture, recorded
         # fake and test double is byte-identical.
-        raw2 = _call_search(search_fn, q_fb, None, cfg.max_results, 0, cap, spec, widening=True) or []
+        raw2 = _call_search(search_fn, q_fb, None, cfg.max_results, 0, cap, spec, widening=True, gender=gender) or []
         if counters is not None:
             counters["search_calls"] = counters.get("search_calls", 0) + 1
             reason = "thin_result" if thin else "empty_gated_result"

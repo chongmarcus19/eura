@@ -53,6 +53,24 @@ BLEND_STANDALONE_DEFAULT = 7
 # the payload. Costs no extra SerpAPI calls — these products are already fetched and ranked.
 _RESERVE_PER_NEED = 2
 
+# Board 42, Marcus's ruling, and it is a CEILING rather than a tuning knob. A drop short by 1 or 2
+# widens; a drop short by 3 or more ships short and reports that this fired.
+#
+# WHY IT IS CAPPED AT ALL. A widened need is BY CONSTRUCTION a need the generator did not rank in
+# this user's top seven — we are asking for it only because a cap emptied a slot. At small k that
+# is a fair trade for a feed whose size is predictable. Unbounded, the feed converges on whatever
+# garment happens not to be saturated: the right SIZE and the wrong CONTENT, which is the M1
+# failure mode ("shipping short beats shipping something the user did not ask for") arriving
+# through a different door. The ceiling is the thing that keeps the trade small.
+WIDEN_MAX_K = 2
+
+# Board 90. Categories a MEN'S drop must never be widened into. Deliberately a small explicit set
+# rather than anything derived: `dresses` and `skirts` are the only two garments in the vocabulary
+# that are women's by construction, and a derived rule would be a fourth mapping of a question three
+# vocabularies already answer badly. If a men's dress ever becomes a product decision, this is the
+# one line that changes.
+_WOMENS_ONLY_CATEGORIES = frozenset({"dresses", "skirts"})
+
 LOOK_ENTRY = "look"
 ITEM_ENTRY = "item"
 
@@ -431,6 +449,9 @@ def _backfill(
     enabled: bool,
     seed_cat: dict[str, int] | None = None,
     seed_garment: dict[str, int] | None = None,
+    # Board 57 ruling 2. Out-param rather than a second return value, so the direct callers (the
+    # tests, the sim) that read `took` keep working untouched. Filled in place; never read here.
+    refusals: dict[str, int] | None = None,
 ) -> dict[str, int]:
     """CD Pass C (P6): refill slots the main pass lost, so the brand cap DISPLACES an item
     instead of DELETING a slot. Mutates `chosen` / `per_brand` in place; returns what it took.
@@ -492,28 +513,65 @@ def _backfill(
         if gkey:
             per_garment[gkey] = per_garment.get(gkey, 0) + 1
 
-    def _admit(it: dict[str, Any], *, enforce_brand: bool) -> bool:
+    def _admit(it: dict[str, Any], *, enforce_brand: bool, tally: bool = False) -> bool:
+        """Board 61 ruling 2 — THE SIX-DOOR INSTRUMENT. Every way a reserve can be refused is
+        named, not just the garment cap.
+
+        Board 57 instrumented ONE door, and the next two drops both asked questions this function
+        could have answered for free: what refused Richard's widened chino (garment cap ruled out,
+        cause never found), and which door admitted two near-identical belts. Tracing by elimination
+        against an artifact that records only one of six outcomes is what that costs.
+
+        Counted per POOL — `reserve_*` for an ordinary refill candidate, `widened_*` for one the
+        need-widening bought — because "did the refill pool lose a slot" and "did the extra
+        need-gen call buy anything" are different questions. `tally` is off for tier 3: a deferred
+        item is not a reserve.
+
+        NO BEHAVIOUR CHANGE. Every door returns exactly what it returned before, in the same order.
+        The order matters and is preserved deliberately: the FIRST door that refuses is the one
+        reported, so a candidate refused by two rules is attributed to the one that ran first
+        rather than counted twice."""
+
+        def _refuse(door: str) -> bool:
+            if tally and refusals is not None:
+                key = f"{'widened' if it.get('_widened') else 'reserve'}_{door}"
+                refusals[key] = refusals.get(key, 0) + 1
+            return False
+
         ident = _identity(it)
-        if ident in chosen_ids or ident in exclude:
-            return False
+        # Two distinguishable facts, and CD's "identity/no-repeat" door is really both: already in
+        # this drop's feed, versus shown in a PRIOR drop. Same rejection, different diagnosis —
+        # one says the pool is duplicating itself, the other says the window is eating it.
+        if ident in chosen_ids:
+            return _refuse("already_taken")
+        if ident in exclude:
+            return _refuse("no_repeat")
         if dedup and ident in in_looks:
-            return False
+            return _refuse("in_looks")
         # R6 C2 — same three tests on the variant key. An entry that cannot be keyed (no title or
         # no source) skips these rather than matching on a shared empty key.
         vk = _variant_identity(it)
         if vk[0] and vk[1]:
             if vk in _chosen_variants or vk in _exclude_variants:
-                return False
+                return _refuse("variant_dupe")
             if dedup and vk in _in_look_variants:
-                return False
+                return _refuse("variant_in_looks")
         cat = it.get("category")
         if cat and max_per_category and per_cat.get(cat, 0) >= max_per_category:
-            return False
+            return _refuse("category_cap")
         gkey = it.get("garment")
         if gkey and max_per_garment and per_garment.get(gkey, 0) >= max_per_garment:
-            return False
+            # The original door (board 57). Its key name is unchanged — `reserve_garment_cap` /
+            # `widened_garment_cap` — so the counter CD has already read on two drops keeps meaning
+            # exactly what it meant.
+            return _refuse("garment_cap")
         brand = (it.get("brand") or "").strip().lower()
-        return not (enforce_brand and brand and max_per_brand and per_brand.get(brand, 0) >= max_per_brand)
+        if enforce_brand and brand and max_per_brand and per_brand.get(brand, 0) >= max_per_brand:
+            # THE LEADING SUSPECT for Richard's chino (board 60): four brands sat at the cap when
+            # it was judged, and this door counted nothing. Now it does, so the next drop settles
+            # that by reading rather than by tracing.
+            return _refuse("brand_cap")
+        return True
 
     def _take(it: dict[str, Any]) -> None:
         chosen.append(it)
@@ -541,7 +599,7 @@ def _backfill(
         for it in sorted(tier, key=_reserve_rank):
             if len(chosen) >= standalone_count:
                 break
-            if _admit(it, enforce_brand=True):
+            if _admit(it, enforce_brand=True, tally=True):
                 _take(it)
                 took["reserve"] += 1
     for it in sorted(deferred, key=_reserve_rank):  # tier 3
@@ -552,6 +610,114 @@ def _backfill(
             _take(it)
             took["deferred"] += 1
     return {k: v for k, v in took.items() if v}
+
+
+def _garment_key(entry: dict[str, Any]) -> str:
+    """The garment-family key for ANY feed entry — a standalone item or a look's role dict.
+
+    THE ONE READER, and it exists because having two was the bug (board 51). `_item_entry` STAMPS
+    `garment` on the standalone side; look items are role dicts and never carry it. The cap already
+    knew that and derived the key from the title for look items, under a comment warning against
+    "two [keys] that agree by coincidence" — and then `_saturated_garments` was written reading the
+    raw field, so the chooser's view of what was saturated silently excluded every look item. Each
+    site was individually reasonable; nothing made them agree.
+
+    So agreement is structural now: both sides call this, and a third reader gets it for free. Read
+    the stamp if the entry has one, derive it the same way the stamp was derived if it does not.
+    Empty means genuinely unkeyable (no garment noun, no category fallback), which is never capped —
+    the standalone stamp already encodes that decision and this must not second-guess it."""
+    if stamped := str(entry.get("garment") or "").strip():
+        return stamped
+    return canonical_garment(entry.get("title") or "") or ""
+
+
+def _saturated_garments(blend: dict[str, Any], max_per_garment: int) -> set[str]:
+    """Garment keys already at the cap across the WHOLE feed — looks included.
+
+    Looks included because the cap counts them (R5 Pass C §22d): a garment the look already placed
+    is at the cap for standalone purposes, so a widened need in that garment would be rejected on
+    arrival and the extra retrieval spent for nothing."""
+    if not max_per_garment:
+        return set()
+    counts: dict[str, int] = {}
+    for entry in blend.get("feed") or []:
+        items = entry.get("items", []) if entry.get("type") == LOOK_ENTRY else [entry]
+        for it in items:
+            # Through `_garment_key`, NOT `it.get("garment")` (board 51). The raw field is stamped
+            # on the standalone side only, so reading it here walked every look item and extracted
+            # nothing from them — the loop was right and the key was wrong. Measured consequence:
+            # Richard's saturated set read [belt, cat:sneakers, cat:tees, jeans, pant, tee], all
+            # standalone, while BOTH his looks carried knitwear. The chooser then asked for the one
+            # category the feed was already double-covered in and the cap correctly refused it.
+            if key := _garment_key(it):
+                counts[key] = counts.get(key, 0) + 1
+    return {g for g, n in counts.items() if n >= max_per_garment}
+
+
+def _widen_categories(blend: dict[str, Any], needs: list[Any], k: int) -> list[str]:
+    """`k` need categories to ask for, chosen so what comes back can actually be admitted.
+
+    Excluded: categories this drop already used (asking again returns the garment the cap just
+    refused — the R2 Pass A trap one level up) and the two categories the router cannot serve
+    well. Ordered by _CATEGORY_TERMS so the choice is deterministic and a re-run of the same drop
+    asks for the same things.
+
+    This is the simplest rule that satisfies the constraint, and it is deliberately NOT taste-aware:
+    the widened need still goes through the normal generator, brand gate and caps, so taste is
+    applied downstream where it already lives. If widening ever needs to be smarter, this function
+    is the seam — not the prompt."""
+    from services.mart.harness.need_generator import _CATEGORY_TERMS
+
+    used = {str(getattr(n, "category", "") or "").strip().lower() for n in needs or []}
+    used |= {str(it.get("category") or "").strip().lower() for it in blend.get("items") or []}
+    # Board 57 (Marcus, option A). The LOOK half counts too. `blend["items"]` is the standalone mix
+    # only, so a category the looks had already placed read as free: Richard's two looks both
+    # carried knitwear, the chooser asked for knitwear, and the garment cap refused it on arrival —
+    # `candidates 1, admitted 0`. Note this is a SEPARATE defect from the board 51 `_garment_key`
+    # fix; that one repaired `saturated_garments`, which this function never read.
+    #
+    # KNOWINGLY PARTIAL — a ruling, not an oversight (board 56 -> 57). The two sides speak different
+    # vocabularies: the chooser iterates `_CATEGORY_TERMS` (18 tokens), while a look role's category
+    # is validated at Look construction against `brand_graph_schema.CANONICAL_CATEGORIES` (23). Two
+    # deliberately-maintained lists owned by different subsystems, not one that drifted.
+    #   SHARED (12, what this union actually closes): accessories, boots, chinos, denim, knitwear,
+    #     outerwear, shirts, shorts, sneakers, sweatshirts, tees, trousers
+    #   LOOKS ONLY (11, invisible here): activewear, basics, blazers, dress_shoes, joggers,
+    #     leather_goods, loungewear, polos, sandals, suits, tailoring
+    #   CHOOSER ONLY (6, never on a look): belts, hats, jewelry, scarves, sweatpants, watches
+    # Several look-only tokens name the same GARMENT as a chooser token under a different spelling,
+    # so the class survives: a look carrying `joggers` still permits `sweatpants`, `blazers` still
+    # permits `outerwear` (whose terms include 'blazer'), `polos` still permits `shirts`. Those
+    # recur as a candidate the garment cap refuses — now visible as `garment_cap_refused` on the
+    # widening line rather than silent. The fix that closes the class is to compare both sides in
+    # GARMENT-KEY space (board 56 option C); it is on the backlog and deliberately not smuggled in.
+    used |= {
+        str(it.get("category") or "").strip().lower() for le in blend.get("looks") or [] for it in le.get("items") or []
+    }
+    # `accessories` is unmapped by design and watches/jewelry have no Catalog taxonomy — a widened
+    # need in any of them cannot reach tier 1 or 2, so it is the least likely to fill the slot.
+    unservable = {"accessories", "watches", "jewelry"}
+    # Board 90 — THE HAZARD THE `dresses` CATEGORY INTRODUCES, guarded at the point that introduces
+    # it. This chooser is mechanical: it walks `_CATEGORY_TERMS` and takes the first free category
+    # with no idea who the feed is for. Before `dresses` and `skirts` existed every category was
+    # gender-neutral, so that was safe. It is not safe now — a men's drop short by one could widen
+    # into a dress, and the title backstop would not reliably catch it, because a dress whose title
+    # carries no gender word is the exact hole `_WRONG_GENDER` is pinned as having.
+    #
+    # Reads the RESOLVED gender off the needs the generator already produced, so it agrees with the
+    # Catalog filter and the brand gate rather than re-deriving a third answer. Absent gender (a
+    # frozen arm, a direct caller) means no restriction, which is today's behaviour.
+    gender = next(
+        (
+            str((getattr(n, "user_context", None) or {}).get("gender") or "").strip().lower()
+            for n in needs or []
+            if (getattr(n, "user_context", None) or {}).get("gender")
+        ),
+        "",
+    )
+    if gender == "men":
+        unservable |= _WOMENS_ONLY_CATEGORIES
+    return [c for c in _CATEGORY_TERMS if c not in used and c not in unservable][:k]
 
 
 def assemble_blend(
@@ -701,10 +867,11 @@ def assemble_blend(
                 per_brand[brand] = per_brand.get(brand, 0) + 1
                 look_seeded["brand"] += 1
             # The look's items are role dicts and carry no `garment` key — `_item_entry` stamps that
-            # on the STANDALONE side only. Derive it here through the same `canonical_garment` the
-            # stamp uses, so both sides of the boundary speak one key rather than two that agree by
-            # coincidence.
-            if gkey := canonical_garment(it.get("title") or ""):
+            # on the STANDALONE side only. `_garment_key` is now the ONE place that boundary is
+            # crossed (board 51): this used to derive the key inline via canonical_garment, which was
+            # correct and which `_saturated_garments` then failed to match. Identical output — a look
+            # item has no stamp, so the helper falls through to exactly this derivation.
+            if gkey := _garment_key(it):
                 per_garment[gkey] = per_garment.get(gkey, 0) + 1
                 per_garment_looks[gkey] = per_garment_looks.get(gkey, 0) + 1
                 look_seeded["garment"] += 1
@@ -750,6 +917,9 @@ def assemble_blend(
         if gkey:
             per_garment[gkey] = per_garment.get(gkey, 0) + 1
 
+    # Board 57 ruling 2: filled in place by `_backfill`, sparse — a refusal that did not happen is
+    # not a reason, same contract as `short_reasons` below.
+    reserve_refusals: dict[str, int] = {}
     backfilled = _backfill(
         chosen,
         per_brand,
@@ -773,6 +943,7 @@ def assemble_blend(
         # has to be handed to it explicitly or the two halves of one cap would disagree.
         seed_cat=per_cat_looks,
         seed_garment=per_garment_looks,
+        refusals=reserve_refusals,
     )
 
     feed = [*looks, *chosen]  # looks lead, then loose pieces (CD #189)
@@ -784,6 +955,11 @@ def assemble_blend(
             ("garment_cap", skip_garment),
             ("in_looks", skip_looks),
             ("exclude", skip_exclude),
+            # Board 57 ruling 2. The refill pass's own garment-cap losses, which cost a slot exactly
+            # as the main pass's do. `widened_garment_cap` is lifted OUT of here by
+            # `build_blended_feed` and reported on the widening line instead, so one number never
+            # prints under two names.
+            *sorted(reserve_refusals.items()),
         )
         if v
     }
@@ -830,6 +1006,9 @@ async def build_blended_feed(
     grade_looks: bool = True,
     with_taste: bool = True,
     dedup: bool = True,
+    # Board 42. Same opt-in shape as assemble_blend's `backfill`: production widens, and a
+    # direct caller keeps the ship-short semantics its tests pin.
+    widen: bool = True,
     resolve_links: bool = True,
     exclude: set[tuple[str, str]] | None = None,  # CD #212/#229 no-repeat window: exact ids to keep out
     # R6 C2: the TERMINAL-only variant twin of `exclude` — a rejected product's other colourways.
@@ -1094,6 +1273,109 @@ async def build_blended_feed(
         # direct assemble_blend callers keep the uncapped behavior their tests pin.
         max_per_garment=1,
     )
+
+    # --- board 42: widen the NEED SET when the caps emptied a slot -------------------
+    #
+    # THE SEAM IS HERE and nowhere else, because this is the only place that knows BOTH the
+    # shortfall (which exists only after the caps run) and how to retrieve (search_fn/config are
+    # still in scope). CD scoped a widened retrieval call; measurement said that cannot work — the
+    # dominant shortfall is `garment_cap`, and a wider QUERY on a garment-capped need returns more
+    # of the garment the cap just refused. Its own reserves are rejected for exactly that reason
+    # (the R2 Pass A finding in `_backfill`). So the lever is the NEED SET, not the query.
+    #
+    # The widened candidates enter as RESERVES, not as primary items, and the blend is then
+    # re-assembled. That is what makes this FILL rather than DISPLACE: the main pass picks the same
+    # primaries from the same unchanged `item_entries`, and only the slots still empty draw from the
+    # enlarged reserve pool. Every widened candidate goes through the same `_admit` as everything
+    # else — no cap is relaxed and nothing previously rejected is re-admitted.
+    shortfall = int(blend.get("target_size", 0)) - int(blend.get("size", 0))
+    widening: dict[str, Any] = {}
+    if widen and shortfall > 0:
+        widening = {"shortfall": shortfall, "k_max": WIDEN_MAX_K}
+        if shortfall > WIDEN_MAX_K:
+            # THE CEILING. Reported, not silent — a drop that ships short because widening was
+            # REFUSED must be tellable apart from one that widened and still came up short.
+            widening["ceiling_hit"] = True
+            logger.info("widen_skipped_ceiling shortfall=%d k_max=%d", shortfall, WIDEN_MAX_K)
+        else:
+            categories = _widen_categories(blend, needs, shortfall)
+            widening["categories"] = categories
+            # Board 57 ruling 3: `saturated_garments`, not `saturated`. It reports GARMENT keys
+            # while `categories` beside it reports category nouns — two vocabularies on one line,
+            # and the bare name gave no hint which was which. The namespace is the point.
+            widening["saturated_garments"] = sorted(_saturated_garments(blend, 1))
+            widened_entries: list[dict[str, Any]] = []
+            if categories:
+                widened_needs = await generate_needs(
+                    profile,
+                    completer=need_completer,
+                    n=len(categories),
+                    knowledge_rules=knowledge_rules,
+                    # Reuse of EXISTING machinery, not a new prompt behaviour: hold_categories pins
+                    # the generator to a named shape, which is exactly "give me needs in these
+                    # categories". The inverse (an exclude) would have been a new parameter.
+                    hold_categories=tuple(categories),
+                )
+                widening["needs"] = [str(getattr(n, "category", "")) for n in widened_needs]
+                if widened_needs:
+                    widened_feed = await build_feed(
+                        widened_needs,
+                        config,
+                        search_fn=search_fn,
+                        with_taste=with_taste,
+                        judge_fn=None,  # the judge scores the DROP; a fill candidate is not a drop
+                        max_size=len(categories),
+                        resolve_links=False,  # resolved below, only if one is actually promoted
+                        exclude=exclude,
+                        exclude_variants=exclude_variants,
+                        soft_demote_brands=soft_demote_brands,
+                        demote_keys=demote_keys,
+                    )
+                    widened_entries, _ = _drop_unnamed([_item_entry(x) for x in widened_feed.get("feed", [])])
+                    for we in widened_entries:
+                        # Board 57 ruling 2: the marker `_backfill` counts refusals by, so a widened
+                        # candidate the garment cap turns away is countable apart from an ordinary
+                        # reserve. Stripped below alongside `immersive_token`, for that same reason —
+                        # a promoted reserve's shape must match a normal item's.
+                        we["_widened"] = True
+            widening["candidates"] = len(widened_entries)
+            if widened_entries:
+                before = blend["size"]
+                blend = assemble_blend(
+                    look_entries,
+                    item_entries,
+                    looks_count=looks_count,
+                    standalone_count=standalone_count,
+                    dedup=dedup,
+                    exclude=exclude,
+                    exclude_variants=exclude_variants,
+                    tag_scores=scores.get("tag"),
+                    cold_tags=cold_tags,
+                    reserves=[*reserve_entries, *widened_entries],
+                    backfill=True,
+                    max_per_garment=1,
+                )
+                widening["admitted"] = blend["size"] - before
+                # Board 61 ruling 2. The missing half of `admitted 0`: WHICH DOOR turned the widened
+                # candidates away. POPPED out of `short_reasons` rather than copied, so a number
+                # appears exactly once and on the line that explains it.
+                #
+                # SUPERSEDES `garment_cap_refused` (board 57), which named one door because only one
+                # was instrumented. A fixed name for a variable answer would have to be read as
+                # "refused by the garment cap, or by something unnamed" — which is the reading that
+                # cost a trace on Richard's chino. Present even when EMPTY: `refused_by {}` beside
+                # `admitted 0` says the candidates were never judged at all (the pool filled first),
+                # which is a different finding from every door reporting zero.
+                sr = blend.get("short_reasons") or {}
+                widening["refused_by"] = {
+                    k[len("widened_") :]: sr.pop(k) for k in [k for k in sr if k.startswith("widened_")]
+                }
+            else:
+                widening["admitted"] = 0
+            # Still short AFTER widening is a legitimate terminal state, and a different one from
+            # the ceiling above. Both ship short; only one of them tried.
+            widening["still_short"] = int(blend.get("target_size", 0)) - int(blend.get("size", 0))
+
     # A promoted reserve never went through build_feed's link pass (that runs on the assembled
     # items only, BEFORE the blend), so it would ship the raw Google intermediate URL. Resolve
     # just the promoted ones — typically 0 or 1 — rather than paying for every reserve. Then
@@ -1110,6 +1392,7 @@ async def build_blended_feed(
                 await resolve_retailer_links(promoted, resolver=resolver)
     for it in blend["items"]:
         it.pop("immersive_token", None)
+        it.pop("_widened", None)  # board 57: internal marker, never part of a shipped item's shape
 
     # Provenance + cost metadata (mirrors build_feed's reporting shape).
     blend["profile"] = profile
@@ -1162,6 +1445,15 @@ async def build_blended_feed(
             **({"unnamed_dropped": unnamed_dropped} if unnamed_dropped else {}),
         },
         "backfilled": blend.get("backfilled") or {},
+        # Board 42. Sparse like `short_reasons` — absent when there was no shortfall at all, so
+        # its PRESENCE means "the feed came up short, and here is what we did about it".
+        #
+        # `need_widening`, NOT `widening`. standalone_meta["catalog"]["widening"] already exists
+        # and counts something else entirely — the retriever's per-need QUERY widening. Two
+        # different mechanisms under one name on the same report line is the defect the
+        # coverage_thin rename just cleared up (c03141f2); naming this one after the thing it
+        # widens keeps them apart at a glance.
+        **({"need_widening": widening} if widening else {}),
         # R3 Pass C (C1, revised) — the ALWAYS-PRESENT diagnostic block, carried up from
         # build_feed and extended with the blend-layer garment counters. Zeros included: see
         # build_feed's note on why these are separate from `short_reasons`.

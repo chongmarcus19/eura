@@ -164,7 +164,7 @@ def test_the_fallback_does_not_truncate_by_file_order(monkeypatch):
     becoming a matched-branch test."""
     from services.mart.harness.brand_gate import _parse_taste
 
-    unresolved = "cottagecore avant-garde y2k"
+    unresolved = "cottagecore y2k balletcore"
     assert _parse_taste(unresolved) == set(), "fixture must actually be unresolved, or this tests nothing"
     trace = {}
     got = select_looks_for_taste(_LOOK_SET, unresolved, trace=trace)
@@ -686,7 +686,7 @@ def test_a_profile_with_no_lane_and_no_ledger_is_byte_identical():
     looks = _real_look_set()
     from services.mart.harness.brand_gate import _parse_taste
 
-    unresolved = "cottagecore avant-garde y2k"
+    unresolved = "cottagecore y2k balletcore"
     assert _parse_taste(unresolved) == set(), "fixture must actually be unresolved, or this tests nothing"
     trace: dict = {}
     got = select_looks_for_taste(looks, unresolved, trace=trace)

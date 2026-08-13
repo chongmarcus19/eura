@@ -18,15 +18,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+# Aliased: this module defines its own local `_item_entry` fixture helper below.
 from services.mart.harness.feed_blend import (
     ITEM_ENTRY,
     LOOK_ENTRY,
+    WIDEN_MAX_K,
+    _garment_key,
     assemble_blend,
     build_blended_feed,
     look_to_feed_entry,
 )
-
-# Aliased: this module defines its own local `_item_entry` fixture helper below.
+from services.mart.harness.feed_blend import _identity as _prod_identity
 from services.mart.harness.feed_blend import _item_entry as _prod_item_entry
 from services.mart.harness.looks import Look
 
@@ -1504,3 +1506,443 @@ def test_a_warm_ledger_sinks_a_look_through_the_full_build():
     blend = _pass_f_feed(profile, looks)
     assert blend["look_buckets"]["rugged_casual_fall"] == -1.0  # max-magnitude, not summed to -2.0
     assert blend["looks"][0]["look_id"] == "mini", "the demoted lane must not lead"
+
+
+# --- board 42: widening the need set when the caps empty a slot ---------------------
+#
+# Both branches of the k rule are exercised here rather than in a fixture, because both are
+# reachable on the two personas we already run: Richard is short by 1 (widens), Marcus by 4
+# (ceiling). The counting completer is the point of the ceiling test — "did not widen" has to
+# mean "spent no need-gen call", not just "reported ceiling_hit".
+
+
+def _counting_completer(content):
+    calls = []
+
+    async def _fn(prompt):
+        calls.append(prompt)
+        return content
+
+    _fn.calls = calls
+    return _fn
+
+
+def _widen_blend(standalone_count, **kw):
+    completer = _counting_completer(_NEEDS_PAYLOAD)
+    blend = asyncio.run(
+        build_blended_feed(
+            _PROFILE,
+            [],
+            looks_count=0,
+            standalone_count=standalone_count,
+            config="raw_serpapi",
+            with_taste=False,
+            grade_looks=False,
+            resolve_links=False,
+            use_vision=False,
+            search_fn=_query_search,
+            need_completer=completer,
+            **kw,
+        )
+    )
+    return blend, completer
+
+
+def _widening(blend):
+    return (blend.get("standalone_meta") or {}).get("need_widening") or {}
+
+
+def _hold_aware_completer():
+    """A completer that HONOURS hold_categories, the way the real generator does.
+
+    The plain fixture completer returns the same three needs for every prompt, so a widened call
+    came back in categories the drop had already used and the garment cap correctly refused them —
+    which is how `assert admitted >= 0` passed while the feed never actually grew. Reading the
+    HOLD THE SHAPE instruction back out of the prompt is what makes the admitted assertion mean
+    anything."""
+    calls = []
+
+    async def _fn(prompt):
+        calls.append(prompt)
+        marker = "one object each: "
+        if marker in prompt:
+            tail = prompt.split(marker, 1)[1].split(".", 1)[0]
+            cats = [c.strip() for c in tail.split(",") if c.strip()]
+            return json.dumps(
+                [
+                    {
+                        "category": c,
+                        "query": f"{c} piece",
+                        "intent": "open",
+                        "origin": "gap",
+                        "rationale": "widened",
+                    }
+                    for c in cats
+                ]
+            )
+        return _NEEDS_PAYLOAD
+
+    _fn.calls = calls
+    return _fn
+
+
+def test_widen_fires_within_the_cap_and_fills_from_a_different_need():
+    """Short by 1 or 2 -> a second need-gen + retrieval, and the candidates arrive as RESERVES
+    so they fill the empty slot rather than displacing a primary pick."""
+    blend, completer = _widen_blend(4)
+    w = _widening(blend)
+    assert w, "a short feed must report what it did about it"
+    assert w["shortfall"] <= WIDEN_MAX_K and not w.get("ceiling_hit")
+    assert len(completer.calls) == 2, "widening spends exactly one extra need-gen call"
+    assert w["categories"], "widening must name the categories it asked for"
+    # It asks for categories this drop did NOT already use — asking again for a saturated garment
+    # returns the thing the cap just refused.
+    used = {str(it.get("category") or "").lower() for it in blend["items"]}
+    assert not (set(w["categories"]) & used)
+    assert "still_short" in w
+
+
+def test_widen_refuses_above_the_ceiling_and_spends_nothing():
+    """Short by 3+ -> ships short and says so. The ceiling is not a soft preference: no second
+    need-gen call is made, so a refused widening costs nothing at all."""
+    blend, completer = _widen_blend(9)
+    w = _widening(blend)
+    assert w["ceiling_hit"] is True
+    assert w["shortfall"] > WIDEN_MAX_K and w["k_max"] == WIDEN_MAX_K
+    assert len(completer.calls) == 1, "the ceiling must not spend a need-gen call"
+    assert "candidates" not in w and "admitted" not in w
+    assert blend["thin"] is True  # shipping short remains the terminal state
+
+
+def test_widen_off_is_the_old_behaviour():
+    """`widen=False` keeps the ship-short semantics direct callers pin — no key, no extra call."""
+    blend, completer = _widen_blend(4, widen=False)
+    assert not _widening(blend)
+    assert len(completer.calls) == 1
+
+
+def test_no_shortfall_reports_no_widening_block():
+    """The block is sparse: its presence means the feed came up short. A full feed says nothing."""
+    blend, _ = _widen_blend(1)
+    assert blend["size"] == blend["target_size"]
+    assert not _widening(blend)
+
+
+def test_widen_actually_admits_and_the_feed_grows():
+    """The assertion the first version of this suite was missing. `admitted >= 0` passes whether
+    the widening fills a slot or achieves nothing at all — it is a shape check wearing a test's
+    clothes, and it is why "candidates 1, admitted 0" never surfaced. This pins the outcome: a
+    widened candidate is ADMITTED and the feed is bigger than it was without widening."""
+    completer = _hold_aware_completer()
+    kw = dict(
+        looks_count=0,
+        standalone_count=4,
+        config="raw_serpapi",
+        with_taste=False,
+        grade_looks=False,
+        resolve_links=False,
+        use_vision=False,
+        search_fn=_query_search,
+        need_completer=completer,
+    )
+    widened = asyncio.run(build_blended_feed(_PROFILE, [], **kw))
+    plain = asyncio.run(build_blended_feed(_PROFILE, [], widen=False, **kw))
+
+    w = _widening(widened)
+    assert w["candidates"] >= 1
+    assert w["admitted"] >= 1, f"widening produced candidates but admitted none: {w}"
+    assert widened["size"] > plain["size"], "widening must actually grow the feed"
+    assert w["still_short"] < w["shortfall"]
+
+
+def test_the_widening_block_reaches_the_rendered_report():
+    """Board 47. The defect this suite MISSED: all four original tests asserted the dict, the
+    report renders from an explicit key list, and the feature shipped invisible in the only
+    artifact anyone reads. Emitting is not the same as printing, so assert on the render.
+
+    Named `need_widening` and not `widening` on purpose — standalone_meta["catalog"]["widening"]
+    already renders on this same line and counts the retriever's per-need QUERY widening. The
+    substring check below would pass against the wrong mechanism if these shared a name."""
+    from mart_mcp.server import _short_line
+
+    blend, _ = _widen_blend(9)  # ceiling case — the cheapest shortfall to construct
+    assert _widening(blend)["ceiling_hit"] is True
+    line = _short_line(blend)
+    assert "need_widening {" in line
+    assert "ceiling_hit True" in line
+    # A full feed emits nothing, so it must print nothing.
+    full, _ = _widen_blend(1)
+    assert "need_widening" not in _short_line(full)
+
+
+def test_saturated_sees_look_garments_so_the_chooser_picks_a_free_category():
+    """Board 51. The bug the shared helper closes, pinned end to end on the OUTCOME.
+
+    Richard's drop widened into knitwear while BOTH his looks carried a sweater: the chooser read
+    `garment`, which is stamped on the standalone side only, so it walked the look items and
+    extracted nothing from them. Every stage worked and the feed did not grow.
+
+    The look here carries garment-bearing titles and no `garment` key — exactly the role-dict shape
+    that made the raw-field read look correct. Revert `_saturated_garments` to `it.get("garment")`
+    and this fails: the look's sweater leaves `saturated`, the chooser asks for knitwear, the cap
+    refuses it, and `admitted` drops to 0."""
+    completer = _hold_aware_completer()
+    kw = dict(
+        looks_count=1,
+        standalone_count=4,  # tuned so the caps leave exactly one slot for the widening to fill
+        config="raw_serpapi",
+        with_taste=False,
+        grade_looks=False,
+        resolve_links=False,
+        use_vision=False,
+        search_fn=_query_search,
+        need_completer=completer,
+    )
+    blend = asyncio.run(build_blended_feed(_PROFILE, [_look("lk_knit")], **kw))
+    plain = asyncio.run(build_blended_feed(_PROFILE, [_look("lk_knit")], widen=False, **kw))
+
+    w = _widening(blend)
+    assert w, "the fixture must actually produce a shortfall, or this test proves nothing"
+
+    # 1. The look's garments reach the saturation set — the thing that was broken.
+    look_garments = {_garment_key(it) for le in blend["looks"] for it in le.get("items", [])}
+    look_garments.discard("")
+    assert look_garments, "fixture look must carry at least one keyable garment"
+    missing = look_garments - set(w["saturated_garments"])
+    assert not missing, f"look garments missing from saturated_garments: {missing}"
+    # Board 57 ruling 3: the key names the vocabulary it reports in. `categories` beside it reports
+    # category nouns; these are garment keys, and the bare `saturated` said which was which nowhere.
+    assert "saturated" not in w
+
+    # 2. So the chooser asks for something the LOOK has not already placed.
+    assert not (set(w["categories"]) & look_garments)
+
+    # 3. And the outcome, which is the only assertion that really matters: it fills.
+    assert w["admitted"] >= 1, f"widening produced candidates but admitted none: {w}"
+    assert blend["size"] > plain["size"], "widening must actually grow the feed"
+    assert w["still_short"] == 0
+
+
+# --- board 57: the chooser sees the look half of the feed ---------------------------
+#
+# Ruling 1, option A. Deliberately PARTIAL — it closes the 12 category tokens the chooser's
+# vocabulary shares with the brand-graph vocabulary looks are validated against. See the comment
+# at the union site in `_widen_categories` for the 11+6 it does not close and why that was ruled.
+
+
+def _tee_look(look_id="lk_tee"):
+    """A look whose top role is `tees` — a token in the SHARED 12, and the one the chooser picks
+    first when it cannot see the looks.
+
+    That is what makes the test below non-vacuous. `_widen_categories` walks `_CATEGORY_TERMS` in
+    order and takes the first free category; the fixture's needs use outerwear / accessories /
+    knitwear, so `tees` leads the free list. Put a tee in the LOOK and the two behaviours separate
+    cleanly: reading `blend["items"]` alone still picks tees (the look is invisible), the generator
+    returns a tee, and the garment cap refuses it on arrival."""
+    return Look.from_dict(
+        {
+            "look_id": look_id,
+            "name": look_id,
+            "taste_lane": "rugged-casual",
+            "taste_tags": ["outdoor", "workwear"],
+            "gender": "men",
+            "palette": "earthy warm",
+            "roles": [
+                {"slot": "base", "canonical_category": "tees", "descriptor": "heavyweight tee", "required": True},
+                {"slot": "feet", "canonical_category": "boots", "descriptor": "moc-toe boots", "required": True},
+            ],
+        }
+    )
+
+
+def _tee_look_kw(completer):
+    return dict(
+        looks_count=1,
+        standalone_count=4,  # tuned so the caps leave a slot for the widening to fill
+        config="raw_serpapi",
+        with_taste=False,
+        grade_looks=False,
+        resolve_links=False,
+        use_vision=False,
+        search_fn=_query_search,
+        need_completer=completer,
+    )
+
+
+def test_widen_skips_a_category_the_looks_already_placed():
+    """Board 57 ruling 1, pinned on the outcome. `used` was built from `blend["items"]`, which is
+    the STANDALONE mix only — look items live in `blend["looks"]` — so the chooser asked for a
+    category the looks had already covered and the garment cap refused what came back. That is
+    Richard's `candidates 1, admitted 0`, and it is a SEPARATE defect from the board 51
+    `_garment_key` fix: that one repaired `saturated_garments`, which this function never reads.
+
+    Revert the union in `_widen_categories` and this fails at the `categories` assertion — `tees`
+    reappears in the ask — and again at the size assertion, because the tee it retrieves is refused.
+    """
+    completer = _hold_aware_completer()
+    kw = _tee_look_kw(completer)
+    blend = asyncio.run(build_blended_feed(_PROFILE, [_tee_look()], **kw))
+    plain = asyncio.run(build_blended_feed(_PROFILE, [_tee_look()], widen=False, **kw))
+
+    w = _widening(blend)
+    assert w, "the fixture must actually produce a shortfall, or this test proves nothing"
+
+    look_cats = {(it.get("category") or "").strip().lower() for le in blend["looks"] for it in le.get("items", [])}
+    assert "tees" in look_cats, "fixture look must place a tee, or the union is not exercised"
+    assert not (set(w["categories"]) & look_cats), f"chooser asked for a category the looks placed: {w}"
+
+    # The outcome, which is the assertion that matters: the widened candidate is admitted and the
+    # feed is strictly larger than the same drop with widening off.
+    assert w["admitted"] >= 1, f"widening produced candidates but admitted none: {w}"
+    assert blend["size"] > plain["size"], "widening must actually grow the feed"
+    assert w["refused_by"] == {}, "nothing should be refused once the chooser sees the looks"
+
+
+def test_a_reserve_refused_by_the_garment_cap_is_counted():
+    """Board 57 ruling 2. The main pass counts its garment-cap losses as `garment_cap`; a RESERVE
+    refused by the same cap was counted nowhere, which is why `admitted 0` shipped with no reason
+    beside it. Same fixture as `test_backfill_will_not_promote_a_same_garment_reserve` — that one
+    pins the refusal, this one pins that the refusal is now VISIBLE.
+
+    Widened candidates tally under their own key: "did the refill pool lose a slot" and "did the
+    extra need-gen call buy anything" are two questions, and one name over two questions is the
+    seam this thread has opened four times already."""
+    items = [
+        _g_item("A&F Merino Crew Sweater", 0.95, "A&F", "n1", "knitwear"),
+        _g_item("Banana Republic Merino Crew Sweater", 0.93, "Banana Republic", "n2", "knitwear"),
+    ]
+    same = [_g_item("Uniqlo Lambswool Sweater", 0.90, "Uniqlo", "n2", "knitwear", rank=1)]
+    out = assemble_blend([], items, looks_count=0, standalone_count=3, reserves=same, backfill=True, max_per_garment=1)
+    assert out["backfilled"] == {}, "the reserve must still be refused — the cap is not relaxed"
+    assert out["short_reasons"]["reserve_garment_cap"] == 1
+
+    # A widened reserve is the same refusal under a different name, and the counter must not merge
+    # them. `_widened` is the marker `build_blended_feed` stamps on its widened candidates.
+    widened = [dict(same[0], _widened=True)]
+    out = assemble_blend(
+        [], items, looks_count=0, standalone_count=3, reserves=widened, backfill=True, max_per_garment=1
+    )
+    assert out["short_reasons"]["widened_garment_cap"] == 1
+    assert "reserve_garment_cap" not in out["short_reasons"]
+
+    # Sparse, like every other reason on that line: an admitted reserve reports no refusal at all.
+    other = [_g_item("Taylor Stitch Chore Jacket", 0.90, "Taylor Stitch", "n2", "outerwear", rank=1)]
+    out = assemble_blend([], items, looks_count=0, standalone_count=3, reserves=other, backfill=True, max_per_garment=1)
+    assert out["backfilled"] == {"reserve": 1}
+    assert not {"reserve_garment_cap", "widened_garment_cap"} & set(out["short_reasons"])
+
+
+def test_the_reserve_refusal_counter_reaches_the_rendered_report():
+    """Board 57 ruling 2 is about a REPORT LINE, so assert on the render, not the dict — the same
+    lesson as `test_the_widening_block_reaches_the_rendered_report` (the widening shipped invisible
+    for four tests' worth of dict assertions).
+
+    The widened count prints on the `need_widening` line and NOT under `short {...}`: it is popped
+    out of `short_reasons` rather than copied, so one number never appears under two names."""
+    from mart_mcp.server import _short_line
+
+    blend = asyncio.run(build_blended_feed(_PROFILE, [_tee_look()], **_tee_look_kw(_hold_aware_completer())))
+    line = _short_line(blend)
+    assert "refused_by" in line
+    assert "widened_garment_cap" not in line
+    assert "saturated_garments" in line and "saturated {" not in line
+
+
+# --- board 61 ruling 2: the six-door instrument ---------------------------------------------
+#
+# `_admit` has six ways to refuse and board 57 instrumented one. Two consecutive drops then asked
+# questions the report could not answer — what refused Richard's widened chino (the garment cap was
+# ruled out and the real cause was never found), and which door admitted two near-identical belts.
+
+
+def _door_item(title, brand, need, category, *, rank=0, **extra):
+    return {**_g_item(title, 0.9, brand, need, category, rank=rank), **extra}
+
+
+def test_every_refusal_door_names_itself():
+    """One reserve per door, each refused for a different reason, each counted under its own name.
+
+    Built as a table rather than six tests because the POINT is coverage of the whole surface: a
+    door added later without a counter is exactly the defect this instrument exists to close, and a
+    table makes the omission visible as a missing row."""
+    chosen_seed = [_door_item("Taken Sweater", "A&F", "n1", "knitwear")]
+
+    cases = [
+        # (label, reserves, assemble kwargs, expected key)
+        (
+            "no_repeat",
+            [_door_item("Windowed Tee", "Kotn", "n2", "tees")],
+            {"exclude": {_prod_identity(_door_item("Windowed Tee", "Kotn", "n2", "tees"))}},
+            "reserve_no_repeat",
+        ),
+        (
+            "category_cap",
+            [_door_item("Third Knit", "Uniqlo", "n2", "knitwear")],
+            {"max_per_category": 1},
+            "reserve_category_cap",
+        ),
+        (
+            "brand_cap",
+            [_door_item("Second A&F Tee", "A&F", "n2", "tees")],
+            {"max_per_brand": 1},
+            "reserve_brand_cap",
+        ),
+    ]
+    for label, reserves, kw, expected in cases:
+        out = assemble_blend(
+            [],
+            list(chosen_seed),
+            looks_count=0,
+            standalone_count=3,
+            reserves=reserves,
+            backfill=True,
+            **kw,
+        )
+        got = {k: v for k, v in out["short_reasons"].items() if k.startswith("reserve_")}
+        assert got == {expected: 1}, f"{label}: expected {{{expected}: 1}}, got {got}"
+
+
+def test_the_brand_cap_door_is_counted_because_it_was_the_open_question():
+    """Board 60's leading suspect for Richard's widened chino, unprovable at the time because this
+    door counted nothing. Four brands sat at `max_per_brand` when that candidate was judged and the
+    report could only say `admitted 0`.
+
+    Asserted through the WIDENED pool specifically, since that is the question the drop asks."""
+    items = [_door_item("Taylor Stitch Jean", "Taylor Stitch", "n1", "denim")]
+    widened = [_door_item("Taylor Stitch Chino", "Taylor Stitch", "n2", "chinos", _widened=True)]
+    out = assemble_blend([], items, looks_count=0, standalone_count=3, reserves=widened, backfill=True, max_per_brand=1)
+    assert out["backfilled"] == {}
+    assert out["short_reasons"]["widened_brand_cap"] == 1
+    assert not any(k.startswith("reserve_") for k in out["short_reasons"])
+
+
+def test_the_first_door_that_refuses_is_the_one_reported():
+    """A candidate over TWO caps is attributed once, to the door that ran first — not counted
+    twice. Otherwise the totals would exceed the number of candidates and the instrument would
+    overstate every cause it measured."""
+    items = [_door_item("A&F Sweater", "A&F", "n1", "knitwear")]
+    both = [_door_item("A&F Cardigan", "A&F", "n2", "knitwear", rank=1)]  # over brand AND category
+    out = assemble_blend(
+        [], items, looks_count=0, standalone_count=3, reserves=both, backfill=True, max_per_brand=1, max_per_category=1
+    )
+    doors = {k: v for k, v in out["short_reasons"].items() if k.startswith("reserve_")}
+    assert sum(doors.values()) == 1, f"one candidate must produce one refusal, got {doors}"
+    assert doors == {"reserve_category_cap": 1}, "the category cap runs before the brand cap"
+
+
+def test_the_widening_line_names_the_door_instead_of_assuming_the_garment_cap():
+    """SUPERSEDES `garment_cap_refused` (board 57), which named one door because only one was
+    instrumented — so a candidate refused by anything else read as `garment_cap_refused 0` and the
+    trace had to start from scratch. `refused_by` carries whichever door actually fired.
+
+    Asserted on the RENDERED line: this is a report contract, and this file's history is three
+    instances of a value computed, persisted and printed nowhere."""
+    from mart_mcp.server import _short_line
+
+    blend, _ = _widen_blend(4)
+    w = _widening(blend)
+    assert "refused_by" in w, "the widening block must always say what refused its candidates"
+    assert "garment_cap_refused" not in w, "the fixed-door name is gone, not carried alongside"
+    assert isinstance(w["refused_by"], dict)
+    line = _short_line(blend)
+    assert "refused_by" in line

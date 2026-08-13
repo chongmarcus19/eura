@@ -449,12 +449,17 @@ def test_pr_worktree_always_cleaned_up(tmp_path):
 
 def test_taste_tags_must_be_real_graph_taste_directions():
     """The vocabulary gap this field closes: `taste_lane` was free text, so a look could claim any
-    lane at all and the brand side — a locked 10-tag vocabulary — would never hear it. An
-    unresolvable tag reaches no brand and moves no score, so it fails loudly at construction."""
+    lane at all and the brand side — a controlled vocabulary — would never hear it. An unresolvable
+    tag reaches no brand and moves no score, so it fails loudly at construction.
+
+    BOARD 102: the invalid example was `gorpcore` until the board-73 expansion made it a real
+    direction, at which point this stopped raising. Third fixture this round chosen as "definitely
+    not in the vocabulary" that the vocabulary then absorbed (after `avant-garde` and
+    `elevated basics`) — re-pointed rather than relaxed, so the claim still bites."""
     from services.mart.harness.looks import Look, taste_vocabulary
 
     with pytest.raises(ValueError, match="taste_tags"):
-        Look(look_id="x", name="X", taste_lane="whatever", palette="p", taste_tags=["gorpcore"])
+        Look(look_id="x", name="X", taste_lane="whatever", palette="p", taste_tags=["cottagecore"])
 
     # Every real graph tag is accepted, and normalized to lowercase on the way in.
     for tag in taste_vocabulary():
@@ -462,8 +467,9 @@ def test_taste_tags_must_be_real_graph_taste_directions():
 
 
 def test_the_vocabulary_comes_from_the_graph_not_the_brand_gate_copy():
-    """`brand_gate._GRAPH_TAGS` is a hardcoded literal DUPLICATE of the real vocabulary, kept only
-    because the frozen A/B path depends on it. Reading the copy here would make looks a third
+    """`brand_gate._GRAPH_TAGS` WAS a hardcoded literal duplicate of the real vocabulary; board 71
+    made it `set(TASTE_DIRECTIONS)`, so the two can no longer drift. Reading the copy here would
+    still make looks a third
     consumer of a duplicate and turn a latent drift into a live one."""
     from services.fashion.brand_graph import taste_direction_vocabulary
     from services.mart.harness.looks import taste_vocabulary

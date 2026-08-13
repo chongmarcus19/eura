@@ -38,6 +38,7 @@ from typing import Any
 # contribute to taste matching).
 TASTE_DIRECTIONS: frozenset[str] = frozenset(
     {
+        # --- the original ten -------------------------------------------------------------
         "casual-default",
         "classic",
         "minimalist",
@@ -48,8 +49,89 @@ TASTE_DIRECTIONS: frozenset[str] = frozenset(
         "creative",
         "outdoor",
         "athletic",
+        # --- board 73: eleven more, because ten could not discriminate 138 brands ----------
+        #
+        # MEASURED BEFORE PROPOSED. Every token below was checked against the graph for DEPTH
+        # (how many existing rows can carry it) before it was accepted, because IDF is
+        # log(N/(df+1))+1 and a token on ONE row scores 5.23 against `classic`'s 1.74 — three
+        # times the weight, on a lane too shallow to fill `max_brands=6`. `western` was cut for
+        # exactly that (wrangler alone). The row counts below are from that measurement.
+        #
+        # These are DISTINCTIONS, not synonyms. Each one exists because two brands the graph
+        # currently reads as identical are not:
+        "heritage",  # 15 — provenance and tradition. Filson is heritage; Carhartt is workwear.
+        "staples",  # 13 — the essential AS the identity (Kotn, ASKET). Not `minimalist`, which
+        #                  is an aesthetic choice rather than a category identity.
+        "business-casual",  # 10 — a real self-description ("I dress business-casual"), and
+        #                  MEASURED to be a different set from classic+prep: bonobos/theory/
+        #                  tommy_hilfiger sit in it, ralph_lauren/drakes do not. I argued this
+        #                  was an occasion rather than a taste; the data said otherwise.
+        "tailored",  # 9 — construction-led. NOT `tailoring`, which is a CANONICAL_CATEGORY;
+        #                  see assert_taste_category_disjoint below for why that matters.
+        "contemporary",  # 8 — trend-aware and modern without being avant-garde.
+        "gorpcore",  # 7 — outdoor AS FASHION. Arc'teryx styled with trousers is not Patagonia
+        #                  on a trail, and the vocabulary could not tell them apart.
+        "avant-garde",  # 6 — deconstruction. Splits `creative`, which covered Comme des
+        #                  Garçons and Percival alike.
+        "japanese-workwear",  # 5 — repro/amekaji. Pure Blue Japan and Carhartt both read
+        #                  `workwear` today, which is the flattening this token exists to stop.
+        "scandi",  # 3 — Northern European restraint. `minimalist` is restraint WITHOUT
+        #                  provenance; this is restraint with one.
+        "coastal",  # 3 — and it already existed as a USER word that resolved to
+        #                  `casual-default`, the least discriminating tag in the set.
+        "romantic",  # 0 — ships EMPTY by ruling. Depth arrives with the women's authoring
+        #                  pass; the token has to exist before that pass can use it.
+        # --- board 102: the twelfth, named by Marcus -----------------------------------------
+        "print-led",  # 11 — PRINT AND COLOUR AS THE POINT. `creative` is a process claim and
+        #                  `fashion-forward` a timing one; neither says that the pattern IS the
+        #                  garment's argument, so Farm Rio, Ganni and Supreme all flattened into
+        #                  the same pair. Marcus rejected `maximalist` (it implies volume and
+        #                  excess, which is not what Ganni or Stine Goya are) and `bold-color`
+        #                  (misses the print half) — both survive as ALIASES, so the user who
+        #                  says the rejected word still resolves.
+        #
+        #                  NOT A WOMEN'S TOKEN: 9 of the 11 carriers are men's houses. It was
+        #                  found by a women's aesthetic whose lane resolved to NOTHING, and most
+        #                  of its work lands on Dev.
     }
 )
+
+# Who a brand SELLS TO — the field `select_brands` filters on so a women's brand cannot
+# appear in a men's feed (board 26 piece 2). A LIST, because a brand can legitimately serve
+# both and 23 of our 28 routable GID houses do.
+#
+# Every row lacking the field is defaulted to ["men"] at LOAD (`brand_graph._enrich`), never by
+# editing the curated file. That default is an assumption — "no row says otherwise" — not a
+# verified fact, and it is wrong in the SAFE direction for every house that also sells womenswear
+# until the re-author pass corrects them.
+GENDERS: frozenset[str] = frozenset({"men", "women"})
+
+# Which side a brand LEANS, for RANKING later. Deliberately a SECOND field rather than a richer
+# `genders`: filtering ("does this brand sell womenswear") and leaning ("which line is the strong
+# one") are two questions, and one field answering two questions is the failure mode this codebase
+# produced five instances of in one round. A.P.C. is genuinely balanced; Alex Mill sells both but
+# its men's line is the stronger one. A list cannot say that.
+#
+# NOT WIRED TO ANY BEHAVIOUR. Schema and default only, carried now so the imminent re-author pass
+# over the womenswear houses is ONE editorial pass instead of two.
+GENDER_LEANS: frozenset[str] = frozenset({"men", "women", "balanced"})
+
+# Plural and WIRE spellings normalise rather than silently deleting a brand. A row reading
+# `["womens"]` would otherwise pass validation (the key exists, so the default never applies) and
+# match NEITHER a men's spec nor a women's — the brand would vanish from every feed with no error.
+# That vocabulary is not hypothetical: `services/mart_cache/gap_mapper.py` already uses `genders`
+# with `mens`/`womens`, and `catalog_client` speaks male/female on the wire.
+GENDER_ALIASES: dict[str, str] = {
+    "man": "men",
+    "mens": "men",
+    "men's": "men",
+    "male": "men",
+    "woman": "women",
+    "womens": "women",
+    "women's": "women",
+    "female": "women",
+    "ladies": "women",
+}
 
 # Base price tiers. Compound "X_to_Y" ranges (entry_to_premium) are accepted by
 # splitting on "_to_" and validating each half. `value` = cheap-but-real
@@ -117,13 +199,58 @@ CANONICAL_CATEGORIES: frozenset[str] = frozenset(
         # extras
         "accessories",
         "leather_goods",
+        # Board 90. The taxonomy was men-first and could not name the single most important
+        # women's garment: `canonical_category("dresses")` returned None, so a brand could not
+        # claim the shelf and — because `best_categories` decides CONSIDERATION rather than
+        # ranking — a dress house would never have been looked at. `blouses` is deliberately
+        # NOT here: it collapses into `shirts` honestly, and a dress collapses into nothing.
+        "dresses",
+        "skirts",
     }
 )
+
+
+def assert_taste_category_disjoint() -> None:
+    """The SECOND axis guard, added at board 73 because the class nearly shipped twice in one post.
+
+    `luxury` was proposed as a taste direction and is a BASE_TIER — `assert_taste_budget_disjoint`
+    above caught that structurally, at import, exactly as designed. Then `basics` and `tailoring`
+    were proposed, and BOTH are CANONICAL_CATEGORIES: a brand row would have carried the same token
+    in `best_categories` and in `taste_directions` meaning two different things — a shelf it is good
+    at, versus what it looks like. Nothing would have caught it. One of the two was my own proposal,
+    written in the same post where I flagged the other.
+
+    So the category axis gets what the budget axis already had. A taste is what a brand LOOKS LIKE,
+    a category is what it SELLS, a tier is what it COSTS: three vocabularies, three questions, and
+    the only durable way to keep them apart is to make the overlap unrepresentable rather than to
+    remember. Called at import, like its sibling — a test alone would not stop an import-time
+    mistake from reaching a running process."""
+    overlap = CANONICAL_CATEGORIES & TASTE_DIRECTIONS
+    if overlap:
+        raise AssertionError(
+            f"taste/category separation violated: {sorted(overlap)} appear in BOTH "
+            "CANONICAL_CATEGORIES and TASTE_DIRECTIONS. A category is what a brand SELLS and a "
+            "taste is what it LOOKS LIKE — keep them disjoint (e.g. `tailored`, not `tailoring`)."
+        )
+
+
+assert_taste_category_disjoint()
 
 # Free-text token -> canonical category. Absorbs every best_categories token
 # currently in the graph plus the obvious synonyms a new entry might use. Extend
 # this (not the gate) when a new flavor of an existing shelf shows up.
 CATEGORY_ALIASES: dict[str, str] = {
+    # dresses / skirts (board 90)
+    "dress": "dresses",
+    "midi_dress": "dresses",
+    "maxi_dress": "dresses",
+    "mini_dress": "dresses",
+    "slip_dress": "dresses",
+    "knit_dress": "dresses",
+    "skirt": "skirts",
+    "midi_skirt": "skirts",
+    "mini_skirt": "skirts",
+    "maxi_skirt": "skirts",
     # tees
     "tee": "tees",
     "t-shirts": "tees",
@@ -315,6 +442,34 @@ def canonical_category(token: str) -> str | None:
     return CATEGORY_ALIASES.get(norm)
 
 
+def canonical_gender(token: str) -> str | None:
+    """Resolve a free-text gender token to `men` / `women`, or None if it does not map.
+
+    THE ONE READER for this normalisation — `_enrich` and `validate_entry` both call it, so a
+    spelling that loads is a spelling that lints and vice versa. Two normalisations for one
+    question is the seam this codebase keeps re-opening."""
+    if not isinstance(token, str) or not token.strip():
+        return None
+    norm = re.sub(r"[\s_-]+", "", token.strip().lower())
+    if norm in GENDERS:
+        return norm
+    return GENDER_ALIASES.get(norm) or GENDER_ALIASES.get(token.strip().lower())
+
+
+def canonical_genders(tokens: Any) -> list[str]:
+    """Resolve a row's `genders` list. Order-stable and de-duplicated; unmappable tokens are
+    DROPPED here and surfaced by `validate_entry` — the same contract `canonical_categories` has.
+
+    An all-unmappable list resolves to [] rather than to a default. `_enrich` decides what an
+    unusable value becomes; this function only reports what the tokens mean."""
+    out: list[str] = []
+    for t in tokens or []:
+        g = canonical_gender(t)
+        if g and g not in out:
+            out.append(g)
+    return out
+
+
 def canonical_categories(tokens: Any) -> set[str]:
     """Resolve a list of best/skip tokens to the set of canonical categories that
     map. Unmapped tokens are dropped (use validate_entry to surface them)."""
@@ -363,6 +518,25 @@ def validate_entry(record: dict[str, Any]) -> dict[str, list[str]]:
     for t in record.get("taste_directions", []) or []:
         if t not in TASTE_DIRECTIONS:
             warnings.append(f"taste_direction {t!r} not in the controlled set (won't drive taste matching)")
+
+    # Board 26 piece 2. WARN, never error, and `genders` is deliberately NOT in REQUIRED_FIELDS:
+    # absence is the DEFAULTED state for every pre-existing row (`_enrich` applies ["men"] at load),
+    # so erroring on it would fail the whole graph lint on day one. Same treatment
+    # `taste_directions` gets above, for the same reason.
+    #
+    # An unmappable token is louder than an unknown taste tag, though, because the consequences
+    # differ: an unknown taste tag merely fails to contribute to matching, while an unmappable
+    # gender token makes the row match NEITHER a men's spec nor a women's — the brand disappears
+    # from every feed. `_enrich` falls back rather than letting that happen; this says so out loud.
+    for g in record.get("genders", []) or []:
+        if canonical_gender(g) is None:
+            warnings.append(
+                f"gender {g!r} does not resolve to {sorted(GENDERS)} — the row would match no feed, "
+                f"so it falls back to the default at load (add a GENDER_ALIAS if it is a real spelling)"
+            )
+    lean = record.get("gender_lean")
+    if lean is not None and str(lean).strip().lower() not in GENDER_LEANS:
+        warnings.append(f"gender_lean {lean!r} not in {sorted(GENDER_LEANS)} (nothing reads it yet — ranking, later)")
 
     for c in record.get("best_categories", []) or []:
         if canonical_category(c) is None:

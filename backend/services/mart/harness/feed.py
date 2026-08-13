@@ -666,6 +666,32 @@ async def build_feed(
                 "selected_brands": gate.get("ranked") or [{"brand": b} for b in (gate.get("selected") or [])],
                 "eliminated_by_ceiling": gate.get("eliminated_by_ceiling") or [],
                 "eliminated_by_zero_fit": gate.get("eliminated_by_zero_fit") or [],
+                # Board 67. The gender cut was computed, persisted in the gate debug, and rendered
+                # NOWHERE — so the supporting check in our own gender verification plan ("confirm
+                # eliminated_by_gender is empty on a men's drop") could not be read off the
+                # artifact. Third instance of the render-nowhere class in this thread, and the
+                # first one we wrote into a verification plan before noticing.
+                #
+                # PRESENT-ONLY, like `retrieval` below: a spec with no gender keeps a byte-identical
+                # per-need row, which matters because this row is persisted into `users.mart_state`.
+                **({"gender_filter": gate["gender_filter"]} if gate.get("gender_filter") else {}),
+                **({"eliminated_by_gender": gate["eliminated_by_gender"]} if gate.get("eliminated_by_gender") else {}),
+                # Board 76. The RESOLVED LANE — `_parse_taste(taste_identity)`, the thing the gate
+                # ranks on and, since board 73, the thing that drives signal counting and feed
+                # narrowing too. `select_brands` has emitted it as `debug["taste_tags"]` since R4
+                # Pass B and NOTHING has ever read it: computed, persisted, printed nowhere, across
+                # every report in the archive. Same shape as `short_reasons` and `backfilled` before
+                # them, and CD could not prove from two reports which commit a drop was running
+                # because no line named a taste token.
+                #
+                # Present-only, like the two above and for the same reason: this row persists into
+                # `users.mart_state`, so a spec with no lane keeps a byte-identical row.
+                **({"taste_tags": gate["taste_tags"]} if gate.get("taste_tags") else {}),
+                # Board 106. The FIT FLOOR's own trace, and the fourth field this hand-maintained
+                # copy would have swallowed. CD read a drop where the floor had visibly rewritten
+                # the feed and could not find a single number saying where it fired — the behaviour
+                # was unmistakably live and the instrument rendered nowhere. Ninth instance.
+                **({"fit_floor": gate["fit_floor"]} if gate.get("fit_floor") else {}),
                 "substitutions": gate.get("substitutions") or [],
                 "floors": floors,
                 # R3 Pass B (I1) — the Problem 7 acceptance instrument, BOTH halves of the ledger:
@@ -931,7 +957,13 @@ async def build_feed(
     scores = [c["score"] for c in feed if c["score"] is not None]
     return {
         "size": len(feed),
-        "thin": len(feed) < FEED_MIN,  # coverage-gap signal (per board #45)
+        # RENAMED from `thin` (board 42). Two different questions wore one name: this one asks
+        # "is this drop so small it signals a COVERAGE gap" against a fixed FEED_MIN, while
+        # assemble_blend's `thin` asks "did we deliver what the user was promised" against the
+        # requested target. Marcus's 5-item drop was thin by one and not the other, which is not
+        # a state a report should be able to be in. The blend's target is the floor the widening
+        # work targets; this stays, under a name that says which question it answers.
+        "coverage_thin": len(feed) < FEED_MIN,  # coverage-gap signal (per board #45)
         "short_reasons": short_reasons,  # stage attribution when size < expected
         # R3 Pass C (C1, revised) — DIAGNOSTIC COUNTERS, ALWAYS PRESENT, ZEROS INCLUDED.
         #

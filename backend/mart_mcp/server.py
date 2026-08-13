@@ -255,6 +255,17 @@ def _diag_need_line(pn: dict[str, Any]) -> str:
     sel = [str(b.get("brand")) for b in (pn.get("selected_brands") or []) if b.get("brand")]
     if sel:
         parts.append("bias: " + ", ".join(sel))
+    # Board 67. Present-only, so a men's-only run prints nothing extra — but when the filter DOES
+    # act, the count and a sample of who it cut land on the same line as the bias it produced.
+    # `gender_filter` prints even when nothing was cut, because "filtered to men, cut 0" and "not
+    # filtered at all" are the two states the gender verification check has to tell apart, and the
+    # artifact could not distinguish them at all before this.
+    if gender_filter := pn.get("gender_filter"):
+        cut = pn.get("eliminated_by_gender") or []
+        bit = f"gender {gender_filter}"
+        if cut:
+            bit += f" (cut {len(cut)}: " + ", ".join(str(x.get("brand")) for x in cut[:4]) + ")"
+        parts.append(bit)
     elim = pn.get("eliminated_by_ceiling") or []
     if elim:
         parts.append(
@@ -362,7 +373,7 @@ def _feed_board(result: dict[str, Any]) -> list:
     head = (
         f"FEED — {label}{tier} ({result.get('profile', {}).get('taste_identity', '')})\n"
         f"judge {_fmt_score(j.get('score_10'))}/10 | item-score {_fmt_score(result.get('mean_item_score'))} | "
-        f"size {result.get('size')} thin={result.get('thin')} | origins {result.get('origins')} | "
+        f"size {result.get('size')} coverage_thin={result.get('coverage_thin')} | origins {result.get('origins')} | "
         f"covered {result.get('needs_covered')}/{result.get('needs_total')}\n"
         f"judge: {(j.get('reasoning') or 'n/a')}"
     )
@@ -651,10 +662,42 @@ def _write_report(results: list[dict[str, Any]], name: str) -> str:
 # through the same family — written as `feed_report_blend_<slug>_*.html`.
 # ---------------------------------------------------------------------------
 
+
 # THE FLAG FOR MARCUS (founder ask): the looks DATA file (data/eura_mart_looks.json) is
 # owned by the UNMERGED looks PR #270 — on main / a fresh harness checkout it reads as []
 # so the blend is standalone-only. This note is surfaced in the report + the board so when
 # Marcus runs the harness he knows exactly what to merge to light up the looks half.
+def _looks_note(result: dict[str, Any], profile: dict[str, Any]) -> str:
+    """Why this drop has no looks — the FILE, or this user's GENDER (board 102, fixed at 106).
+
+    Two states that both render zero looks and need completely different responses: one is "go merge
+    PR #270", the other is "nobody has authored a women's look yet". Reading the file itself rather
+    than inferring, because inferring is what produced the wrong message in the first place.
+
+    TAKES THE PROFILE, NOT `who`. The board-102 version took `who` — the display dict, which is
+    `{"source": "inline"}` or `{"persona_id", "name", "tier"}` and has NEVER carried a gender. So it
+    read "" on every call, fell straight through to the file note, and shipped INERT while I reported
+    it as landed. CD then read the same wrong message on the next drop. The gender lives on the
+    PROFILE; that is what this now takes, at both call sites."""
+    from services.mart.harness.looks import get_look_set
+
+    try:
+        on_disk = list(get_look_set("eura_mart_looks") or [])
+    except Exception:
+        on_disk = []
+    gender = str((profile or {}).get("gender") or "").strip().lower()
+    if on_disk and gender:
+        genders = sorted({str(getattr(lk, "gender", "") or "").lower() for lk in on_disk})
+        if gender not in genders:
+            return (
+                f"No looks are authored for {gender}. The looks file holds {len(on_disk)} look(s), "
+                f"all of them {'/'.join(genders)} — the gender filter correctly empties the pool, so "
+                f"this is a STANDALONE-ONLY blend by construction rather than a missing file. "
+                f"Authoring {gender}'s looks is founder work; nothing in the harness is broken."
+            )
+    return _LOOKS_EMPTY_NOTE
+
+
 _LOOKS_EMPTY_NOTE = (
     "No looks are loaded in this checkout — data/eura_mart_looks.json is empty/absent (the "
     "looks data lands via the UNMERGED looks PR #270). This is a STANDALONE-ONLY blend. To "
@@ -1105,6 +1148,16 @@ def _short_line(r: dict[str, Any]) -> str:
         bits.append("short {" + _kv(reasons) + "}")
     if backfilled:
         bits.append("backfilled {" + _kv(backfilled) + "}")
+    # Board 47. Sparse like the two above: present only when the feed came up short, so it reads as
+    # the answer to the `short {...}` beside it — did we widen, or did the k ceiling refuse to.
+    #
+    # The WHOLE dict is rendered rather than a named list of keys. That is deliberate and it is the
+    # lesson of this block's own bug: `short_reasons` and `backfilled` were computed and rendered
+    # nowhere for 158+ reports, `signal_effect` was dropped by an explicit key list one layer up,
+    # and this feature shipped invisible for the same reason. A field added to the dict later shows
+    # up here on its own; nobody has to remember to come back.
+    if widening := (meta.get("need_widening") or {}):
+        bits.append("need_widening {" + _kv(widening) + "}")
     if not bits:
         return ""
     return " · <span class='short'>" + " · ".join(bits) + "</span>"
@@ -1115,7 +1168,7 @@ def _blend_stat_line(r: dict[str, Any]) -> str:
     'all google (unresolved)' is never again ambiguous between resolution-OFF and resolution-
     FAILING. `resolved` = cards carrying a real retailer_url; `link_calls` = Immersive lookups
     the enrichment actually fired (from standalone_meta). The source-tier histogram (via the
-    shared classify_source) surfaces how many low_credibility / unclassified ('ok') sources
+    shared classify_source) surfaces how many low_credibility / unclassified sources
     rode in — the instrument-first baseline for a future unknown-source demote.
 
     R3 Pass B (Step 17): this docstring's promise was not kept — `link_calls=0` could mean
@@ -1185,10 +1238,16 @@ def _look_selection_line(r: dict[str, Any]) -> str:
     bits = [f"pool {t.get('pool_size', '?')}", f"via {how}"]
     if t.get("tier1_matched"):
         bits.append(f"tag-matched {', '.join(t['tier1_matched'])}")
+    # Board 76: name the TOKENS, not just the looks they matched. `tier15_tags` and `tokens` have
+    # been in this trace since R4 Pass B and R5 Pass D respectively and neither was ever printed, so
+    # the line said a look matched without saying what it matched ON — unreadable the moment two
+    # looks match on different tokens, which is the state the board-73 expansion makes common.
     if t.get("tier15_matched"):
-        bits.append(f"string-matched {', '.join(t['tier15_matched'])}")
+        _on = f" on {', '.join(t['tier15_tags'])}" if t.get("tier15_tags") else ""
+        bits.append(f"string-matched {', '.join(t['tier15_matched'])}{_on}")
     if t.get("lexical_matched"):
-        bits.append(f"token-matched {', '.join(t['lexical_matched'])}")
+        _on = f" on {', '.join(t['tokens'])}" if t.get("tokens") else ""
+        bits.append(f"token-matched {', '.join(t['lexical_matched'])}{_on}")
     # The score the SELECTOR ordered on, for the WHOLE pool. `taste` below (look_buckets) covers
     # only looks that were RESOLVED, so before this a look the selector dropped had no number
     # anywhere on the report — which is how seven empty drops went out with two +0.50 looks
@@ -1423,7 +1482,95 @@ def _catalog_tier_line(r: dict[str, Any]) -> str:
         bits.append(label)
     if not bits:
         return ""
-    return " · <span class='short'>tiers: " + " | ".join(_html.escape(b) for b in bits) + "</span>"
+    # Board 76: labelled STANDALONE. `served_tier` is `_tier_label(picks[0])` on the build_feed
+    # path, and `looks_resolver` contributes no per-need row — so no look-role item can appear here.
+    # CD read `belts t1` beside a SerpAPI belt and reasonably asked whether the stamp lied; it did
+    # not, the belt was a LOOK ACCENT on a different path and the standalone belt was eaten by the
+    # caps. Two objects, one word, and the line said nothing to separate them.
+    return " · <span class='short'>tiers (standalone): " + " | ".join(_html.escape(b) for b in bits) + "</span>"
+
+
+def _lane_line(r: dict[str, Any]) -> str:
+    """The RESOLVED LANE, once per drop, plus the size of the vocabulary it resolved against.
+
+    TWO JOBS, and they are not the same job (board 76).
+
+    1. THE LANE IS THE THING THAT BRANCHES. It is what `select_brands` ranks on, and since the
+       board-73 expansion it also drives signal counting, feed narrowing and the FEED FOCUS prompt.
+       `debug["taste_tags"]` has carried it since R4 Pass B and no report has ever printed it —
+       computed, persisted, rendered nowhere, which is the class `short_reasons` and `backfilled`
+       spent 158 reports in.
+
+    2. `vocab N` IS THE STALE DETECTOR, and it exists because the lane alone is NOT one. Both
+       standard-pair personas resolve identically before and after the board-73 commit — Richard
+       reads `classic, minimalist` either way — so a lane line would have told CD nothing about
+       which commit a drop was running. The vocabulary COUNT moves whenever the vocabulary does,
+       for every persona, whether or not their lane moves. That is the difference between an
+       instrument that answers the question and one that merely looks like it does.
+
+    ONCE PER DROP, not per need: the lane is identical across every need of a drop, so a per-need
+    render would print it seven times and bury the one thing it is for.
+
+    `lane none` when nothing resolved — ABSENT and EMPTY are different findings. A profile whose
+    taste string reaches no token is the exact state that made `techwear` invisible for a whole
+    round, and it must not look like a drop that never ran the gate."""
+    import html as _html
+
+    from services.fashion.brand_graph_schema import TASTE_DIRECTIONS
+
+    per_need = ((r.get("standalone_diag") or {}).get("per_need")) or r.get("per_need") or []
+    # PRESENCE, not truthiness, and read from the first need that carries the key: a run recorded
+    # before this field existed has no key at all, and printing `lane none` for those would state a
+    # measurement never taken.
+    lane = next((pn["taste_tags"] for pn in per_need if "taste_tags" in pn), None)
+    if lane is None:
+        # The gate ran and resolved NOTHING (present-only means the key is dropped when empty), so
+        # say so — but only if a gated need actually ran, which `gender_filter`/`ceiling` presence
+        # cannot tell us. `brand_gate` in the counters is the honest signal that the gate was asked.
+        if not any(("ceiling" in pn) or ("gender_filter" in pn) for pn in per_need):
+            return ""
+        lane = []
+    shown = ", ".join(str(t) for t in lane) if lane else "none"
+    return f" · <span class='short'>lane {_html.escape(shown)} · vocab {len(TASTE_DIRECTIONS)}</span>"
+
+
+def _fit_floor_line(r: dict[str, Any]) -> str:
+    """WHERE THE FIT FLOOR FIRED, per need (board 106).
+
+    It landed at 58db40aa and rendered NOWHERE. CD read a drop the floor had visibly rewritten — the
+    Cotopaxi scarf gone, six of seven needs routed ungated — and could not find a single number
+    saying where it acted, so the only way to locate it was to infer from outcomes. That is the
+    ninth instance of the class this round keeps punishing, and it is the one my own rule names: an
+    instrument is not done when it is emitted, only when it is printed.
+
+    TWO STATES, NAMED SEPARATELY, because they are different findings:
+      `no-steer`  the lane had tokens and NOTHING matched -> [] -> open-web requery
+      `padded`    something matched but not enough to fill the seats -> positives + filler
+
+    Rendered on the BLEND summary rather than a per-need row on purpose: `_diag_need_line` is only
+    reached by `_feed_board` and `_feed_report_html`, and a blended drop renders neither. Emitting
+    into a function this report never calls is how it went missing in the first place."""
+    import html as _html
+
+    per_need = ((r.get("standalone_diag") or {}).get("per_need")) or r.get("per_need") or []
+    no_steer, padded = [], []
+    for pn in per_need:
+        ff = pn.get("fit_floor") or {}
+        if not ff:
+            continue
+        cat = str(pn.get("category") or pn.get("need") or "?")
+        if ff.get("on_lane") == 0 and not pn.get("selected_brands"):
+            no_steer.append(cat)
+        elif ff.get("applied"):
+            padded.append(f"{cat} {ff.get('on_lane', 0)}+{ff.get('padded', 0)}")
+    if not no_steer and not padded:
+        return ""
+    bits = []
+    if no_steer:
+        bits.append("no-steer " + ", ".join(no_steer))
+    if padded:
+        bits.append("padded " + ", ".join(padded))
+    return " · <span class='short'>fit floor: " + _html.escape(" | ".join(bits)) + "</span>"
 
 
 def _toward_resolution_line(r: dict[str, Any]) -> str:
@@ -1590,7 +1737,8 @@ def _blend_report_html(results: list[dict[str, Any]]) -> str:
             # R3 Pass C (C1): markup, appended OUTSIDE the escape above. `_blend_stat_line` stays
             # plain text because it carries user-derived rejection terms; `_short_line` escapes its
             # own values and returns a `.short` span.
-            f"{_short_line(r)}{_catalog_tier_line(r)}{_look_selection_line(r)}{_toward_resolution_line(r)}"
+            f"{_short_line(r)}{_lane_line(r)}{_fit_floor_line(r)}{_catalog_tier_line(r)}{_look_selection_line(r)}"
+            f"{_toward_resolution_line(r)}"
             f"{_adjacency_resolution_line(r)}{_register_line(r)}"
         )
         personas.append(
@@ -2082,10 +2230,16 @@ async def blended_feed(
             diagnostics=True,
         )
         result["who"] = who
-        # THE FLAG FOR MARCUS: standalone-only until the looks data (PR #270) is in this
-        # checkout. Set once here so the report, the browser view, and the inline board all
-        # carry it (and the structured response surfaces it for any consumer).
-        result["looks_note"] = _LOOKS_EMPTY_NOTE if result.get("looks_available", 0) == 0 else None
+        # THE FLAG FOR MARCUS: standalone-only, and WHY. Set once here so the report, the browser
+        # view and the inline board all carry it.
+        #
+        # BOARD 102 — IT USED TO ASSERT A CAUSE IT NEVER CHECKED. Any zero-look drop printed "the
+        # looks file is empty/absent, merge PR #270", and on a WOMEN'S drop that is false: the file
+        # holds four looks and every one of them is `gender: men`, so `filter_looks_by_gender`
+        # empties her pool by design. CD spent a real investigation on a missing checkout that was
+        # not missing. A diagnostic that names the wrong cause is worse than none — it is the
+        # render-nowhere class inverted, asserting instead of omitting.
+        result["looks_note"] = _looks_note(result, prof) if result.get("looks_available", 0) == 0 else None
 
         if report or show:
             _embed_images([it for le in result["looks"] for it in le.get("items", [])])
@@ -2406,7 +2560,12 @@ async def mart_surface(
         view = _turn_view(mart, turn)
         view["who"] = who
         view["session"] = key
-        view["looks_note"] = _LOOKS_EMPTY_NOTE if (mart.feed or {}).get("looks_available", 0) == 0 else None
+        # Board 106: the SECOND site. The fix at `blended_feed` did not reach here, so a women's
+        # drop through this path still read "merge PR #270" — the same wrong-cause message, from the
+        # other of two call sites. Fixing one of two is how this round's defects keep surviving.
+        view["looks_note"] = (
+            _looks_note(mart.feed or {}, prof) if (mart.feed or {}).get("looks_available", 0) == 0 else None
+        )
 
         if (show or report) and mart.feed:
             # Render the MART SURFACE = the activity panel ABOVE the feed (CD #194/#200), in

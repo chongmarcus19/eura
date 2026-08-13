@@ -530,7 +530,7 @@ def test_a_missing_lexicon_changes_nothing(monkeypatch, tmp_path):
         ("Dick's Sporting Goods", "mass"),
         ("Gap Factory", "outlet"),
         ("Banana Republic Factory", "outlet"),
-        ("Taylor Stitch", "ok"),  # the control: a vouched brand must stay untiered
+        ("Taylor Stitch", "unclassified"),  # the control: a vouched brand must stay untiered
         ("Walmart", "marketplace"),  # deliberately NOT moved to `mass` — that's Marcus's call
     ],
 )
@@ -555,7 +555,7 @@ def test_discount_tiers_rank_below_clean_retailers():
     ],
 )
 def test_ambiguous_merchant_tokens_never_match_a_brand_or_title(source, brand, title):
-    assert classify_source(source, "", brand, title) == "ok"
+    assert classify_source(source, "", brand, title) == "unclassified"
 
 
 @pytest.mark.parametrize(

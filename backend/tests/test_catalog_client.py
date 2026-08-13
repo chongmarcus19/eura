@@ -109,20 +109,56 @@ def test_genuinely_empty_result_is_data_not_an_error():
 # --- the gender token ---------------------------------------------------------------------
 
 
-def test_gender_filter_is_always_sent_and_is_the_literal_male():
-    """`mens` and `men` both return ZERO from the live API — they are misses, not synonyms."""
+def _sent_attrs(c):
+    return c._session.requests[-1]["body"]["params"]["arguments"]["catalog"]["filters"]["attributes"]
+
+
+def test_gender_filter_is_always_sent_and_defaults_to_male():
+    """Still ALWAYS sent — losing it would be a trust failure, not a quality one. Omitted by the
+    caller it is the men's literal, which is what makes board 26/27 byte-identical for men."""
     c = _client([_products_envelope([])])
     c.search("wool trousers")
-    attrs = c._session.requests[-1]["body"]["params"]["arguments"]["catalog"]["filters"]["attributes"]
-    assert attrs == [{"name": "Target gender", "values": ["male"]}]
+    assert _sent_attrs(c) == [{"name": "Target gender", "values": ["male"]}]
 
 
-def test_gender_cannot_be_overridden_by_a_caller():
-    """Not a parameter at all — stronger than validating one. A caller typo cannot reach it."""
-    import inspect
+def test_gender_is_a_caller_parameter_and_translates_at_the_wire():
+    """SUPERSEDES `test_gender_cannot_be_overridden_by_a_caller` (board 26/27, Marcus).
 
-    params = inspect.signature(CatalogClient.search).parameters
-    assert not any("gender" in p.lower() for p in params)
+    That test pinned the opposite contract — that gender was not a parameter at all — on the
+    ground that un-passable beats validated because `mens`/`men` return zero and a typo would
+    silently empty a feed. The reasoning was sound and the conclusion is now wrong for one
+    measured reason: a women's feed cannot exist while it holds, because every Catalog call in
+    both tiers comes back male-filtered. Replaced deliberately, not updated to fit.
+
+    The caller speaks the ENGINE vocabulary; the wire vocabulary stays inside this module.
+
+    BOARD 69: each lane now carries `unisex` alongside its own token. Marcus's rule is that a man
+    sees men's AND unisex product, a woman women's AND unisex — on the reasoning that most brands
+    are genuinely unisex, so the old single-token filter encoded an assumption that was already
+    mostly wrong. Multi-value is an OR on this API and it is ONE call, so the lane widens at no
+    cost in spend and with no merge to arrange."""
+    c = _client([_products_envelope([]), _products_envelope([])])
+    c.search("merino crew", gender="men")
+    assert _sent_attrs(c) == [{"name": "Target gender", "values": ["male", "unisex"]}]
+    c.search("merino crew", gender="women")
+    assert _sent_attrs(c) == [{"name": "Target gender", "values": ["female", "unisex"]}]
+
+
+def test_an_unknown_gender_raises_rather_than_emptying_the_feed():
+    """The old contract's objection, answered on its own terms. `women` and `womens` return ZERO
+    rows from the live API — a miss dressed as an honest empty, which would route to SerpAPI as
+    though the gated shops simply had nothing. So the typo has to be LOUD.
+
+    Both the plural and the WIRE token are rejected, because both are the one-word-off guesses a
+    caller actually makes — and `male`/`female` being refused is the boundary doing its job: the
+    caller speaks men/women and only this module knows what goes on the wire. `unisex` is a real
+    API value with no engine counterpart today, so it is unreachable rather than special-cased."""
+    for bad in ("womens", "mens", "female", "male", "unisex", "man", ""):
+        c = _client([_products_envelope([])])
+        with pytest.raises(CatalogError) as exc:
+            c.search("merino crew", gender=bad)
+        assert "men" in str(exc.value), "the error must name the vocabulary it wanted"
+        assert not c._session.requests, "a rejected gender must not reach the wire at all"
 
 
 # --- request construction -----------------------------------------------------------------

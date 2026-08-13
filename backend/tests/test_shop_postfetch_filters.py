@@ -112,12 +112,14 @@ def test_classify_source_goat_by_domain():
 def test_classify_source_goat_title_collision_is_not_resale():
     # A bare "goat" title token must NOT classify as resale (GOAT is domain-only, excluded
     # from the NAME set) — otherwise "Goat Suede Chelsea Boot" at Nordstrom mislabels.
-    assert classify_source("Huckberry", "https://huckberry.com/x", "Filson", "Goat Suede Chelsea Boot") == "ok"
+    assert (
+        classify_source("Huckberry", "https://huckberry.com/x", "Filson", "Goat Suede Chelsea Boot") == "unclassified"
+    )
 
 
 def test_classify_source_social_status_stays_unclassified():
     # Social Status sells new releases at retail — deliberately NOT curated_resale.
-    assert classify_source("Social Status", "https://www.google.com/r", "Nike", "Dunk Low") == "ok"
+    assert classify_source("Social Status", "https://www.google.com/r", "Nike", "Dunk Low") == "unclassified"
 
 
 def test_classify_source_grailed_and_ebay_unchanged():
@@ -142,15 +144,17 @@ def test_goat_source_field_match_with_redirect_url():
 def test_goat_title_token_is_not_resale():
     # "goat" in a product title (goat leather) must NOT classify as resale — the override is
     # source-field-only and case-sensitive.
-    assert classify_source("Huckberry", "https://huckberry.com/x", "Filson", "Goat Suede Chelsea Boot") == "ok"
-    assert classify_source("goat", "https://www.google.com/r", "x", "y") == "ok"  # lowercase != GOAT
+    assert (
+        classify_source("Huckberry", "https://huckberry.com/x", "Filson", "Goat Suede Chelsea Boot") == "unclassified"
+    )
+    assert classify_source("goat", "https://www.google.com/r", "x", "y") == "unclassified"  # lowercase != GOAT
 
 
 def test_classify_source_tolerates_none_source():
     # The source-field override must not break classify_source's prior None-tolerance — it's a
     # shared harness function (grader/engine) with a `source: str = ""` default.
     assert classify_source(None, "https://grailed.com/x", "brand", "title") == "curated_resale"
-    assert classify_source(None, None, None, None) == "ok"
+    assert classify_source(None, None, None, None) == "unclassified"
 
 
 def test_compact_shop_products_preserves_source_type():

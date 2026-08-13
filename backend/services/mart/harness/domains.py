@@ -268,7 +268,7 @@ _SOURCE_ONLY_LOW_CREDIBILITY: frozenset[str] = frozenset({"ananke", "red ribbon"
 # domain-only check misses everything (the #237 looks bug). Name-matching mirrors the
 # is_value_brand / is_known_dropship machinery.
 # whatnot / reversible / loopi added R2 Pass A — all three shipped into R1 validation feeds as
-# "ok" (live-selling auction, resale marketplace, UK secondhand consignment respectively).
+# `unclassified` (live-selling auction, resale marketplace, UK secondhand consignment respectively).
 # messinahembry (vintage/used — a $4.96 "Puma" in Dev's R1 feed) and arvadasurplus (military
 # surplus, not a fashion source) added on CD's tiering call.
 JUNK_RESALE_DOMAINS: frozenset[str] = frozenset(
@@ -405,8 +405,9 @@ CURATED_RESALE_NAMES: frozenset[str] = frozenset(
 _SOURCE_ONLY_CURATED_RESALE: frozenset[str] = frozenset({"GOAT"})
 
 # OFF-PRICE and MASS/DEPARTMENT (R3 Pass B, Step 15 / Problem 10). Neither had ANY representation
-# before this: `classify_source` returned "ok" for Nordstrom Rack, Kohl's, Macy's and Old Navy, and
-# "ok" is rank 0 — the same rank as taylorstitch.com. That is the whole of Problem 10. Outlet had a
+# before this: `classify_source` returned `unclassified` for Nordstrom Rack, Kohl's, Macy's and Old
+# Navy, and `unclassified` is rank 0 — the same rank as taylorstitch.com. That is the whole of
+# Problem 10. Outlet had a
 # half-representation: a `\b(factory|outlet)\b` regex applied to the SOURCE string inside
 # `_retailer_rank`, which caught "Gap Factory" and nothing else ("Rack" is not "outlet").
 #
@@ -469,7 +470,7 @@ MASS_NAMES: frozenset[str] = frozenset(
         "costco",
         "belk",
         # --- R4 Pass A (7b), Marcus's mass rulings ------------------------------------------
-        # Department stores. NORDSTROM IS A LIVE BEHAVIOUR CHANGE: it classified "ok" (rank 0,
+        # Department stores. NORDSTROM IS A LIVE BEHAVIOUR CHANGE: it classified `unclassified` (rank 0,
         # level with taylorstitch.com) and appears six times across the reports on disk. It moves
         # because Bloomingdale's sits at the same altitude and tiering one without the other is an
         # inconsistency nobody would be able to explain later. "Nordstrom Rack" is unaffected —
@@ -617,18 +618,28 @@ def domain_of(url: str) -> str:
 
 def classify_domain(domain_or_url: str) -> str:
     """Classify a result's source by DOMAIN as 'junk', 'low_credibility', 'value',
-    'junk_resale', 'curated_resale', 'outlet', 'off_price', 'mass', 'marketplace', or 'ok'.
+    'junk_resale', 'curated_resale', 'outlet', 'off_price', 'mass', 'marketplace', or
+    'unclassified'.
 
     'value' = cheap-but-real fast-fashion (Romwe/Zaful): real goods, low quality —
     recommendable with a caveat, NOT junk. 'low_credibility' = real-but-untrusted retailer
     (MensUSA/SHEIN): demoted below any recognized source, never dropped. 'junk_resale' =
     random-reseller P2P (eBay/Poshmark): floor-dropped. 'curated_resale' = authenticated
-    marketplace (Grailed/The RealReal): demoted, kept. 'ok' means "not on a known-bad/mixed
-    list" — NOT "vetted retailer." Domain-only; use `classify_source` to also catch display names.
+    marketplace (Grailed/The RealReal): demoted, kept.
+
+    'unclassified' means "NOTHING RECOGNISED THIS MERCHANT" — not "vetted retailer", and not
+    "fine". It was called `ok` until board 102, and that name was actively misleading: it is the
+    FALLTHROUGH, so a shop nobody has ever heard of reads identically to Taylor Stitch. Measured on
+    the women's ungated counterfactual (board 97): 30 of 30 results were `ok`, including VICI,
+    ShopPromesa and Impressions Online Boutique. The rename is load-bearing rather than cosmetic —
+    a source-quality-filtered fallback cannot be built while the quality signal's default answer
+    reads as approval.
+
+    Domain-only; use `classify_source` to also catch display names.
     """
     host = domain_of(domain_or_url) or (domain_or_url or "").lower().strip()
     if not host:
-        return "ok"
+        return "unclassified"
     # Match on the host and any parent domain (sub.aliexpress.com -> aliexpress.com).
     parts = host.split(".")
     for i in range(len(parts) - 1):
@@ -656,7 +667,7 @@ def classify_domain(domain_or_url: str) -> str:
             return "mass"
         if candidate in MARKETPLACE_DOMAINS:
             return "marketplace"
-    return "ok"
+    return "unclassified"
 
 
 def classify_source(source: str = "", product_url: str = "", brand: str = "", title: str = "") -> str:
@@ -667,7 +678,7 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
     the source host, then the URL host, then falls back to display-name matching over
     (source, brand, title) — the same `_matches_name_set` machinery `is_value_brand` uses.
     Returns one of: 'junk', 'junk_resale', 'curated_resale', 'low_credibility', 'value',
-    'outlet', 'off_price', 'mass', 'marketplace', 'ok'.
+    'outlet', 'off_price', 'mass', 'marketplace', 'unclassified'.
     Known-scam storefronts stay a separate hard override (`is_known_dropship`), not here.
     """
     # Source-field-ONLY overrides. Some resale merchants can't go in the NAME set because the
@@ -678,7 +689,7 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
     #
     # JUNK is checked FIRST: the two sets are disjoint today, so ordering can't change any
     # verdict, but a hard DROP must outrank a mere DEMOTE if they ever overlap.
-    # R4 Pass A (7b) — a KNOWN_DROPSHIP storefront now reports its tier instead of reading "ok".
+    # R4 Pass A (7b) — a KNOWN_DROPSHIP storefront now reports its tier instead of `unclassified`.
     # It was always hard-dropped by `_is_scam`, but `classify_source` is what `tier_share_<tier>`
     # and `_retailer_rank` read, so a scam storefront ranked level with taylorstitch.com in any
     # config where the legitimacy filter did not run, and never appeared in a tier histogram. The
@@ -700,9 +711,9 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
     if _matches_source_only(source, _SOURCE_ONLY_MASS):
         return "mass"
     verdict = classify_domain(source)
-    if verdict == "ok":
+    if verdict == "unclassified":
         verdict = classify_domain(product_url)
-    if verdict != "ok":
+    if verdict != "unclassified":
         return verdict
     # Domain gave nothing (display-name source + redirect URL) — match the merchant name.
     fields = (source, brand, title)
@@ -725,7 +736,7 @@ def classify_source(source: str = "", product_url: str = "", brand: str = "", ti
         return "mass"
     if _matches_name_set(fields, MARKETPLACE_NAMES):
         return "marketplace"
-    return "ok"
+    return "unclassified"
 
 
 def _alnum_phrase(text: str) -> str:

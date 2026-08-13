@@ -42,7 +42,7 @@ def build_record(
             k: feed_result.get(k)
             for k in (
                 "size",
-                "thin",
+                "coverage_thin",
                 "categories",
                 "origins",
                 "mean_item_score",

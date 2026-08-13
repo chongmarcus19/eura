@@ -156,7 +156,12 @@ def test_report_line_names_the_category_and_its_tier():
     line = _catalog_tier_line(
         {"per_need": [{"category": "boots", "served_tier": "2", "pool_tiers": {"1": 0, "2": 4, "serpapi": 0}}]}
     )
-    assert "tiers: boots t2" in line
+    # `(standalone)` is part of the contract, not decoration: `_catalog_tier_line` reports the
+    # STANDALONE mix only, and the qualifier exists because a belt served as a look accent and a
+    # belt eaten by the standalone caps are two different objects that this line used to call by
+    # one word. Pinned WITH the label so dropping it is a test failure rather than a silent
+    # regression back to the ambiguous wording.
+    assert "tiers (standalone): boots t2" in line
     assert "pool" not in line, "a single-tier pool adds nothing over served_tier"
 
 

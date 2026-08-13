@@ -28,7 +28,19 @@ from services.mart.harness.feed_blend import assemble_blend
 from services.mart.harness.specs import ProductSpec
 
 MARCUS = "rugged-casual menswear, muted earthy tones, considered not fussy"
-RICHARD = "refined casual, quality-first, investment dressing, elevated basics, premium fabrics"
+# BOARD 76: RENAMED from `RICHARD`, which named two different objects. The STANDARD-PAIR Richard —
+# the inline profile every number in the handoff is comparable to — is
+#   "refined casual, quality-first, investment dressing, premium fabrics"
+# with NO "elevated basics". This constant carries the phrase, so it resolves to a different lane
+# ({classic, minimalist, staples} vs {classic, minimalist}), and I read it off this file and told CD
+# that the drop persona's lane had moved. It had not. Instance eight of two things reading different
+# keys for one question, and the question was who Richard is.
+#
+# The STRING must not change — this file's alias test is specifically about a taste identity that
+# contains "elevated basics". Only the NAME changes, so it can no longer be mistaken for the drop.
+RICHARD_LIKE_WITH_ELEVATED_BASICS = (
+    "refined casual, quality-first, investment dressing, elevated basics, premium fabrics"
+)
 
 
 def _spec(category: str, taste: str, **ctx):
@@ -56,7 +68,9 @@ def test_the_two_terms_marcus_actually_said_now_resolve():
     half resolved and steered; both positive terms resolved to the EMPTY SET, so the direction he
     stated reached the generation prompt and nothing else — not the gate, not the score ledger, not
     the rerank. Five drops of mass-tier fill followed."""
-    assert _parse_taste("tailored") == {"classic"}
+    # BOARD 73: `tailored` is a token of its own now and JOINS the classic it always resolved to —
+    # additive, so the lane Marcus's pivot reached is unchanged and one word more precise.
+    assert _parse_taste("tailored") == {"classic", "tailored"}
     # `refined` carries minimalist too (CD board id 44): a restraint word, not a construction one.
     assert _parse_taste("refined") == {"classic", "minimalist"}
 
@@ -68,10 +82,17 @@ def test_the_alias_moves_exactly_one_roster_profile():
     unchanged = {
         MARCUS: {"outdoor", "workwear"},
         "streetwear, baggy fits, bold but intentional": {"streetwear"},
-        "clean old-money, tailored, neutral palette": {"classic", "prep"},
+        # BOARD 73: +tailored. `tailored` became a first-class token, so the two profiles whose
+        # strings contain the word gain it. This is the row moving exactly as the table intends —
+        # updated to the new value, not deleted, so the NEXT vocabulary change still has to account
+        # for it. Brand selection is unaffected until the re-tagging pass puts the token on rows.
+        "clean old-money, tailored, neutral palette": {"classic", "prep", "tailored"},
         "workwear, utilitarian, rugged": {"outdoor", "workwear"},
-        "minimalist, clean, elevated basics": {"minimalist"},
-        "classic preppy, tailored professional, polished, structured silhouettes": {"classic", "prep"},
+        # BOARD 73: +staples. "elevated basics" resolves now — the vocabulary hole the expansion
+        # exists to close, and the same resolution R5 Pass F's `_UNROUTED` fixture had to be
+        # re-pointed away from.
+        "minimalist, clean, elevated basics": {"minimalist", "staples"},
+        "classic preppy, tailored professional, polished, structured silhouettes": {"classic", "prep", "tailored"},
         "intentional simplicity - taste without announcement": set(),
         # kai's string was here as a `set()` pin. R4 Pass C (C3) authored the `techwear` alias, so
         # it now resolves to {outdoor, streetwear} — a real change, not a broken assertion, and this
@@ -81,7 +102,12 @@ def test_the_alias_moves_exactly_one_roster_profile():
     }
     for taste, expected in unchanged.items():
         assert _parse_taste(taste) == expected, taste
-    assert _parse_taste(RICHARD) == {"classic", "minimalist"}, "the one profile the alias is for"
+    # BOARD 73: +staples. Richard's own string carries "elevated basics", so the profile this alias
+    # was authored FOR is one of the three the expansion moves. Worth stating because he is the
+    # persona the drops run on: his generation-prompt lane now reads "classic, staples, minimalist"
+    # and his toward-term routing changes accordingly. His BRAND SELECTION does not move — no graph
+    # row carries `staples` until the re-tagging pass.
+    assert _parse_taste(RICHARD_LIKE_WITH_ELEVATED_BASICS) == {"classic", "minimalist", "staples"}
 
 
 # ---------------------------------------------------------------------------

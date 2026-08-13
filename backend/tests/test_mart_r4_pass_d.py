@@ -207,8 +207,12 @@ def test_a_gated_category_affinity_reorders_no_real_pool_in_the_live_graph():
         assert bonuses == {0.0}, f"{gcat}: a gated-category affinity must not discriminate"
     # 21 need labels collapse to 14 distinct graph cells (boots/boots_dress_shoes, shirts/shirt/
     # overshirt, outerwear/rugged_outerwear... all share one), and `joggers` pools a single brand,
-    # so 13 is full coverage rather than a sample. Asserted so the sweep cannot silently shrink.
-    assert checked == 13, f"expected every multi-brand graph cell, swept {checked}"
+    # so 13 WAS full coverage rather than a sample. Asserted so the sweep cannot silently shrink.
+    # 14 SINCE BOARD 90/92: `dresses` became a canonical category and four dress houses were
+    # authored into it, so it is a multi-brand cell like the rest. This guard is against the sweep
+    # SHRINKING — a cell silently dropping out — and growing when a category is added is exactly
+    # the coverage it wants.
+    assert checked == 14, f"expected every multi-brand graph cell, swept {checked}"
 
 
 # ---------------------------------------------------------------------------

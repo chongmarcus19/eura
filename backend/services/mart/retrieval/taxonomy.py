@@ -77,6 +77,15 @@ NEED_TAXONOMY: dict[str, list[str]] = {
     "cargo_pants": ["aa-1-12"],
     "denim": ["aa-1-12"],
     "shorts": ["aa-1-14"],  # Clothing > Shorts
+    # Board 90. MEASURED, not guessed — this file's own rule, and the reason `dress_shoes` is
+    # still unmapped below. Each node was probed live and cross-checked with a query it should
+    # REFUSE: aa-1-4 answers "wool tailored trousers" with wool DRESSES, and aa-1-15 answers it
+    # with "Trouser Skirt" and "Skirt Pants". That is the node constraining the silhouette while
+    # the query does the fabric work, which is the division this file is built on. The near
+    # misses are recorded so nobody re-probes them: aa-1-6 is intimates, aa-1-9 one-pieces
+    # (rompers/jumpsuits), aa-1-16 skorts, aa-1-17 pants.
+    "dresses": ["aa-1-4"],
+    "skirts": ["aa-1-15"],
     # --- outerwear ------------------------------------------------------------------------
     # The Outerwear PARENT, not Coats & Jackets — vests, parkas and gilets are all
     # legitimately outerwear and the parent is the only node that holds them together.

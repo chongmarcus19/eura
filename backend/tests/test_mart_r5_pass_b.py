@@ -341,14 +341,28 @@ def test_the_title_derived_path_is_untouched():
 
 
 def test_an_off_graph_brand_still_writes_nothing_to_the_brand_channel():
-    """CD board id 3 §3 as amended: write nothing where nothing resolves. Danner has no graph row,
-    so a card gesture on a Danner boot writes NO brand key — and after B3 it still writes none,
-    because the fold has nothing to fold onto. Pinned so a later widening of the fold cannot
-    quietly start attaching scores to merchants."""
+    """CD board id 3 §3 as amended: write nothing where nothing resolves. A brand with no graph row
+    gets NO brand key from a card gesture — and after B3 it still writes none, because the fold has
+    nothing to fold onto. Pinned so a later widening of the fold cannot quietly start attaching
+    scores to merchants.
+
+    BGX: `Danner` WAS this fixture's lead example and is now IN the graph (595bc9d0, the 30
+    founder-approved brands), so it stopped being off-graph and the assertion started failing for
+    the right reason — the brand resolves now. Dropped from the list rather than the list being
+    weakened. This is the fixture-revocation pattern again: a fixture chosen because a brand was
+    ABSENT is a fixture an authoring pass can silently revoke, so the guard below asserts the
+    premise instead of assuming it."""
+    from services.fashion.brand_graph import get_brand_graph
     from services.mart.harness.brands import canonical_brand_name
     from services.mart.harness.mart import _score_targets
 
-    for name in ("Danner", "Emporio Armani", "Huckberry", "6pm.com"):
+    off_graph = ("Emporio Armani", "Huckberry", "6pm.com")
+    known = get_brand_graph().brands
+    # The premise, asserted rather than assumed — if a later pass authors one of these, THIS fails
+    # by name instead of the assertion below failing with no explanation.
+    for name in off_graph:
+        assert canonical_brand_name(name) not in known, f"{name} is in the graph now — re-point this fixture"
+    for name in off_graph:
         assert _score_targets(canonical_brand_name(name), brand_only=True) == []
 
 

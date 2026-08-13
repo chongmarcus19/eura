@@ -7,9 +7,9 @@ things it decided are invisible in a diff:
   * the 56 APPLIED merchants land in the tier they were ruled into, and the tiers are not
     interchangeable — `low_credibility` is DROPPED under the ship config while `curated_resale` is
     demoted-and-kept, so a name in the wrong set is a silently different product decision;
-  * the 47 KEEPS need no code at all (`classify_source` returns "ok" by default) — so the only way
+  * the 47 KEEPS need no code at all (`classify_source` returns "unclassified" by default) — so the only way
     to make that ratification durable is to assert it, or a future sweep quietly absorbs one;
-  * the 15 DEFERRED DTC brands must STILL classify "ok", so the deferral is a pinned fact rather
+  * the 15 DEFERRED DTC brands must STILL classify "unclassified", so the deferral is a pinned fact rather
     than an omission nobody notices.
 
 NOT A DATA COMMIT, despite board id 2's framing. Merchant tiering lives in Python frozensets; the
@@ -216,7 +216,7 @@ KEEPS = [
 def test_kept_merchants_classify_ok(merchant):
     """They already do — none was in `domains.py` before this commit. Asserted so a future sweep
     cannot quietly absorb one, which is the only durable form a "keep" ruling can take."""
-    assert classify_source(merchant, "", "", "") == "ok"
+    assert classify_source(merchant, "", "", "") == "unclassified"
 
 
 def test_the_keep_count_is_forty_seven_not_forty_six():
@@ -252,7 +252,7 @@ DEFERRED_DTC = [
 def test_deferred_dtc_brands_are_not_in_domains(brand):
     """Ruling 3: "these are brands, not merchants. domains.py tiers sources." Deferred with the
     Uniqlo criterion-2 question to the brand graph. NOT an oversight — assert it."""
-    assert classify_source(brand, "", "", "") == "ok"
+    assert classify_source(brand, "", "", "") == "unclassified"
 
 
 def test_the_deferred_count_is_fifteen():
@@ -275,7 +275,7 @@ def test_collision_prone_names_never_match_a_product_title(merchant_token, title
     """SOURCE-FIELD ONLY. Both were measured firing on constructed menswear copy through the NAME
     matcher, and `low_credibility` is dropped under the ship config — so a false match would delete
     a legitimate product outright. Same hazard the `ananke` and `gap`/`cos` precedents document."""
-    assert classify_source("", "", "", title) == "ok"  # title alone: never matched
+    assert classify_source("", "", "", title) == "unclassified"  # title alone: never matched
     assert classify_source(merchant_token, "", "", "") == "low_credibility"  # source: matched
 
 
@@ -283,12 +283,12 @@ def test_patagonia_worn_wear_is_not_tiered_here():
     """Ruling 3 routes it to brand_graph seller_class=excluded — the same treatment
     resale.arcteryx.com and secondhand.levi.com got — on a separate guarded-data branch. A second
     mechanism for one class is how the two drift."""
-    assert classify_source("Patagonia Worn Wear", "", "", "") == "ok"
+    assert classify_source("Patagonia Worn Wear", "", "", "") == "unclassified"
 
 
 def test_a_patagonia_product_is_untouched_by_that_absence():
     """And the phrase must not leak into matching Patagonia itself."""
-    assert classify_source("Patagonia", "", "", "Better Sweater Fleece Jacket") == "ok"
+    assert classify_source("Patagonia", "", "", "Better Sweater Fleece Jacket") == "unclassified"
 
 
 # ---------------------------------------------------------------------------
@@ -311,7 +311,8 @@ def test_brooks_brothers_survives_the_pro_club_entry():
     "Brooks Brothers Men's Braided Cotton Belt" through the whole-word matcher — on a tier that
     DROPS, that deletes Brooks Brothers from every feed. If a future sweep adds it, this fails."""
     assert (
-        classify_source("Brooks Brothers", "", "Brooks Brothers", "Brooks Brothers Men's Braided Cotton Belt") == "ok"
+        classify_source("Brooks Brothers", "", "Brooks Brothers", "Brooks Brothers Men's Braided Cotton Belt")
+        == "unclassified"
     )
 
 
@@ -330,5 +331,5 @@ def test_hanes_is_source_only_because_hanes_owns_champion():
     tier-1 fix on this branch makes it a Catalog-served brand — and a NAME-set "hanes" would drop
     any licensed title that names the parent. Source-only tiers the blank merchant and leaves the
     graph brand alone."""
-    assert classify_source("Champion", "", "Champion", "Champion Powerblend Fleece Hoodie by Hanes") == "ok"
+    assert classify_source("Champion", "", "Champion", "Champion Powerblend Fleece Hoodie by Hanes") == "unclassified"
     assert classify_source("Hanes", "", "", "") == "low_credibility"

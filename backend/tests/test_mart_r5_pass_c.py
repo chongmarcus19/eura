@@ -572,14 +572,20 @@ def test_richards_focus_line_names_slots_and_not_a_lane():
 
 def test_a_real_lane_still_renders_alongside_a_request():
     """The two channels coexist. `tailored`/`refined` resolve to graph tags and stay a lane; the
-    denim ask is a request; the away half is untouched."""
+    denim ask is a request; the away half is untouched.
+
+    BOARD 73: the lane rendered as "classic, minimalist" until `tailored` became a token of its own.
+    It now renders "classic, tailored, minimalist" — the SAME two channels, with the lane naming
+    itself more precisely, which is the entire point of the expansion. The generation prompt reads
+    this string, so this is a live prompt change for any user whose toward ledger carries one of the
+    new terms; it does not wait for the re-tagging pass."""
     focus, mix = _focus_directive(
         {"mart_signals": {"toward": ["tailored", "refined", "Japanese raw denim"], "away": ["rugged workwear"]}}
     )
-    assert "keeps pulling toward classic, minimalist" in focus
+    assert "keeps pulling toward classic, tailored, minimalist" in focus
     assert "denim: Japanese raw denim" in focus
     assert "KEEP DIALING DOWN" in focus
-    assert "inside classic, minimalist" in mix
+    assert "inside classic, tailored, minimalist" in mix
 
 
 def test_the_focus_line_is_never_rendered_with_a_hole_in_it():
@@ -592,9 +598,12 @@ def test_the_focus_line_is_never_rendered_with_a_hole_in_it():
 def test_an_unrouted_term_does_not_count_toward_narrowing():
     """Pure harm otherwise: it pushes the signal count past `_NARROW_AT`, so the feed narrows on a
     term that supplies no direction to narrow toward."""
-    got = classify_directions({"toward": ["elevated basics", "Danner"]})
+    # "elevated basics" was this test's unrouted example until board 73 gave `staples` its aliases —
+    # it ROUTES now, which is the vocabulary hole that expansion exists to close. The claim here is
+    # about the MECHANISM, not about that phrase, so the example is re-pointed and the claim stands.
+    got = classify_directions({"toward": ["cottagecore", "Danner"]})
     assert [v["counted"] for v in got.values()] == [False, False]
-    focus, mix = _focus_directive({"mart_signals": {"toward": ["elevated basics", "Danner"], "away": []}})
+    focus, mix = _focus_directive({"mart_signals": {"toward": ["cottagecore", "Danner"], "away": []}})
     assert focus == ""
     assert "MUST include a MIX" in mix
 
@@ -929,7 +938,7 @@ class _FailingClient:
     def __init__(self):
         self.calls = []
 
-    def search(self, query, shops=None, taxonomy_ids=None, limit=10):
+    def search(self, query, shops=None, taxonomy_ids=None, limit=10, gender=None):
         self.calls.append({"shops": shops, "taxonomy_ids": taxonomy_ids})
         if shops:  # the gated tier-1 call
             raise CatalogError("500 from Catalog")

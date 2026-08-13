@@ -127,7 +127,12 @@ def test_p3_no_aesthetic_is_noop():
 
 def test_p3_brand_gate_steers_aesthetics_within_controlled_vocab():
     # gorpcore now resolves (was the empty set) and every tag is a valid graph direction.
-    assert _parse_taste("loves gorpcore fits") == {"outdoor"}
+    #
+    # BGX (45e034a7): `gorpcore` became a FIRST-CLASS token when the vocabulary went 10 -> 22, so it
+    # no longer only aliases to `outdoor` — it resolves to itself AND to `outdoor`, which is the
+    # distinction the token was added to make (outdoor AS FASHION vs outdoor as function; see the
+    # comment on the token). Asserting `{"outdoor"}` was pinning the pre-expansion behaviour.
+    assert _parse_taste("loves gorpcore fits") == {"gorpcore", "outdoor"}
     assert _parse_taste("quiet luxury guy") == {"minimalist", "classic"}
     for tags in (_parse_taste("gorpcore"), _parse_taste("dark academia"), _parse_taste("old money")):
         assert tags <= _GRAPH_TAGS

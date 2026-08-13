@@ -91,7 +91,7 @@ def test_classify_source_receives_the_raw_title(monkeypatch: pytest.MonkeyPatch)
 
     def _spy(source: str, url: str, brand: str, title: str) -> str:
         seen.append(title)
-        return "ok"
+        return "unclassified"
 
     monkeypatch.setattr(rc, "classify_source", _spy)
     raw = "Filson Mackinaw Wool Cruiser | SKU-88421"

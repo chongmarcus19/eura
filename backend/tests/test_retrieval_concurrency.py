@@ -61,7 +61,7 @@ class _Client:
         self.max_inside = 0
         self._lock = threading.Lock()
 
-    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US"):
+    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
         if self.limiter:
             self.limiter.acquire()
         with self._lock:

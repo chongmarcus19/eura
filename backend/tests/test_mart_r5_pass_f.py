@@ -11,7 +11,7 @@ term had routed to the scarves slot and the instrument said it had resolved to n
 Three outcomes were printed as one string:
     routed to a SLOT          "scarves"   -> the scarves slot
     routed as a MODIFIER      "linen"     -> shirts, trousers, knitwear
-    routed NOWHERE            "elevated basics" -> nothing
+    routed NOWHERE            "cottagecore" -> nothing   (was "elevated basics"; board 73)
 
 A SECOND COLLAPSE, found while enumerating the first and not in CD's framing. `in_lane` is
 `counted AND t in toward[:_LANE_MAX_TERMS]` (cap 4), so `(not in lane)` covered BOTH "routed
@@ -43,7 +43,10 @@ from services.mart.harness.need_generator import _LANE_MAX_TERMS, _record_taste_
 
 _SLOT = "scarves"  # the Pass C defect term, verbatim
 _MODIFIER = "linen"  # reaches the 3-category cap, the widest modifier fan-out in the vocabulary
-_UNROUTED = "elevated basics"  # resolves to nothing and names nothing
+# Board 73: was "elevated basics" until the vocabulary expansion gave `staples` its aliases, at
+# which point it resolved to a TAG and this file's own guard below caught it — which is exactly what
+# that guard was written for. Re-pointed, not deleted.
+_UNROUTED = "cottagecore"  # resolves to nothing and names nothing
 
 
 def _line(toward: list[str]) -> str:
@@ -96,7 +99,7 @@ def test_the_three_outcomes_are_mutually_distinguishable_on_one_line():
     line = _line([_SLOT, _MODIFIER, _UNROUTED])
     assert "scarves → slot scarves" in line
     assert "linen → modifier on shirts,trousers,knitwear" in line
-    assert "elevated basics ✗ UNRESOLVED" in line
+    assert f"{_UNROUTED} ✗ UNRESOLVED" in line
 
 
 # ---------------------------------------------------------------------------------------------
@@ -231,7 +234,7 @@ def test_a_routed_and_a_missed_term_in_one_message_read_differently():
 
     reply = _feedback_reply([_SLOT, _UNROUTED], [], {_SLOT: RES_ROUTED, _UNROUTED: RES_NONE})
     assert "I'll find some scarves" in reply
-    assert "elevated basics" in reply and "isn't something I can act on yet" in reply
+    assert _UNROUTED in reply and "isn't something I can act on yet" in reply
 
 
 def test_the_resolution_read_routes_the_three_toward_outcomes_to_three_buckets():
@@ -247,7 +250,9 @@ def test_the_resolution_read_routes_the_three_toward_outcomes_to_three_buckets()
 
 
 def test_the_fixture_terms_really_are_the_outcomes_they_are_named_for():
-    """The guard on the fixture comments above. If a later pass resolves `elevated basics` to a tag,
+    """The guard on the fixture comments above. It DID fire: board 73's vocabulary expansion
+    resolved the old `elevated basics` fixture to a tag, and this caught it. If a later pass resolves
+    the current one to a tag,
     or moves `linen` into a category tuple, this fails loudly here rather than silently converting
     three outcome tests into tests of one outcome."""
     terms = _terms([_SLOT, _MODIFIER, _UNROUTED])
@@ -1035,7 +1040,7 @@ class _FakeCatalogClient:
         self._raise = raise_on_search
         self.queries: list[str] = []
 
-    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US"):
+    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
         self.queries.append(query)
         if self._raise:
             raise RuntimeError("transport exploded")
@@ -1093,7 +1098,14 @@ def test_the_price_band_is_the_median_not_the_mean():
     assert lane["price"] == 40.0  # the mean is ~1476, which is off the top of the scale
     # The band the OUTLIER would have bought, versus the one the merchant actually sits in.
     assert _tier_for_price(1476.0) == "luxury"
-    assert lane["tier"] == "accessible"
+    # THE CLAIM IS THE MEDIAN, NOT A PARTICULAR BAND (board 92). `_tier_calibration` is the MEDIAN
+    # `price_min` of the graph's own rows per tier, so authoring 14 women's brands moved the
+    # `accessible` anchor from 50.0 to 57.5 and a $40 merchant now files entry_plus. That is the
+    # calibration doing its job on a graph that genuinely changed, not this test breaking — so it
+    # asserts the median behaviour and stays consistent with the calibration instead of pinning a
+    # band literal that any authoring pass can move.
+    assert lane["tier"] == _tier_for_price(40.0)
+    assert lane["tier"] != "luxury", "the outlier must not drag the merchant's band"
 
 
 def test_the_tier_calibration_comes_from_the_graphs_own_authored_rows():

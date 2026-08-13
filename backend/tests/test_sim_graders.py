@@ -334,7 +334,7 @@ def test_feed_source_distribution_instrument(monkeypatch):
     sd = grade_feed(blend, owns_rows=[], rejections=[])["source_distribution"]
     assert sd["tiers"]["low_credibility"] == 1
     assert sd["tiers"]["curated_resale"] == 1
-    assert sd["tiers"]["ok"] == 2
+    assert sd["tiers"]["unclassified"] == 2
     # only the genuine unknown boutique is unrecognized; the own-domain clean retailer is not.
     assert sd["unrecognized_count"] == 1
     assert sd["unrecognized"][0]["source"] == "Skellig Gift Store"

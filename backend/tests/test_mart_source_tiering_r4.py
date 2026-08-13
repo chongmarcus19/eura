@@ -10,6 +10,7 @@ drop is confined to the config that asked for it.
 Offline — pure classification, no network.
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -54,20 +55,20 @@ RULINGS = {
     "florsheim shoes": "mass",
     # ok — credible specialists. These are the collateral CD warned about by name: several served
     # the best pulls of the validation run (the BAPE coach jacket, the Noah crewneck).
-    "menzclub": "ok",
-    "goodhood": "ok",
-    "atelier new york": "ok",
-    "svd-sivasdescalzo": "ok",
-    "hepcat store": "ok",
-    "redcast heritage co.": "ok",
-    "urban industry store": "ok",
-    "backcountry.com": "ok",
-    "bronson mfg co": "ok",
-    "the tbco heirloom quality": "ok",
-    "nab leather co": "ok",
-    "crazy horse craft": "ok",
-    "the wool company": "ok",
-    "hadley": "ok",
+    "menzclub": "unclassified",
+    "goodhood": "unclassified",
+    "atelier new york": "unclassified",
+    "svd-sivasdescalzo": "unclassified",
+    "hepcat store": "unclassified",
+    "redcast heritage co.": "unclassified",
+    "urban industry store": "unclassified",
+    "backcountry.com": "unclassified",
+    "bronson mfg co": "unclassified",
+    "the tbco heirloom quality": "unclassified",
+    "nab leather co": "unclassified",
+    "crazy horse craft": "unclassified",
+    "the wool company": "unclassified",
+    "hadley": "unclassified",
 }
 
 
@@ -90,14 +91,14 @@ def test_editorialist_is_a_marketplace():
 @pytest.mark.parametrize(
     ("field_title", "expected"),
     [
-        ("Aldo Rossi Architectural Wool Coat", "ok"),  # given name, not the chain
-        ("Ananke Necessity Wool Scarf", "ok"),  # Greek word in product copy
-        ("Hadley Waxed Cotton Field Jacket", "ok"),
-        ("Crazy Horse Leather Belt", "ok"),  # a leather TYPE, not the maker
-        ("The Wool Company Merino Base Layer", "ok"),  # 'wool' must never tier anything
-        ("Workwear Chore Jacket in Duck Canvas", "ok"),
-        ("Atelier Cropped Trouser", "ok"),
-        ("Backcountry Ski Shell", "ok"),
+        ("Aldo Rossi Architectural Wool Coat", "unclassified"),  # given name, not the chain
+        ("Ananke Necessity Wool Scarf", "unclassified"),  # Greek word in product copy
+        ("Hadley Waxed Cotton Field Jacket", "unclassified"),
+        ("Crazy Horse Leather Belt", "unclassified"),  # a leather TYPE, not the maker
+        ("The Wool Company Merino Base Layer", "unclassified"),  # 'wool' must never tier anything
+        ("Workwear Chore Jacket in Duck Canvas", "unclassified"),
+        ("Atelier Cropped Trouser", "unclassified"),
+        ("Backcountry Ski Shell", "unclassified"),
     ],
 )
 def test_token_traps_do_not_fire_on_product_copy(field_title, expected):
@@ -170,3 +171,46 @@ def test_junk_resale_floor_still_backfills_underneath_the_new_drop():
     products = [_P("Todd Snyder Chore Coat", "eBay"), _P("Filson Cruiser", "Filson")]
     kept = _apply_source_quality(products, drop_low_credibility=True)
     assert len(kept) == 2  # the eBay listing is backfilled in under the floor
+
+
+# --- board 102: `ok` -> `unclassified` ------------------------------------------------------
+
+
+def test_the_fallthrough_class_says_unrecognised_rather_than_fine():
+    """The rename is load-bearing, not cosmetic (board 97/98).
+
+    `ok` was the FALLTHROUGH — "nothing recognised this merchant" — and it read as approval. Measured
+    on the women's ungated counterfactual: 30 of 30 results classified `ok`, including VICI,
+    ShopPromesa and Impressions Online Boutique, which is the same value Taylor Stitch gets. A
+    source-quality-filtered fallback cannot be built on a signal whose default answer looks like a
+    pass, which is why this had to land before the fit floor."""
+    from services.mart.harness.domains import classify_domain, classify_source
+
+    assert classify_domain("") == "unclassified"
+    assert classify_domain("taylorstitch.com") == "unclassified"
+    assert classify_source("Some Boutique Nobody Knows", "", "", "") == "unclassified"
+    # The recognised classes are untouched — this renamed one value, not the taxonomy.
+    assert classify_domain("aliexpress.com") == "junk"
+    assert classify_source("Nordstrom Rack", "", "", "") == "off_price"
+
+
+def test_every_class_the_classifier_can_return_has_a_source_rank():
+    """THE COINCIDENCE THIS RENAME NEARLY SHIPPED ON.
+
+    `engine._retailer_rank` holds a dict keyed by source class with `.get(cls, 0)`. `ok` ranked 0 and the
+    default is 0 — so renaming the returned value while leaving the KEY stale would have kept
+    working, by arithmetic accident, with a dict entry that matched nothing and read as
+    authoritative. It was the eighth gating site and my own re-enumeration missed it.
+
+    Asserted structurally so the next rename cannot half-land: every class the classifier can
+    produce must appear in the rank map."""
+    import inspect
+
+    from services.mart.harness import domains, engine
+
+    src = inspect.getsource(domains)
+    returned = set(re.findall(r'return "([a-z_]+)"', src))
+    ranked = set(re.findall(r'^\s+"([a-z_]+)": \d,', inspect.getsource(engine._retailer_rank), re.M))
+    missing = {c for c in returned if c not in ranked and c != "unclassified"} - {"junk"}
+    assert "unclassified" in ranked, "the fallthrough class must be an explicit key, not the default"
+    assert not missing, f"classes the classifier returns with no rank entry: {missing}"

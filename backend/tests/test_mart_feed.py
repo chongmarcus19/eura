@@ -128,7 +128,7 @@ def test_feed_caps_per_category_and_flags_thin():
     )
     # 2 Needs x 2 picks = 4 sneaker candidates, capped at 2 per category
     assert res["size"] == 2 and res["categories"] == ["sneakers"]
-    assert res["thin"] is True  # below FEED_MIN (5) -> coverage-gap signal
+    assert res["coverage_thin"] is True  # below FEED_MIN (5) -> coverage-gap signal
 
 
 def test_feed_drops_aggregate_junk_resale():

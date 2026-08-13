@@ -170,3 +170,85 @@ def test_first_garment_noun_semantics_are_unchanged():
     assert first_garment_noun("Reversible Bomber Jacket") == "bomber"
     assert first_garment_noun("Supreme Puffy Jacket") == "jacket"
     assert first_garment_noun("Leather Wallet") == ""
+
+
+def test_a_neckline_in_the_title_no_longer_keys_a_dress_as_a_sweater():
+    """BGX board 112, the drop that produced this fix. CD's maximalist feed shipped TWO Stine Goya
+    dresses because the two titles keyed differently and the per-garment cap therefore never
+    compared them: one had no garment noun at all and fell back to `cat:dresses`, the other landed
+    on CREWNECK — a real noun, mapped to `sweater` — because head-final scanning never reached a
+    word the vocabulary did not have.
+
+    The cap was not defeated. It was never consulted. Both titles must now share one key.
+    """
+    plain = "Stine Goya Floral Midi Dress"
+    necklined = "Stine Goya Echoes In Flowers Elastic Tank Crewneck Dress"
+    assert canonical_garment(plain) == "dress"
+    assert canonical_garment(necklined) == "dress"
+    assert canonical_garment(plain) == canonical_garment(necklined)
+    # ...and the mis-key it used to produce must not survive anywhere: a dress is not a sweater.
+    assert canonical_garment(necklined) != canonical_garment("A&F Merino Crew Sweater")
+
+
+@pytest.mark.parametrize(
+    ("singular", "plural", "expected"),
+    [
+        ("Stine Goya Floral Midi Dress", "Rouje Summer Dresses", "dress"),
+        ("Zaraya Sequin Mini Skirt", "Ganni Pleated Skirts", "skirt"),
+    ],
+)
+def test_dress_and_skirt_key_the_same_in_either_spelling(singular, plural, expected):
+    """`_norm` strips ONE trailing 's' and only when the singular is in GARMENT_NOUNS, so
+    'dresses' reduces to 'dresse' and matches nothing. Without the explicit plural + the
+    `_GARMENT_FAMILY` fold, a plural title would key separately from a singular one — the same
+    silent cap bypass board id=7 fixed for jean/short/trouser, reintroduced on the women's lane.
+    """
+    assert canonical_garment(singular) == expected
+    assert canonical_garment(plural) == expected
+    assert canonical_garment(singular) == canonical_garment(plural)
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Calvin Klein Classic Fit Non-Iron White Dress Shirt", "shirt"),
+        ("Allen Edmonds Park Avenue Dress Shoe", "shoe"),
+        ("Leather Dress Belt", "belt"),
+        ("Tissot Classic Dress Watch", "watch"),
+        ("Bonobos Dress Pant", "pant"),
+        ("Skirt Suit", "suit"),
+    ],
+)
+def test_dress_and_skirt_as_modifiers_never_take_the_key(title, expected):
+    """`dress` is overwhelmingly a MODIFIER in menswear — measured 59 times against 8 head-noun
+    uses across the 274 eval reports on disk ("dress shirt" 37, "dress belt" 19, "dress watch" 3).
+
+    BOTH readers must survive the vocabulary add, and they survive for DIFFERENT reasons:
+    `canonical_garment` is head-final and always read these correctly, while `first_garment_noun`
+    returns the FIRST noun and needed `_GARMENT_MODIFIERS` to yield to a later head noun. Reverting
+    that rule alone regresses every case below, which is why it shipped as its own commit first.
+    """
+    assert canonical_garment(title) == expected
+    assert first_garment_noun(title) == expected
+
+
+def test_a_modifier_noun_still_wins_when_it_is_the_only_noun():
+    # The other half of the modifier rule: yielding to a later head noun must not mean giving up
+    # the key entirely, or "find me a dress" resolves to nothing and the women's lane is back
+    # where it started.
+    assert first_garment_noun("Stine Goya Floral Midi Dress") == "dress"
+    assert first_garment_noun("Zaraya Sequin Mini Skirt") == "skirt"
+
+
+def test_a_woman_can_name_a_dress_and_be_understood():
+    """The half of this fix that is not about the cap at all. `has_garment_noun` gates
+    `_handle_shop_for_item` (chat_handlers:1507), so before the vocabulary add a woman asking for a
+    dress was deflected with "What are you hunting for? Name the piece" — the piece she had just
+    named. `split_shop_requests` only keeps segments carrying a garment noun, so the dress was
+    also dropped silently from a multi-item request.
+    """
+    from services.mart.garment_vocab import has_garment_noun, split_shop_requests
+
+    assert has_garment_noun("find me a dress")
+    assert has_garment_noun("show me skirts")
+    assert split_shop_requests("a dress and some boots") == ["a dress", "some boots"]

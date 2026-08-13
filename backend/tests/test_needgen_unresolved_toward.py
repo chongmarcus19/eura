@@ -64,7 +64,16 @@ _MARCUS_WK4 = {
 #
 # Chosen from real user phrasing and asserted-unresolved below, so this comment cannot rot into a
 # claim the code stopped honouring.
-_STILL_UNRESOLVED = ["elevated basics", "investment pieces"]
+# BGX: `elevated basics` was the other half of this pair and it RESOLVES now — the vocabulary went
+# 10 -> 22 tokens (45e034a7) and it lands on a real tag, so it silently converted the tests below
+# from `unresolved` tests into `tag` tests. That is the tenth firing of the revocation pattern this
+# comment block already names, and `test_the_replacement_fixtures_are_actually_unresolved` is what
+# caught it — the guard doing exactly its job.
+#
+# `well-made` replaces it, chosen to be DURABLE rather than merely currently-unresolved: the 22
+# tokens are aesthetic lanes, and this is a construction-quality claim, so it is not the kind of
+# word a future vocabulary pass adds. Both terms are asserted unresolved below, not assumed.
+_STILL_UNRESOLVED = ["well-made", "investment pieces"]
 
 # R5 PASS C (22b) SPLIT `unresolved` IN TWO, and this suite's fixtures had to move again — the
 # fixture-revocation pattern firing a ninth time, in a new direction.
@@ -150,7 +159,7 @@ def test_marcus_wk4_still_holds_the_away_side():
 
 def test_classifier_assigns_the_four_classes():
     got = classify_directions(
-        _sig(toward=["old-money", "earth tones", "Rogue Territory", "elevated basics", "running shoes"])
+        _sig(toward=["old-money", "earth tones", "Rogue Territory", "well-made", "running shoes"])
     )
     assert got["old-money"]["class"] == "tag"
     assert got["old-money"]["tags"] == ["classic", "prep"]
@@ -159,7 +168,7 @@ def test_classifier_assigns_the_four_classes():
     assert got["Rogue Territory"]["brand_slug"] == "rogue_territory"
     # `tailored` was the original example here and B2 turned it into a `tag`. The CLASS is what this
     # test is for, so it takes a term that still lands in it.
-    assert got["elevated basics"]["class"] == "unresolved"
+    assert got["well-made"]["class"] == "unresolved"  # BGX: was "elevated basics", which resolves now
     assert got["running shoes"]["class"] == "unresolved"
     # R5 Pass C 22b: `unresolved` no longer implies counted. Both terms above resolve to nothing;
     # only `running shoes` names a slot to steer, so only it survives into the count.

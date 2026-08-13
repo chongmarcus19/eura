@@ -163,6 +163,12 @@ _CATEGORY_TERMS: dict[str, tuple[str, ...]] = {
     "belts": ("belt",),
     "scarves": ("scarf",),
     "hats": ("hat", "cap", "beanie"),
+    # Board 90 — the two garments the vocabulary could not name. LAST in the dict on purpose:
+    # `_widen_categories` walks this mapping in order and takes the first FREE category, so
+    # position is preference, and these must never be the widening's first reach for a men's drop.
+    # See the gender guard there — order is the mitigation, the guard is the fix.
+    "dresses": ("dress", "midi dress", "maxi dress", "slip dress"),
+    "skirts": ("skirt", "midi skirt", "mini skirt"),
     # `accessories` REMAINS, and not vestigially: `_coerce_need` folds every off-pool category into
     # it, so it is the landing place for a category the model invents. It keeps the accessory nouns
     # that have no first-class home and no taxonomy node of their own.
@@ -286,11 +292,28 @@ def _has_jewelry_signal(profile: dict[str, Any]) -> bool:
 
 def _category_pool(profile: dict[str, Any]) -> list[str]:
     """The categories the generator may propose, gender-aware (CD Pass C). Men get watches by
-    default and fine jewelry only on signal; women get jewelry by default. Pure given `profile`,
-    so `build_generation_prompt` stays a valid cache key."""
+    default and fine jewelry only on signal; women get jewelry and the two garments only they
+    wear. Pure given `profile`, so `build_generation_prompt` stays a valid cache key.
+
+    BOARD 98 — THE SIXTH VOCABULARY. `dresses` and `skirts` landed in `_CATEGORY_TERMS`,
+    `CANONICAL_CATEGORIES`, `_CATEGORY_TO_GRAPH` and `taxonomy.py` at bd513d80, and every one of
+    those describes what the system UNDERSTANDS. This list is what the generator may ASK FOR, and
+    it is a different list — so the category was legible everywhere downstream and unrequestable at
+    the source. Measured: across four women's drops the generator never once emitted `dresses`, two
+    of the personas had the word in their own taste string, and all four authored dress houses
+    served nothing. Valid, present, never reached — the same shape as the GID-less rows.
+
+    I enumerated five places this had to exist at board 91 and verified all five. There were six.
+    The three other `_CATEGORY_TERMS` entries missing here (`accessories`, `watches`, `jewelry`) are
+    deliberate — they arrive by other routes — which is exactly why the gap did not look like one.
+
+    GENDER-AWARE IS ALSO THE HAZARD FIX. The widening guard added with the category (board 90) kept
+    a men's drop from being widened into a dress; putting the pool restriction HERE stops a men's
+    dress need from being generated in the first place. The guard stays as defence in depth, per
+    Marcus — two barriers, and the outer one no longer has to be the only one."""
     pool = list(_BASE_CATEGORIES)
     if _gender_of(profile) == "women":
-        pool.append("jewelry")
+        pool.extend(("dresses", "skirts", "jewelry"))
         return pool
     pool.append("watches")
     if _has_jewelry_signal(profile):

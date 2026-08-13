@@ -83,6 +83,24 @@ GARMENT_NOUNS: frozenset[str] = frozenset(
         "sweatpant",
         "tank",
         "chino",
+        # BGX board 113/118 (A2). The women's lane had no word for its two defining silhouettes,
+        # and the absence was load-bearing in three separate places:
+        #   * the per-garment cap — "Floral Midi Dress" keyed '' and fell back to `cat:dresses`
+        #     while "...Tank Crewneck Dress" keyed `sweater` off its NECKLINE, so two dresses in
+        #     one feed never compared and the cap was never consulted (board 112, measured).
+        #   * `has_garment_noun` — so "find me a dress" was deflected by the noun-less guard in
+        #     `_handle_shop_for_item` with "Name the piece", which she just had.
+        #   * `split_shop_requests` — "a dress and some boots" returned ['some boots'], dropping
+        #     the dress silently from a multi-item request.
+        # Plurals are carried explicitly: `_norm` only depluralizes when the SINGULAR is in this
+        # set, and 'dresses'[:-1] is 'dresse', so without the plural form here a title written
+        # plural keys separately from one written singular — the same silent cap bypass board id=7
+        # fixed for jean/short/trouser. `_GARMENT_FAMILY` folds them back together.
+        # Both are also `_GARMENT_MODIFIERS` — see that set for why they cannot be a bare add.
+        "dress",
+        "dresses",
+        "skirt",
+        "skirts",
     }
 )
 
@@ -209,17 +227,52 @@ def _norm(tok: str) -> str:
     return tok[:-1] if tok.endswith("s") and tok[:-1] in GARMENT_NOUNS else tok
 
 
+# Garment nouns that are ALSO ordinary modifiers of another garment: "dress shirt", "dress belt",
+# "dress watch", "skirt suit". They are head nouns in their own right ("Floral Midi Dress"), so they
+# belong in GARMENT_NOUNS — but `first_garment_noun` returns the FIRST noun, and a bare scan would
+# hand back `dress` for a dress SHIRT.
+#
+# MEASURED over the 274 eval reports on disk before this was added: `dress` appears 59 times as a
+# modifier ("dress shirt" 37, "dress belt" 19, "dress watch" 3) against 8 times as a head noun. So
+# the naive add is wrong roughly seven times out of eight on the corpus we actually have, and the
+# damage is downstream in `recommend._dedup` and `infer_spec_category` — "dress shirt" would stop
+# resolving to the `shirts` cell. Mapping `dress -> dresses` in `_NOUN_TO_CATEGORY` to compensate
+# would be worse still: it steers a MEN'S dress-shirt query into the dresses cell.
+#
+# `canonical_garment` never needed this — it is head-final, so it already reads all four compounds
+# correctly. This rule gives `first_garment_noun` the narrow half of that same insight: prefer a
+# later true head noun, and fall back to the modifier only when it is the only noun present.
+#
+# ONLY NOUNS THAT ARE GENUINELY BOTH belong here. A noun that is only ever a modifier should stay
+# out of GARMENT_NOUNS entirely (see `knit` in `_GARMENT_FAMILY`'s comment), and a noun that is only
+# ever a head noun needs nothing.
+_GARMENT_MODIFIERS: frozenset[str] = frozenset({"dress", "skirt"})
+
+
 def first_garment_noun(text: str) -> str:
-    """First garment noun in `text` (singular base form), or '' if none."""
+    """First garment noun in `text` (singular base form), or '' if none.
+
+    "First" with one exception, `_GARMENT_MODIFIERS`: a noun that is also a common modifier yields
+    to a later true head noun, so "Dress Shirt" is a shirt and "Floral Midi Dress" is still a dress.
+    """
     if not text:
         return ""
+    modifier = ""
     for tok in _TOKEN_RE.findall(text.lower()):
         if tok in GARMENT_NOUNS:
-            return _norm(tok)
-        base = tok[:-1] if tok.endswith("s") else tok
-        if base in GARMENT_NOUNS:
-            return base
-    return ""
+            hit = _norm(tok)
+        else:
+            base = tok[:-1] if tok.endswith("s") else tok
+            if base not in GARMENT_NOUNS:
+                continue
+            hit = base
+        # Held, not returned — and only the FIRST one, so "Dress Skirt" still resolves head-final
+        # rather than holding both and returning neither.
+        if hit in _GARMENT_MODIFIERS and not modifier:
+            modifier = hit
+            continue
+        return hit
+    return modifier
 
 
 def has_garment_noun(text: str) -> bool:
@@ -250,6 +303,12 @@ _GARMENT_FAMILY: dict[str, str] = {
     "crewneck": "sweater",
     "mockneck": "sweater",
     "turtleneck": "sweater",
+    # The -es plurals, which `_norm` cannot fold on its own (it strips ONE trailing 's', and
+    # 'dresse'/'skirte' are not nouns). Same job the `_GARMENT_SINGULAR` map does for
+    # jean/short/trouser, in the opposite direction — and it is a TRUE variant collapse, not a
+    # cross-garment one, so it does not violate the head-noun rule above.
+    "dresses": "dress",
+    "skirts": "skirt",
 }
 
 

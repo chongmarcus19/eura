@@ -45,7 +45,7 @@ class _Client:
         self.calls = []
         self.throttled = 0
 
-    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US"):
+    def search(self, query, *, shops=None, taxonomy_ids=None, limit=10, country="US", gender=None):
         self.calls.append({"query": query, "shops": shops, "taxonomy_ids": taxonomy_ids})
         if self.error:
             raise self.error
