@@ -111,6 +111,14 @@ class PerceptionGarment:
     role: Role
     description: str
     colors: list[str] = field(default_factory=list)
+    # P10 (2026-08-12). A colour LIST cannot say how the colours SIT. "black upper, white sole and
+    # laces" and "white with black trim" are both ["black","white"], and they are different shoes.
+    # The audit's complaint — black-and-white sneakers read as white, a white/black/green graphic
+    # sock read as "green socks with pattern" — is the list flattening an arrangement, not the model
+    # failing to look. `pattern` is the same argument for prints: "patterned" is not a pattern.
+    # BOTH DEFAULTED, so every artifact persisted before today parses unchanged.
+    colorway: str = ""
+    pattern: str | None = None
     fit_descriptors: list[str] = field(default_factory=list)
     material: str | None = None
 
@@ -123,10 +131,31 @@ class Framing:
 
 
 @dataclass
+class Subjects:
+    """P9 (2026-08-12): HOW MANY PEOPLE, AND WHICH ONE THIS READ IS ABOUT.
+
+    Photo 9 of the audit has two people in frame. OBSERVATION described one, THE READ described the
+    other, THE ROOM used the first, THE TASTE the second, and coaching blended them into a composite
+    of neither — an outfit nobody was wearing, reasoned about by four stages as though it existed.
+
+    ONE FIELD, NOT A SUBJECT ARRAY. Emitting every person's garments would double the payload on the
+    merged OBSERVATION+ROOM call, which is the call the coaching response waits on, and every stage
+    downstream would then need a subject index to know which list it was reading. The cheaper and
+    more honest shape is: the perception stage PICKS, records that it picked, and says how — so the
+    single-subject contract every later stage already assumes stays true, and the ambiguity is
+    visible to coaching instead of silently resolved four different ways.
+    """
+
+    count: int = 1
+    reading: str = ""  # "" when count <= 1; otherwise which subject was read, and how it was chosen
+
+
+@dataclass
 class PerceptionBlock:
     garments: list[PerceptionGarment] = field(default_factory=list)
     palette: list[str] = field(default_factory=list)
     framing: Framing = field(default_factory=lambda: Framing(read_confidence="low"))
+    subjects: Subjects = field(default_factory=Subjects)
 
 
 # ---------------------------------------------------------------------------

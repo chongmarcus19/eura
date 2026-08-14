@@ -15,7 +15,7 @@ import asyncio
 import logging
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
@@ -26,6 +26,7 @@ from .config import (
     SITUATION_PROMPT_VERSION,
     derive_disposition,
     phrasing_tier_for,
+    weather_is_adverse,
 )
 from .diet import build_diet_audit
 from .floors import worst_check
@@ -52,6 +53,7 @@ from .schema import (
     PhaseRun,
     SituationBlock,
     SubjectBlock,
+    Subjects,
     VerdictArtifact,
     VerdictBlock,
     VerdictInner,
@@ -120,12 +122,28 @@ def _now_iso() -> str:
 # ---------------------------------------------------------------------------
 # dict -> dataclass mappers
 # ---------------------------------------------------------------------------
+def _map_subjects(raw: Any) -> Subjects:
+    """P9. A malformed or absent block means ONE subject — the overwhelmingly common case and the
+    one every stage downstream already assumes. Guessing 2 from a bad payload would make coaching
+    ask "which of you is it?" at a photo of one person, which is worse than the defect."""
+    d = raw if isinstance(raw, dict) else {}
+    try:
+        count = int(d.get("count", 1))
+    except (TypeError, ValueError):
+        count = 1
+    count = max(1, min(count, 12))  # a frame with 12 outfits is a crowd shot, not a subject problem
+    reading = _str(d.get("reading"))
+    return Subjects(count=count, reading=reading if count > 1 else "")
+
+
 def _map_perception(d: dict[str, Any]) -> PerceptionBlock:
     garments = [
         PerceptionGarment(
             role=_one_of(g.get("role"), _ROLES, "full_body"),
             description=_str(g.get("description")),
             colors=_str_list(g.get("colors")),
+            colorway=_str(g.get("colorway")),
+            pattern=_str(g.get("pattern")) or None,
             fit_descriptors=_str_list(g.get("fit_descriptors")),
             material=_str(g.get("material")) or None,
         )
@@ -138,7 +156,12 @@ def _map_perception(d: dict[str, Any]) -> PerceptionBlock:
         occluded=_str_list(fr.get("occluded")),
         full_body_visible=bool(fr.get("full_body_visible", False)),
     )
-    return PerceptionBlock(garments=garments, palette=_str_list(d.get("palette")), framing=framing)
+    return PerceptionBlock(
+        garments=garments,
+        palette=_str_list(d.get("palette")),
+        framing=framing,
+        subjects=_map_subjects(d.get("subjects")),
+    )
 
 
 def _map_mechanic(d: Any) -> MechanicNote:
@@ -253,6 +276,111 @@ def resolve_situation(situation: SituationBlock, floor: Any, checks: list[Any], 
     return cap_weather_veto(situation, weather, floor_failed=worst is not None and not worst.passes)
 
 
+async def _reread_for_subject(
+    image_bytes: bytes,
+    subject: SubjectBlock,
+    perception_d: Any,
+    verdict_d: dict[str, Any],
+    verdict_run: PhaseRun,
+    knowledge_text: str,
+    verdict_model: str | None,
+) -> tuple[dict[str, Any], PhaseRun]:
+    """P9 — MAKE OBSERVATION'S SUBJECT PICK AN INPUT TO THE READ (audit Finding 2, CD 2026-08-13).
+
+    THE DEFECT. On a two-person frame OBSERVATION picks one body and records it in `subjects`. THE
+    READ, dispatched in the SAME gather, has no way to know — run_verdict is handed perception=None
+    because the pick does not exist yet — so it re-reads the photo and is free to land on the other
+    person. THE CALL then blends a room verdict about one outfit with a break count about another,
+    and coaching speaks about an outfit nobody is wearing.
+
+    WHY NOT JUST TELL BOTH STAGES THE SAME RULE. OBSERVATION's rule 6 is a JUDGEMENT — "most
+    prominent, most centred, most fully shown" — not a deterministic tie-break. On the audit frame
+    the left figure is larger and more centred while the right is more fully shown, so the rule
+    genuinely does not pin it down, and two independent calls applying it are entitled to disagree.
+    Measured on that frame: OBSERVATION alone returns different people across sessions. Duplicating
+    an ambiguous rule into a second prompt cannot make two independent calls converge — the pick has
+    to STOP being derived twice.
+
+    WHY THIS SHAPE, AND WHAT IT REFUSES TO SPEND. Two costs were available and both were too high.
+    Serialising THE READ behind OBSERVATION would put OBSERVATION's ~4s on the critical path of
+    EVERY turn to fix a frame shape that is rare. Passing the perception handrail would reverse #571
+    merge 1, whose whole trade is that THE READ gives up the handrail — and read_handrail_bakeoff
+    measured both arms finding the same break in near-identical words, so the handrail is not free
+    to reintroduce as a side effect of a subject fix.
+
+    So: the parallel dispatch is UNCHANGED and single-subject turns are byte-identical to before —
+    no added latency on the overwhelming majority of frames. Only when OBSERVATION actually reports
+    count > 1 does THE READ run a second time, carrying the identification ALONE. That is one extra
+    call on exactly the frames that are broken today, and nothing on the ones that are not.
+
+    A `reading` OBSERVATION did not fill is not enough to act on: without a way to name the person,
+    a re-read would be the same unconstrained call again, so the original stands.
+
+    AND NOTHING HERE MAY RAISE. This runs on the voice path after the verdict already exists, so an
+    exception escaping it would trade a slightly-wrong verdict for no verdict at all — strictly
+    worse than the defect being fixed.
+    """
+    # REUSE _map_subjects rather than re-deriving the parse. `subjects` is raw model JSON, so it
+    # arrives in whatever shape the model felt like — a list and a bare string both reached this
+    # function during validation and took the turn down with an AttributeError. _map_subjects
+    # already owns every rule for reading it (non-dict -> one subject, unparseable count -> 1, the
+    # crowd-shot clamp, reading blanked when count is 1), and a second copy of that logic is a
+    # second place for it to drift.
+    subjects = _map_subjects((perception_d or {}).get("subjects"))
+    reading = subjects.reading.strip()
+    if subjects.count <= 1 or not reading:
+        return verdict_d, verdict_run
+
+    try:
+        reread_d, reread_run = await phases.run_verdict(
+            image_bytes, subject, None, knowledge_text, verdict_model, subject_constraint=reading
+        )
+    except Exception:
+        # A failed re-read must not cost the turn its verdict. The unconstrained one is what shipped
+        # before this fix existed, so falling back to it is the pre-P9 behaviour, not a new risk.
+        logger.warning("P9 subject re-read failed; keeping the unconstrained READ", exc_info=True)
+        return verdict_d, verdict_run
+    # Bill BOTH calls. The re-read's own latency would under-report what the turn actually spent,
+    # and P9's cost is the whole reason the trigger is narrow — hiding it would hide the trade.
+    reread_run.latency_ms = verdict_run.latency_ms + reread_run.latency_ms
+    reread_run.tokens_in = verdict_run.tokens_in + reread_run.tokens_in
+    reread_run.tokens_out = verdict_run.tokens_out + reread_run.tokens_out
+    return reread_d, reread_run
+
+
+def _no_occasion_situation() -> SituationBlock:
+    """THE ROOM READ FOR A TURN WHERE NOBODY SAID WHERE HE IS GOING (photo 7 / P1, 2026-08-12).
+
+    Marcus: "The room gave an answer, which is not supposed to happen." He showed an outfit and said
+    "going out later, does this work?" — no occasion — and THE ROOM returned occasion_fit `on`, THE
+    CALL derived `yes`, and both personas got confidently coached for a room nobody had named.
+
+    `on` IS STILL THE RIGHT VALUE AND IT STAYS. It is written structurally, not asked for, so that
+    "never wrongly veto an unconstrained turn" does not rest on a model obeying a prompt rule — and
+    it means derive_disposition is untouched here. Nothing about this makes an unnamed occasion able
+    to reject an outfit.
+
+    WHAT WAS MISSING IS THE SECOND HALF: `on` was indistinguishable from a read that had actually
+    checked. Downstream there is no way to tell "right for where he's headed" from "nobody
+    established where he's headed", so coaching spoke the first while holding the second.
+
+    So the block now carries needs_clarification with a concrete question, which is a signal the
+    stack ALREADY knows how to act on: _venue_clarification_gate defers on exactly this field, voices
+    a short positive plus the question, and routes the answer back through the re-warm so the next
+    read is computed for the occasion he names. Nothing new had to be built; the gate was simply
+    never being handed the case it was written for. It also refuses to ask twice for the same frame,
+    which is what keeps this from becoming an interrogation on every photo.
+    """
+    return SituationBlock(
+        occasion_fit="on",
+        what_clashes="",
+        bridge="",
+        needs_clarification=True,
+        hinges_on="where he's going",
+        clarifying_question="where are you headed?",
+    )
+
+
 def cap_weather_veto(situation: SituationBlock, weather: str | None, floor_failed: bool) -> SituationBlock:
     """WEATHER CAN WARN, IT CANNOT VETO (board #625 finding, ruled #626 item 2).
 
@@ -275,21 +403,39 @@ def cap_weather_veto(situation: SituationBlock, weather: str | None, floor_faile
     the model nicely — a prompt rule would be ignored the way the bridge rule was ignored 8 times
     out of 8.
 
-    THE DISCRIMINATOR IS `weather is stated`, AND ITS EDGE IS NAMED RATHER THAN HIDDEN. CD ruled
-    against giving weather its own structured signal (#626), so there is nothing in the artifact
-    that says "this off is about temperature". The honest consequence: an outfit that is wrong for
-    the OCCASION as well, on a turn where weather happens to be known and no floor fired, is
-    softened from off to borderline. tuxedo + beach keeps its veto today only because that turn
-    carries no weather. If that edge ever bites, the fix is to separate THE ROOM's occasion verdict
-    from its weather verdict — a real change, and a different ruling than this one.
+    THE DISCRIMINATOR WAS `weather is stated`, AND THAT EDGE BIT (2026-08-12). The docstring used to
+    name it and file it as an accepted cost: "tuxedo + beach keeps its veto today only because that
+    turn carries no weather." It does not, in production. session_state defaults context["weather"]
+    to "mild" and the ambient producer overwrites it with "72°F, clear", so both reasoner call sites
+    in rating_handlers pass a weather string on EVERY turn. The guard therefore passed every time,
+    and every unfloored `off` was softened to `borderline` whether or not temperature had anything
+    to do with it — which is a flat verdict downgrade across the board, since `off` is the only veto
+    in derive_disposition.
+
+    It went unseen because the harness passed weather=None on that control, the one input production
+    never sends. Measured on the matrix at n=2: tuxedo at a beach hangout is `off` with weather=None
+    and `borderline` with weather="mild". Same photo, same occasion, same code — the veto the cap
+    claimed to preserve was already gone everywhere it mattered. The matrix now carries the
+    production-shaped row alongside the original.
+
+    SO THE DISCRIMINATOR IS NOW `weather could plausibly BE the reason` — config.weather_is_adverse,
+    which reads a temperature (measured or descriptive) and asks whether it falls outside the band
+    where clothing choices are unconstrained. At 68°F nothing about the temperature makes an outfit
+    wrong, so softening a verdict on those grounds is arithmetic dressed as judgement. At 30°F it
+    genuinely might be, and the ruled examples below all still cap.
+
+    #626'S OTHER HALF IS UNTOUCHED. This adds no structured weather signal: nothing in the artifact
+    says "this off is about temperature", and the cap still cannot tell one kind of off from another.
+    It just stops claiming to on turns where the question does not arise. Separating THE ROOM's
+    occasion verdict from its weather verdict remains a real change and a different ruling.
 
     A FAILED FLOOR IS NEVER CAPPED. The floor is the mechanism that is allowed to reject (#581 §6),
     it is computed without the photo, and weather has no business softening it: a tank top at a
     black tie gala in July is still off.
     """
-    # .strip(): a whitespace-only weather string is NOT a stated weather, and treating it as one
-    # would soften a veto on a turn where nobody said anything about the temperature.
-    if not (weather or "").strip() or floor_failed:
+    # Absent, unparseable and merely-mild weather all fall through here. "mild" is the production
+    # default and carries no temperature, so it is an unstated weather wearing a word.
+    if floor_failed or not weather_is_adverse(weather):
         return situation
     if situation.occasion_fit == "off":
         situation.occasion_fit = "borderline"
@@ -481,18 +627,41 @@ def _log_stage_latency(ab: ABResult, fit_run: PhaseRun) -> None:
     )
 
 
-def _apply_floor_override(fit: FitBlock | None, verdict: VerdictBlock | None) -> None:
-    """Cluster R (#377 §2): branch 1 belongs to THE READ, not THE TASTE.
+def _apply_floor_override(fit: FitBlock | None, verdict: VerdictBlock | None, checks: list[Any] | None = None) -> None:
+    """Cluster R (#377 §2): branch 1 belongs to the FLOOR, not to THE TASTE.
 
-    "direct" fires when the occasion FLOOR resolves fail — a formality violation, taste-blind, and
-    THE READ owns it "regardless of taste". C emits the register per #377, but C is the taste layer
-    and must not be able to soften a floor violation into a steer because the outfit happens to suit
-    him. A great outfit below the floor is still below the floor. Enforced here, at the join, so the
-    ownership is structural rather than a rule C is asked to remember.
+    "direct" fires when the occasion floor fails — a formality violation, taste-blind. C emits the
+    register per #377, but C is the taste layer and must not be able to soften a floor violation
+    into a steer because the outfit happens to suit him. A great outfit below the floor is still
+    below the floor. Enforced here, at the join, so the ownership is structural rather than a rule
+    C is asked to remember.
+
+    WHICH FLOOR, THOUGH — and until now it was the wrong one (P1, 2026-08-12).
+
+    Two floors exist. THE READ emits `occasion_floor` on a three-bucket vocabulary
+    (config.FLOOR_BUCKETS) while LOOKING AT THE PHOTO, which is the exact defect #580 diagnosed:
+    it defines the occasion down until the outfit clears it, then judges the outfit against that.
+    #581-#593 replaced it with services/reasoner/floors.py — computed from the occasion string
+    alone, image-free by invariant, four ordered buckets, and folded into occasion_fit by
+    apply_floor.
+
+    The disposition has been reading the NEW floor since #522. The register was still reading the
+    OLD one. So `register` and `disposition` were two answers to the same question from two models
+    that never see each other, and they could disagree on the same turn — "be direct, he is under
+    the floor" over a verdict of `yes`. Measured on photo 1 / H1: THE READ said floor fail while
+    THE ROOM said the outfit was merely borderline.
+
+    Now both read the checks from the room's floor. THE READ's `occasion_floor` is left in place
+    and unread here: #591 §7 puts THE READ out of scope, and removing a field from a validated
+    prompt to delete a line of dead plumbing is a bad trade.
+
+    A FLOOR THAT DID NOT FIRE IS NOT A FLOOR THAT PASSED. Most rooms have no code (#593), so checks
+    is empty on most turns and the register stays C's call, exactly as it is today.
     """
-    if fit is None or verdict is None:
+    if fit is None:
         return
-    if (verdict.occasion_floor.resolved if verdict.occasion_floor else None) == "fail":
+    worst = worst_check(checks) if checks else None
+    if worst is not None and not worst.passes:
         fit.register = "direct"
 
 
@@ -601,6 +770,11 @@ class ABResult:
     # alongside what was worn. Defaulted: the taste_fit path and every offline harness build an
     # ABResult without one.
     floor: Any = None
+    # The CHECKS against that floor — what was satisfied, what was missing, what disqualified. The
+    # floor alone says what the room demanded; only the checks say whether he cleared it, and
+    # _apply_floor_override needs that to route the register off the room's floor rather than THE
+    # READ's parallel one. Defaulted for the same callers as `floor`.
+    floor_checks: list[Any] = field(default_factory=list)
 
 
 def _garments_from(subject: SubjectBlock, perception: PerceptionBlock) -> list[GarmentRef]:
@@ -687,16 +861,24 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
         phases.run_verdict(image_bytes, subject, None, b_know.prompt_text, verdict_model),
         _thread_b(),
     )
-    situation = (
-        _map_situation_block(situation_d)
-        if situation_d is not None
-        else SituationBlock(occasion_fit="on", what_clashes="", bridge="")
+    verdict_d, verdict_run = await _reread_for_subject(
+        image_bytes, subject, perception_d, verdict_d, verdict_run, b_know.prompt_text, verdict_model
     )
+    situation = _map_situation_block(situation_d) if situation_d is not None else _no_occasion_situation()
     perception = _map_perception(perception_d)
     verdict = _map_verdict_block(verdict_d, b_know.fired, b_know.considered, b_know.min_score_applied)
     situation = resolve_situation(situation, floor, floor_checks, subject.weather)
     return ABResult(
-        perception_d, perception, verdict_d, verdict, situation, perception_run, verdict_run, situation_run, floor
+        perception_d,
+        perception,
+        verdict_d,
+        verdict,
+        situation,
+        perception_run,
+        verdict_run,
+        situation_run,
+        floor,
+        floor_checks,
     )
 
 
@@ -720,7 +902,12 @@ async def rerun_situation_only(cached_ab: ABResult, subject: SubjectBlock) -> AB
         )
         situation = _map_situation_block(situation_d)
     else:
-        situation = SituationBlock(occasion_fit="on", what_clashes="", bridge="")
+        # SAME BRANCH AS run_ab, SO IT MUST BE THE SAME BLOCK. This is the refine path: a partial
+        # re-run that reuses the cached observation. If it built a plain structural `on` while run_ab
+        # built one carrying needs_clarification, then whether Eura asks where he is going would
+        # depend on whether this turn happened to hit the frame cache — which is the kind of
+        # difference nobody would think to look for.
+        situation = _no_occasion_situation()
         situation_run = PhaseRun("situation", SITUATION_MODEL, SITUATION_PROMPT_VERSION, 0, 0, 0)
     return ABResult(
         cached_ab.perception_d,
@@ -731,6 +918,11 @@ async def rerun_situation_only(cached_ab: ABResult, subject: SubjectBlock) -> AB
         cached_ab.perception_run,
         cached_ab.verdict_run,
         situation_run,
+        # floor / floor_checks DELIBERATELY NOT CARRIED. This is the refine path: the occasion
+        # CHANGED ("a night out" -> "a night out — a cocktail bar"), and the cached floor was
+        # resolved for the old one. Passing it forward would let a floor computed for a different
+        # room drive the register, which is worse than having none. Defaulting to None/[] leaves the
+        # register to C, which is the pre-existing behaviour on this path.
     )
 
 
@@ -793,7 +985,7 @@ async def run_c(
         verdict_inputs=VERDICT_INPUTS_V1,
         fit_inputs=FIT_INPUTS_V1,
     )
-    _apply_floor_override(fit, ab.verdict)
+    _apply_floor_override(fit, ab.verdict, ab.floor_checks)
     _log_stage_latency(ab, fit_run)
     return VerdictArtifact(
         artifact_id=str(uuid.uuid4()),

@@ -67,10 +67,14 @@ def test_prompt_version_reports_what_actually_ran():
 
 def test_prompt_version_survives_an_artifact_with_no_phase_runs():
     """taste_fit and malformed rows must not crash the writer on the way to being recorded."""
+    from services.reasoner.config import FIT_PROMPT_VERSION
     from services.reasoner.persistence import _prompt_version
 
     assert _prompt_version(_artifact(phase_runs=[])), "must fall back, not return empty"
-    assert _prompt_version(_artifact(endpoint="taste_fit")) == "fit-5"
+    # Read from config rather than a literal. What this asserts is that a taste_fit row records the
+    # FIT version alone rather than the three-part composite; pinning the literal makes it fail
+    # every time the fit prompt is edited, which is a change it has no opinion about.
+    assert _prompt_version(_artifact(endpoint="taste_fit")) == FIT_PROMPT_VERSION
 
 
 # --------------------------------------------------------------------------------------------

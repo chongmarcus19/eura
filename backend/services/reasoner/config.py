@@ -111,16 +111,16 @@ VERDICT_SEES_IMAGE = True
 COLLAPSE_AB = False
 
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
-PERCEPTION_PROMPT_VERSION = "perc-1"
-VERDICT_PROMPT_VERSION = "verdict-4"  # +Cluster R A: mechanical_why (the causal WHY, additive)
-FIT_PROMPT_VERSION = "fit-5"  # #551: recognition example removed + adjacent counts as a departure
-SITUATION_PROMPT_VERSION = "situation-3"  # + conversation context & context_used emit (board #476 (e))
+PERCEPTION_PROMPT_VERSION = "perc-2"  # +P10 colorway/pattern/accessory sweep, +P9 subjects
+VERDICT_PROMPT_VERSION = "verdict-7"  # +P9 subject_constraint: which body to read on a 2-person frame
+FIT_PROMPT_VERSION = "fit-6"  # +P5 rules 6-7: no weather/occasion/breakless fixes; the sentence is the signal
+SITUATION_PROMPT_VERSION = "situation-4"  # +rule 4b: add-vs-replace, activewear at a professional occasion
 # THE VERSION DISCRIMINATOR #568 asked for. prompt_version already rides on every PhaseRun and every
 # persisted artifact, so stamping the merged call with its own version is all that is needed to tell
 # a pre-merge row from a post-merge one — no cache key changes, nothing invalidated, and a run from
 # last week stays readable. The x-ray's own cache is in-process with a 30-minute TTL, so a restart
 # clears it and there is no stale-topology risk there either.
-OBSERVATION_ROOM_PROMPT_VERSION = "obsroom-1"
+OBSERVATION_ROOM_PROMPT_VERSION = "obsroom-3"  # carries both rule lists: 4b, then P9/P10 + room rule 11
 # STEP 1, the floor (board #585). Text-only and cached on the occasion string, so the model choice
 # is about judgement rather than speed — it never sits on the critical path.
 FLOOR_PROMPT_VERSION = "floor-1"
@@ -140,6 +140,64 @@ FLOOR_PROMPT_VERSION = "floor-1"
 # interview sits BETWEEN two buckets here, and having nowhere to put it is part of how the bar came
 # to be free-formed at all (#580).
 FLOOR_BUCKETS: tuple[str, ...] = ("formal", "business_casual", "casual")
+
+# ---------------------------------------------------------------------------
+# WHEN WEATHER IS ALLOWED TO SOFTEN A VERDICT (2026-08-12).
+#
+# cap_weather_veto exists because "you will be cold" is a warning and not a rejection (#626 item 2):
+# weather is almost always ADD A COAT, and a stylist who says start over when the answer is grab a
+# jacket is a bad stylist. That ruling stands and this does not touch it.
+#
+# WHAT IT CORRECTS IS THE DISCRIMINATOR. The cap asked "was weather STATED", and in production the
+# answer is always yes — session_state defaults context["weather"] to "mild" and the ambient
+# producer overwrites it with "72°F, clear". So every unfloored `off` was being softened to
+# `borderline` regardless of whether temperature had anything to do with it, and `off` is the only
+# veto in derive_disposition. Measured on the matrix: tuxedo at a beach hangout returns `off` with
+# weather=None and `borderline` with weather="mild", 2 of 2 each way. That cell is the cap's OWN
+# named control, and it only ever held because the harness passed an input production never sends.
+#
+# The honest discriminator is not "is weather known" but "could weather plausibly be the reason".
+# At 68°F nothing about the temperature makes an outfit wrong, so softening a verdict on those
+# grounds is arithmetic rather than judgement. Outside these bounds it genuinely might be.
+#
+# THIS ADDS NO STRUCTURED WEATHER SIGNAL, so #626's other half is intact: nothing in the artifact
+# says "this off is about temperature". The cap still cannot tell; it just stops claiming to on
+# turns where the question does not arise.
+#
+# FOUNDER-TUNABLE AND DELIBERATELY IN ONE PLACE, like coaching_keywords._WEATHER_BANDS. These sit
+# outside the 50-65°F layering band on both sides: 50 is where the existing rules make a layer
+# non-negotiable, and 85 is well past the 75°F heat bias. "What counts as adverse" is the same
+# question as "what temperature is cold", which #530 deferred to Marcus and Wahab — so this is
+# plumbing that makes the boundary legible, not a ruling on where it sits.
+WEATHER_ADVERSE_BELOW_F = 50
+WEATHER_ADVERSE_ABOVE_F = 85
+
+
+def weather_is_adverse(weather: str | None) -> bool:
+    """True when the stated weather could plausibly be why an outfit is wrong.
+
+    Accepts a measurement ("38F", "9°C and windy") or a descriptive word ("freezing", "scorching")
+    — a caller who says it is freezing has said something about the temperature, and refusing to
+    read the word would put the cap back to firing on vocabulary rather than on meaning.
+
+    Unparseable or absent weather is NOT adverse: "mild", "clear", "" and None all return False.
+    That is the production default and the whole point — an unstated temperature must not soften a
+    verdict, and a placeholder that carries no temperature is an unstated one wearing a word.
+
+    Pure, no I/O. The parsers live in controller.coaching_keywords and are imported lazily to keep
+    the reasoner package importable without the controller.
+    """
+    if not (weather or "").strip():
+        return False
+    try:
+        from controller.coaching_keywords import resolve_temperature_f
+    except ImportError:  # pragma: no cover - reasoner must stay importable standalone
+        return False
+    temp, source = resolve_temperature_f(weather)
+    if temp is None or source == "unknown":
+        return False
+    return temp < WEATHER_ADVERSE_BELOW_F or temp > WEATHER_ADVERSE_ABOVE_F
+
 
 # ---------------------------------------------------------------------------
 # DISPOSITION_RULE (§5b, REDLINE 2). B emits breaks + occasion_floor (execution_score deleted, board

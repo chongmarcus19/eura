@@ -124,13 +124,40 @@ def test_all_three_branches_survive_the_mapping():
 # --- P6: branch 1 belongs to THE READ ---------------------------------------
 
 
+# WHICH FLOOR CHANGED (P1, 2026-08-12), AND THESE TESTS MOVED WITH IT.
+#
+# They used to drive the override from THE READ's `occasion_floor` — a three-bucket read emitted
+# WHILE LOOKING AT THE PHOTO, which is the defect #580 diagnosed: it defines the occasion down until
+# the outfit clears it, then judges the outfit against that. #581-#593 replaced it with
+# services/reasoner/floors.py, computed from the occasion string alone and image-free by invariant.
+#
+# The DISPOSITION moved to the new floor at #522. The REGISTER did not — so the two were answering
+# the same question from two models that never see each other, and could disagree on a single turn:
+# "be direct, he is under the floor" over a verdict of `yes`. Photo 1 / H1 did exactly that.
+#
+# THE RULE IS UNCHANGED and is still #377 §2 — a formality violation is taste-blind and THE TASTE
+# must not soften it into a steer. Only the source of truth moved.
+
+
+def _check(passes: bool, bucket: str = "business_formal"):
+    """One FloorCheck, the shape apply_floor already consumes."""
+    from services.reasoner.floors import FloorCheck
+
+    return FloorCheck(
+        bucket=bucket,
+        satisfied=["a shirt"] if passes else [],
+        missing=[] if passes else ["a suit", "a tie"],
+        disqualifiers_present=[],
+    )
+
+
 @pytest.mark.parametrize("emitted", ["agree", "steer", "direct"])
 def test_a_failed_floor_forces_direct_whatever_the_taste_said(emitted):
-    """A formality violation is taste-blind and THE READ owns it "regardless of taste" (#377 §2).
-    THE TASTE must not be able to soften it into a steer because the outfit happens to suit him — a
-    great outfit below the floor is still below the floor."""
+    """A formality violation is taste-blind (#377 §2). THE TASTE must not be able to soften it into
+    a steer because the outfit happens to suit him — a great outfit below the floor is still below
+    the floor."""
     fit = S.FitBlock(direction_alignment=S.DirectionAlignment(aligned="on_lane"), register=emitted)
-    _apply_floor_override(fit, _verdict(floor_resolved="fail"))
+    _apply_floor_override(fit, _verdict(), [_check(passes=False)])
     assert fit.register == "direct"
 
 
@@ -139,22 +166,35 @@ def test_a_passing_floor_leaves_the_taste_branch_alone(emitted):
     """The override is a floor guard, not a general rewrite. If it also fired on a passing floor it
     would erase the taste layer's judgement entirely."""
     fit = S.FitBlock(direction_alignment=S.DirectionAlignment(aligned="on_lane"), register=emitted)
-    _apply_floor_override(fit, _verdict(floor_resolved="pass"))
+    _apply_floor_override(fit, _verdict(), [_check(passes=True)])
     assert fit.register == emitted
 
 
-def test_an_unresolved_floor_does_not_force_direct():
-    """With no occasion stated the floor resolves to None and is evaluated per-bucket instead. That
-    is not a violation, and treating it as one would make her blunt on every occasion-less turn."""
+@pytest.mark.parametrize("emitted", ["agree", "steer"])
+def test_a_floor_that_never_fired_leaves_the_register_to_the_taste_layer(emitted):
+    """MOST ROOMS HAVE NO CODE (#593), so no floor resolves and checks is empty on most turns. An
+    absent floor is not a passed one and certainly not a failed one — treating empty as a violation
+    would make her blunt on every casual turn, which is #441 wearing a different hat."""
+    fit = S.FitBlock(direction_alignment=S.DirectionAlignment(aligned="on_lane"), register=emitted)
+    _apply_floor_override(fit, _verdict(), [])
+    _apply_floor_override(fit, _verdict(), None)
+    assert fit.register == emitted
+
+
+def test_the_reads_own_occasion_floor_no_longer_drives_the_register():
+    """THE POINT OF P1, pinned so it cannot quietly revert. THE READ still EMITS `occasion_floor` —
+    #591 §7 puts that layer out of scope, and pulling a field from a validated prompt to delete dead
+    plumbing is a bad trade — but nothing here reads it. A `fail` from THE READ with no room floor
+    behind it must not force the register, or the two floors are back to disagreeing."""
     fit = S.FitBlock(direction_alignment=S.DirectionAlignment(aligned="on_lane"), register="agree")
-    _apply_floor_override(fit, _verdict(floor_resolved=None))
+    _apply_floor_override(fit, _verdict(floor_resolved="fail"), [])
     assert fit.register == "agree"
 
 
 def test_the_override_tolerates_a_missing_block():
-    _apply_floor_override(None, _verdict("fail"))  # must not raise
+    _apply_floor_override(None, _verdict(), [_check(passes=False)])  # must not raise
     fit = S.FitBlock(direction_alignment=S.DirectionAlignment(aligned="on_lane"), register="agree")
-    _apply_floor_override(fit, None)
+    _apply_floor_override(fit, None, None)
     assert fit.register == "agree"
 
 
@@ -322,6 +362,10 @@ def test_taste_fit_leaves_register_at_its_documented_default():
 
 
 def _ab_result(floor="fail"):
+    """P1: the override now reads the ROOM's floor checks, so that is what this seeds. THE READ's
+    `occasion_floor` is left on the fixture exactly as it was — it is still emitted in production
+    and leaving it here keeps the fixture honest about what an ABResult actually carries, while the
+    checks are what the assertion turns on."""
     from services.reasoner.pipeline import ABResult
 
     v = _verdict(floor_resolved=floor)
@@ -338,6 +382,7 @@ def _ab_result(floor="fail"):
         situation_run=S.PhaseRun(
             phase="situation", model="m", prompt_version="v", latency_ms=1, tokens_in=0, tokens_out=0
         ),
+        floor_checks=[_check(passes=(floor == "pass"))],
     )
 
 

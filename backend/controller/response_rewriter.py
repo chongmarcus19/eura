@@ -252,9 +252,14 @@ _GENUINELY_ADJ = r"strong|good|great|solid|sharp|clean|nice|cool|smart|fire|hard
 #
 # BOTH HALVES, because prompt-only bans on natural phrases do not hold — that is the whole reason
 # the SWAP mechanism exists. The ban is in _PHRASE_SUPPRESSION_TAIL (eura_persona.py, the RENDERED
-# one at the Pass 5A.2-tail append — NOT the ✗-marker docstring in eura_coaching_system.py, which
-# renders nowhere and would have looked like a fix while changing nothing). This is the
-# deterministic backstop.
+# one at the Pass 5A.2-tail append). This is the deterministic backstop.
+#
+# CORRECTION (2026-08-12): this comment used to say the ✗-marker block in eura_coaching_system.py
+# "renders nowhere and would have looked like a fix while changing nothing". That is false and it
+# has been repeated downstream since — "phrase_suppression" is in _CORE_SECTIONS, so it ships on
+# every coaching turn. It is not a decoy; it is the ONLY copy that teaches a replacement for each
+# ban, which is the half that keeps a suppression from simply flattening the voice. Both files are
+# live and both must be edited. test_ban_list_parity pins that.
 #
 # SWAP rather than CUT: "under the floor" is a predicate, and cutting it orphans the subject
 # ("For a dinner date, this is — you want..."). The replacement has to leave a grammatical sentence,
@@ -274,6 +279,37 @@ _PHRASE_SWAP_PATTERNS = [
     (re.compile(r"\b(?:under|below)\s+the\s+floor\b", re.I), "underdressed"),
     (re.compile(r"\bthe\s+occasion\s+floor\b", re.I), "the dress code"),
     (re.compile(r"\boccasion\s+fit\b", re.I), "fit for the occasion"),
+    # CRITIC-SPEAK (2026-08-12 founder review). The single most repeated complaint across all three
+    # transcript parts, and it is not a schema leak — every one of these is fluent English. It is
+    # the register of somebody writing a caption under a runway photo rather than talking to a
+    # friend: "it sounds like no one talks like that genuinely."
+    #
+    # THE VERB IS CAPTURED, NOT ASSUMED, so number agreement survives: "that print IS the best part
+    # of this", "the socks ARE the best part of this". Swapping to a fixed string would produce one
+    # of those two wrong half the time.
+    (
+        re.compile(
+            r"\b(is|are)\s+carrying\s+(?:the\s+whole\s+(?:thing|fit|look)|this|it|the\s+fit|the\s+look)\b", re.I
+        ),
+        r"\1 the best part of this",
+    ),
+    # ANCHORED TO THE END OF THE CLAUSE. "The proportions are doing a lot." is the tic; "the
+    # tailoring is doing a lot FOR THE SHOULDERS" is ordinary English and saying something specific.
+    # Without the lookahead this fires on both, and a scrub that mangles a good sentence to catch a
+    # bad one has made the voice worse in the name of improving it.
+    (
+        re.compile(r"\b(is|are)\s+doing\s+a\s+lot(?:\s+of\s+work)?(?=\s*[.,;!?]|\s+here\b|$)", re.I),
+        r"\1 the strongest part",
+    ),
+    # THE VERB IS KEPT, not replaced, so give/gives both stay agreeing with their subject:
+    # "the boot gives the dark base somewhere to land" -> "the boot gives the dark base balance";
+    # "they give the dark base somewhere to land"     -> "they give the dark base balance".
+    (re.compile(r"\b(gives?|giving)\s+(.{0,30}?)\s+somewhere\s+to\s+land\b", re.I), r"\1 \2 balance"),
+    # The prior session asked for this one by name: "pulling it too formal" -> "making it too formal".
+    (re.compile(r"\bpulling\s+it\s+((?:too\s+|a\s+bit\s+)?\w+)", re.I), r"making it \1"),
+    # A jazz idiom, and it does not survive being said about a hoodie. Bare "right" so it composes:
+    # "you're more in the pocket for today" -> "you're more right for today".
+    (re.compile(r"\b(?:right\s+)?in\s+the\s+pocket\b", re.I), "right"),
 ]
 # DETECT-ONLY: predicate tics — log, never mutate (cutting mangles grammar).
 _PHRASE_DETECT_PATTERNS = [
@@ -284,6 +320,13 @@ _PHRASE_DETECT_PATTERNS = [
     # visibility without mutating (cutting the predicate would orphan the subject).
     # Negative lookahead skips the pronoun subjects already handled by the CUT.
     re.compile(r"\b(?!(?:that|it|this|those|these|they)\b)\w+\s+(?:is|are)\s+(?:the|your)\s+move\b", re.I),
+    # 2026-08-12: "across-the-room presence". Banned in both prompt copies, DETECT-only here on
+    # purpose — it appears as the object of "gives you that ___", and every 1:1 replacement I could
+    # write either broke the sentence ("gives you that you can see it from across the room") or
+    # swapped one piece of critic-speak for another ("real impact"). A SWAP whose output still
+    # sounds like a caption has changed nothing and made the log lie about it. The prompt carries
+    # the replacement; this line only makes the leak countable.
+    re.compile(r"\bacross[-\s]the[-\s]room\s+presence\b", re.I),
 ]
 
 
@@ -320,7 +363,13 @@ def scrub_phrase_tics(response: str) -> str:
                 cands.append((m.start(), m.end(), ""))
         for pat, repl in _PHRASE_SWAP_PATTERNS:
             for m in pat.finditer(response):
-                cands.append((m.start(), m.end(), repl))
+                # EXPANDED AT MATCH TIME, not at splice time. The applier below splices spans by
+                # index rather than calling pat.sub(), because that is what lets overlapping CUT and
+                # SWAP candidates be de-duplicated against each other — so a `\1` in a replacement
+                # would otherwise be written into the response literally. Expanding here keeps the
+                # span mechanism intact and lets a swap carry part of what it matched, which is what
+                # makes verb agreement survivable ("that print IS", "the socks ARE").
+                cands.append((m.start(), m.end(), m.expand(repl)))
         if not cands:
             return response
 

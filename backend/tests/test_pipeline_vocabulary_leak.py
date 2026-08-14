@@ -53,11 +53,25 @@ def test_the_replacement_composes_instead_of_double_qualifying():
 
 def test_ordinary_language_is_untouched():
     """The scrub must not fire on real speech. 'Floor' has innocent uses and this pass runs on every
-    coaching turn — a rewriter that mangles ordinary sentences is worse than the leak."""
+    coaching turn — a rewriter that mangles ordinary sentences is worse than the leak.
+
+    ONE CONTROL WAS RETIRED HERE (2026-08-12), and it is worth saying why rather than quietly editing
+    the list. "The jacket is carrying it" was a control for THIS test because #601/#602 was about the
+    pipeline's own VOCABULARY — floor, occasion_fit — and beside a schema token, "carrying it" reads
+    as ordinary English. The founders then ruled on it directly:
+
+        "That botanical print is carrying the whole thing…"  ->  "That flower print looks really
+        good on you."      ("it sounds like no one talks like that genuinely")
+
+    So it is not a control any more; it is the C4 tic, and it now has a SWAP with a replacement. The
+    control it leaves behind is narrower and still real — the lines below share vocabulary with a
+    banned family and must survive untouched."""
     for line in (
-        "The jacket is carrying it — how does that feel?",
         "Those peak lapels are doing everything.",
         "The hem is pooling on the floor — get them taken up.",
+        # The discriminator C4b turns on: "doing a lot FOR something" is specific and correct, while
+        # a clause-final "doing a lot" is the tic.
+        "The tailoring is doing a lot for the shoulders.",
     ):
         assert scrub_phrase_tics(line) == line
 

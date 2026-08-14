@@ -54,6 +54,70 @@ def test_no_weather_stated_leaves_the_veto_alone():
         assert cap_weather_veto(_sit("off"), weather, floor_failed=False).occasion_fit == "off"
 
 
+# --------------------------------------------------------------------------------------------
+# THE DISCRIMINATOR (2026-08-12). `weather is stated` turned out to be the wrong question.
+# --------------------------------------------------------------------------------------------
+def test_the_production_default_does_not_soften_a_veto():
+    """THE BUG THIS PINS, and the whole reason the cap needed a second look.
+
+    The original discriminator was "was weather stated". In production the answer is ALWAYS yes:
+    session_state defaults context["weather"] to "mild" and the ambient producer overwrites it with
+    "72°F, clear", so both reasoner call sites in rating_handlers pass a weather string on every
+    turn. Every unfloored `off` was therefore softened to `borderline` — a flat verdict downgrade
+    across the board, since `off` is the only veto in derive_disposition.
+
+    It hid because the harness passes weather=None on the control above, the one input production
+    never sends. Measured on the matrix at n=2: tuxedo + a beach hangout is `off` with weather=None
+    and `borderline` with weather="mild". Same photo, same occasion, same code path.
+
+    "mild" carries no temperature. It is an unstated weather wearing a word, and it must behave
+    like one."""
+    for weather in ("mild", "72°F, clear", "clear", "sunny", "temperate"):
+        got = cap_weather_veto(_sit("off"), weather, floor_failed=False).occasion_fit
+        assert got == "off", f"{weather!r} softened a veto it has no business touching"
+
+
+def test_the_ruled_examples_still_cap():
+    """#626's ruling is untouched: "you will be cold" is a warning, not a rejection. Both rows that
+    produced that ruling must still soften, or this narrowing has quietly repealed it."""
+    for weather in ("30F", "30F and windy", "95F", "freezing", "scorching"):
+        got = cap_weather_veto(_sit("off"), weather, floor_failed=False).occasion_fit
+        assert got == "borderline", f"{weather!r} is adverse and should still cap"
+
+
+def test_a_descriptive_word_counts_as_stated_weather():
+    """Somebody who says "it's freezing" has said something about the temperature. Reading only
+    measurements would put the cap back to firing on vocabulary rather than on meaning."""
+    assert cap_weather_veto(_sit("off"), "cold", floor_failed=False).occasion_fit == "borderline"
+    assert cap_weather_veto(_sit("off"), "mild", floor_failed=False).occasion_fit == "off"
+
+
+def test_the_band_edges_are_where_config_says_they_are():
+    """The thresholds are founder-tunable and live in config. Pinned so a change is a deliberate
+    edit with a failing test attached, not a silent drift in what "adverse" means."""
+    from services.reasoner.config import WEATHER_ADVERSE_ABOVE_F, WEATHER_ADVERSE_BELOW_F, weather_is_adverse
+
+    assert weather_is_adverse(f"{WEATHER_ADVERSE_BELOW_F - 1}F")
+    assert not weather_is_adverse(f"{WEATHER_ADVERSE_BELOW_F}F")
+    assert weather_is_adverse(f"{WEATHER_ADVERSE_ABOVE_F + 1}F")
+    assert not weather_is_adverse(f"{WEATHER_ADVERSE_ABOVE_F}F")
+
+
+def test_no_structured_weather_signal_was_added():
+    """#626'S OTHER HALF. CD ruled against giving weather its own field in the artifact, and this
+    change deliberately does not add one — the cap still cannot tell a weather `off` from an
+    occasion `off`, it only stops claiming to on turns where temperature cannot be the reason.
+    Separating the two verdicts remains a different ruling and a founder decision.
+
+    Pinned structurally, because the tempting next step is exactly the forbidden one."""
+    from dataclasses import fields
+
+    names = {f.name for f in fields(SituationBlock)}
+    assert not any("weather" in n or "thermal" in n for n in names), (
+        f"a weather field appeared on SituationBlock ({names}) — that is #626's ruling, not a refactor"
+    )
+
+
 def test_the_cap_only_ever_touches_off():
     """It is a CAP, not a grader. Everything below the veto is THE ROOM's call and stays untouched —
     the layer has been calibrated since #435 and this must not become a second opinion on it."""

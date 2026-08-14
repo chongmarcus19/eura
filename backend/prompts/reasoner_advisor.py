@@ -143,6 +143,15 @@ def _situation_lines(verdict: dict[str, Any], verdict_block: dict[str, Any]) -> 
         if sit.get("needs_clarification"):
             hinges = _clean(sit.get("hinges_on"), 120) or "the setting"
             lines.append(f"  - this read HINGES on {hinges} — do not commit past what is known")
+    elif sit.get("needs_clarification"):
+        # NO OCCASION STATED (photo 7 / P1). The fit judgement is correctly withheld above — but the
+        # FACT that nobody said where he is going is itself worth handing over, and it used to be
+        # trapped inside the `if subject_occasion:` branch. Without it coaching sees a read with no
+        # occasion line at all, and cannot tell "no room was named" from "the room section came back
+        # empty" — which is the difference between asking one short question and inventing an answer.
+        hinges = _clean(sit.get("hinges_on"), 120) or "where he's going"
+        lines.append(f"  - NOBODY HAS SAID {hinges.upper()} — the garments are read, the room is not")
+        lines.append("  - do NOT tell him it works for where he is headed; nobody has established that")
     belongs = _clean(verdict_block.get("occasion_read"), _LINE_CAP)
     if belongs:
         lines.append(f"  - where this outfit belongs, descriptively: {belongs}")
@@ -215,6 +224,19 @@ def _taste_lines(verdict: dict[str, Any]) -> list[str]:
     fixes = (
         [f for f in fixes if isinstance(f, dict) and _clean(f.get("fix"), _FIX_CAP)] if isinstance(fixes, list) else []
     )
+    # C2: ON A HARD OCCASION MISMATCH, THE GARMENT FIXES DO NOT TRAVEL. Suppressing them in the
+    # narrator's candidate list alone is not a fix — this block is the OTHER road into the same
+    # prompt, and it carries them under a heading that says "voice ONE". At a funeral that is how
+    # "tuck the shirt in" gets said over "this is not right for where you're going".
+    #
+    # Same branch as the narrator's, deliberately: `no` requires occasion_fit `off`, a hard
+    # non-bridgeable mismatch. An `almost` keeps its fixes, because there the fix is a real answer.
+    if fixes and _floor_dispositive(verdict):
+        lines.append(
+            "  - the garment fixes are WITHHELD: this is a hard occasion mismatch, and a small "
+            "adjustment offered here would tell him the outfit is nearly right when it is not"
+        )
+        fixes = []
     if fixes:
         lines.append("  - fixes, RANKED by the brain (voice ONE):")
         lines.extend(_fix_line(f, i) for i, f in enumerate(fixes[:_MAX_FIXES], start=1))
@@ -227,6 +249,49 @@ def _taste_lines(verdict: dict[str, Any]) -> list[str]:
         if intent:
             lines.append(f"  - open question worth asking rather than assuming: {intent}")
     return lines
+
+
+def _floor_dispositive(verdict: dict[str, Any]) -> bool:
+    """C2: is this a `no` driven by the ROOM rather than by the garments?
+
+    Read from the artifact rather than passed in, so this block and the narrator's candidate list
+    branch on the same condition computed from the same source. They are two roads into one coaching
+    prompt, and a fix applied to only one of them is not a fix — it is a fix plus a way around it.
+    """
+    disposition = ((verdict.get("derived") or {}).get("disposition") or "").strip().lower()
+    sit = verdict.get("situation_block")
+    fit = (sit or {}).get("occasion_fit", "") if isinstance(sit, dict) else ""
+    return disposition == "no" and _clean(fit, 20).lower() == "off"
+
+
+def _subject_lines(verdict: dict[str, Any]) -> list[str]:
+    """P9 (2026-08-12): SAY WHEN THE FRAME HELD MORE THAN ONE OUTFIT.
+
+    Photo 9 of the audit has two people. OBSERVATION read one, THE READ the other, and coaching
+    blended them into a composite of neither. The perception stage now PICKS, and picking silently
+    would trade a blended answer for a confident answer about possibly the wrong person — which is
+    the same failure with better manners.
+
+    So the choice is handed to coaching, which is the only layer that can resolve it: it can ask.
+    Marcus's ruling at D3 is overview-both-then-ask, and the ask is worth one turn because getting
+    it wrong means every later turn coaches somebody who is not there.
+    """
+    perception = verdict.get("perception")
+    subjects = (perception or {}).get("subjects") if isinstance(perception, dict) else None
+    if not isinstance(subjects, dict):
+        return []
+    try:
+        count = int(subjects.get("count", 1))
+    except (TypeError, ValueError):
+        return []
+    if count < 2:
+        return []
+    reading = _clean(subjects.get("reading"), 160) or "the most prominent one"
+    return [
+        f"  - THERE ARE {count} PEOPLE IN THIS PHOTO. The read above is about {reading} ONLY.",
+        "  - Say briefly that you can see more than one look, then ASK which one is his before "
+        "committing. Do not coach both, and do not silently assume.",
+    ]
 
 
 def render_advisor_block(verdict: dict[str, Any] | None) -> str:
@@ -243,6 +308,13 @@ def render_advisor_block(verdict: dict[str, Any] | None) -> str:
     verdict_block = verdict_block if isinstance(verdict_block, dict) else {}
 
     sections: list[str] = []
+
+    # FIRST, because it changes what every section below is ABOUT. A reader who takes the mechanical
+    # read as a description of "the person in the photo" and only then learns there were two has
+    # already formed the wrong sentence.
+    subject_lines = _subject_lines(verdict)
+    if subject_lines:
+        sections.append("WHO THIS READ IS ABOUT:\n" + "\n".join(subject_lines))
 
     mechanical: list[str] = []
     inner = verdict_block.get("verdict")

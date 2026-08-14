@@ -367,8 +367,24 @@ def _build_fork_rating_user_msg(
     # WHAT IS NOT CHANGED: `handed_fix` above still drives the ENGAGEMENT GUARDS below (an
     # almost/no with nothing to hand still falls back to prod). Only the RENDERING changes — the
     # guards keep their old input so the fork's engagement rate cannot move as a side effect.
+    # C2 (2026-08-12): ON A HARD OCCASION MISMATCH THE GARMENT MOVES COME OFF THE LIST ENTIRELY.
+    #
+    # THE DEFECT, in the founders' words. Photo 8, a funeral, jacket and cargos. She said: "This is
+    # almost there — tuck the shirt into the trousers before the jacket goes back on." Marcus: "it
+    # should just say this is not appropriate for a funeral service, period."
+    #
+    # Round 3 made the garment move and the occasion move PEERS, which is right when both are
+    # plausible answers. On a `no` they are not peers. A micro-fix offered beside "this is wrong for
+    # where you're going" tells him the outfit is nearly there, which is the opposite of the message,
+    # and CHOOSE_RULE will happily pick the concrete tuck over the uncomfortable truth.
+    #
+    # NARROW ON PURPOSE: disposition `no` only, and `no` requires occasion_fit `off` — a hard,
+    # non-bridgeable mismatch, which after the floor work means a room with a CODE. An `almost`
+    # keeps both moves, because there the fix genuinely is the answer.
+    floor_dispositive = disposition == "no" and occasion_driven
+
     candidate_moves: list[str] = []
-    if fixes:
+    if fixes and not floor_dispositive:
         for f in fixes[:2]:
             if isinstance(f, dict) and (f.get("fix") or "").strip():
                 candidate_moves.append(f"the garment move: {(f.get('fix') or '').strip()[:200]}")
@@ -376,9 +392,21 @@ def _build_fork_rating_user_msg(
         candidate_moves.append(f"the occasion move (what makes it work for where he is going): {bridge[:200]}")
 
     # LEVEL IN WORDS from the three ruled branches (#394 §6). No number, ever.
+    #
+    # THE `almost` LINE HANDED HER A CATCHPHRASE (2026-08-12). Measured on the voice matrix: "Almost
+    # there" opened 7 of 32 spoken lines — by far the most common opener, and a direct violation of
+    # voice spec 1C.1 ("never start two consecutive responses the same way"). "CLOSE — it works, but
+    # one thing needs fixing" reads as a script even though the line above it says to use her own
+    # words, because a short stock phrase sitting at the front of the instruction is the easiest
+    # thing in the block to copy.
+    #
+    # So the level is stated as a JUDGEMENT to convey rather than as a phrase to open with, and the
+    # opener rule is named where the temptation is.
     level_map = {
         "no": "NOT RIGHT for where he's headed — the occasion floor fails. Be direct, not harsh.",
-        "almost": "CLOSE — it works, but one thing needs fixing.",
+        "almost": "it works and ONE thing needs fixing. Convey that however it lands naturally — do "
+        "NOT open with a stock phrase like 'almost there', which is the tic this instruction keeps "
+        "producing. Start with the garment, the fix, or the room.",
         "yes": "THIS WORKS — agree, and lead by naming what's carrying it.",
     }
     level_line = f"- The level to convey (say it in YOUR words, NEVER a number): {level_map[disposition]}"
@@ -422,7 +450,26 @@ def _build_fork_rating_user_msg(
         if occasion_driven and not handed_fix and not what_clashes:
             return None  # F5 (fable): occasion-driven no/almost with NOTHING to voice (blank bridge AND
             # blank clashes) is malformed -> prod fallback, not "be direct" with zero content to fabricate from
-        if handed_fix:
+        if floor_dispositive and not (bridge or what_clashes):
+            # SAME POSTURE AS THE F5 GUARD ABOVE, which cannot reach this case: that one requires
+            # `not handed_fix`, and here a garment fix exists but has just been suppressed. Without
+            # this, a `no` with an empty bridge AND an empty clash would produce "be direct about
+            # the occasion" with no occasion content to be direct about — an instruction to
+            # fabricate. Prod fallback instead.
+            return None
+        if floor_dispositive:
+            # C2. The occasion is the whole answer here, so it is the only thing on offer. `bridge`
+            # when there is one (what would actually make it work), the clash when there is not.
+            # NOT handed_fix — that is the tuck-your-shirt-in line, and offering it beside a `no`
+            # is what told him a funeral outfit was "almost there".
+            move = bridge or what_clashes
+            fix_line = (
+                f"- The OCCASION is the issue and it is not close: {move[:200]}. Say THAT, first and "
+                "plainly. Do NOT offer a small adjustment — no tuck, no swap, no accessory. A "
+                "micro-fix here tells him the outfit is nearly right when it is not, and that is the "
+                "opposite of what he needs to hear. Be direct and kind; he still has to get dressed."
+            )
+        elif handed_fix:
             # DEFAULT, not instruction. Behaviour sim (ADVISOR_PREDICTION axis 1): phrased as the fix
             # to voice, this line sits above the read and outranks it — asked "am I warm enough", she
             # voiced the hem fix and never touched the layering read that answered the question. The
@@ -1494,9 +1541,20 @@ class RatingHandlersMixin:
                 coaching_context=coaching_ctx,
             )
             hinges = (sit.get("hinges_on") or "the setting").strip()
+            # TWO SHAPES OF NOT-KNOWING, and they do not take the same sentence. A STATED but
+            # ambiguous occasion depends on something — "a night out" is fine at a beach bar and
+            # short at an upscale lounge. An UNSTATED one has no occasion to interpolate at all, and
+            # the original phrasing would render "whether it fits '' DEPENDS on where he's going",
+            # which is the template showing through. Photo 7 / P1 is the unstated case, and since
+            # the reasoner now flags it (see _no_occasion_situation) it is also the common one.
+            depends = (
+                f"whether it fits '{occasion}' DEPENDS on {hinges}"
+                if occasion_known and occasion
+                else f"he has NOT said {hinges}, so there is no room to judge it against yet"
+            )
             gate_prompt = (
                 f'User said: "{user_input[:400]}"\n'
-                f"The outfit is genuinely good, but whether it fits '{occasion}' DEPENDS on {hinges}. "
+                f"The outfit is genuinely good, but {depends}. "
                 "Give a SHORT warm positive about the outfit (under 12 words), then ask this ONE "
                 f'clarifying question in your own voice: "{clarifying_q}". Do NOT give a verdict, a '
                 "level, or a score yet — the real read comes after they answer. 2 sentences max, "

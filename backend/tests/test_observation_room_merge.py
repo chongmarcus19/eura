@@ -170,7 +170,15 @@ def test_one_response_splits_into_both_blocks(monkeypatch):
     # The cost is recorded ONCE, on the phase that owns the call, and says where it went.
     assert run.phase == "perception" and run.latency_ms == 1234
     assert run.merged_into == "observation+room"
-    assert run.prompt_version == "obsroom-1"  # the version discriminator for pre/post-merge rows
+    # THE DISCRIMINATOR IS STAMPED — read from config, never hardcoded. The whole point of this
+    # field is that a prompt change bumps it, so a test asserting one literal value fails on exactly
+    # the event it exists to record. It did: rule 4b took it to obsroom-2. The other literals in
+    # this file are fixtures fed IN, which is a different thing — this is the one place it is an
+    # OUTPUT, and an output should be checked against its source of truth.
+    from services.reasoner.config import OBSERVATION_ROOM_PROMPT_VERSION
+
+    assert run.prompt_version == OBSERVATION_ROOM_PROMPT_VERSION
+    assert run.prompt_version.startswith("obsroom-"), "the merged call must stamp its own version family"
 
 
 def test_a_missing_room_half_defaults_to_on_and_never_vetoes(monkeypatch):

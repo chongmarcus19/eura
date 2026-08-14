@@ -182,6 +182,68 @@ def check_body_rule(art: dict[str, Any]) -> list[str]:
     return [f"possible body reference (review): {h}" for h in hits]
 
 
+# Head nouns only, and a short list on purpose: every entry is a garment OBSERVATION would have had
+# to record if it were in the photo. Adjectives and materials are deliberately absent — THE READ is
+# allowed to say "tweed" about something the garment list calls a sport coat.
+_GARMENT_NOUNS = re.compile(
+    r"\b(blazer|sport coat|suit|tuxedo|jacket|coat|parka|puffer|hoodie|sweater|cardigan|"
+    r"shirt|button-?up|tee|t-shirt|polo|henley|tank|vest|waistcoat|"
+    r"trousers|pants|jeans|chinos|cargos|shorts|skirt|dress|jumpsuit|"
+    r"boots|sneakers|trainers|loafers|brogues|oxfords|derbies|heels|sandals|flip-?flops|"
+    r"tie|scarf|belt|watch|hat|cap|beanie|socks)\b",
+    re.I,
+)
+
+
+def check_observation_read_agreement(art: dict[str, Any]) -> list[str]:
+    """(7) A3 — DOES THE READ TALK ABOUT THE CLOTHES OBSERVATION RECORDED?
+
+    Finding F2 of the 2026-08-12 review: OBSERVATION described a navy button-up with black cargos
+    while THE READ described a tweed sport coat, a repp tie and brogues. Two stages, one photo, two
+    different outfits. It was filed as vision drift; the cause was that the frame held TWO PEOPLE and
+    no contract said which one either stage was reading.
+
+    IT WAS CAUGHT BY EYE, and that is the part worth fixing. The audit's scorer compared each stage
+    against ITSELF across scenarios, so two stages confidently describing different outfits scored as
+    two admirably stable stages. Nothing compared them to EACH OTHER — the one comparison that finds
+    this — so the founders had to notice it in a meeting.
+
+    DELIBERATELY WEAK, AND IT REPORTS RATHER THAN FAILS. THE READ legitimately uses words OBSERVATION
+    never wrote: it sees the image directly (VERDICT_SEES_IMAGE), names materials and silhouettes,
+    and is supposed to say things a garment list does not. So this flags only a HEAD NOUN appearing
+    in a break or in whats_carrying_it that is nowhere in OBSERVATION's descriptions, roles or
+    colours. A strict version would cry wolf every run and be switched off inside a week.
+
+    Now that P9 exists it doubles as the multi-person detector: subjects.count > 1 on the same
+    artifact turns a curiosity into a diagnosis, which is the line it appends.
+    """
+    perception, vb = art.get("perception"), art.get("verdict_block")
+    if not isinstance(perception, dict) or not isinstance(vb, dict):
+        return []
+    seen = " ".join(
+        f"{g.get('description', '')} {g.get('role', '')} {' '.join(g.get('colors') or [])} {g.get('colorway', '')}"
+        for g in (perception.get("garments") or [])
+        if isinstance(g, dict)
+    ).lower()
+    if not seen.strip():
+        return []
+
+    claimed: list[tuple[str, str]] = [("whats_carrying_it", str(vb.get("whats_carrying_it") or ""))]
+    claimed += [
+        (f"break:{b.get('id')}", str(b.get("what") or "")) for b in (vb.get("breaks") or []) if isinstance(b, dict)
+    ]
+
+    out: list[str] = []
+    for where, text in claimed:
+        for noun in _GARMENT_NOUNS.findall(text.lower()):
+            if noun not in seen and noun.rstrip("s") not in seen and f"{noun}s" not in seen:
+                out.append(f"{where} names '{noun}', which OBSERVATION never recorded")
+    subjects = perception.get("subjects")
+    if out and isinstance(subjects, dict) and (subjects.get("count") or 1) > 1:
+        out.append(f"...and this frame holds {subjects.get('count')} people — very likely a SUBJECT mismatch")
+    return out
+
+
 TIER1_CHECKS = {
     "schema": check_schema_validity,
     "diet": check_diet,
@@ -189,6 +251,7 @@ TIER1_CHECKS = {
     "phase_runs": check_phase_runs,
     "density": check_density,
     "body_rule": check_body_rule,
+    "observation_read_agreement": check_observation_read_agreement,
 }
 
 

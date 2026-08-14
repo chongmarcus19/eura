@@ -5,6 +5,8 @@ Two views, both read the JSONB artifact straight out of the table:
   --view labels : the §7 label-schema mapping — every artifact rendered as the 10 founder-label
                   columns, so each labeled photo is a scored pair on day one. This is the primary
                   v1 deliverable; Step 4 joins the founder labels and scores.
+  --view narration : A3/059 — of the reads a turn TRIED to voice, how many landed. The column has
+                  had a wirer and an index since #616/#618 and no reader until now.
   --view ab     : the multi-profile A/B slice — one outfit (session_id, turn_index) across its N
                   runs/profiles, with disposition + top fix as SEPARATE columns. Falls out of
                   reading the artifact for free (build the harness first and you build a prose
@@ -135,9 +137,50 @@ def _emit(rows: list[dict[str, Any]], fmt: str, out: str | None) -> None:
         print(text)
 
 
+def narration_view(artifacts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """WAS THE READ EVER SPOKEN? — migration 059's own stated query, finally implemented.
+
+    059 added read_narrated, persistence.mark_read_narrated wires it from five call sites, and a
+    partial index exists for exactly this question: "of the reads we computed, how many were ever
+    spoken?" Nothing read it. A column with a wirer, an index and no reader is a measurement nobody
+    is taking — and it is the number that says whether the reasoner reaches users at all. A pipeline
+    that computes a considered read and never voices it looks identical, in every other metric, to
+    one that works.
+
+    THE THREE STATES ARE REPORTED SEPARATELY, because #618 ruled they must not be collapsed:
+      True  — voiced to the user as the rating.
+      False — a turn TRIED and it did not land (narration failed, photo superseded, fork declined).
+      None  — nobody ever asked; no compatible turn came. This is the common case, and folding it
+              into False would make the True/False ratio a statement about a biased subset.
+
+    So the rate is True / (True + False): of the turns that tried, how many landed. The None count
+    is reported beside it as context, never inside it.
+    """
+    rows = [
+        {
+            "artifact_id": a.get("artifact_id"),
+            "created_ts": a.get("created_ts"),
+            "user_id": a.get("user_id"),
+            "endpoint": a.get("endpoint"),
+            "disposition": (a.get("derived") or {}).get("disposition"),
+            "read_narrated": a.get("read_narrated"),
+            "schema_version": a.get("schema_version"),
+        }
+        for a in artifacts
+    ]
+    tried = [r for r in rows if r["read_narrated"] is not None]
+    landed = [r for r in tried if r["read_narrated"] is True]
+    rate = f"{len(landed)}/{len(tried)}" if tried else "0/0"
+    print(
+        f"# read_narrated: {rate} of the reads a turn TRIED to voice actually landed "
+        f"({len(rows) - len(tried)} more were never asked for)"
+    )
+    return rows
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="Read persisted VerdictArtifacts (never parses prose).")
-    p.add_argument("--view", choices=["labels", "ab"], default="labels")
+    p.add_argument("--view", choices=["labels", "ab", "narration"], default="labels")
     p.add_argument("--endpoint", default=None, help="filter: outfit_photo | taste_fit")
     p.add_argument("--session-id", default=None)
     p.add_argument("--prompt-version", default=None)
@@ -164,6 +207,8 @@ def main() -> int:
     )
     if args.view == "labels":
         rows = [label_view(a) for a in artifacts]
+    elif args.view == "narration":
+        rows = narration_view(artifacts)
     else:
         rows = ab_slice(artifacts)
     _emit(rows, args.format, args.out)

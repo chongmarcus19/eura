@@ -349,3 +349,7 @@ backend/data/reddit_source/
 
 # Per-turn evaluation log — local working notes, regenerated on every run
 backend/evals/reasoner/coach_one_log.jsonl
+
+# One-time audit capture sets — 98MB of photos and per-run eval JSON do not belong in git.
+backend/data/audit_photos/
+backend/data/Eura Visual QA (pipeline)/

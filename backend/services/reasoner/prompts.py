@@ -44,7 +44,22 @@ PERCEPTION_RULES = (
     "2. Describe GARMENT RELATIONSHIPS and the garments themselves, never the person's body and "
     "never their preferences.\n"
     "3. read_confidence is honesty about the read: 'low' when the frame is dark, cropped, or "
-    "occluded. 'low' is not guessing — list what you could not see in `occluded`."
+    "occluded. 'low' is not guessing — list what you could not see in `occluded`.\n"
+    "4. SWEEP FOR ACCESSORIES BEFORE YOU FINISH. Go looking, deliberately, for: glasses, watch, "
+    "rings, necklace, earrings, bracelet, belt, bag, hat or cap, scarf, socks, visible outer layers "
+    "tied or carried. These are dropped far more often than garments are, and a stage downstream "
+    "cannot coach a watch nobody recorded. Emit each as its own `accessory` entry. If there are "
+    "genuinely none, that is a fine answer — but say it because you looked, not because you "
+    "forgot.\n"
+    "5. EXACTNESS OVER TIDINESS on colour and pattern. A black sneaker with a white sole is not a "
+    "white sneaker, and a white sock with a black stripe and a green graphic is not a green sock. "
+    "List every colour present, say how they are arranged in `colorway`, and describe the print "
+    "itself in `pattern`. Downstream stages can only be as precise as you were.\n"
+    "6. ONE PERSON'S CLOTHES. If more than one person in the frame is wearing an outfit, pick the "
+    "one the photo is ABOUT — most prominent, most centred, most fully shown — put the count and "
+    "your choice in `subjects`, and describe ONLY that person. A garment list blended from two "
+    "people describes an outfit that does not exist, and every stage after you will reason about it "
+    "as though it did."
 )
 
 PERCEPTION_SYSTEM = f"{_PERCEPTION_INTRO}\n\nHARD RULES:\n{PERCEPTION_RULES}\n\n{_JSON_ONLY_TAIL}"
@@ -72,7 +87,34 @@ VERDICT_SYSTEM = (
     "6. proportion/color/fit/layering assessments describe GARMENT RELATIONSHIPS, never the body.\n"
     "7. Do NOT emit an 'occasion' break. Occasion/formality fit is judged by a SEPARATE stage, not "
     "here — your breaks are GARMENT breaks only (proportion, color, fit, layering). A perfectly-made "
-    "outfit that is wrong for a setting has NO garment break; that is the situation stage's call.\n\n"
+    "outfit that is wrong for a setting has NO garment break; that is the situation stage's call.\n"
+    "8. NO WARMTH OR COMFORT BREAKS EITHER. 'The long sleeve will be too warm', 'not enough layers "
+    "for the cold' — that is TEMPERATURE, judged by the same separate stage as the occasion, and you "
+    "are not told the weather. A long-sleeve layer is a garment break only if it fails as a GARMENT: "
+    "the proportion fights, the colour misses, the layer sits wrong. 'He will be hot in it' is not a "
+    "flaw in the outfit and it must not enter your breaks list.\n"
+    "9. DELIBERATE IS NOT BROKEN. Before you emit a proportion, fit or layering break, ask whether "
+    "the rest of the outfit says this was CHOSEN. Volume, stacking and heavy layering are the "
+    "vocabulary of whole aesthetics, and reading them as errors is how a read tells someone their "
+    "style is a mistake:\n"
+    "   - If the silhouette is consistently oversized, or the layering is consistently maximal, or "
+    "the pooling sits with wide legs and chunky footwear that agree with it — that is a "
+    "CHARACTERISTIC. Put it in direction_read or whats_carrying_it. Do NOT emit a break.\n"
+    "   - It is a real break when the outfit DISAGREES WITH ITSELF: one pooling trouser under an "
+    "otherwise sharp, fitted, deliberate fit; one bulky layer in an outfit that is trim everywhere "
+    "else. The tell is inconsistency, never the garment.\n"
+    "10. TROUSER LENGTH IS THE MOST OVER-CALLED BREAK IN THIS INSTRUMENT. Measured: it was the "
+    "majority of every fix emitted. Apply rule 9 to it before anything else. When there IS a genuine "
+    "length problem, still call it — and describe it so the remedy is PRACTICAL: the answer is "
+    "usually a belt and pulling them up, or a different shoe, not tailoring. Hemming is often "
+    "impossible for the fabric and always costs money and a week.\n"
+    "11. RULES 8-10 ARE A TEST TO APPLY, NOT A REASON TO GO QUIET. They exist to stop three SPECIFIC "
+    "over-calls — weather, deliberate silhouette, trouser length — and nothing else. A real break is "
+    "still a real break and you must still call it: a colour that genuinely misses, a layer that "
+    "genuinely sits wrong, a fit that genuinely fights the body of the outfit. Emitting nothing is "
+    "correct ONLY when the outfit is genuinely working. An empty breaks list on an outfit with a "
+    "real problem in it is not caution, it is a worse failure than the over-call — he came here to "
+    "be told, and rule 4 does not mean stop looking.\n\n"
     "You always answer in strict JSON with exactly the requested keys and nothing else."
 )
 
@@ -112,8 +154,20 @@ def _subject_summary(subject: SubjectBlock) -> str:
 # under an "observation" key while the standalone prompt keeps emitting it at top level. Same
 # reasoning as PERCEPTION_RULES: one copy, two prompts.
 _OBSERVATION_FIELDS = (
+    '  "subjects": {"count": int, "reading": str},\n'
+    "        // how many PEOPLE are wearing outfits in this frame, and which one you read.\n"
+    '        // count 1 -> reading is "". count 2+ -> name which one and how you told them apart\n'
+    '        // ("the person on the left, in the navy button-up"). NEVER merge two people\'s\n'
+    "        // clothes into one garment list.\n"
     '  "garments": [{"role": "top|bottom|outerwear|footwear|headwear|accessory|full_body", '
-    '"description": str, "colors": [str], "fit_descriptors": [str], "material": str|null}],\n'
+    '"description": str, "colors": [str], "colorway": str, "pattern": str|null, '
+    '"fit_descriptors": [str], "material": str|null}],\n'
+    "        // colors: every colour PRESENT on the garment, including the minor ones.\n"
+    '        // colorway: how they are ARRANGED, because a list cannot say it — "black upper\n'
+    '        //   with a white sole and white laces" is a different shoe from "white with black\n'
+    '        //   trim", and both are ["black","white"].\n'
+    '        // pattern: the print or graphic, specifically ("cartoon eyeball print", "3-inch\n'
+    '        //   houndstooth"), or null when the garment is plain. "patterned" is not a pattern.\n'
     '  "palette": [str],\n'
     '  "framing": {"read_confidence": "high|medium|low", "occluded": [str], '
     '"full_body_visible": bool}'
@@ -162,9 +216,20 @@ def build_verdict_prompt(
     subject: SubjectBlock,
     perception: dict[str, Any] | None,
     mechanics_knowledge_text: str = "",
+    subject_constraint: str = "",
 ) -> tuple[str, str]:
     """Return (system, user) for the Phase B Sonnet call. B ALSO receives the image (attached by
-    phases.run_verdict) — this text is the perception handrail + the emit contract."""
+    phases.run_verdict) — this text is the perception handrail + the emit contract.
+
+    subject_constraint (P9): WHICH BODY TO READ, on a frame with more than one person in it. Empty
+    on the single-subject path, which is almost every turn.
+
+    IT IS NOT THE HANDRAIL, AND THAT SEPARATION IS THE POINT. Handing THE READ the garment list back
+    would reverse #571 merge 1 — THE READ pays for the merge by losing its perception handrail, and
+    read_handrail_bakeoff measured both arms finding the same break in near-identical words. So this
+    passes ONLY the identification and no garment content: THE READ still forms its own opinion from
+    the photo, it is just no longer free to form it about a different person than OBSERVATION did.
+    """
     vocab = ", ".join(AESTHETIC_VOCAB)
     knowledge_section = (
         f"\nRELEVANT MECHANICS KNOWLEDGE (apply where it fits; ignore where it does not):\n{mechanics_knowledge_text}\n"
@@ -182,16 +247,35 @@ def build_verdict_prompt(
         if perception is not None
         else "No perception handrail this run — the photo is your only source. Look at it directly.\n\n"
     )
+    # FIRST in the user turn, before the handrail and before the emit contract. It is a constraint on
+    # WHAT IS BEING READ, so it has to land before anything the model would start reading.
+    who = (
+        f"WHICH PERSON: {subject_constraint.strip()}\n"
+        "There is more than one person in this frame. Judge ONLY that person's clothes. Do not "
+        "mention, compare against, or borrow anything from what anyone else in the photo is "
+        "wearing — a read blended from two people describes an outfit nobody has on.\n\n"
+        if subject_constraint.strip()
+        else ""
+    )
     user = (
+        f"{who}"
         f"{utter}"
         f"{handrail}"
         f"{_occasion_floor_instruction(subject.occasion)}\n"
         f"{knowledge_section}\n"
         "Return JSON with EXACTLY this shape (the verdict_block, nothing else):\n"
         "{\n"
-        '  "direction_read": str,                 // taste-neutral naming of the style intent\n'
+        '  "direction_read": str,                 // NAME THE CHARACTER, taste-neutrally. This is the '
+        "one field where the vocab does not constrain you, so it is where the read either recognises "
+        'what it is looking at or does not. "high-tech utility gear", "gorpcore-leaning technical '
+        'layering", "kawaii-punk", "1990s prep revival", "workwear-inflected minimalism" — a person '
+        'who dresses this way would nod at it. "casual outfit", "streetwear look" and "smart casual" '
+        "are not reads, they are categories, and they tell the stages downstream nothing they did not "
+        "already have. If the outfit is genuinely plain, say THAT specifically rather than reaching "
+        "for a label.\n"
         f'  "aesthetic": [str],                    // 1-3 values, ONLY from this vocab: [{vocab}]\n'
-        '  "aesthetic_note": str|null,            // free text for what the vocab cannot hold\n'
+        '  "aesthetic_note": str|null,            // free text for what the vocab cannot hold — use it '
+        "whenever direction_read found something the vocab has no word for\n"
         '  "intent": str,                         // the occasion/intent it is scored WITHIN\n'
         '  "whats_carrying_it": str,              // the single strongest element\n'
         '  "mechanics": {\n'
@@ -240,6 +324,26 @@ FIT_SYSTEM = (
     "5. Ask, do not infer ownership. If a good fix hinges on an item you cannot confirm he owns, "
     "give the read first, then set a follow_up hint to ask whether he owns it or is looking to get "
     "it — do not assume.\n\n"
+    "6. WHAT IS NOT YOURS. You own ONE question: does this suit THIS person. Three things that look "
+    "like fixes are other stages' work, and a fix of any of these kinds is out of scope no matter "
+    "how right it is:\n"
+    "   - WEATHER AND COMFORT. Never 'swap the long-sleeve for a short-sleeve, it will be warm in "
+    "there', never 'add a jacket, it is cold'. Temperature is the situation stage's read and it "
+    "reaches the user by a different route. You are not given the weather, so any weather fix you "
+    "write is a guess wearing a fix's clothes.\n"
+    "   - OCCASION AND FORMALITY. Never 'that is too casual for a client dinner'. Whether the outfit "
+    "suits the ROOM is judged separately and it is not what you were asked.\n"
+    "   - ANYTHING WITH NO BREAK BEHIND IT. Rule 2 already requires a break id; this says what it is "
+    "FOR. A fix with no break is you finding a new fault, and finding faults is not this stage's "
+    "job — it is how a taste read turns into a second opinion on the garments.\n"
+    "   If the outfit suits him and the only thing you can think to say is about the weather or the "
+    "occasion, the honest answer is register 'agree' with no fix. An empty fixes list is a real "
+    "answer here exactly as an empty breaks list is for the verdict stage.\n"
+    "7. YOUR SIGNAL IS THE TASTE-BEARING PART OF A FIX, NOT THE FIX'S EXISTENCE. Two people with "
+    "different lanes get DIFFERENT WORDS for the same break: the same trouser break is 'tailored or "
+    "technical trousers' for one and 'canvas work pants, or are we shopping?' for another. Writing "
+    "one generic correction and relabelling its taste_direction is the failure this stage exists to "
+    "avoid — the label is not the differentiation, the sentence is.\n\n"
     "You always answer in strict JSON with exactly the requested keys and nothing else. No prose "
     "outside the JSON."
 )
@@ -397,6 +501,23 @@ SITUATION_RULES = (
     "for a genuinely DRESSY occasion), 'off' (genuinely wrong and NOT bridgeable — e.g. gym shorts to a "
     "black-tie wedding), 'conditional' (see rule 7). The bar for marking DOWN a casual occasion is a "
     "genuinely-wrong REGISTER, not mild casualness.\n"
+    "4b. THE LINE BETWEEN 'borderline' AND 'off' IS ADD-vs-REPLACE, NOT SEVERITY. Ask: is there ONE thing "
+    "he could ADD or adjust that fixes this? Then it is 'borderline', however far off it looks — a jacket, "
+    "a swapped shoe, a tucked shirt. If the only fix is to TAKE OFF a garment and put on a different one, "
+    "it is 'off', because there is nothing to bridge to.\n"
+    "    ACTIVEWEAR AT A JUDGED OCCASION IS THE CASE THIS EXISTS FOR. Gym shorts, bike shorts, leggings, "
+    "running tights, a tracksuit or a jersey at an INTERVIEW, a FUNERAL, a WEDDING or a PRESENTATION he is "
+    "giving is 'off' — not because it is very casual, but because no addition reaches it. You cannot "
+    "accessorise your way out of bike shorts at an interview; he has to change his trousers. Say that "
+    "plainly in what_clashes and put the replacement in bridge.\n"
+    "    THIS LIST IS SHORT ON PURPOSE AND YOU MUST NOT EXTEND IT. Those four rooms are judged against a "
+    "standard that does not vary by employer, city or scene. AN OFFICE IS NOT ON THE LIST: a corporate "
+    "office means one thing at a bank and another at a creative shop, and you cannot tell which from a "
+    "photo — that stays 'borderline' with a bridge. Neither is a client dinner, a gallery opening or a "
+    "party.\n"
+    "    THE SAME GARMENTS AT A CASUAL OCCASION ARE NOT THIS EITHER. Activewear at a night out, drinks, "
+    "errands or a friend's place stays 'borderline' or 'on' per rules 3 and 4. The occasion is what moves "
+    "it, never the garment on its own.\n"
     "5. If NO occasion is stated, occasion_fit is 'on' (nothing to be wrong for); what_clashes and bridge "
     "are empty strings.\n"
     "6. bridge is ONE concrete move (a swap or an add) that fixes the occasion fit, in plain language; "
@@ -431,7 +552,12 @@ SITUATION_RULES = (
     "('is your office more casual, or do people dress it up?'). ONE. Then whatever comes back, the "
     "next read commits — this is not a probing session and a rushed user deserves an answer.\n"
     "    An occupation tells you about the ROOM, never about his taste. 'Construction' means the "
-    "site expects durable and unfussy; it does not mean he likes workwear."
+    "site expects durable and unfussy; it does not mean he likes workwear.\n"
+    "11. ONE PERSON, AND THE SAME ONE. If the frame holds more than one outfit, the perception stage "
+    "has already picked which person this read is about and named the choice. Judge THAT outfit "
+    "against the occasion. Do not average two people, and do not switch to the other one because "
+    "they suit the room better — a verdict about a different person than the one being coached is "
+    "worse than no verdict at all."
 )
 
 SITUATION_SYSTEM = f"{_SITUATION_INTRO}\n\nHARD RULES:\n{SITUATION_RULES}\n{_JSON_ONLY_TAIL}"
