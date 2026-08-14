@@ -612,6 +612,27 @@ def resolve_occasion(value: Any, entries: list[dict[str, Any]]) -> tuple[str | N
     return None, True
 
 
+def resolve_occasion(value: Any, entries: list[dict[str, Any]]) -> tuple[str | None, bool]:
+    """Normalize an occasion and fall back to None when this corpus cannot match it.
+
+    Returns `(occasion, was_out_of_vocab)`. The single definition of "which occasion is
+    this turn actually gated on", shared by `select_knowledge` and by any caller that
+    re-derives a score for an already-selected entry.
+
+    Sharing it is the point. `services/reasoner/knowledge.py::_score` recovers the scalar
+    score for entries `select_knowledge` already returned; when the two disagreed about
+    the occasion, every entry fired on an out-of-vocab turn was reported at 0.0 — the
+    selection was right and the number attached to it was wrong, which is worse than
+    either, because those scores are what the reasoner x-ray shows a reader.
+    """
+    norm = _normalize_occasion(value)
+    if norm is None:
+        return None, False
+    if norm in _corpus_occasion_vocab(entries):
+        return norm, False
+    return None, True
+
+
 def _score_entry(
     *,
     entry: dict[str, Any],
