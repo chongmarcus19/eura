@@ -77,6 +77,72 @@ def test_derive_coaching_moment(context, expected_moment):
     assert sel._derive_coaching_moment(context) == expected_moment
 
 
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "I don't want to look like a costume",  # contains "cost"
+        "these boots are worthless to me now",  # contains "worth"
+        "what's a brandy colored knit",  # contains "brand"
+        "the buyout closed last week",  # contains "buy"
+        "he was affordably dressed for once",  # contains "afford"
+    ],
+)
+def test_shopping_keywords_do_not_match_inside_other_words(transcript):
+    """A word that merely CONTAINS a shopping keyword is not a shopping turn.
+
+    These were matched as substrings, so each of these phrasings resolved to `shopping` —
+    which strips `education` and `planning` out of the allowed actionability levels. A
+    misread of the turn's purpose is expensive precisely because the moment gates what she
+    is allowed to reach for.
+    """
+    ctx = {"intent": "general_chat", "transcript": transcript}
+    assert sel._derive_coaching_moment(ctx) == "general"
+
+
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "is this worth buying",
+        "how much did these boots cost",
+        "what brands do you like",
+        "is that too expensive",
+        "I'm thinking of purchasing it",
+    ],
+)
+def test_shopping_keywords_still_match_as_whole_words(transcript):
+    """The other half of the trade: tokenizing must not lose real shopping turns.
+
+    `_tokenize` does not stem, so the inflections are listed on _SHOPPING_KEYWORDS
+    explicitly — "buying", "brands", "cost" have to hit on their own.
+    """
+    ctx = {"intent": "general_chat", "transcript": transcript}
+    assert sel._derive_coaching_moment(ctx) == "shopping"
+
+
+def test_classified_style_intent_outranks_a_shopping_keyword():
+    """A classified intent beats a keyword guess.
+
+    "worth" is a genuine token here, so tokenizing alone does not save this turn — the
+    rule ORDER does. This is a style-education question, and reading it as shopping
+    hard-filtered every `education` entry out of the one turn that needed them.
+    """
+    ctx = {"intent": "fashion_question", "transcript": "what actually makes raw denim worth it"}
+    assert sel._derive_coaching_moment(ctx) == "style_exploration"
+
+
+def test_classified_shopping_intent_still_wins():
+    """The classifier saying "shopping" outright is not a guess, and still ranks first —
+    including over a style intent's vocabulary."""
+    ctx = {"intent": "find_complementary", "transcript": "what goes with this"}
+    assert sel._derive_coaching_moment(ctx) == "shopping"
+
+
+def test_dollar_sign_still_signals_shopping():
+    """ "$" stays a raw containment check — it is a symbol, and the tokenizer drops it."""
+    ctx = {"intent": "general_chat", "transcript": "is this $80 jacket any good"}
+    assert sel._derive_coaching_moment(ctx) == "shopping"
+
+
 def test_camera_lag_scenario_outfit_check_fires_without_camera_active():
     """Critical case from plan §3.4: intent-first rule must classify the first
     vision turn as outfit_check even though camera_active is still False

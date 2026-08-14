@@ -259,19 +259,50 @@ def select_knowledge(
 # ---------------------------------------------------------------------------
 
 # Shopping-keyword indicators on the transcript itself.
+#
+# Matched as TOKENS, not substrings. As substrings these fired on any word that merely
+# contained one of them — measured against real phrasings, "look like a COSTume", "these
+# boots are WORTHless" and "a BRANDy colored knit" all resolved the turn to `shopping`,
+# which strips `education` and `planning` out of the allowed actionability levels. A
+# misread of the turn's purpose is expensive here precisely because the moment gates what
+# she is allowed to reach for.
+#
+# What this does NOT fix: a keyword used in a non-shopping sense is still a real token
+# ("I ORDERED my thoughts", "raw denim WORTH it"). No amount of tokenizing catches those —
+# the rule ordering below does, by letting a classified intent outrank the keyword guess.
+# This list is a fallback for when the classifier gave us nothing to go on, and it is only
+# safe in that role.
+#
+# `_tokenize` does not stem, so inflections are listed explicitly — otherwise tokenizing
+# would just trade the false positives above for false negatives on "buying", "brands",
+# "costs". Listing them beats stemming: the set is small, and a stemmer would reintroduce
+# exactly the fuzzy matching this is removing.
 _SHOPPING_KEYWORDS: frozenset[str] = frozenset(
     {
         "buy",
+        "buying",
+        "buys",
+        "bought",
         "worth",
         "price",
+        "prices",
+        "priced",
+        "pricing",
         "brand",
+        "brands",
         "dollar",
         "dollars",
         "afford",
+        "affordable",
         "purchase",
+        "purchases",
+        "purchasing",
+        "order",
+        "orders",
         "ordering",
         "ordered",
         "cost",
+        "costs",
         "expensive",
     }
 )
@@ -325,12 +356,27 @@ def _derive_coaching_moment(context: dict[str, Any]) -> str:
         return "outfit_check"
 
     transcript = (context.get("transcript") or "").lower()
-    has_shopping_kw = any(kw in transcript for kw in _SHOPPING_KEYWORDS) or "$" in transcript
+    # Token intersection, not substring containment — see the note on _SHOPPING_KEYWORDS.
+    # `_tokenize` is the same tokenizer the entry keywords were built with, so the shopping
+    # heuristic reads the transcript the way the rest of the selector does. The "$" test
+    # stays a raw containment check: it is a symbol, and the tokenizer drops it.
+    has_shopping_kw = bool(_tokenize(transcript) & _SHOPPING_KEYWORDS) or "$" in transcript
 
-    if intent in _SHOPPING_INTENTS or has_shopping_kw:
+    # A classified intent outranks a keyword guess. The keyword test used to be consulted
+    # first, so a single incidental token decided the moment even when the classifier had
+    # already said what the turn was: "what actually makes raw denim WORTH it" is a
+    # style-education question that resolved to `shopping`, which then hard-filtered every
+    # `education` entry out of the very turn that needed them. `worth` is a genuine token
+    # there, so tokenizing alone does not fix it — the ordering does.
+    #
+    # _SHOPPING_INTENTS stays above both: that is the classifier saying "shopping"
+    # outright, not a guess drawn from vocabulary.
+    if intent in _SHOPPING_INTENTS:
         return "shopping"
-    if intent in _STYLE_EXPLORATION_INTENTS and not has_shopping_kw:
+    if intent in _STYLE_EXPLORATION_INTENTS:
         return "style_exploration"
+    if has_shopping_kw:
+        return "shopping"
     return "general"
 
 
