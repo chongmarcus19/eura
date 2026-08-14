@@ -178,13 +178,24 @@ def test_surface_hard_filter():
     assert [e["rule"] for e in selected] == ["shoe_x"]
 
 
-def test_occasion_condition_filter():
-    """Directive with conditions.occasion is filtered when context occasion mismatches."""
-    entries = [
+def _occasion_corpus():
+    """Three pants directives: one gated to `formal`, one to `casual`, one wildcard.
+
+    Carries BOTH specific occasions so the corpus vocabulary is {formal, casual} — which
+    is what makes an in-vocab mismatch distinguishable from an out-of-vocab one.
+    """
+    return [
         _entry(
             rule="formal_pants",
             guidance="Wear formal pants here.",
             conditions={"occasion": ["formal"]},
+            coaching_surface=["clothing"],
+            actionability_level="mirror_fix",
+        ),
+        _entry(
+            rule="casual_pants",
+            guidance="Wear casual pants here.",
+            conditions={"occasion": ["casual"]},
             coaching_surface=["clothing"],
             actionability_level="mirror_fix",
         ),
@@ -196,6 +207,17 @@ def test_occasion_condition_filter():
             actionability_level="mirror_fix",
         ),
     ]
+
+
+def test_occasion_condition_filter():
+    """Directive with conditions.occasion is filtered when the context occasion is a
+    mismatch the corpus KNOWS about.
+
+    `casual` is in this corpus's vocabulary, so the hard gate still applies at full
+    strength and formal_pants is dropped. This is the case the gate is for — it is the
+    out-of-vocab case (below) that softens, not this one.
+    """
+    entries = _occasion_corpus()
     ctx = {
         "transcript": "pants",
         "intent": "rate_outfit",
@@ -204,9 +226,34 @@ def test_occasion_condition_filter():
     }
     # min_relevance=0.0: tests the occasion hard filter, not the IDF score floor.
     selected = select_knowledge(ctx, entries=entries, min_relevance=0.0)
-    assert [e["rule"] for e in selected] == ["any_pants"], (
-        f"formal_pants should be filtered (occasion mismatch); any_pants should remain. Got: {[e['rule'] for e in selected]}"
+    assert sorted(e["rule"] for e in selected) == ["any_pants", "casual_pants"], (
+        f"formal_pants should be filtered (in-vocab occasion mismatch). Got: {[e['rule'] for e in selected]}"
     )
+
+
+def test_out_of_vocab_occasion_degrades_to_no_occasion():
+    """An occasion the corpus has no vocabulary for must degrade to the no-occasion path.
+
+    Before this, gating on a freeform classifier extraction against a fixed entry
+    vocabulary could only subtract: `brunch` matches no entry, so the hard gate dropped
+    every occasion-conditioned directive and the turn got nothing. Now an unmatchable
+    occasion is treated as a cold turn, which is what a turn with no occasion already got.
+    """
+    entries = _occasion_corpus()
+    ctx = {
+        "transcript": "pants",
+        "intent": "rate_outfit",
+        "current_state": "COACHING_CLOTHING",
+        "occasion": "brunch",  # in no entry's conditions.occasion
+    }
+    selected = select_knowledge(ctx, entries=entries, min_relevance=0.0)
+    assert sorted(e["rule"] for e in selected) == ["any_pants", "casual_pants", "formal_pants"], (
+        f"an unmatchable occasion should behave like no occasion at all. Got: {[e['rule'] for e in selected]}"
+    )
+
+    # And that is exactly the no-occasion result — same corpus, occasion omitted entirely.
+    cold = select_knowledge({**ctx, "occasion": None}, entries=entries, min_relevance=0.0)
+    assert sorted(e["rule"] for e in cold) == sorted(e["rule"] for e in selected)
 
 
 # ---------------------------------------------------------------------------

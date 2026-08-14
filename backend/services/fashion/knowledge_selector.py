@@ -161,7 +161,24 @@ def select_knowledge(
     allowed_surfaces = _allowed_coaching_surfaces(context.get("current_state"))
     transcript_keywords = _extract_keywords(context.get("transcript", ""))
 
-    occasion = _normalize(context.get("occasion"))
+    # Occasion soft-fallback (2026-08-13). `fsm.occasion` is a freeform classifier
+    # extraction — intent_classifier's param spec is `occasion: Event type (date, work,
+    # casual, formal, party)`, five examples with no enum and no normalization on the way
+    # here — while the entry side is a fixed 38-token vocabulary. Matched against each
+    # other by exact string, the hard gate in `_score_entry` could only ever SUBTRACT:
+    # measured on the live corpus, a turn with NO occasion sees 142 of 144 occasion-
+    # conditioned directives, a turn WITH one sees at most 103, and for 14 of 25 plausible
+    # classifier outputs (brunch, dinner, gym, party, "night out", ...) it sees ZERO —
+    # successfully extracting what the user is dressing for made the corpus empty.
+    # So: an occasion the corpus has no vocabulary for degrades to the no-occasion path
+    # rather than to nothing. It degrades to None *fully*, which means the Defect #6
+    # event-gate below still applies — an unrecognized occasion is a cold turn, and
+    # meeting_parents still cannot leak onto it. One definition of "no occasion", not two.
+    _raw_occasion = _normalize(context.get("occasion"))
+    occasion = _raw_occasion
+    occasion_out_of_vocab = occasion is not None and occasion not in _corpus_occasion_vocab(entries)
+    if occasion_out_of_vocab:
+        occasion = None
     taste_directions = _user_taste_directions(context.get("taste_identity"))
 
     # IDF weights over the corpus (memoized — computed once, not per turn).
@@ -206,9 +223,15 @@ def select_knowledge(
     try:
         _domains = sorted({str(e.get("domain")) for e in selected if e.get("domain")})
         _rules = [str(e.get("rule", "?")) for e in selected]
+        # `occasion_oov` names the soft-fallback when it fires: the turn carried an
+        # occasion the corpus has no vocabulary for, so it was treated as a cold turn.
+        # A run of these in the logs is the signal that the classifier and the corpus
+        # have drifted apart — which is the failure this fallback makes survivable
+        # rather than silent, not one it fixes.
+        _oov = f" | occasion_oov={_raw_occasion!r}" if occasion_out_of_vocab else ""
         logger.info(
             f"[PIPELINE] stage=knowledge_select | entries={len(selected)} | "
-            f"domains={_domains} | rules={_rules} | "
+            f"domains={_domains} | rules={_rules}{_oov} | "
             f"latency_ms={(time.monotonic() - _t0) * 1000:.0f}"
         )
         _metrics = context.get("_pipeline_metrics") if isinstance(context, dict) else None
@@ -222,6 +245,8 @@ def select_knowledge(
         # advice" and "the entry that would have made it specific was never
         # selected" are different bugs, and only the id list separates them.
         turn_record.note(knowledge_selected=_rules, knowledge_domains=_domains)
+        if occasion_out_of_vocab:
+            turn_record.note(knowledge_occasion_oov=_raw_occasion)
     except Exception:
         pass  # instrumentation must never break the hot path
 
@@ -409,6 +434,40 @@ def _corpus_idf(entries: list[dict[str, Any]]) -> tuple[int, dict[str, float]]:
     idf_map = {kw: max(_IDF_MIN, math.log(n / (1 + c))) for kw, c in df.items()} if n else {}
     _IDF_CACHE[cache_key] = (n, idf_map)
     return n, idf_map
+
+
+# Memoized occasion vocabulary per corpus, same cache idiom (and same rationale) as
+# _IDF_CACHE above: the store hands back the same cached list object every turn, so this
+# computes once at first use, not per turn.
+_OCCASION_VOCAB_CACHE: dict[tuple[int, int], frozenset[str]] = {}
+
+
+def _corpus_occasion_vocab(entries: list[dict[str, Any]]) -> frozenset[str]:
+    """Every occasion token the corpus can actually match, normalized.
+
+    The membership set for the soft-fallback in `select_knowledge`: an extracted occasion
+    outside this set cannot match any entry, so gating on it can only empty the corpus.
+
+    Excludes "any" — that is a wildcard on the entry side, not a vocabulary member. An
+    occasion of literally "any" is therefore treated as out-of-vocab and degrades to None,
+    which is the same outcome by a different route ("any" entries pass either way).
+    """
+    cache_key = (id(entries), len(entries))
+    cached = _OCCASION_VOCAB_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    vocab: set[str] = set()
+    for e in entries:
+        conditions = e.get("conditions")
+        if not isinstance(conditions, dict):
+            continue
+        for token in conditions.get("occasion") or []:
+            norm = _normalize(token)
+            if norm and norm != "any":
+                vocab.add(norm)
+    result = frozenset(vocab)
+    _OCCASION_VOCAB_CACHE[cache_key] = result
+    return result
 
 
 def _score_entry(
