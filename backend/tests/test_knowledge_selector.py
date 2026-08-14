@@ -256,6 +256,74 @@ def test_out_of_vocab_occasion_degrades_to_no_occasion():
     assert sorted(e["rule"] for e in cold) == sorted(e["rule"] for e in selected)
 
 
+@pytest.mark.parametrize(
+    "entry_spelling, context_spelling",
+    [
+        ("smart-casual", "smart casual"),  # corpus hyphenates, classifier spaces
+        ("smart casual", "smart-casual"),  # and the reverse
+        ("smart_casual", "Smart Casual"),  # underscores and casing
+    ],
+)
+def test_occasion_matching_ignores_separators_and_case(entry_spelling, context_spelling):
+    """The two sides of the occasion gate are authored by different hands — a human in
+    entries.jsonl, an LLM with no enum in the classifier — so they disagree on punctuation
+    constantly. On the live corpus that split alone cost the two largest buckets:
+    'smart casual' matched 4 directives where 'smart-casual' matched 103.
+    """
+    entries = [
+        _entry(
+            rule="target_rule",
+            guidance="Wear these pants for the occasion.",
+            conditions={"occasion": [entry_spelling]},
+            coaching_surface=["clothing"],
+            actionability_level="mirror_fix",
+        ),
+    ]
+    ctx = {
+        "transcript": "pants",
+        "intent": "rate_outfit",
+        "current_state": "COACHING_CLOTHING",
+        "occasion": context_spelling,
+    }
+    selected = select_knowledge(ctx, entries=entries, min_relevance=0.0)
+    assert [e["rule"] for e in selected] == ["target_rule"], (
+        f"entry {entry_spelling!r} should match context {context_spelling!r}; separators and case are not meaning"
+    )
+
+
+def test_event_gate_still_fires_after_normalization():
+    """Guard on the easiest part of the normalization change to get wrong.
+
+    `_OCCASION_GATED_EVENTS` is compared against occasion tokens AFTER they are
+    normalized, so it has to be written in normalized form. If it kept the corpus's
+    underscored spelling the subset test would silently never match and every event-gated
+    directive would leak back onto cold turns — the regression Defect #6 exists to stop.
+    """
+    entries = [
+        _entry(
+            rule="meeting_parents_rule",
+            guidance="Dress up the pants for meeting the parents.",
+            conditions={"occasion": ["meeting_parents"]},  # underscored, as the corpus writes it
+            coaching_surface=["clothing"],
+            actionability_level="mirror_fix",
+        ),
+    ]
+    base = {"transcript": "pants", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
+
+    cold = select_knowledge({**base, "occasion": None}, entries=entries, min_relevance=0.0)
+    assert cold == [], "an event-gated directive must not surface on a cold turn"
+
+    # An out-of-vocab occasion is a cold turn too — the soft-fallback must not become a
+    # back door that re-leaks event-gated directives.
+    oov = select_knowledge({**base, "occasion": "brunch"}, entries=entries, min_relevance=0.0)
+    assert oov == [], "out-of-vocab occasion degrades to cold; the event gate still applies"
+
+    # But it must still fire when the event is actually named, in either spelling.
+    for spelling in ("meeting_parents", "meeting parents"):
+        hit = select_knowledge({**base, "occasion": spelling}, entries=entries, min_relevance=0.0)
+        assert [e["rule"] for e in hit] == ["meeting_parents_rule"], f"should fire on {spelling!r}"
+
+
 # ---------------------------------------------------------------------------
 # Scoring + capping
 # ---------------------------------------------------------------------------

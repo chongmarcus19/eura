@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import time
 from typing import Any
 
@@ -174,7 +175,7 @@ def select_knowledge(
     # rather than to nothing. It degrades to None *fully*, which means the Defect #6
     # event-gate below still applies — an unrecognized occasion is a cold turn, and
     # meeting_parents still cannot leak onto it. One definition of "no occasion", not two.
-    _raw_occasion = _normalize(context.get("occasion"))
+    _raw_occasion = _normalize_occasion(context.get("occasion"))
     occasion = _raw_occasion
     occasion_out_of_vocab = occasion is not None and occasion not in _corpus_occasion_vocab(entries)
     if occasion_out_of_vocab:
@@ -462,7 +463,7 @@ def _corpus_occasion_vocab(entries: list[dict[str, Any]]) -> frozenset[str]:
         if not isinstance(conditions, dict):
             continue
         for token in conditions.get("occasion") or []:
-            norm = _normalize(token)
+            norm = _normalize_occasion(token)
             if norm and norm != "any":
                 vocab.add(norm)
     result = frozenset(vocab)
@@ -570,8 +571,21 @@ def _score_entry(
         # "Never raises" contract, treat malformed conditions as absent.
         raw_conditions = entry.get("conditions")
         conditions = raw_conditions if isinstance(raw_conditions, dict) else {}
-        # occasion: must overlap if entry constrains it and context provides it
+        # occasion: must overlap if entry constrains it and context provides it.
+        # Normalized to the same shape as the incoming occasion (separators collapsed,
+        # casefolded) so the two sides stop disagreeing on punctuation — `smart-casual`
+        # here and `smart casual` from the classifier are the same occasion. Per-call for
+        # the same reason the "any"-strip below is: keeps the change scoped to this
+        # function, and it is trivial on the ~277-entry corpus.
         cond_occasions = conditions.get("occasion") or []
+        if isinstance(cond_occasions, list):
+            cond_occasions = [n for n in (_normalize_occasion(o) for o in cond_occasions) if n]
+        # The incoming occasion is normalized here too, not only in `select_knowledge`, so
+        # this function is self-contained: `_score_entry` is called directly by
+        # `services/reasoner/knowledge.py::_score` and by the diagnostic probes, and those
+        # callers pass a raw or differently-normalized occasion. Idempotent on an
+        # already-normalized value, so the `select_knowledge` path pays nothing for it.
+        occasion = _normalize_occasion(occasion)
         # 2026-06-16 Pass 3B guardrail: "any" is a true wildcard ONLY when it is
         # the sole token. Alongside specific occasions (e.g. ["office", "work",
         # "any"]) it's an authoring slip that would blanket-skip the hard gate and
@@ -807,14 +821,19 @@ _SURFACE_MISMATCH_PENALTY: float = 0.6
 # ask "is this a discrete event (a specific situation), not an everyday register?"
 # If yes, add the token here in the same commit — otherwise it will leak onto
 # cold/no-occasion turns exactly the way meeting_parents did.
+# Written in NORMALIZED form (separators collapsed to single spaces) because that is the
+# shape `cond_occasions` is in by the time it is compared here. The corpus authors these
+# with underscores ("meeting_parents"); if this set kept that spelling the subset test
+# below would silently never match and every event-gated directive would start leaking
+# onto cold turns again — the exact regression Defect #6 fixed.
 _OCCASION_GATED_EVENTS: frozenset[str] = frozenset(
     {
-        "meeting_parents",
-        "family_event",
+        "meeting parents",
+        "family event",
         "wedding",
-        "summer_wedding",
-        "garden_party",
-        "outdoor_event",
+        "summer wedding",
+        "garden party",
+        "outdoor event",
     }
 )
 
@@ -834,6 +853,34 @@ def _normalize(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     s = value.strip().lower()
+    return s or None
+
+
+# Separator runs — hyphen, underscore, or whitespace — collapsed to a single space.
+_OCCASION_SEPARATORS = re.compile(r"[-_\s]+")
+
+
+def _normalize_occasion(value: Any) -> str | None:
+    """Match occasions on wording, not punctuation: 'Smart-Casual' == 'smart casual'.
+
+    The context side and the entry side of the occasion gate are authored by different
+    hands — the entry side by a human writing `entries.jsonl`, the context side by an LLM
+    with no enum to conform to — so they disagree on punctuation constantly. Measured on
+    the live corpus, that disagreement alone was costing the two largest buckets:
+    'smart casual' matched 4 directives where 'smart-casual' matched 103, and
+    'business casual' matched 0 where 'business-casual' matched 52.
+
+    Deliberately narrow — separators only, no stemming and no synonym mapping. It closes
+    the punctuation split, which is mechanical and safe; it does NOT try to decide that
+    'brunch' means 'casual'. That is a vocabulary question, and the soft-fallback in
+    `select_knowledge` is what keeps getting it wrong from costing anything.
+
+    Same intent as `services/reasoner/floors.py::_normalise`, kept separate on purpose:
+    that one strips every non-alphanumeric, which is more aggressive than this gate needs.
+    """
+    if not isinstance(value, str):
+        return None
+    s = _OCCASION_SEPARATORS.sub(" ", value.strip().lower()).strip()
     return s or None
 
 
