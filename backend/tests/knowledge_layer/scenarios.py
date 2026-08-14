@@ -188,7 +188,11 @@ ROUND_12_CANONICAL_LIFT_CASES: list[tuple[str, str, str]] = [
 # Empty include list means "no positive constraint" (every level allowed).
 ACTIONABILITY_FILTER_CASES: list[tuple[str, list[str], list[str]]] = [
     ("outfit_check", ["mirror_fix", "planning"], ["education", "cultural_context"]),
-    ("style_exploration", ["education", "cultural_context", "planning"], []),
+    # mirror_fix included: the style_exploration branch only became reachable once
+    # `intent` was threaded to _derive_coaching_moment, and style questions resolved to
+    # `general` (all five levels) before that. Excluding it here would assert that making
+    # the branch reachable should newly suppress concrete fix-it entries.
+    ("style_exploration", ["education", "cultural_context", "planning", "mirror_fix"], []),
     ("shopping", ["shopping", "mirror_fix", "cultural_context"], []),
     ("general", [], []),
 ]

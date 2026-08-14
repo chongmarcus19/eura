@@ -343,7 +343,15 @@ def _allowed_actionability_levels(coaching_moment: str) -> set[str]:
     if coaching_moment == "outfit_check":
         return {"mirror_fix", "planning"}
     if coaching_moment == "style_exploration":
-        return {"education", "cultural_context", "planning"}
+        # `mirror_fix` added when `intent` was first threaded through to
+        # `_derive_coaching_moment`. Until then this branch was unreachable in production,
+        # so every style question resolved to `general` — which allows all five levels.
+        # Making the branch reachable therefore ACTIVATES a hard filter that had never
+        # run, and without mirror_fix here the fix would silently drop concrete
+        # this-is-how-you-fix-it entries off exactly the turns where someone is asking how
+        # something works. The point of threading intent is to turn the domain boost on,
+        # not to narrow what she can reach for.
+        return {"education", "cultural_context", "planning", "mirror_fix"}
     if coaching_moment == "shopping":
         return {"shopping", "mirror_fix", "cultural_context"}
     # general

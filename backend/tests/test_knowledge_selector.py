@@ -97,7 +97,17 @@ def test_camera_lag_scenario_outfit_check_fires_without_camera_active():
 
 def test_allowed_actionability_per_moment():
     assert sel._allowed_actionability_levels("outfit_check") == {"mirror_fix", "planning"}
-    assert sel._allowed_actionability_levels("style_exploration") == {"education", "cultural_context", "planning"}
+    # mirror_fix is in the style_exploration set on purpose: the branch only became
+    # reachable once `intent` was threaded through to _derive_coaching_moment, and every
+    # style question resolved to `general` (all five levels) before that. Without it,
+    # making the branch reachable would newly hard-filter concrete fix-it entries off the
+    # turns where someone is asking how something works.
+    assert sel._allowed_actionability_levels("style_exploration") == {
+        "education",
+        "cultural_context",
+        "planning",
+        "mirror_fix",
+    }
     # cultural_context added to the shopping allowlist intentionally: brand/positioning
     # context ("is X played out?") is useful mid-purchase, not just during style exploration.
     assert sel._allowed_actionability_levels("shopping") == {"shopping", "mirror_fix", "cultural_context"}
@@ -812,7 +822,18 @@ def test_context_gate_drops_context_bleed_on_color_turn():
     )
     # With the gate disabled, low-coverage context entries bleed back — proving
     # the gate (not some other filter) is what removed them.
-    ungated = select_knowledge(ctx, context_min_coverage=0.0)
-    assert any(e.get("type") == "context" for e in ungated), (
+    #
+    # Both halves run with max_entries raised above the default 3. This half is a
+    # mechanism proof — "the ANCHOR GATE is what removes these" — and at the default cap
+    # it silently stops proving that: enough directives clear the floor on this turn to
+    # fill the top 3 on their own, so the context entries are absent because they ranked
+    # 5th, not because the gate caught them. The gated half is raised to match so the two
+    # lists are compared under identical conditions.
+    gated_wide = select_knowledge(ctx, max_entries=10)
+    ungated_wide = select_knowledge(ctx, context_min_coverage=0.0, max_entries=10)
+    assert all(e.get("type") == "directive" for e in gated_wide), (
+        f"context bleed survived the anchor gate: {[(e.get('type'), e.get('rule')) for e in gated_wide]}"
+    )
+    assert any(e.get("type") == "context" for e in ungated_wide), (
         "expected context entries to reappear once the anchor gate is disabled"
     )
