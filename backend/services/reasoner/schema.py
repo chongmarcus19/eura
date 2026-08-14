@@ -24,7 +24,7 @@ ReadConfidence = Literal["high", "medium", "low"]
 MechanicStatus = Literal["working", "minor", "broken"]
 Mechanic = Literal["proportion", "color", "fit", "layering", "occasion"]
 Severity = Literal["minor", "major"]
-Disposition = Literal["yes", "almost", "no"]
+Disposition = Literal["yes", "almost", "no", "probe"]  # +V2: an open question outranks a verdict
 # The SITUATION signal (board #435 §5): occasion-fit is a SEPARATE read from the garment verdict.
 #   on         = right for the stated occasion.
 #   borderline = a good outfit that reads a notch off for the occasion — BRIDGEABLE (-> almost + bridge).
@@ -282,6 +282,11 @@ class Fix:
     source: FixSource
     closet_item: FixClosetItem | None = None
     consequence: str | None = None
+    # T2 — which rung of the remedy ladder this fix sits on: 1 styling move, 2 layer, 3 swap,
+    # 4 tailoring or purchase. Optional so a pre-T2 artifact still maps, and persisted rather than
+    # discarded so the scoreboard can read the stage's OWN classification instead of inferring one
+    # from the fix text with a regex that has already been wrong twice this run.
+    rung: int | None = None
 
 
 @dataclass
@@ -336,6 +341,15 @@ class SituationBlock:
     # for some readings but not others, occasion_fit is "conditional" and these fire so coaching can
     # ASK instead of guessing the strict reading (the defer-and-ask + partial re-run is board #467c).
     needs_clarification: bool = False
+    # V6 — WEATHER AS A NAMED FIELD, not prose buried in what_clashes. Before this the only weather
+    # signal in the artifact was cap_weather_veto silently moving occasion_fit from "off" to
+    # "borderline", and its own docstring said so: "This adds no structured weather signal: nothing
+    # in the artifact says 'this off is about temperature'." So nothing downstream could rank it,
+    # and precipitation reached the spoken line in 0 of 40 audit cells including a 41F funeral in
+    # the rain. Marcus's order is weather first, occasion second, garment third — and a thing that
+    # goes first has to be a field you can read.
+    thermal: str = "adequate"  # adequate | underdressed | overdressed
+    precipitation: str = "none"  # none | needs_cover
     hinges_on: str = ""  # the unresolved variable the fit depends on, e.g. "venue formality"
     clarifying_question: str = ""  # the question to ask, e.g. "where are you headed tonight?"
     # (e) board #476 item 4 — THE LAYER SHOWS ITS WORK. The setting facts it actually took from the

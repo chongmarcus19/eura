@@ -29,7 +29,7 @@
 # quality decision about someone's feed — and like the rejection lexicon it gets written during
 # ordinary mart work rather than by a dedicated merge tool, which is the exposure the 2026-07-06
 # leak came through.
-GUARDED='backend/services/fashion/data/brand_graph.jsonl backend/services/fashion/data/entries.jsonl backend/services/fashion/data/rejection_lexicon.jsonl backend/services/fashion/data/register_lexicon.jsonl'
+GUARDED='backend/services/fashion/data/brand_graph.jsonl backend/services/fashion/data/entries.jsonl backend/services/fashion/data/rejection_lexicon.jsonl backend/services/fashion/data/register_lexicon.jsonl backend/services/fashion/data/occasion_floors.jsonl'
 
 branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
 case "$branch" in

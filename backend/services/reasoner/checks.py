@@ -60,7 +60,9 @@ def check_schema_validity(art: dict[str, Any]) -> list[str]:
     for f in ("artifact_id", "session_id", "endpoint", "derived", "diet_audit"):
         if art.get(f) in (None, ""):
             p.append(f"missing top-level field: {f}")
-    if _g(art, "derived", "disposition") not in ("yes", "almost", "no"):
+    # "probe" joins the set with V2 (board #467c): an unresolved occasion suppresses the verdict
+    # rather than guessing at it, so it is a first-class disposition and not a malformed one.
+    if _g(art, "derived", "disposition") not in ("yes", "almost", "no", "probe"):
         p.append(f"derived.disposition invalid: {_g(art, 'derived', 'disposition')!r}")
     if art.get("endpoint") == "outfit_photo":
         vb = art.get("verdict_block")
@@ -107,9 +109,15 @@ def check_disposition(art: dict[str, Any]) -> list[str]:
     breaks = vb.get("breaks") or []
     sev = "major" if any(b.get("severity") == "major" for b in breaks) else ("minor" if breaks else None)
     # board #435 §5: disposition keys on the SEPARATE situation signal (occasion_fit), not B's floor.
+    # needs_clarification IS AN INPUT AND LEAVING IT OUT MADE THIS CHECK LIE. V2 added the `probe`
+    # branch, which keys on it; recomputing without it returns `almost` for every conditional read
+    # the pipeline correctly called `probe`, and this check then reports a well-formed artifact as a
+    # disposition mismatch. Latent on the current fixture only because 0 cells reach a conditional
+    # read — the first one in production would have failed validation for being right.
     expected = derive_disposition(
         occasion_fit=_g(art, "situation_block", "occasion_fit"),
         max_break_severity=sev,
+        needs_clarification=bool(_g(art, "situation_block", "needs_clarification")),
     )
     got = _g(art, "derived", "disposition")
     return [] if expected == got else [f"disposition mismatch: stored={got} recomputed={expected}"]

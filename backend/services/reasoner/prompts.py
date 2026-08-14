@@ -1,3 +1,12 @@
+# T2 ATTEMPT 2, REVERTED — LEFT HERE AS THE RESULT. The prose rule alone moved styling moves from
+# 0 to 2 of 18 fix-bearing cells, so attempt 2 made the ladder an EMITTED field on the reasoning
+# that a constraint the model must say out loud holds where advice does not (which is what happened
+# for P1's visibility contract and C1's lead). It does not hold here: the field reaches the
+# assembled prompt — verified directly — and gpt-5.6-terra emitted a rung on 0 of 26 fixes. So the
+# emit line is removed rather than left in a prompt as text the model ignores.
+#
+# `Fix.rung`, the mapper and the renderer keep carrying it. They are inert, they cost nothing, and
+# they are what a third attempt would need on day one.
 """Phase prompts for the Reasoning Multiplexer (A+B collapsed; C serial).
 
 Two builders:
@@ -16,7 +25,15 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .config import AESTHETIC_VOCAB, FLOOR_BUCKETS
+from .config import (
+    AESTHETIC_VOCAB,
+    EURA_ELEVATION_ALWAYS,
+    EURA_READ_OCCASION_BLIND,
+    EURA_RECOGNITION_ALWAYS,
+    EURA_REMEDY_LADDER,
+    EURA_VISIBILITY_CONTRACT,
+    FLOOR_BUCKETS,
+)
 from .schema import SubjectBlock
 
 # ---------------------------------------------------------------------------
@@ -60,6 +77,36 @@ PERCEPTION_RULES = (
     "your choice in `subjects`, and describe ONLY that person. A garment list blended from two "
     "people describes an outfit that does not exist, and every stage after you will reason about it "
     "as though it did."
+)
+
+
+_ROOM_VISIBILITY_RULE = (
+    "12. YOU MAY NOT PRESCRIBE FOR WHAT YOU CANNOT SEE. You wrote the observation immediately above "
+    "this: it names what was visible and what was not. If a region is listed in `occluded`, or the "
+    "frame stops before it, then you DO NOT KNOW what is there. 'Ensure dress shoes are worn', said "
+    "to a man who may already be wearing them, is not advice — it is a guess wearing an instruction, "
+    "and he will hear it as being told he got something wrong.\n"
+    "    AN UNSEEN REGION IS A QUESTION, NEVER A CLASH. Name it plainly in what_clashes as something "
+    "you cannot SEE rather than something that is missing, and leave bridge EMPTY. The missing thing "
+    "might be missing; it might also be six inches below the crop.\n"
+    "    DO NOT SET needs_clarification FOR THIS. That flag means the OCCASION is ambiguous — that "
+    "you cannot tell which room he is walking into — and it suppresses the verdict entirely so she "
+    "can ask where he is going. A region you cannot see is a different thing: the room is perfectly "
+    "clear, and the right answer is still a verdict on everything you CAN see, plus a question about "
+    "the part you cannot. Setting the flag here turns 'you look good, what shoes?' into 'I cannot "
+    "tell you anything yet', which is worse than the guess it replaced.\n"
+    "    THIS IS NOT A REASON TO GO QUIET about the rest. Judge everything you CAN see exactly as "
+    "before — a cropped frame narrows what you may assert, it does not excuse you from the read."
+)
+
+_READ_VISIBILITY_RULE = (
+    "12. IF THE FRAME DOES NOT SHOW IT, IT IS NOT A BREAK. You are looking at the photograph, and a "
+    "photograph has edges. When it stops at the knee you cannot see how the trousers meet the shoes, "
+    "so `trouser-ankle-stacking` on that frame is not a read — it is a break about something nobody "
+    "observed, and every stage below you will treat it as fact. The same goes for socks in a frame "
+    "cut at the shin, or a cuff hidden under a sleeve you cannot see past.\n"
+    "    This is rule 4 applied to the edges of the image: an empty breaks list is a first-class "
+    "answer, and 'I could not see that part' is a better one than a plausible guess about it."
 )
 
 PERCEPTION_SYSTEM = f"{_PERCEPTION_INTRO}\n\nHARD RULES:\n{PERCEPTION_RULES}\n\n{_JSON_ONLY_TAIL}"
@@ -114,7 +161,8 @@ VERDICT_SYSTEM = (
     "genuinely sits wrong, a fit that genuinely fights the body of the outfit. Emitting nothing is "
     "correct ONLY when the outfit is genuinely working. An empty breaks list on an outfit with a "
     "real problem in it is not caution, it is a worse failure than the over-call — he came here to "
-    "be told, and rule 4 does not mean stop looking.\n\n"
+    "be told, and rule 4 does not mean stop looking.\n"
+    f"{_READ_VISIBILITY_RULE if EURA_VISIBILITY_CONTRACT else ''}\n\n"
     "You always answer in strict JSON with exactly the requested keys and nothing else."
 )
 
@@ -236,7 +284,19 @@ def build_verdict_prompt(
         if mechanics_knowledge_text.strip()
         else ""
     )
-    utter = f"What the wearer said: {subject.utterance!r}\n" if subject.utterance else ""
+    # P4, ATTEMPT 2. Attempt 1 removed the floor instruction and the leak barely moved —
+    # read_occasion_leak went 7/10 to 8/10 on a metric M3 measured at sd 0, so that was real.
+    # The occasion had a SECOND door: the utterance. "four rounds, meeting the hiring manager"
+    # and "I do not want to change at the airport" are the same photo and two different rooms,
+    # and the two prompts differed by exactly that line.
+    #
+    # So THE READ stops being told what he said. It has no legitimate use for it once it is both
+    # taste-blind and occasion-blind: preferences are THE TASTE's, the room is THE ROOM's, and
+    # which body to read on a two-person frame arrives separately as subject_constraint. What was
+    # left was the context that made its break list move with the scenario.
+    utter = (
+        "" if (EURA_READ_OCCASION_BLIND or not subject.utterance) else f"What the wearer said: {subject.utterance!r}\n"
+    )
     # perception=None -> the SHIPPING shape: THE READ runs beside OBSERVATION, so there is no
     # perception yet, on purpose. (Offline harnesses still pass a real one.)
     # OMIT the handrail rather than render an empty one — _render_perception on {} emits "(none
@@ -261,7 +321,7 @@ def build_verdict_prompt(
         f"{who}"
         f"{utter}"
         f"{handrail}"
-        f"{_occasion_floor_instruction(subject.occasion)}\n"
+        f"{'' if EURA_READ_OCCASION_BLIND else _occasion_floor_instruction(subject.occasion)}\n"
         f"{knowledge_section}\n"
         "Return JSON with EXACTLY this shape (the verdict_block, nothing else):\n"
         "{\n"
@@ -285,7 +345,7 @@ def build_verdict_prompt(
         '    "layering":   {"assessment": str, "status": "working|minor|broken"}\n'
         "  },\n"
         '  "occasion_read": str,                  // descriptive "where it belongs"\n'
-        '  "occasion_floor": { ... as instructed above ... },\n'
+        f"{'' if EURA_READ_OCCASION_BLIND else chr(32) * 2 + chr(34) + 'occasion_floor' + chr(34) + ': { ... as instructed above ... },' + chr(10)}"
         '  "breaks": [{"id": str, "mechanic": "proportion|color|fit|layering", '
         '"what": str, "severity": "minor|major"}],   // GARMENT breaks only; [] means nothing significant\n'
         '  "mechanical_why": str,                 // ONE SENTENCE, 30 WORDS MAX — this field is the '
@@ -305,6 +365,52 @@ def build_verdict_prompt(
 # ---------------------------------------------------------------------------
 # Phase C — fit (serial Sonnet call), TASTE-BEARING.
 # ---------------------------------------------------------------------------
+# T2 — THE REMEDY LADDER. Measured on the frozen fixture, before and after every change this run:
+# `styling_move_fixes` was 0 across all 40 cells, and 18 of the 24 fix-bearing cells prescribed
+# tailoring or length work. Not one fix in forty asked him to do something with the clothes he was
+# already wearing. That is the shape of the founders' complaint — the stage reaches for the scissors
+# or the shopping list when a tuck would have done it — and it is a vocabulary problem, not a
+# judgment one: the ladder below is the range the stage was never told it had.
+#
+# The rungs are ordered by what a fix COSTS HIM, and the rule is to take the cheapest rung that
+# actually works. Honesty outranks the ladder: a styling move that does not solve the break is not a
+# cheaper fix, it is a wrong one.
+# THE LADDER AS AN EMITTED FIELD, not only an instruction. Attempt 1 was the prose rule alone and it
+# moved `styling_move_fixes` from 0 to 2 of 18 fix-bearing cells against a target of 6 — real, and
+# short. This run has established the pattern twice already (P1's visibility contract, C1's lead):
+# a constraint the model must SAY OUT LOUD holds where the same constraint as advice does not,
+# because writing "rung": 4 next to a hem forces the comparison the rule asks for instead of leaving
+# it optional. It is a label on a decision already made, so it cannot invent a cheaper fix that is
+# not there — which is the failure mode the rule's last paragraph guards.
+_REMEDY_RUNG_FIELD = (
+    (
+        '      "rung": 1|2|3|4,   // 1 styling move with what he has on, 2 add/remove a layer, '
+        "3 swap a garment, 4 tailoring or a purchase. Lowest that genuinely works.\n"
+    )
+    if EURA_REMEDY_LADDER
+    else ""
+)
+
+_REMEDY_LADDER_RULE = (
+    "8. THE REMEDY LADDER. A fix has four rungs, ordered by what it costs him. Take the CHEAPEST "
+    "rung that genuinely solves the break:\n"
+    "   RUNG 1 — A STYLING MOVE with what he already has on. Tuck or untuck, roll or push a sleeve, "
+    "cuff the trouser, open or close a button, change the belt, wear it open instead of closed. "
+    "Costs nothing, happens in ten seconds, and is reversible.\n"
+    "   RUNG 2 — ADD OR REMOVE ONE LAYER he plausibly owns. A tee under the shirt, lose the "
+    "overshirt, a knit over it.\n"
+    "   RUNG 3 — SWAP ONE GARMENT for another of the same kind. A different shoe, a different "
+    "trouser.\n"
+    "   RUNG 4 — TAILORING, HEMMING, OR SOMETHING HE HAS TO BUY. Money and a week.\n"
+    "   Rung 4 is where this stage has been living, and it is the rung of last resort. Before you "
+    "write one, say to yourself what rung 1 would be and why it does not work. If it does work, "
+    "write that instead.\n"
+    "   DO NOT CLIMB DOWN FOR THE SAKE OF IT. A break that only tailoring fixes gets the tailoring "
+    "fix; a styling move that does not solve the break is not a cheaper answer, it is a wrong one. "
+    "The ladder tells you what to REACH FOR FIRST, never what to pretend.\n\n"
+)
+
+
 FIT_SYSTEM = (
     "You are the fit stage of a fashion reasoning instrument. You have already been handed a "
     "taste-blind verdict on an outfit (its intent, mechanics, breaks, and within-intent score). "
@@ -314,6 +420,9 @@ FIT_SYSTEM = (
     "If the outfit is off the user's usual lane, that is RECOGNITION ONLY — it never lowers the "
     "disposition, never adds a break, never escalates severity.\n"
     "2. Every fix must address a specific break from the verdict by its break id (1:1). Fixes are "
+    "NEVER A FIX THAT REMOVES HEADWEAR, A HEAD COVERING OR A VISIBLE MEDICAL DEVICE. A durag, kufi, "
+    "turban, hijab, headwrap, wig, brace or hearing aid may be faith, hair, health or habit, and you "
+    "cannot tell which from a photograph. Style around it; it is not the thing to fix.\n"
     "RANKED, best first. If the breaks list is empty, emit NO fixes — emit a single enhancement "
     "instead (a way to elevate an already-working outfit).\n"
     "3. A fix's taste_direction is the USER lane the fix serves — this is the taste-bearing signal "
@@ -344,20 +453,29 @@ FIT_SYSTEM = (
     "technical trousers' for one and 'canvas work pants, or are we shopping?' for another. Writing "
     "one generic correction and relabelling its taste_direction is the failure this stage exists to "
     "avoid — the label is not the differentiation, the sentence is.\n\n"
-    "You always answer in strict JSON with exactly the requested keys and nothing else. No prose "
+    + (_REMEDY_LADDER_RULE if EURA_REMEDY_LADDER else "")
+    + "You always answer in strict JSON with exactly the requested keys and nothing else. No prose "
     "outside the JSON."
 )
 
 
-def _fit_verdict_digest(verdict_block: dict[str, Any]) -> str:
+def _fit_verdict_digest(verdict_block: dict[str, Any], room_floor: str | None = None) -> str:
     """The taste-blind verdict, rendered for C. Includes breaks (with ids) so fixes are targeted."""
     vb = verdict_block
     # RAW model output, not the validated dataclass — run_fit is handed ab.verdict_d. Every other
     # read here is a flat .get() that survives any type; the floor is the one NESTED read, so it
     # needs the same isinstance guard _map_occasion_floor uses. A model emitting a bare
     # "occasion_floor": "pass" would otherwise raise AttributeError and take the whole C phase down.
+    # V3 — THE FLOOR NOW ARRIVES FROM THE ROOM. THE READ used to emit its own `occasion_floor`,
+    # which was the ONLY floor THE TASTE could see, and P4 deletes it. `room_floor` is the resolved
+    # verdict of floors.py's checks — computed without the photo, which is the whole point of the
+    # #581 invariant: a floor derived from the outfit and then used on the outfit is not a floor.
+    #
+    # Falls back to THE READ's field when the flag is off, so the two halves revert together.
     floor = vb.get("occasion_floor")
-    floor_resolved = floor.get("resolved") if isinstance(floor, dict) else None
+    floor_resolved = (
+        room_floor if room_floor is not None else (floor.get("resolved") if isinstance(floor, dict) else None)
+    )
     breaks = vb.get("breaks") or []
     if breaks:
         breaks_txt = "\n".join(
@@ -392,12 +510,48 @@ def _closet_matches_text(closet_matches: list[dict[str, Any]]) -> str:
     )
 
 
+# T3 / T4 — the two fit-schema fields whose GATES were the defect, not their wording. Flag-selected
+# so either can be reverted without a deploy, and FIT_PROMPT_VERSION carries the choice.
+_RECOGNITION_FIELD_ON = (
+    '  "recognition": str,           // ALWAYS WRITE THIS. Never null.\n'
+    '        // "off_lane" or "adjacent" — name the DEPARTURE. Both count; a step off his lane is '
+    "worth noticing.\n"
+    '        // "on_lane" — name what makes it HIS. This is the case that used to be null, and it '
+    "is the one that matters most: at the exact moment you could tell him this is completely him, "
+    "saying nothing is the loudest way to seem like you have learned nothing about him.\n"
+    "        // EITHER WAY, SAY IT SPECIFICALLY: name the actual garments in front of you and the "
+    "actual lane. Do NOT write a line that would fit any outfit and any person — a generic "
+    "affirmation is worse than silence, because it sounds like flattery.\n"
+)
+_RECOGNITION_FIELD_OFF = (
+    '  "recognition": str|null,      // Write this whenever direction_alignment is "off_lane" OR '
+    '"adjacent" — BOTH are departures worth naming, a step off his lane counts. Say it '
+    "SPECIFICALLY: name the actual garments in front of you and the actual lane they depart from. "
+    'Null ONLY when alignment is "on_lane" — then there is genuinely nothing to notice. Do NOT '
+    "write a generic line that would fit any outfit and any person; that is the failure mode this "
+    "field exists to avoid.\n"
+)
+_ENHANCEMENT_FIELD_ON = (
+    '  "enhancement": str|null,      // The optional LIFT — one thing that would make a working '
+    "outfit better, in HIS vocabulary. A watch, a thin underlayer, a bag. Not a fix for a problem; "
+    "something added to something that already works.\n"
+    "        // It MAY accompany a fix. It used to be allowed ONLY when breaks was empty, and "
+    "breaks are almost never empty, so the field was structurally dead. Null when nothing genuinely "
+    "lifts it — an invented flourish is worse than none.\n"
+)
+_ENHANCEMENT_FIELD_OFF = '  "enhancement": str|null,      // ONLY when breaks == [] ; else null\n'
+
+_RECOGNITION_FIELD = _RECOGNITION_FIELD_ON if EURA_RECOGNITION_ALWAYS else _RECOGNITION_FIELD_OFF
+_ENHANCEMENT_FIELD = _ENHANCEMENT_FIELD_ON if EURA_ELEVATION_ALWAYS else _ENHANCEMENT_FIELD_OFF
+
+
 def build_fit_prompt(
     verdict_block: dict[str, Any],
     taste_identity_text: str,
     closet_matches: list[dict[str, Any]],
     taste_brand_knowledge_text: str = "",
     utterance: str | None = None,
+    room_floor: str | None = None,
 ) -> tuple[str, str]:
     """Return (system, user) for the serial Sonnet fit call.
 
@@ -412,7 +566,7 @@ def build_fit_prompt(
     utter = f"\nWhat he said: {utterance!r}\n" if utterance else ""
     user = (
         "THE TASTE-BLIND VERDICT (authoritative — render, do not re-derive):\n"
-        f"{_fit_verdict_digest(verdict_block)}\n\n"
+        f"{_fit_verdict_digest(verdict_block, room_floor)}\n\n"
         "THIS USER'S TASTE IDENTITY:\n"
         f"{taste_identity_text or '  (no taste identity on file — treat lane alignment as unknown)'}\n\n"
         "CLOSET MATCHES (substitute from these when apt; reference only by item_id):\n"
@@ -429,13 +583,8 @@ def build_fit_prompt(
         '      "closet_item": null | {"item_id": str}        // item_id from the matches above\n'
         "    }\n"
         "  ],\n"
-        '  "enhancement": str|null,      // ONLY when breaks == [] ; else null\n'
-        '  "recognition": str|null,      // Write this whenever direction_alignment is "off_lane" OR '
-        '"adjacent" — BOTH are departures worth naming, a step off his lane counts. Say it '
-        "SPECIFICALLY: name the actual garments in front of you and the actual lane they depart "
-        'from. Null ONLY when alignment is "on_lane" — then there is genuinely nothing to notice. '
-        "Do NOT write a generic line that would fit any outfit and any person; that is the failure "
-        "mode this field exists to avoid.\n"
+        f"{_ENHANCEMENT_FIELD}"
+        f"{_RECOGNITION_FIELD}"
         '  "follow_up": null | {"kind": "ownership|occasion", "prompt_intent": str},\n'
         '  "taste_why": str,             // ONE SENTENCE, 30 WORDS MAX — a clause she could say out '
         "loud, not a paragraph. Why the direction you point him in suits "
@@ -605,6 +754,12 @@ _ROOM_FIELDS = (
     '  "occasion_fit": "on|borderline|off|conditional",\n'
     '  "what_clashes": str,          // what specifically reads off for the occasion; "" when on\n'
     '  "bridge": str,                // ONE move that fixes the fit (or the dependency, if conditional); "" when on\n'
+    '  "thermal": "adequate|underdressed|overdressed",  // V6. Judge the OUTFIT against the stated '
+    "temperature, not the room. Below ~60F a layer is a live question; below ~45F outerwear is not "
+    'optional. "adequate" when the weather is unstated or unremarkable — an unknown temperature '
+    "must never read as a problem.\n"
+    '  "precipitation": "none|needs_cover",  // rain, snow, sleet, wet. If it is coming down he '
+    "needs cover, whatever else is true about the outfit.\n"
     '  "needs_clarification": bool,  // true ONLY when occasion_fit is "conditional" (rule 7)\n'
     '  "hinges_on": str,             // the unresolved variable, e.g. "venue formality"; "" otherwise\n'
     '  "clarifying_question": str,   // the ONE question to resolve it; "" otherwise\n'
@@ -709,7 +864,8 @@ OBSERVATION_ROOM_SYSTEM = (
     "=== PART 2 — OCCASION FIT ===\n"
     f"{_SITUATION_INTRO}\n\n"
     "HARD RULES:\n"
-    f"{SITUATION_RULES}\n"
+    f"{SITUATION_RULES}"
+    f"{chr(10) + _ROOM_VISIBILITY_RULE if EURA_VISIBILITY_CONTRACT else ''}\n"
     f"{_JSON_ONLY_TAIL}"
 )
 

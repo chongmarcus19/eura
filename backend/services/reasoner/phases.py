@@ -380,8 +380,12 @@ async def run_fit(
     taste_brand_knowledge_text: str = "",
     utterance: str | None = None,
     model: str | None = None,
+    room_floor: str | None = None,
 ) -> tuple[dict[str, Any], PhaseRun]:
     """The serial fit call (outfit_photo path). Sees B's breaks -> fixes are targeted.
+
+    `room_floor` is V3: the floor resolved by THE ROOM, replacing THE READ's own occasion_floor as
+    the formality signal THE TASTE reaches `direct` on.
 
     `model` overrides the route for an A/B probe (board #549). None = Sonnet, unchanged."""
     system, user = build_fit_prompt(
@@ -390,6 +394,7 @@ async def run_fit(
         closet_matches,
         taste_brand_knowledge_text,
         utterance,
+        room_floor=room_floor,
     )
     return await _call_fit(system, user, model)
 

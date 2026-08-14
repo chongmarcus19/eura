@@ -110,17 +110,78 @@ VERDICT_SEES_IMAGE = True
 # False so the historical seam is legible and nothing silently re-collapses them.
 COLLAPSE_AB = False
 
+# P1 — THE VISIBILITY CONTRACT. Default ON, disable with EURA_VISIBILITY_CONTRACT=0.
+#
+# ON BY DEFAULT because a stage prescribing for a region it cannot see is a correctness bug, not a
+# preference: "ensure dress shoes are worn" to a man who may already be wearing them is a guess
+# wearing an instruction. The flag exists so it can be turned off without a deploy if the rule
+# proves to cost more than it buys, per the run's commit discipline — not because it is optional.
+EURA_VISIBILITY_CONTRACT = os.getenv("EURA_VISIBILITY_CONTRACT", "1") == "1"
+
+# T3 — RECOGNITION IS NON-NULLABLE. Default ON, disable with EURA_RECOGNITION_ALWAYS=0.
+#
+# It was emitted only on a DEPARTURE from his lane, which is schema-correct and wrong by product:
+# `recognition` was null on exactly the on_lane cells, so at the precise moment she could say "this
+# is completely you", she said nothing. That absence is the mechanical form of the founders'
+# "I don't think she learned anything from this".
+EURA_RECOGNITION_ALWAYS = os.getenv("EURA_RECOGNITION_ALWAYS", "1") == "1"
+
+# T4 — ELEVATION MAY RIDE ALONGSIDE A FIX. Default ON, disable with EURA_ELEVATION_ALWAYS=0.
+#
+# `enhancement` fired ONLY when breaks was empty. Breaks are almost never empty, so elevation was
+# structurally zero across all 40 cells of the audit — not a tuning problem, a gate. D7 says a `yes`
+# owes the user something, and Wahab's example was a thin long-sleeve underlayer at 64F.
+EURA_ELEVATION_ALWAYS = os.getenv("EURA_ELEVATION_ALWAYS", "1") == "1"
+
+# P4/V3 — THE READ IS OCCASION-BLIND AND THE ROOM OWNS THE FLOOR. Default ON, disable with
+# EURA_READ_OCCASION_BLIND=0. They ship together because P4 removes the signal V3 supplies: THE
+# READ's own occasion_floor is the only floor THE TASTE can currently see, so deleting it without
+# feeding the ROOM's floor in its place would silently take the `direct` register with it.
+EURA_READ_OCCASION_BLIND = os.getenv("EURA_READ_OCCASION_BLIND", "1") == "1"
+
+# V2 — THE CALL GETS A `probe` BRANCH. Default ON, disable with EURA_CALL_PROBE=0.
+#
+# This is board #467c, which derive_disposition's own docstring has been waiting on: "will intercept
+# needs_clarification BEFORE the disposition to defer-and-ask; until then 'almost' is the safe,
+# non-committal interim." Measured on the fresh baseline, the interim is not safe — 8 of 40 cells
+# returned a confident verdict while THE ROOM was still asking a question.
+EURA_CALL_PROBE = os.getenv("EURA_CALL_PROBE", "1") == "1"
+
+# C1 — THE LEAD IS COMPUTED, NOT INSTRUCTED. Default ON, disable with EURA_COACHING_LEAD=0.
+#
+# Two proof cells, opposite selections, same rule: on photo 8 H4 coaching led with the shirt while
+# THE ROOM's only clash was the shoes; on photo 2 H1 it said THE ROOM's bridge verbatim and dropped
+# both personas' taste fixes. A model choosing arbitrarily between candidates handed to it as peers
+# is not a wording problem, and P1 established this run that a constraint of this kind belongs in
+# code rather than in prose.
+EURA_COACHING_LEAD = os.getenv("EURA_COACHING_LEAD", "1") == "1"
+
+# T2 — THE REMEDY LADDER. Default ON, disable with EURA_REMEDY_LADDER=0.
+#
+# Measured on the frozen fixture, before and after every other change this run: `styling_move_fixes`
+# was 0 across all 40 cells, and 18 of the 24 fix-bearing cells prescribed tailoring or length work.
+# Not one fix in forty asked him to do something with the clothes already on his body. Wahab's two
+# specifications of what taste is for are both rung-1 and rung-2 moves, so this is the same gap.
+EURA_REMEDY_LADDER = os.getenv("EURA_REMEDY_LADDER", "1") == "1"
+
 # Prompt versions — so run 3 and run 7 are distinguishable during C-tuning (REDLINE 3).
 PERCEPTION_PROMPT_VERSION = "perc-2"  # +P10 colorway/pattern/accessory sweep, +P9 subjects
-VERDICT_PROMPT_VERSION = "verdict-7"  # +P9 subject_constraint: which body to read on a 2-person frame
-FIT_PROMPT_VERSION = "fit-6"  # +P5 rules 6-7: no weather/occasion/breakless fixes; the sentence is the signal
+VERDICT_PROMPT_VERSION = (
+    "verdict-7" + ("+vis" if EURA_VISIBILITY_CONTRACT else "") + ("+blind" if EURA_READ_OCCASION_BLIND else "")
+)  # +P1 visibility, +P4 occasion-blind
+FIT_PROMPT_VERSION = (
+    "fit-6"
+    + ("+rec" if EURA_RECOGNITION_ALWAYS else "")
+    + ("+elev" if EURA_ELEVATION_ALWAYS else "")
+    + ("+ladder" if EURA_REMEDY_LADDER else "")
+)  # +T3 recognition non-null, +T4 elevation alongside fixes, +T2 remedy ladder
 SITUATION_PROMPT_VERSION = "situation-4"  # +rule 4b: add-vs-replace, activewear at a professional occasion
 # THE VERSION DISCRIMINATOR #568 asked for. prompt_version already rides on every PhaseRun and every
 # persisted artifact, so stamping the merged call with its own version is all that is needed to tell
 # a pre-merge row from a post-merge one — no cache key changes, nothing invalidated, and a run from
 # last week stays readable. The x-ray's own cache is in-process with a 30-minute TTL, so a restart
 # clears it and there is no stale-topology risk there either.
-OBSERVATION_ROOM_PROMPT_VERSION = "obsroom-3"  # carries both rule lists: 4b, then P9/P10 + room rule 11
+OBSERVATION_ROOM_PROMPT_VERSION = "obsroom-3" + ("+vis" if EURA_VISIBILITY_CONTRACT else "")  # +P1 room rule 12
 # STEP 1, the floor (board #585). Text-only and cached on the occasion string, so the model choice
 # is about judgement rather than speed — it never sits on the critical path.
 FLOOR_PROMPT_VERSION = "floor-1"
@@ -209,6 +270,7 @@ def weather_is_adverse(weather: str | None) -> bool:
 def derive_disposition(
     occasion_fit: str | None,
     max_break_severity: str | None,
+    needs_clarification: bool = False,
 ) -> str:
     """DISPOSITION from the SITUATION signal + break severity (board #435 §5 situation layer; R1 join).
 
@@ -230,9 +292,33 @@ def derive_disposition(
     """
     if occasion_fit == "off":
         return "no"
-    # 'conditional' (board #467b) = "depends on an unresolved variable" — treat as 'almost' for now so
-    # the conditional read is voiced (not a clean yes). Board #467c will intercept needs_clarification
-    # BEFORE the disposition to defer-and-ask; until then 'almost' is the safe, non-committal interim.
+    # V2 / board #467c — DEFER AND ASK, and it sits BELOW `off` on purpose. A hard, non-bridgeable
+    # mismatch is a hard mismatch whether or not a sub-type is unresolved; asking "where are you
+    # headed?" about gym shorts at a black-tie wedding is not humility, it is a dodge.
+    #
+    # Everywhere else, an open question outranks a verdict. THE ROOM returning occasion_fit "on"
+    # together with needs_clarification true is internally contradictory, and the old rule read only
+    # the first half — 8 of 40 baseline cells gave a confident yes underneath an unanswered
+    # question. `probe` suppresses the fit verdict rather than guessing at it.
+    #
+    # RESTRICTED TO A CONDITIONAL READ, and the restriction is the whole correction. The 8 cells
+    # above are ALL the unstated-occasion path: when no occasion is given, situation_for_unstated_
+    # occasion writes occasion_fit "on" with needs_clarification True on purpose, and its docstring
+    # says outright that derive_disposition is untouched there. Reading that field alone made an
+    # unnamed occasion suppress the fit verdict — the exact thing that function is written to
+    # prevent.
+    #
+    # And the defect it was fixing was not in the product. _venue_clarification_gate intercepts the
+    # unstated-occasion turn at rating_handlers.py:1321, BEFORE any narration path, so production
+    # never voices a verdict under that open question. The audit harness calls the narrator directly
+    # and bypasses the gate, which is where all 8 "confident yes under an open question" cells came
+    # from. Measured on the same fixture: 0 cells reach a conditional read with needs_clarification
+    # set, so this branch is currently inert — which is the honest state, not a fix that stopped
+    # working.
+    if needs_clarification and occasion_fit == "conditional" and EURA_CALL_PROBE:
+        return "probe"
+    # 'conditional' (board #467b) = "depends on an unresolved variable" — treat as 'almost' when the
+    # probe branch is off, so turning the flag off restores the previous interim exactly.
     if occasion_fit in ("borderline", "conditional") or max_break_severity == "major":
         return "almost"
     return "yes"

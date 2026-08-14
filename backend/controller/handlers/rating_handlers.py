@@ -18,7 +18,7 @@ from controller.response_formatter import (
 )
 from controller.session_state import ConversationFlow
 from methods.rating import score_outfit_from_photo
-from prompts.reasoner_advisor import CHOOSE_RULE, render_advisor_block
+from prompts.reasoner_advisor import CHOOSE_RULE, LEAD_RULE, compute_lead, render_advisor_block
 
 logger = logging.getLogger(__name__)
 
@@ -272,6 +272,41 @@ def _verdict_matches_frame(verdict_frame_hash: str | None, current_frame_hash: s
     return verdict_frame_hash == current_frame_hash
 
 
+# C6 (2026-08-14) — REVERTED AFTER THREE ATTEMPTS. The finding is kept because it is worth more
+# than the item, and because the next attempt should not start from zero.
+#
+# THE COMPLAINT IS REAL. On the 08-14 review the founders counted stock closers by hand, and the
+# fixture agrees: "How's it feeling on you?" closed 10 of 120 measured draws and "Does that feel
+# right?" another 6. Wahab on "What are you reaching for?": "I don't like that. What does that mean
+# exactly? Do you have any coats in mind?" He is describing concreteness.
+#
+# THREE ATTEMPTS, EACH FAILING DIFFERENTLY:
+#   1. Added "END WITHOUT A QUESTION" alongside the concreteness rule. Broke
+#      test_reaction_question_instructed_on_every_path, which encodes board #438 — a Marcus ruling
+#      that the fork coaches like PROD, itself a REVERT of an earlier no-question change. Removed.
+#   2. "Name something specific — a garment in front of you" took
+#      visible_question_violations from 1.33 to 7.33: a rule instructing the exact defect C4 forbids.
+#   3. Rewritten to "something you CANNOT already see", with three examples in quotes. Measured at
+#      n=3 over 120 draws: visible_question_violations 1.33 -> 9.33 and repeated_closer_max
+#      4.33 -> 5.67. The rule's own example, "what shoes are you in?", came back VERBATIM 17 times.
+#
+# So the mechanism this file already documented on the `almost` line — "a short stock phrase sitting
+# at the front of the instruction is the easiest thing in the block to copy" — applies to a
+# CONSTRAINT with examples exactly as it did to an instruction with examples. Attempt 3 wrote "an
+# example is what gets copied" in its own comment and then supplied three.
+#
+# WHAT A FOURTH ATTEMPT SHOULD KNOW: prose cannot carry this. Every constraint that held this run
+# was moved into code (P1's visibility contract at the join, C1's computed lead). The closer's
+# equivalent is a deterministic pass that REJECTS a question naming a garment in
+# OBSERVATION.garments and re-asks, or a rotation that makes repetition structurally impossible —
+# not a better-worded rule. Recommended for an attended session with a live voice listen, since
+# question DENSITY in a voice product is a turn-handoff cue and should not be tuned off transcripts.
+# THE ONE THING NOT RESTORED: the parenthetical "(how's that feel, does that sit right)". Those two
+# closed 16 of 120 measured draws verbatim, and deleting them adds no prose for the model to copy —
+# which is the only kind of edit this rule has survived. Everything else is the pre-C6 wording.
+_CLOSER_RULE = ""
+
+
 def _build_fork_rating_user_msg(
     verdict: dict | None,
     user_input: str,
@@ -310,10 +345,15 @@ def _build_fork_rating_user_msg(
     with a short reaction question about the outfit, matching PROD (board #438 — only the brain changes;
     coaching behaviour stays as prod).
     """
+    from services.reasoner.config import EURA_ELEVATION_ALWAYS
+
     if not isinstance(verdict, dict):
         return None
     disposition = ((verdict.get("derived") or {}).get("disposition") or "").strip().lower()
-    if disposition not in ("yes", "almost", "no"):
+    # "probe" (V2 / board #467c) is a USABLE verdict, not a malformed one. Leaving it out of this
+    # tuple would send every unresolved-occasion turn to the honest-failure line — she would say
+    # nothing at all on precisely the turns where the right answer is one short question.
+    if disposition not in ("yes", "almost", "no", "probe"):
         return None  # not a usable verdict -> prod fallback (malformed, NOT schema drift)
     # F2 (fable flag-ON review): only voice a verdict computed for THIS occasion. The prewarm stamps
     # subject.occasion (the user-provided occasion, or None). If it differs from this turn's occasion,
@@ -408,6 +448,14 @@ def _build_fork_rating_user_msg(
         "NOT open with a stock phrase like 'almost there', which is the tic this instruction keeps "
         "producing. Start with the garment, the fix, or the room.",
         "yes": "THIS WORKS — agree, and lead by naming what's carrying it.",
+        # V2. NOT a verdict. The room is unresolved and a confident read here is a guess wearing a
+        # judgement — 8 of 40 baseline cells gave a clean `yes` underneath an unanswered question.
+        "probe": (
+            "DO NOT GIVE A VERDICT THIS TURN. Something about where he is going is genuinely "
+            "unresolved, and the outfit is right for one reading of it and wrong for another. Say "
+            "what you can see in one clause if it helps, then ASK THE ONE QUESTION that settles it. "
+            "Do not hedge with 'it depends' and stop there — name the thing you need to know."
+        ),
     }
     level_line = f"- The level to convey (say it in YOUR words, NEVER a number): {level_map[disposition]}"
 
@@ -421,13 +469,25 @@ def _build_fork_rating_user_msg(
         length_hint = (
             f"1-2 short sentences, {caps}. Lead with the LEVEL IN WORDS (never a digit, never a numeric "
             "rating), name what is carrying the outfit as your one reason, and end with ONE short "
-            "reaction question about the outfit (how's that feel, does that sit right)."
+            "reaction question about the outfit." + _CLOSER_RULE
+        )
+    elif disposition == "probe":
+        # The one shape that does NOT end on a reaction question about the outfit, because the
+        # question IS the turn. "how's that feel" after "where are you headed?" is two questions in
+        # thirty words and he answers neither.
+        _asking = ((verdict.get("situation_block") or {}).get("clarifying_question") or "").strip()
+        _hinges = ((verdict.get("situation_block") or {}).get("hinges_on") or "").strip()
+        length_hint = (
+            f"ONE short sentence, {caps}, ending in the question. No verdict, no fix, no second "
+            "question."
+            + (f" THE THING YOU NEED TO KNOW: {_hinges}." if _hinges else "")
+            + (f' A question that would settle it: "{_asking}" — ask it in your own words.' if _asking else "")
         )
     else:  # almost / no
         length_hint = (
             f"1-2 short sentences, {caps}. Lead with the LEVEL IN WORDS (never a digit, never a numeric "
-            "rating), then the handed fix, and end with ONE short reaction question about the outfit "
-            "(how's that sit)."
+            "rating), then the handed fix, and end with ONE short reaction question about the "
+            "outfit." + _CLOSER_RULE
         )
 
     if disposition == "yes":
@@ -435,7 +495,21 @@ def _build_fork_rating_user_msg(
         if handed_fix:  # a minor break: she may name it without withholding approval (board #402 §2)
             extra = f"\n- One SMALL optional thing she may name WITHOUT withholding approval: {handed_fix[:200]}"
         elif enhancement:
-            extra = f"\n- Optional light touch, only if it fits the budget: {enhancement[:200]}"
+            # T4, SECOND HALF. Removing the TASTE-side gate got `enhancement` emitted on 22 of 40
+            # cells, and elevation_rate_on_yes stayed at 0.0 across 120 draws. It reached the prompt
+            # every time and lost every time: offered as "optional, only if it fits the budget"
+            # inside a 30-word cap, it is the first thing cut. Same shape as C1 — a candidate handed
+            # over as optional is not a candidate.
+            #
+            # This branch only fires on a `yes` with NO fix, so the outfit is clean and the lift is
+            # the only thing left to say. D7 is that a `yes` owes him something, and Wahab's example
+            # of what taste is for — "an enhancement that fits your taste is a simple watch" — is
+            # exactly this line. So it is the content, not a garnish on it.
+            extra = (
+                f"\n- THE OUTFIT WORKS, so the one thing you owe him is the lift. Say it: {enhancement[:200]}"
+                if EURA_ELEVATION_ALWAYS
+                else f"\n- Optional light touch, only if it fits the budget: {enhancement[:200]}"
+            )
         else:
             extra = ""
         body = (
@@ -443,6 +517,17 @@ def _build_fork_rating_user_msg(
             "- LEAD with what's carrying it (this is the top of the scale)."
             f"{extra}\n"
             "- Do NOT invent a problem. Agreement is the correct answer here."
+        )
+    elif disposition == "probe":
+        # V2. The engagement guards below exist because an almost/no with nothing to hand over is a
+        # MALFORMED verdict — she would be told to be direct with no content to be direct about. A
+        # probe is the opposite case: having nothing to hand over is the POINT, and the content it
+        # needs is the question, which the length hint already carries. Routing it through those
+        # guards would return None and put her back on the failure line.
+        body = (
+            f"{level_line}\n"
+            "- Do NOT rate the outfit, do NOT hand him a fix, and do NOT pretend the room is "
+            "settled. One question, asked like a person."
         )
     else:  # "almost" / "no" -> voice the handed fix (garment) or the occasion read
         if not handed_fix and not occasion_driven:
@@ -516,13 +601,27 @@ def _build_fork_rating_user_msg(
         # render.)
         return None
     body = f"{body}\n\n{advisor}\n\n{CHOOSE_RULE}"
+    # C1. The ranking goes AFTER the read and after CHOOSE_RULE, in last position, because that is
+    # the one place this codebase has found instructions reliably survive — the same reasoning that
+    # put _PHRASE_SUPPRESSION_TAIL at the tail. CHOOSE_RULE stays: it still governs the words, the
+    # omissions and whether a question fits. What it no longer governs is WHICH thing leads.
+    from services.reasoner.config import EURA_COACHING_LEAD
+
+    if EURA_COACHING_LEAD:
+        _lead = compute_lead(verdict)
+        if _lead:
+            body = f"{body}\n\n{LEAD_RULE.format(lead=_lead)}"
 
     occasion_rule = ""
     if occasion_known:
         occasion_rule = (
             "- The user ALREADY told you the occasion — do NOT ask a qualifying question about venue "
-            "details. Commit to the read; the reaction question should be about the OUTFIT (how's that "
-            "sit, does that feel right), not the venue.\n"
+            # C6, SECOND SITE. The parenthetical here handed her the same two stock closers the
+            # length hint did, and it was easy to miss precisely because it reads as a clarifying
+            # aside rather than as an instruction. Grepping for the phrases rather than trusting the
+            # first fix is what found it.
+            "details. Commit to the read; if you close with a question it is about the OUTFIT, not "
+            "the venue.\n"
         )
 
     return (
@@ -821,7 +920,7 @@ class RatingHandlersMixin:
             if not isinstance(verdict, dict):
                 return self._fork_ready(False, "not_ready", "verdict still computing or absent")
             disposition = ((verdict.get("derived") or {}).get("disposition") or "").strip().lower()
-            if disposition not in ("yes", "almost", "no"):
+            if disposition not in ("yes", "almost", "no", "probe"):
                 # malformed — the narrator would refuse it too
                 _mark_read_narrated(verdict, False, getattr(self, "_pending_bg_tasks", None))
                 return self._fork_ready(False, "malformed", f"disposition={disposition!r}")

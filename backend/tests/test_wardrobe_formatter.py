@@ -153,3 +153,29 @@ class TestMalformedInput:
         result = _format_wardrobe_for_prompt(wardrobe)
         assert "real item" in result
         assert ", , " not in result
+
+
+def test_bought_items_are_named_with_a_definite_article_not_your():
+    """BOARD 10 ITEM 1, and the prerequisite for C7's tail ban being correct.
+
+    CLAUDE.md's ratified phrasing discipline writes the bought tier as "the Taylor Stitch blazer".
+    This function's docstring wrote it as "your Taylor Stitch blazer" — the two specs disagreed, and
+    the prompt-facing label said only "reference with full confidence", which does not tell the
+    model WHICH determiner. C7 bans "your X" for anything not seen and not in memory; that ban can
+    only be absolute once the confirmed tier stops modelling the banned form."""
+    out = _format_wardrobe_for_prompt([{"text": "Taylor Stitch blazer", "source": "bought", "confidence": 0.95}])
+    assert "the Taylor Stitch blazer" in out
+    assert "your Taylor Stitch blazer" not in out
+
+
+def test_the_seen_and_heard_tiers_are_untouched_by_that_change():
+    """Only the bought tier moved. Seen keeps its natural reference and heard keeps its hedge —
+    an over-broad edit here would regress the ratified tiers it is meant to align with."""
+    out = _format_wardrobe_for_prompt(
+        [
+            {"text": "navy blazer", "source": "seen", "confidence": 0.9},
+            {"text": "grey overcoat", "source": "heard", "confidence": 0.7},
+        ]
+    )
+    assert _SEEN in out
+    assert "hedge" in out.lower()

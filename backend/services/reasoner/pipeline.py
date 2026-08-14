@@ -22,6 +22,8 @@ from typing import Any
 from . import phases
 from .config import (
     AESTHETIC_VOCAB,
+    EURA_READ_OCCASION_BLIND,
+    EURA_VISIBILITY_CONTRACT,
     SITUATION_MODEL,
     SITUATION_PROMPT_VERSION,
     derive_disposition,
@@ -474,6 +476,11 @@ def _map_situation_block(d: Any) -> SituationBlock:
         what_clashes=_str(d.get("what_clashes")),
         bridge=_str(d.get("bridge")),
         needs_clarification=needs_clarification,
+        # V6. Defaulted rather than required: an OBSERVATION+ROOM call that predates the field must
+        # read as "no weather problem" and not as a missing key, or every historical artifact starts
+        # failing validation for a reason that has nothing to do with the weather.
+        thermal=_str(d.get("thermal")) or "adequate",
+        precipitation=_str(d.get("precipitation")) or "none",
         hinges_on=_str(d.get("hinges_on")) if needs_clarification else "",
         clarifying_question=_str(d.get("clarifying_question")) if needs_clarification else "",
         # (e) auditability: what the layer took from conversation, on every persisted row.
@@ -554,6 +561,7 @@ def _map_fit_block(
                 source=source,
                 closet_item=closet_item,
                 consequence=_str(f.get("consequence")) or None,
+                rung=int(f["rung"]) if str(f.get("rung", "")).strip() in ("1", "2", "3", "4") else None,
             )
         )
     fixes.sort(key=lambda x: x.rank)
@@ -689,6 +697,7 @@ def derive_disposition_from_verdict(verdict: VerdictBlock, situation: SituationB
     return derive_disposition(
         occasion_fit=(situation.occasion_fit if situation else None),
         max_break_severity=_max_break_severity(verdict.breaks),
+        needs_clarification=bool(situation.needs_clarification) if situation else False,
     )
 
 
@@ -785,6 +794,136 @@ def _garments_from(subject: SubjectBlock, perception: PerceptionBlock) -> list[G
     return [GarmentRef(role=g.role, description=g.description, colors=list(g.colors)) for g in perception.garments]
 
 
+# ---------------------------------------------------------------------------
+# P1 — THE VISIBILITY CONTRACT, ENFORCED AT THE JOIN RATHER THAN ASKED FOR IN A PROMPT.
+#
+# WHY IN CODE. THE READ never receives the perception on the shipping path: run_ab starts it in
+# PARALLEL with OBSERVATION (merge 1, board #571), which is what makes the critical path
+# max(READ, OBSERVATION+ROOM) instead of the sum. So THE READ cannot be TOLD the frame is cropped
+# — it has to infer that from the photograph, and measured over four uncached repetitions of photo
+# 4 it emitted `trouser-hem-pooling` on a frame that stops at mid-calf about half the time. A prompt
+# rule cannot fix a stage that is guessing at its own field of view; serialising the stages to hand
+# it the perception would give back the whole latency win to solve it.
+#
+# Both blocks exist HERE, after the gather, so the reconciliation is deterministic, free, and cannot
+# be talked out of. This is the same posture resolve_situation already takes one line below, folding
+# the floor and the weather cap into the situation after the fact rather than trusting a prompt.
+#
+# IT DROPS BREAKS, NEVER GARMENT READS. A break is an assertion that something is wrong; asserting
+# that about a region nobody could see is the defect. The descriptive read is untouched.
+# ---------------------------------------------------------------------------
+
+# Region words name the BOUNDARY — the ankle, the hem, where trouser meets shoe. A crop hides that
+# place whether or not the trousers themselves are in frame.
+_BELOW_FRAME_BREAK = re.compile(r"\b(ankle|hem|hemmed|stack|stacking|pool|pooling|puddl)\w*\b", re.I)
+_OCCLUDED_REGION_WORDS: dict[str, tuple[str, ...]] = {
+    "footwear": ("shoe", "boot", "sneaker", "loafer", "derby", "derbies", "sock", "footwear", "heel"),
+    "legs": ("trouser", "pant", "chino", "jean", "cargo", "hem", "ankle"),
+    "head": ("hat", "cap", "beanie", "headwear"),
+    "hands": ("watch", "ring", "bracelet", "cuff"),
+}
+
+
+def drop_unseen_breaks(verdict: VerdictBlock, perception: PerceptionBlock) -> VerdictBlock:
+    """Remove breaks that assert something about a region OBSERVATION could not see."""
+    framing = getattr(perception, "framing", None)
+    if framing is None:
+        return verdict
+    occluded = {str(r).lower() for r in (framing.occluded or [])}
+    words: list[str] = []
+    for region in occluded:
+        words.extend(_OCCLUDED_REGION_WORDS.get(region, (region,)))
+    pattern = re.compile(r"\b(" + "|".join(re.escape(w) for w in words) + r")\w*\b", re.I) if words else None
+
+    kept, dropped = [], []
+    for b in verdict.breaks or []:
+        text = f"{b.id} {b.what}"
+        # `pattern` is None when nothing is occluded — which is MOST cells, so calling .search on it
+        # unconditionally would have crashed the pipeline on the very next run rather than on some
+        # rare edge. Caught by the test before it ever ran live.
+        unseen = (pattern is not None and pattern.search(text) is not None) or (
+            not framing.full_body_visible and _BELOW_FRAME_BREAK.search(text) is not None
+        )
+        (dropped if unseen else kept).append(b)
+
+    if dropped:
+        # SAID OUT LOUD. A silent filter is indistinguishable from a stage that never emitted the
+        # break, and the difference matters: one is the contract working, the other is THE READ
+        # improving. The scoreboard reads occlusion_violations_read; this is how a human tells which.
+        logger.info(
+            "[VISIBILITY_CONTRACT] dropped %d break(s) about regions OBSERVATION could not see: %s "
+            "| occluded=%s full_body_visible=%s",
+            len(dropped),
+            [b.id for b in dropped],
+            sorted(occluded),
+            framing.full_body_visible,
+        )
+        verdict.breaks = kept
+    return verdict
+
+
+# A body part is not a room. THE ROOM's `needs_clarification` means the OCCASION is ambiguous, and
+# V2 makes that flag suppress the verdict entirely — so when P1 taught it to flag unseen regions
+# too, every cropped photo became a probe. Measured: 18 of 40 cells, 8 of them hinging on "footwear
+# choice" or "top visibility". Telling the prompt not to do it got that to 4 and no further, which
+# is the same lesson THE READ's half of P1 already taught.
+_REGION_HINGE = re.compile(
+    r"\b(footwear|shoe|shoes|boot|sock|hem|ankle|cuff|top|shirt|trouser|leg|waist|visibility|"
+    r"not visible|cannot see|can't see|obscured|cropped)\w*\b",
+    re.I,
+)
+_ROOM_HINGE = re.compile(r"\b(venue|formality|occasion|dress code|where he|going|event|setting|room)\w*\b", re.I)
+
+
+def sanitise_unseen_situation(situation: SituationBlock, perception: PerceptionBlock) -> SituationBlock:
+    """Stop THE ROOM prescribing for, or deferring on, a region OBSERVATION could not see.
+
+    THE PROMPT RULE DID NOT HOLD, twice. P1 told THE ROOM to name an unseen region as unseen and
+    leave `bridge` empty; the fixture came back with bridge "ensure dress shoes are worn" on the
+    very photo whose footwear is occluded — the original defect, verbatim. Then telling it not to
+    set needs_clarification for a region moved the probe count from 18 to 14 and stopped.
+
+    So the same posture as drop_unseen_breaks and for the same reason: both blocks exist here, the
+    reconciliation is free, and a rule enforced in code cannot be reasoned around. resolve_situation
+    is doing exactly this one line below with the floor and the weather cap.
+
+    TWO DISTINCT REPAIRS, because they are two different mistakes:
+      - a BRIDGE about an unseen region is a prescription for something that might already be
+        right. It is cleared, and what_clashes is made to say what is actually true.
+      - needs_clarification whose `hinges_on` names a BODY PART rather than a room is not an
+        ambiguous occasion. It is cleared so the verdict survives and coaching can ask about the
+        region instead of refusing to answer at all.
+    """
+    framing = getattr(perception, "framing", None)
+    if framing is None:
+        return situation
+    occluded = {str(r).lower() for r in (framing.occluded or [])}
+    if not occluded and framing.full_body_visible:
+        return situation
+
+    words: list[str] = []
+    for region in occluded:
+        words.extend(_OCCLUDED_REGION_WORDS.get(region, (region,)))
+    if not framing.full_body_visible:
+        words.extend(_OCCLUDED_REGION_WORDS["footwear"])
+    pattern = re.compile(r"\b(" + "|".join(re.escape(w) for w in sorted(set(words))) + r")\w*\b", re.I)
+
+    bridge = (situation.bridge or "").strip()
+    if bridge and pattern.search(bridge):
+        logger.info("[VISIBILITY_CONTRACT] cleared a bridge about an unseen region: %r", bridge[:120])
+        situation.bridge = ""
+        unseen = ", ".join(sorted(occluded)) or "the bottom of the frame"
+        clashes = (situation.what_clashes or "").strip()
+        if not clashes or pattern.search(clashes):
+            situation.what_clashes = f"I cannot see {unseen} in this frame, so I cannot judge it."
+
+    hinges = (situation.hinges_on or "").strip()
+    if situation.needs_clarification and hinges and _REGION_HINGE.search(hinges) and not _ROOM_HINGE.search(hinges):
+        logger.info("[VISIBILITY_CONTRACT] a body part is not an ambiguous occasion: hinges_on=%r", hinges[:80])
+        situation.needs_clarification = False
+    return situation
+
+
 async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str | None = None) -> ABResult:
     """THREE physical calls became TWO here (board #568 merge 1, ruled #571): THE READ (Terra,
     multimodal) beside the merged OBSERVATION+ROOM (Sonnet, multimodal). Taste-blind. Once per photo.
@@ -867,6 +1006,17 @@ async def run_ab(image_bytes: bytes, subject: SubjectBlock, verdict_model: str |
     situation = _map_situation_block(situation_d) if situation_d is not None else _no_occasion_situation()
     perception = _map_perception(perception_d)
     verdict = _map_verdict_block(verdict_d, b_know.fired, b_know.considered, b_know.min_score_applied)
+    if EURA_VISIBILITY_CONTRACT:
+        verdict = drop_unseen_breaks(verdict, perception)
+        # AND THE RAW DICT, because that is the one THE TASTE reads. run_c hands
+        # phases.run_fit(ab.verdict_d, ...) — the mapped block never reaches it. Filtering only the
+        # mapped copy dropped the break from the verdict and left THE TASTE writing a fix for it,
+        # which is the same defect one stage further down and harder to see.
+        _kept = {b.id for b in verdict.breaks}
+        if isinstance(verdict_d.get("breaks"), list):
+            verdict_d["breaks"] = [b for b in verdict_d["breaks"] if not isinstance(b, dict) or b.get("id") in _kept]
+    if EURA_VISIBILITY_CONTRACT:
+        situation = sanitise_unseen_situation(situation, perception)
     situation = resolve_situation(situation, floor, floor_checks, subject.weather)
     return ABResult(
         perception_d,
@@ -972,8 +1122,19 @@ async def run_c(
 
     taste_text = render_taste_identity(taste_identity)
     c_know = fire_knowledge(_c_context(subject, ab.verdict, taste_identity), phase="fit")
+    # V3 — hand THE TASTE the ROOM's floor. worst_check takes the MOST FORMAL bucket, matching
+    # _apply_floor_override below so the register the prompt can reach and the register the join can
+    # force are computed from one signal rather than two that can disagree.
+    _worst = worst_check(ab.floor_checks) if (EURA_READ_OCCASION_BLIND and ab.floor_checks) else None
+    _room_floor = None if _worst is None else ("pass" if _worst.passes else "fail")
     fit_d, fit_run = await phases.run_fit(
-        ab.verdict_d, taste_text, closet_for_c, c_know.prompt_text, subject.utterance, fit_model
+        ab.verdict_d,
+        taste_text,
+        closet_for_c,
+        c_know.prompt_text,
+        subject.utterance,
+        fit_model,
+        room_floor=_room_floor,
     )
     fit = _map_fit_block(
         fit_d, match_by_id, bool(ab.verdict.breaks), c_know.fired, c_know.considered, c_know.min_score_applied

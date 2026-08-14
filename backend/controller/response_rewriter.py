@@ -87,6 +87,84 @@ def _nearby_hedge(response: str, match_start: int, match_end: int) -> bool:
     return any(p.search(window) for p in _HEDGE_NEAR_PATTERNS)
 
 
+# C7 (2026-08-14) — MATCH THE WAY PEOPLE REFER TO THEIR OWN CLOTHES, not the way the wardrobe
+# stores them. The index holds "tan suede chelsea boots"; the line says "your Chelsea boots".
+# A literal pattern cannot bridge that, and the three ownership assertions the founders flagged
+# were ALL of this shape — every one a real heard item, none of them invented:
+#
+#     stored "tan suede chelsea boots"   said "your Chelsea boots"
+#     stored "black leather derbies"     said "your black derbies"
+#     stored "navy wool trousers"        said "your navy trousers"
+#
+# So the hedger never fired, and the defect looked like fabrication when it was a HEDGING failure —
+# heard-at-0.59 is a hedge tier, not a phrase to ban.
+#
+# THE HEAD NOUN IS REQUIRED, the qualifiers are optional. "chelsea boots" and "boots" both match
+# the stored boots; "your jacket" does not match "navy wool trousers". Requiring the head noun is
+# what stops the loosening from hedging every garment in the sentence.
+_ITEM_STOPWORDS = frozenset({"a", "an", "the", "of", "with", "and"})
+# Words a qualifier run may never cross: another determiner, a preposition, a conjunction.
+_NOT_A_QUALIFIER = (
+    r"(?:your|my|his|her|their|our|the|a|an|this|that|these|those|for|with|to|in|on|at|of|and|or|"
+    r"but|swap|wear|try)\b"
+)
+
+
+# Deliberately a heuristic, not a lemmatiser. It only has to separate "boots"/"derbies"/"trousers"
+# from "overcoat"/"dress" — and "-ss", "-us", "-is" are the endings that make a bare trailing "s"
+# the wrong test ("dress" is not plural).
+def _is_plural(phrase: str) -> bool:
+    last = (phrase.strip().rsplit(None, 1) or [""])[-1].lower().strip(".,;:!?")
+    return last.endswith("s") and not last.endswith(("ss", "us", "is"))
+
+
+def _item_pattern(item: str) -> re.Pattern[str] | None:
+    """A pattern matching the stored item as a person would actually refer to it.
+
+    THE HEAD NOUN ALONE IS NOT ENOUGH, AND THE QUALIFIERS NEED NOT BE CONTIGUOUS. Those two rules
+    together are the whole thing, and each one is a bug I shipped getting here:
+
+        stored "tan suede chelsea boots"   said "your Chelsea boots"   -> MATCH (head + chelsea)
+        stored "black leather derbies"     said "your black derbies"   -> MATCH (head + black,
+                                                                         "leather" simply dropped)
+        stored "navy wool trousers"        said "your navy trousers"   -> MATCH (head + navy)
+        stored "navy blazer"               said "your blazer"          -> NO MATCH (head alone)
+
+    The first three are the ownership assertions the founders flagged — every one a real heard item,
+    none invented, and the hedger never fired because the pattern was a literal. People keep the
+    head noun and ONE distinguishing adjective and drop the rest, in any combination, which is why
+    a suffix match is not enough: "black derbies" skips the middle word of "black leather derbies".
+
+    The fourth is TestNoCollateral::test_does_not_rewrite_unrelated_substring_match, and it is the
+    reason a bare head noun cannot match: that is not necessarily the same blazer, and hedging it
+    asserts a link the store cannot support.
+
+    So: the head noun, preceded by at least one of the item's qualifiers, the rest optional, in
+    stored order. A single-word item has no qualifier to require and matches on its head alone.
+    """
+    words = [w for w in re.split(r"\s+", item.strip().lower()) if w and w not in _ITEM_STOPWORDS]
+    if not words:
+        return None
+    # THE FILLER MUST NOT CROSS A DETERMINER OR A PREPOSITION. With a bare \w+ it does, and
+    # "Swap those for your navy trousers" matched from "those" all the way to "trousers" — the
+    # rewrite then swallowed the real determiner and produced "those for your navy trousers you
+    # mentioned". Adjectives only.
+    filler = rf"(?:(?!{_NOT_A_QUALIFIER})\w+\s+){{0,2}}"
+    head = rf"{re.escape(words[-1])}s?"
+    quals = words[:-1]
+    if not quals:
+        return re.compile(rf"\b{filler}{head}\b", re.IGNORECASE)
+
+    # One branch per "which stored qualifier is the first one he kept". Everything after it is
+    # optional, so any ordered subset of the remaining qualifiers matches; everything before it was
+    # dropped. At least one qualifier is therefore always required.
+    branches = []
+    for i, q in enumerate(quals):
+        rest = "".join(rf"(?:{re.escape(r)}s?\s+{filler})?" for r in quals[i + 1 :])
+        branches.append(rf"{re.escape(q)}s?\s+{filler}{rest}{head}")
+    return re.compile(rf"\b{filler}(?:{'|'.join(branches)})\b", re.IGNORECASE)
+
+
 def rewrite_assertive_conversational(response: str, wardrobe) -> str:
     """Rewrite assertive phrasing on conversational-only wardrobe items.
 
@@ -125,7 +203,9 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
     # (start, end, replacement) tuple.
     candidates: list[tuple[int, int, str]] = []
     for item in items_sorted:
-        escaped = re.escape(item)
+        item_re = _item_pattern(item)
+        if item_re is None:
+            continue
         for determiner, replacement_prefix in (
             ("your", "that"),
             ("those", "those"),
@@ -133,13 +213,23 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
             ("these", "those"),
         ):
             pattern = re.compile(
-                rf"\b{determiner}\s+{escaped}\b",
+                rf"\b{determiner}\s+{item_re.pattern}",
                 re.IGNORECASE,
             )
             for m in pattern.finditer(response):
                 if _nearby_hedge(response, m.start(), m.end()):
                     continue  # already hedged in the ORIGINAL, leave it
-                replacement = f"{replacement_prefix} {item} you mentioned"
+                # THE WORDS HE USED, not the words the index stores. Rewriting "your Chelsea boots"
+                # into "that tan suede chelsea boots you mentioned" hedges correctly and sounds like
+                # a database — the point is to soften the claim, not to recite the record.
+                said = m.group(0).split(None, 1)[1] if len(m.group(0).split(None, 1)) > 1 else item
+                # AGREE WITH WHAT HE ACTUALLY SAID. "that Chelsea boots you mentioned" is the right
+                # hedge wearing the wrong number; the stored item is plural far more often than not
+                # because most garments are ("boots", "derbies", "trousers", "chinos").
+                prefix = replacement_prefix
+                if prefix == "that" and _is_plural(said):
+                    prefix = "those"
+                replacement = f"{prefix} {said} you mentioned"
                 if m.start() == 0 or (m.start() >= 2 and response[m.start() - 2 : m.start()] in (". ", "! ", "? ")):
                     replacement = replacement[0].upper() + replacement[1:]
                 candidates.append((m.start(), m.end(), replacement))
@@ -310,9 +400,36 @@ _PHRASE_SWAP_PATTERNS = [
     # A jazz idiom, and it does not survive being said about a hoodie. Bare "right" so it composes:
     # "you're more in the pocket for today" -> "you're more right for today".
     (re.compile(r"\b(?:right\s+)?in\s+the\s+pocket\b", re.I), "right"),
+    # C2 (2026-08-14), AND THE PROVENANCE MATTERS BECAUSE MINE WAS WRONG. The first version of this
+    # block said "three families on the founders' list". They are not on the founders' list — I
+    # measured them on the fixture, which is a real basis but a different one, and the difference
+    # decides what this module is allowed to rewrite.
+    #
+    # Counted over the baseline's 120 coaching draws: "doing exactly what you need/want" 11,
+    # "doing everything" 13, "doing too much" 0, "the one thing missing" 0. The two zeroes were
+    # speculative and are gone — an unmeasured swap is pure downside here, another pattern that can
+    # mangle ordinary speech on every coaching turn for no observed benefit.
+    #
+    # "doing everything" IS frequent and is still NOT swapped, because
+    # test_pipeline_vocabulary_leak::test_ordinary_language_is_untouched pins it as real speech.
+    # That file retires a control only on a founder ruling and says so in its own docstring; I do
+    # not have one, and overriding a pinned contract on my own measurement is the wrong trade. It
+    # moves to DETECT-only below, which is what this module already does for "across-the-room
+    # presence" when the signal is real and no safe replacement exists.
+    (
+        re.compile(r"\b(is|are)\s+doing\s+exactly\s+what\s+you\s+(?:need|want)\b", re.I),
+        # Bare "right" so it COMPOSES with whatever follows. "is right for this" reads well
+        # clause-final and badly everywhere else — "doing exactly what you need tonight" became
+        # "right for this tonight", which is worse English than the tic it replaced.
+        r"\1 right",
+    ),
 ]
 # DETECT-ONLY: predicate tics — log, never mutate (cutting mangles grammar).
 _PHRASE_DETECT_PATTERNS = [
+    # C2 — 13 of the baseline's 120 draws, and deliberately NOT rewritten. See the C2 block above:
+    # test_ordinary_language_is_untouched pins this as real speech, and that control is retired only
+    # on a founder ruling. Logged so the frequency is visible without this pass mangling a sentence.
+    re.compile(r"\b(?:is|are)\s+doing\s+everything\b", re.I),
     re.compile(r"\b(?:keeps it grounded|grounds?\s+it|grounds?\s+the\s+(?:outfit|look))\b", re.I),
     re.compile(r"\b(?:does|do|doing)\s+(?:the\s+)?(?:heavy lifting|(?:real\s+)?work)\b", re.I),
     # Pass 10.1 — noun-subject "X is the move" ("the henley is the move"). The
@@ -348,9 +465,32 @@ def _phrase_cleanup(text: str) -> str:
 def scrub_phrase_tics(response: str) -> str:
     """Excise banned phrase-tics and swap banned single words; log (never mutate)
     predicate tics. Pure function, safe on every coaching turn. Returns the
-    cleaned response."""
+    cleaned response.
+
+    RUNS TO A FIXED POINT, and that is a fix rather than a flourish. Candidates are collected
+    against the ORIGINAL text in ONE pass, which is deliberate — it is what lets overlapping CUT and
+    SWAP spans be de-duplicated against each other. But a CUT can CREATE a SWAP opportunity the pass
+    cannot see: "the jacket is doing a lot without trying." has the tic followed by another tic, so
+    the swap's clause-final lookahead does not match; the cut then removes "without trying" and
+    leaves "is doing a lot" behind, unswapped, in the finished line. Measured on that exact string.
+    So the tic survived precisely when it appeared NEXT TO another tic, which is the common case.
+
+    Bounded at three passes. Every rule here strictly shortens or replaces with a fixed string, so
+    it converges immediately in practice; the bound is there so a future rule that happens to feed
+    itself cannot spin.
+    """
     if not response or not isinstance(response, str):
         return response
+    for _ in range(3):
+        scrubbed = _scrub_once(response)
+        if scrubbed == response:
+            return response
+        response = scrubbed
+    return response
+
+
+def _scrub_once(response: str) -> str:
+    """One collect-and-splice pass. See scrub_phrase_tics for why it is called more than once."""
     try:
         # Detect-only predicate tics — log like detect_capability_leaks.
         detected = [m.group(0) for pat in _PHRASE_DETECT_PATTERNS for m in pat.finditer(response)]

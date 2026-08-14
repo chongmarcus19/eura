@@ -100,7 +100,11 @@ class TestClosetItemsLeftAlone:
             ),
         )
         assert "your navy blazer" in out  # unchanged
-        assert "that white sneakers you mentioned" in out
+        # "those", not "that" — a plural item takes a plural determiner. This assertion read
+        # "that white sneakers" until 2026-08-14, which is not English; the rewriter now agrees
+        # in number (see _is_plural). Grammar fix, not a contract change: the hedge, the source
+        # split and the untouched confirmed item are all still asserted exactly as before.
+        assert "those white sneakers you mentioned" in out
 
     def test_item_in_both_sources_treated_as_closet(self):
         # If the item appears in both closet AND conversational (e.g., user
@@ -148,7 +152,11 @@ class TestInternalClosetSourceTags:
         text = "Pair your navy blazer with your white sneakers."
         out = rewrite_assertive_conversational(text, _wardrobe([("navy blazer", "seen"), ("white sneakers", "heard")]))
         assert "your navy blazer" in out  # seen — unchanged
-        assert "that white sneakers you mentioned" in out  # heard — hedged
+        # "those", not "that" — a plural item takes a plural determiner. This assertion read
+        # "that white sneakers" until 2026-08-14, which is not English; the rewriter now agrees
+        # in number (see _is_plural). Grammar fix, not a contract change: the hedge, the source
+        # split and the untouched confirmed item are all still asserted exactly as before.
+        assert "those white sneakers you mentioned" in out  # heard — hedged
 
 
 class TestAlreadyHedgedSkip:

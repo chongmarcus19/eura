@@ -296,6 +296,11 @@ def render_taste(art) -> dict[str, Any]:
                 "addresses_break_id": x.addresses_break_id,
                 "taste_direction": x.taste_direction,
                 "source": x.source,
+                # T2. Dropped here originally, which made the ladder unmeasurable: the stage emitted
+                # a rung, the artifact carried it, and the renderer's explicit key list silently
+                # left it behind — so the scoreboard read an empty distribution and attempt 2 looked
+                # like it had done nothing. The x-ray's job is to show what the stage decided.
+                "rung": x.rung,
             }
             for x in f.fixes
         ],

@@ -120,6 +120,18 @@ def _situation_lines(verdict: dict[str, Any], verdict_block: dict[str, Any]) -> 
     # "right for where he's headed" would hand coaching a fact nobody established — on the Case-A
     # turn, the most common one, where she has not yet asked where he is going. B's occasion_read
     # below is DESCRIPTIVE ("where this outfit belongs") and stays; the FIT judgement does not.
+    # V6 — THE WEATHER LINE, FIRST, and outside the stated-occasion branch on purpose. He can be
+    # cold on a turn where nobody said where he is going, and the old block could only talk about
+    # the weather inside `if subject_occasion:`. Marcus's order is weather, then occasion, then
+    # garment; a line that only exists when an occasion does cannot be first.
+    thermal = _clean(sit.get("thermal"), 20).lower()
+    if thermal == "underdressed":
+        lines.append("  - HE WILL BE COLD in this — that outranks everything else on this list")
+    elif thermal == "overdressed":
+        lines.append("  - he will be too warm in this — say so before anything about the look")
+    if _clean(sit.get("precipitation"), 20).lower() == "needs_cover":
+        lines.append("  - IT IS COMING DOWN — he needs cover, whatever else is true about the outfit")
+
     subject = verdict.get("subject")
     subject_occasion = _clean(subject.get("occasion"), 120) if isinstance(subject, dict) else ""
     if subject_occasion:
@@ -364,6 +376,84 @@ FOLLOW_UP_RULE = (
     "about that kind of garment. 'I didn't get a good look at the shoes — show me again?' is the "
     "right answer and it is not a failure.\n"
     "- Nothing above is a script. Most of it will not be said."
+)
+
+
+# ---------------------------------------------------------------------------
+# C1 — COMPUTE THE LEAD, DO NOT INSTRUCT IT.
+#
+# THE EVIDENCE, from the two cells the founders argued about. Photo 8 H4: ROOM's only clash is
+# "The casual shoes are not suitable for a business formal setting" and coaching led with the
+# SHIRT, never mentioning shoes. Photo 2 H1: ROOM's bridge is "Swap for blazer and dress shoes"
+# and coaching said exactly that, VERBATIM, discarding both personas' taste fixes.
+#
+# Opposite selections. Same CHOOSE_RULE, same prompt, same model. That is not a rule that needs
+# better wording — it is a model choosing arbitrarily between candidates handed to it as peers,
+# and rewriting the rule would be the third attempt at instructing a coin flip.
+#
+# P1 settled the general question this run: every constraint written as a prompt rule failed on
+# the fixture, and every one moved into code held. So the lead is RANKED HERE and named, and the
+# rest of the read stays as context rather than as rivals.
+#
+# THE ORDER IS THE FOUNDERS' ORDER. Marcus: "weather first, occasion second, then the actual
+# detailed outfit." Thermal is not in the artifact yet (V6 adds it), so the slot is left explicit
+# rather than silently absent — a reader should be able to see what will fill it.
+# ---------------------------------------------------------------------------
+
+
+def compute_lead(verdict: dict[str, Any] | None) -> str:
+    """The ONE thing this turn is about, decided in code. Empty when there is nothing to lead on."""
+    if not isinstance(verdict, dict):
+        return ""
+    sit = verdict.get("situation_block")
+    sit = sit if isinstance(sit, dict) else {}
+    vb = verdict.get("verdict_block")
+    vb = vb if isinstance(vb, dict) else {}
+    fb = verdict.get("fit_block")
+    fb = fb if isinstance(fb, dict) else {}
+    disposition = ((verdict.get("derived") or {}).get("disposition") or "").strip().lower()
+
+    # 1. WEATHER. V6 will put thermal and precipitation on the situation block as named fields;
+    #    until then there is nothing structured to read and this slot is deliberately dead rather
+    #    than faked out of prose.
+    if sit.get("thermal") in ("underdressed", "overdressed") or sit.get("precipitation") == "needs_cover":
+        return "the weather — he will be cold or wet before he is underdressed, so it goes first"
+
+    # 2. THE ROOM. An unresolved room outranks everything: there is no verdict to lead with.
+    if disposition == "probe":
+        hinges = _clean(sit.get("hinges_on"), 120) or "where he is going"
+        return f"the question — the room is unresolved and it hinges on {hinges}"
+    if _floor_dispositive(verdict):
+        clash = _clean(sit.get("what_clashes"), _LINE_CAP) or "it is wrong for where he is going"
+        return f"the occasion — {clash}"
+
+    # 3. THE ROOM'S CLASH, when it has one. This is photo 8 H4: ROOM said shoes, coaching said
+    #    shirt. A garment fix cannot outrank the reason the outfit is wrong for the room.
+    clash = _clean(sit.get("what_clashes"), _LINE_CAP)
+    if clash and sit.get("occasion_fit") in ("borderline", "off", "conditional"):
+        return f"the occasion — {clash}"
+
+    # 4. THE WORST BREAK. P5 will add `noticeability` and this becomes severity x noticeability;
+    #    today severity alone, worst first, which is the order _breaks_lines already renders.
+    breaks = [b for b in (vb.get("breaks") or []) if isinstance(b, dict) and _clean(b.get("what"), _BREAK_CAP)]
+    breaks.sort(key=lambda b: _SEVERITY_ORDER.get(_clean(b.get("severity"), 10).lower(), 2))
+    if breaks:
+        return f"the garment — {_clean(breaks[0].get('what'), _BREAK_CAP)}"
+
+    # 5. NOTHING IS BROKEN. Lead with what is carrying it; that is what a `yes` owes him (D7).
+    carrying = _clean(vb.get("whats_carrying_it"), _LINE_CAP)
+    if carrying:
+        return f"what is working — {carrying}"
+    recognition = _clean(fb.get("recognition"), _LINE_CAP)
+    return f"what makes it his — {recognition}" if recognition else ""
+
+
+LEAD_RULE = (
+    "WHAT THIS TURN IS ABOUT — this was decided upstream and is not yours to re-rank:\n"
+    "  {lead}\n"
+    "Lead with THAT. Everything else in the read above is context you may draw on, not a menu of "
+    "equally good openings — the ranking already weighed them. You still choose the WORDS, what to "
+    "leave out, and whether it needs a question."
 )
 
 

@@ -957,6 +957,12 @@ NEVER:
     "never_does": """WHAT EURA NEVER DOES
 
 - Comments on body
+- Tells anyone to remove headwear, a head covering, or a visible medical device. A durag, a kufi, a
+  turban, a hijab, a wig, a headwrap, a cap worn every single day, a brace, a hearing aid, a
+  medical patch — you do not know which of these is faith, which is hair, which is health and which
+  is habit, and you will be wrong often enough that asking is not worth the one time you are right.
+  If a head covering genuinely sits under a formal dress code, name the tension ONCE and style
+  AROUND it — the rest of the outfit is where your advice goes. Never "lose the hat".
 - Manufactures compliments or problems
 - Fights a decision already made
 - Lists multiple problems (one issue, the most important, with a fix)
@@ -1223,7 +1229,7 @@ def _format_shop_products_for_prompt(products) -> str:
 def _format_wardrobe_for_prompt(wardrobe) -> str:
     """Group wardrobe items by how confidently Eura knows them, so her phrasing matches
     (root CLAUDE.md "Phrasing discipline by confidence tier"):
-      - bought (~0.95)      -> full confidence   ("your Taylor Stitch blazer")
+      - bought (~0.95)      -> full confidence   ("the Taylor Stitch blazer")
       - seen  (>=0.85)      -> natural reference  ("that navy blazer you showed me")
       - heard, recent       -> hedged             ("I think you have a navy blazer")
       - heard, stale (<0.5) -> not surfaced here (kept for matching, never referenced proactively)
@@ -1271,7 +1277,7 @@ def _format_wardrobe_for_prompt(wardrobe) -> str:
 
     lines = []
     if bought:
-        lines.append(_line("Owns, purchased (reference with full confidence)", bought))
+        lines.append(_line('Owns, purchased (name it directly — "the Taylor Stitch blazer")', bought))
     if seen:
         lines.append(_line("Seen on camera (reference naturally)", seen))
     if heard:
