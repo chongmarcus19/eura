@@ -176,10 +176,7 @@ def select_knowledge(
     # event-gate below still applies — an unrecognized occasion is a cold turn, and
     # meeting_parents still cannot leak onto it. One definition of "no occasion", not two.
     _raw_occasion = _normalize_occasion(context.get("occasion"))
-    occasion = _raw_occasion
-    occasion_out_of_vocab = occasion is not None and occasion not in _corpus_occasion_vocab(entries)
-    if occasion_out_of_vocab:
-        occasion = None
+    occasion, occasion_out_of_vocab = resolve_occasion(context.get("occasion"), entries)
     taste_directions = _user_taste_directions(context.get("taste_identity"))
 
     # IDF weights over the corpus (memoized — computed once, not per turn).
@@ -523,6 +520,27 @@ def _corpus_occasion_vocab(entries: list[dict[str, Any]]) -> frozenset[str]:
     result = frozenset(vocab)
     _OCCASION_VOCAB_CACHE[cache_key] = result
     return result
+
+
+def resolve_occasion(value: Any, entries: list[dict[str, Any]]) -> tuple[str | None, bool]:
+    """Normalize an occasion and fall back to None when this corpus cannot match it.
+
+    Returns `(occasion, was_out_of_vocab)`. The single definition of "which occasion is
+    this turn actually gated on", shared by `select_knowledge` and by any caller that
+    re-derives a score for an already-selected entry.
+
+    Sharing it is the point. `services/reasoner/knowledge.py::_score` recovers the scalar
+    score for entries `select_knowledge` already returned; when the two disagreed about
+    the occasion, every entry fired on an out-of-vocab turn was reported at 0.0 — the
+    selection was right and the number attached to it was wrong, which is worse than
+    either, because those scores are what the reasoner x-ray shows a reader.
+    """
+    norm = _normalize_occasion(value)
+    if norm is None:
+        return None, False
+    if norm in _corpus_occasion_vocab(entries):
+        return norm, False
+    return None, True
 
 
 def _score_entry(

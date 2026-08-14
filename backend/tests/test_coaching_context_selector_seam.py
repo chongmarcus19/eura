@@ -119,6 +119,31 @@ def test_moment_resolves_end_to_end_through_the_real_context(intent, transcript,
     assert sel._derive_coaching_moment(ctx) == expected_moment
 
 
+@pytest.mark.parametrize("occasion", [None, "wedding", "smart casual", "brunch", "party", "gym"])
+@pytest.mark.parametrize("phase", ["verdict", "fit"])
+def test_reasoner_never_reports_a_selected_entry_at_zero(occasion, phase):
+    """A second seam, on the same fault line: selection and score recovery must agree.
+
+    `fire_knowledge` selects entries with `select_knowledge`, then re-derives each one's
+    scalar score with `_score`. When the two resolved the occasion differently, every
+    entry fired on an out-of-vocab turn ('brunch', 'party', 'gym') came back at 0.0 — the
+    selection was correct and the number attached to it was not, which is the worse of the
+    two failures because those scores are what the reasoner x-ray shows a reader.
+    """
+    from services.reasoner.knowledge import fire_knowledge
+
+    ctx = {
+        "transcript": "navy blazer grey trousers leather shoes for the evening",
+        "occasion": occasion,
+    }
+    result = fire_knowledge(ctx, phase=phase)
+    zeroed = [f.slug for f in result.fired if f.score == 0.0]
+    assert not zeroed, (
+        f"occasion={occasion!r} phase={phase}: entries were selected but scored 0.0 ({zeroed}). "
+        f"select_knowledge and _score disagree about which occasion this turn is gated on."
+    )
+
+
 def test_style_exploration_is_reachable_at_all():
     """Named separately because it is the specific branch that was dead in production.
 
