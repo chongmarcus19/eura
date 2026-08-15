@@ -377,11 +377,14 @@ def main():
                     help="fraction of photos that get a B-type prompt (0-1, default 0.3)")
     args = ap.parse_args()
 
-    with open(args.photos) as f:
+    # Encodings are explicit throughout: filenames carry non-ASCII often enough, the manifest
+    # carries whatever the pipeline wrote into it, and the platform default is cp1252 on
+    # Windows. Matching build_report.py, which pays the same tax on the same files.
+    with open(args.photos, encoding="utf-8") as f:
         raw = json.load(f)
     photos = raw["photos"] if isinstance(raw, dict) else raw
 
-    with open(args.state) as f:
+    with open(args.state, encoding="utf-8") as f:
         state = migrate_state(json.load(f) or {})
 
     seed = args.seed or state.get("last_run") or date.today().isoformat()
@@ -461,7 +464,7 @@ def main():
             "scenarios": scenarios,
         })
 
-    with open(args.out, "w") as f:
+    with open(args.out, "w", encoding="utf-8") as f:
         json.dump(batch, f, indent=2)
 
     print(f"Selected {len(selected)} photos · {gender} run · personas: {', '.join(personas)}"

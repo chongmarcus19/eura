@@ -884,7 +884,10 @@ def main():
         print(RUN_SCHEMA)
         return 0
 
-    with open(args.run) as f:
+    # Every open() in this script names its encoding. run.json and the manifest carry the
+    # pipeline's own LLM prose — curly quotes, em dashes, the occasional degree sign — and
+    # the platform default is cp1252 on Windows, which mangles or raises on all of it.
+    with open(args.run, encoding="utf-8") as f:
         run = json.load(f)
 
     personas = run.get("personas", [])
@@ -902,14 +905,16 @@ def main():
             mark = "RED " if fl.get("red_count") else "    "
             print(f"  {mark}{p.get('filename')} — {fl.get('red_count',0)} red, "
                   f"{fl.get('warn_count',0)} warn")
-        with open(args.run, "w") as f:
+        # THE ONE THAT WOULD HURT MOST: this fires after every photo, and it is what makes a
+        # long run resumable. Failing here loses the run it was protecting.
+        with open(args.run, "w", encoding="utf-8") as f:
             json.dump(run, f, indent=2)
         return 0
 
     state = {}
     if args.state:
         try:
-            with open(args.state) as f:
+            with open(args.state, encoding="utf-8") as f:
                 state = json.load(f) or {}
         except FileNotFoundError:
             state = {}
