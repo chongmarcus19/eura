@@ -15,11 +15,16 @@ warning. That is why this copy exists.
 
 1. Edit here.
 2. Copy into the cache directory if you need the change live in the current session immediately.
-3. Package it:
+3. Package it — either script works, they produce equivalent archives:
 
    ```bash
-   scripts/package_skill.sh Mira/skills/eura-pipeline-audit
+   python scripts/package_skill.py Mira/skills/eura-pipeline-audit   # any OS; use this on Windows
+   scripts/package_skill.sh Mira/skills/eura-pipeline-audit          # Mac/Linux, needs the zip binary
    ```
+
+   Prefer the Python one on Windows — Git Bash ships no `zip`, so the shell version cannot run there
+   without installing MSYS2 packages. The two are kept in behavioural sync by hand; change one and
+   you change the other.
 
    Writes `Mira/build/eura-pipeline-audit-<YYYY-MM-DD>.zip`, prints the path and byte count, and
    applies the exclude rules so nobody re-derives them by hand: this `README.md` stays out (it is
