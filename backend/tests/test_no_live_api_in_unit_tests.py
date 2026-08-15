@@ -17,7 +17,9 @@ six hours later in CI.
 
 from __future__ import annotations
 
+import ast
 import inspect
+import textwrap
 
 from services.reasoner import phases, pipeline
 
@@ -34,8 +36,70 @@ _C_ENTRY_POINTS = ("run_fit",)
 
 
 def _phases_called_by(fn) -> set[str]:
-    src = inspect.getsource(fn)
-    return {name for name in dir(phases) if name.startswith("run_") and f"phases.{name}(" in src}
+    """The phases.run_* functions `fn` actually CALLS, found by parsing it rather than grepping it.
+
+    THIS USED TO BE A SUBSTRING SCAN, and #567 walked straight into the difference: it added a
+    comment inside run_ab reading "run_c hands phases.run_fit(ab.verdict_d, ...)", and the scan
+    counted the comment as a call. The guard then demanded a stub for a phase run_ab does not
+    invoke — a false positive that turns a real guard into noise, which is the failure mode that
+    gets a guard deleted rather than fixed.
+
+    The obvious fix was to add run_fit to the entry-point list. That would have been worse than the
+    bug: it permanently whitelists a run_ab -> run_fit call, so the day one is genuinely added,
+    THIS FILE STAYS GREEN AND THE UNSTUBBED NETWORK CALL SHIPS. Widening a guard to silence it is
+    how you end up with a test that only ever passes.
+
+    An AST walk asks the question the guard was always asking — is there a call — instead of asking
+    whether some text appears somewhere in the body. Comments, docstrings and strings mentioning a
+    phase are correctly ignored; a real call cannot hide from it.
+    """
+    tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+    return {
+        node.func.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "phases"
+        and node.func.attr.startswith("run_")
+    }
+
+
+# Fixtures for the detector's own test. They exist only to be read by inspect.getsource — they are
+# never executed, and `phases` is not stubbed for them.
+def _fixture_really_calls_a_phase(image):
+    return phases.run_fit(image)
+
+
+def _fixture_only_mentions_a_phase_in_a_comment(image):
+    # run_c hands phases.run_fit(verdict_d, ...) - the mapped block never reaches it
+    return phases.run_verdict(image)
+
+
+def _fixture_only_mentions_a_phase_in_a_docstring(image):
+    """See phases.run_fit(...) for the other fan-out."""
+    return phases.run_verdict(image)
+
+
+def test_the_detector_can_tell_a_call_from_a_mention():
+    """THE GUARD'S OWN GUARD, and the reason this file is not self-verifying without it.
+
+    Both tests below are of the form "the set of calls minus the allowed set is empty". That shape
+    passes for two very different reasons: because nothing unlisted is called, or because the
+    detector found NOTHING AT ALL. A detector that silently returns an empty set turns this whole
+    file into a test that can never fail, and nothing else here would notice.
+
+    It is not a hypothetical failure mode. The detector was a substring scan until #743 and it had
+    the opposite bug — it counted a comment mentioning phases.run_fit( as a call, which is what
+    sent #567's red build looking for a stub that was never needed. Whichever direction it breaks
+    in, the file stops doing its job quietly, so the detector gets pinned in both directions.
+    """
+    assert _phases_called_by(_fixture_really_calls_a_phase) == {"run_fit"}
+    assert _phases_called_by(_fixture_only_mentions_a_phase_in_a_comment) == {"run_verdict"}
+    assert _phases_called_by(_fixture_only_mentions_a_phase_in_a_docstring) == {"run_verdict"}
+
+    # And the property the two guards below actually depend on: a real unlisted call is flagged.
+    assert _phases_called_by(_fixture_really_calls_a_phase) - set(_PHASE_ENTRY_POINTS) == {"run_fit"}
 
 
 def test_every_phase_run_ab_calls_is_named_here():

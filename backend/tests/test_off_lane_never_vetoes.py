@@ -52,14 +52,23 @@ def _verdict(breaks=()):
 
 
 def test_the_disposition_signature_cannot_see_taste_at_all():
-    """THE STRUCTURAL GUARANTEE, and the cheapest one to check. derive_disposition takes exactly two
-    arguments — the room's read and the worst break severity. Neither is taste-bearing. If a future
-    refactor adds an alignment or register parameter here, that is the moment the rule stops being
-    enforced by construction, and this is the test that says so."""
+    """THE STRUCTURAL GUARANTEE, and the cheapest one to check. derive_disposition is fed the room's
+    read and the worst break severity, and nothing taste-bearing. If a future refactor adds an
+    alignment or register parameter here, that is the moment the rule stops being enforced by
+    construction, and this is the test that says so.
+
+    ASSERTED AS TWO PROPERTIES RATHER THAN AS AN EXACT SET (board #743). This used to read
+    `params == {"occasion_fit", "max_break_severity"}`, which fired on the arrival of
+    needs_clarification — a parameter that carries no taste and violates nothing. An exact-set
+    assertion cannot tell "something taste-bearing got in" from "the function grew a legitimate
+    argument", so it raises a false alarm on every honest change and trains people to widen it
+    without reading it. The two properties below are what the guard was always claiming: the
+    load-bearing inputs are still there, and nothing taste-shaped has joined them.
+    """
     import inspect
 
     params = set(inspect.signature(derive_disposition).parameters)
-    assert params == {"occasion_fit", "max_break_severity"}
+    assert {"occasion_fit", "max_break_severity"} <= params, "the load-bearing inputs must still be there"
     for taste_word in ("align", "lane", "taste", "register", "profile", "user"):
         assert not any(taste_word in p for p in params), f"{taste_word!r} reached the disposition"
 
