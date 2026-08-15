@@ -65,6 +65,43 @@ def _phases_called_by(fn) -> set[str]:
     }
 
 
+# Fixtures for the detector's own test. They exist only to be read by inspect.getsource — they are
+# never executed, and `phases` is not stubbed for them.
+def _fixture_really_calls_a_phase(image):
+    return phases.run_fit(image)
+
+
+def _fixture_only_mentions_a_phase_in_a_comment(image):
+    # run_c hands phases.run_fit(verdict_d, ...) - the mapped block never reaches it
+    return phases.run_verdict(image)
+
+
+def _fixture_only_mentions_a_phase_in_a_docstring(image):
+    """See phases.run_fit(...) for the other fan-out."""
+    return phases.run_verdict(image)
+
+
+def test_the_detector_can_tell_a_call_from_a_mention():
+    """THE GUARD'S OWN GUARD, and the reason this file is not self-verifying without it.
+
+    Both tests below are of the form "the set of calls minus the allowed set is empty". That shape
+    passes for two very different reasons: because nothing unlisted is called, or because the
+    detector found NOTHING AT ALL. A detector that silently returns an empty set turns this whole
+    file into a test that can never fail, and nothing else here would notice.
+
+    It is not a hypothetical failure mode. The detector was a substring scan until #743 and it had
+    the opposite bug — it counted a comment mentioning phases.run_fit( as a call, which is what
+    sent #567's red build looking for a stub that was never needed. Whichever direction it breaks
+    in, the file stops doing its job quietly, so the detector gets pinned in both directions.
+    """
+    assert _phases_called_by(_fixture_really_calls_a_phase) == {"run_fit"}
+    assert _phases_called_by(_fixture_only_mentions_a_phase_in_a_comment) == {"run_verdict"}
+    assert _phases_called_by(_fixture_only_mentions_a_phase_in_a_docstring) == {"run_verdict"}
+
+    # And the property the two guards below actually depend on: a real unlisted call is flagged.
+    assert _phases_called_by(_fixture_really_calls_a_phase) - set(_PHASE_ENTRY_POINTS) == {"run_fit"}
+
+
 def test_every_phase_run_ab_calls_is_named_here():
     """If run_ab grows a new phases.* call, this fails until it is listed — and listing it is the
     prompt to go stub it in the doubles. The failure mode being prevented is a phase that only the
