@@ -24,8 +24,16 @@ def _verdict(*breaks):
     return SimpleNamespace(breaks=list(breaks))
 
 
-def _sit(occasion_fit):
-    return SimpleNamespace(occasion_fit=occasion_fit)
+def _sit(occasion_fit, needs_clarification=False):
+    """A SituationBlock stand-in.
+
+    needs_clarification defaults False so every existing call site keeps meaning what it meant:
+    these tests are about whether an OCCASION break can cap the disposition, and the clarification
+    path (#467b) is a separate axis that must not quietly move any of these expectations. It is
+    here because derive_disposition_from_verdict now reads it (pipeline.py), so a namespace without
+    it raises AttributeError before the assertion under test is ever reached.
+    """
+    return SimpleNamespace(occasion_fit=occasion_fit, needs_clarification=needs_clarification)
 
 
 # --- _max_break_severity excludes occasion -----------------------------------------------------

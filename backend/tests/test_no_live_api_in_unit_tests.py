@@ -17,7 +17,9 @@ six hours later in CI.
 
 from __future__ import annotations
 
+import ast
 import inspect
+import textwrap
 
 from services.reasoner import phases, pipeline
 
@@ -34,8 +36,33 @@ _C_ENTRY_POINTS = ("run_fit",)
 
 
 def _phases_called_by(fn) -> set[str]:
-    src = inspect.getsource(fn)
-    return {name for name in dir(phases) if name.startswith("run_") and f"phases.{name}(" in src}
+    """The phases.run_* functions `fn` actually CALLS, found by parsing it rather than grepping it.
+
+    THIS USED TO BE A SUBSTRING SCAN, and #567 walked straight into the difference: it added a
+    comment inside run_ab reading "run_c hands phases.run_fit(ab.verdict_d, ...)", and the scan
+    counted the comment as a call. The guard then demanded a stub for a phase run_ab does not
+    invoke — a false positive that turns a real guard into noise, which is the failure mode that
+    gets a guard deleted rather than fixed.
+
+    The obvious fix was to add run_fit to the entry-point list. That would have been worse than the
+    bug: it permanently whitelists a run_ab -> run_fit call, so the day one is genuinely added,
+    THIS FILE STAYS GREEN AND THE UNSTUBBED NETWORK CALL SHIPS. Widening a guard to silence it is
+    how you end up with a test that only ever passes.
+
+    An AST walk asks the question the guard was always asking — is there a call — instead of asking
+    whether some text appears somewhere in the body. Comments, docstrings and strings mentioning a
+    phase are correctly ignored; a real call cannot hide from it.
+    """
+    tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+    return {
+        node.func.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "phases"
+        and node.func.attr.startswith("run_")
+    }
 
 
 def test_every_phase_run_ab_calls_is_named_here():
