@@ -6,6 +6,14 @@
 # runs is a claude.ai user skill. This script is the bridge between the two, so the
 # exclude rules stop being re-derived by hand on every update.
 #
+# THIS SCRIPT HAS A PYTHON TWIN: scripts/package_skill.py. Same arguments, same
+# output, same exclude rules — it exists because Windows has no `zip` binary and
+# Python's zipfile is always there. KEEP THE TWO IN BEHAVIOURAL SYNC: if you change
+# the exclude list, the output naming, or the CLI here, change it there in the same
+# commit. Same convention as references/personas.md and the PERSONAS dict in
+# select_photos.py — two copies of one truth, aligned by hand, with the obligation
+# written where whoever edits either one will see it.
+#
 # Usage:
 #   scripts/package_skill.sh Mira/skills/eura-pipeline-audit
 #   bash scripts/package_skill.sh ../skills/eura-pipeline-audit
