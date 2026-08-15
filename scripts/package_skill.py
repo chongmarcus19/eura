@@ -72,9 +72,7 @@ def is_excluded(path: Path, skill_dir: Path) -> bool:
 
 def members(skill_dir: Path) -> list[Path]:
     """Files to archive, sorted so the member order is stable run to run."""
-    return sorted(
-        p for p in skill_dir.rglob("*") if p.is_file() and not is_excluded(p, skill_dir)
-    )
+    return sorted(p for p in skill_dir.rglob("*") if p.is_file() and not is_excluded(p, skill_dir))
 
 
 def main() -> int:
