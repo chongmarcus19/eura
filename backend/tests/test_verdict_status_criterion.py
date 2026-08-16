@@ -24,6 +24,8 @@ The three things pinned here are the three that would each silently undo that fi
 
 from __future__ import annotations
 
+import re
+
 from services.reasoner.negative_control import _inject_taste_into_verdict_prompt
 from services.reasoner.prompts import VERDICT_SYSTEM, build_verdict_prompt
 from services.reasoner.schema import RawRef, SubjectBlock
@@ -137,6 +139,11 @@ def test_criterion_is_not_spliced_into_the_json_template():
 def test_system_prompt_still_carries_no_severity_vocabulary():
     """Guards the placement decision from the other direction: if a future change starts defining
     these words in the system half as well, the two definitions can drift and the control arm gets
-    one of them. One definition, one place."""
+    one of them. One definition, one place.
+
+    WHOLE WORDS ONLY. The substring form of this test passed on the branch and failed the moment it
+    met main: hard rule 10 says trouser length "was the MAJORITY of every fix emitted", and
+    "majority" contains "major". A vocabulary guard that fires on a word it is not guarding is a
+    guard nobody keeps."""
     for word in ("minor", "major", "severity"):
-        assert word not in VERDICT_SYSTEM.lower(), f"{word!r} leaked into VERDICT_SYSTEM"
+        assert not re.search(rf"\b{word}\b", VERDICT_SYSTEM, re.IGNORECASE), f"{word!r} leaked into VERDICT_SYSTEM"
