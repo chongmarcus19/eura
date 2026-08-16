@@ -1,0 +1,55 @@
+id: smoke_jordan
+
+# --- maps to set_profile args ---------------------------------------------
+
+taste_identity:
+  labels: [practical, elevated, understated]
+  synthesized_anchor: "want to look intentional without trying"
+  user_phrasing:
+    - "clean but not stiff"
+    - "hate looking like everyone else"
+
+# NESTED spec shape required by the MCP:
+#   {identity:{}, preferences:[], life_context:[], rejections:[]}
+# rejections are routed to dislikes_constraints, not stored verbatim.
+known_facts:
+  identity:
+    age: 26
+    gender: male
+    location: brooklyn
+    occupation: product designer
+    body_notes: [shorter legs, average frame]
+  preferences:
+    - budget_tier: mid
+    - shopping_frequency: quarterly
+  life_context:
+    - dating in nyc
+  rejections:
+    - streetwear
+    - fast fashion
+
+# TWO DISTINCT axes — coaching renders these separately and never collapses one
+# into the other. They are allowed to diverge on purpose:
+#   analysis          -> users.color_palette              ("colors that flatter him")
+#   gravitates_toward -> user_style_dna.color_preferences ("colors he reaches for")
+colors:
+  analysis:
+    season: cool_winter
+    undertone: cool
+    best_colors: [navy, charcoal, burgundy, forest]
+  gravitates_toward: [navy, black, olive, earth tones]
+
+# Heard-track wardrobe (declared in plain language). The seen-track counterpart
+# is set_closet_from_photos, which is not used in the smoke scenario.
+owns:
+  - navy wool unstructured blazer
+  - white oxford shirt
+  - black leather chelsea boots
+  - dark indigo raw denim
+  - camel wool overcoat
+
+# --- harness-only: drives the persona LLM prompt, never sent to the MCP ----
+character_notes:
+  turn_length: short         # short | medium | long
+  register: casual           # casual | neutral | formal
+  pushback_tendency: medium  # low | medium | high
