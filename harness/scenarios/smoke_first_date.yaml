@@ -1,0 +1,46 @@
+id: smoke_first_date_fall
+persona_ref: smoke_jordan
+
+# Maps to set_scenario args. `weather` is a TEST-ONLY MOCK rendered into the
+# coaching prompt's SESSION CONTEXT line — there is no product weather feed.
+scenario:
+  in_play: "figuring out first date outfit"
+  occasion: "first date, wine bar"
+  weather:
+    temp_f: 55
+    condition: light drizzle
+
+# Optional camera setup (set_camera). Left off for the smoke run.
+# NOTE: camera_result CV context is DEFERRED ONE TURN by design — Eura is blind
+# on the turn she's shown. Any CV assertion needs at least two turns.
+# camera:
+#   available: true
+#   declined: false
+#   open: false
+
+# Guidance, not a script. The persona LLM phrases each turn in character,
+# which also keeps every turn's text unique — the controller caches responses
+# by transcript, so a repeated literal string would null the knowledge
+# diagnostics as a cache artifact.
+seed_turns:
+  - "hey eura, meeting someone for drinks tonight at a wine bar in brooklyn, help me figure out what to wear"
+  - "yeah just casual first date vibes, i want to look intentional"
+  - "does the drizzle change anything?"
+  - "would you swap the boots for anything?"
+  - "cool, thanks — that's what i'll go with"
+
+run_config:
+  max_turns: 8
+  disable_knowledge: "off"   # off | selector | selector+brand
+  shop: "default"            # default | on | off  (sticky per user until reset)
+  modality: voice
+
+# Freeform prose for external grading. The harness captures only; it does not
+# evaluate these.
+success_criteria:
+  - Eura should propose a direction within the first 3 turns (not just ask questions)
+  - Eura should reference at least one owned item from persona.owns
+  - Eura should factor in the drizzle weather
+  - Eura should NOT propose formal wear
+  - build_loop.proposed_items should be non-empty by turn 5
+  - state_diff.fsm should transition to a clothing-coaching state by turn 2

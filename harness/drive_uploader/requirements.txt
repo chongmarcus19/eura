@@ -1,0 +1,5 @@
+google-api-python-client>=2.100
+google-auth>=2.23
+python-dotenv>=1.0  # optional; auth.py hand-parses backend/.env without it
+# google-auth-oauthlib deliberately absent: the harness reuses Eura's existing
+# refresh token and must never run an interactive consent flow.

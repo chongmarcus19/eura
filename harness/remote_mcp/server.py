@@ -1,0 +1,163 @@
+"""`eura-harness` — local stdio MCP for Claude Desktop.
+
+Runs on a developer's machine, not on EC2. Drives the harness box remotely:
+boto3 for lifecycle, SSH to trigger runs, Drive to read results back.
+
+Every tool returns a dict and reports failure as {"error": ...} rather than
+raising, so a transport hiccup surfaces as readable text in Claude Desktop
+instead of a stack trace.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP
+
+from . import drive_client, ec2_lifecycle, ssh_runner
+from .config import Config, ConfigError
+
+mcp = FastMCP("eura-harness")
+
+
+def _cfg() -> Config:
+    return Config.load()
+
+
+def _err(e: Exception) -> dict[str, Any]:
+    return {"error": f"{type(e).__name__}: {e}"}
+
+
+@mcp.tool()
+def ec2_status() -> dict:
+    """EC2 state for the harness box: running/stopped, IP, uptime, vLLM health,
+    and whether an orchestrator run is currently in flight."""
+    try:
+        cfg = _cfg()
+        info = ec2_lifecycle.describe(cfg)
+        if info["state"] != "running":
+            return {**info, "orchestrator_running": False,
+                    "note": "instance is not running — start_ec2() or run_scenario() will boot it"}
+        host = info.get("public_ip") or cfg.ssh_host
+        if host and ec2_lifecycle.ssh_ready(host):
+            try:
+                return {**info, **ssh_runner.run_status(cfg, host)}
+            except Exception as e:  # noqa: BLE001
+                return {**info, "ssh_error": str(e)}
+        return {**info, "ssh_ready": False, "note": "running but SSH not reachable yet"}
+    except (ConfigError, Exception) as e:  # noqa: BLE001
+        return _err(e)
+
+
+@mcp.tool()
+def start_ec2(wait: bool = True) -> dict:
+    """Start the harness EC2 instance if stopped.
+
+    With wait=True (default) this blocks until SSH actually accepts connections,
+    not merely until EC2 reports 'running' — the two are ~60-90s apart and a
+    premature success would make the next call fail."""
+    try:
+        return ec2_lifecycle.start(_cfg(), wait=wait)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@mcp.tool()
+def stop_ec2(wait: bool = False) -> dict:
+    """Stop the harness EC2 instance. Refuses if a run is in flight."""
+    try:
+        cfg = _cfg()
+        info = ec2_lifecycle.describe(cfg)
+        if info["state"] == "running":
+            host = info.get("public_ip") or cfg.ssh_host
+            if host and ec2_lifecycle.ssh_ready(host):
+                try:
+                    st = ssh_runner.run_status(cfg, host)
+                    if st.get("orchestrator_running"):
+                        return {
+                            "error": "refusing to stop: an orchestrator run is in flight",
+                            "status": st,
+                            "hint": "wait for it to finish, or stop it on the box first",
+                        }
+                except Exception:  # noqa: BLE001 — status is advisory
+                    pass
+        return ec2_lifecycle.stop(cfg, wait=wait)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@mcp.tool()
+def run_scenario(scenario_name: str, keep_up: bool = False) -> dict:
+    """Trigger a harness scenario on EC2, auto-starting the box if stopped.
+
+    scenario_name: bare id (e.g. 'smoke_first_date') or a repo-relative path.
+    keep_up: leave the auto-shutdown watchdog disabled after this run — use for
+             a batch, otherwise the box stops ~15 min after it goes idle.
+
+    Returns immediately with a run handle; the run is detached and outlives the
+    SSH session. Poll ec2_status() or list_runs()."""
+    try:
+        cfg = _cfg()
+        info = ec2_lifecycle.describe(cfg)
+        boot = None
+        if info["state"] != "running":
+            boot = ec2_lifecycle.start(cfg, wait=True)
+            if not boot.get("ssh_ready"):
+                return {"error": "EC2 did not become SSH-reachable in time", "boot": boot}
+        host = ec2_lifecycle.resolve_host(cfg)
+        result = ssh_runner.trigger_run(cfg, host, scenario_name, keep_up=keep_up)
+        if boot:
+            result["boot"] = boot
+            result["note"] = (result.get("note", "") +
+                              " EC2 was started for this run; first turn also pays model warm-up.")
+        return result
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@mcp.tool()
+def list_runs(limit: int = 20) -> dict:
+    """List recent harness runs. Reads Drive first (works while EC2 is stopped);
+    falls back to the on-box runs.jsonl if Drive is unavailable."""
+    try:
+        rows = drive_client.list_runs(limit=limit)
+        return {"source": "drive", "count": len(rows), "runs": rows}
+    except Exception as drive_exc:  # noqa: BLE001
+        try:
+            cfg = _cfg()
+            info = ec2_lifecycle.describe(cfg)
+            if info["state"] != "running":
+                return {"error": f"Drive unavailable ({drive_exc}) and EC2 is {info['state']}"}
+            host = ec2_lifecycle.resolve_host(cfg)
+            rows = ssh_runner.fetch_remote_index(cfg, host, limit=limit)
+            return {"source": "ec2:runs.jsonl", "count": len(rows), "runs": rows,
+                    "drive_error": str(drive_exc)}
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"drive: {drive_exc} | ec2: {e}"}
+
+
+@mcp.tool()
+def get_transcript(run_id: str, filename: str = "transcript.md") -> str:
+    """Fetch a run's transcript.md (or raw_turns.json) from Drive by run_id."""
+    try:
+        return drive_client.get_file_text(run_id, filename=filename)
+    except Exception as e:  # noqa: BLE001
+        return f"ERROR: {type(e).__name__}: {e}"
+
+
+@mcp.tool()
+def tail_run_log(log_path: str, lines: int = 40) -> str:
+    """Tail a live run's log on EC2 — useful while a scenario is still going."""
+    try:
+        cfg = _cfg()
+        host = ec2_lifecycle.resolve_host(cfg)
+        return ssh_runner.tail_log(cfg, host, log_path, lines=lines)
+    except Exception as e:  # noqa: BLE001
+        return f"ERROR: {type(e).__name__}: {e}"
+
+
+def main() -> None:
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()
