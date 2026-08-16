@@ -47,6 +47,7 @@ class Config:
     drive_folder_id: str | None
     remote_repo: str
     remote_venv: str
+    ssh_binary: str
 
     @staticmethod
     def load() -> "Config":
@@ -67,4 +68,12 @@ class Config:
             drive_folder_id=os.getenv("EURA_HARNESS_DRIVE_FOLDER_ID"),
             remote_repo=os.getenv("EURA_REMOTE_REPO", "~/eura-repo"),
             remote_venv=os.getenv("EURA_REMOTE_VENV", "~/eura-venv"),
+            # Which ssh to shell out to. Empty = resolve from PATH, which is the
+            # trap this exists for: a Git Bash shell puts MSYS ssh
+            # (C:\Program Files\Git\usr\bin) ahead of Windows OpenSSH, but that
+            # directory is NOT on the persisted PATH that Claude Desktop inherits
+            # from Explorer. So a developer testing in a terminal and the MCP
+            # running under Claude Desktop execute DIFFERENT ssh binaries, and a
+            # fix verified in one can fail in the other.
+            ssh_binary=os.getenv("EURA_SSH_BINARY", ""),
         )

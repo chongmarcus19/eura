@@ -12,6 +12,8 @@ outside it. Run explicitly from the repo root:
 """
 from __future__ import annotations
 
+import dataclasses
+import os
 import sys
 from pathlib import Path
 
@@ -33,6 +35,7 @@ def _cfg() -> Config:
         drive_folder_id="",
         remote_repo="~/eura-repo",
         remote_venv="~/eura-venv",
+        ssh_binary="",
     )
 
 
@@ -42,7 +45,7 @@ def patched(monkeypatch):
     state = {
         "described": {"instance_id": "i-test", "state": "running", "public_ip": "1.2.3.4"},
         "checks": ("ok", "ok"),
-        "ssh_auth": True,
+        "ssh_auth": (True, None),
     }
     monkeypatch.setattr(ec2_lifecycle, "describe", lambda cfg: dict(state["described"]))
     monkeypatch.setattr(ec2_lifecycle, "status_checks", lambda cfg: state["checks"])
@@ -84,10 +87,37 @@ def test_stopped_instance_blocks_on_state(patched):
 
 def test_status_checks_ok_but_ssh_auth_fails_is_not_ready(patched):
     """Status checks pass but sshd rejects — still not ready."""
-    patched["ssh_auth"] = False
+    patched["ssh_auth"] = (False, "ssh exited 255: Permission denied (publickey)")
     ok, detail = ec2_lifecycle.is_ready(_cfg())
     assert ok is False
     assert detail["ready_blocked_on"] == "ssh_auth"
+
+
+def test_ssh_auth_failure_carries_the_error_and_diagnostics(patched):
+    """The whole point: `ssh_auth` alone is not actionable.
+
+    The first version returned a bare bool, so a persistent failure was
+    indistinguishable from a transient one and cost a debugging round.
+    """
+    patched["ssh_auth"] = (False, "ssh exited 255: Permission denied (publickey)")
+    _, detail = ec2_lifecycle.is_ready(_cfg())
+    assert "Permission denied" in detail["ssh_error"]
+    diag = detail["ssh_diagnostics"]
+    for key in ("ssh_binary", "ssh_on_path", "key_path", "key_exists", "user", "cwd"):
+        assert key in diag
+
+
+def test_ssh_authenticates_returns_the_error_not_just_false(monkeypatch):
+    """Unpatched: a raising run_ssh must surface its message, not be swallowed."""
+    from harness.remote_mcp import ssh_runner as sr
+
+    def _boom(cfg, host, cmd, timeout=20):
+        raise sr.SSHError("ssh exited 255: Connection timed out")
+
+    monkeypatch.setattr(sr, "run_ssh", _boom)
+    ok, err = ec2_lifecycle.ssh_authenticates(_cfg(), "1.2.3.4")
+    assert ok is False
+    assert "Connection timed out" in err
 
 
 def test_ssh_auth_is_not_consulted_before_status_checks(patched, monkeypatch):
@@ -95,11 +125,136 @@ def test_ssh_auth_is_not_consulted_before_status_checks(patched, monkeypatch):
     calls = []
     monkeypatch.setattr(
         ec2_lifecycle, "ssh_authenticates",
-        lambda cfg, host, timeout=20: calls.append(host) or True,
+        lambda cfg, host, timeout=20: (calls.append(host), (True, None))[1],
     )
     patched["checks"] = ("initializing", "ok")
     ec2_lifecycle.is_ready(_cfg())
     assert calls == []
+
+
+# --- ssh binary resolution -----------------------------------------------
+
+def test_pinned_binary_wins_over_path(monkeypatch):
+    """EURA_SSH_BINARY must beat whatever PATH happens to offer."""
+    monkeypatch.setattr(ssh_runner.shutil, "which", lambda n: r"C:\Program Files\Git\usr\bin\ssh.exe")
+    cfg = dataclasses.replace(_cfg(), ssh_binary=r"C:\WINDOWS\System32\OpenSSH\ssh.exe")
+    assert ssh_runner.resolve_ssh_binary(cfg) == r"C:\WINDOWS\System32\OpenSSH\ssh.exe"
+
+
+def test_unpinned_falls_back_to_path(monkeypatch):
+    monkeypatch.setattr(ssh_runner.shutil, "which", lambda n: "/usr/bin/ssh")
+    assert ssh_runner.resolve_ssh_binary(_cfg()) == "/usr/bin/ssh"
+
+
+def test_unresolvable_ssh_degrades_to_bare_name(monkeypatch):
+    monkeypatch.setattr(ssh_runner.shutil, "which", lambda n: None)
+    assert ssh_runner.resolve_ssh_binary(_cfg()) == "ssh"
+
+
+def test_argv_uses_the_resolved_binary(monkeypatch):
+    """The regression that mattered: argv[0] must not be a bare 'ssh'."""
+    cfg = dataclasses.replace(_cfg(), ssh_binary=r"C:\WINDOWS\System32\OpenSSH\ssh.exe")
+    argv = ssh_runner._ssh_argv(cfg, "1.2.3.4", "true", timeout=20)
+    assert argv[0] == r"C:\WINDOWS\System32\OpenSSH\ssh.exe"
+    assert "BatchMode=yes" in argv
+    assert argv[-2] == "ubuntu@1.2.3.4"
+
+
+def test_missing_ssh_binary_says_so_instead_of_looking_like_a_network_error(monkeypatch):
+    def _missing(*a, **k):
+        raise FileNotFoundError(2, "The system cannot find the file specified")
+
+    monkeypatch.setattr(ssh_runner.subprocess, "run", _missing)
+    with pytest.raises(ssh_runner.SSHError, match="ssh binary not found"):
+        ssh_runner.run_ssh(_cfg(), "1.2.3.4", "true")
+
+
+def test_ssh_error_names_the_binary_it_used(monkeypatch):
+    class _R:
+        returncode = 255
+        stderr = "Permission denied (publickey)."
+        stdout = ""
+
+    monkeypatch.setattr(ssh_runner.subprocess, "run", lambda *a, **k: _R())
+    cfg = dataclasses.replace(_cfg(), ssh_binary=r"C:\WINDOWS\System32\OpenSSH\ssh.exe")
+    with pytest.raises(ssh_runner.SSHError, match=r"OpenSSH..ssh\.exe"):
+        ssh_runner.run_ssh(cfg, "1.2.3.4", "true")
+
+
+def test_silent_255_explains_itself_instead_of_an_empty_message(monkeypatch):
+    """Measured: ProgramData unset => Windows ssh exits 255 printing NOTHING.
+
+    The old message rendered as "ssh exited 255: " with a blank tail, which is
+    what made this cost a debugging round.
+    """
+    class _R:
+        returncode = 255
+        stderr = ""
+        stdout = ""
+
+    monkeypatch.setattr(ssh_runner.subprocess, "run", lambda *a, **k: _R())
+    with pytest.raises(ssh_runner.SSHError, match="NO output at all"):
+        ssh_runner.run_ssh(_cfg(), "1.2.3.4", "true")
+
+
+def _get_ci(env: dict, key: str):
+    """Windows env keys are case-insensitive; the dict copy is not."""
+    for k, v in env.items():
+        if k.upper() == key.upper():
+            return v
+    return None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="windows-only env backfill")
+def test_ssh_env_backfills_programdata(monkeypatch):
+    monkeypatch.delenv("ProgramData", raising=False)
+    assert _get_ci(ssh_runner._ssh_env(), "ProgramData") == r"C:\ProgramData"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="windows-only env backfill")
+def test_ssh_env_does_not_override_a_real_programdata(monkeypatch):
+    """Regression: probing the case-sensitive copy always missed PROGRAMDATA
+    and clobbered a real value with the fallback."""
+    monkeypatch.setenv("ProgramData", r"D:\Custom")
+    env = ssh_runner._ssh_env()
+    assert _get_ci(env, "ProgramData") == r"D:\Custom"
+    # And it must not smuggle in a second, differently-cased duplicate.
+    assert len([k for k in env if k.upper() == "PROGRAMDATA"]) == 1
+
+
+@pytest.mark.skipif(os.name != "nt", reason="windows-only env backfill")
+def test_run_ssh_passes_the_backfilled_env(monkeypatch):
+    seen = {}
+
+    class _R:
+        returncode = 0
+        stdout = "ok"
+        stderr = ""
+
+    def _capture(argv, **kw):
+        seen.update(kw)
+        return _R()
+
+    monkeypatch.setattr(ssh_runner.subprocess, "run", _capture)
+    monkeypatch.delenv("ProgramData", raising=False)
+    ssh_runner.run_ssh(_cfg(), "1.2.3.4", "true")
+    assert _get_ci(seen["env"], "ProgramData") == r"C:\ProgramData"
+
+
+def test_diagnostics_flags_which_vars_had_to_be_backfilled(monkeypatch):
+    monkeypatch.delenv("ProgramData", raising=False)
+    d = ssh_runner.ssh_diagnostics(_cfg(), "1.2.3.4")
+    assert "ProgramData" in d["env_backfilled"]
+    assert d["env_inherited"]["ProgramData"] is None
+
+
+def test_diagnostics_reports_both_ssh_binaries_when_present(monkeypatch):
+    monkeypatch.setattr(ssh_runner.shutil, "which", lambda n: r"C:\Program Files\Git\usr\bin\ssh.exe")
+    d = ssh_runner.ssh_diagnostics(_cfg(), "1.2.3.4")
+    assert d["ssh_binary_pinned"] is False
+    assert d["key_path"] == "/nope/key.pem"
+    assert d["key_exists"] is False
+    assert d["host"] == "1.2.3.4"
 
 
 # --- await_ready ---------------------------------------------------------

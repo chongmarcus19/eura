@@ -43,7 +43,9 @@ def ec2_status() -> dict:
                 "instance_state": "instance is not running — start_ec2() or run_scenario() will boot it",
                 "status_checks": ("running, but EC2 status checks have not cleared — the box drops ssh "
                                   "in this window. start_ec2() waits it out."),
-                "ssh_auth": "status checks are ok but ssh will not authenticate — check the key path",
+                "ssh_auth": ("status checks are ok but ssh will not authenticate — see ssh_error and "
+                             "ssh_diagnostics below; check ssh_binary first, a Git Bash terminal and "
+                             "Claude Desktop resolve different ones"),
             }
             return {**detail, "orchestrator_running": False, "ready": False,
                     "note": notes.get(blocked, f"not ready ({blocked})")}

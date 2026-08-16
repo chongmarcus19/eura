@@ -39,7 +39,31 @@ EURA_EC2_USER=ubuntu
 AWS_ACCESS_KEY_ID=...
 AWS_SECRET_ACCESS_KEY=...
 AWS_DEFAULT_REGION=us-east-1
+
+# --- ssh binary (Windows: pin this) ---
+# Which ssh the harness shells out to. Unset = whatever PATH resolves, and that
+# is NOT the same program in every context on Windows:
+#   * a Git Bash terminal puts MSYS ssh (C:\Program Files\Git\usr\bin) first
+#   * the persisted PATH that Claude Desktop inherits from Explorer has only
+#     C:\WINDOWS\System32\OpenSSH  (Git only puts its `cmd` dir there, no ssh)
+# So a fix verified in a terminal can still fail under Claude Desktop, and
+# "I tested ssh manually and it works" proves nothing about the MCP. Pin it so
+# both run the same binary.
+EURA_SSH_BINARY=C:/WINDOWS/System32/OpenSSH/ssh.exe
 ```
+
+## Debugging an ssh failure
+
+`ec2_status()` reports which readiness gate is holding via `ready_blocked_on`
+(`instance_state` | `status_checks` | `ssh_auth`). When it is `ssh_auth` the
+response also carries `ssh_error` (the literal ssh stderr) and
+`ssh_diagnostics` — resolved binary, every ssh on PATH, key path/exists/readable,
+cwd, user, HOME/USERPROFILE. That is deliberately returned in-band: an MCP
+server's stderr is not somewhere the caller can read, and without it a stuck
+`ssh_auth` is indistinguishable from a box that is merely still booting.
+
+`exit 255: Connection timed out` shortly after a start is the EC2 status-check
+window, not a broken key — see `is_ready()`. `start_ec2()` already waits it out.
 
 Required IAM permissions on that instance: `ec2:DescribeInstances`,
 `ec2:StartInstances`, `ec2:StopInstances`.

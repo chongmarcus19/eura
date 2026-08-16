@@ -90,8 +90,13 @@ def status_checks(cfg: Config) -> tuple[str, str]:
     )
 
 
-def ssh_authenticates(cfg: Config, host: str, timeout: int = 20) -> bool:
+def ssh_authenticates(cfg: Config, host: str, timeout: int = 20) -> tuple[bool, str | None]:
     """Can OpenSSH actually connect AND authenticate? The real readiness signal.
+
+    Returns (ok, error). The error is NOT discarded: the first version returned a
+    bare bool, so a persistent failure surfaced as `ready_blocked_on: ssh_auth`
+    with no way to tell "still booting" from "wrong key" from "wrong binary" —
+    and `run_ssh` had already built the exact message that answers it.
 
     Imported lazily so a plain `describe`/`stop` never pays for the ssh layer.
     """
@@ -99,9 +104,9 @@ def ssh_authenticates(cfg: Config, host: str, timeout: int = 20) -> bool:
 
     try:
         ssh_runner.run_ssh(cfg, host, "true", timeout=timeout)
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+        return True, None
+    except Exception as e:  # noqa: BLE001
+        return False, str(e)[:500]
 
 
 def is_ready(cfg: Config) -> tuple[bool, dict[str, Any]]:
@@ -130,8 +135,15 @@ def is_ready(cfg: Config) -> tuple[bool, dict[str, Any]]:
         detail["ready_blocked_on"] = "status_checks"
         return False, detail
 
-    if not ssh_authenticates(cfg, info["public_ip"]):
+    ok, err = ssh_authenticates(cfg, info["public_ip"])
+    if not ok:
+        from . import ssh_runner
+
         detail["ready_blocked_on"] = "ssh_auth"
+        detail["ssh_error"] = err
+        # An MCP server's stderr is not somewhere the caller can read, so the
+        # evidence has to ride back in the response.
+        detail["ssh_diagnostics"] = ssh_runner.ssh_diagnostics(cfg, info["public_ip"])
         return False, detail
 
     detail["ssh_ready"] = True

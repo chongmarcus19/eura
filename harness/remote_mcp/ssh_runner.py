@@ -1,7 +1,9 @@
 """Trigger harness runs on EC2 over SSH, and read back status."""
 from __future__ import annotations
 
+import os
 import shlex
+import shutil
 import subprocess
 import time
 import uuid
@@ -14,9 +16,93 @@ class SSHError(RuntimeError):
     pass
 
 
+def resolve_ssh_binary(cfg: Config) -> str:
+    """Pin exactly which ssh we shell out to.
+
+    Bare "ssh" resolves differently depending on who launched the process, and
+    that difference is invisible until it bites: a Git Bash terminal puts MSYS
+    ssh (C:\\Program Files\\Git\\usr\\bin\\ssh.exe) first, while the persisted
+    Windows PATH that Claude Desktop inherits from Explorer has only
+    C:\\WINDOWS\\System32\\OpenSSH. So a developer verifying a fix in a terminal
+    and the MCP running under Claude Desktop can execute different binaries, and
+    "I tested it manually and it works" proves nothing about the MCP.
+    """
+    if cfg.ssh_binary:
+        return cfg.ssh_binary
+    return shutil.which("ssh") or "ssh"
+
+
+# Windows OpenSSH reads its system config from %ProgramData%\ssh. With
+# ProgramData unset it exits 255 having printed NOTHING AT ALL — not even under
+# -vvv — which is indistinguishable from a network failure. Measured directly:
+# same argv, same key, same host, ProgramData absent => rc 255 + empty stderr;
+# ProgramData present => rc 0. A GUI launcher is not obliged to pass it on, so
+# rather than hope, guarantee the few vars ssh cannot start without.
+_WINDOWS_SSH_ENV_FALLBACKS = {
+    "ProgramData": r"C:\ProgramData",
+    "ALLUSERSPROFILE": r"C:\ProgramData",
+    "SystemRoot": r"C:\WINDOWS",
+    "windir": r"C:\WINDOWS",
+}
+
+
+def _ssh_env() -> dict[str, str] | None:
+    """Inherit the environment, but backfill what Windows ssh needs to start.
+
+    Read every probe through `os.environ`, never through the copy: on Windows
+    `os.environ` upper-cases keys and matches case-insensitively, while
+    `dict(os.environ)` is an ordinary case-sensitive dict. Checking the copy for
+    "ProgramData" therefore always missed the real "PROGRAMDATA" and overwrote a
+    perfectly good value with the fallback.
+    """
+    if os.name != "nt":
+        return None
+    env = dict(os.environ)
+    for key, fallback in _WINDOWS_SSH_ENV_FALLBACKS.items():
+        if not os.environ.get(key):
+            env[key.upper()] = fallback
+    if not os.environ.get("USERPROFILE") and os.environ.get("HOME"):
+        env["USERPROFILE"] = os.environ["HOME"]
+    return env
+
+
+def ssh_diagnostics(cfg: Config, host: str | None = None) -> dict[str, Any]:
+    """Everything needed to explain an ssh failure, without a log file.
+
+    Returned in-band by ec2_status() when readiness is blocked on ssh, because
+    an MCP server's stderr is not somewhere a caller can conveniently read.
+    """
+    resolved = resolve_ssh_binary(cfg)
+    which_all = []
+    for name in ("ssh", "ssh.exe"):
+        p = shutil.which(name)
+        if p and p not in which_all:
+            which_all.append(p)
+    return {
+        "ssh_binary": resolved,
+        "ssh_binary_exists": os.path.isfile(resolved) if os.path.sep in resolved else None,
+        "ssh_binary_pinned": bool(cfg.ssh_binary),
+        "ssh_on_path": which_all,
+        "key_path": cfg.ssh_key,
+        "key_exists": os.path.isfile(cfg.ssh_key),
+        "key_readable": os.access(cfg.ssh_key, os.R_OK) if os.path.isfile(cfg.ssh_key) else False,
+        "cwd": os.getcwd(),
+        "user": os.environ.get("USERNAME") or os.environ.get("USER"),
+        "home": os.environ.get("HOME"),
+        "userprofile": os.environ.get("USERPROFILE"),
+        "known_hosts": os.path.expanduser("~/.ssh/known_hosts"),
+        "known_hosts_exists": os.path.isfile(os.path.expanduser("~/.ssh/known_hosts")),
+        "host": host,
+        # Absent ProgramData is a silent 255 on Windows — see _ssh_env. Report
+        # both what we inherited and what we actually hand to the subprocess.
+        "env_inherited": {k: os.environ.get(k) for k in _WINDOWS_SSH_ENV_FALLBACKS},
+        "env_backfilled": sorted(k for k in _WINDOWS_SSH_ENV_FALLBACKS if not os.environ.get(k)),
+    }
+
+
 def _ssh_argv(cfg: Config, host: str, remote_cmd: str, timeout: int = 60) -> list[str]:
     return [
-        "ssh",
+        resolve_ssh_binary(cfg),
         "-i", cfg.ssh_key,
         "-o", "BatchMode=yes",
         "-o", "StrictHostKeyChecking=accept-new",
@@ -27,15 +113,29 @@ def _ssh_argv(cfg: Config, host: str, remote_cmd: str, timeout: int = 60) -> lis
 
 
 def run_ssh(cfg: Config, host: str, remote_cmd: str, timeout: int = 60) -> str:
+    argv = _ssh_argv(cfg, host, remote_cmd, timeout)
     try:
-        r = subprocess.run(
-            _ssh_argv(cfg, host, remote_cmd, timeout),
-            capture_output=True, text=True, timeout=timeout,
-        )
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=_ssh_env())
+    except FileNotFoundError as e:
+        # Bare "ssh" not on this process's PATH at all — the failure mode that
+        # looks like a network problem but is a launcher-environment problem.
+        raise SSHError(
+            f"ssh binary not found: {argv[0]!r}. "
+            f"Set EURA_SSH_BINARY to an absolute path. {ssh_diagnostics(cfg, host)}"
+        ) from e
     except subprocess.TimeoutExpired as e:
-        raise SSHError(f"ssh timed out after {timeout}s") from e
+        raise SSHError(f"ssh timed out after {timeout}s (binary {argv[0]!r})") from e
     if r.returncode != 0:
-        raise SSHError(f"ssh exited {r.returncode}: {(r.stderr or r.stdout).strip()[:500]}")
+        detail = (r.stderr or r.stdout).strip()[:500]
+        if not detail:
+            # ssh printing nothing at all is itself the clue — a reachable box
+            # that refuses always says why. See _ssh_env.
+            detail = (
+                "ssh produced NO output at all, which usually means it could not start rather "
+                f"than could not connect. Check ssh_diagnostics.env_inherited (ProgramData unset "
+                f"causes exactly this) and that {argv[0]!r} is a working ssh."
+            )
+        raise SSHError(f"ssh exited {r.returncode} using {argv[0]!r}: {detail}")
     return r.stdout
 
 
