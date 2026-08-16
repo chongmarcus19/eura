@@ -117,3 +117,47 @@ def get_file_text(run_id: str, filename: str = "transcript.md",
     while not done:
         _, done = downloader.next_chunk()
     return buf.getvalue().decode("utf-8", errors="replace")
+
+
+AUDIT_FOLDER = "Eura Coaching Audit"
+_MAX_INLINE = 200_000  # bytes; beyond this return a pointer instead of the document
+
+
+def get_audit_report(filename: str | None = None) -> str:
+    """Fetch an audit report HTML from the 'Eura Coaching Audit' Drive folder.
+
+    filename: e.g. "audit_2026-08-16.html". Omit for the newest report.
+    """
+    svc = _service()
+    q = (f"name = '{AUDIT_FOLDER}' and mimeType = '{FOLDER_MIME}' and trashed = false")
+    hits = svc.files().list(q=q, fields="files(id)", pageSize=1).execute().get("files", [])
+    if not hits:
+        raise DriveError(f"Drive folder {AUDIT_FOLDER!r} not found")
+    folder_id = hits[0]["id"]
+
+    if filename:
+        fq = f"name = '{filename}' and '{folder_id}' in parents and trashed = false"
+    else:
+        fq = (f"'{folder_id}' in parents and trashed = false "
+              f"and name contains 'audit_' and name contains '.html'")
+    files = svc.files().list(
+        q=fq, fields="files(id,name,size,createdTime)",
+        orderBy="createdTime desc", pageSize=1).execute().get("files", [])
+    if not files:
+        raise DriveError(f"no audit report found{f' named {filename!r}' if filename else ''}")
+
+    f = files[0]
+    size = int(f.get("size") or 0)
+    url = f"https://drive.google.com/file/d/{f['id']}/view"
+    if size > _MAX_INLINE:
+        return (f"Report {f['name']} is {size:,} bytes — too large to inline.\n"
+                f"Open it directly: {url}")
+
+    import io as _io
+    from googleapiclient.http import MediaIoBaseDownload
+    buf = _io.BytesIO()
+    dl = MediaIoBaseDownload(buf, svc.files().get_media(fileId=f["id"]))
+    done = False
+    while not done:
+        _, done = dl.next_chunk()
+    return buf.getvalue().decode("utf-8", errors="replace")

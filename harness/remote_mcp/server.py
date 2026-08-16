@@ -72,9 +72,13 @@ def stop_ec2(wait: bool = False) -> dict:
             if host and ec2_lifecycle.ssh_ready(host):
                 try:
                     st = ssh_runner.run_status(cfg, host)
-                    if st.get("orchestrator_running"):
+                    # `busy` covers scenario runs AND pipeline audits; checking
+                    # only orchestrator_running would happily stop the box 40
+                    # minutes into a 180-call audit.
+                    if st.get("busy") or st.get("orchestrator_running") or st.get("audit_running"):
+                        kind = "pipeline audit" if st.get("audit_running") else "orchestrator run"
                         return {
-                            "error": "refusing to stop: an orchestrator run is in flight",
+                            "error": f"refusing to stop: a {kind} is in flight",
                             "status": st,
                             "hint": "wait for it to finish, or stop it on the box first",
                         }
@@ -140,6 +144,56 @@ def get_transcript(run_id: str, filename: str = "transcript.md") -> str:
     """Fetch a run's transcript.md (or raw_turns.json) from Drive by run_id."""
     try:
         return drive_client.get_file_text(run_id, filename=filename)
+    except Exception as e:  # noqa: BLE001
+        return f"ERROR: {type(e).__name__}: {e}"
+
+
+@mcp.tool()
+def run_pipeline_audit(count: int = 10, mix_rate: float = 0.3, keep_up: bool = False) -> dict:
+    """Trigger a pipeline audit on EC2 — a batched sweep of Eura's six-stage
+    perception pipeline across sampled photos x contrasting scenarios x 2 personas.
+
+    Args:
+        count: photos to sample (default 10). Each photo costs ~18 pipeline calls.
+        mix_rate: fraction of photos paired with a B-type prompt (default 0.3).
+        keep_up: suppress the idle watchdog after this run (use for a long batch).
+
+    Auto-starts EC2 if stopped. Returns immediately with a run handle — a
+    10-photo audit is 180 calls and takes 30-50 minutes, far past any SSH
+    timeout, so the run is detached. Poll ec2_status(), then get_audit_report().
+    """
+    try:
+        cfg = _cfg()
+        info = ec2_lifecycle.describe(cfg)
+        boot = None
+        if info["state"] != "running":
+            boot = ec2_lifecycle.start(cfg, wait=True)
+            if not boot.get("ssh_ready"):
+                return {"error": "EC2 did not become SSH-reachable in time", "boot": boot}
+        host = ec2_lifecycle.resolve_host(cfg)
+        result = ssh_runner.trigger_audit(cfg, host, count=count, mix_rate=mix_rate,
+                                          keep_up=keep_up)
+        if boot:
+            result["boot"] = boot
+        return result
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@mcp.tool()
+def get_audit_report(date: str | None = None) -> str:
+    """Fetch a pipeline audit HTML report from Drive, ready to render as an artifact.
+
+    Args:
+        date: YYYY-MM-DD. Omit for the most recent report.
+
+    Reports run ~50KB for 2 photos and proportionally more for a full batch; if
+    the HTML is very large this returns a pointer plus the Drive URL rather than
+    the whole document.
+    """
+    try:
+        name = f"audit_{date}.html" if date else None
+        return drive_client.get_audit_report(name)
     except Exception as e:  # noqa: BLE001
         return f"ERROR: {type(e).__name__}: {e}"
 

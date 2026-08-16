@@ -361,3 +361,7 @@ harness/runs/*
 # Local harness MCP config (per-dev secrets)
 .env.harness
 harness/.env
+
+# Pipeline audit working dirs
+harness/pipeline_audit/runs/*
+!harness/pipeline_audit/runs/.gitkeep

@@ -38,7 +38,14 @@ class MCPToolError(RuntimeError):
 
 
 class MCPClient:
-    """Spawns the MCP once and drives it over stdio for the life of the run."""
+    """Spawns the MCP once and drives it over stdio for the life of the run.
+
+    Subclasses point at a different server by overriding SERVER_MODULE — the
+    pipeline audit needs `board_mcp.server` (eura-board), which carries the
+    inspect_* tools, while this default is the profile-injection server.
+    """
+
+    SERVER_MODULE = "eura_mcp.server"
 
     def __init__(self, backend_dir: Path | None = None, python: str | None = None):
         self.backend_dir = Path(backend_dir or BACKEND_DIR)
@@ -59,7 +66,7 @@ class MCPClient:
 
         params = StdioServerParameters(
             command=self.python,
-            args=["-m", "eura_mcp.server"],
+            args=["-m", self.SERVER_MODULE],
             cwd=str(self.backend_dir),
             env={**os.environ, "PYTHONUNBUFFERED": "1"},
         )
