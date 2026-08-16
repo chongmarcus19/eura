@@ -78,9 +78,14 @@ def ssh_diagnostics(cfg: Config, host: str | None = None) -> dict[str, Any]:
         p = shutil.which(name)
         if p and p not in which_all:
             which_all.append(p)
+    # Probe for BOTH separators. Testing `os.path.sep in resolved` alone reported
+    # None for every forward-slash path — which is exactly how the pinned
+    # EURA_SSH_BINARY is written — so the one field meant to prove the pinned
+    # binary exists never actually checked it.
+    looks_like_path = os.path.isabs(resolved) or "/" in resolved or "\\" in resolved
     return {
         "ssh_binary": resolved,
-        "ssh_binary_exists": os.path.isfile(resolved) if os.path.sep in resolved else None,
+        "ssh_binary_exists": os.path.isfile(resolved) if looks_like_path else None,
         "ssh_binary_pinned": bool(cfg.ssh_binary),
         "ssh_on_path": which_all,
         "key_path": cfg.ssh_key,
@@ -98,6 +103,98 @@ def ssh_diagnostics(cfg: Config, host: str | None = None) -> dict[str, Any]:
         "env_inherited": {k: os.environ.get(k) for k in _WINDOWS_SSH_ENV_FALLBACKS},
         "env_backfilled": sorted(k for k in _WINDOWS_SSH_ENV_FALLBACKS if not os.environ.get(k)),
     }
+
+
+def probe_ssh(cfg: Config, host: str, connect_timeout: int = 5, timeout: int = 25) -> dict[str, Any]:
+    """Localise an ssh failure to a layer, from inside the calling process.
+
+    A hang and a refusal are different bugs, and neither is visible when the only
+    signal is "ssh timed out". This runs two probes back to back in the SAME
+    process the MCP uses, so the answer is about that process and not about
+    whatever a developer's shell can do:
+
+      * a raw TCP connect to port 22 (no ssh involved)
+      * ssh -vvv with a short ConnectTimeout, full trace captured
+
+    Reading the result:
+      tcp_ok False                      -> the network path is blocked for THIS
+                                           process (firewall/AV/proxy/VPN), not
+                                           an ssh problem at all
+      tcp_ok True, trace stops at
+        "Connecting to"                 -> TCP-level block specific to ssh
+        "kex_exchange_identification"   -> banner/MITM-inspection layer
+        auth lines                      -> key/agent problem
+    """
+    import socket
+
+    result: dict[str, Any] = {"host": host, "diagnostics": ssh_diagnostics(cfg, host)}
+
+    t0 = time.time()
+    try:
+        with socket.create_connection((host, 22), timeout=connect_timeout):
+            result["tcp_ok"] = True
+    except OSError as e:
+        result["tcp_ok"] = False
+        result["tcp_error"] = f"{type(e).__name__}: {e}"
+    result["tcp_seconds"] = round(time.time() - t0, 2)
+
+    argv = [
+        resolve_ssh_binary(cfg), "-vvv",
+        "-i", cfg.ssh_key,
+        "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", f"ConnectTimeout={connect_timeout}",
+        f"{cfg.ssh_user}@{host}", "echo PROBE_OK",
+    ]
+    result["argv"] = argv
+    t1 = time.time()
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=_ssh_env())
+        result["returncode"] = r.returncode
+        result["stdout"] = (r.stdout or "").strip()[:400]
+        trace = (r.stderr or "").strip().splitlines()
+        result["trace_lines"] = len(trace)
+        # The tail is where it died; the head proves how far it got.
+        result["trace_head"] = trace[:12]
+        result["trace_tail"] = trace[-25:]
+    except subprocess.TimeoutExpired:
+        result["returncode"] = None
+        result["timed_out"] = True
+    except FileNotFoundError as e:
+        result["returncode"] = None
+        result["error"] = f"ssh binary not found: {argv[0]!r} ({e})"
+    result["ssh_seconds"] = round(time.time() - t1, 2)
+
+    # Always land on a verdict. An operator reading this should not have to
+    # cross-reference tcp_ok against returncode to learn which layer broke.
+    if result.get("error"):
+        result["verdict"] = "ssh_binary_missing"
+        result["note"] = result["error"]
+    elif not result.get("tcp_ok"):
+        result["verdict"] = "network_blocked"
+        result["note"] = (
+            f"this process could not open a raw TCP socket to {host}:22 "
+            f"({result.get('tcp_error')}). ssh is a bystander — look at firewall, AV, "
+            "proxy or VPN rules for the process that launched this, and confirm the "
+            "instance is actually running."
+        )
+    elif result.get("timed_out"):
+        result["verdict"] = "ssh_hang_after_tcp"
+        result["note"] = (
+            f"raw TCP to {host}:22 succeeded in {result['tcp_seconds']}s but ssh never "
+            f"exited within {timeout}s. The hang is AFTER the connect — read trace_tail "
+            "for the last phase reached."
+        )
+    elif result.get("returncode") == 0:
+        result["verdict"] = "ok"
+        result["note"] = f"ssh works from this process ({result['ssh_seconds']}s)."
+    else:
+        result["verdict"] = "ssh_failed"
+        result["note"] = (
+            f"TCP was fine but ssh exited {result.get('returncode')} — this is ssh's own "
+            "refusal, not a network block. trace_tail has the reason."
+        )
+    return result
 
 
 def _ssh_argv(cfg: Config, host: str, remote_cmd: str, timeout: int = 60) -> list[str]:

@@ -248,6 +248,80 @@ def test_diagnostics_flags_which_vars_had_to_be_backfilled(monkeypatch):
     assert d["env_inherited"]["ProgramData"] is None
 
 
+def test_binary_exists_check_handles_forward_slashes(monkeypatch):
+    """Regression: `os.path.sep in resolved` reported None for every
+    forward-slash path — which is how EURA_SSH_BINARY is actually written — so
+    the field meant to prove the pinned binary exists never checked it."""
+    cfg = dataclasses.replace(_cfg(), ssh_binary="C:/WINDOWS/System32/OpenSSH/ssh.exe")
+    monkeypatch.setattr(ssh_runner.os.path, "isfile", lambda p: True)
+    assert ssh_runner.ssh_diagnostics(cfg)["ssh_binary_exists"] is True
+
+
+def test_binary_exists_is_none_for_a_bare_name(monkeypatch):
+    monkeypatch.setattr(ssh_runner.shutil, "which", lambda n: None)
+    assert ssh_runner.ssh_diagnostics(_cfg())["ssh_binary_exists"] is None
+
+
+# --- ssh_probe -----------------------------------------------------------
+
+def test_probe_reports_tcp_blocked_separately_from_ssh(monkeypatch):
+    """tcp_ok False means the process cannot reach the box at all."""
+    import socket as _s
+
+    def _refuse(*a, **k):
+        raise OSError("WSAETIMEDOUT")
+
+    monkeypatch.setattr(_s, "create_connection", _refuse)
+    monkeypatch.setattr(ssh_runner.subprocess, "run",
+                        lambda *a, **k: (_ for _ in ()).throw(ssh_runner.subprocess.TimeoutExpired("ssh", 5)))
+    out = ssh_runner.probe_ssh(_cfg(), "1.2.3.4", connect_timeout=1, timeout=1)
+    assert out["tcp_ok"] is False
+    assert out["verdict"] == "network_blocked"
+
+
+def test_probe_says_hang_is_ssh_specific_when_tcp_succeeds(monkeypatch):
+    import socket as _s
+
+    class _Sock:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(_s, "create_connection", lambda *a, **k: _Sock())
+    monkeypatch.setattr(ssh_runner.subprocess, "run",
+                        lambda *a, **k: (_ for _ in ()).throw(ssh_runner.subprocess.TimeoutExpired("ssh", 5)))
+    out = ssh_runner.probe_ssh(_cfg(), "1.2.3.4", connect_timeout=1, timeout=1)
+    assert out["tcp_ok"] is True
+    assert out["timed_out"] is True
+    assert out["verdict"] == "ssh_hang_after_tcp"
+
+
+def test_probe_captures_the_verbose_trace(monkeypatch):
+    import socket as _s
+
+    class _Sock:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class _R:
+        returncode = 255
+        stdout = ""
+        stderr = "\n".join(f"debug1: line {i}" for i in range(60))
+
+    monkeypatch.setattr(_s, "create_connection", lambda *a, **k: _Sock())
+    monkeypatch.setattr(ssh_runner.subprocess, "run", lambda *a, **k: _R())
+    out = ssh_runner.probe_ssh(_cfg(), "1.2.3.4")
+    assert out["trace_lines"] == 60
+    assert len(out["trace_head"]) == 12
+    assert len(out["trace_tail"]) == 25
+    assert "-vvv" in out["argv"]
+
+
 def test_diagnostics_reports_both_ssh_binaries_when_present(monkeypatch):
     monkeypatch.setattr(ssh_runner.shutil, "which", lambda n: r"C:\Program Files\Git\usr\bin\ssh.exe")
     d = ssh_runner.ssh_diagnostics(_cfg(), "1.2.3.4")

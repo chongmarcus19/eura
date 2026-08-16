@@ -43,9 +43,9 @@ def ec2_status() -> dict:
                 "instance_state": "instance is not running — start_ec2() or run_scenario() will boot it",
                 "status_checks": ("running, but EC2 status checks have not cleared — the box drops ssh "
                                   "in this window. start_ec2() waits it out."),
-                "ssh_auth": ("status checks are ok but ssh will not authenticate — see ssh_error and "
-                             "ssh_diagnostics below; check ssh_binary first, a Git Bash terminal and "
-                             "Claude Desktop resolve different ones"),
+                "ssh_auth": ("status checks are ok but ssh did not succeed — see ssh_error and "
+                             "ssh_diagnostics below, then call ssh_probe() for a -vvv trace that "
+                             "says which layer is failing"),
             }
             return {**detail, "orchestrator_running": False, "ready": False,
                     "note": notes.get(blocked, f"not ready ({blocked})")}
@@ -125,6 +125,35 @@ def run_scenario(scenario_name: str, keep_up: bool = False) -> dict:
             result["note"] = (result.get("note", "") +
                               " EC2 was started for this run; first turn also pays model warm-up.")
         return result
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@mcp.tool()
+def ssh_probe(connect_timeout: int = 5) -> dict:
+    """Diagnose an ssh failure from inside the MCP's own process.
+
+    Runs a raw TCP connect to port 22 and then `ssh -vvv`, and returns the full
+    verbose trace plus timings. Use when ec2_status() reports
+    `ready_blocked_on: ssh_auth`, or when ssh hangs rather than failing.
+
+    This exists because a developer's shell and this process are not the same
+    environment — different PATH, different inherited variables, different
+    launcher — so a probe run from a terminal cannot answer why the MCP fails.
+    Only a probe from HERE can.
+
+    Reading it: `tcp_ok: false` means the network path is blocked for this
+    process (firewall / AV / proxy / VPN) and ssh is a bystander. `tcp_ok: true`
+    with the trace stopping at `kex_exchange_identification` points at something
+    inspecting the connection; stopping at auth lines points at the key.
+    """
+    try:
+        cfg = _cfg()
+        info = ec2_lifecycle.describe(cfg)
+        if info["state"] != "running":
+            return {**info, "error": f"instance is {info['state']} — start it before probing"}
+        host = info.get("public_ip") or cfg.ssh_host
+        return ssh_runner.probe_ssh(cfg, host, connect_timeout=connect_timeout)
     except Exception as e:  # noqa: BLE001
         return _err(e)
 

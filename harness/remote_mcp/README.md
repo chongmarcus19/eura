@@ -62,6 +62,22 @@ cwd, user, HOME/USERPROFILE. That is deliberately returned in-band: an MCP
 server's stderr is not somewhere the caller can read, and without it a stuck
 `ssh_auth` is indistinguishable from a box that is merely still booting.
 
+Then call **`ssh_probe()`**. It runs a raw TCP connect to port 22 followed by
+`ssh -vvv`, *from inside the MCP's own process*, and returns a `verdict`:
+
+| verdict | meaning |
+|---|---|
+| `ok` | ssh works from this process |
+| `network_blocked` | a plain TCP socket to `:22` failed — firewall / AV / proxy / VPN against the launching process. ssh is a bystander |
+| `ssh_hang_after_tcp` | TCP connected but ssh never exited — read `trace_tail` for the last phase reached |
+| `ssh_failed` | ssh exited non-zero of its own accord — its reason is in `trace_tail` |
+| `ssh_binary_missing` | `ssh_binary` does not exist |
+
+This exists because a developer's shell and this process are **not** the same
+environment — different PATH, different inherited variables, different launcher.
+A probe run from a terminal cannot explain why the MCP fails; only a probe from
+inside the MCP can. Four debugging rounds were lost to that distinction.
+
 `exit 255: Connection timed out` shortly after a start is the EC2 status-check
 window, not a broken key — see `is_ready()`. `start_ec2()` already waits it out.
 
@@ -98,7 +114,8 @@ isn't your default `python`. Restart Claude Desktop; the tools appear.
 | `run_scenario(name, keep_up=False)` | auto-start if stopped, `git pull`, launch detached, return a run handle |
 | `list_runs(limit=20)` | recent runs from Drive; falls back to the on-box `runs.jsonl` |
 | `get_transcript(run_id, filename)` | fetch `transcript.md` (or `raw_turns.json`) from Drive |
-| `tail_run_log(log_path, lines)` | tail a live run's log while it's still going |
+| `tail_run_log(log_path, lines)` | tail a live run’s log while it’s still going |
+| `ssh_probe(connect_timeout=5)` | TCP + `ssh -vvv` from inside the MCP process; returns a `verdict` naming the failing layer |
 
 `run_scenario` returns immediately — the run is detached with `setsid nohup` and
 outlives the SSH session. Poll `ec2_status()`, then `list_runs()` once it lands.
