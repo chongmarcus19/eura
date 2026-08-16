@@ -12,8 +12,6 @@ outside it. Run explicitly from the repo root:
 """
 from __future__ import annotations
 
-import dataclasses
-import os
 import sys
 from pathlib import Path
 
@@ -35,7 +33,6 @@ def _cfg() -> Config:
         drive_folder_id="",
         remote_repo="~/eura-repo",
         remote_venv="~/eura-venv",
-        ssh_binary="",
     )
 
 
@@ -103,7 +100,7 @@ def test_ssh_auth_failure_carries_the_error_and_diagnostics(patched):
     _, detail = ec2_lifecycle.is_ready(_cfg())
     assert "Permission denied" in detail["ssh_error"]
     diag = detail["ssh_diagnostics"]
-    for key in ("ssh_binary", "ssh_on_path", "key_path", "key_exists", "user", "cwd"):
+    for key in ("transport", "paramiko_version", "key_path", "key_exists", "user", "cwd"):
         assert key in diag
 
 
@@ -132,203 +129,189 @@ def test_ssh_auth_is_not_consulted_before_status_checks(patched, monkeypatch):
     assert calls == []
 
 
-# --- ssh binary resolution -----------------------------------------------
-
-def test_pinned_binary_wins_over_path(monkeypatch):
-    """EURA_SSH_BINARY must beat whatever PATH happens to offer."""
-    monkeypatch.setattr(ssh_runner.shutil, "which", lambda n: r"C:\Program Files\Git\usr\bin\ssh.exe")
-    cfg = dataclasses.replace(_cfg(), ssh_binary=r"C:\WINDOWS\System32\OpenSSH\ssh.exe")
-    assert ssh_runner.resolve_ssh_binary(cfg) == r"C:\WINDOWS\System32\OpenSSH\ssh.exe"
-
-
-def test_unpinned_falls_back_to_path(monkeypatch):
-    monkeypatch.setattr(ssh_runner.shutil, "which", lambda n: "/usr/bin/ssh")
-    assert ssh_runner.resolve_ssh_binary(_cfg()) == "/usr/bin/ssh"
+# --- ssh transport (paramiko, in-process) --------------------------------
+#
+# SSH used to shell out to an `ssh` binary. That made every call depend on which
+# ssh was first on PATH, on whether the launching GUI process passed ProgramData
+# down, on whether the child inherited a stdin pipe it hung on at teardown, and
+# on whether killed clients orphaned and consumed sshd's MaxStartups slots. All
+# four were real failures; none is reachable in-process. These tests pin the
+# behaviour that replaced them.
 
 
-def test_unresolvable_ssh_degrades_to_bare_name(monkeypatch):
-    monkeypatch.setattr(ssh_runner.shutil, "which", lambda n: None)
-    assert ssh_runner.resolve_ssh_binary(_cfg()) == "ssh"
+class _Chan:
+    def __init__(self, rc=0):
+        self.rc = rc
+        self.shutdown_write_called = False
+
+    def shutdown_write(self):
+        self.shutdown_write_called = True
+
+    def recv_exit_status(self):
+        return self.rc
 
 
-def test_argv_uses_the_resolved_binary(monkeypatch):
-    """The regression that mattered: argv[0] must not be a bare 'ssh'."""
-    cfg = dataclasses.replace(_cfg(), ssh_binary=r"C:\WINDOWS\System32\OpenSSH\ssh.exe")
-    argv = ssh_runner._ssh_argv(cfg, "1.2.3.4", "true", timeout=20)
-    assert argv[0] == r"C:\WINDOWS\System32\OpenSSH\ssh.exe"
-    assert "BatchMode=yes" in argv
-    assert argv[-2] == "ubuntu@1.2.3.4"
+class _Stream:
+    def __init__(self, data, channel=None):
+        self._data = data
+        self.channel = channel
+
+    def read(self):
+        return self._data
 
 
-def test_missing_ssh_binary_says_so_instead_of_looking_like_a_network_error(monkeypatch):
-    def _missing(*a, **k):
-        raise FileNotFoundError(2, "The system cannot find the file specified")
+class _FakeClient:
+    def __init__(self, out=b"", err=b"", rc=0):
+        self.chan = _Chan(rc)
+        self._out, self._err = out, err
+        self.closed = False
+        self.last_cmd = None
+        self.last_timeout = None
 
-    monkeypatch.setattr(ssh_runner.subprocess, "run", _missing)
-    with pytest.raises(ssh_runner.SSHError, match="ssh binary not found"):
-        ssh_runner.run_ssh(_cfg(), "1.2.3.4", "true")
+    def exec_command(self, cmd, timeout=None):
+        self.last_cmd, self.last_timeout = cmd, timeout
+        return None, _Stream(self._out, self.chan), _Stream(self._err)
 
-
-def test_ssh_error_names_the_binary_it_used(monkeypatch):
-    class _R:
-        returncode = 255
-        stderr = "Permission denied (publickey)."
-        stdout = ""
-
-    monkeypatch.setattr(ssh_runner.subprocess, "run", lambda *a, **k: _R())
-    cfg = dataclasses.replace(_cfg(), ssh_binary=r"C:\WINDOWS\System32\OpenSSH\ssh.exe")
-    with pytest.raises(ssh_runner.SSHError, match=r"OpenSSH..ssh\.exe"):
-        ssh_runner.run_ssh(cfg, "1.2.3.4", "true")
+    def close(self):
+        self.closed = True
 
 
-def test_silent_255_explains_itself_instead_of_an_empty_message(monkeypatch):
-    """Measured: ProgramData unset => Windows ssh exits 255 printing NOTHING.
+def _patch_client(monkeypatch, client):
+    monkeypatch.setattr(ssh_runner, "_connect", lambda cfg, host, timeout: client)
+    return client
 
-    The old message rendered as "ssh exited 255: " with a blank tail, which is
-    what made this cost a debugging round.
+
+def test_run_ssh_returns_stdout(monkeypatch):
+    c = _patch_client(monkeypatch, _FakeClient(out=b"hello\n"))
+    assert ssh_runner.run_ssh(_cfg(), "1.2.3.4", "echo hello") == "hello\n"
+    assert c.last_cmd == "echo hello"
+
+
+def test_run_ssh_raises_with_stderr_on_nonzero(monkeypatch):
+    _patch_client(monkeypatch, _FakeClient(err=b"boom", rc=7))
+    with pytest.raises(ssh_runner.SSHError, match="ssh exited 7: boom"):
+        ssh_runner.run_ssh(_cfg(), "1.2.3.4", "false")
+
+
+def test_run_ssh_shuts_down_write_side(monkeypatch):
+    """The in-process equivalent of `ssh -n`.
+
+    Leaving the write side open is what let the old subprocess path hang
+    indefinitely AFTER the remote command had already completed.
     """
-    class _R:
-        returncode = 255
-        stderr = ""
-        stdout = ""
-
-    monkeypatch.setattr(ssh_runner.subprocess, "run", lambda *a, **k: _R())
-    with pytest.raises(ssh_runner.SSHError, match="NO output at all"):
-        ssh_runner.run_ssh(_cfg(), "1.2.3.4", "true")
-
-
-def _get_ci(env: dict, key: str):
-    """Windows env keys are case-insensitive; the dict copy is not."""
-    for k, v in env.items():
-        if k.upper() == key.upper():
-            return v
-    return None
-
-
-@pytest.mark.skipif(os.name != "nt", reason="windows-only env backfill")
-def test_ssh_env_backfills_programdata(monkeypatch):
-    monkeypatch.delenv("ProgramData", raising=False)
-    assert _get_ci(ssh_runner._ssh_env(), "ProgramData") == r"C:\ProgramData"
-
-
-@pytest.mark.skipif(os.name != "nt", reason="windows-only env backfill")
-def test_ssh_env_does_not_override_a_real_programdata(monkeypatch):
-    """Regression: probing the case-sensitive copy always missed PROGRAMDATA
-    and clobbered a real value with the fallback."""
-    monkeypatch.setenv("ProgramData", r"D:\Custom")
-    env = ssh_runner._ssh_env()
-    assert _get_ci(env, "ProgramData") == r"D:\Custom"
-    # And it must not smuggle in a second, differently-cased duplicate.
-    assert len([k for k in env if k.upper() == "PROGRAMDATA"]) == 1
-
-
-@pytest.mark.skipif(os.name != "nt", reason="windows-only env backfill")
-def test_run_ssh_passes_the_backfilled_env(monkeypatch):
-    seen = {}
-
-    class _R:
-        returncode = 0
-        stdout = "ok"
-        stderr = ""
-
-    def _capture(argv, **kw):
-        seen.update(kw)
-        return _R()
-
-    monkeypatch.setattr(ssh_runner.subprocess, "run", _capture)
-    monkeypatch.delenv("ProgramData", raising=False)
+    c = _patch_client(monkeypatch, _FakeClient(out=b"ok"))
     ssh_runner.run_ssh(_cfg(), "1.2.3.4", "true")
-    assert _get_ci(seen["env"], "ProgramData") == r"C:\ProgramData"
+    assert c.chan.shutdown_write_called is True
 
 
-def test_diagnostics_flags_which_vars_had_to_be_backfilled(monkeypatch):
-    monkeypatch.delenv("ProgramData", raising=False)
+def test_run_ssh_always_closes_the_client(monkeypatch):
+    """Leaked connections are not cosmetic: each one holds an unauthenticated
+    slot against sshd's MaxStartups (10:30:100), and past ten sshd starts
+    randomly dropping new connections."""
+    c = _patch_client(monkeypatch, _FakeClient(err=b"nope", rc=1))
+    with pytest.raises(ssh_runner.SSHError):
+        ssh_runner.run_ssh(_cfg(), "1.2.3.4", "false")
+    assert c.closed is True
+
+
+def test_run_ssh_closes_the_client_on_success_too(monkeypatch):
+    c = _patch_client(monkeypatch, _FakeClient(out=b"ok"))
+    ssh_runner.run_ssh(_cfg(), "1.2.3.4", "true")
+    assert c.closed is True
+
+
+def test_unloadable_key_names_the_file_and_types_tried():
+    with pytest.raises(ssh_runner.SSHError, match=r"RSA/Ed25519/ECDSA"):
+        ssh_runner._load_key(_cfg())  # /nope/key.pem does not exist
+
+
+def test_diagnostics_report_the_in_process_transport():
     d = ssh_runner.ssh_diagnostics(_cfg(), "1.2.3.4")
-    assert "ProgramData" in d["env_backfilled"]
-    assert d["env_inherited"]["ProgramData"] is None
-
-
-def test_binary_exists_check_handles_forward_slashes(monkeypatch):
-    """Regression: `os.path.sep in resolved` reported None for every
-    forward-slash path — which is how EURA_SSH_BINARY is actually written — so
-    the field meant to prove the pinned binary exists never checked it."""
-    cfg = dataclasses.replace(_cfg(), ssh_binary="C:/WINDOWS/System32/OpenSSH/ssh.exe")
-    monkeypatch.setattr(ssh_runner.os.path, "isfile", lambda p: True)
-    assert ssh_runner.ssh_diagnostics(cfg)["ssh_binary_exists"] is True
-
-
-def test_binary_exists_is_none_for_a_bare_name(monkeypatch):
-    monkeypatch.setattr(ssh_runner.shutil, "which", lambda n: None)
-    assert ssh_runner.ssh_diagnostics(_cfg())["ssh_binary_exists"] is None
+    assert d["transport"] == "paramiko (in-process)"
+    assert d["key_path"] == "/nope/key.pem"
+    assert d["key_exists"] is False
+    assert d["host"] == "1.2.3.4"
+    # Nothing about PATH, binaries or inherited env can matter any more.
+    assert "ssh_binary" not in d
+    assert "env_backfilled" not in d
 
 
 # --- ssh_probe -----------------------------------------------------------
 
-def test_probe_reports_tcp_blocked_separately_from_ssh(monkeypatch):
-    """tcp_ok False means the process cannot reach the box at all."""
+class _Sock:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _tcp(monkeypatch, ok=True):
     import socket as _s
 
-    def _refuse(*a, **k):
-        raise OSError("WSAETIMEDOUT")
+    if ok:
+        monkeypatch.setattr(_s, "create_connection", lambda *a, **k: _Sock())
+    else:
+        def _boom(*a, **k):
+            raise OSError("WSAETIMEDOUT")
 
-    monkeypatch.setattr(_s, "create_connection", _refuse)
-    monkeypatch.setattr(ssh_runner.subprocess, "run",
-                        lambda *a, **k: (_ for _ in ()).throw(ssh_runner.subprocess.TimeoutExpired("ssh", 5)))
-    out = ssh_runner.probe_ssh(_cfg(), "1.2.3.4", connect_timeout=1, timeout=1)
-    assert out["tcp_ok"] is False
+        monkeypatch.setattr(_s, "create_connection", _boom)
+
+
+def test_probe_network_blocked_short_circuits_before_ssh(monkeypatch):
+    """tcp_ok False means the process cannot reach the box; don't then blame ssh."""
+    _tcp(monkeypatch, ok=False)
+    called = []
+    monkeypatch.setattr(ssh_runner, "run_ssh", lambda *a, **k: called.append(1))
+    out = ssh_runner.probe_ssh(_cfg(), "1.2.3.4", connect_timeout=1)
     assert out["verdict"] == "network_blocked"
+    assert called == []
 
 
-def test_probe_says_hang_is_ssh_specific_when_tcp_succeeds(monkeypatch):
-    import socket as _s
-
-    class _Sock:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    monkeypatch.setattr(_s, "create_connection", lambda *a, **k: _Sock())
-    monkeypatch.setattr(ssh_runner.subprocess, "run",
-                        lambda *a, **k: (_ for _ in ()).throw(ssh_runner.subprocess.TimeoutExpired("ssh", 5)))
-    out = ssh_runner.probe_ssh(_cfg(), "1.2.3.4", connect_timeout=1, timeout=1)
-    assert out["tcp_ok"] is True
-    assert out["timed_out"] is True
-    assert out["verdict"] == "ssh_hang_after_tcp"
+def test_probe_reports_unreadable_key_before_connecting(monkeypatch):
+    _tcp(monkeypatch, ok=True)
+    out = ssh_runner.probe_ssh(_cfg(), "1.2.3.4", connect_timeout=1)
+    assert out["verdict"] == "key_unreadable"
 
 
-def test_probe_captures_the_verbose_trace(monkeypatch):
-    import socket as _s
-
-    class _Sock:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    class _R:
-        returncode = 255
-        stdout = ""
-        stderr = "\n".join(f"debug1: line {i}" for i in range(60))
-
-    monkeypatch.setattr(_s, "create_connection", lambda *a, **k: _Sock())
-    monkeypatch.setattr(ssh_runner.subprocess, "run", lambda *a, **k: _R())
+def test_probe_ok(monkeypatch):
+    _tcp(monkeypatch, ok=True)
+    monkeypatch.setattr(ssh_runner, "_load_key", lambda cfg: object())
+    monkeypatch.setattr(ssh_runner, "run_ssh", lambda *a, **k: "PROBE_OK\n")
     out = ssh_runner.probe_ssh(_cfg(), "1.2.3.4")
-    assert out["trace_lines"] == 60
-    assert len(out["trace_head"]) == 12
-    assert len(out["trace_tail"]) == 25
-    assert "-vvv" in out["argv"]
+    assert out["verdict"] == "ok"
+    assert out["tcp_ok"] is True
 
 
-def test_diagnostics_reports_both_ssh_binaries_when_present(monkeypatch):
-    monkeypatch.setattr(ssh_runner.shutil, "which", lambda n: r"C:\Program Files\Git\usr\bin\ssh.exe")
-    d = ssh_runner.ssh_diagnostics(_cfg(), "1.2.3.4")
-    assert d["ssh_binary_pinned"] is False
-    assert d["key_path"] == "/nope/key.pem"
-    assert d["key_exists"] is False
-    assert d["host"] == "1.2.3.4"
+@pytest.mark.parametrize(
+    "message,expected",
+    [
+        ("AuthenticationException: Authentication failed.", "auth_failed"),
+        ("BadHostKeyException: host key mismatch", "host_key_changed"),
+        ("SSHException: Timeout opening channel", "ssh_timeout"),
+        ("SSHException: Error reading SSH protocol banner", "ssh_failed"),
+    ],
+)
+def test_probe_classifies_the_failure(monkeypatch, message, expected):
+    """Each layer names itself. The old path returned one opaque timeout for all
+    of these, which is what made a hang read as an auth failure."""
+    _tcp(monkeypatch, ok=True)
+    monkeypatch.setattr(ssh_runner, "_load_key", lambda cfg: object())
+
+    def _boom(*a, **k):
+        raise ssh_runner.SSHError(message)
+
+    monkeypatch.setattr(ssh_runner, "run_ssh", _boom)
+    out = ssh_runner.probe_ssh(_cfg(), "1.2.3.4")
+    assert out["verdict"] == expected
+    assert message[:20] in out["ssh_error"]
+
+
+def test_probe_flags_unexpected_output(monkeypatch):
+    _tcp(monkeypatch, ok=True)
+    monkeypatch.setattr(ssh_runner, "_load_key", lambda cfg: object())
+    monkeypatch.setattr(ssh_runner, "run_ssh", lambda *a, **k: "something else")
+    assert ssh_runner.probe_ssh(_cfg(), "1.2.3.4")["verdict"] == "exec_unexpected_output"
 
 
 # --- await_ready ---------------------------------------------------------

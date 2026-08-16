@@ -1,10 +1,12 @@
-"""Trigger harness runs on EC2 over SSH, and read back status."""
+"""Trigger harness runs on EC2 over SSH, and read back status.
+
+SSH runs IN-PROCESS via paramiko. It used to shell out to an `ssh` binary, which
+made every call depend on the machine and the launcher — see `_connect`.
+"""
 from __future__ import annotations
 
 import os
 import shlex
-import shutil
-import subprocess
 import time
 import uuid
 from typing import Any
@@ -16,114 +18,126 @@ class SSHError(RuntimeError):
     pass
 
 
-def resolve_ssh_binary(cfg: Config) -> str:
-    """Pin exactly which ssh we shell out to.
+def _load_key(cfg: Config):
+    """Load the private key, trying each type rather than guessing from the name.
 
-    Bare "ssh" resolves differently depending on who launched the process, and
-    that difference is invisible until it bites: a Git Bash terminal puts MSYS
-    ssh (C:\\Program Files\\Git\\usr\\bin\\ssh.exe) first, while the persisted
-    Windows PATH that Claude Desktop inherits from Explorer has only
-    C:\\WINDOWS\\System32\\OpenSSH. So a developer verifying a fix in a terminal
-    and the MCP running under Claude Desktop can execute different binaries, and
-    "I tested it manually and it works" proves nothing about the MCP.
+    The file is a PEM RSA key despite its `.cer` extension, so extension-based
+    detection is useless here.
     """
-    if cfg.ssh_binary:
-        return cfg.ssh_binary
-    return shutil.which("ssh") or "ssh"
+    import paramiko
+
+    last: Exception | None = None
+    for cls in (paramiko.RSAKey, paramiko.Ed25519Key, paramiko.ECDSAKey):
+        try:
+            return cls.from_private_key_file(cfg.ssh_key)
+        except Exception as e:  # noqa: BLE001
+            last = e
+    raise SSHError(
+        f"could not load private key {cfg.ssh_key!r} as RSA/Ed25519/ECDSA: {last}"
+    )
 
 
-# Windows OpenSSH reads its system config from %ProgramData%\ssh. With
-# ProgramData unset it exits 255 having printed NOTHING AT ALL — not even under
-# -vvv — which is indistinguishable from a network failure. Measured directly:
-# same argv, same key, same host, ProgramData absent => rc 255 + empty stderr;
-# ProgramData present => rc 0. A GUI launcher is not obliged to pass it on, so
-# rather than hope, guarantee the few vars ssh cannot start without.
-_WINDOWS_SSH_ENV_FALLBACKS = {
-    "ProgramData": r"C:\ProgramData",
-    "ALLUSERSPROFILE": r"C:\ProgramData",
-    "SystemRoot": r"C:\WINDOWS",
-    "windir": r"C:\WINDOWS",
-}
+def _connect(cfg: Config, host: str, timeout: int):
+    """Open a paramiko client.
 
-
-def _ssh_env() -> dict[str, str] | None:
-    """Inherit the environment, but backfill what Windows ssh needs to start.
-
-    Read every probe through `os.environ`, never through the copy: on Windows
-    `os.environ` upper-cases keys and matches case-insensitively, while
-    `dict(os.environ)` is an ordinary case-sensitive dict. Checking the copy for
-    "ProgramData" therefore always missed the real "PROGRAMDATA" and overwrote a
-    perfectly good value with the fallback.
+    Deliberately NOT a subprocess. Shelling out to an `ssh` binary made the
+    harness depend on things that differ per machine and per launcher — which
+    `ssh` is first on PATH, whether the GUI process passed ProgramData through,
+    whether the child inherited a stdin pipe it then hung on at teardown, and
+    whether killed clients orphaned and ate sshd's MaxStartups slots. Every one
+    of those was a real failure, and none of them is reachable from here.
     """
-    if os.name != "nt":
-        return None
-    env = dict(os.environ)
-    for key, fallback in _WINDOWS_SSH_ENV_FALLBACKS.items():
-        if not os.environ.get(key):
-            env[key.upper()] = fallback
-    if not os.environ.get("USERPROFILE") and os.environ.get("HOME"):
-        env["USERPROFILE"] = os.environ["HOME"]
-    return env
+    try:
+        import paramiko
+    except ImportError as e:
+        raise SSHError(
+            "paramiko not installed — pip install -r harness/remote_mcp/requirements.txt"
+        ) from e
+
+    client = paramiko.SSHClient()
+    # Mirror StrictHostKeyChecking=accept-new: trust a first sighting, but a key
+    # that CHANGED raises BadHostKeyException rather than being accepted.
+    known = os.path.expanduser("~/.ssh/known_hosts")
+    if os.path.isfile(known):
+        try:
+            client.load_host_keys(known)
+        except Exception:  # noqa: BLE001
+            client.load_system_host_keys()
+    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    try:
+        client.connect(
+            hostname=host,
+            username=cfg.ssh_user,
+            pkey=_load_key(cfg),
+            timeout=min(timeout, 30),
+            banner_timeout=min(timeout, 30),
+            auth_timeout=min(timeout, 30),
+            allow_agent=False,   # never consult an agent; the key is explicit
+            look_for_keys=False,  # and never wander through ~/.ssh
+        )
+    except Exception as e:  # noqa: BLE001
+        client.close()
+        raise SSHError(f"{type(e).__name__}: {e}") from e
+    return client
+
+
+def run_ssh(cfg: Config, host: str, remote_cmd: str, timeout: int = 60) -> str:
+    client = _connect(cfg, host, timeout)
+    try:
+        _, stdout, stderr = client.exec_command(remote_cmd, timeout=timeout)
+        # Close the write side immediately. This is the in-process equivalent of
+        # ssh -n, and the reason the old subprocess path could hang forever after
+        # the remote command had already finished.
+        stdout.channel.shutdown_write()
+        out = stdout.read().decode("utf-8", "replace")
+        err = stderr.read().decode("utf-8", "replace")
+        rc = stdout.channel.recv_exit_status()
+    except SSHError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise SSHError(f"ssh command failed: {type(e).__name__}: {e}") from e
+    finally:
+        client.close()
+    if rc != 0:
+        raise SSHError(f"ssh exited {rc}: {(err or out).strip()[:500]}")
+    return out
 
 
 def ssh_diagnostics(cfg: Config, host: str | None = None) -> dict[str, Any]:
-    """Everything needed to explain an ssh failure, without a log file.
+    """Facts about how this process would connect. Returned in-band, because an
+    MCP server's stderr is not somewhere the caller can read."""
+    try:
+        import paramiko
 
-    Returned in-band by ec2_status() when readiness is blocked on ssh, because
-    an MCP server's stderr is not somewhere a caller can conveniently read.
-    """
-    resolved = resolve_ssh_binary(cfg)
-    which_all = []
-    for name in ("ssh", "ssh.exe"):
-        p = shutil.which(name)
-        if p and p not in which_all:
-            which_all.append(p)
-    # Probe for BOTH separators. Testing `os.path.sep in resolved` alone reported
-    # None for every forward-slash path — which is exactly how the pinned
-    # EURA_SSH_BINARY is written — so the one field meant to prove the pinned
-    # binary exists never actually checked it.
-    looks_like_path = os.path.isabs(resolved) or "/" in resolved or "\\" in resolved
+        paramiko_version = paramiko.__version__
+    except ImportError:
+        paramiko_version = None
     return {
-        "ssh_binary": resolved,
-        "ssh_binary_exists": os.path.isfile(resolved) if looks_like_path else None,
-        "ssh_binary_pinned": bool(cfg.ssh_binary),
-        "ssh_on_path": which_all,
+        "transport": "paramiko (in-process)",
+        "paramiko_version": paramiko_version,
         "key_path": cfg.ssh_key,
         "key_exists": os.path.isfile(cfg.ssh_key),
         "key_readable": os.access(cfg.ssh_key, os.R_OK) if os.path.isfile(cfg.ssh_key) else False,
+        "ssh_user": cfg.ssh_user,
         "cwd": os.getcwd(),
         "user": os.environ.get("USERNAME") or os.environ.get("USER"),
-        "home": os.environ.get("HOME"),
-        "userprofile": os.environ.get("USERPROFILE"),
         "known_hosts": os.path.expanduser("~/.ssh/known_hosts"),
         "known_hosts_exists": os.path.isfile(os.path.expanduser("~/.ssh/known_hosts")),
         "host": host,
-        # Absent ProgramData is a silent 255 on Windows — see _ssh_env. Report
-        # both what we inherited and what we actually hand to the subprocess.
-        "env_inherited": {k: os.environ.get(k) for k in _WINDOWS_SSH_ENV_FALLBACKS},
-        "env_backfilled": sorted(k for k in _WINDOWS_SSH_ENV_FALLBACKS if not os.environ.get(k)),
     }
 
 
 def probe_ssh(cfg: Config, host: str, connect_timeout: int = 5, timeout: int = 25) -> dict[str, Any]:
     """Localise an ssh failure to a layer, from inside the calling process.
 
-    A hang and a refusal are different bugs, and neither is visible when the only
-    signal is "ssh timed out". This runs two probes back to back in the SAME
-    process the MCP uses, so the answer is about that process and not about
-    whatever a developer's shell can do:
+    Phases are reported individually so a failure names itself instead of
+    arriving as one opaque timeout:
 
-      * a raw TCP connect to port 22 (no ssh involved)
-      * ssh -vvv with a short ConnectTimeout, full trace captured
-
-    Reading the result:
-      tcp_ok False                      -> the network path is blocked for THIS
-                                           process (firewall/AV/proxy/VPN), not
-                                           an ssh problem at all
-      tcp_ok True, trace stops at
-        "Connecting to"                 -> TCP-level block specific to ssh
-        "kex_exchange_identification"   -> banner/MITM-inspection layer
-        auth lines                      -> key/agent problem
+      tcp        raw socket to :22 — fails => the network path is blocked for
+                 THIS process (firewall/AV/proxy/VPN), ssh is a bystander
+      key        the private key could not be parsed
+      connect    banner/kex/auth — paramiko says which
+      exec       the session opened but the command did not run
     """
     import socket
 
@@ -138,102 +152,48 @@ def probe_ssh(cfg: Config, host: str, connect_timeout: int = 5, timeout: int = 2
         result["tcp_error"] = f"{type(e).__name__}: {e}"
     result["tcp_seconds"] = round(time.time() - t0, 2)
 
-    argv = [
-        resolve_ssh_binary(cfg), "-vvv",
-        "-i", cfg.ssh_key,
-        "-o", "BatchMode=yes",
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", f"ConnectTimeout={connect_timeout}",
-        f"{cfg.ssh_user}@{host}", "echo PROBE_OK",
-    ]
-    result["argv"] = argv
-    t1 = time.time()
-    try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=_ssh_env())
-        result["returncode"] = r.returncode
-        result["stdout"] = (r.stdout or "").strip()[:400]
-        trace = (r.stderr or "").strip().splitlines()
-        result["trace_lines"] = len(trace)
-        # The tail is where it died; the head proves how far it got.
-        result["trace_head"] = trace[:12]
-        result["trace_tail"] = trace[-25:]
-    except subprocess.TimeoutExpired:
-        result["returncode"] = None
-        result["timed_out"] = True
-    except FileNotFoundError as e:
-        result["returncode"] = None
-        result["error"] = f"ssh binary not found: {argv[0]!r} ({e})"
-    result["ssh_seconds"] = round(time.time() - t1, 2)
-
-    # Always land on a verdict. An operator reading this should not have to
-    # cross-reference tcp_ok against returncode to learn which layer broke.
-    if result.get("error"):
-        result["verdict"] = "ssh_binary_missing"
-        result["note"] = result["error"]
-    elif not result.get("tcp_ok"):
+    if not result["tcp_ok"]:
         result["verdict"] = "network_blocked"
         result["note"] = (
             f"this process could not open a raw TCP socket to {host}:22 "
-            f"({result.get('tcp_error')}). ssh is a bystander — look at firewall, AV, "
-            "proxy or VPN rules for the process that launched this, and confirm the "
-            "instance is actually running."
+            f"({result.get('tcp_error')}). Check the instance is running, and firewall / AV / "
+            "proxy / VPN rules for the process that launched this."
         )
-    elif result.get("timed_out"):
-        result["verdict"] = "ssh_hang_after_tcp"
-        result["note"] = (
-            f"raw TCP to {host}:22 succeeded in {result['tcp_seconds']}s but ssh never "
-            f"exited within {timeout}s. The hang is AFTER the connect — read trace_tail "
-            "for the last phase reached."
-        )
-    elif result.get("returncode") == 0:
-        result["verdict"] = "ok"
-        result["note"] = f"ssh works from this process ({result['ssh_seconds']}s)."
-    else:
-        result["verdict"] = "ssh_failed"
-        result["note"] = (
-            f"TCP was fine but ssh exited {result.get('returncode')} — this is ssh's own "
-            "refusal, not a network block. trace_tail has the reason."
-        )
-    return result
+        return result
 
-
-def _ssh_argv(cfg: Config, host: str, remote_cmd: str, timeout: int = 60) -> list[str]:
-    return [
-        resolve_ssh_binary(cfg),
-        "-i", cfg.ssh_key,
-        "-o", "BatchMode=yes",
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", f"ConnectTimeout={min(timeout, 30)}",
-        f"{cfg.ssh_user}@{host}",
-        remote_cmd,
-    ]
-
-
-def run_ssh(cfg: Config, host: str, remote_cmd: str, timeout: int = 60) -> str:
-    argv = _ssh_argv(cfg, host, remote_cmd, timeout)
+    t1 = time.time()
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=_ssh_env())
-    except FileNotFoundError as e:
-        # Bare "ssh" not on this process's PATH at all — the failure mode that
-        # looks like a network problem but is a launcher-environment problem.
-        raise SSHError(
-            f"ssh binary not found: {argv[0]!r}. "
-            f"Set EURA_SSH_BINARY to an absolute path. {ssh_diagnostics(cfg, host)}"
-        ) from e
-    except subprocess.TimeoutExpired as e:
-        raise SSHError(f"ssh timed out after {timeout}s (binary {argv[0]!r})") from e
-    if r.returncode != 0:
-        detail = (r.stderr or r.stdout).strip()[:500]
-        if not detail:
-            # ssh printing nothing at all is itself the clue — a reachable box
-            # that refuses always says why. See _ssh_env.
-            detail = (
-                "ssh produced NO output at all, which usually means it could not start rather "
-                f"than could not connect. Check ssh_diagnostics.env_inherited (ProgramData unset "
-                f"causes exactly this) and that {argv[0]!r} is a working ssh."
-            )
-        raise SSHError(f"ssh exited {r.returncode} using {argv[0]!r}: {detail}")
-    return r.stdout
+        _load_key(cfg)
+        result["key_ok"] = True
+    except SSHError as e:
+        result["key_ok"] = False
+        result["verdict"] = "key_unreadable"
+        result["note"] = str(e)
+        return result
+
+    try:
+        out = run_ssh(cfg, host, "echo PROBE_OK", timeout=timeout)
+        result["stdout"] = out.strip()[:200]
+        result["verdict"] = "ok" if "PROBE_OK" in out else "exec_unexpected_output"
+        result["note"] = (
+            f"ssh works from this process ({round(time.time() - t1, 2)}s)."
+            if "PROBE_OK" in out else f"connected but got unexpected output: {out!r}"
+        )
+    except SSHError as e:
+        msg = str(e)
+        result["ssh_error"] = msg[:500]
+        low = msg.lower()
+        if "authentication" in low or "publickey" in low:
+            result["verdict"] = "auth_failed"
+        elif "badhostkey" in low or "host key" in low:
+            result["verdict"] = "host_key_changed"
+        elif "timeout" in low or "timed out" in low:
+            result["verdict"] = "ssh_timeout"
+        else:
+            result["verdict"] = "ssh_failed"
+        result["note"] = f"TCP reached {host}:22 but the ssh session failed: {msg[:200]}"
+    result["ssh_seconds"] = round(time.time() - t1, 2)
+    return result
 
 
 def trigger_run(cfg: Config, host: str, scenario_name: str, keep_up: bool = False) -> dict[str, Any]:

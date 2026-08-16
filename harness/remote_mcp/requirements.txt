@@ -1,6 +1,11 @@
 mcp>=1.2.0,<2
 boto3>=1.34
 python-dotenv>=1.0
+# SSH runs in-process. Shelling out to an `ssh` binary tied the harness to
+# whichever ssh happened to be first on PATH and to whatever environment the
+# launcher passed down, which differs between a terminal and Claude Desktop and
+# between Windows and macOS. paramiko removes that entire dependency.
+paramiko>=3.4
 google-api-python-client>=2.100
 google-auth>=2.23
 # google-auth-oauthlib deliberately absent: the harness reuses Eura's existing
