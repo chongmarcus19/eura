@@ -33,17 +33,25 @@ def ec2_status() -> dict:
     and whether an orchestrator run is currently in flight."""
     try:
         cfg = _cfg()
-        info = ec2_lifecycle.describe(cfg)
-        if info["state"] != "running":
-            return {**info, "orchestrator_running": False,
-                    "note": "instance is not running — start_ec2() or run_scenario() will boot it"}
-        host = info.get("public_ip") or cfg.ssh_host
-        if host and ec2_lifecycle.ssh_ready(host):
-            try:
-                return {**info, **ssh_runner.run_status(cfg, host)}
-            except Exception as e:  # noqa: BLE001
-                return {**info, "ssh_error": str(e)}
-        return {**info, "ssh_ready": False, "note": "running but SSH not reachable yet"}
+        # Report the SAME readiness the run_* tools gate on, and say which gate is
+        # holding. A box that is `running` with status checks still `initializing`
+        # used to surface here as a bare ssh error with no hint why.
+        ready, detail = ec2_lifecycle.is_ready(cfg)
+        if not ready:
+            blocked = detail.get("ready_blocked_on")
+            notes = {
+                "instance_state": "instance is not running — start_ec2() or run_scenario() will boot it",
+                "status_checks": ("running, but EC2 status checks have not cleared — the box drops ssh "
+                                  "in this window. start_ec2() waits it out."),
+                "ssh_auth": "status checks are ok but ssh will not authenticate — check the key path",
+            }
+            return {**detail, "orchestrator_running": False, "ready": False,
+                    "note": notes.get(blocked, f"not ready ({blocked})")}
+        host = detail["public_ip"]
+        try:
+            return {**detail, "ready": True, **ssh_runner.run_status(cfg, host)}
+        except Exception as e:  # noqa: BLE001
+            return {**detail, "ssh_error": str(e)}
     except (ConfigError, Exception) as e:  # noqa: BLE001
         return _err(e)
 
@@ -101,15 +109,16 @@ def run_scenario(scenario_name: str, keep_up: bool = False) -> dict:
     SSH session. Poll ec2_status() or list_runs()."""
     try:
         cfg = _cfg()
-        info = ec2_lifecycle.describe(cfg)
-        boot = None
-        if info["state"] != "running":
-            boot = ec2_lifecycle.start(cfg, wait=True)
-            if not boot.get("ssh_ready"):
-                return {"error": "EC2 did not become SSH-reachable in time", "boot": boot}
+        # Always go through start(): `state == running` is NOT proof the box is
+        # usable — a box someone started 30s ago is running, accepts TCP on 22,
+        # and still drops ssh with "Connection timed out" until its status checks
+        # clear. start() is a no-op wait when the box is genuinely ready.
+        boot = ec2_lifecycle.start(cfg, wait=True)
+        if not boot.get("ssh_ready"):
+            return {"error": "EC2 did not become ready in time", "boot": boot}
         host = ec2_lifecycle.resolve_host(cfg)
         result = ssh_runner.trigger_run(cfg, host, scenario_name, keep_up=keep_up)
-        if boot:
+        if boot.get("action") == "started":
             result["boot"] = boot
             result["note"] = (result.get("note", "") +
                               " EC2 was started for this run; first turn also pays model warm-up.")
@@ -164,16 +173,23 @@ def run_pipeline_audit(count: int = 10, mix_rate: float = 0.3, keep_up: bool = F
     """
     try:
         cfg = _cfg()
-        info = ec2_lifecycle.describe(cfg)
-        boot = None
-        if info["state"] != "running":
-            boot = ec2_lifecycle.start(cfg, wait=True)
-            if not boot.get("ssh_ready"):
-                return {"error": "EC2 did not become SSH-reachable in time", "boot": boot}
+        # See run_scenario: `state == running` is not readiness.
+        boot = ec2_lifecycle.start(cfg, wait=True)
+        if not boot.get("ssh_ready"):
+            return {"error": "EC2 did not become ready in time", "boot": boot}
         host = ec2_lifecycle.resolve_host(cfg)
+
+        # An audit is ~18 pipeline calls per photo against the local persona model.
+        # Launching it before vLLM can serve buys a detached run that fails for
+        # 15 minutes and still writes a report, so pre-flight it here.
+        vllm = ssh_runner.await_vllm(cfg, host)
+        if not vllm.get("vllm_serving"):
+            return {"error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — audit not started",
+                    "status": vllm, "boot": boot}
+
         result = ssh_runner.trigger_audit(cfg, host, count=count, mix_rate=mix_rate,
                                           keep_up=keep_up)
-        if boot:
+        if boot.get("action") == "started":
             result["boot"] = boot
         return result
     except Exception as e:  # noqa: BLE001

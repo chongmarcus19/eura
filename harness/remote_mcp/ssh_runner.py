@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shlex
 import subprocess
+import time
 import uuid
 from typing import Any
 
@@ -78,6 +79,23 @@ def trigger_run(cfg: Config, host: str, scenario_name: str, keep_up: bool = Fals
     }
 
 
+def await_vllm(cfg: Config, host: str, timeout_s: int = 300, poll_s: int = 15) -> dict[str, Any]:
+    """Wait for vLLM to actually answer /health, not merely be `active` in systemd.
+
+    On a cold boot the unit reports `active` while the model is still loading;
+    measured ~2min from boot to a 200. Returns the last run_status seen.
+    """
+    deadline = time.time() + timeout_s
+    st: dict[str, Any] = {}
+    while True:
+        st = run_status(cfg, host)
+        if st.get("vllm_serving"):
+            return st
+        if time.time() >= deadline:
+            return st
+        time.sleep(poll_s)
+
+
 def run_status(cfg: Config, host: str) -> dict[str, Any]:
     """Is any harness work in flight, and what has it logged recently?
 
@@ -99,7 +117,13 @@ def run_status(cfg: Config, host: str) -> dict[str, Any]:
         "uptime -p; echo '---'; "
         "systemctl is-active vllm-qwen3.service || true; echo '---'; "
         "ls -t /tmp/run_*.log /tmp/audit-*.log 2>/dev/null | head -1; echo '---'; "
-        "test -f /tmp/.harness_keep_up && echo keep_up || echo no_keep_up"
+        "test -f /tmp/.harness_keep_up && echo keep_up || echo no_keep_up; echo '---'; "
+        # `systemctl is-active` flips to "active" the moment the unit starts, while
+        # the model is still loading — measured "active" against an unreachable
+        # endpoint for ~2min after boot. Only /health answering proves it can serve.
+        # `|| true`, NOT `|| echo 000`: curl already prints 000 on a failed
+        # connection, so the echo appended a second one and yielded "000000".
+        "curl -s -m 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:8001/health || true"
     )
     out = run_ssh(cfg, host, remote, timeout=45)
     parts = [p.strip() for p in out.split("---")]
@@ -110,7 +134,14 @@ def run_status(cfg: Config, host: str) -> dict[str, Any]:
         except (ValueError, IndexError):
             return 0
 
+    def _first_line(i: int) -> str | None:
+        """Defensive: only ever trust the first line of a probe's output."""
+        if len(parts) <= i or not parts[i]:
+            return None
+        return parts[i].splitlines()[0].strip()
+
     scenario_procs, audit_procs = _count(0), _count(1)
+    vllm_http = _first_line(6)
     return {
         "orchestrator_running": scenario_procs > 0,
         "orchestrator_procs": scenario_procs,
@@ -119,7 +150,11 @@ def run_status(cfg: Config, host: str) -> dict[str, Any]:
         # What stop_ec2() checks — must cover every kind of run.
         "busy": (scenario_procs + audit_procs) > 0,
         "uptime": parts[2] if len(parts) > 2 else None,
+        # `vllm` is the systemd unit state; `vllm_serving` is the only one that
+        # means a run will get tokens back. Gate audits on vllm_serving.
         "vllm": parts[3] if len(parts) > 3 else None,
+        "vllm_http": vllm_http,
+        "vllm_serving": vllm_http == "200",
         "latest_log": parts[4] if len(parts) > 4 else None,
         "keep_up": (parts[5] == "keep_up") if len(parts) > 5 else False,
     }

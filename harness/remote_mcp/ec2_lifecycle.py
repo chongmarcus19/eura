@@ -57,6 +57,12 @@ def resolve_host(cfg: Config) -> str:
 
 
 def ssh_ready(host: str, port: int = 22, timeout: float = 3.0) -> bool:
+    """TCP-level probe only. NOT a readiness gate — see `is_ready`.
+
+    A cold-booting instance accepts TCP on 22 while its EC2 status checks are
+    still `initializing`, and it goes fully unreachable again moments later. This
+    returning True proves nothing on its own.
+    """
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
@@ -64,32 +70,116 @@ def ssh_ready(host: str, port: int = 22, timeout: float = 3.0) -> bool:
         return False
 
 
+def status_checks(cfg: Config) -> tuple[str, str]:
+    """(InstanceStatus, SystemStatus) — 'ok' | 'initializing' | 'impaired' | ..."""
+    ec2 = _client(cfg)
+    try:
+        r = ec2.describe_instance_status(InstanceIds=[cfg.instance_id], IncludeAllInstances=True)
+    except Exception as e:  # noqa: BLE001
+        raise EC2Error(
+            f"describe_instance_status failed for {cfg.instance_id}: {e}. "
+            "Credentials need ec2:DescribeInstanceStatus on this instance."
+        ) from e
+    rows = r.get("InstanceStatuses") or []
+    if not rows:
+        return ("unknown", "unknown")
+    row = rows[0]
+    return (
+        row.get("InstanceStatus", {}).get("Status", "unknown"),
+        row.get("SystemStatus", {}).get("Status", "unknown"),
+    )
+
+
+def ssh_authenticates(cfg: Config, host: str, timeout: int = 20) -> bool:
+    """Can OpenSSH actually connect AND authenticate? The real readiness signal.
+
+    Imported lazily so a plain `describe`/`stop` never pays for the ssh layer.
+    """
+    from . import ssh_runner
+
+    try:
+        ssh_runner.run_ssh(cfg, host, "true", timeout=timeout)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def is_ready(cfg: Config) -> tuple[bool, dict[str, Any]]:
+    """Is the box actually usable right now? Three gates, in cost order.
+
+    EC2 reporting `running` is the weakest possible signal: on a cold boot the
+    instance reaches `running` and accepts TCP on port 22 roughly 20s in, then
+    STOPS ANSWERING at the network layer while its status checks are still
+    `initializing`, and only settles ~2min in. Anything that shells out to ssh in
+    that window dies with `exit 255: Connection timed out` — a failure that reads
+    like a broken key or a broken client and is neither.
+
+    So `running` is necessary, status checks are the gate that actually matters,
+    and an authenticated ssh is the proof.
+    """
+    info = describe(cfg)
+    detail: dict[str, Any] = {**info}
+    if info["state"] != "running" or not info.get("public_ip"):
+        detail["ready_blocked_on"] = "instance_state"
+        return False, detail
+
+    inst_st, sys_st = status_checks(cfg)
+    detail["instance_status"] = inst_st
+    detail["system_status"] = sys_st
+    if inst_st != "ok" or sys_st != "ok":
+        detail["ready_blocked_on"] = "status_checks"
+        return False, detail
+
+    if not ssh_authenticates(cfg, info["public_ip"]):
+        detail["ready_blocked_on"] = "ssh_auth"
+        return False, detail
+
+    detail["ssh_ready"] = True
+    return True, detail
+
+
+def await_ready(cfg: Config, timeout_s: int = 300, poll_s: int = 10) -> dict[str, Any]:
+    deadline = time.time() + timeout_s
+    detail: dict[str, Any] = {}
+    while True:
+        ok, detail = is_ready(cfg)
+        if ok:
+            return detail
+        if time.time() >= deadline:
+            break
+        time.sleep(poll_s)
+    return {
+        **detail,
+        "ssh_ready": False,
+        "note": (
+            f"instance did not become ready within {timeout_s}s "
+            f"(blocked on {detail.get('ready_blocked_on', 'unknown')})"
+        ),
+    }
+
+
 def start(cfg: Config, wait: bool = True, timeout_s: int = 300) -> dict[str, Any]:
     ec2 = _client(cfg)
     info = describe(cfg)
-    if info["state"] == "running":
-        return {**info, "action": "already_running"}
     if info["state"] in ("stopping", "shutting-down"):
         raise EC2Error(f"instance is {info['state']} — wait for it to settle before starting")
 
-    ec2.start_instances(InstanceIds=[cfg.instance_id])
+    already_running = info["state"] == "running"
+    if not already_running:
+        ec2.start_instances(InstanceIds=[cfg.instance_id])
+        if not wait:
+            return {**describe(cfg), "action": "starting", "eta_seconds": 150}
+
+    action = "already_running" if already_running else "started"
     if not wait:
-        return {**describe(cfg), "action": "starting", "eta_seconds": 150}
+        return {**describe(cfg), "action": action}
 
-    deadline = time.time() + timeout_s
-    host = None
-    while time.time() < deadline:
-        info = describe(cfg)
-        if info["state"] == "running" and info.get("public_ip"):
-            host = info["public_ip"]
-            # Running != reachable. Poll SSH so callers don't get a success that
-            # immediately fails on connect.
-            if ssh_ready(host):
-                return {**info, "action": "started", "ssh_ready": True}
-        time.sleep(5)
-
-    return {**describe(cfg), "action": "start_timeout", "ssh_ready": False,
-            "note": f"instance did not become SSH-reachable within {timeout_s}s"}
+    # `already_running` is NOT a shortcut past this. Someone else may have started
+    # the box seconds ago, which puts it in exactly the initializing window above.
+    detail = await_ready(cfg, timeout_s=timeout_s)
+    if not detail.get("ssh_ready"):
+        return {**detail, "action": "start_timeout"}
+    return {**detail, "action": action}
 
 
 def stop(cfg: Config, wait: bool = False, timeout_s: int = 180) -> dict[str, Any]:
