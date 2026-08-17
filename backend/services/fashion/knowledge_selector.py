@@ -443,6 +443,12 @@ def _allowed_coaching_surfaces(fsm_state: str | None) -> set[str] | None:
 # gate + retuned min_relevance), while distinctive keywords outweigh it ~60-100x.
 _IDF_MIN: float = 0.05
 
+# Weight on the slug-topicality addend in `_score_entry` — see the block there for the
+# defect it addresses and the measurement behind the value. Named and separate because
+# the useful range is narrow: 0.25 recovers 16 of 28 expected entries across the labeled
+# cases, 0.5 recovers 15, 1.0 recovers 14.
+_SLUG_TOPICALITY_WEIGHT: float = 0.25
+
 
 def _context_anchor_ok(entry: dict[str, Any], context_min_coverage: float) -> bool:
     """Soft anchor gate: context-type entries must clear `context_min_coverage`
@@ -758,7 +764,54 @@ def _score_entry(
     # corpus-cached entry dict (same idiom as `_precomputed_keywords`) is safe —
     # select_knowledge has no await points, and only entries that scored above
     # min_relevance (hence reached this computation this turn) are ever read.
+    #
+    # Deliberately captured BEFORE the topicality term below. The gate and the
+    # ranking are separate questions — "does this entry cover enough of the turn to
+    # belong here at all" versus "of the entries that belong, which is most on-topic" —
+    # and keeping the topicality term out of the gate is what leaves the two
+    # independently measurable. Feeding it into both was measured too: it buys one
+    # extra entry across the labeled set and silently loosens the context gate
+    # (119 cuts -> 107), which would make any later floor calibration a moving target.
     entry["coverage_score"] = keyword_score
+
+    # Slug topicality (2026-08-17). When several entries match the SAME tokens the
+    # numerator above is identical, so rank falls entirely to sqrt(len(entry_keywords))
+    # — i.e. to how many surfaces_when phrases the entry happens to carry. Thorough
+    # annotation was therefore ranked worse: illegibility_as_peak_status_signal (30
+    # keywords, one of the two best answers to its own query) sat at rank 5 BECAUSE it
+    # was thorough, behind leaner entries matching the identical pair {quiet, luxury}.
+    #
+    # The entry's `rule` slug is a human-authored statement of what the entry is ABOUT,
+    # and unlike surfaces_when its length is not a free variable an author can inflate.
+    # Tokens shared with it are topicality evidence independent of annotation size, so
+    # they are added rather than divided — dividing would re-introduce the very coupling
+    # this exists to break.
+    #
+    # 0.25 is measured, not chosen: across the 12 labeled retrieval cases 0.25 recovers
+    # 16/28 expected entries against a 13/28 baseline, where 0.5 gives 15 and 1.0 gives
+    # 14 — a larger addend starts to swamp the keyword signal and favours entries whose
+    # slug merely contains a common word. The alternative fix (capping the denominator)
+    # measured worse on both axes: 14/28 recovered and a 67% blast radius against 19%.
+    #
+    # Known limit: the addend is constant within a group, so ordering AMONG slug-matchers
+    # is still length-decided. This separates on-topic from off-topic; it does not fully
+    # order the on-topic set.
+    if overlap_set:
+        # Lazy per-entry memo, same idiom as coverage_score above. The module contract is
+        # that scoring never tokenizes per call, so this computes once per entry per
+        # process against the corpus-cached dict, not once per turn.
+        slug_tokens = entry.get("_slug_tokens")
+        if slug_tokens is None:
+            slug_tokens = _tokenize(str(entry.get("rule") or "").replace("_", " "))
+            entry["_slug_tokens"] = slug_tokens
+        slug_hits = overlap_set & slug_tokens
+        if slug_hits:
+            if idf_map is not None:
+                keyword_score += _SLUG_TOPICALITY_WEIGHT * sum(idf_map.get(kw, _IDF_MIN) for kw in slug_hits)
+            else:
+                # Flat fallback, mirroring the keyword-score branch above so diagnostic
+                # and test callers without an idf_map stay on a consistent scale.
+                keyword_score += _SLUG_TOPICALITY_WEIGHT * len(slug_hits)
 
     if bd is not None:
         bd["keyword_overlap"] = overlap_set

@@ -903,3 +903,65 @@ def test_context_gate_drops_context_bleed_on_color_turn():
     assert any(e.get("type") == "context" for e in ungated_wide), (
         "expected context entries to reappear once the anchor gate is disabled"
     )
+
+
+# ---------------------------------------------------------------------------
+# Slug topicality — the ranking term that stops annotation length deciding rank
+# ---------------------------------------------------------------------------
+
+
+def test_slug_topicality_lifts_the_entry_that_is_about_the_topic():
+    """Two entries matching the SAME tokens: the one whose slug names the topic wins.
+
+    Without the topicality term the numerator is identical and rank falls entirely to
+    sqrt(len(entry_keywords)) — so the thorough entry loses precisely because it is
+    thorough. Here the on-topic entry is also the more heavily annotated one, so it
+    would lose under the old scoring.
+    """
+    on_topic = _entry(
+        rule="quiet_luxury_phase_shift_mechanism",
+        guidance="Quiet luxury signals shifted from logo to cloth.",
+        surfaces_when=["quiet luxury", "stealth wealth", "logo", "cloth", "signal", "status", "brand"],
+        actionability_level="education",
+    )
+    adjacent = _entry(
+        rule="weekend_errand_uniform",
+        guidance="A quiet luxury adjacent note about errands.",
+        actionability_level="education",
+    )
+    ctx = {"transcript": "is quiet luxury still a thing", "intent": "fashion_question", "current_state": "idle"}
+    selected = select_knowledge(ctx, entries=[on_topic, adjacent], min_relevance=0.0, max_entries=2)
+    assert selected[0]["rule"] == "quiet_luxury_phase_shift_mechanism", (
+        f"the entry whose slug names the topic should rank first. Got: {[e['rule'] for e in selected]}"
+    )
+
+
+def test_slug_topicality_does_not_feed_the_context_gate():
+    """The gate and the ranking answer different questions, and must stay separable.
+
+    `coverage_score` is what the context anchor gate admits on. If the topicality term
+    fed it, the gate would silently loosen and any later calibration of
+    _CONTEXT_COVERAGE_FLOOR would be tuned against a moving target.
+    """
+    entry = _entry(
+        rule="raw_denim_patina_mechanism",
+        guidance="Raw denim develops personal patina.",
+        surfaces_when=["raw denim", "patina", "fade", "selvedge"],
+        actionability_level="education",
+    )
+    ctx = {"transcript": "raw denim patina", "intent": "fashion_question", "current_state": "idle"}
+    select_knowledge(ctx, entries=[entry], min_relevance=0.0)
+    scored = sel._score_entry(
+        entry=entry,
+        transcript_keywords=sel._extract_keywords("raw denim patina"),
+        allowed_act=sel._allowed_actionability_levels("style_exploration"),
+        allowed_surfaces=None,
+        coaching_moment="style_exploration",
+        occasion=None,
+        user_taste_directions=set(),
+    )
+    # The slug shares "raw", "denim" and "patina" with the query, so the ranking score
+    # must have been lifted above the raw coverage figure the gate sees.
+    assert scored > entry["coverage_score"], (
+        "ranking score should carry the topicality term while coverage_score does not"
+    )
