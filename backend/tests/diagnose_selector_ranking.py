@@ -28,16 +28,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from services.fashion.knowledge_selector import (  # noqa: E402
+from services.fashion.knowledge_selector import (
     _allowed_actionability_levels,
     _allowed_coaching_surfaces,
     _derive_coaching_moment,
     _extract_keywords,
-    _normalize,
     _score_entry,
     _user_taste_directions,
+    resolve_occasion,
 )
-from services.fashion.knowledge_store import get_entries  # noqa: E402
+from services.fashion.knowledge_store import get_entries
 
 # (query, canonical_rule_slug, label)
 QUERIES = [
@@ -80,7 +80,11 @@ def _score_one(query: str, entries: list[dict]) -> tuple[list[tuple[float, dict,
     allowed_act = _allowed_actionability_levels(coaching_moment)
     allowed_surfaces = _allowed_coaching_surfaces(ctx.get("current_state"))
     transcript_keywords = _extract_keywords(query)
-    occasion = _normalize(ctx.get("occasion"))
+    # Resolved through the same helper `select_knowledge` uses, against the same corpus:
+    # an occasion this corpus cannot match is softened to None during real selection, and
+    # a diagnostic that skips that softening reports 0.0 for entries production scores
+    # normally — which sends a reader chasing a filter that did not fire.
+    occasion, _oov = resolve_occasion(ctx.get("occasion"), entries)
     user_taste_directions = _user_taste_directions(ctx.get("taste_identity"))
 
     scored: list[tuple[float, dict, dict]] = []
