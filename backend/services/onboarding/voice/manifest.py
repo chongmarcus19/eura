@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
 from services.onboarding.voice.prompts import (
@@ -42,21 +43,23 @@ AUDIO_PREFIX = f"onboarding/audio/v{PROMPT_SET_VERSION}"
 
 logger = logging.getLogger(__name__)
 
-_warned_no_base_url = False
+# Where the committed clips live. Tracked, not `build/` — they ship with the code.
+AUDIO_DIR = Path(__file__).resolve().parents[3] / "assets" / "onboarding_audio" / f"v{PROMPT_SET_VERSION}"
 
 
-def _warn_no_base_url_once() -> None:
-    """Say it once, loudly. Serving relative keys is correct locally and silently
-    broken in prod — the client gets something that isn't a URL, plays nothing,
-    and the failure surfaces as "the audio doesn't work" with nothing in the logs
-    pointing at a missing environment variable."""
-    global _warned_no_base_url
-    if not _warned_no_base_url:
-        _warned_no_base_url = True
-        logger.warning(
-            "[ONB] ONBOARDING_AUDIO_BASE_URL is not set — serving relative audio keys. "
-            "Expected locally; in a deployed environment nothing will play."
-        )
+def known_audio_keys() -> set[str]:
+    """Every filename the server will serve. The audio route matches against THIS
+    rather than joining a request path onto a directory — a key arrives in a URL,
+    and `../../.env` is a filename too."""
+    return {p.audio_key for p in PROMPT_SEQUENCE} | {reask_audio_key()}
+
+
+def audio_path(audio_key: str) -> Path | None:
+    """On-disk path for a clip, or None if it isn't one of ours."""
+    if audio_key not in known_audio_keys():
+        return None
+    path = AUDIO_DIR / audio_key
+    return path if path.is_file() else None
 
 
 def reask_audio_key() -> str:
@@ -68,16 +71,27 @@ def reask_audio_key() -> str:
 
 
 def audio_url(audio_key: str) -> str:
-    """Full URL for a clip, or the bare key when no CDN is configured.
+    """Where the client fetches this clip.
 
-    Returning the key rather than raising keeps local development and the CLI
-    driver working without an S3 bucket — the only thing that can't happen without
-    the base URL is playback, which is the client's problem, not the server's.
+    TWO SOURCES, and the fallback is the one that ships. The clips live in the
+    REPO (`backend/assets/onboarding_audio/`) and are served by the backend, so
+    onboarding works the moment main is deployed — no bucket, no upload step, no
+    CDN to stand up first, and no way for the audio to drift from the prompts that
+    generated it, because a re-worded question and its new clip land in the same
+    commit.
+
+    That is deliberately not the database. The whole set is 780KB — small enough
+    that git barely notices — and the DB-blob path in `bridge.py` is explicitly
+    the LEGACY one this codebase already migrated away from. A blob table would
+    add a migration, an upload script and an endpoint to serve bytes that a static
+    file already serves.
+
+    `ONBOARDING_AUDIO_BASE_URL` still wins when set, so putting a CDN in front is
+    a config change later rather than a rewrite.
     """
-    if not AUDIO_BASE_URL:
-        _warn_no_base_url_once()
-        return f"{AUDIO_PREFIX}/{audio_key}"
-    return f"{AUDIO_BASE_URL}/{AUDIO_PREFIX}/{audio_key}"
+    if AUDIO_BASE_URL:
+        return f"{AUDIO_BASE_URL}/{AUDIO_PREFIX}/{audio_key}"
+    return f"/onboarding/audio/{audio_key}"
 
 
 def audio_manifest_version() -> str:

@@ -626,3 +626,55 @@ def test_a_typed_run_reaches_the_end_like_a_spoken_one(client, fake_store):
     assert body["done"] is True
     assert body["status"] == "awaiting_finalize"
     assert body["progress"] == {"settled": 7, "total": 7}
+
+
+# --------------------------------------------------------------------------- #
+# The clips ship with the code
+# --------------------------------------------------------------------------- #
+
+
+def test_every_clip_the_manifest_promises_is_actually_committed():
+    """The manifest is generated from prompts.py, the files are generated from the
+    same place, and nothing has checked that both happened. A manifest promising
+    seven clips over a directory holding six is a user stuck at whichever question
+    was never rendered."""
+    from services.onboarding.voice.manifest import audio_path, build_manifest, reask_audio_key
+
+    manifest = build_manifest()
+    for clip in manifest["clips"]:
+        assert audio_path(clip["audio_key"]) is not None, f"{clip['prompt_id']} has no committed audio"
+    assert audio_path(reask_audio_key()) is not None, "the apology clip is played on every re-ask"
+
+
+def test_a_clip_is_served_from_disk(client):
+    from services.onboarding.voice.prompts import PROMPT_SEQUENCE
+
+    response = client.get(f"/onboarding/audio/{PROMPT_SEQUENCE[0].audio_key}")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/mpeg"
+    assert "immutable" in response.headers.get("cache-control", ""), "content-addressed bytes never change"
+    assert len(response.content) > 10_000, "that's not an mp3"
+
+
+def test_the_audio_route_will_not_serve_a_path_it_was_handed(client):
+    """The key arrives in a URL, and `../../.env` is also a filename. Matched
+    against the known set rather than joined onto a directory."""
+    for hostile in ("..%2f..%2f.env", "nope.mp3"):
+        assert client.get(f"/onboarding/audio/{hostile}").status_code == 404
+
+
+def test_a_cdn_takes_over_when_one_is_configured(monkeypatch):
+    """Serving from the repo is what ships; putting a CDN in front later is a
+    config change, not a rewrite."""
+    import importlib
+
+    from services.onboarding.voice import manifest as m
+
+    monkeypatch.setenv("ONBOARDING_AUDIO_BASE_URL", "https://cdn.example.com")
+    reloaded = importlib.reload(m)
+    try:
+        assert reloaded.audio_url("intro_who.abc.mp3").startswith("https://cdn.example.com/")
+    finally:
+        monkeypatch.delenv("ONBOARDING_AUDIO_BASE_URL")
+        importlib.reload(m)

@@ -58,11 +58,11 @@ from services.onboarding.voice.prompts import (  # noqa: E402
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
 logger = logging.getLogger("pre_render_onboarding")
 
-# Local staging directory. These are NOT bundled into the app like the bridge
-# clips are — they're served from the CDN, because the prompt set will change more
-# often than app releases ship and a stale bundled clip is a question the server
-# no longer asks.
-OUT_DIR = _backend_root / "build" / "onboarding_audio" / f"v{PROMPT_SET_VERSION}"
+# TRACKED, not build/. The clips are committed and served by the backend, so a
+# re-worded question and its new clip land in the same commit and can never drift
+# apart. `--upload` still exists for putting a CDN in front later; it is an
+# optimisation, not a prerequisite.
+OUT_DIR = _backend_root / "assets" / "onboarding_audio" / f"v{PROMPT_SET_VERSION}"
 
 # Octave's rate limit is tier-dependent; 4 concurrent is safe on all of them.
 MAX_CONCURRENCY = 4
