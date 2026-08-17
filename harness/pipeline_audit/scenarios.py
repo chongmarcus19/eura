@@ -1,26 +1,28 @@
 """Scenario bank — 20 templates (15 standard L/M/H + 4 B-type + the P1 probe).
 
 This module deliberately **re-exports** the dicts that already live in the
-verbatim-copied `select_photos.py` rather than transcribing
+shared skill's `scripts/select_photos.py` rather than transcribing
 `references/scenarios.md` into a second Python copy.
 
-Why: `select_photos.py` carries its own machine copy with the comment "Kept in
-sync by hand; the reference file is the human-readable source of truth and this
-is the machine copy." A third hand-maintained copy is a third thing to drift,
-and the selector's copy is the one that actually decides what runs. Re-exporting
-makes `scenarios.py == select_photos.py` true by construction instead of by
+Why: the selector carries its own machine copy with the comment "Kept in sync by
+hand; the reference file is the human-readable source of truth and this is the
+machine copy." A third hand-maintained copy is a third thing to drift, and the
+selector's copy is the one that actually decides what runs. Re-exporting makes
+`scenarios.py == select_photos.py` true by construction instead of by
 discipline, so the audit can never score a scenario the selector didn't assign.
 
-Verified 1:1 against references/scenarios.md at port time: 20/20 ids present,
-zero field mismatches across occasion/weather/said. `tests_roundtrip()` below
-re-checks that on demand.
+It now re-exports from the SHARED selector rather than a local copy. The local
+copy is exactly how the EC2 runner ended up a whole enhancement round behind.
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from .select_photos import B_SCENARIOS, PROBE, SCENARIOS
+from .personas import SHARED_SKILL, _load_selector_roster  # noqa: F401  (path setup)
+
+_load_selector_roster()  # puts the shared scripts/ dir on sys.path
+from select_photos import B_SCENARIOS, PROBE, SCENARIOS  # noqa: E402
 
 __all__ = ["SCENARIOS", "B_SCENARIOS", "PROBE", "ALL_SCENARIOS", "get", "tests_roundtrip"]
 
@@ -32,7 +34,10 @@ ALL_SCENARIOS: dict[str, dict] = {
     "P1": dict(PROBE, id="P1"),
 }
 
-_REFERENCE = Path(__file__).parent / "references" / "scenarios.md"
+# The scenario bank lives in the shared skill, same as the persona roster —
+# a local copy is what let the EC2 runner drift a whole enhancement round.
+_REFERENCE = (Path(__file__).resolve().parents[2] / "skills" / "eura-pipeline-audit"
+              / "references" / "scenarios.md")
 
 
 def get(scenario_id: str) -> dict:
@@ -52,7 +57,7 @@ def tests_roundtrip() -> dict:
              "field_mismatches": [...]}. Called by the audit's --verify path so a
     drifted bank is caught before a 30-minute run, not after.
     """
-    md = _REFERENCE.read_text()
+    md = _REFERENCE.read_text(encoding="utf-8")
     md_ids = set(re.findall(r"\*\*([LMHPB]\d)\s*—", md))
     py_ids = set(ALL_SCENARIOS)
 

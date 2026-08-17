@@ -161,7 +161,35 @@ def read_stable(value):
     return " ".join(parts) if parts else value
 
 
+def stage_failed(value):
+    """Did this stage fail rather than produce an answer?
+
+    run.py degrades a failed stage to {"error": ..., "_stage_failed": True} so a
+    transient reasoner error cannot destroy the whole photo loop. It is NOT None
+    and NOT empty — flatten() happily turns that dict into the text of the error
+    message, which then scores as though the stage had said something.
+    """
+    if value is None:
+        return True
+    return bool(isinstance(value, dict) and (value.get("_stage_failed") or "error" in value))
+
+
 def similarity(a, b):
+    """Text similarity, or None when the comparison cannot honestly be made.
+
+    Scoring a failed stage manufactures a finding out of an infrastructure
+    failure, in both directions and silently:
+
+      * one side failed  -> a low ratio -> "unstable across contexts", a red
+        flag against a stage that may be perfectly stable
+      * BOTH sides failed -> the two error strings are near-identical -> a HIGH
+        ratio -> "stable", a green pass on two dead cells
+
+    The second is the dangerous one: a photo whose stage failed in every context
+    reads as the cleanest result in the report. Neither is a measurement.
+    """
+    if stage_failed(a) or stage_failed(b):
+        return None
     na, nb = normalize(a), normalize(b)
     if not na and not nb:
         return 1.0
@@ -241,21 +269,54 @@ def score_photo(photo, personas):
                 va, vb = read_stable(va), read_stable(vb)
             sim = similarity(va, vb)
             level, note = grade(sim, SCENARIO_EXPECT[stage])
-            flags["scenario"][stage] = {"sim": round(sim, 3), "level": level, "note": note}
+            if sim is None:
+                # Name the failing side AND why. "not comparable" alone sent a
+                # reader hunting through raw logs to find out which cell died.
+                missing = [s.get("id", "?") for s, v in ((a, va), (b, vb)) if stage_failed(v)]
+                reason = next(
+                    (v.get("error") for v in (a.get(stage), b.get(stage))
+                     if isinstance(v, dict) and v.get("error")), None
+                )
+                note = f"{note} — stage failed in {', '.join(missing)}"
+                if reason:
+                    note = f"{note}: {str(reason)[:160]}"
+                flags.setdefault("failed_cells", []).append(
+                    {"stage": stage, "scenarios": missing, "error": reason}
+                )
+            flags["scenario"][stage] = {
+                "sim": None if sim is None else round(sim, 3),
+                "level": level,
+                "note": note,
+            }
             bump(level)
 
         for stage in ("taste", "call"):
             sims = []
+            skipped = 0
             for p in personas:
                 pa = (a.get("personas") or {}).get(p, {})
                 pb = (b.get("personas") or {}).get(p, {})
                 if pa.get(stage) or pb.get(stage):
-                    sims.append(similarity(pa.get(stage), pb.get(stage)))
+                    s = similarity(pa.get(stage), pb.get(stage))
+                    # A failed persona cell must not be averaged in as a number.
+                    # Dropping it keeps the mean over the cells that actually ran.
+                    if s is None:
+                        skipped += 1
+                    else:
+                        sims.append(s)
             if sims:
                 sim = sum(sims) / len(sims)
                 level, note = grade(sim, SCENARIO_EXPECT[stage])
+                if skipped:
+                    note = f"{note} — {skipped} persona cell(s) failed and were excluded"
                 flags["scenario"][stage] = {"sim": round(sim, 3), "level": level, "note": note}
                 bump(level)
+            elif skipped:
+                flags["scenario"][stage] = {
+                    "sim": None, "level": "na",
+                    "note": f"not comparable — all {skipped} persona cell(s) failed",
+                }
+                flags.setdefault("failed_cells", []).append({"stage": stage, "scenarios": ["all"]})
 
     # Taste differentiation: same photo, same scenario, two personas. This is the
     # flag closest to Eura's actual differentiator, so it is reported per scenario
@@ -277,7 +338,17 @@ def score_photo(photo, personas):
                     continue
                 sim = similarity(v1, v2)
                 level, note = grade(sim, "differ")
-                entry[stage] = {"sim": round(sim, 3), "level": level, "note": note}
+                if sim is None:
+                    missing = [p for p, v in ((p1, v1), (p2, v2)) if stage_failed(v)]
+                    note = f"{note} — stage failed for {', '.join(missing)}"
+                    flags.setdefault("failed_cells", []).append(
+                        {"stage": stage, "scenario": sid, "personas": missing}
+                    )
+                entry[stage] = {
+                    "sim": None if sim is None else round(sim, 3),
+                    "level": level,
+                    "note": note,
+                }
                 bump(level)
             if entry:
                 flags["taste"][sid] = entry

@@ -340,7 +340,7 @@ def fetch_remote_index(cfg: Config, host: str, limit: int = 20) -> list[dict]:
 
 
 def trigger_audit(cfg: Config, host: str, count: int = 10, mix_rate: float = 0.3,
-                  keep_up: bool = False) -> dict[str, Any]:
+                  keep_up: bool = False, gender: str | None = None) -> dict[str, Any]:
     """Kick off a pipeline audit and return immediately.
 
     A 10-photo audit is ~180 pipeline calls / 30-50 minutes, so it is detached
@@ -358,7 +358,8 @@ def trigger_audit(cfg: Config, host: str, count: int = 10, mix_rate: float = 0.3
         f"touch /tmp/.harness_last_activity && "
         f"(setsid nohup {cfg.remote_venv}/bin/python -m harness.pipeline_audit.run "
         f"--count {int(count)} --mix-rate {float(mix_rate)} "
-        f">> {shlex.quote(log_path)} 2>&1 &) && "
+        + (f"--gender {shlex.quote(gender)} " if gender else "")
+        +         f">> {shlex.quote(log_path)} 2>&1 &) && "
         f"echo STARTED"
     )
     out = run_ssh(cfg, host, remote, timeout=120)
@@ -369,6 +370,7 @@ def trigger_audit(cfg: Config, host: str, count: int = 10, mix_rate: float = 0.3
         "kind": "pipeline_audit",
         "count": count,
         "mix_rate": mix_rate,
+        "gender": gender or "alternating",
         "log_path": log_path,
         "keep_up": keep_up,
         "status": "started",

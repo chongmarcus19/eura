@@ -27,9 +27,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+# build_report lives in the shared skill now — harness/pipeline_audit/ no longer
+# keeps its own copy, so this imports the same file an EC2 run executes.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]
+                       / "skills" / "eura-pipeline-audit" / "scripts"))
 
-from harness.pipeline_audit import build_report as br  # noqa: I001
+import build_report as br  # noqa: I001
 
 
 # --- similarity ----------------------------------------------------------

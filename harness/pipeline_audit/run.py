@@ -37,6 +37,11 @@ from . import drive_state, personas as personas_mod, scenarios as scenarios_mod
 from .mcp_pipeline import BoardMCP, MCPToolError, ProfileMCP
 
 HERE = Path(__file__).resolve().parent
+# The selector and the report builder live in the shared skill, not here. There
+# used to be a second copy under this directory; it drifted a whole enhancement
+# round behind (three personas, no gender routing) and every EC2 batch since
+# PR #571 ran the stale one. One source, both surfaces.
+SHARED_SCRIPTS = personas_mod.SHARED_SKILL / "scripts"
 PHOTO_FOLDER = "Eura Visual QA (pipeline)"
 AUDIT_FOLDER = drive_state.AUDIT_FOLDER
 
@@ -51,7 +56,8 @@ def _log(msg: str) -> None:
 
 def select_batch(photo_names: list[str], state: dict, count: int,
                  mix_rate: float, seed: str | None = None,
-                 personas_override: str | None = None) -> dict:
+                 personas_override: str | None = None,
+                 gender: str | None = None) -> dict:
     """Shell out to the verbatim selector rather than reimplementing it.
 
     The selection rule is what makes the manifest's coverage numbers mean
@@ -64,7 +70,7 @@ def select_batch(photo_names: list[str], state: dict, count: int,
         (td / "state.json").write_text(json.dumps(state))
         out = td / "batch.json"
         cmd = [
-            sys.executable, str(HERE / "select_photos.py"),
+            sys.executable, str(SHARED_SCRIPTS / "select_photos.py"),
             "--photos", str(td / "photos.json"),
             "--state", str(td / "state.json"),
             "--count", str(count),
@@ -75,16 +81,18 @@ def select_batch(photo_names: list[str], state: dict, count: int,
             cmd += ["--seed", seed]
         if personas_override:
             cmd += ["--personas", personas_override]
+        if gender:
+            cmd += ["--gender", gender]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError(f"select_photos.py failed ({r.returncode}): {r.stderr[:600]}")
-        return json.loads(out.read_text())
+        return json.loads(out.read_text(encoding="utf-8"))
 
 
 def build_report(run_path: Path, state_path: Path | None, out_html: Path | None,
                  state_out: Path | None, checkpoint: bool = False) -> str:
     """Shell out to the verbatim report builder."""
-    cmd = [sys.executable, str(HERE / "build_report.py"), "--run", str(run_path)]
+    cmd = [sys.executable, str(SHARED_SCRIPTS / "build_report.py"), "--run", str(run_path)]
     if checkpoint:
         cmd.append("--checkpoint")
     else:
@@ -116,9 +124,9 @@ def verify() -> dict:
     checks["scenario_bank"] = rt
     checks["personas"] = pr
     checks["persona_ids"] = sorted(personas_mod.PERSONAS)
-    checks["rotation"] = personas_mod.ROTATION
+    checks["rotations"] = personas_mod.ROTATIONS
     checks["scripts"] = {
-        p.name: p.exists() for p in (HERE / "select_photos.py", HERE / "build_report.py")
+        p.name: p.exists() for p in (SHARED_SCRIPTS / "select_photos.py", SHARED_SCRIPTS / "build_report.py")
     }
     checks["ok"] = rt["ok"] and pr["ok"] and all(checks["scripts"].values())
     return checks
@@ -130,7 +138,7 @@ def verify() -> dict:
 
 async def run_audit(count: int = 10, mix_rate: float = 0.3, seed: str | None = None,
                     personas_override: str | None = None, operator: str = "unknown",
-                    dry_run: bool = False) -> dict:
+                    dry_run: bool = False, gender: str | None = None) -> dict:
     t0 = time.monotonic()
     today = date.today().isoformat()
     workdir = HERE / "runs" / f"{today}_{int(time.time())}"
@@ -165,11 +173,15 @@ async def run_audit(count: int = 10, mix_rate: float = 0.3, seed: str | None = N
         if not names:
             raise RuntimeError(f"no photos found in Drive folder {PHOTO_FOLDER!r}")
 
-        batch = select_batch(names, state, count, mix_rate, seed, personas_override)
+        batch = select_batch(names, state, count, mix_rate, seed, personas_override, gender)
         batch_photos = batch.get("photos", [])
+        # The selector owns gender resolution and rotation — it filters the pool,
+        # picks the pair from that gender's table, and migrates the state index.
+        # run.py reads its answer instead of recomputing one that could disagree.
+        run_gender = batch.get("gender") or "male"
         batch_personas = batch.get("personas") or list(
-            personas_mod.pair_for_index(state.get("persona_rotation_index", 0)))
-        _log(f"batch: {len(batch_photos)} photos, personas={batch_personas}")
+            personas_mod.pair_for_index(state.get(f"{run_gender}_rotation_index", 0), run_gender))
+        _log(f"batch: {len(batch_photos)} photos, gender={run_gender}, personas={batch_personas}")
         for p in batch_photos:
             sids = [s.get("id") for s in p.get("scenarios", [])]
             _log(f"    {p.get('filename')}  [{p.get('category')}]  {sids}")
@@ -319,9 +331,12 @@ async def run_audit(count: int = 10, mix_rate: float = 0.3, seed: str | None = N
             errors.append(f"report upload: {e}")
             _log(f"  ⚠ report upload failed: {e} (HTML remains at {html_path})")
 
-        updated = json.loads(state_out.read_text()) if state_out.exists() else state
-        updated["persona_rotation_index"] = (
-            state.get("persona_rotation_index", 0) + 1) % len(personas_mod.ROTATION)
+        updated = json.loads(state_out.read_text(encoding="utf-8")) if state_out.exists() else state
+        # Advance only the index for the gender that actually ran. The old single
+        # `persona_rotation_index` is migrated away by the shared selector.
+        _rot_key = f"{run_gender}_rotation_index"
+        updated[_rot_key] = (
+            state.get(_rot_key, 0) + 1) % len(personas_mod.ROTATIONS[run_gender])
         updated.setdefault("persona_uuids", {}).update(uuids)
         try:
             await drive_state.save_state(board, updated)
@@ -366,6 +381,8 @@ def main() -> int:
                     help="fraction of photos paired with a B-type prompt (default 0.3)")
     ap.add_argument("--seed", default=None, help="override the date seed for reproducibility")
     ap.add_argument("--personas", default=None, help="comma-separated override, e.g. jordan,cal")
+    ap.add_argument("--gender", choices=("male", "female"), default=None,
+                    help="which gender this run covers (default: alternate from the last run)")
     ap.add_argument("--operator", default="unknown")
     ap.add_argument("--dry-run", action="store_true",
                     help="select and print the batch, then stop before any pipeline call")
@@ -380,7 +397,8 @@ def main() -> int:
 
     result = asyncio.run(run_audit(
         count=args.count, mix_rate=args.mix_rate, seed=args.seed,
-        personas_override=args.personas, operator=args.operator, dry_run=args.dry_run))
+        personas_override=args.personas, operator=args.operator, dry_run=args.dry_run,
+        gender=args.gender))
     print(json.dumps(result, indent=2, default=str))
     return 0 if not result.get("errors") else 0
 

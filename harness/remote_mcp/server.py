@@ -189,7 +189,8 @@ def get_transcript(run_id: str, filename: str = "transcript.md") -> str:
 
 
 @mcp.tool()
-def run_pipeline_audit(count: int = 10, mix_rate: float = 0.3, keep_up: bool = False) -> dict:
+def run_pipeline_audit(count: int = 10, mix_rate: float = 0.3, keep_up: bool = False,
+                       gender: str | None = None) -> dict:
     """Trigger a pipeline audit on EC2 — a batched sweep of Eura's six-stage
     perception pipeline across sampled photos x contrasting scenarios x 2 personas.
 
@@ -197,6 +198,8 @@ def run_pipeline_audit(count: int = 10, mix_rate: float = 0.3, keep_up: bool = F
         count: photos to sample (default 10). Each photo costs ~18 pipeline calls.
         mix_rate: fraction of photos paired with a B-type prompt (default 0.3).
         keep_up: suppress the idle watchdog after this run (use for a long batch).
+        gender: "male" | "female". One run is one gender — the pool is filtered to
+            match the personas. Omit to alternate from the last run.
 
     Auto-starts EC2 if stopped. Returns immediately with a run handle — a
     10-photo audit is 180 calls and takes 30-50 minutes, far past any SSH
@@ -219,7 +222,7 @@ def run_pipeline_audit(count: int = 10, mix_rate: float = 0.3, keep_up: bool = F
                     "status": vllm, "boot": boot}
 
         result = ssh_runner.trigger_audit(cfg, host, count=count, mix_rate=mix_rate,
-                                          keep_up=keep_up)
+                                          keep_up=keep_up, gender=gender)
         if boot.get("action") == "started":
             result["boot"] = boot
         return result
