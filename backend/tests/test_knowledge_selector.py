@@ -1079,3 +1079,97 @@ def test_style_exploration_allows_every_level_general_allows():
         f"resolves here used to resolve to `general`, so these entries are not filtered — "
         f"they are deleted from turns that previously saw them."
     )
+
+
+# ---------------------------------------------------------------------------
+# resolve_occasion — the shared contract between selection and score recovery
+# ---------------------------------------------------------------------------
+
+
+def _occ_corpus():
+    """Corpus whose only occasion vocabulary is {formal, casual}."""
+    return [
+        _entry(rule="formal_rule", guidance="Formal pants.", conditions={"occasion": ["formal"]}),
+        _entry(rule="casual_rule", guidance="Casual pants.", conditions={"occasion": ["smart-casual"]}),
+        _entry(rule="any_rule", guidance="Any pants.", conditions={"occasion": ["any"]}),
+    ]
+
+
+def test_resolve_occasion_keeps_an_in_vocab_occasion():
+    occasion, oov = sel.resolve_occasion("formal", _occ_corpus())
+    assert (occasion, oov) == ("formal", False)
+
+
+def test_resolve_occasion_softens_an_unmatchable_occasion():
+    occasion, oov = sel.resolve_occasion("brunch", _occ_corpus())
+    assert (occasion, oov) == (None, True)
+
+
+def test_resolve_occasion_distinguishes_absent_from_unmatchable():
+    """None is not the same event as an occasion the corpus cannot match.
+
+    Both resolve to a None occasion, but only the second is drift worth logging. The
+    flag is what drives the `occasion_oov` telemetry, so conflating them would either
+    spam every cold turn or silence the signal entirely.
+    """
+    assert sel.resolve_occasion(None, _occ_corpus()) == (None, False)
+    assert sel.resolve_occasion("", _occ_corpus()) == (None, False)
+    assert sel.resolve_occasion("brunch", _occ_corpus())[1] is True
+
+
+def test_resolve_occasion_normalizes_before_matching():
+    """Punctuation must not decide whether an occasion is considered in-vocab."""
+    for spelling in ("smart casual", "Smart-Casual", "smart_casual"):
+        occasion, oov = sel.resolve_occasion(spelling, _occ_corpus())
+        assert oov is False, f"{spelling!r} should match the corpus's 'smart-casual'"
+        assert occasion == "smart casual"
+
+
+def test_resolve_occasion_treats_any_as_out_of_vocab():
+    """ "any" is a wildcard on the entry side, not a vocabulary member. A literal "any"
+    from the classifier has nothing to gate on, so it degrades like any unmatchable
+    value — same outcome by a different route, since 'any' entries pass regardless."""
+    occasion, oov = sel.resolve_occasion("any", _occ_corpus())
+    assert (occasion, oov) == (None, True)
+
+
+def test_resolve_occasion_is_scoped_to_the_entries_it_is_given():
+    """The reasoner scopes its corpus by domain, so it has a narrower vocabulary than
+    the full corpus. Resolution must answer against the list being scored, not a global."""
+    full = _occ_corpus()
+    narrow = [e for e in full if e["rule"] == "formal_rule"]
+    assert sel.resolve_occasion("smart-casual", full)[1] is False
+    assert sel.resolve_occasion("smart-casual", narrow)[1] is True
+
+
+def test_corpus_memo_does_not_serve_another_corpus_after_id_reuse():
+    """`id(entries)` is not a safe cache key, and length does not rescue it.
+
+    A short-lived list can be collected and a new list can reuse its id at the same
+    length, so a naive lookup hits and returns a DIFFERENT corpus's cached value. This
+    is reachable in production: reasoner/knowledge.py builds a fresh domain-filtered
+    candidate list on every call, twice per photo, so a collision would hand one phase
+    the other phase's occasion vocabulary or IDF weights.
+
+    Found by a sibling test that passed alone and failed inside its own file.
+    """
+    sel._OCCASION_VOCAB_CACHE.clear()
+    for _ in range(200):
+        first = [_entry(rule="a", guidance="Pants.", conditions={"occasion": ["wedding"]})]
+        sel._corpus_occasion_vocab(first)
+        del first
+        second = [_entry(rule="b", guidance="Pants.", conditions={"occasion": ["gala"]})]
+        assert sel._corpus_occasion_vocab(second) == frozenset({"gala"}), (
+            "memo served another corpus's vocabulary after an id was reused"
+        )
+        del second
+
+
+def test_corpus_memo_stays_bounded():
+    """The identity check works by holding a reference to each cached list, so the cache
+    must evict — otherwise every per-call reasoner candidate list is retained forever."""
+    sel._OCCASION_VOCAB_CACHE.clear()
+    for i in range(sel._CORPUS_CACHE_LIMIT * 3):
+        keep = [_entry(rule=f"r{i}", guidance="Pants.", conditions={"occasion": [f"occ{i}"]})]
+        sel._corpus_occasion_vocab(keep)
+    assert len(sel._OCCASION_VOCAB_CACHE) <= sel._CORPUS_CACHE_LIMIT

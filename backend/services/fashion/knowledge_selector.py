@@ -497,6 +497,38 @@ def _context_anchor_ok(entry: dict[str, Any], context_min_coverage: float) -> bo
     return entry.get("coverage_score", 0.0) >= context_min_coverage
 
 
+# Corpus-keyed memo helpers, shared by the IDF map and the occasion vocabulary.
+#
+# `id(entries)` alone is NOT a safe key, and the length component does not rescue it:
+# a short-lived list can be garbage collected and a new list can reuse its id at the
+# same length, so the lookup hits and returns a DIFFERENT corpus's cached value. That
+# is not theoretical — `services/reasoner/knowledge.py::fire_knowledge` builds a fresh
+# domain-filtered candidate list on every call, twice per photo (verdict scope and fit
+# scope), so a collision hands one phase the other phase's IDF weights or occasion
+# vocabulary. Caught by a test that passed alone and failed inside its own file.
+#
+# Storing the list beside the value and checking identity closes it two ways: the
+# `is` check rejects a stale hit, and holding the reference keeps that id from being
+# reused while the entry is live. The cache is cleared wholesale past a small bound so
+# retained references cannot accumulate — these are cheap to recompute (one pass) and
+# the production path reuses one stable corpus list, so eviction is rare.
+_CORPUS_CACHE_LIMIT: int = 32
+
+
+def _corpus_cache_get(cache: dict, entries: list[dict[str, Any]]):
+    hit = cache.get((id(entries), len(entries)))
+    if hit is not None and hit[0] is entries:
+        return hit[1]
+    return None
+
+
+def _corpus_cache_put(cache: dict, entries: list[dict[str, Any]], value):
+    if len(cache) >= _CORPUS_CACHE_LIMIT:
+        cache.clear()
+    cache[(id(entries), len(entries))] = (entries, value)
+    return value
+
+
 # Memoized (N, idf_map) per corpus. Keyed on (id(entries), len(entries)) — the
 # store hands back the same cached list object every turn, so this computes once
 # at first use and is reused thereafter (NOT per turn). Tests that pass a fresh
@@ -513,8 +545,7 @@ def _corpus_idf(entries: list[dict[str, Any]]) -> tuple[int, dict[str, float]]:
     one pass over the corpus — stays inside the selector's <10ms budget because
     it runs once per corpus, not once per turn.
     """
-    cache_key = (id(entries), len(entries))
-    cached = _IDF_CACHE.get(cache_key)
+    cached = _corpus_cache_get(_IDF_CACHE, entries)
     if cached is not None:
         return cached
     n = len(entries)
@@ -526,8 +557,7 @@ def _corpus_idf(entries: list[dict[str, Any]]) -> tuple[int, dict[str, float]]:
         for kw in kws:
             df[kw] = df.get(kw, 0) + 1
     idf_map = {kw: max(_IDF_MIN, math.log(n / (1 + c))) for kw, c in df.items()} if n else {}
-    _IDF_CACHE[cache_key] = (n, idf_map)
-    return n, idf_map
+    return _corpus_cache_put(_IDF_CACHE, entries, (n, idf_map))
 
 
 # Memoized occasion vocabulary per corpus, same cache idiom (and same rationale) as
@@ -546,8 +576,7 @@ def _corpus_occasion_vocab(entries: list[dict[str, Any]]) -> frozenset[str]:
     occasion of literally "any" is therefore treated as out-of-vocab and degrades to None,
     which is the same outcome by a different route ("any" entries pass either way).
     """
-    cache_key = (id(entries), len(entries))
-    cached = _OCCASION_VOCAB_CACHE.get(cache_key)
+    cached = _corpus_cache_get(_OCCASION_VOCAB_CACHE, entries)
     if cached is not None:
         return cached
     vocab: set[str] = set()
@@ -559,9 +588,7 @@ def _corpus_occasion_vocab(entries: list[dict[str, Any]]) -> frozenset[str]:
             norm = _normalize_occasion(token)
             if norm and norm != "any":
                 vocab.add(norm)
-    result = frozenset(vocab)
-    _OCCASION_VOCAB_CACHE[cache_key] = result
-    return result
+    return _corpus_cache_put(_OCCASION_VOCAB_CACHE, entries, frozenset(vocab))
 
 
 def resolve_occasion(value: Any, entries: list[dict[str, Any]]) -> tuple[str | None, bool]:
