@@ -142,3 +142,69 @@ def test_womens_prefixes_are_classified_not_uncategorized():
         assert sp.categorize(name) != "uncategorized", f"{name} did not classify"
     assert sp.gender_of("womens_formal_x.jpg") == "female"
     assert sp.gender_of("mens_casual_x.jpg") == "male"
+
+
+# --- persona summary block (#752 enhancement 2) --------------------------
+#
+# A report is read days later, often by whoever did not run it. Without this,
+# `test_audit_elena` in a column header tells that reader nothing about what
+# Elena likes, so every taste judgement below has to be taken on faith.
+
+def _br():
+    sys.path.insert(0, str(SHARED / "scripts"))
+    import build_report
+
+    return build_report
+
+
+def test_persona_cards_reads_the_shared_roster():
+    br = _br()
+    cards = br.persona_cards({"test_audit_elena", "test_audit_priya"})
+    assert set(cards) == {"test_audit_elena", "test_audit_priya"}
+    e = cards["test_audit_elena"]
+    assert e["name"] == "Elena"
+    assert e["gender"] == "female"
+    assert "minimalist" in e["taste"]
+    assert "architect" in e["build"]
+    assert "ivory" in e["palette"]
+    assert e["anchor"]
+
+
+def test_persona_cards_returns_only_what_was_asked_for():
+    br = _br()
+    assert set(br.persona_cards({"test_audit_jordan"})) == {"test_audit_jordan"}
+
+
+def test_low_confidence_persona_is_marked_thin():
+    """Sam is deliberately thin — a degraded taste read on her is the expected
+    result, not a finding, and the report has to say so where it is read."""
+    br = _br()
+    sam = br.persona_cards({"test_audit_sam"})["test_audit_sam"]
+    assert sam["confidence"] < 0.5
+
+
+def test_persona_with_no_colour_analysis_says_so():
+    """Rendering an empty list beside a bare '(unknown)' reads as a bug."""
+    br = _br()
+    sam = br.persona_cards({"test_audit_sam"})["test_audit_sam"]
+    assert sam["palette"] == "no colour analysis yet"
+
+
+def test_missing_roster_degrades_instead_of_failing_the_build(monkeypatch, tmp_path):
+    """A report that cannot find the roster must still render."""
+    br = _br()
+    monkeypatch.setattr(br, "HERE", tmp_path / "scripts")
+    assert br.persona_cards({"test_audit_elena"}) == {}
+
+
+def test_report_renders_the_block_in_run_order():
+    br = _br()
+    run = {
+        "date": "2026-08-17", "gender": "female",
+        "personas": ["test_audit_priya", "test_audit_elena"],
+        "photos": [],
+    }
+    html = br.render(run, {})
+    assert "class='who'" in html
+    assert html.index("Priya") < html.index("Elena"), "must match the column order below"
+    assert "architect" in html and "no colour analysis yet" not in html

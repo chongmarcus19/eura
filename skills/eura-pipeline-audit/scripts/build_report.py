@@ -16,12 +16,17 @@ run.json schema — see RUN_SCHEMA below.
 """
 
 import argparse
+import ast
 import html
 import json
 import re
 import sys
 from datetime import date
 from difflib import SequenceMatcher
+from pathlib import Path
+
+# scripts/ -> the skill root, so references/ resolves whichever surface runs this.
+HERE = Path(__file__).resolve().parent
 
 RUN_SCHEMA = """
 {
@@ -159,6 +164,68 @@ def read_stable(value):
     if isinstance(aes, list):
         parts.append("aesthetic=" + ",".join(sorted(str(a) for a in aes)))
     return " ".join(parts) if parts else value
+
+
+def persona_cards(user_ids):
+    """Who was being tested, read out of the shared roster.
+
+    A report is read days later, often by whoever did not run it, and
+    `test_audit_elena` in a column header does not tell that reader what Elena
+    likes — so every taste judgement below it has to be taken on faith. This
+    block is what makes the report standalone.
+
+    Parsed from references/personas.md rather than passed through run.json,
+    because that file is already the single source of truth for the roster and a
+    second copy in the run artifact is a second thing to drift. Best-effort: a
+    missing or unreadable roster returns nothing and the report renders without
+    the block rather than failing the build.
+    """
+    ref = HERE.parent / "references" / "personas.md"
+    try:
+        md = ref.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+
+    genders = dict(re.findall(r"`user_id`:\s*`(\w+)`\s*·\s*gender:\s*\*\*(\w+)\*\*", md))
+    names = dict(re.findall(r"##\s+([A-Z][a-z]+)\s+—.*?\n+`user_id`:\s*`(\w+)`", md))
+    name_by_id = {uid: nm for nm, uid in names.items()}
+
+    out = {}
+    for block in re.findall(r"(set_profile\(.*?\n\))", md, re.S):
+        try:
+            call = ast.parse(block, mode="eval").body
+            kw = {k.arg: ast.literal_eval(k.value) for k in call.keywords}
+        except (SyntaxError, ValueError):
+            continue
+        uid = kw.get("user_id")
+        if uid not in user_ids:
+            continue
+        ti = kw.get("taste_identity") or {}
+        kf = kw.get("known_facts") or {}
+        ident = kf.get("identity") or {}
+        colors = kw.get("colors") or {}
+        analysis = colors.get("analysis") or {}
+        out[uid] = {
+            "name": name_by_id.get(uid, uid),
+            "gender": genders.get(uid, ""),
+            "taste": " / ".join(x for x in (ti.get("practical"), ti.get("aspirational"),
+                                            ti.get("emotional")) if x),
+            "anchor": ti.get("synthesized_anchor", ""),
+            "confidence": ti.get("confidence"),
+            "build": " · ".join(x for x in (ident.get("build"), ident.get("occupation"),
+                                            ident.get("age_range")) if x),
+            # A persona with no colour analysis says something real about her —
+            # Sam has not settled on one yet — so say that rather than rendering
+            # an empty list next to a bare "(unknown)".
+            "palette": (
+                ", ".join(analysis["best_colors"])
+                + (f" ({analysis['undertone']})"
+                   if analysis.get("undertone") and analysis["undertone"] != "unknown" else "")
+            ) if analysis.get("best_colors") else "no colour analysis yet",
+            "prefers": (kf.get("preferences") or [])[:3],
+            "rejects": (kf.get("rejections") or [])[:2],
+        }
+    return out
 
 
 def call_stable(value):
@@ -404,6 +471,21 @@ h2{font-size:19px;margin:0 0 2px;letter-spacing:-.01em}
 .bar{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 28px}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:10px;
 padding:12px 16px;min-width:112px}
+.who{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));
+gap:12px;margin:0 0 28px}
+.who .p{background:var(--card);border:1px solid var(--line);border-radius:10px;
+padding:14px 16px}
+.who .nm{font-size:15px;font-weight:600;letter-spacing:-.01em}
+.who .uid{font-size:11px;color:var(--dim);margin-left:7px;font-weight:400}
+.who .taste{color:var(--accent);font-size:12.5px;margin-top:3px}
+.who .anchor{color:var(--dim);font-size:12px;margin-top:8px;font-style:italic;
+line-height:1.5}
+.who dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:10px 0 0;
+font-size:12px}
+.who dt{color:var(--dim);text-transform:uppercase;letter-spacing:.05em;
+font-size:10.5px;padding-top:2px}
+.who dd{margin:0;color:#c9d1d9}
+.who .thin{color:var(--warn)}
 .stat .n{font-size:22px;font-weight:600}
 .stat .l{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;
@@ -764,6 +846,45 @@ def render(run, state):
 
     if run.get("gender") == "female":
         parts.append(f"<div class='caveat'>{esc(WOMENS_CAVEAT)}</div>")
+
+    # Who was being tested. Without this, every taste judgement below has to be
+    # taken on faith — a reader cannot tell an off_lane call from a wrong one
+    # without knowing what the lane is.
+    cards = persona_cards(set(personas))
+    if cards:
+        parts.append("<div class='who'>")
+        for uid in personas:  # run order, so it matches the column order below
+            c = cards.get(uid)
+            if not c:
+                continue
+            conf = c.get("confidence")
+            # Sam's low confidence is the whole point of her — she tests whether
+            # TASTE degrades gracefully, so a thin read on her is the expected
+            # result rather than a finding. Say so where it will be read.
+            thin = (f"<span class='thin'> · confidence {conf} — deliberately thin, "
+                    f"expect degraded taste output</span>") if isinstance(conf, (int, float)) and conf < 0.5 else \
+                   (f" · confidence {conf}" if conf is not None else "")
+            parts.append(
+                f"<div class='p'><div class='nm'>{esc(c['name'])}"
+                f"<span class='uid'>{esc(uid)} · {esc(c['gender'])}{thin}</span></div>"
+                f"<div class='taste'>{esc(c['taste'])}</div>"
+            )
+            rows = []
+            if c["build"]:
+                rows.append(("Who", esc(c["build"])))
+            if c["palette"]:
+                rows.append(("Palette", esc(c["palette"])))
+            if c["prefers"]:
+                rows.append(("Prefers", esc("; ".join(c["prefers"]))))
+            if c["rejects"]:
+                rows.append(("Avoids", esc("; ".join(c["rejects"]))))
+            if rows:
+                parts.append("<dl>" + "".join(
+                    f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows) + "</dl>")
+            if c["anchor"]:
+                parts.append(f"<div class='anchor'>“{esc(c['anchor'])}”</div>")
+            parts.append("</div>")
+        parts.append("</div>")
 
     parts += [
         "<div class='bar'>",
