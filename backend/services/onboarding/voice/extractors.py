@@ -313,6 +313,13 @@ Return JSON with EXACTLY this shape:
   "quotes": []              // THE MOST IMPORTANT FIELD IN THIS EXTRACTION
 }}
 
+`liked_attributes` are SHORT DESCRIPTORS OF THE CLOTHES — one to three words each,
+the kind of word a stylist would use: "tailored", "low contrast", "unfussy",
+"sharp". Not sentence fragments. "everything sat right" and "no tie" are NOT
+attributes; the first is a quote and the second is a garment choice. Return an
+empty list rather than padding it with fragments — these words get composed into a
+one-line summary of the user's taste, and a fragment there reads as nonsense.
+
 `quotes` matters more here than anywhere else: this is the answer where people say
 how clothes make them FEEL, in language nobody else would use. Capture those
 fragments verbatim — "I felt like the sharpest guy in the room" — not a summary of

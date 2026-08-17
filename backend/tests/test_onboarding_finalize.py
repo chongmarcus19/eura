@@ -180,6 +180,35 @@ def test_the_users_own_words_ride_along():
     assert anchor["user_phrasing"] == quotes
 
 
+def test_a_speech_fragment_never_leads_the_anchor():
+    """MEASURED on the first real drive, which produced "no tie, everything sat
+    right — leans workwear-ish". The extractor is told to return short descriptors
+    and mostly does, but speech is messy; one fragment in the lead position turns
+    the one sentence coaching surfaces into nonsense. Prompt reduces the rate,
+    this bounds the damage."""
+    collected = dict(_collected())
+    collected["best_outfit"] = {
+        "liked_attributes": ["everything sat right", "no tie", "sharp"],
+        "garments": ["navy suit"],
+    }
+
+    anchor = build_anchor(collected, ["felt like the sharpest guy in the room"])
+
+    assert "everything sat right" not in anchor["synthesized_anchor"]
+    assert "sharp" in anchor["synthesized_anchor"]
+
+
+def test_when_every_descriptor_is_a_fragment_the_anchor_leads_with_a_name():
+    """Falling back to who they'd steal from beats leading with a fragment — a
+    name is at least concrete."""
+    collected = dict(_collected())
+    collected["best_outfit"] = {"liked_attributes": ["it all just sat right nicely somehow"]}
+
+    anchor = build_anchor(collected, ["a quote"])
+
+    assert "Paul Newman" in anchor["synthesized_anchor"]
+
+
 def test_one_thin_answer_earns_no_anchor():
     """A confident summary of almost nothing is worse than no summary — the
     coaching prompt renders it as if Eura had concluded it."""

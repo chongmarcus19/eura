@@ -55,6 +55,25 @@ _POLL_INTERVAL_S = 0.4
 # it as if Eura had concluded it.
 MIN_OK_EXTRACTIONS_FOR_ANCHOR = 2
 
+# A taste descriptor is "tailored" or "low contrast" — one or two words, and it
+# describes the clothes. Two shapes of speech fragment get past the extractor and
+# both read as nonsense once composed into the anchor sentence:
+#   - too long   — "everything sat right"
+#   - not a descriptor at all — "no tie" (a garment choice), "it all worked"
+# Length catches the first; a leading determiner, negation or pronoun catches the
+# second. Deliberately a small explicit list rather than anything cleverer: the
+# only job is to keep the lead position clean, and a descriptor wrongly dropped
+# costs one word in a sentence that has two others.
+_MAX_ANCHOR_TERM_WORDS = 2
+_NON_DESCRIPTOR_LEADS = frozenset({"no", "not", "nothing", "never", "everything", "it", "that", "this", "they", "i"})
+
+
+def _is_anchor_descriptor(term: str) -> bool:
+    words = term.strip().lower().split()
+    if not words or len(words) > _MAX_ANCHOR_TERM_WORDS:
+        return False
+    return words[0] not in _NON_DESCRIPTOR_LEADS
+
 
 def _collect(turns: list[store.OnboardingTurn]) -> dict[str, dict[str, Any]]:
     """Fold turns into `{prompt_id: fields}`, last successful answer winning.
@@ -216,11 +235,19 @@ def build_anchor(collected: dict[str, dict[str, Any]], quotes: list[str]) -> dic
 
     from services.onboarding.quiz_taste import synthesize_onboarding_anchor
 
-    # `overall_style` is the richest single phrase we have — what made their best
-    # outfit work, falling back to who they'd steal from.
+    # `overall_style` leads the anchor sentence, so it has to read like a stylist
+    # wrote it. Only SHORT descriptors qualify: the extractor is told to return
+    # "tailored" / "low contrast", but speech is messy and a fragment sometimes
+    # gets through ("everything sat right"), and one of those in the lead position
+    # turns the anchor into nonsense — measured on the first real drive, which
+    # produced "no tie, everything sat right — leans workwear-ish". Filtering here
+    # as well as prompting for it: the prompt reduces the rate, this bounds the
+    # damage when it still happens.
     best = collected.get("best_outfit", {})
-    overall = ", ".join(best.get("liked_attributes") or [])
+    descriptors = [a for a in (best.get("liked_attributes") or []) if _is_anchor_descriptor(a)]
+    overall = ", ".join(descriptors[:3])
     if not overall:
+        # Who they'd steal from is the next-best lead — a name is at least concrete.
         overall = ", ".join(collected.get("aspiration", {}).get("references") or [])
 
     styles = list(collected.get("style_now", {}).get("aesthetic_references") or [])
