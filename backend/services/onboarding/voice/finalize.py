@@ -365,10 +365,19 @@ async def finalize_run(run_id: str, user_id: str) -> dict[str, Any]:
     transcript_blob = "\n".join(t.transcript for t in all_turns if t.transcript)
 
     db = ClosetDatabase()
+    # How the answers arrived. Recorded because a run that was mostly typed is a
+    # different signal from one that was spoken, and a mix that isn't written down
+    # is a mix nobody can account for later.
+    modes: dict[str, int] = {}
+    for turn in all_turns:
+        if turn.input_mode:
+            modes[turn.input_mode] = modes.get(turn.input_mode, 0) + 1
+
     summary: dict[str, Any] = {
         "prompts_extracted": sorted(collected),
         "quotes": len(quotes),
         "merged_prior_turns": len(prior),
+        "input_modes": modes,
     }
 
     facts = build_identity_facts(collected)

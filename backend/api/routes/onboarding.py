@@ -38,7 +38,7 @@ from services.onboarding.voice import sequencing, store
 from services.onboarding.voice.extractors import extract_for_turn
 from services.onboarding.voice.finalize import finalize_run
 from services.onboarding.voice.prompts import PROMPT_SET_VERSION
-from services.onboarding.voice.transcribe import transcribe_answer
+from services.onboarding.voice.transcribe import classify_typed_answer, transcribe_answer
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +50,10 @@ router = APIRouter(prefix="/onboarding", tags=["Onboarding"])
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 
 _ALLOWED_AUDIO_SUFFIXES = (".m4a", ".mp4", ".aac", ".wav", ".webm", ".mp3", ".ogg")
+
+# A typed answer past this length isn't an answer. Matches the prompt guard's own
+# cap, so nothing gets truncated silently between here and the extractor.
+MAX_TRANSCRIPT_CHARS = 2000
 
 _ACTION_ANSWER = "answer"
 _ACTION_SKIP = "skip"
@@ -128,6 +132,7 @@ def _state_payload(
     resumed: bool = False,
     transcript: str | None = None,
     transcript_status: str | None = None,
+    input_mode: str | None = None,
 ) -> dict[str, Any]:
     step = sequencing.next_step(turns, run.reask_count)
     settled, total = sequencing.progress(turns)
@@ -145,6 +150,7 @@ def _state_payload(
     if transcript_status is not None:
         payload["transcript"] = transcript
         payload["transcript_status"] = transcript_status
+        payload["input_mode"] = input_mode
     return payload
 
 
@@ -279,9 +285,23 @@ async def post_turn(
     action: str = Form(_ACTION_ANSWER),
     client_duration_ms: int | None = Form(None),
     audio: UploadFile | None = File(None),
+    transcript_text: str | None = Form(None),
     current_user: dict = Depends(get_current_user),
 ) -> dict[str, Any]:
     """One answer in, the next question out.
+
+    SHE ALWAYS SPEAKS; the user answers however they can. `audio` is the path the
+    product is built around, and `transcript_text` is the same turn typed — a
+    denied microphone, a train carriage, or a user who cannot speak into a phone
+    must not dead-end onboarding. One endpoint and one extra field rather than a
+    second code path: everything downstream of transcription is identical, so a
+    typed run exercises the sequence guard, the re-ask budget, all seven
+    extractors and every writer, and the only thing it skips is Whisper.
+
+    That identity is also what makes the harness honest. A separate "text mode"
+    would drift from the real turn loop within a month and we'd be grading
+    something that isn't the product — the same reason the coaching sim drives the
+    real controller.
 
     Multipart rather than JSON+base64: base64 costs 33% more upload on the one
     path where latency is the product.
@@ -333,10 +353,28 @@ async def post_turn(
             {"expected_sequence_num": expected, "next_prompt": _next_prompt_payload(step)},
         )
 
-    # --- transcribe (the one inline cost) -----------------------------------
+    # --- get the answer (transcription is the one inline cost) --------------
     transcript: str | None = None
+    input_mode: str | None = None
     if action == _ACTION_SKIP:
         raw_status = store.TRANSCRIPT_SKIPPED
+        duration_ms = None
+    elif transcript_text is not None:
+        # Typed. Rejected rather than silently preferred when audio is ALSO
+        # present: ambiguous input is a client bug, and picking one for them hides
+        # it until someone wonders why half their answers went missing.
+        if audio is not None:
+            raise _error(
+                "AMBIGUOUS_ANSWER",
+                "Send either audio or transcript_text, not both",
+                status.HTTP_400_BAD_REQUEST,
+            )
+        if len(transcript_text) > MAX_TRANSCRIPT_CHARS:
+            raise _error("ANSWER_TOO_LONG", "Typed answer too long", status.HTTP_413_CONTENT_TOO_LARGE)
+        transcript = transcript_text.strip()
+        raw_status = classify_typed_answer(transcript)
+        transcript = transcript if raw_status == store.TRANSCRIPT_OK else None
+        input_mode = store.INPUT_TEXT
         duration_ms = None
     else:
         if audio is None:
@@ -356,6 +394,7 @@ async def post_turn(
         transcript = result.text
         raw_status = result.status
         duration_ms = client_duration_ms
+        input_mode = store.INPUT_VOICE
 
     # A skip is the user's decision and never spends the re-ask budget; a failure
     # spends it only if we're actually going to ask again.
@@ -378,6 +417,7 @@ async def post_turn(
         transcript,
         stored_status,
         duration_ms,
+        input_mode,
     )
 
     if created and will_reask:
@@ -402,10 +442,12 @@ async def post_turn(
             background_tasks.add_task(_finalize_quietly, run.run_id, user_id)
 
     logger.info(
-        f"[ONB:{user_id[:8]}] turn {sequence_num} ({prompt_id}) | stored={stored_status} "
-        f"| reasks={run.reask_count} | status={run.status}"
+        f"[ONB:{user_id[:8]}] turn {sequence_num} ({prompt_id}) | via={input_mode or 'none'} "
+        f"| stored={stored_status} | reasks={run.reask_count} | status={run.status}"
     )
     return {
         "success": True,
-        "data": _state_payload(run, turns, transcript=transcript, transcript_status=stored_status),
+        "data": _state_payload(
+            run, turns, transcript=transcript, transcript_status=stored_status, input_mode=input_mode
+        ),
     }

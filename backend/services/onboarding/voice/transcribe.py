@@ -105,6 +105,23 @@ def classify_transcript(text: str | None) -> str:
     return TRANSCRIPT_OK
 
 
+def classify_typed_answer(text: str | None) -> str:
+    """`ok` if someone actually typed an answer, `empty` if they didn't.
+
+    Deliberately NOT `classify_transcript`. The hallucination catalogue exists
+    because Whisper INVENTS those phrases on silence — but a user who types
+    "thank you" meant it, and refusing their answer because a speech model has a
+    quirk would be absurd. Typed input only has to clear "is there anything here",
+    which is the same emptiness floor, minus the part about a microphone.
+    """
+    if not text:
+        return TRANSCRIPT_EMPTY
+    stripped = text.strip()
+    if len(stripped.strip(".!?,;: ")) < _MIN_TRANSCRIPT_CHARS:
+        return TRANSCRIPT_EMPTY
+    return TRANSCRIPT_OK
+
+
 class TranscriptionResult:
     """What one attempt produced. Not a dataclass because `status` is derived and
     should never be settable independently of the text it describes."""

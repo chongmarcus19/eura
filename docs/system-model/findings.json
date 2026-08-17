@@ -129,7 +129,7 @@
       "title": "onboarding_accumulator.audio_duration_ms is written and never read",
       "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/onboarding/voice/store.py:402"
+        "services/onboarding/voice/store.py:412"
       ],
       "subject": "onboarding_accumulator.audio_duration_ms",
       "candidate_only": true,
@@ -141,7 +141,7 @@
       "title": "onboarding_accumulator.extracted is written and never read",
       "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/onboarding/voice/store.py:455"
+        "services/onboarding/voice/store.py:466"
       ],
       "subject": "onboarding_accumulator.extracted",
       "candidate_only": true,
@@ -151,15 +151,15 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "onboarding_accumulator.extraction_confidence is written and never read",
-      "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at services/onboarding/voice/store.py:146. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at services/onboarding/voice/store.py:154. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "services/onboarding/voice/store.py:455",
-        "possible arg-read: services/onboarding/voice/store.py:146"
+        "services/onboarding/voice/store.py:466",
+        "possible arg-read: services/onboarding/voice/store.py:154"
       ],
       "subject": "onboarding_accumulator.extraction_confidence",
       "candidate_only": true,
       "possible_arg_reads": [
-        "services/onboarding/voice/store.py:146"
+        "services/onboarding/voice/store.py:154"
       ]
     },
     {
@@ -168,9 +168,21 @@
       "title": "onboarding_accumulator.extractor_version is written and never read",
       "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/onboarding/voice/store.py:455"
+        "services/onboarding/voice/store.py:466"
       ],
       "subject": "onboarding_accumulator.extractor_version",
+      "candidate_only": true,
+      "possible_arg_reads": []
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
+      "title": "onboarding_accumulator.input_mode is written and never read",
+      "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "evidence": [
+        "services/onboarding/voice/store.py:412"
+      ],
+      "subject": "onboarding_accumulator.input_mode",
       "candidate_only": true,
       "possible_arg_reads": []
     },
@@ -180,7 +192,7 @@
       "title": "onboarding_accumulator.prompt_id is written and never read",
       "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/onboarding/voice/store.py:402"
+        "services/onboarding/voice/store.py:412"
       ],
       "subject": "onboarding_accumulator.prompt_id",
       "candidate_only": true,
@@ -192,7 +204,7 @@
       "title": "onboarding_accumulator.prompt_version is written and never read",
       "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/onboarding/voice/store.py:402"
+        "services/onboarding/voice/store.py:412"
       ],
       "subject": "onboarding_accumulator.prompt_version",
       "candidate_only": true,
@@ -204,7 +216,7 @@
       "title": "onboarding_accumulator.transcript is written and never read",
       "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/eura_persona.py:927. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "services/onboarding/voice/store.py:402",
+        "services/onboarding/voice/store.py:412",
         "possible arg-read: controller/eura_persona.py:927"
       ],
       "subject": "onboarding_accumulator.transcript",
@@ -219,7 +231,7 @@
       "title": "onboarding_accumulator.transcript_status is written and never read",
       "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/onboarding/voice/store.py:402"
+        "services/onboarding/voice/store.py:412"
       ],
       "subject": "onboarding_accumulator.transcript_status",
       "candidate_only": true,
@@ -231,7 +243,7 @@
       "title": "onboarding_accumulator.updated_at is written and never read",
       "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at api/models.py:504. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
-        "services/onboarding/voice/store.py:455",
+        "services/onboarding/voice/store.py:466",
         "possible arg-read: api/models.py:504"
       ],
       "subject": "onboarding_accumulator.updated_at",
@@ -246,7 +258,7 @@
       "title": "onboarding_runs.audio_manifest_version is written and never read",
       "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/onboarding/voice/store.py:258"
+        "services/onboarding/voice/store.py:267"
       ],
       "subject": "onboarding_runs.audio_manifest_version",
       "candidate_only": true,
@@ -258,7 +270,7 @@
       "title": "onboarding_runs.completed_at is written and never read",
       "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/onboarding/voice/store.py:347"
+        "services/onboarding/voice/store.py:356"
       ],
       "subject": "onboarding_runs.completed_at",
       "candidate_only": true,
@@ -270,7 +282,7 @@
       "title": "onboarding_runs.finalize_result is written and never read",
       "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/onboarding/voice/store.py:347"
+        "services/onboarding/voice/store.py:356"
       ],
       "subject": "onboarding_runs.finalize_result",
       "candidate_only": true,
@@ -282,7 +294,7 @@
       "title": "onboarding_runs.prompt_set_version is written and never read",
       "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "services/onboarding/voice/store.py:258"
+        "services/onboarding/voice/store.py:267"
       ],
       "subject": "onboarding_runs.prompt_set_version",
       "candidate_only": true,

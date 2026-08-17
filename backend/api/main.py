@@ -228,6 +228,10 @@ async def lifespan(app: FastAPI):
                 # this branch sat, and a number collision is exactly what let an
                 # unregistered migration hide for months (see the 003_* note above).
                 "060_add_onboarding_accumulator.sql",
+                # She always speaks; the user answers by voice OR text. One additive
+                # nullable column recording which, so typed answers can't hide inside
+                # runs labelled `onboarding_voice`.
+                "061_add_onboarding_input_mode.sql",
             ]
 
             with db.get_connection() as conn:

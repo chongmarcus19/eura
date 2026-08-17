@@ -163,7 +163,15 @@ async def drive_offline(user_id: str) -> int:
         print(f"  USER  {answer}")
 
         turn, _ = store.record_turn(
-            run.run_id, user_id, step.sequence_num, step.prompt.prompt_id, step.prompt.version, answer, "ok", 12000
+            run.run_id,
+            user_id,
+            step.sequence_num,
+            step.prompt.prompt_id,
+            step.prompt.version,
+            answer,
+            "ok",
+            None,
+            store.INPUT_TEXT,
         )
         result = await extract_for_turn(step.prompt.prompt_id, step.prompt.version, user_id, answer)
         store.set_extraction(turn.id, result.to_json(), result.status, result.confidence)
@@ -182,7 +190,7 @@ async def drive_offline(user_id: str) -> int:
 # --------------------------------------------------------------------------- #
 
 
-async def drive_live(base_url: str, email: str, password: str) -> int:
+async def drive_live(base_url: str, email: str, password: str, text_mode: bool = False) -> int:
     import httpx
 
     from services.hume.octave import synthesize_speech
@@ -206,20 +214,26 @@ async def drive_live(base_url: str, email: str, password: str) -> int:
             # A re-ask has no persona answer of its own — repeat the one for the
             # prompt being re-asked, which is what a real user would do.
             answer = PERSONA[step["prompt_id"]]
-            print(f"  USER  {answer}")
+            print(f"  USER  {answer}{'  [typed]' if text_mode else '  [spoken]'}")
 
-            audio = await synthesize_speech(answer)
-            response = await http.post(
-                "/onboarding/turn",
-                data={
-                    "run_id": run_id,
-                    "prompt_id": step["prompt_id"],
-                    "sequence_num": step["sequence_num"],
-                    "action": "answer",
-                    "client_duration_ms": 12000,
-                },
-                files={"audio": ("answer.mp3", audio, "audio/mpeg")},
-            )
+            form = {
+                "run_id": run_id,
+                "prompt_id": step["prompt_id"],
+                "sequence_num": step["sequence_num"],
+                "action": "answer",
+            }
+            if text_mode:
+                # The same endpoint and the same pipeline — this skips Whisper and
+                # nothing else, which is what makes a text run a fair rehearsal of
+                # a spoken one rather than a different program.
+                form["transcript_text"] = answer
+                response = await http.post("/onboarding/turn", data=form)
+            else:
+                form["client_duration_ms"] = 12000
+                audio = await synthesize_speech(answer)
+                response = await http.post(
+                    "/onboarding/turn", data=form, files={"audio": ("answer.mp3", audio, "audio/mpeg")}
+                )
             if response.status_code != 200:
                 logger.error(f"turn failed ({response.status_code}): {response.text[:300]}")
                 return 1
@@ -241,6 +255,7 @@ def main() -> int:
     parser.add_argument("--base-url", default="http://localhost:8000")
     parser.add_argument("--email")
     parser.add_argument("--password")
+    parser.add_argument("--text", action="store_true", help="live mode: type the answers instead of speaking them")
     args = parser.parse_args()
 
     if args.offline:
@@ -250,7 +265,7 @@ def main() -> int:
 
     if not (args.email and args.password):
         parser.error("live mode needs --email and --password (or use --offline)")
-    return asyncio.run(drive_live(args.base_url, args.email, args.password))
+    return asyncio.run(drive_live(args.base_url, args.email, args.password, text_mode=args.text))
 
 
 if __name__ == "__main__":

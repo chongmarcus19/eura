@@ -1,7 +1,7 @@
 {
   "counts": {
     "tables": 34,
-    "columns": 361,
+    "columns": 362,
     "files_parsed": 772
   },
   "schema": {
@@ -525,6 +525,7 @@
         "extraction_status",
         "extractor_version",
         "id",
+        "input_mode",
         "prompt_id",
         "prompt_version",
         "run_id",
@@ -8238,7 +8239,7 @@
         "memory"
       ],
       "writers": [
-        "services/onboarding/voice/store.py:258"
+        "services/onboarding/voice/store.py:267"
       ],
       "readers": [],
       "select_star": [
@@ -8257,7 +8258,7 @@
         "memory"
       ],
       "writers": [
-        "services/onboarding/voice/store.py:347"
+        "services/onboarding/voice/store.py:356"
       ],
       "readers": [],
       "select_star": [
@@ -8276,7 +8277,7 @@
         "memory"
       ],
       "writers": [
-        "services/onboarding/voice/store.py:347"
+        "services/onboarding/voice/store.py:356"
       ],
       "readers": [],
       "select_star": [
@@ -8295,14 +8296,14 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:431",
+        "services/onboarding/voice/store.py:442",
         "tests/test_onboarding_accumulator.py:328",
         "tests/test_onboarding_accumulator.py:347",
         "tests/test_onboarding_accumulator.py:410",
         "tests/test_onboarding_finalize.py:377"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:230"
+        "services/onboarding/voice/store.py:239"
       ],
       "select_star": [
         "services/onboarding/voice/store.py",
@@ -8320,7 +8321,7 @@
         "memory"
       ],
       "writers": [
-        "services/onboarding/voice/store.py:258"
+        "services/onboarding/voice/store.py:267"
       ],
       "readers": [],
       "select_star": [
@@ -8339,10 +8340,10 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:297"
+        "services/onboarding/voice/store.py:306"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:297"
+        "services/onboarding/voice/store.py:306"
       ],
       "select_star": [
         "services/onboarding/voice/store.py",
@@ -8359,14 +8360,14 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "services/onboarding/voice/store.py:249",
-        "services/onboarding/voice/store.py:283",
-        "services/onboarding/voice/store.py:297",
-        "services/onboarding/voice/store.py:319",
-        "services/onboarding/voice/store.py:347",
-        "services/onboarding/voice/store.py:392",
-        "services/onboarding/voice/store.py:431",
-        "services/onboarding/voice/store.py:498",
+        "services/onboarding/voice/store.py:258",
+        "services/onboarding/voice/store.py:292",
+        "services/onboarding/voice/store.py:306",
+        "services/onboarding/voice/store.py:328",
+        "services/onboarding/voice/store.py:356",
+        "services/onboarding/voice/store.py:402",
+        "services/onboarding/voice/store.py:442",
+        "services/onboarding/voice/store.py:509",
         "tests/test_onboarding_accumulator.py:328",
         "tests/test_onboarding_accumulator.py:347",
         "tests/test_onboarding_accumulator.py:410",
@@ -8403,16 +8404,16 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:249",
-        "services/onboarding/voice/store.py:319",
-        "services/onboarding/voice/store.py:347"
+        "services/onboarding/voice/store.py:258",
+        "services/onboarding/voice/store.py:328",
+        "services/onboarding/voice/store.py:356"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:230",
-        "services/onboarding/voice/store.py:319",
-        "services/onboarding/voice/store.py:347",
-        "services/onboarding/voice/store.py:392",
-        "services/onboarding/voice/store.py:498"
+        "services/onboarding/voice/store.py:239",
+        "services/onboarding/voice/store.py:328",
+        "services/onboarding/voice/store.py:356",
+        "services/onboarding/voice/store.py:402",
+        "services/onboarding/voice/store.py:509"
       ],
       "select_star": [
         "services/onboarding/voice/store.py",
@@ -8430,16 +8431,16 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:258"
+        "services/onboarding/voice/store.py:267"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:230",
-        "services/onboarding/voice/store.py:283",
-        "services/onboarding/voice/store.py:297",
-        "services/onboarding/voice/store.py:319",
-        "services/onboarding/voice/store.py:347",
-        "services/onboarding/voice/store.py:392",
-        "services/onboarding/voice/store.py:498",
+        "services/onboarding/voice/store.py:239",
+        "services/onboarding/voice/store.py:292",
+        "services/onboarding/voice/store.py:306",
+        "services/onboarding/voice/store.py:328",
+        "services/onboarding/voice/store.py:356",
+        "services/onboarding/voice/store.py:402",
+        "services/onboarding/voice/store.py:509",
         "tests/test_onboarding_accumulator.py:477"
       ],
       "select_star": [
@@ -8456,7 +8457,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:402"
+        "services/onboarding/voice/store.py:412"
       ],
       "readers": [],
       "select_star": [
@@ -8473,7 +8474,7 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "services/onboarding/voice/store.py:498"
+        "services/onboarding/voice/store.py:509"
       ],
       "select_star": [
         "tests/test_onboarding_accumulator.py"
@@ -8488,7 +8489,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:455"
+        "services/onboarding/voice/store.py:466"
       ],
       "readers": [],
       "select_star": [
@@ -8504,7 +8505,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:455"
+        "services/onboarding/voice/store.py:466"
       ],
       "readers": [],
       "select_star": [
@@ -8522,10 +8523,10 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:455"
+        "services/onboarding/voice/store.py:466"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:498"
+        "services/onboarding/voice/store.py:509"
       ],
       "select_star": [
         "tests/test_onboarding_accumulator.py"
@@ -8540,7 +8541,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:455"
+        "services/onboarding/voice/store.py:466"
       ],
       "readers": [],
       "select_star": [
@@ -8557,9 +8558,25 @@
       "star_only_in": [],
       "writers": [],
       "readers": [
-        "services/onboarding/voice/store.py:402",
-        "services/onboarding/voice/store.py:455"
+        "services/onboarding/voice/store.py:412",
+        "services/onboarding/voice/store.py:466"
       ],
+      "select_star": [
+        "tests/test_onboarding_accumulator.py"
+      ]
+    },
+    "onboarding_accumulator.input_mode": {
+      "table": "onboarding_accumulator",
+      "verdict": "write_only",
+      "written_by": [
+        "memory"
+      ],
+      "read_by": [],
+      "star_only_in": [],
+      "writers": [
+        "services/onboarding/voice/store.py:412"
+      ],
+      "readers": [],
       "select_star": [
         "tests/test_onboarding_accumulator.py"
       ]
@@ -8573,7 +8590,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:402"
+        "services/onboarding/voice/store.py:412"
       ],
       "readers": [],
       "select_star": [
@@ -8589,7 +8606,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:402"
+        "services/onboarding/voice/store.py:412"
       ],
       "readers": [],
       "select_star": [
@@ -8607,13 +8624,13 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:402"
+        "services/onboarding/voice/store.py:412"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:402",
-        "services/onboarding/voice/store.py:424",
-        "services/onboarding/voice/store.py:475",
-        "services/onboarding/voice/store.py:498",
+        "services/onboarding/voice/store.py:412",
+        "services/onboarding/voice/store.py:435",
+        "services/onboarding/voice/store.py:486",
+        "services/onboarding/voice/store.py:509",
         "tests/test_onboarding_accumulator.py:374"
       ],
       "select_star": [
@@ -8631,12 +8648,12 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:402"
+        "services/onboarding/voice/store.py:412"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:402",
-        "services/onboarding/voice/store.py:424",
-        "services/onboarding/voice/store.py:475"
+        "services/onboarding/voice/store.py:412",
+        "services/onboarding/voice/store.py:435",
+        "services/onboarding/voice/store.py:486"
       ],
       "select_star": [
         "tests/test_onboarding_accumulator.py"
@@ -8651,7 +8668,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:402"
+        "services/onboarding/voice/store.py:412"
       ],
       "readers": [],
       "select_star": [
@@ -8667,7 +8684,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:402"
+        "services/onboarding/voice/store.py:412"
       ],
       "readers": [],
       "select_star": [
@@ -8683,7 +8700,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:455"
+        "services/onboarding/voice/store.py:466"
       ],
       "readers": [],
       "select_star": [
@@ -8701,10 +8718,10 @@
       ],
       "star_only_in": [],
       "writers": [
-        "services/onboarding/voice/store.py:402"
+        "services/onboarding/voice/store.py:412"
       ],
       "readers": [
-        "services/onboarding/voice/store.py:498",
+        "services/onboarding/voice/store.py:509",
         "tests/test_onboarding_accumulator.py:475"
       ],
       "select_star": [

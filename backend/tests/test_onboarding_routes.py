@@ -63,7 +63,9 @@ class _FakeStore:
     def list_turns(self, run_id):
         return list(self.turns.get(run_id, []))
 
-    def record_turn(self, run_id, user_id, sequence_num, prompt_id, prompt_version, transcript, status_, duration):
+    def record_turn(
+        self, run_id, user_id, sequence_num, prompt_id, prompt_version, transcript, status_, duration, input_mode=None
+    ):
         run = self.get_run(run_id, user_id)
         if run.status != store.RUN_IN_PROGRESS:
             raise store.RunNotWritable(run_id)
@@ -80,6 +82,7 @@ class _FakeStore:
             transcript=transcript,
             transcript_status=status_,
             audio_duration_ms=duration,
+            input_mode=input_mode,
         )
         self.turns[run_id].append(turn)
         return turn, True
@@ -485,3 +488,116 @@ def test_rate_limiting_is_reported_with_its_own_code(client):
         response = _post_turn(client, run_id, "intro_who", 0)
     assert response.status_code == 429
     assert response.headers["X-Error-Code"] == "RATE_LIMITED"
+
+
+# --------------------------------------------------------------------------- #
+# Typed answers — she always speaks, the user answers however they can
+# --------------------------------------------------------------------------- #
+
+
+def _post_text(client, run_id, prompt_id, seq, text=GOOD_ANSWER):
+    return client.post(
+        "/onboarding/turn",
+        data={
+            "run_id": run_id,
+            "prompt_id": prompt_id,
+            "sequence_num": seq,
+            "action": "answer",
+            "transcript_text": text,
+        },
+    )
+
+
+def test_a_typed_answer_never_reaches_whisper(client):
+    """The one thing a text turn skips. Everything after transcription is the same
+    code, which is what makes a typed run a fair rehearsal of a spoken one."""
+    run_id, _ = _start(client)
+    calls = []
+
+    async def _counting(*a, **kw):
+        calls.append(1)
+        return TranscriptionResult(GOOD_ANSWER, "ok")
+
+    with patch("api.routes.onboarding.transcribe_answer", _counting), _stub_extractor():
+        body = _post_text(client, run_id, "intro_who", 0).json()["data"]
+
+    assert calls == []
+    assert body["transcript"] == GOOD_ANSWER
+    assert body["input_mode"] == "text"
+    assert body["next_prompt"]["prompt_id"] == PROMPT_SEQUENCE[1].prompt_id
+
+
+def test_how_the_answer_arrived_is_recorded(client, fake_store):
+    """Without this, typed answers hide inside runs labelled `onboarding_voice` and
+    the voice-vs-quiz comparison stops meaning anything — the same mistake as
+    reusing the quiz taste source would have been."""
+    run_id, _ = _start(client)
+    with _stub_transcription(), _stub_extractor():
+        _post_turn(client, run_id, "intro_who", 0)
+    with _stub_extractor():
+        _post_text(client, run_id, "style_now", 1)
+    _post_turn(client, run_id, "best_outfit", 2, action="skip", audio=None)
+
+    modes = [t.input_mode for t in fake_store.turns[run_id]]
+    assert modes == ["voice", "text", None], "a skip is not a spoken answer"
+
+
+def test_sending_both_audio_and_text_is_refused(client):
+    """Ambiguous input is a client bug. Picking one for them hides it until
+    somebody wonders why half their answers went missing."""
+    run_id, _ = _start(client)
+    response = client.post(
+        "/onboarding/turn",
+        data={
+            "run_id": run_id,
+            "prompt_id": "intro_who",
+            "sequence_num": 0,
+            "action": "answer",
+            "transcript_text": GOOD_ANSWER,
+        },
+        files={"audio": ("answer.m4a", b"audio", "audio/m4a")},
+    )
+    assert response.status_code == 400
+    assert response.headers["X-Error-Code"] == "AMBIGUOUS_ANSWER"
+
+
+def test_an_empty_typed_answer_re_asks_like_silence_does(client):
+    run_id, _ = _start(client)
+    body = _post_text(client, run_id, "intro_who", 0, text="   ").json()["data"]
+
+    assert body["transcript_status"] == "empty"
+    assert body["next_prompt"]["prompt_id"] == "intro_who"
+    assert body["next_prompt"]["is_reask"] is True
+
+
+def test_someone_typing_thank_you_meant_it(client):
+    """`classify_typed_answer` deliberately skips the hallucination catalogue —
+    that list exists because Whisper INVENTS those phrases on silence. Refusing a
+    typed answer for a speech model's quirk would be absurd."""
+    run_id, _ = _start(client)
+    with _stub_extractor():
+        body = _post_text(client, run_id, "intro_who", 0, text="Thank you").json()["data"]
+
+    assert body["transcript_status"] == "ok"
+    assert body["transcript"] == "Thank you"
+
+
+def test_an_essay_is_refused(client):
+    from api.routes.onboarding import MAX_TRANSCRIPT_CHARS
+
+    run_id, _ = _start(client)
+    response = _post_text(client, run_id, "intro_who", 0, text="x" * (MAX_TRANSCRIPT_CHARS + 1))
+    assert response.status_code == 413
+    assert response.headers["X-Error-Code"] == "ANSWER_TOO_LONG"
+
+
+def test_a_typed_run_reaches_the_end_like_a_spoken_one(client, fake_store):
+    """The harness path: every guard, every extractor, every writer — minus Whisper."""
+    run_id, _ = _start(client)
+    with _stub_extractor(), patch("api.routes.onboarding.finalize_run", new_callable=AsyncMock):
+        for seq, prompt in enumerate(PROMPT_SEQUENCE):
+            body = _post_text(client, run_id, prompt.prompt_id, seq).json()["data"]
+
+    assert body["done"] is True
+    assert body["status"] == "awaiting_finalize"
+    assert body["progress"] == {"settled": 7, "total": 7}

@@ -53,6 +53,12 @@ RUN_ABANDONED = "abandoned"
 # prompts left, `awaiting_finalize` has writers left. Both resume.
 _OPEN_STATUSES = (RUN_IN_PROGRESS, RUN_AWAITING_FINALIZE)
 
+# How an answer arrived. NULL on a turn where none did (a skip, or a failed
+# transcription) — distinct from "arrived by voice", and keeping them distinct is
+# what stops the mix stats flattering us.
+INPUT_VOICE = "voice"
+INPUT_TEXT = "text"
+
 TRANSCRIPT_OK = "ok"
 TRANSCRIPT_EMPTY = "empty"
 TRANSCRIPT_FAILED = "failed"
@@ -129,6 +135,8 @@ class OnboardingTurn:
     transcript: str | None
     transcript_status: str
     audio_duration_ms: int | None = None
+    # "voice" | "text" | None (no answer arrived — skipped or failed).
+    input_mode: str | None = None
     extracted: dict[str, Any] = field(default_factory=dict)
     extraction_status: str = EXTRACTION_PENDING
     extraction_confidence: float | None = None
@@ -154,6 +162,7 @@ class OnboardingTurn:
             transcript=row.get("transcript"),
             transcript_status=row["transcript_status"],
             audio_duration_ms=row.get("audio_duration_ms"),
+            input_mode=row.get("input_mode"),
             extracted=dict(row.get("extracted") or {}),
             extraction_status=row["extraction_status"],
             extraction_confidence=float(confidence) if confidence is not None else None,
@@ -167,17 +176,17 @@ _RUN_COLUMNS = """run_id, user_id, status, prompt_set_version, audio_manifest_ve
                   reask_count, started_at, last_turn_at, completed_at, finalize_result"""
 
 _TURN_COLUMNS = """id, run_id, user_id, sequence_num, prompt_id, prompt_version,
-                   transcript, transcript_status, audio_duration_ms, extracted,
-                   extraction_status, extraction_confidence, extractor_version,
-                   created_at, updated_at"""
+                   transcript, transcript_status, audio_duration_ms, input_mode,
+                   extracted, extraction_status, extraction_confidence,
+                   extractor_version, created_at, updated_at"""
 
 # Same list, qualified. `run_id` and `user_id` exist on both tables, so the one
 # query that joins them has to say which side it means.
 _TURN_COLUMNS_QUALIFIED = """a.id, a.run_id, a.user_id, a.sequence_num, a.prompt_id,
                              a.prompt_version, a.transcript, a.transcript_status,
-                             a.audio_duration_ms, a.extracted, a.extraction_status,
-                             a.extraction_confidence, a.extractor_version,
-                             a.created_at, a.updated_at"""
+                             a.audio_duration_ms, a.input_mode, a.extracted,
+                             a.extraction_status, a.extraction_confidence,
+                             a.extractor_version, a.created_at, a.updated_at"""
 
 
 def _db():
@@ -373,6 +382,7 @@ def record_turn(
     transcript: str | None,
     transcript_status: str,
     audio_duration_ms: int | None = None,
+    input_mode: str | None = None,
 ) -> tuple[OnboardingTurn, bool]:
     """Persist one answered (or skipped) prompt. Returns `(turn, created)`.
 
@@ -403,8 +413,8 @@ def record_turn(
             """
             INSERT INTO onboarding_accumulator
                 (run_id, user_id, sequence_num, prompt_id, prompt_version,
-                 transcript, transcript_status, audio_duration_ms)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                 transcript, transcript_status, audio_duration_ms, input_mode)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (run_id, sequence_num) DO NOTHING
             RETURNING id
             """,
@@ -417,6 +427,7 @@ def record_turn(
                 transcript,
                 transcript_status,
                 audio_duration_ms,
+                input_mode,
             ),
         )
         inserted = cursor.fetchone()
