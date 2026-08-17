@@ -208,3 +208,35 @@ def test_report_renders_the_block_in_run_order():
     assert "class='who'" in html
     assert html.index("Priya") < html.index("Elena"), "must match the column order below"
     assert "architect" in html and "no colour analysis yet" not in html
+
+
+# --- the vLLM gate belongs to scenarios, not audits ----------------------
+#
+# The audit drives the six inspect_* stages, which call OpenAI and Anthropic.
+# The local Qwen plays the USER in a scenario run — the audit never speaks to it.
+# Gating the audit on vLLM meant a slow or dead model blocked runs that did not
+# need it, after a 5-minute wait to discover that.
+
+def test_the_audit_does_not_depend_on_vllm():
+    """If this ever fails, the gate below may be justified — check first."""
+    import re
+
+    hits = []
+    for f in (PORTED).glob("*.py"):
+        if re.search(r"vllm|qwen|:8001", f.read_text(encoding="utf-8"), re.I):
+            hits.append(f.name)
+    assert not hits, f"pipeline_audit now references vLLM ({hits}) — revisit the gate"
+
+
+def test_only_the_scenario_runner_gates_on_vllm():
+    src = (REPO / "harness" / "remote_mcp" / "server.py").read_text(encoding="utf-8")
+
+    def _body(fn):
+        start = src.index(f"def {fn}(")
+        nxt = src.find("\n@mcp.tool()", start)
+        return src[start:nxt if nxt != -1 else len(src)]
+
+    assert "await_vllm" in _body("run_scenario"), "the scenario's user IS Qwen"
+    assert "await_vllm" not in _body("run_pipeline_audit"), (
+        "the audit never calls Qwen — gating it there blocks runs on an unused service"
+    )

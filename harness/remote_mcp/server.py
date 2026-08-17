@@ -119,6 +119,13 @@ def run_scenario(scenario_name: str, keep_up: bool = False) -> dict:
         if not boot.get("ssh_ready"):
             return {"error": "EC2 did not become ready in time", "boot": boot}
         host = ec2_lifecycle.resolve_host(cfg)
+        # A scenario's user is played by the local Qwen, so a run launched before
+        # vLLM can serve is a detached run that fails and still writes a
+        # transcript. This is the tool that genuinely depends on it.
+        vllm = ssh_runner.await_vllm(cfg, host)
+        if not vllm.get("vllm_serving"):
+            return {"error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — scenario not started",
+                    "status": vllm, "boot": boot}
         result = ssh_runner.trigger_run(cfg, host, scenario_name, keep_up=keep_up)
         if boot.get("action") == "started":
             result["boot"] = boot
@@ -213,13 +220,11 @@ def run_pipeline_audit(count: int = 10, mix_rate: float = 0.3, keep_up: bool = F
             return {"error": "EC2 did not become ready in time", "boot": boot}
         host = ec2_lifecycle.resolve_host(cfg)
 
-        # An audit is ~18 pipeline calls per photo against the local persona model.
-        # Launching it before vLLM can serve buys a detached run that fails for
-        # 15 minutes and still writes a report, so pre-flight it here.
-        vllm = ssh_runner.await_vllm(cfg, host)
-        if not vllm.get("vllm_serving"):
-            return {"error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — audit not started",
-                    "status": vllm, "boot": boot}
+        # NO vLLM PRE-FLIGHT HERE. The audit drives the six inspect_* stages, which
+        # call OpenAI and Anthropic — it never touches the local Qwen. An earlier
+        # version gated here on the wrong assumption, which meant a slow-loading or
+        # dead vLLM blocked audits that did not need it, after waiting 5 minutes to
+        # find out. `grep -rn vllm harness/pipeline_audit/` is empty.
 
         result = ssh_runner.trigger_audit(cfg, host, count=count, mix_rate=mix_rate,
                                           keep_up=keep_up, gender=gender)
