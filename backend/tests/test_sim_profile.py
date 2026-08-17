@@ -51,6 +51,27 @@ def test_projection_only_reads_db_when_images_empty():
     assert profile["_projection"]["ingested"] == 0  # pure projection, no CV
 
 
+@pytest.mark.parametrize(
+    ("onboarding_gender", "mart_gender"),
+    [
+        ("menswear", "men"),
+        ("womenswear", "women"),
+        ("men", "men"),
+        ("women", "women"),
+        ("both-fluid", "men"),
+        (None, "men"),
+    ],
+)
+def test_projection_normalizes_onboarding_gender_for_mart(onboarding_gender, mart_gender):
+    closet = FakeCloset()
+    reader = FakeReader(closet)
+    reader.seed("ugender", gender=onboarding_gender)
+
+    profile = update_profile_from_images("ugender", [], reader=reader)
+
+    assert profile["gender"] == mart_gender
+
+
 def test_color_palette_flows_into_profile():
     closet = FakeCloset()
     reader = FakeReader(closet)

@@ -31,6 +31,7 @@ from typing import Any, Protocol
 
 from services.closet.extract import extract_seen_items
 from services.closet.persist import persist_seen_item
+from services.mart.garment_vocab import normalize_gender
 
 # Sub-budget for `user_style_dna.style_preferences` terms folded into the preference lane
 # (finding #5). Standalone bound: it caps how many style_dna STYLE terms append to `preferences`
@@ -357,7 +358,12 @@ def update_profile_from_images(
     color_terms = collect_color_preferences(dna.get("colors"))
 
     profile: dict[str, Any] = {
-        "gender": identity.get("gender") or "men",
+        # The live identity reader returns the onboarding presentation value
+        # ("menswear"/"womenswear"), while the Mart engine speaks only its canonical
+        # "men"/"women" vocabulary. Normalize at this projection boundary so raw DB
+        # values cannot reach look resolution and crash its gender filter. Unknown or
+        # fluid values retain the existing men-first fallback.
+        "gender": normalize_gender(identity.get("gender")) or "men",
         "taste_identity": flatten_taste_identity(identity.get("taste_identity")),
         # R4 Pass B (B1) — the resolved graph tags that ride the same JSONB as the anchor string.
         # Present-only (see `extract_taste_tags`): a user without them keeps the shipped key set.
