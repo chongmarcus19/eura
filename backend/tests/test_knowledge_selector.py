@@ -168,11 +168,17 @@ def test_allowed_actionability_per_moment():
     # style question resolved to `general` (all five levels) before that. Without it,
     # making the branch reachable would newly hard-filter concrete fix-it entries off the
     # turns where someone is asking how something works.
+    # mirror_fix and shopping are both in the style_exploration set on purpose. The branch
+    # only became reachable once `intent` was threaded to _derive_coaching_moment, and
+    # before that every style question resolved to `general` (all five levels). Anything
+    # omitted here is therefore not filtered but deleted from turns that used to see it —
+    # which is what cost 24 corpus entries their reachability when `shopping` was missed.
     assert sel._allowed_actionability_levels("style_exploration") == {
         "education",
         "cultural_context",
         "planning",
         "mirror_fix",
+        "shopping",
     }
     # cultural_context added to the shopping allowlist intentionally: brand/positioning
     # context ("is X played out?") is useful mid-purchase, not just during style exploration.
@@ -1020,3 +1026,56 @@ def test_coverage_score_is_a_fraction_of_the_query():
     ctx = {"transcript": "is workwear a costume", "intent": "fashion_question", "current_state": "idle"}
     select_knowledge(ctx, entries=[partial], min_relevance=0.0, context_min_coverage=0.0)
     assert 0.0 < partial["coverage_score"] <= 1.0
+
+
+# ---------------------------------------------------------------------------
+# style_exploration must not delete entry classes that `general` used to allow
+# ---------------------------------------------------------------------------
+
+
+def test_shopping_entry_surfaces_on_a_style_exploration_query():
+    """A shopping-tagged entry must be reachable on a style question.
+
+    style_exploration only became reachable when `intent` was threaded to
+    _derive_coaching_moment; before that every style question fell through to `general`,
+    which allows all five actionability levels. So any level this branch omits is not
+    filtered — it is newly deleted from turns that previously saw it. That cost 24 corpus
+    entries their reachability, and made "why is my cashmere sweater pilling" answer from
+    a laundry entry because the dedicated cashmere entry scored 0.000.
+    """
+    entry = _entry(
+        rule="cashmere_pilling_drivers",
+        type="context",
+        insight="Cashmere pills where staple length is short.",
+        surfaces_when=["cashmere pilling", "why does cashmere pill", "cashmere quality"],
+        actionability_level="shopping",
+    )
+    ctx = {
+        "transcript": "why is my cashmere pilling",
+        "intent": "fashion_question",  # -> style_exploration
+        "current_state": "idle",
+    }
+    assert sel._derive_coaching_moment(ctx) == "style_exploration"
+    selected = select_knowledge(ctx, entries=[entry], min_relevance=0.0, context_min_coverage=0.0)
+    assert [e["rule"] for e in selected] == ["cashmere_pilling_drivers"], (
+        "a shopping-tagged entry must reach a style question; excluding it deletes "
+        "buying knowledge from the turns that ask for it"
+    )
+
+
+def test_style_exploration_allows_every_level_general_allows():
+    """The invariant behind the bug, asserted directly rather than as a literal set.
+
+    `general` is the pre-threading behaviour. style_exploration exists to add a domain
+    boost, not to remove entry classes, so it must not be a strict subset of what turns
+    could previously reach. Written as a comparison so that adding a sixth actionability
+    level cannot reintroduce the same gap silently.
+    """
+    general = sel._allowed_actionability_levels("general")
+    style = sel._allowed_actionability_levels("style_exploration")
+    missing = general - style
+    assert not missing, (
+        f"style_exploration drops {sorted(missing)} that `general` allows. Every turn that "
+        f"resolves here used to resolve to `general`, so these entries are not filtered — "
+        f"they are deleted from turns that previously saw them."
+    )

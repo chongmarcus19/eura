@@ -409,15 +409,28 @@ def _allowed_actionability_levels(coaching_moment: str) -> set[str]:
     if coaching_moment == "outfit_check":
         return {"mirror_fix", "planning"}
     if coaching_moment == "style_exploration":
-        # `mirror_fix` added when `intent` was first threaded through to
-        # `_derive_coaching_moment`. Until then this branch was unreachable in production,
-        # so every style question resolved to `general` — which allows all five levels.
-        # Making the branch reachable therefore ACTIVATES a hard filter that had never
-        # run, and without mirror_fix here the fix would silently drop concrete
-        # this-is-how-you-fix-it entries off exactly the turns where someone is asking how
-        # something works. The point of threading intent is to turn the domain boost on,
-        # not to narrow what she can reach for.
-        return {"education", "cultural_context", "planning", "mirror_fix"}
+        # This branch was unreachable in production until `intent` was threaded through to
+        # `_derive_coaching_moment`; every style question resolved to `general`, which
+        # allows all five levels. Making it reachable therefore ACTIVATED a hard filter
+        # that had never run, and anything this set omits is not "filtered" so much as
+        # newly deleted from turns that used to see it.
+        #
+        # `mirror_fix` was added with the threading itself, to keep concrete
+        # this-is-how-you-fix-it entries reachable on turns where someone is asking how
+        # something works. `shopping` is here for the same reason and was missed then —
+        # a 2026-08-17 measurement found 24 corpus entries carrying it, 15 of them
+        # predating the threading, every one silently unreachable on style questions.
+        # The damage was specific: "why is my cashmere sweater pilling" scored the
+        # dedicated cashmere-pilling entry at 0.000 and answered from a laundry-detergent
+        # entry instead.
+        #
+        # There is no reading where excluding it helps. "What fabric should I look for" is
+        # a style question with a shopping actionability; the two are one turn, not two.
+        # With both restored this set is permissive like `general`, which is exactly the
+        # behaviour that existed before the threading and the behaviour the corpus was
+        # authored and validated against. The value of the moment is the 1.5x domain
+        # boost, not the filter.
+        return {"education", "cultural_context", "planning", "mirror_fix", "shopping"}
     if coaching_moment == "shopping":
         return {"shopping", "mirror_fix", "cultural_context"}
     # general
