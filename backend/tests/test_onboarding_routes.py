@@ -542,6 +542,31 @@ def test_how_the_answer_arrived_is_recorded(client, fake_store):
     assert modes == ["voice", "text", None], "a skip is not a spoken answer"
 
 
+def test_a_blank_text_field_alongside_audio_is_an_unused_field_not_an_answer(client):
+    """A browser building one FormData per turn appends transcript_text="" on the
+    SPOKEN turns too. Reading that as "they typed something" would 400 every voice
+    turn with AMBIGUOUS_ANSWER — a client-integration failure that reads like a
+    server bug."""
+    run_id, _ = _start(client)
+    with _stub_transcription(), _stub_extractor():
+        response = client.post(
+            "/onboarding/turn",
+            data={
+                "run_id": run_id,
+                "prompt_id": "intro_who",
+                "sequence_num": 0,
+                "action": "answer",
+                "transcript_text": "",
+            },
+            files={"audio": ("answer.m4a", b"fake-audio", "audio/m4a")},
+        )
+
+    assert response.status_code == 200
+    body = response.json()["data"]
+    assert body["input_mode"] == "voice"
+    assert body["transcript"] == GOOD_ANSWER
+
+
 def test_sending_both_audio_and_text_is_refused(client):
     """Ambiguous input is a client bug. Picking one for them hides it until
     somebody wonders why half their answers went missing."""

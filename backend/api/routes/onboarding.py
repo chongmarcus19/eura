@@ -359,16 +359,20 @@ async def post_turn(
     if action == _ACTION_SKIP:
         raw_status = store.TRANSCRIPT_SKIPPED
         duration_ms = None
-    elif transcript_text is not None:
-        # Typed. Rejected rather than silently preferred when audio is ALSO
-        # present: ambiguous input is a client bug, and picking one for them hides
-        # it until someone wonders why half their answers went missing.
-        if audio is not None:
-            raise _error(
-                "AMBIGUOUS_ANSWER",
-                "Send either audio or transcript_text, not both",
-                status.HTTP_400_BAD_REQUEST,
-            )
+    elif transcript_text is not None and audio is None:
+        # Typed. Two blank cases that look alike and are not:
+        #
+        #   audio + blank text  — a browser building one FormData per turn will
+        #     `append("transcript_text", "")` on the SPOKEN turns too. That is not
+        #     a typed answer, it is an unused field, and reading it as one would
+        #     400 every voice turn with AMBIGUOUS_ANSWER — a client-integration
+        #     failure that reads like a server bug. Handled by the branch order:
+        #     with audio present we never get here.
+        #
+        #   no audio + blank text — the user submitted an empty answer. That IS a
+        #     typed turn; it classifies `empty` below and earns a re-ask, exactly
+        #     as silence does. Answering it with "no audio uploaded" would be a
+        #     confusing lie to a text client.
         if len(transcript_text) > MAX_TRANSCRIPT_CHARS:
             raise _error("ANSWER_TOO_LONG", "Typed answer too long", status.HTTP_413_CONTENT_TOO_LARGE)
         transcript = transcript_text.strip()
@@ -379,6 +383,16 @@ async def post_turn(
     else:
         if audio is None:
             raise _error("AUDIO_UNSUPPORTED", "No audio uploaded", status.HTTP_400_BAD_REQUEST)
+        # Audio AND a real typed answer is a client bug. Rejected rather than
+        # silently preferring one, because picking for them hides it until someone
+        # wonders why half their answers went missing. A BLANK text field alongside
+        # audio is not this case — see the branch above.
+        if (transcript_text or "").strip():
+            raise _error(
+                "AMBIGUOUS_ANSWER",
+                "Send either audio or transcript_text, not both",
+                status.HTTP_400_BAD_REQUEST,
+            )
         filename = audio.filename or "answer.m4a"
         if not filename.lower().endswith(_ALLOWED_AUDIO_SUFFIXES):
             raise _error(

@@ -171,3 +171,21 @@ async def test_empty_bytes_short_circuit():
     result = await transcribe_answer(b"", duration_ms=9000, client=client)
     assert result.status == "empty"
     assert client.audio.transcriptions.calls == []
+
+
+def test_a_short_typed_answer_is_taken_at_face_value():
+    """The length floor on the SPOKEN path catches lone tokens Whisper invents on
+    silence. Someone who TYPED "no" chose those two characters — re-asking them
+    would contradict the aspiration extractor's own rule that naming nobody is a
+    real answer."""
+    from services.onboarding.voice.transcribe import classify_typed_answer
+
+    for typed in ("no", "No.", "n/a", "nope", "not really"):
+        assert classify_typed_answer(typed) == "ok", f"{typed!r} is a deliberate answer"
+
+
+def test_a_blank_typed_answer_is_still_empty():
+    from services.onboarding.voice.transcribe import classify_typed_answer
+
+    for blank in ("", "   ", "\n", "..."):
+        assert classify_typed_answer(blank) == "empty"

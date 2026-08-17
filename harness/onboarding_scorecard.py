@@ -57,7 +57,12 @@ def _mentions(haystack: Any, needle: str) -> bool:
     if isinstance(haystack, (list, tuple)):
         return any(_mentions(v, needle) for v in haystack)
     hay = _norm(haystack)
-    return bool(hay) and (target in hay or hay in target)
+    # ONE direction only: does the stored value contain what we were looking for?
+    # The reverse ("wear" stored, "streetwear" expected) counts a fragment as a
+    # hit, and a scorecard that over-reports is worse than one that under-reports
+    # — an inflated score hides the fix that's needed, while a false miss only
+    # costs someone ten seconds reading the value next to it.
+    return bool(hay) and target in hay
 
 
 @dataclass

@@ -116,9 +116,13 @@ def classify_typed_answer(text: str | None) -> str:
     """
     if not text:
         return TRANSCRIPT_EMPTY
-    stripped = text.strip()
-    if len(stripped.strip(".!?,;: ")) < _MIN_TRANSCRIPT_CHARS:
+    stripped = _normalize(text)
+    if not stripped:
         return TRANSCRIPT_EMPTY
+    # No length floor. The floor on the SPOKEN path exists to catch lone artefact
+    # tokens Whisper invents; someone who typed "no" chose those two characters,
+    # and re-asking them would contradict the `aspiration` extractor's own rule
+    # that naming nobody is a real answer.
     return TRANSCRIPT_OK
 
 

@@ -309,6 +309,42 @@ async def test_a_finished_conversation_becomes_what_eura_knows(db_user):
 
 
 @pytest.mark.asyncio
+async def test_colours_he_wears_and_colours_he_avoids_both_survive_the_write(db_user):
+    """Both lanes live under `color_preferences`, and writing a positive colour
+    triggers upsert_taste_extraction's UN-LEARN path, which prunes dislikes
+    matching the incoming positives. Worth proving on the real writer that an
+    unrelated avoid isn't collateral damage — the pure builder test can't see it."""
+    db, user_id = db_user
+    run_id = _run_a_full_conversation(user_id)
+
+    await finalize_run(run_id, user_id)
+
+    colour = (db.get_user_style_preferences(user_id) or {}).get("color_preferences") or {}
+    assert "navy" in colour.get("gravitates_toward", [])
+    assert "grey" in colour.get("gravitates_toward", [])
+    assert "yellow" in colour.get("avoids", []), "an unrelated avoid must survive the un-learn prune"
+
+
+@pytest.mark.asyncio
+async def test_the_mix_of_voice_and_typed_answers_is_recorded(db_user):
+    """A mostly-typed run is a different signal from a spoken one, and a mix
+    nobody wrote down is a mix nobody can account for later."""
+    _, user_id = db_user
+    run, _ = store.start_or_resume_run(user_id, PROMPT_SET_V, MANIFEST_V)
+    modes = [store.INPUT_VOICE, store.INPUT_TEXT, store.INPUT_TEXT]
+    for seq, (prompt_id, payload) in enumerate(list(FULL_ANSWERS.items())[:3]):
+        turn, _ = store.record_turn(run.run_id, user_id, seq, prompt_id, 1, f"answer {seq}", "ok", None, modes[seq])
+        store.set_extraction(turn.id, payload, store.EXTRACTION_OK, 0.8)
+    for seq, prompt_id in enumerate(list(FULL_ANSWERS)[3:], start=3):
+        store.record_turn(run.run_id, user_id, seq, prompt_id, 1, None, "skipped", None, None)
+    store.mark_awaiting_finalize(run.run_id, user_id)
+
+    summary = await finalize_run(run.run_id, user_id)
+
+    assert summary["input_modes"] == {"voice": 1, "text": 2}, "skips contribute no mode"
+
+
+@pytest.mark.asyncio
 async def test_onboarding_writes_no_distilled_session_row(db_user):
     """THE GUARD (board #138 Q1). The coaching formation window is
     `1 <= count_distilled_sessions <= 3` and it counts ROWS. A row written here

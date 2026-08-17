@@ -19,6 +19,7 @@ and everyone else gets the new voice, with no cache invalidation anywhere.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 from typing import Any
 
@@ -39,6 +40,25 @@ AUDIO_BASE_URL = os.getenv("ONBOARDING_AUDIO_BASE_URL", "").rstrip("/")
 AUDIO_PREFIX = f"onboarding/audio/v{PROMPT_SET_VERSION}"
 
 
+logger = logging.getLogger(__name__)
+
+_warned_no_base_url = False
+
+
+def _warn_no_base_url_once() -> None:
+    """Say it once, loudly. Serving relative keys is correct locally and silently
+    broken in prod — the client gets something that isn't a URL, plays nothing,
+    and the failure surfaces as "the audio doesn't work" with nothing in the logs
+    pointing at a missing environment variable."""
+    global _warned_no_base_url
+    if not _warned_no_base_url:
+        _warned_no_base_url = True
+        logger.warning(
+            "[ONB] ONBOARDING_AUDIO_BASE_URL is not set — serving relative audio keys. "
+            "Expected locally; in a deployed environment nothing will play."
+        )
+
+
 def reask_audio_key() -> str:
     """The apology clip, content-addressed the same way the questions are."""
     from services.hume.octave import EURA_VOICE_ID
@@ -55,6 +75,7 @@ def audio_url(audio_key: str) -> str:
     the base URL is playback, which is the client's problem, not the server's.
     """
     if not AUDIO_BASE_URL:
+        _warn_no_base_url_once()
         return f"{AUDIO_PREFIX}/{audio_key}"
     return f"{AUDIO_BASE_URL}/{AUDIO_PREFIX}/{audio_key}"
 

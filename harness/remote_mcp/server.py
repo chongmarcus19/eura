@@ -171,6 +171,10 @@ def run_onboarding(persona: str = "smoke_jordan", runs: int = 1, keep_up: bool =
                 "status": vllm,
                 "boot": boot,
             }
+        # Bounded: `runs` is a number a human types, the box is billed by the hour,
+        # and the loop is detached — a slipped zero would not be noticed until the
+        # invoice. 25 is well past any batch worth reading by hand.
+        runs = max(1, min(int(runs), 25))
         result = ssh_runner.trigger_onboarding(cfg, host, persona, runs=runs, keep_up=keep_up, ref=ref)
         result["vllm"] = vllm
         if boot.get("action") == "started":

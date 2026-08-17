@@ -494,3 +494,20 @@ def test_onboarding_writes_no_distilled_session_row(db_user):
     store.complete_run(run.run_id, user_id, {"ok": True})
 
     assert db.count_distilled_sessions(user_id) == 0
+
+
+def test_how_the_answer_arrived_round_trips_through_the_column(db_user):
+    """The in-memory fake in the route tests cannot prove this: `input_mode` was
+    added to an INSERT whose column list and value tuple have to stay in step, and
+    a mis-ordered pair writes a plausible-looking wrong value rather than failing."""
+    _, user_id = db_user
+    run, _ = store.start_or_resume_run(user_id, PROMPT_SET_V, MANIFEST_V)
+
+    store.record_turn(run.run_id, user_id, 0, "intro_who", 1, "spoken", "ok", 9000, store.INPUT_VOICE)
+    store.record_turn(run.run_id, user_id, 1, "style_now", 1, "typed", "ok", None, store.INPUT_TEXT)
+    store.record_turn(run.run_id, user_id, 2, "best_outfit", 1, None, "skipped", None, None)
+
+    turns = store.list_turns(run.run_id)
+    assert [t.input_mode for t in turns] == ["voice", "text", None], "a skip is not a spoken answer"
+    assert [t.transcript for t in turns] == ["spoken", "typed", None]
+    assert turns[0].audio_duration_ms == 9000, "values are still aligned with their columns"
