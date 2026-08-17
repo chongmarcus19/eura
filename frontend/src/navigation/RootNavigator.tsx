@@ -1,16 +1,16 @@
-import React, { useState, useEffect, createContext, useContext, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import { SidebarContext } from "../contexts/SidebarContext";
-import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import {
+  createMaterialTopTabNavigator,
+  type MaterialTopTabBarProps,
+} from "@react-navigation/material-top-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
-import { useNavigation } from "@react-navigation/native";
-import { View, ActivityIndicator } from "react-native";
-import { GestureDetector, Gesture } from "react-native-gesture-handler";
-import { runOnJS } from "react-native-reanimated";
+import { View, ActivityIndicator, TouchableOpacity } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Sparkles, ShoppingBag, User } from "lucide-react-native";
 import type { MainTabParamList, RootStackParamList } from "../types/navigation";
 import { useTheme } from "../theme/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
-import { Sidebar } from "../components/Sidebar";
 import { prefetchFeed } from "../services/api/mart.service";
 
 // Import screens
@@ -23,147 +23,111 @@ import {
   ColorPaletteScreen,
 } from "../screens";
 
-const Tab = createBottomTabNavigator<MainTabParamList>();
+const Tab = createMaterialTopTabNavigator<MainTabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-// Wrapper to provide navigation after Tab.Navigator mounts
-function TabsWrapper({ children }: { children: React.ReactNode }) {
-  const navigation = useNavigation();
-  const { setNavigationRef } = useContext(InternalContext);
-
-  useEffect(() => {
-    setNavigationRef(navigation);
-  }, [navigation, setNavigationRef]);
-
-  return <>{children}</>;
-}
-
-// Internal context to pass navigation ref
-const InternalContext = createContext<{ navigationRef: any; setNavigationRef: (nav: any) => void }>(
-  {
-    navigationRef: null,
-    setNavigationRef: () => {},
-  },
-);
-
-function MainNavigator() {
-  const [sidebarVisible, setSidebarVisible] = useState(false);
-  const [activeScreen, setActiveScreen] = useState("Live");
-  const [navigationRef, setNavigationRef] = useState<any>(null);
-  const [martGap, setMartGap] = useState<{ label: string; examples: string } | null>(null);
-
-  const handleNavigate = (view: string, params?: any) => {
-    setActiveScreen(view);
-    if (navigationRef) {
-      navigationRef.navigate(view, params);
-    }
-  };
-
-  useEffect(() => {}, [sidebarVisible]);
-
-  // Track if gesture started from edge
-  const swipeStartX = useRef(0);
-
-  // Edge swipe gesture from left to open sidebar (ChatGPT-style)
-  const edgeSwipe = Gesture.Pan()
-    .activeOffsetX(15) // Start recognizing after 15px horizontal movement to the right
-    .failOffsetX(-5) // Fail if swiping left
-    .failOffsetY([-20, 20]) // Fail if significant vertical movement (scrolling)
-    .onBegin((event) => {
-      // Capture the START position when gesture begins
-      swipeStartX.current = event.x;
-      if (event.x < 30) {
-      }
-    })
-    .onUpdate((event) => {
-      // Only process if started from edge and swiping right
-      if (swipeStartX.current < 30 && event.translationX > 15 && event.translationX < 300) {
-      }
-    })
-    .onEnd((event) => {
-      // Open sidebar if:
-      // 1. Started from left edge (x < 30)
-      // 2. Swiped right at least 80px OR had high velocity (>=500)
-      const startedFromEdge = swipeStartX.current < 30;
-      const sufficientDistance = event.translationX >= 80;
-      const sufficientVelocity = event.velocityX >= 500;
-
-      if (startedFromEdge && (sufficientDistance || sufficientVelocity)) {
-        runOnJS(setSidebarVisible)(true);
-      }
-    });
+function IconTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) {
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
 
   return (
-    <InternalContext.Provider value={{ navigationRef, setNavigationRef }}>
-      <SidebarContext.Provider
-        value={{
-          sidebarVisible,
-          setSidebarVisible,
-          activeScreen,
-          setActiveScreen,
-          navigation: { navigate: handleNavigate },
-          martGap,
-          setMartGap,
-        }}
-      >
-        <GestureDetector gesture={edgeSwipe}>
-          <View style={{ flex: 1 }}>
-            <Tab.Navigator
-              screenOptions={{
-                headerShown: false,
-                tabBarStyle: {
-                  display: "none",
-                },
-              }}
-            >
-              <Tab.Screen
-                name="Live"
-                options={{
-                  tabBarIcon: ({ color, size }) => <Sparkles color={color} size={size} />,
-                }}
-              >
-                {() => (
-                  <TabsWrapper>
-                    <LiveScreen />
-                  </TabsWrapper>
-                )}
-              </Tab.Screen>
-              <Tab.Screen
-                name="Mart"
-                options={{
-                  title: "Eura Mart",
-                  tabBarIcon: ({ color, size }) => <ShoppingBag color={color} size={size} />,
-                }}
-              >
-                {() => (
-                  <TabsWrapper>
-                    <MartScreen />
-                  </TabsWrapper>
-                )}
-              </Tab.Screen>
-              <Tab.Screen
-                name="Profile"
-                options={{
-                  tabBarIcon: ({ color, size }) => <User color={color} size={size} />,
-                }}
-              >
-                {() => (
-                  <TabsWrapper>
-                    <ProfileScreen />
-                  </TabsWrapper>
-                )}
-              </Tab.Screen>
-            </Tab.Navigator>
-            <Sidebar
-              visible={sidebarVisible}
-              onClose={() => setSidebarVisible(false)}
-              activeView={activeScreen}
-              onNavigate={handleNavigate}
-            />
-          </View>
-        </GestureDetector>
-      </SidebarContext.Provider>
-    </InternalContext.Provider>
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-around",
+        height: 56 + insets.bottom,
+        paddingTop: 6,
+        paddingBottom: Math.max(insets.bottom - 8, 12),
+        backgroundColor: colors.background,
+        borderTopColor: colors.border,
+        borderTopWidth: 1,
+      }}
+    >
+      {state.routes.map((route, index) => {
+        const focused = state.index === index;
+        const options = descriptors[route.key].options;
+        const Icon = route.name === "Live" ? Sparkles : route.name === "Mart" ? ShoppingBag : User;
+        const color = focused ? colors.primary : colors.mutedForeground;
+
+        const onPress = () => {
+          const event = navigation.emit({
+            type: "tabPress",
+            target: route.key,
+            canPreventDefault: true,
+          });
+          if (!focused && !event.defaultPrevented) navigation.navigate(route.name);
+        };
+
+        return (
+          <TouchableOpacity
+            key={route.key}
+            onPress={onPress}
+            onLongPress={() => navigation.emit({ type: "tabLongPress", target: route.key })}
+            accessibilityRole="button"
+            accessibilityLabel={options.tabBarAccessibilityLabel ?? options.title ?? route.name}
+            accessibilityState={{ selected: focused }}
+            style={{ flex: 1, alignItems: "center", justifyContent: "center", height: 44 }}
+          >
+            <Icon color={color} size={26} strokeWidth={focused ? 2.5 : 2.25} />
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+function MainNavigator() {
+  const [activeScreen, setActiveScreen] = useState("Live");
+  const [martGap, setMartGap] = useState<{ label: string; examples: string } | null>(null);
+
+  return (
+    <SidebarContext.Provider
+      value={{
+        // Retained temporarily for Mart's contextual shopping handoff. Navigation now lives in
+        // the visible tab bar rather than the sidebar.
+        sidebarVisible: false,
+        setSidebarVisible: () => {},
+        activeScreen,
+        setActiveScreen,
+        navigation: { navigate: () => {} },
+        martGap,
+        setMartGap,
+      }}
+    >
+      <View style={{ flex: 1 }}>
+        <Tab.Navigator
+          initialRouteName="Live"
+          tabBarPosition="bottom"
+          tabBar={(props) => <IconTabBar {...props} />}
+          screenOptions={({ route }) => ({
+            headerShown: false,
+            tabBarAccessibilityLabel: route.name === "Live" ? "Eura" : route.name,
+            swipeEnabled: true,
+            animationEnabled: true,
+            lazy: true,
+          })}
+        >
+          <Tab.Screen
+            name="Profile"
+            listeners={{ focus: () => setActiveScreen("Profile") }}
+            component={ProfileScreen}
+          />
+          <Tab.Screen
+            name="Live"
+            options={{ title: "Eura" }}
+            listeners={{ focus: () => setActiveScreen("Live") }}
+            component={LiveScreen}
+          />
+          <Tab.Screen
+            name="Mart"
+            options={{ title: "Eura Mart" }}
+            listeners={{ focus: () => setActiveScreen("Mart") }}
+            component={MartScreen}
+          />
+        </Tab.Navigator>
+      </View>
+    </SidebarContext.Provider>
   );
 }
 

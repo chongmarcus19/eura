@@ -15,24 +15,11 @@ import {
   Linking,
 } from "react-native";
 import { Image } from "expo-image";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Camera } from "expo-camera";
-import {
-  Menu,
-  Mic,
-  MicOff,
-  RotateCcw,
-  MessageCircle,
-  Camera as CameraIcon,
-} from "lucide-react-native";
-import Animated, {
-  FadeIn,
-  FadeOut,
-  SlideInDown,
-  SlideOutDown,
-  runOnJS,
-} from "react-native-reanimated";
-import { GestureDetector, Gesture } from "react-native-gesture-handler";
+import { Mic, MicOff, RotateCcw, MessageCircle, Camera as CameraIcon } from "lucide-react-native";
+import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from "react-native-reanimated";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useRoute } from "@react-navigation/native";
 import { format } from "date-fns";
 import { FeatureFlags } from "../config/featureFlags";
@@ -76,9 +63,8 @@ const SHOW_EURA_PROMPT = "Here — take a look at this.";
 export function LiveScreen() {
   const { colors, colorScheme } = useTheme();
   const { width: screenWidth } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
   const sidebarContext = useSidebar();
-  const { setSidebarVisible, setActiveScreen } = sidebarContext;
+  const { setActiveScreen } = sidebarContext;
   const [showGreeting, setShowGreeting] = useState(false);
 
   // Bridge: extract nav params
@@ -446,22 +432,6 @@ export function LiveScreen() {
     setInteractionMode("voice");
   }, []);
 
-  const modeSwipeGesture = Gesture.Pan()
-    .activeOffsetX([-40, 40])
-    .failOffsetY([-20, 20])
-    .onEnd((event) => {
-      if (
-        event.translationX < -80 &&
-        Math.abs(event.translationX) > Math.abs(event.translationY) * 2
-      )
-        runOnJS(switchToTextMode)();
-      else if (
-        event.translationX > 80 &&
-        Math.abs(event.translationX) > Math.abs(event.translationY) * 2
-      )
-        runOnJS(switchToVoiceMode)();
-    });
-
   // --- Text mode chat handlers ---
   const handleChatSend = useCallback(async () => {
     const text = chatInputText.trim();
@@ -547,47 +517,20 @@ export function LiveScreen() {
       <View
         style={{
           flex: 1,
-          backgroundColor: interactionMode === "text" ? colors.background : "#1C1C20",
+          backgroundColor: colors.background,
         }}
       >
         {/* Voice mode has no camera preview — Eura is blind until she's invited to look. */}
 
-        <GestureDetector gesture={modeSwipeGesture}>
+        <GestureDetector gesture={Gesture.Native()}>
           <SafeAreaView
+            edges={["top"]}
             className="flex-1"
             pointerEvents={interactionMode === "text" ? "auto" : "box-none"}
             style={{
-              backgroundColor: interactionMode === "text" ? colors.background : "transparent",
+              backgroundColor: colors.background,
             }}
           >
-            {/* Nav buttons */}
-            {!isBridgeActive && (
-              <View
-                style={{ position: "absolute", top: 60, left: 16, zIndex: 9999 }}
-                pointerEvents="box-none"
-              >
-                <TouchableOpacity
-                  style={{
-                    width: 48,
-                    height: 48,
-                    borderRadius: 24,
-                    backgroundColor:
-                      interactionMode === "text" ? colors.secondary : "rgba(13, 13, 15, 0.4)",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                  onPress={() => setSidebarVisible(true)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open navigation menu"
-                >
-                  <Menu
-                    color={interactionMode === "text" ? colors.foreground : "#F7F6F3"}
-                    size={24}
-                  />
-                </TouchableOpacity>
-              </View>
-            )}
-
             {/* Mode Toggle — Voice / Text + Auto lightning (top right) */}
             {!isBridgeActive && (
               <View
@@ -627,23 +570,18 @@ export function LiveScreen() {
                       width: 40,
                       height: 40,
                       borderRadius: 20,
-                      backgroundColor:
-                        interactionMode === "text" ? colors.secondary : "rgba(13, 13, 15, 0.4)",
+                      backgroundColor: colors.secondary,
                       alignItems: "center",
                       justifyContent: "center",
                     }}
                   >
-                    <RotateCcw
-                      color={interactionMode === "text" ? colors.foreground : "#F7F6F3"}
-                      size={18}
-                    />
+                    <RotateCcw color={colors.foreground} size={18} />
                   </TouchableOpacity>
                 )}
                 <View
                   style={{
                     flexDirection: "row",
-                    backgroundColor:
-                      interactionMode === "text" ? colors.secondary : "rgba(13, 13, 15, 0.4)",
+                    backgroundColor: colors.secondary,
                     borderRadius: 20,
                     padding: 2,
                   }}
@@ -661,9 +599,7 @@ export function LiveScreen() {
                     accessibilityLabel="Voice mode"
                     accessibilityState={{ selected: interactionMode === "voice" }}
                   >
-                    <VoiceWaveIcon
-                      color={interactionMode === "text" ? colors.foreground : "#F7F6F3"}
-                    />
+                    <VoiceWaveIcon color={colors.foreground} />
                   </TouchableOpacity>
                   <TouchableOpacity
                     onPress={switchToTextMode}
@@ -678,10 +614,7 @@ export function LiveScreen() {
                     accessibilityLabel="Text mode"
                     accessibilityState={{ selected: interactionMode === "text" }}
                   >
-                    <MessageCircle
-                      size={18}
-                      color={interactionMode === "text" ? colors.foreground : "#F7F6F3"}
-                    />
+                    <MessageCircle size={18} color={colors.foreground} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -690,7 +623,7 @@ export function LiveScreen() {
             {/* ===== TEXT MODE UI ===== */}
             {interactionMode === "text" && (
               <View style={{ flex: 1, backgroundColor: colors.background }}>
-                <View style={{ height: 110, backgroundColor: colors.background }} />
+                <View style={{ height: 62, backgroundColor: colors.background }} />
                 {conversationError && (
                   <TouchableOpacity
                     onPress={clearConversationError}
@@ -746,7 +679,7 @@ export function LiveScreen() {
                     attachment={chatAttachment}
                     onRemoveAttachment={() => setChatAttachment(null)}
                     isSending={isChatSending}
-                    bottomInset={insets.bottom}
+                    bottomInset={0}
                     onFocusInput={() => scrollChatToBottom(false)}
                   />
                 </KeyboardAvoidingView>
@@ -980,18 +913,29 @@ export function LiveScreen() {
             {/* Bottom Controls — voice mode only */}
             {interactionMode === "voice" && (
               <View className="absolute bottom-0 left-0 right-0 pb-12 pt-24 z-10">
-                <LinearGradient
-                  colors={["rgba(13, 13, 15, 0)", "rgba(13, 13, 15, 0.8)"]}
-                  style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-                />
+                {colorScheme === "dark" && (
+                  <LinearGradient
+                    colors={["transparent", "rgba(13, 13, 15, 0.84)"]}
+                    style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+                  />
+                )}
                 {connectionStatus === "connecting" && (
                   <View className="items-center mb-4">
                     <ActivityIndicator color="#A2A7F2" />
-                    <Text className="text-[#E6E5E1]/70 mt-2">Connecting to Eura...</Text>
+                    <Text style={{ color: colors.mutedForeground, marginTop: 8 }}>
+                      Connecting to Eura...
+                    </Text>
                   </View>
                 )}
                 {connectionStatus === "disconnected" && !isSessionActive && !showGreeting && (
-                  <Text className="text-center text-[#E6E5E1]/70 mb-6 px-6">
+                  <Text
+                    style={{
+                      color: colors.mutedForeground,
+                      textAlign: "center",
+                      marginBottom: 24,
+                      paddingHorizontal: 24,
+                    }}
+                  >
                     Tap the orb to connect with Eura
                   </Text>
                 )}
@@ -1001,7 +945,15 @@ export function LiveScreen() {
                     act on. Suspended-because-away resumes itself the moment they're back, and
                     would otherwise flash this copy for a frame on the way in. */}
                 {isVoiceSuspended && !isAudioEnabled && !showGreeting && (
-                  <Text className="text-center text-[#E6E5E1]/50 mb-6 px-6">
+                  <Text
+                    style={{
+                      color: colors.mutedForeground,
+                      opacity: 0.7,
+                      textAlign: "center",
+                      marginBottom: 24,
+                      paddingHorizontal: 24,
+                    }}
+                  >
                     Mic off — unmute and she picks up where you left off
                   </Text>
                 )}
@@ -1012,12 +964,22 @@ export function LiveScreen() {
                       style={{ backgroundColor: withAlpha(colors.primary, 0.25) }}
                     >
                       <ActivityIndicator color="#A2A7F2" size="small" />
-                      <Text className="text-[#F7F6F3] text-sm">Eura's looking...</Text>
+                      <Text style={{ color: colors.foreground, fontSize: 14 }}>
+                        Eura's looking...
+                      </Text>
                     </View>
                   </Animated.View>
                 )}
                 {connectionStatus === "connected" && !isShowingEura && (
-                  <Text className="text-center text-[#E6E5E1]/50 mb-4 px-6">
+                  <Text
+                    style={{
+                      color: colors.mutedForeground,
+                      opacity: 0.7,
+                      textAlign: "center",
+                      marginBottom: 16,
+                      paddingHorizontal: 24,
+                    }}
+                  >
                     {agentState === "listening"
                       ? "I'm listening..."
                       : agentState === "thinking"
@@ -1044,7 +1006,7 @@ export function LiveScreen() {
                         height: 48,
                         borderRadius: 24,
                         backgroundColor: isAudioEnabled
-                          ? "rgba(255, 255, 255, 0.15)"
+                          ? withAlpha(colors.foreground, 0.15)
                           : "rgba(239, 68, 68, 0.25)",
                         alignItems: "center",
                         justifyContent: "center",
@@ -1053,7 +1015,7 @@ export function LiveScreen() {
                       accessibilityLabel={isAudioEnabled ? "Mute microphone" : "Unmute microphone"}
                     >
                       {isAudioEnabled ? (
-                        <Mic color="#F7F6F3" size={22} />
+                        <Mic color={colors.foreground} size={22} />
                       ) : (
                         <MicOff color="#EF4444" size={22} />
                       )}
@@ -1076,7 +1038,7 @@ export function LiveScreen() {
                         width: 48,
                         height: 48,
                         borderRadius: 24,
-                        backgroundColor: "rgba(255, 255, 255, 0.15)",
+                        backgroundColor: withAlpha(colors.foreground, 0.15),
                         alignItems: "center",
                         justifyContent: "center",
                       }}
@@ -1084,7 +1046,7 @@ export function LiveScreen() {
                       accessibilityLabel="Show Eura something"
                       accessibilityHint="Opens the camera so you can take a photo for Eura"
                     >
-                      <CameraIcon color="#F7F6F3" size={22} />
+                      <CameraIcon color={colors.foreground} size={22} />
                     </TouchableOpacity>
                   ) : (
                     <View style={{ width: 48, height: 48 }} />

@@ -16,7 +16,6 @@ import { Image } from "expo-image";
 import { MartSkeleton } from "../components/Skeleton";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  Menu,
   Filter,
   ExternalLink,
   AlertCircle,
@@ -77,7 +76,7 @@ function getDetailText(item: MartProduct): string {
 }
 
 export function MartScreen() {
-  const { setSidebarVisible, setActiveScreen, martGap, setMartGap } = useSidebar();
+  const { setActiveScreen, martGap, setMartGap } = useSidebar();
   const { colors } = useTheme();
 
   // Feed state
@@ -626,14 +625,7 @@ export function MartScreen() {
           className="px-4 py-3"
         >
           <View className="flex-row items-center justify-between">
-            <TouchableOpacity
-              onPress={() => setSidebarVisible(true)}
-              className="w-10 h-10 items-center justify-center rounded-full"
-              accessibilityRole="button"
-              accessibilityLabel="Open navigation menu"
-            >
-              <Menu color={colors.foreground} size={24} />
-            </TouchableOpacity>
+            <View className="w-10" />
             <Text
               accessibilityRole="header"
               style={{ color: colors.foreground }}

@@ -12,15 +12,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
-import {
-  Menu,
-  ChevronRight,
-  Sparkles,
-  Archive,
-  AlertCircle,
-  LogOut,
-  Palette,
-} from "lucide-react-native";
+import { ChevronRight, Sparkles, Archive, AlertCircle, LogOut, Palette } from "lucide-react-native";
 import { Button } from "../components/ui/Button";
 import { Switch } from "../components/ui/Switch";
 import { useTheme } from "../theme/ThemeContext";
@@ -36,7 +28,7 @@ import { FeatureFlags } from "../config/featureFlags";
 
 export function ProfileScreen() {
   const { toggleTheme, colorScheme, colors } = useTheme();
-  const { setSidebarVisible, setActiveScreen } = useSidebar();
+  const { setActiveScreen } = useSidebar();
   const { user, isLoading: authLoading, logout, refreshUser } = useAuth();
   const navigation = useNavigation<any>();
   const [notifications, setNotifications] = useState(true);
@@ -258,14 +250,7 @@ export function ProfileScreen() {
           className="px-4 py-3"
         >
           <View className="flex-row items-center justify-between">
-            <TouchableOpacity
-              onPress={() => setSidebarVisible(true)}
-              className="w-10 h-10 items-center justify-center rounded-full"
-              accessibilityRole="button"
-              accessibilityLabel="Open navigation menu"
-            >
-              <Menu color={colors.foreground} size={24} />
-            </TouchableOpacity>
+            <View className="w-10" />
             <Text
               style={{ color: colors.foreground }}
               className="text-xl font-semibold"
