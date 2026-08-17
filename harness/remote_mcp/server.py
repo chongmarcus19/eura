@@ -236,15 +236,21 @@ def get_audit_report(date: str | None = None, format: str = "html") -> str | dic
 
     Args:
         date: YYYY-MM-DD. Omit for the most recent report.
-        format: "html" returns the document, ready to render as an artifact.
-            "url" never downloads the body and returns
-            {url, drive_file_id, filename, size_bytes} — use it when the report
-            is going to be opened in a browser anyway, which is most of the time.
+        format:
+            "html" (default) the document, falling back to the pointer over 30KB.
+            "url" never downloads the body; returns {url, drive_file_id,
+                filename, size_bytes}. Cheapest — use it to say WHICH report ran.
+            "inline" the document always, whatever the size. Use this when you
+                are going to RENDER the report as an artifact for someone to
+                read, which is the only way to actually look at one.
 
-    Reports run 55-75KB for a 3-photo batch, and routing that through a chat
-    context costs ~15-18K tokens per call. Anything over 30KB therefore returns
-    the pointer even under format="html"; `url` is Drive's own webViewLink, so it
-    is directly clickable.
+    IMPORTANT — the Drive url is not viewable. Drive previews an .html file as
+    SOURCE TEXT rather than as a page, so handing someone that link shows them
+    markup. To put a report in front of a human: call format="inline", publish
+    the HTML as an artifact, and give them the artifact link instead.
+
+    Reports run 55-75KB, and routing that through a chat costs ~15-18K tokens,
+    so "url" stays the default path for merely identifying a run.
     """
     try:
         name = f"audit_{date}.html" if date else None

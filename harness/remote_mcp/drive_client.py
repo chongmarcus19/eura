@@ -135,12 +135,21 @@ def get_audit_report(filename: str | None = None, fmt: str = "html") -> str | di
     """Fetch an audit report from the 'Eura Coaching Audit' Drive folder.
 
     filename: e.g. "audit_2026-08-16.html". Omit for the newest report.
-    fmt:      "html" returns the document; "url" never downloads the body and
-              returns {url, drive_file_id, filename, size_bytes}. "html" also
-              falls back to that pointer when the report exceeds _MAX_INLINE.
+    fmt:
+      "html"   (default) the document, falling back to the pointer above
+               _MAX_INLINE — right when the reader is going to open the link.
+      "url"    never downloads the body; returns
+               {url, drive_file_id, filename, size_bytes}.
+      "inline" the document ALWAYS, whatever the size.
+
+    "inline" exists because the Drive link is not viewable. Drive previews an
+    .html file as SOURCE TEXT, not as a page, so the pointer answers "which
+    report is this" but never "what does it say". The caller that wants to
+    RENDER the report — to put it in front of someone as a page — has to hold
+    the body, and before this there was no way to ask for it.
     """
-    if fmt not in ("html", "url"):
-        raise DriveError(f"fmt must be 'html' or 'url', got {fmt!r}")
+    if fmt not in ("html", "url", "inline"):
+        raise DriveError(f"fmt must be 'html', 'url' or 'inline', got {fmt!r}")
     svc = _service()
     q = (f"name = '{AUDIT_FOLDER}' and mimeType = '{FOLDER_MIME}' and trashed = false")
     hits = svc.files().list(q=q, fields="files(id)", pageSize=1).execute().get("files", [])
@@ -174,7 +183,7 @@ def get_audit_report(filename: str | None = None, fmt: str = "html") -> str | di
     }
     if fmt == "url":
         return pointer
-    if size > _MAX_INLINE:
+    if fmt != "inline" and size > _MAX_INLINE:
         return {**pointer,
                 "note": (f"{size:,} bytes exceeds the {_MAX_INLINE:,}-byte inline limit — "
                          "returning a pointer. Pass fmt='html' on a smaller report, or open the url.")}

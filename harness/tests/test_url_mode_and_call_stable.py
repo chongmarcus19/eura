@@ -25,7 +25,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "skills" / "eura-pipeline-audit" / "scripts"))
 
-import build_report as br  # noqa: E402,I001
+import build_report as br  # noqa: E402
 from harness.remote_mcp import drive_client  # noqa: E402,I001
 
 
@@ -87,6 +87,36 @@ def test_threshold_is_below_a_real_report_size():
 def test_bad_format_is_rejected_not_silently_defaulted():
     with pytest.raises(drive_client.DriveError, match="fmt must be"):
         drive_client.get_audit_report(fmt="pdf")
+
+
+def test_inline_forces_the_body_past_the_threshold(monkeypatch):
+    """The escape hatch. Drive renders .html as SOURCE, so the pointer can say
+    which report ran but never what it says — rendering one requires the body."""
+    svc = _patch(monkeypatch, _Svc(size=74_845))
+
+    class _DL:
+        def __init__(self, buf, req):
+            self._buf = buf
+
+        def next_chunk(self):
+            self._buf.write(b"<html>the whole report</html>")
+            return None, True
+
+    monkeypatch.setitem(sys.modules, "googleapiclient.http",
+                        type(sys)("googleapiclient.http"))
+    sys.modules["googleapiclient.http"].MediaIoBaseDownload = _DL
+
+    out = drive_client.get_audit_report(fmt="inline")
+    assert isinstance(out, str), "inline must never return a pointer"
+    assert "the whole report" in out
+    assert svc.downloaded is True
+
+
+def test_inline_does_not_change_the_other_two_modes(monkeypatch):
+    """Adding an escape hatch must not move the default off the cheap path."""
+    _patch(monkeypatch, _Svc(size=74_845))
+    assert isinstance(drive_client.get_audit_report(fmt="url"), dict)
+    assert isinstance(drive_client.get_audit_report(fmt="html"), dict)
 
 
 class _Svc:
