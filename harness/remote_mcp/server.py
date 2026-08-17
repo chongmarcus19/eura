@@ -157,11 +157,20 @@ def run_onboarding(persona: str = "smoke_jordan", runs: int = 1, keep_up: bool =
         if not boot.get("ssh_ready"):
             return {"error": "EC2 did not become ready in time", "boot": boot}
         host = ec2_lifecycle.resolve_host(cfg)
-        # Onboarding is ~7 Qwen calls per run and dies instantly without the model,
-        # so wait for a real /health 200 rather than systemd's opinion of `active`.
-        ready = ssh_runner.await_vllm(cfg, host)
+        # Onboarding's user IS Qwen — seven calls per run — so this is a tool with a
+        # genuine dependency, and a run launched before the model serves is a
+        # detached failure that still writes a scorecard reading 0/13. Same reason
+        # #582 moved the gate onto run_scenario, and the same shape of answer:
+        # refuse to start rather than start and fail.
+        vllm = ssh_runner.await_vllm(cfg, host)
+        if not vllm.get("vllm_serving"):
+            return {
+                "error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — onboarding not started",
+                "status": vllm,
+                "boot": boot,
+            }
         result = ssh_runner.trigger_onboarding(cfg, host, persona, runs=runs, keep_up=keep_up)
-        result["vllm"] = ready
+        result["vllm"] = vllm
         if boot.get("action") == "started":
             result["boot"] = boot
         return result
