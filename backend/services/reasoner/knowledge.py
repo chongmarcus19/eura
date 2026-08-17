@@ -26,9 +26,9 @@ from services.fashion.knowledge_selector import (
     _corpus_idf,
     _derive_coaching_moment,
     _extract_keywords,
-    _normalize,
     _score_entry,
     _user_taste_directions,
+    resolve_occasion,
     select_knowledge,
 )
 from services.fashion.knowledge_store import get_entries
@@ -72,8 +72,16 @@ def _scope_for_entry(phase: str, entry: dict[str, Any]) -> str:
 
 
 def _score(entry: dict[str, Any], ctx: dict[str, Any], candidates: list[dict[str, Any]]) -> float:
-    """Recover the scalar relevance score for one already-selected entry."""
+    """Recover the scalar relevance score for one already-selected entry.
+
+    Resolves the occasion through the SAME helper `select_knowledge` used, against the
+    same candidate list. It has to: an occasion this scoped corpus cannot match is
+    softened to None during selection, and re-scoring here with the raw value would put
+    the occasion hard gate back in front of an entry that had already been selected —
+    reporting 0.0 for every entry fired on such a turn.
+    """
     coaching_moment = ctx.get("coaching_moment") or _derive_coaching_moment(ctx)
+    occasion, _oov = resolve_occasion(ctx.get("occasion"), candidates)
     _n, idf_map = _corpus_idf(candidates)
     val = _score_entry(
         entry=entry,
@@ -81,7 +89,7 @@ def _score(entry: dict[str, Any], ctx: dict[str, Any], candidates: list[dict[str
         allowed_act=_allowed_actionability_levels(coaching_moment),
         allowed_surfaces=_allowed_coaching_surfaces(ctx.get("current_state")),
         coaching_moment=coaching_moment,
-        occasion=_normalize(ctx.get("occasion")),
+        occasion=occasion,
         # taste directions only present for C; empty for B (diet enforced at the selector).
         user_taste_directions=_user_taste_directions(ctx.get("taste_identity")),
         current_state=ctx.get("current_state"),

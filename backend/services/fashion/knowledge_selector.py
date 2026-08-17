@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import time
 from typing import Any
 
@@ -54,7 +55,30 @@ logger = logging.getLogger(__name__)
 # entries) falls below the floor; that take is supplied by the brand_graph block
 # on known-brand queries instead. Deliberately a named, easily-tuned constant —
 # the cut/keep window is narrow on this corpus.
-_CONTEXT_COVERAGE_FLOOR: float = 1.1
+_CONTEXT_COVERAGE_FLOOR: float = 0.30
+# 2026-08-17 — RE-MEASURED, not re-tuned. `coverage_score` moved from an unbounded
+# entry-length-normalized quantity to a 0-1 fraction of the query's distinctive mass
+# (see the block in `_score_entry`), so every number in the paragraph above is on a
+# scale that no longer exists and the old 1.1 would be a total gate bypass.
+#
+# Measured on the new scale across the 12 labeled retrieval cases plus 8 bleed turns:
+#   floor 0.30 / 0.35 -> 11/12 cases, 17/28 expected entries, 3 bleed context entries
+#   floor 0.40        -> 11/12 cases, 16/28,                  2 bleed
+#   floor 0.55+       ->  9/12 cases, 12/28,                  0 bleed
+# 0.30 rather than 0.35 because a single-token match on a four-token query lands at
+# exactly 0.350 — the workwear class sits ON the 0.35 boundary, and a floor should not
+# be one rounding step from cutting the case it was set to admit.
+#
+# Honest note on the trade: simply lowering the OLD floor to 0.8 reaches the same
+# 17/28 with less bleed (1 rather than 3), so on aggregate counts alone it looks
+# competitive. It is not, and the aggregate hides why: at 0.8 all four workwear
+# entries are STILL cut (0.422-0.667), because the old denominator makes the floor a
+# cap on annotation length no matter where it is set. The two settings recover
+# different entries, and only this one recovers the thoroughly-annotated class that
+# the corpus work is blocked on. The extra bleed is two entries matching on a single
+# common token ("fit", "chest") — a surfaces_when precision problem on those specific
+# entries, addressable on its own, and not a reason to keep a gate that penalizes
+# thorough annotation.
 
 
 def select_knowledge(
@@ -161,7 +185,21 @@ def select_knowledge(
     allowed_surfaces = _allowed_coaching_surfaces(context.get("current_state"))
     transcript_keywords = _extract_keywords(context.get("transcript", ""))
 
-    occasion = _normalize(context.get("occasion"))
+    # Occasion soft-fallback (2026-08-13). `fsm.occasion` is a freeform classifier
+    # extraction — intent_classifier's param spec is `occasion: Event type (date, work,
+    # casual, formal, party)`, five examples with no enum and no normalization on the way
+    # here — while the entry side is a fixed 38-token vocabulary. Matched against each
+    # other by exact string, the hard gate in `_score_entry` could only ever SUBTRACT:
+    # measured on the live corpus, a turn with NO occasion sees 142 of 144 occasion-
+    # conditioned directives, a turn WITH one sees at most 103, and for 14 of 25 plausible
+    # classifier outputs (brunch, dinner, gym, party, "night out", ...) it sees ZERO —
+    # successfully extracting what the user is dressing for made the corpus empty.
+    # So: an occasion the corpus has no vocabulary for degrades to the no-occasion path
+    # rather than to nothing. It degrades to None *fully*, which means the Defect #6
+    # event-gate below still applies — an unrecognized occasion is a cold turn, and
+    # meeting_parents still cannot leak onto it. One definition of "no occasion", not two.
+    _raw_occasion = _normalize_occasion(context.get("occasion"))
+    occasion, occasion_out_of_vocab = resolve_occasion(context.get("occasion"), entries)
     taste_directions = _user_taste_directions(context.get("taste_identity"))
 
     # IDF weights over the corpus (memoized — computed once, not per turn).
@@ -206,9 +244,15 @@ def select_knowledge(
     try:
         _domains = sorted({str(e.get("domain")) for e in selected if e.get("domain")})
         _rules = [str(e.get("rule", "?")) for e in selected]
+        # `occasion_oov` names the soft-fallback when it fires: the turn carried an
+        # occasion the corpus has no vocabulary for, so it was treated as a cold turn.
+        # A run of these in the logs is the signal that the classifier and the corpus
+        # have drifted apart — which is the failure this fallback makes survivable
+        # rather than silent, not one it fixes.
+        _oov = f" | occasion_oov={_raw_occasion!r}" if occasion_out_of_vocab else ""
         logger.info(
             f"[PIPELINE] stage=knowledge_select | entries={len(selected)} | "
-            f"domains={_domains} | rules={_rules} | "
+            f"domains={_domains} | rules={_rules}{_oov} | "
             f"latency_ms={(time.monotonic() - _t0) * 1000:.0f}"
         )
         _metrics = context.get("_pipeline_metrics") if isinstance(context, dict) else None
@@ -222,6 +266,8 @@ def select_knowledge(
         # advice" and "the entry that would have made it specific was never
         # selected" are different bugs, and only the id list separates them.
         turn_record.note(knowledge_selected=_rules, knowledge_domains=_domains)
+        if occasion_out_of_vocab:
+            turn_record.note(knowledge_occasion_oov=_raw_occasion)
     except Exception:
         pass  # instrumentation must never break the hot path
 
@@ -233,19 +279,50 @@ def select_knowledge(
 # ---------------------------------------------------------------------------
 
 # Shopping-keyword indicators on the transcript itself.
+#
+# Matched as TOKENS, not substrings. As substrings these fired on any word that merely
+# contained one of them — measured against real phrasings, "look like a COSTume", "these
+# boots are WORTHless" and "a BRANDy colored knit" all resolved the turn to `shopping`,
+# which strips `education` and `planning` out of the allowed actionability levels. A
+# misread of the turn's purpose is expensive here precisely because the moment gates what
+# she is allowed to reach for.
+#
+# What this does NOT fix: a keyword used in a non-shopping sense is still a real token
+# ("I ORDERED my thoughts", "raw denim WORTH it"). No amount of tokenizing catches those —
+# the rule ordering below does, by letting a classified intent outrank the keyword guess.
+# This list is a fallback for when the classifier gave us nothing to go on, and it is only
+# safe in that role.
+#
+# `_tokenize` does not stem, so inflections are listed explicitly — otherwise tokenizing
+# would just trade the false positives above for false negatives on "buying", "brands",
+# "costs". Listing them beats stemming: the set is small, and a stemmer would reintroduce
+# exactly the fuzzy matching this is removing.
 _SHOPPING_KEYWORDS: frozenset[str] = frozenset(
     {
         "buy",
+        "buying",
+        "buys",
+        "bought",
         "worth",
         "price",
+        "prices",
+        "priced",
+        "pricing",
         "brand",
+        "brands",
         "dollar",
         "dollars",
         "afford",
+        "affordable",
         "purchase",
+        "purchases",
+        "purchasing",
+        "order",
+        "orders",
         "ordering",
         "ordered",
         "cost",
+        "costs",
         "expensive",
     }
 )
@@ -299,12 +376,27 @@ def _derive_coaching_moment(context: dict[str, Any]) -> str:
         return "outfit_check"
 
     transcript = (context.get("transcript") or "").lower()
-    has_shopping_kw = any(kw in transcript for kw in _SHOPPING_KEYWORDS) or "$" in transcript
+    # Token intersection, not substring containment — see the note on _SHOPPING_KEYWORDS.
+    # `_tokenize` is the same tokenizer the entry keywords were built with, so the shopping
+    # heuristic reads the transcript the way the rest of the selector does. The "$" test
+    # stays a raw containment check: it is a symbol, and the tokenizer drops it.
+    has_shopping_kw = bool(_tokenize(transcript) & _SHOPPING_KEYWORDS) or "$" in transcript
 
-    if intent in _SHOPPING_INTENTS or has_shopping_kw:
+    # A classified intent outranks a keyword guess. The keyword test used to be consulted
+    # first, so a single incidental token decided the moment even when the classifier had
+    # already said what the turn was: "what actually makes raw denim WORTH it" is a
+    # style-education question that resolved to `shopping`, which then hard-filtered every
+    # `education` entry out of the very turn that needed them. `worth` is a genuine token
+    # there, so tokenizing alone does not fix it — the ordering does.
+    #
+    # _SHOPPING_INTENTS stays above both: that is the classifier saying "shopping"
+    # outright, not a guess drawn from vocabulary.
+    if intent in _SHOPPING_INTENTS:
         return "shopping"
-    if intent in _STYLE_EXPLORATION_INTENTS and not has_shopping_kw:
+    if intent in _STYLE_EXPLORATION_INTENTS:
         return "style_exploration"
+    if has_shopping_kw:
+        return "shopping"
     return "general"
 
 
@@ -317,7 +409,28 @@ def _allowed_actionability_levels(coaching_moment: str) -> set[str]:
     if coaching_moment == "outfit_check":
         return {"mirror_fix", "planning"}
     if coaching_moment == "style_exploration":
-        return {"education", "cultural_context", "planning"}
+        # This branch was unreachable in production until `intent` was threaded through to
+        # `_derive_coaching_moment`; every style question resolved to `general`, which
+        # allows all five levels. Making it reachable therefore ACTIVATED a hard filter
+        # that had never run, and anything this set omits is not "filtered" so much as
+        # newly deleted from turns that used to see it.
+        #
+        # `mirror_fix` was added with the threading itself, to keep concrete
+        # this-is-how-you-fix-it entries reachable on turns where someone is asking how
+        # something works. `shopping` is here for the same reason and was missed then —
+        # a 2026-08-17 measurement found 24 corpus entries carrying it, 15 of them
+        # predating the threading, every one silently unreachable on style questions.
+        # The damage was specific: "why is my cashmere sweater pilling" scored the
+        # dedicated cashmere-pilling entry at 0.000 and answered from a laundry-detergent
+        # entry instead.
+        #
+        # There is no reading where excluding it helps. "What fabric should I look for" is
+        # a style question with a shopping actionability; the two are one turn, not two.
+        # With both restored this set is permissive like `general`, which is exactly the
+        # behaviour that existed before the threading and the behaviour the corpus was
+        # authored and validated against. The value of the moment is the 1.5x domain
+        # boost, not the filter.
+        return {"education", "cultural_context", "planning", "mirror_fix", "shopping"}
     if coaching_moment == "shopping":
         return {"shopping", "mirror_fix", "cultural_context"}
     # general
@@ -366,6 +479,12 @@ def _allowed_coaching_surfaces(fsm_state: str | None) -> set[str] | None:
 # gate + retuned min_relevance), while distinctive keywords outweigh it ~60-100x.
 _IDF_MIN: float = 0.05
 
+# Weight on the slug-topicality addend in `_score_entry` — see the block there for the
+# defect it addresses and the measurement behind the value. Named and separate because
+# the useful range is narrow: 0.25 recovers 16 of 28 expected entries across the labeled
+# cases, 0.5 recovers 15, 1.0 recovers 14.
+_SLUG_TOPICALITY_WEIGHT: float = 0.25
+
 
 def _context_anchor_ok(entry: dict[str, Any], context_min_coverage: float) -> bool:
     """Soft anchor gate: context-type entries must clear `context_min_coverage`
@@ -376,6 +495,38 @@ def _context_anchor_ok(entry: dict[str, Any], context_min_coverage: float) -> bo
     if entry.get("type") != "context":
         return True
     return entry.get("coverage_score", 0.0) >= context_min_coverage
+
+
+# Corpus-keyed memo helpers, shared by the IDF map and the occasion vocabulary.
+#
+# `id(entries)` alone is NOT a safe key, and the length component does not rescue it:
+# a short-lived list can be garbage collected and a new list can reuse its id at the
+# same length, so the lookup hits and returns a DIFFERENT corpus's cached value. That
+# is not theoretical — `services/reasoner/knowledge.py::fire_knowledge` builds a fresh
+# domain-filtered candidate list on every call, twice per photo (verdict scope and fit
+# scope), so a collision hands one phase the other phase's IDF weights or occasion
+# vocabulary. Caught by a test that passed alone and failed inside its own file.
+#
+# Storing the list beside the value and checking identity closes it two ways: the
+# `is` check rejects a stale hit, and holding the reference keeps that id from being
+# reused while the entry is live. The cache is cleared wholesale past a small bound so
+# retained references cannot accumulate — these are cheap to recompute (one pass) and
+# the production path reuses one stable corpus list, so eviction is rare.
+_CORPUS_CACHE_LIMIT: int = 32
+
+
+def _corpus_cache_get(cache: dict, entries: list[dict[str, Any]]):
+    hit = cache.get((id(entries), len(entries)))
+    if hit is not None and hit[0] is entries:
+        return hit[1]
+    return None
+
+
+def _corpus_cache_put(cache: dict, entries: list[dict[str, Any]], value):
+    if len(cache) >= _CORPUS_CACHE_LIMIT:
+        cache.clear()
+    cache[(id(entries), len(entries))] = (entries, value)
+    return value
 
 
 # Memoized (N, idf_map) per corpus. Keyed on (id(entries), len(entries)) — the
@@ -394,8 +545,7 @@ def _corpus_idf(entries: list[dict[str, Any]]) -> tuple[int, dict[str, float]]:
     one pass over the corpus — stays inside the selector's <10ms budget because
     it runs once per corpus, not once per turn.
     """
-    cache_key = (id(entries), len(entries))
-    cached = _IDF_CACHE.get(cache_key)
+    cached = _corpus_cache_get(_IDF_CACHE, entries)
     if cached is not None:
         return cached
     n = len(entries)
@@ -407,8 +557,59 @@ def _corpus_idf(entries: list[dict[str, Any]]) -> tuple[int, dict[str, float]]:
         for kw in kws:
             df[kw] = df.get(kw, 0) + 1
     idf_map = {kw: max(_IDF_MIN, math.log(n / (1 + c))) for kw, c in df.items()} if n else {}
-    _IDF_CACHE[cache_key] = (n, idf_map)
-    return n, idf_map
+    return _corpus_cache_put(_IDF_CACHE, entries, (n, idf_map))
+
+
+# Memoized occasion vocabulary per corpus, same cache idiom (and same rationale) as
+# _IDF_CACHE above: the store hands back the same cached list object every turn, so this
+# computes once at first use, not per turn.
+_OCCASION_VOCAB_CACHE: dict[tuple[int, int], frozenset[str]] = {}
+
+
+def _corpus_occasion_vocab(entries: list[dict[str, Any]]) -> frozenset[str]:
+    """Every occasion token the corpus can actually match, normalized.
+
+    The membership set for the soft-fallback in `select_knowledge`: an extracted occasion
+    outside this set cannot match any entry, so gating on it can only empty the corpus.
+
+    Excludes "any" — that is a wildcard on the entry side, not a vocabulary member. An
+    occasion of literally "any" is therefore treated as out-of-vocab and degrades to None,
+    which is the same outcome by a different route ("any" entries pass either way).
+    """
+    cached = _corpus_cache_get(_OCCASION_VOCAB_CACHE, entries)
+    if cached is not None:
+        return cached
+    vocab: set[str] = set()
+    for e in entries:
+        conditions = e.get("conditions")
+        if not isinstance(conditions, dict):
+            continue
+        for token in conditions.get("occasion") or []:
+            norm = _normalize_occasion(token)
+            if norm and norm != "any":
+                vocab.add(norm)
+    return _corpus_cache_put(_OCCASION_VOCAB_CACHE, entries, frozenset(vocab))
+
+
+def resolve_occasion(value: Any, entries: list[dict[str, Any]]) -> tuple[str | None, bool]:
+    """Normalize an occasion and fall back to None when this corpus cannot match it.
+
+    Returns `(occasion, was_out_of_vocab)`. The single definition of "which occasion is
+    this turn actually gated on", shared by `select_knowledge` and by any caller that
+    re-derives a score for an already-selected entry.
+
+    Sharing it is the point. `services/reasoner/knowledge.py::_score` recovers the scalar
+    score for entries `select_knowledge` already returned; when the two disagreed about
+    the occasion, every entry fired on an out-of-vocab turn was reported at 0.0 — the
+    selection was right and the number attached to it was wrong, which is worse than
+    either, because those scores are what the reasoner x-ray shows a reader.
+    """
+    norm = _normalize_occasion(value)
+    if norm is None:
+        return None, False
+    if norm in _corpus_occasion_vocab(entries):
+        return norm, False
+    return None, True
 
 
 def _score_entry(
@@ -511,8 +712,21 @@ def _score_entry(
         # "Never raises" contract, treat malformed conditions as absent.
         raw_conditions = entry.get("conditions")
         conditions = raw_conditions if isinstance(raw_conditions, dict) else {}
-        # occasion: must overlap if entry constrains it and context provides it
+        # occasion: must overlap if entry constrains it and context provides it.
+        # Normalized to the same shape as the incoming occasion (separators collapsed,
+        # casefolded) so the two sides stop disagreeing on punctuation — `smart-casual`
+        # here and `smart casual` from the classifier are the same occasion. Per-call for
+        # the same reason the "any"-strip below is: keeps the change scoped to this
+        # function, and it is trivial on the ~277-entry corpus.
         cond_occasions = conditions.get("occasion") or []
+        if isinstance(cond_occasions, list):
+            cond_occasions = [n for n in (_normalize_occasion(o) for o in cond_occasions) if n]
+        # The incoming occasion is normalized here too, not only in `select_knowledge`, so
+        # this function is self-contained: `_score_entry` is called directly by
+        # `services/reasoner/knowledge.py::_score` and by the diagnostic probes, and those
+        # callers pass a raw or differently-normalized occasion. Idempotent on an
+        # already-normalized value, so the `select_knowledge` path pays nothing for it.
+        occasion = _normalize_occasion(occasion)
         # 2026-06-16 Pass 3B guardrail: "any" is a true wildcard ONLY when it is
         # the sole token. Alongside specific occasions (e.g. ["office", "work",
         # "any"]) it's an authoring slip that would blanket-skip the hard gate and
@@ -613,7 +827,90 @@ def _score_entry(
     # corpus-cached entry dict (same idiom as `_precomputed_keywords`) is safe —
     # select_knowledge has no await points, and only entries that scored above
     # min_relevance (hence reached this computation this turn) are ever read.
-    entry["coverage_score"] = keyword_score
+    #
+    # Deliberately captured BEFORE the topicality term below. The gate and the
+    # ranking are separate questions — "does this entry cover enough of the turn to
+    # belong here at all" versus "of the entries that belong, which is most on-topic" —
+    # and keeping the topicality term out of the gate is what leaves the two
+    # independently measurable. Feeding it into both was measured too: it buys one
+    # extra entry across the labeled set and silently loosens the context gate
+    # (119 cuts -> 107), which would make any later floor calibration a moving target.
+    #
+    # 2026-08-17 — normalized by the QUERY's distinctive mass, not by the entry's
+    # keyword count. The old denominator, sqrt(len(entry_keywords)), is a property of
+    # the ENTRY rather than of the match, so a fixed floor on it was arithmetically a
+    # cap on how many keywords a context entry was allowed to have: at the old 1.1
+    # floor and the corpus median topic-token IDF of 3.58, a context entry survived a
+    # single-token match only while it carried <= 10 keywords. That is what was
+    # silently blocking well-annotated context entries — not a mis-tuned threshold,
+    # since ANY fixed floor on a length-normalized quantity encodes such a cap, and
+    # lowering it only moves the cliff (0.8 -> <= 20 keywords) rather than removing it.
+    #
+    # Dividing by the query's own distinctive mass makes this a 0-1 fraction that means
+    # what the field is named: how much of what the user actually asked about does this
+    # entry cover. Adding keywords to an entry can no longer lower it — on the workwear
+    # query every entry matching the same token scores 0.350 whether it carries 11 or 35
+    # keywords — so the gate stops encoding an annotation-length policy.
+    #
+    # It also separates bleed from signal BETTER, which is the gate's actual job.
+    # Measured: bleed (the 4a colour turn) tops out at 0.266 while on-topic entries
+    # bottom out at 0.429 — a clean gap. On the old scale those ranges OVERLAPPED
+    # (bleed reached 1.026, on-topic started at 0.547), which is exactly why the floor
+    # had to sit at 1.1 and why it took good entries with it.
+    query_mass = 0.0
+    if transcript_keywords:
+        if idf_map is not None:
+            query_mass = sum(idf_map.get(kw, _IDF_MIN) for kw in transcript_keywords)
+        else:
+            # Flat fallback, matching the keyword-score branch above: with no idf_map
+            # every token counts 1, so the query's mass is simply its token count.
+            query_mass = float(len(transcript_keywords))
+    if query_mass > 0 and overlap_set:
+        if idf_map is not None:
+            entry["coverage_score"] = sum(idf_map.get(kw, _IDF_MIN) for kw in overlap_set) / query_mass
+        else:
+            entry["coverage_score"] = len(overlap_set) / query_mass
+    else:
+        entry["coverage_score"] = 0.0
+
+    # Slug topicality (2026-08-17). When several entries match the SAME tokens the
+    # numerator above is identical, so rank falls entirely to sqrt(len(entry_keywords))
+    # — i.e. to how many surfaces_when phrases the entry happens to carry. Thorough
+    # annotation was therefore ranked worse: illegibility_as_peak_status_signal (30
+    # keywords, one of the two best answers to its own query) sat at rank 5 BECAUSE it
+    # was thorough, behind leaner entries matching the identical pair {quiet, luxury}.
+    #
+    # The entry's `rule` slug is a human-authored statement of what the entry is ABOUT,
+    # and unlike surfaces_when its length is not a free variable an author can inflate.
+    # Tokens shared with it are topicality evidence independent of annotation size, so
+    # they are added rather than divided — dividing would re-introduce the very coupling
+    # this exists to break.
+    #
+    # 0.25 is measured, not chosen: across the 12 labeled retrieval cases 0.25 recovers
+    # 16/28 expected entries against a 13/28 baseline, where 0.5 gives 15 and 1.0 gives
+    # 14 — a larger addend starts to swamp the keyword signal and favours entries whose
+    # slug merely contains a common word. The alternative fix (capping the denominator)
+    # measured worse on both axes: 14/28 recovered and a 67% blast radius against 19%.
+    #
+    # Known limit: the addend is constant within a group, so ordering AMONG slug-matchers
+    # is still length-decided. This separates on-topic from off-topic; it does not fully
+    # order the on-topic set.
+    if overlap_set:
+        # Lazy per-entry memo, same idiom as coverage_score above. The module contract is
+        # that scoring never tokenizes per call, so this computes once per entry per
+        # process against the corpus-cached dict, not once per turn.
+        slug_tokens = entry.get("_slug_tokens")
+        if slug_tokens is None:
+            slug_tokens = _tokenize(str(entry.get("rule") or "").replace("_", " "))
+            entry["_slug_tokens"] = slug_tokens
+        slug_hits = overlap_set & slug_tokens
+        if slug_hits:
+            if idf_map is not None:
+                keyword_score += _SLUG_TOPICALITY_WEIGHT * sum(idf_map.get(kw, _IDF_MIN) for kw in slug_hits)
+            else:
+                # Flat fallback, mirroring the keyword-score branch above so diagnostic
+                # and test callers without an idf_map stay on a consistent scale.
+                keyword_score += _SLUG_TOPICALITY_WEIGHT * len(slug_hits)
 
     if bd is not None:
         bd["keyword_overlap"] = overlap_set
@@ -748,14 +1045,19 @@ _SURFACE_MISMATCH_PENALTY: float = 0.6
 # ask "is this a discrete event (a specific situation), not an everyday register?"
 # If yes, add the token here in the same commit — otherwise it will leak onto
 # cold/no-occasion turns exactly the way meeting_parents did.
+# Written in NORMALIZED form (separators collapsed to single spaces) because that is the
+# shape `cond_occasions` is in by the time it is compared here. The corpus authors these
+# with underscores ("meeting_parents"); if this set kept that spelling the subset test
+# below would silently never match and every event-gated directive would start leaking
+# onto cold turns again — the exact regression Defect #6 fixed.
 _OCCASION_GATED_EVENTS: frozenset[str] = frozenset(
     {
-        "meeting_parents",
-        "family_event",
+        "meeting parents",
+        "family event",
         "wedding",
-        "summer_wedding",
-        "garden_party",
-        "outdoor_event",
+        "summer wedding",
+        "garden party",
+        "outdoor event",
     }
 )
 
@@ -775,6 +1077,34 @@ def _normalize(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     s = value.strip().lower()
+    return s or None
+
+
+# Separator runs — hyphen, underscore, or whitespace — collapsed to a single space.
+_OCCASION_SEPARATORS = re.compile(r"[-_\s]+")
+
+
+def _normalize_occasion(value: Any) -> str | None:
+    """Match occasions on wording, not punctuation: 'Smart-Casual' == 'smart casual'.
+
+    The context side and the entry side of the occasion gate are authored by different
+    hands — the entry side by a human writing `entries.jsonl`, the context side by an LLM
+    with no enum to conform to — so they disagree on punctuation constantly. Measured on
+    the live corpus, that disagreement alone was costing the two largest buckets:
+    'smart casual' matched 4 directives where 'smart-casual' matched 103, and
+    'business casual' matched 0 where 'business-casual' matched 52.
+
+    Deliberately narrow — separators only, no stemming and no synonym mapping. It closes
+    the punctuation split, which is mechanical and safe; it does NOT try to decide that
+    'brunch' means 'casual'. That is a vocabulary question, and the soft-fallback in
+    `select_knowledge` is what keeps getting it wrong from costing anything.
+
+    Same intent as `services/reasoner/floors.py::_normalise`, kept separate on purpose:
+    that one strips every non-alphanumeric, which is more aggressive than this gate needs.
+    """
+    if not isinstance(value, str):
+        return None
+    s = _OCCASION_SEPARATORS.sub(" ", value.strip().lower()).strip()
     return s or None
 
 

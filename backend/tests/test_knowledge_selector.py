@@ -77,6 +77,72 @@ def test_derive_coaching_moment(context, expected_moment):
     assert sel._derive_coaching_moment(context) == expected_moment
 
 
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "I don't want to look like a costume",  # contains "cost"
+        "these boots are worthless to me now",  # contains "worth"
+        "what's a brandy colored knit",  # contains "brand"
+        "the buyout closed last week",  # contains "buy"
+        "he was affordably dressed for once",  # contains "afford"
+    ],
+)
+def test_shopping_keywords_do_not_match_inside_other_words(transcript):
+    """A word that merely CONTAINS a shopping keyword is not a shopping turn.
+
+    These were matched as substrings, so each of these phrasings resolved to `shopping` —
+    which strips `education` and `planning` out of the allowed actionability levels. A
+    misread of the turn's purpose is expensive precisely because the moment gates what she
+    is allowed to reach for.
+    """
+    ctx = {"intent": "general_chat", "transcript": transcript}
+    assert sel._derive_coaching_moment(ctx) == "general"
+
+
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        "is this worth buying",
+        "how much did these boots cost",
+        "what brands do you like",
+        "is that too expensive",
+        "I'm thinking of purchasing it",
+    ],
+)
+def test_shopping_keywords_still_match_as_whole_words(transcript):
+    """The other half of the trade: tokenizing must not lose real shopping turns.
+
+    `_tokenize` does not stem, so the inflections are listed on _SHOPPING_KEYWORDS
+    explicitly — "buying", "brands", "cost" have to hit on their own.
+    """
+    ctx = {"intent": "general_chat", "transcript": transcript}
+    assert sel._derive_coaching_moment(ctx) == "shopping"
+
+
+def test_classified_style_intent_outranks_a_shopping_keyword():
+    """A classified intent beats a keyword guess.
+
+    "worth" is a genuine token here, so tokenizing alone does not save this turn — the
+    rule ORDER does. This is a style-education question, and reading it as shopping
+    hard-filtered every `education` entry out of the one turn that needed them.
+    """
+    ctx = {"intent": "fashion_question", "transcript": "what actually makes raw denim worth it"}
+    assert sel._derive_coaching_moment(ctx) == "style_exploration"
+
+
+def test_classified_shopping_intent_still_wins():
+    """The classifier saying "shopping" outright is not a guess, and still ranks first —
+    including over a style intent's vocabulary."""
+    ctx = {"intent": "find_complementary", "transcript": "what goes with this"}
+    assert sel._derive_coaching_moment(ctx) == "shopping"
+
+
+def test_dollar_sign_still_signals_shopping():
+    """ "$" stays a raw containment check — it is a symbol, and the tokenizer drops it."""
+    ctx = {"intent": "general_chat", "transcript": "is this $80 jacket any good"}
+    assert sel._derive_coaching_moment(ctx) == "shopping"
+
+
 def test_camera_lag_scenario_outfit_check_fires_without_camera_active():
     """Critical case from plan §3.4: intent-first rule must classify the first
     vision turn as outfit_check even though camera_active is still False
@@ -97,7 +163,23 @@ def test_camera_lag_scenario_outfit_check_fires_without_camera_active():
 
 def test_allowed_actionability_per_moment():
     assert sel._allowed_actionability_levels("outfit_check") == {"mirror_fix", "planning"}
-    assert sel._allowed_actionability_levels("style_exploration") == {"education", "cultural_context", "planning"}
+    # mirror_fix is in the style_exploration set on purpose: the branch only became
+    # reachable once `intent` was threaded through to _derive_coaching_moment, and every
+    # style question resolved to `general` (all five levels) before that. Without it,
+    # making the branch reachable would newly hard-filter concrete fix-it entries off the
+    # turns where someone is asking how something works.
+    # mirror_fix and shopping are both in the style_exploration set on purpose. The branch
+    # only became reachable once `intent` was threaded to _derive_coaching_moment, and
+    # before that every style question resolved to `general` (all five levels). Anything
+    # omitted here is therefore not filtered but deleted from turns that used to see it —
+    # which is what cost 24 corpus entries their reachability when `shopping` was missed.
+    assert sel._allowed_actionability_levels("style_exploration") == {
+        "education",
+        "cultural_context",
+        "planning",
+        "mirror_fix",
+        "shopping",
+    }
     # cultural_context added to the shopping allowlist intentionally: brand/positioning
     # context ("is X played out?") is useful mid-purchase, not just during style exploration.
     assert sel._allowed_actionability_levels("shopping") == {"shopping", "mirror_fix", "cultural_context"}
@@ -178,13 +260,24 @@ def test_surface_hard_filter():
     assert [e["rule"] for e in selected] == ["shoe_x"]
 
 
-def test_occasion_condition_filter():
-    """Directive with conditions.occasion is filtered when context occasion mismatches."""
-    entries = [
+def _occasion_corpus():
+    """Three pants directives: one gated to `formal`, one to `casual`, one wildcard.
+
+    Carries BOTH specific occasions so the corpus vocabulary is {formal, casual} — which
+    is what makes an in-vocab mismatch distinguishable from an out-of-vocab one.
+    """
+    return [
         _entry(
             rule="formal_pants",
             guidance="Wear formal pants here.",
             conditions={"occasion": ["formal"]},
+            coaching_surface=["clothing"],
+            actionability_level="mirror_fix",
+        ),
+        _entry(
+            rule="casual_pants",
+            guidance="Wear casual pants here.",
+            conditions={"occasion": ["casual"]},
             coaching_surface=["clothing"],
             actionability_level="mirror_fix",
         ),
@@ -196,6 +289,17 @@ def test_occasion_condition_filter():
             actionability_level="mirror_fix",
         ),
     ]
+
+
+def test_occasion_condition_filter():
+    """Directive with conditions.occasion is filtered when the context occasion is a
+    mismatch the corpus KNOWS about.
+
+    `casual` is in this corpus's vocabulary, so the hard gate still applies at full
+    strength and formal_pants is dropped. This is the case the gate is for — it is the
+    out-of-vocab case (below) that softens, not this one.
+    """
+    entries = _occasion_corpus()
     ctx = {
         "transcript": "pants",
         "intent": "rate_outfit",
@@ -204,9 +308,102 @@ def test_occasion_condition_filter():
     }
     # min_relevance=0.0: tests the occasion hard filter, not the IDF score floor.
     selected = select_knowledge(ctx, entries=entries, min_relevance=0.0)
-    assert [e["rule"] for e in selected] == ["any_pants"], (
-        f"formal_pants should be filtered (occasion mismatch); any_pants should remain. Got: {[e['rule'] for e in selected]}"
+    assert sorted(e["rule"] for e in selected) == ["any_pants", "casual_pants"], (
+        f"formal_pants should be filtered (in-vocab occasion mismatch). Got: {[e['rule'] for e in selected]}"
     )
+
+
+def test_out_of_vocab_occasion_degrades_to_no_occasion():
+    """An occasion the corpus has no vocabulary for must degrade to the no-occasion path.
+
+    Before this, gating on a freeform classifier extraction against a fixed entry
+    vocabulary could only subtract: `brunch` matches no entry, so the hard gate dropped
+    every occasion-conditioned directive and the turn got nothing. Now an unmatchable
+    occasion is treated as a cold turn, which is what a turn with no occasion already got.
+    """
+    entries = _occasion_corpus()
+    ctx = {
+        "transcript": "pants",
+        "intent": "rate_outfit",
+        "current_state": "COACHING_CLOTHING",
+        "occasion": "brunch",  # in no entry's conditions.occasion
+    }
+    selected = select_knowledge(ctx, entries=entries, min_relevance=0.0)
+    assert sorted(e["rule"] for e in selected) == ["any_pants", "casual_pants", "formal_pants"], (
+        f"an unmatchable occasion should behave like no occasion at all. Got: {[e['rule'] for e in selected]}"
+    )
+
+    # And that is exactly the no-occasion result — same corpus, occasion omitted entirely.
+    cold = select_knowledge({**ctx, "occasion": None}, entries=entries, min_relevance=0.0)
+    assert sorted(e["rule"] for e in cold) == sorted(e["rule"] for e in selected)
+
+
+@pytest.mark.parametrize(
+    "entry_spelling, context_spelling",
+    [
+        ("smart-casual", "smart casual"),  # corpus hyphenates, classifier spaces
+        ("smart casual", "smart-casual"),  # and the reverse
+        ("smart_casual", "Smart Casual"),  # underscores and casing
+    ],
+)
+def test_occasion_matching_ignores_separators_and_case(entry_spelling, context_spelling):
+    """The two sides of the occasion gate are authored by different hands — a human in
+    entries.jsonl, an LLM with no enum in the classifier — so they disagree on punctuation
+    constantly. On the live corpus that split alone cost the two largest buckets:
+    'smart casual' matched 4 directives where 'smart-casual' matched 103.
+    """
+    entries = [
+        _entry(
+            rule="target_rule",
+            guidance="Wear these pants for the occasion.",
+            conditions={"occasion": [entry_spelling]},
+            coaching_surface=["clothing"],
+            actionability_level="mirror_fix",
+        ),
+    ]
+    ctx = {
+        "transcript": "pants",
+        "intent": "rate_outfit",
+        "current_state": "COACHING_CLOTHING",
+        "occasion": context_spelling,
+    }
+    selected = select_knowledge(ctx, entries=entries, min_relevance=0.0)
+    assert [e["rule"] for e in selected] == ["target_rule"], (
+        f"entry {entry_spelling!r} should match context {context_spelling!r}; separators and case are not meaning"
+    )
+
+
+def test_event_gate_still_fires_after_normalization():
+    """Guard on the easiest part of the normalization change to get wrong.
+
+    `_OCCASION_GATED_EVENTS` is compared against occasion tokens AFTER they are
+    normalized, so it has to be written in normalized form. If it kept the corpus's
+    underscored spelling the subset test would silently never match and every event-gated
+    directive would leak back onto cold turns — the regression Defect #6 exists to stop.
+    """
+    entries = [
+        _entry(
+            rule="meeting_parents_rule",
+            guidance="Dress up the pants for meeting the parents.",
+            conditions={"occasion": ["meeting_parents"]},  # underscored, as the corpus writes it
+            coaching_surface=["clothing"],
+            actionability_level="mirror_fix",
+        ),
+    ]
+    base = {"transcript": "pants", "intent": "rate_outfit", "current_state": "COACHING_CLOTHING"}
+
+    cold = select_knowledge({**base, "occasion": None}, entries=entries, min_relevance=0.0)
+    assert cold == [], "an event-gated directive must not surface on a cold turn"
+
+    # An out-of-vocab occasion is a cold turn too — the soft-fallback must not become a
+    # back door that re-leaks event-gated directives.
+    oov = select_knowledge({**base, "occasion": "brunch"}, entries=entries, min_relevance=0.0)
+    assert oov == [], "out-of-vocab occasion degrades to cold; the event gate still applies"
+
+    # But it must still fire when the event is actually named, in either spelling.
+    for spelling in ("meeting_parents", "meeting parents"):
+        hit = select_knowledge({**base, "occasion": spelling}, entries=entries, min_relevance=0.0)
+        assert [e["rule"] for e in hit] == ["meeting_parents_rule"], f"should fire on {spelling!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -697,7 +894,282 @@ def test_context_gate_drops_context_bleed_on_color_turn():
     )
     # With the gate disabled, low-coverage context entries bleed back — proving
     # the gate (not some other filter) is what removed them.
-    ungated = select_knowledge(ctx, context_min_coverage=0.0)
-    assert any(e.get("type") == "context" for e in ungated), (
+    #
+    # Both halves run with max_entries raised above the default 3. This half is a
+    # mechanism proof — "the ANCHOR GATE is what removes these" — and at the default cap
+    # it silently stops proving that: enough directives clear the floor on this turn to
+    # fill the top 3 on their own, so the context entries are absent because they ranked
+    # 5th, not because the gate caught them. The gated half is raised to match so the two
+    # lists are compared under identical conditions.
+    gated_wide = select_knowledge(ctx, max_entries=10)
+    ungated_wide = select_knowledge(ctx, context_min_coverage=0.0, max_entries=10)
+    assert all(e.get("type") == "directive" for e in gated_wide), (
+        f"context bleed survived the anchor gate: {[(e.get('type'), e.get('rule')) for e in gated_wide]}"
+    )
+    assert any(e.get("type") == "context" for e in ungated_wide), (
         "expected context entries to reappear once the anchor gate is disabled"
     )
+
+
+# ---------------------------------------------------------------------------
+# Slug topicality — the ranking term that stops annotation length deciding rank
+# ---------------------------------------------------------------------------
+
+
+def test_slug_topicality_lifts_the_entry_that_is_about_the_topic():
+    """Two entries matching the SAME tokens: the one whose slug names the topic wins.
+
+    Without the topicality term the numerator is identical and rank falls entirely to
+    sqrt(len(entry_keywords)) — so the thorough entry loses precisely because it is
+    thorough. Here the on-topic entry is also the more heavily annotated one, so it
+    would lose under the old scoring.
+    """
+    on_topic = _entry(
+        rule="quiet_luxury_phase_shift_mechanism",
+        guidance="Quiet luxury signals shifted from logo to cloth.",
+        surfaces_when=["quiet luxury", "stealth wealth", "logo", "cloth", "signal", "status", "brand"],
+        actionability_level="education",
+    )
+    adjacent = _entry(
+        rule="weekend_errand_uniform",
+        guidance="A quiet luxury adjacent note about errands.",
+        actionability_level="education",
+    )
+    ctx = {"transcript": "is quiet luxury still a thing", "intent": "fashion_question", "current_state": "idle"}
+    selected = select_knowledge(ctx, entries=[on_topic, adjacent], min_relevance=0.0, max_entries=2)
+    assert selected[0]["rule"] == "quiet_luxury_phase_shift_mechanism", (
+        f"the entry whose slug names the topic should rank first. Got: {[e['rule'] for e in selected]}"
+    )
+
+
+def test_slug_topicality_does_not_feed_the_context_gate():
+    """The gate and the ranking answer different questions, and must stay separable.
+
+    `coverage_score` is what the context anchor gate admits on. If the topicality term
+    fed it, the gate would silently loosen and any later calibration of
+    _CONTEXT_COVERAGE_FLOOR would be tuned against a moving target.
+    """
+    entry = _entry(
+        rule="raw_denim_patina_mechanism",
+        guidance="Raw denim develops personal patina.",
+        surfaces_when=["raw denim", "patina", "fade", "selvedge"],
+        actionability_level="education",
+    )
+    ctx = {"transcript": "raw denim patina", "intent": "fashion_question", "current_state": "idle"}
+    select_knowledge(ctx, entries=[entry], min_relevance=0.0)
+    scored = sel._score_entry(
+        entry=entry,
+        transcript_keywords=sel._extract_keywords("raw denim patina"),
+        allowed_act=sel._allowed_actionability_levels("style_exploration"),
+        allowed_surfaces=None,
+        coaching_moment="style_exploration",
+        occasion=None,
+        user_taste_directions=set(),
+    )
+    # The slug shares "raw", "denim" and "patina" with the query, so the ranking score
+    # must have been lifted above the raw coverage figure the gate sees.
+    assert scored > entry["coverage_score"], (
+        "ranking score should carry the topicality term while coverage_score does not"
+    )
+
+
+# ---------------------------------------------------------------------------
+# coverage_score — the context gate must not encode an annotation-length cap
+# ---------------------------------------------------------------------------
+
+
+def _ctx_entry(rule, extra_keywords):
+    """A context entry matching 'workwear', padded to a chosen annotation size."""
+    return _entry(
+        rule=rule,
+        type="context",
+        insight="A note about workwear as a register.",
+        surfaces_when=["workwear"] + [f"filler_term_{i}" for i in range(extra_keywords)],
+    )
+
+
+def test_coverage_score_is_independent_of_annotation_length():
+    """Two context entries matching the SAME token must get the SAME coverage score,
+    however differently they are annotated.
+
+    coverage_score used to divide by sqrt(len(entry_keywords)) — a property of the
+    ENTRY, not of the match — which made a fixed floor on it arithmetically a cap on
+    how many keywords a context entry was allowed to carry. At the old floor that cap
+    was ~10 keywords, which silently blocked well-annotated entries and would have
+    forced authors to thin surfaces_when to get past a scorer bug.
+    """
+    lean = _ctx_entry("workwear_lean", 4)
+    thorough = _ctx_entry("workwear_thorough", 30)
+    ctx = {"transcript": "is workwear a costume", "intent": "fashion_question", "current_state": "idle"}
+    select_knowledge(ctx, entries=[lean, thorough], min_relevance=0.0, context_min_coverage=0.0)
+    assert lean["coverage_score"] == pytest.approx(thorough["coverage_score"]), (
+        f"annotation size must not change gate admission: lean={lean['coverage_score']} "
+        f"thorough={thorough['coverage_score']}"
+    )
+
+
+def test_thoroughly_annotated_context_entry_still_clears_the_gate():
+    """The regression that blocked corpus expansion: a 30-keyword context entry matching
+    the query's distinctive token must not be gated out for being thorough."""
+    thorough = _ctx_entry("workwear_thorough", 30)
+    ctx = {"transcript": "is workwear a costume", "intent": "fashion_question", "current_state": "idle"}
+    selected = select_knowledge(ctx, entries=[thorough], min_relevance=0.0)
+    assert [e["rule"] for e in selected] == ["workwear_thorough"], (
+        "a thoroughly annotated context entry must survive the context anchor gate"
+    )
+
+
+def test_coverage_score_is_a_fraction_of_the_query():
+    """coverage_score now means what it is named: the share of the query's distinctive
+    mass this entry covers. Bounded 0..1, so a partial match cannot exceed a full one."""
+    partial = _ctx_entry("workwear_only", 4)
+    ctx = {"transcript": "is workwear a costume", "intent": "fashion_question", "current_state": "idle"}
+    select_knowledge(ctx, entries=[partial], min_relevance=0.0, context_min_coverage=0.0)
+    assert 0.0 < partial["coverage_score"] <= 1.0
+
+
+# ---------------------------------------------------------------------------
+# style_exploration must not delete entry classes that `general` used to allow
+# ---------------------------------------------------------------------------
+
+
+def test_shopping_entry_surfaces_on_a_style_exploration_query():
+    """A shopping-tagged entry must be reachable on a style question.
+
+    style_exploration only became reachable when `intent` was threaded to
+    _derive_coaching_moment; before that every style question fell through to `general`,
+    which allows all five actionability levels. So any level this branch omits is not
+    filtered — it is newly deleted from turns that previously saw it. That cost 24 corpus
+    entries their reachability, and made "why is my cashmere sweater pilling" answer from
+    a laundry entry because the dedicated cashmere entry scored 0.000.
+    """
+    entry = _entry(
+        rule="cashmere_pilling_drivers",
+        type="context",
+        insight="Cashmere pills where staple length is short.",
+        surfaces_when=["cashmere pilling", "why does cashmere pill", "cashmere quality"],
+        actionability_level="shopping",
+    )
+    ctx = {
+        "transcript": "why is my cashmere pilling",
+        "intent": "fashion_question",  # -> style_exploration
+        "current_state": "idle",
+    }
+    assert sel._derive_coaching_moment(ctx) == "style_exploration"
+    selected = select_knowledge(ctx, entries=[entry], min_relevance=0.0, context_min_coverage=0.0)
+    assert [e["rule"] for e in selected] == ["cashmere_pilling_drivers"], (
+        "a shopping-tagged entry must reach a style question; excluding it deletes "
+        "buying knowledge from the turns that ask for it"
+    )
+
+
+def test_style_exploration_allows_every_level_general_allows():
+    """The invariant behind the bug, asserted directly rather than as a literal set.
+
+    `general` is the pre-threading behaviour. style_exploration exists to add a domain
+    boost, not to remove entry classes, so it must not be a strict subset of what turns
+    could previously reach. Written as a comparison so that adding a sixth actionability
+    level cannot reintroduce the same gap silently.
+    """
+    general = sel._allowed_actionability_levels("general")
+    style = sel._allowed_actionability_levels("style_exploration")
+    missing = general - style
+    assert not missing, (
+        f"style_exploration drops {sorted(missing)} that `general` allows. Every turn that "
+        f"resolves here used to resolve to `general`, so these entries are not filtered — "
+        f"they are deleted from turns that previously saw them."
+    )
+
+
+# ---------------------------------------------------------------------------
+# resolve_occasion — the shared contract between selection and score recovery
+# ---------------------------------------------------------------------------
+
+
+def _occ_corpus():
+    """Corpus whose only occasion vocabulary is {formal, casual}."""
+    return [
+        _entry(rule="formal_rule", guidance="Formal pants.", conditions={"occasion": ["formal"]}),
+        _entry(rule="casual_rule", guidance="Casual pants.", conditions={"occasion": ["smart-casual"]}),
+        _entry(rule="any_rule", guidance="Any pants.", conditions={"occasion": ["any"]}),
+    ]
+
+
+def test_resolve_occasion_keeps_an_in_vocab_occasion():
+    occasion, oov = sel.resolve_occasion("formal", _occ_corpus())
+    assert (occasion, oov) == ("formal", False)
+
+
+def test_resolve_occasion_softens_an_unmatchable_occasion():
+    occasion, oov = sel.resolve_occasion("brunch", _occ_corpus())
+    assert (occasion, oov) == (None, True)
+
+
+def test_resolve_occasion_distinguishes_absent_from_unmatchable():
+    """None is not the same event as an occasion the corpus cannot match.
+
+    Both resolve to a None occasion, but only the second is drift worth logging. The
+    flag is what drives the `occasion_oov` telemetry, so conflating them would either
+    spam every cold turn or silence the signal entirely.
+    """
+    assert sel.resolve_occasion(None, _occ_corpus()) == (None, False)
+    assert sel.resolve_occasion("", _occ_corpus()) == (None, False)
+    assert sel.resolve_occasion("brunch", _occ_corpus())[1] is True
+
+
+def test_resolve_occasion_normalizes_before_matching():
+    """Punctuation must not decide whether an occasion is considered in-vocab."""
+    for spelling in ("smart casual", "Smart-Casual", "smart_casual"):
+        occasion, oov = sel.resolve_occasion(spelling, _occ_corpus())
+        assert oov is False, f"{spelling!r} should match the corpus's 'smart-casual'"
+        assert occasion == "smart casual"
+
+
+def test_resolve_occasion_treats_any_as_out_of_vocab():
+    """ "any" is a wildcard on the entry side, not a vocabulary member. A literal "any"
+    from the classifier has nothing to gate on, so it degrades like any unmatchable
+    value — same outcome by a different route, since 'any' entries pass regardless."""
+    occasion, oov = sel.resolve_occasion("any", _occ_corpus())
+    assert (occasion, oov) == (None, True)
+
+
+def test_resolve_occasion_is_scoped_to_the_entries_it_is_given():
+    """The reasoner scopes its corpus by domain, so it has a narrower vocabulary than
+    the full corpus. Resolution must answer against the list being scored, not a global."""
+    full = _occ_corpus()
+    narrow = [e for e in full if e["rule"] == "formal_rule"]
+    assert sel.resolve_occasion("smart-casual", full)[1] is False
+    assert sel.resolve_occasion("smart-casual", narrow)[1] is True
+
+
+def test_corpus_memo_does_not_serve_another_corpus_after_id_reuse():
+    """`id(entries)` is not a safe cache key, and length does not rescue it.
+
+    A short-lived list can be collected and a new list can reuse its id at the same
+    length, so a naive lookup hits and returns a DIFFERENT corpus's cached value. This
+    is reachable in production: reasoner/knowledge.py builds a fresh domain-filtered
+    candidate list on every call, twice per photo, so a collision would hand one phase
+    the other phase's occasion vocabulary or IDF weights.
+
+    Found by a sibling test that passed alone and failed inside its own file.
+    """
+    sel._OCCASION_VOCAB_CACHE.clear()
+    for _ in range(200):
+        first = [_entry(rule="a", guidance="Pants.", conditions={"occasion": ["wedding"]})]
+        sel._corpus_occasion_vocab(first)
+        del first
+        second = [_entry(rule="b", guidance="Pants.", conditions={"occasion": ["gala"]})]
+        assert sel._corpus_occasion_vocab(second) == frozenset({"gala"}), (
+            "memo served another corpus's vocabulary after an id was reused"
+        )
+        del second
+
+
+def test_corpus_memo_stays_bounded():
+    """The identity check works by holding a reference to each cached list, so the cache
+    must evict — otherwise every per-call reasoner candidate list is retained forever."""
+    sel._OCCASION_VOCAB_CACHE.clear()
+    for i in range(sel._CORPUS_CACHE_LIMIT * 3):
+        keep = [_entry(rule=f"r{i}", guidance="Pants.", conditions={"occasion": [f"occ{i}"]})]
+        sel._corpus_occasion_vocab(keep)
+    assert len(sel._OCCASION_VOCAB_CACHE) <= sel._CORPUS_CACHE_LIMIT

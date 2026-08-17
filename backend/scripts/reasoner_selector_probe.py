@@ -57,9 +57,9 @@ from services.fashion.knowledge_selector import (
     _corpus_idf,
     _derive_coaching_moment,
     _extract_keywords,
-    _normalize,
     _score_entry,
     _user_taste_directions,
+    resolve_occasion,
 )
 from services.fashion.knowledge_store import get_entries
 from services.reasoner.config import (
@@ -176,6 +176,10 @@ def _score_all(entries: list[dict[str, Any]], ctx: dict[str, Any]) -> list[tuple
     """Score every candidate, returning (score, entry, breakdown) sorted desc."""
     coaching_moment = ctx.get("coaching_moment") or _derive_coaching_moment(ctx)
     _n, idf_map = _corpus_idf(entries)
+    # Same helper `select_knowledge` uses, against the same candidate list — an occasion
+    # the corpus cannot match is softened to None in real selection, and a probe that
+    # skips that reports 0.0 for entries production scores normally.
+    occasion, _oov = resolve_occasion(ctx.get("occasion"), entries)
     rows: list[tuple[float, dict, dict]] = []
     for e in entries:
         score, bd = _score_entry(
@@ -184,7 +188,7 @@ def _score_all(entries: list[dict[str, Any]], ctx: dict[str, Any]) -> list[tuple
             allowed_act=_allowed_actionability_levels(coaching_moment),
             allowed_surfaces=_allowed_coaching_surfaces(ctx.get("current_state")),
             coaching_moment=coaching_moment,
-            occasion=_normalize(ctx.get("occasion")),
+            occasion=occasion,
             user_taste_directions=_user_taste_directions(ctx.get("taste_identity")),
             current_state=ctx.get("current_state"),
             idf_map=idf_map,

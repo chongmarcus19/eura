@@ -728,6 +728,16 @@ IMPORTANT (general):
   * "I'm stressed about this wedding" → small_talk
   * "had a rough day at work" → small_talk
   * "just got promoted actually" → small_talk (celebration, not a request)
+- PURCHASE REGRET IS A QUESTION, NOT VENTING: if the user reports a PROBLEM with a garment they own or bought — it pills, it's scratchy, it fell apart, it feels cheap, it wasn't worth the money — classify as fashion_question EVEN IF the frame is a statement or a complaint rather than a question. They are asking why it happened; the buying frame is not small talk. This is the complement to EMOTION WINS above: emotion about an EVENT is small_talk, a problem with a GARMENT is a fashion question. Examples:
+  * "did I get ripped off" → fashion_question
+  * "I bought a cashmere sweater and it pills" → fashion_question
+  * "I spent $200 on this and it looks terrible after one wash" → fashion_question
+  * "I think this shirt is cheap quality" → fashion_question
+  * "I keep buying stuff that falls apart" → fashion_question
+  * "this wool feels scratchy, is something wrong with it" → fashion_question
+  REQUIRES A PROBLEM. A purchase with no complaint is still small_talk:
+  * "just bought a new coat" → small_talk (no problem stated)
+  * "I love this jacket I got" → small_talk (positive, not a question)
 - If user asks fashion knowledge questions -> fashion_question (e.g., "what matches navy?", "how to wear blazers?")
 - "do X and Y go together?", "does X match Y?", "how do X and Y pair?" (specific named items) -> check_compatibility (NOT analyze_outfit or find_complementary)
 - CLOSING SIGNALS: If the user is settling on / accepting a look rather than asking for feedback — "I'm going with this", "rolling with it", "I'll do that", "I feel good about this now", "I'm set", "that works, I'm good" — route to general_chat (NOT analyze_outfit). "this/it" here is a decision, not a request to be re-rated.

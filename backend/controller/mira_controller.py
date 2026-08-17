@@ -2100,11 +2100,19 @@ class MiraController(
             # doesn't consume this key.
             "recent_conversation": self._recent_conversation_block(),
             # 2026-05-28 (Fix B): primary intent for the knowledge selector's gate
-            # ONLY (skip selection on non-fashion turns). Deliberately a dedicated
-            # key, not "intent", so it does NOT feed _derive_coaching_moment — this
-            # keeps the change scoped to the gate and leaves coaching_moment
-            # derivation exactly as before.
+            # (skip selection entirely on non-fashion turns).
             "_primary_intent": (getattr(self, "_pipeline_metrics", {}) or {}).get("intent"),
+            # The same value under the key the selector's `_derive_coaching_moment`
+            # actually reads. Fix B originally withheld this on purpose — the note here
+            # used to say "deliberately a dedicated key, not 'intent', so it does NOT feed
+            # _derive_coaching_moment" — which scoped that change correctly but left
+            # `intent` unset on every production turn since. The selector's whole moment
+            # taxonomy hangs off it: without it `style_exploration` is unreachable,
+            # `outfit_check` survives only via the camera branch (whose own docstring says
+            # the intent-first rule exists precisely because camera state lags by a turn),
+            # and the 1.5x domain boost is dead on ~7 of 10 representative turns. That
+            # rationale is retired; the key is threaded.
+            "intent": (getattr(self, "_pipeline_metrics", {}) or {}).get("intent"),
             # 2026-06-03: True if a substantive turn already happened this session
             # (prior turns only). eura_persona uses it for first-vs-later brevity tier.
             "_prior_substantive_turn": _prior_substantive_turn,
