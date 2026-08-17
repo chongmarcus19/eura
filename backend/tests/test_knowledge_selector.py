@@ -965,3 +965,58 @@ def test_slug_topicality_does_not_feed_the_context_gate():
     assert scored > entry["coverage_score"], (
         "ranking score should carry the topicality term while coverage_score does not"
     )
+
+
+# ---------------------------------------------------------------------------
+# coverage_score — the context gate must not encode an annotation-length cap
+# ---------------------------------------------------------------------------
+
+
+def _ctx_entry(rule, extra_keywords):
+    """A context entry matching 'workwear', padded to a chosen annotation size."""
+    return _entry(
+        rule=rule,
+        type="context",
+        insight="A note about workwear as a register.",
+        surfaces_when=["workwear"] + [f"filler_term_{i}" for i in range(extra_keywords)],
+    )
+
+
+def test_coverage_score_is_independent_of_annotation_length():
+    """Two context entries matching the SAME token must get the SAME coverage score,
+    however differently they are annotated.
+
+    coverage_score used to divide by sqrt(len(entry_keywords)) — a property of the
+    ENTRY, not of the match — which made a fixed floor on it arithmetically a cap on
+    how many keywords a context entry was allowed to carry. At the old floor that cap
+    was ~10 keywords, which silently blocked well-annotated entries and would have
+    forced authors to thin surfaces_when to get past a scorer bug.
+    """
+    lean = _ctx_entry("workwear_lean", 4)
+    thorough = _ctx_entry("workwear_thorough", 30)
+    ctx = {"transcript": "is workwear a costume", "intent": "fashion_question", "current_state": "idle"}
+    select_knowledge(ctx, entries=[lean, thorough], min_relevance=0.0, context_min_coverage=0.0)
+    assert lean["coverage_score"] == pytest.approx(thorough["coverage_score"]), (
+        f"annotation size must not change gate admission: lean={lean['coverage_score']} "
+        f"thorough={thorough['coverage_score']}"
+    )
+
+
+def test_thoroughly_annotated_context_entry_still_clears_the_gate():
+    """The regression that blocked corpus expansion: a 30-keyword context entry matching
+    the query's distinctive token must not be gated out for being thorough."""
+    thorough = _ctx_entry("workwear_thorough", 30)
+    ctx = {"transcript": "is workwear a costume", "intent": "fashion_question", "current_state": "idle"}
+    selected = select_knowledge(ctx, entries=[thorough], min_relevance=0.0)
+    assert [e["rule"] for e in selected] == ["workwear_thorough"], (
+        "a thoroughly annotated context entry must survive the context anchor gate"
+    )
+
+
+def test_coverage_score_is_a_fraction_of_the_query():
+    """coverage_score now means what it is named: the share of the query's distinctive
+    mass this entry covers. Bounded 0..1, so a partial match cannot exceed a full one."""
+    partial = _ctx_entry("workwear_only", 4)
+    ctx = {"transcript": "is workwear a costume", "intent": "fashion_question", "current_state": "idle"}
+    select_knowledge(ctx, entries=[partial], min_relevance=0.0, context_min_coverage=0.0)
+    assert 0.0 < partial["coverage_score"] <= 1.0

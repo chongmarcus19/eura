@@ -55,7 +55,30 @@ logger = logging.getLogger(__name__)
 # entries) falls below the floor; that take is supplied by the brand_graph block
 # on known-brand queries instead. Deliberately a named, easily-tuned constant —
 # the cut/keep window is narrow on this corpus.
-_CONTEXT_COVERAGE_FLOOR: float = 1.1
+_CONTEXT_COVERAGE_FLOOR: float = 0.30
+# 2026-08-17 — RE-MEASURED, not re-tuned. `coverage_score` moved from an unbounded
+# entry-length-normalized quantity to a 0-1 fraction of the query's distinctive mass
+# (see the block in `_score_entry`), so every number in the paragraph above is on a
+# scale that no longer exists and the old 1.1 would be a total gate bypass.
+#
+# Measured on the new scale across the 12 labeled retrieval cases plus 8 bleed turns:
+#   floor 0.30 / 0.35 -> 11/12 cases, 17/28 expected entries, 3 bleed context entries
+#   floor 0.40        -> 11/12 cases, 16/28,                  2 bleed
+#   floor 0.55+       ->  9/12 cases, 12/28,                  0 bleed
+# 0.30 rather than 0.35 because a single-token match on a four-token query lands at
+# exactly 0.350 — the workwear class sits ON the 0.35 boundary, and a floor should not
+# be one rounding step from cutting the case it was set to admit.
+#
+# Honest note on the trade: simply lowering the OLD floor to 0.8 reaches the same
+# 17/28 with less bleed (1 rather than 3), so on aggregate counts alone it looks
+# competitive. It is not, and the aggregate hides why: at 0.8 all four workwear
+# entries are STILL cut (0.422-0.667), because the old denominator makes the floor a
+# cap on annotation length no matter where it is set. The two settings recover
+# different entries, and only this one recovers the thoroughly-annotated class that
+# the corpus work is blocked on. The extra bleed is two entries matching on a single
+# common token ("fit", "chest") — a surfaces_when precision problem on those specific
+# entries, addressable on its own, and not a reason to keep a gate that penalizes
+# thorough annotation.
 
 
 def select_knowledge(
@@ -772,7 +795,43 @@ def _score_entry(
     # independently measurable. Feeding it into both was measured too: it buys one
     # extra entry across the labeled set and silently loosens the context gate
     # (119 cuts -> 107), which would make any later floor calibration a moving target.
-    entry["coverage_score"] = keyword_score
+    #
+    # 2026-08-17 — normalized by the QUERY's distinctive mass, not by the entry's
+    # keyword count. The old denominator, sqrt(len(entry_keywords)), is a property of
+    # the ENTRY rather than of the match, so a fixed floor on it was arithmetically a
+    # cap on how many keywords a context entry was allowed to have: at the old 1.1
+    # floor and the corpus median topic-token IDF of 3.58, a context entry survived a
+    # single-token match only while it carried <= 10 keywords. That is what was
+    # silently blocking well-annotated context entries — not a mis-tuned threshold,
+    # since ANY fixed floor on a length-normalized quantity encodes such a cap, and
+    # lowering it only moves the cliff (0.8 -> <= 20 keywords) rather than removing it.
+    #
+    # Dividing by the query's own distinctive mass makes this a 0-1 fraction that means
+    # what the field is named: how much of what the user actually asked about does this
+    # entry cover. Adding keywords to an entry can no longer lower it — on the workwear
+    # query every entry matching the same token scores 0.350 whether it carries 11 or 35
+    # keywords — so the gate stops encoding an annotation-length policy.
+    #
+    # It also separates bleed from signal BETTER, which is the gate's actual job.
+    # Measured: bleed (the 4a colour turn) tops out at 0.266 while on-topic entries
+    # bottom out at 0.429 — a clean gap. On the old scale those ranges OVERLAPPED
+    # (bleed reached 1.026, on-topic started at 0.547), which is exactly why the floor
+    # had to sit at 1.1 and why it took good entries with it.
+    query_mass = 0.0
+    if transcript_keywords:
+        if idf_map is not None:
+            query_mass = sum(idf_map.get(kw, _IDF_MIN) for kw in transcript_keywords)
+        else:
+            # Flat fallback, matching the keyword-score branch above: with no idf_map
+            # every token counts 1, so the query's mass is simply its token count.
+            query_mass = float(len(transcript_keywords))
+    if query_mass > 0 and overlap_set:
+        if idf_map is not None:
+            entry["coverage_score"] = sum(idf_map.get(kw, _IDF_MIN) for kw in overlap_set) / query_mass
+        else:
+            entry["coverage_score"] = len(overlap_set) / query_mass
+    else:
+        entry["coverage_score"] = 0.0
 
     # Slug topicality (2026-08-17). When several entries match the SAME tokens the
     # numerator above is identical, so rank falls entirely to sqrt(len(entry_keywords))
