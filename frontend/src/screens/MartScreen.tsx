@@ -93,7 +93,7 @@ export function MartScreen() {
   const [isBuilding, setIsBuilding] = useState(false);
   const buildPollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const buildAttemptsRef = useRef(0);
-  const fetchFeedRef = useRef<(showRefresh?: boolean) => void>(() => {});
+  const fetchFeedRef = useRef<(showRefresh?: boolean, retryBuild?: boolean) => void>(() => {});
   const BUILD_POLL_MS = 4000;
   const MAX_BUILD_POLLS = 30; // ~2 min, then surface a retry rather than spinning forever
 
@@ -144,7 +144,7 @@ export function MartScreen() {
   }, []);
 
   // Fetch feed (page 1 or reset)
-  const fetchFeed = useCallback(async (showRefresh = false) => {
+  const fetchFeed = useCallback(async (showRefresh = false, retryBuild = false) => {
     if (showRefresh) {
       setIsRefreshing(true);
     } else {
@@ -153,7 +153,7 @@ export function MartScreen() {
     setError(null);
 
     try {
-      const response = await martService.getFeed(3, 1);
+      const response = await martService.getFeed(3, 1, retryBuild);
       setFeedData(response);
       setItems(response.items);
       setLooks(response.looks ?? []);
@@ -164,7 +164,11 @@ export function MartScreen() {
 
       // Eura is still assembling the first drop — keep the skeleton and re-fetch shortly.
       setIsBuilding(!!response.building);
-      if (response.building) {
+      if (response.build_failed) {
+        buildAttemptsRef.current = 0;
+        setIsBuilding(false);
+        setError(response.message || "Eura couldn't build your drop. Tap Retry to try again.");
+      } else if (response.building) {
         if (buildAttemptsRef.current < MAX_BUILD_POLLS) {
           buildAttemptsRef.current += 1;
           buildPollRef.current = setTimeout(() => fetchFeedRef.current(), BUILD_POLL_MS);
@@ -739,7 +743,7 @@ export function MartScreen() {
               {error}
             </Text>
             <TouchableOpacity
-              onPress={() => fetchFeed()}
+              onPress={() => fetchFeed(false, true)}
               style={{ backgroundColor: colors.primary }}
               className="mt-4 px-6 py-3 rounded-full"
             >
@@ -809,7 +813,7 @@ export function MartScreen() {
               refreshControl={
                 <RefreshControl
                   refreshing={isRefreshing}
-                  onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true))}
+                  onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true, true))}
                   tintColor={colors.primary}
                 />
               }

@@ -93,6 +93,8 @@ export interface MartFeedResponse {
    * `items`/`looks` are empty; show a loading state and re-fetch until it flips false.
    */
   building?: boolean;
+  /** The background build failed. Stop polling and offer an explicit retry. */
+  build_failed?: boolean;
   feed_meta?: {
     size?: number | null;
     ratio?: string | null;

@@ -215,7 +215,7 @@ async def get_style_summary(current_user: dict = Depends(get_current_user)) -> d
             cursor.execute(
                 """
                 SELECT COUNT(*) as count FROM outfit_feedback 
-                WHERE user_id = %s AND feedback_type IN ('like', 'save')
+                WHERE user_id = %s AND action IN ('like', 'save')
             """,
                 (user_id,),
             )

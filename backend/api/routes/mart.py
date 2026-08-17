@@ -62,6 +62,11 @@ IMAGE_CACHE_TTL = 7 * 24 * 3600  # 7 days
 # restart mid-build just means the next open starts a fresh one (the drop is only persisted on
 # success), so the guard failing open is safe.
 _BUILDS_IN_FLIGHT: dict[str, asyncio.Task] = {}
+# A failed background build must not turn the client's four-second poll into an
+# unbounded SerpAPI/LLM retry loop. Keep a process-local failure latch until the
+# user explicitly retries. Like the in-flight guard, a Railway restart clears it;
+# that is safe because a restart is itself a fresh opportunity to build.
+_BUILD_FAILURES: set[str] = set()
 
 
 async def _build_drop_in_background(user_id: str, state: dict[str, Any] | None) -> None:
@@ -70,9 +75,12 @@ async def _build_drop_in_background(user_id: str, state: dict[str, Any] | None) 
         mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
         await mart.ensure_feed()
         await asyncio.to_thread(db.save_mart_state, user_id, mart.snapshot()["ledger"])
+        _BUILD_FAILURES.discard(user_id)
         logger.info(f"[Mart] Drop built + persisted for user={user_id[:8]}")
     except Exception as e:
-        # Leave mart_state untouched so the next open retries cleanly.
+        # Leave mart_state untouched and latch the failure. Ordinary client polls
+        # will stop; only an explicit retry may start another expensive build.
+        _BUILD_FAILURES.add(user_id)
         logger.error(f"[Mart] Background drop build failed for user={user_id[:8]}: {e}", exc_info=True)
     finally:
         _BUILDS_IN_FLIGHT.pop(user_id, None)
@@ -80,6 +88,7 @@ async def _build_drop_in_background(user_id: str, state: dict[str, Any] | None) 
 
 @router.get("/feed")
 async def get_feed(
+    retry: bool = False,
     current_user: dict = Depends(get_current_user),
 ) -> dict[str, Any]:
     """The Mart feed — the harness engine's proactive drop for the real user (Slice 1a).
@@ -96,8 +105,10 @@ async def get_feed(
     The first build runs in the BACKGROUND (plan §4.1a): it measures ~50s — well past the iOS
     client's 60s timeout budget — so blocking the open on it would fail every new user's first
     visit. Instead the first open returns immediately with `building: true` and an empty drop;
-    the client shows a loading state and re-fetches until the drop lands. Explicit regen /
-    feedback = Slice 2. Query params are ignored (pagination retired — one drop, no pages).
+    the client shows a loading state and re-fetches until the drop lands. A failed build is
+    latched so those automatic polls cannot start repeated paid builds; `retry=true` is the
+    explicit user retry. Explicit regen / feedback = Slice 2. Retired pagination query params
+    are ignored (one drop, no pages).
     """
     user_id = current_user["user_id"]
     try:
@@ -107,12 +118,30 @@ async def get_feed(
         closet_size = await asyncio.to_thread(db.count_active_items, user_id)
 
         if has_drop:
+            _BUILD_FAILURES.discard(user_id)
             # Serve the STORED drop. Hydrating + ensure_feed() returns it as-is (no rebuild),
             # and we deliberately do not re-persist (no redundant write, window doesn't advance).
             mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
             await mart.ensure_feed()
             logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop=True")
             return {"success": True, "data": build_app_feed_response(mart.feed, closet_size=closet_size)}
+
+        # A prior background build failed. Do not let an automatic four-second poll start the
+        # whole build again. An explicit UI retry clears the latch and permits exactly one new
+        # attempt; the in-flight guard below still deduplicates concurrent taps.
+        if retry:
+            _BUILD_FAILURES.discard(user_id)
+        elif user_id in _BUILD_FAILURES:
+            logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop=False, build_failed=True")
+            return {
+                "success": True,
+                "data": build_app_feed_response(
+                    None,
+                    closet_size=closet_size,
+                    build_failed=True,
+                    message="Eura couldn't build your drop. Tap Retry to try again.",
+                ),
+            }
 
         # No drop yet: kick off ONE background build and tell the client we're building.
         if user_id not in _BUILDS_IN_FLIGHT:

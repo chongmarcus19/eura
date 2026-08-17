@@ -150,6 +150,7 @@ def route(monkeypatch):
     def _setup(fake_db: _FakeDb, *, search_fn=_query_search, build_error: Exception | None = None):
         monkeypatch.setattr(mart_module, "db", fake_db)
         mart_module._BUILDS_IN_FLIGHT.clear()
+        mart_module._BUILD_FAILURES.clear()
         calls: list[dict] = []
 
         def _fake_build_mart_for_user(user_id, *, db=None, state=None):
@@ -224,16 +225,34 @@ def test_repeat_opens_while_building_do_not_spawn_a_second_build(route):
     asyncio.run(go())
 
 
-def test_background_build_failure_leaves_state_untouched_for_a_clean_retry(route):
+def test_background_build_failure_latches_until_explicit_retry(route):
     db = _FakeDb(state=None)
-    mart_module, _ = route(db, build_error=RuntimeError("serpapi down"))
+    mart_module, calls = route(db, build_error=RuntimeError("serpapi down"))
 
     async def go():
         resp = await mart_module.get_feed(current_user=_FAKE_USER)
         assert resp["success"] is True and resp["data"]["building"] is True  # open never 500s
         await _drain(mart_module)
         assert db.saved == [], "a failed build must not persist a partial/empty drop"
-        assert _UID not in mart_module._BUILDS_IN_FLIGHT, "guard must clear so the next open retries"
+        assert _UID not in mart_module._BUILDS_IN_FLIGHT
+        assert _UID in mart_module._BUILD_FAILURES
+
+        # Automatic polls see the failure and never start another expensive build.
+        failed = await mart_module.get_feed(current_user=_FAKE_USER)
+        assert failed["data"]["building"] is False
+        assert failed["data"]["build_failed"] is True
+        assert len(calls) == 1
+
+        failed_again = await mart_module.get_feed(current_user=_FAKE_USER)
+        assert failed_again["data"]["build_failed"] is True
+        assert len(calls) == 1, "ordinary polls must remain latched after a failed build"
+
+        # A user-triggered retry clears the latch and permits exactly one fresh attempt.
+        retrying = await mart_module.get_feed(retry=True, current_user=_FAKE_USER)
+        assert retrying["data"]["building"] is True
+        assert retrying["data"]["build_failed"] is False
+        await _drain(mart_module)
+        assert len(calls) == 2
 
     asyncio.run(go())
 
@@ -249,6 +268,7 @@ def test_stored_drop_is_served_verbatim_and_never_rebuilt(route):
 
     db = _FakeDb(state=ledger)
     mart_module, calls = route(db, search_fn=_boom_search)  # blows up if the route rebuilds
+    mart_module._BUILD_FAILURES.add(_UID)  # stale process-local latch; stored state is authoritative
 
     async def go():
         resp = await mart_module.get_feed(current_user=_FAKE_USER)
@@ -257,6 +277,7 @@ def test_stored_drop_is_served_verbatim_and_never_rebuilt(route):
         assert calls[0]["state"] is ledger, "the stored ledger must hydrate the Mart"
         assert db.saved == [], "serving a stored drop must NOT re-persist"
         assert mart_module._BUILDS_IN_FLIGHT == {}, "no background build for a stored drop"
+        assert _UID not in mart_module._BUILD_FAILURES, "a real stored drop clears any stale failure latch"
 
         from services.mart.app_feed import build_app_feed_response
 

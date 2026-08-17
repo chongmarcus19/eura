@@ -10,10 +10,15 @@ import { MartProduct, MartFeedResponse } from "./mart.types";
 /**
  * Get the product feed (auto-detects starter vs gap mode)
  */
-export async function getFeed(maxPerGap?: number, page?: number): Promise<MartFeedResponse> {
+export async function getFeed(
+  maxPerGap?: number,
+  page?: number,
+  retryBuild = false,
+): Promise<MartFeedResponse> {
   const params: Record<string, any> = {};
   if (maxPerGap) params.max_per_gap = maxPerGap;
   if (page) params.page = page;
+  if (retryBuild) params.retry = true;
   return http.get<MartFeedResponse>("/mart/feed", params);
 }
 
