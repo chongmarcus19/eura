@@ -137,7 +137,7 @@ def run_scenario(scenario_name: str, keep_up: bool = False) -> dict:
 
 
 @mcp.tool()
-def run_onboarding(persona: str = "smoke_jordan", runs: int = 1, keep_up: bool = False) -> dict:
+def run_onboarding(persona: str = "smoke_jordan", runs: int = 1, keep_up: bool = False, ref: str = "main") -> dict:
     """Take a simulated user through Eura's voice onboarding on EC2.
 
     Qwen plays the person described by the persona file and answers her seven
@@ -149,6 +149,8 @@ def run_onboarding(persona: str = "smoke_jordan", runs: int = 1, keep_up: bool =
     runs:    how many independent runs — each starts from a fresh blank user, so
              this measures variance rather than repeating one conversation.
     keep_up: leave the shutdown watchdog off for a batch.
+    ref:     branch to run. Defaults to main; pass a feature branch to test
+             onboarding changes before they merge, which is when it matters.
 
     Returns a run handle; read results with tail_run_log(log_path)."""
     try:
@@ -169,7 +171,7 @@ def run_onboarding(persona: str = "smoke_jordan", runs: int = 1, keep_up: bool =
                 "status": vllm,
                 "boot": boot,
             }
-        result = ssh_runner.trigger_onboarding(cfg, host, persona, runs=runs, keep_up=keep_up)
+        result = ssh_runner.trigger_onboarding(cfg, host, persona, runs=runs, keep_up=keep_up, ref=ref)
         result["vllm"] = vllm
         if boot.get("action") == "started":
             result["boot"] = boot

@@ -236,7 +236,9 @@ def trigger_run(cfg: Config, host: str, scenario_name: str, keep_up: bool = Fals
     }
 
 
-def trigger_onboarding(cfg: Config, host: str, persona: str, runs: int = 1, keep_up: bool = False) -> dict[str, Any]:
+def trigger_onboarding(
+    cfg: Config, host: str, persona: str, runs: int = 1, keep_up: bool = False, ref: str = "main"
+) -> dict[str, Any]:
     """Kick off simulated ONBOARDING runs and return immediately with a handle.
 
     Mirrors `trigger_run` deliberately — same detach, same log convention, same
@@ -251,6 +253,11 @@ def trigger_onboarding(cfg: Config, host: str, persona: str, runs: int = 1, keep
     run_id = f"onboarding-{persona}-{uuid.uuid4().hex[:8]}"
     log_path = f"/tmp/run_{run_id}.log"
 
+    # `ref` exists because a harness that can only run `main` cannot test anything
+    # before it merges — which is every change worth testing. Fetch-and-checkout
+    # rather than pull, so a branch works the same as main and the box is left on a
+    # known ref rather than a merge of two.
+
     keep_up_cmd = "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
 
     # One process per run, sequential: they share the vLLM server and a single
@@ -264,7 +271,8 @@ def trigger_onboarding(cfg: Config, host: str, persona: str, runs: int = 1, keep
     remote = (
         f"{keep_up_cmd}"
         f"cd {cfg.remote_repo} && "
-        f"git pull --ff-only origin main >> {shlex.quote(log_path)} 2>&1 && "
+        f"git fetch origin {shlex.quote(ref)} >> {shlex.quote(log_path)} 2>&1 && "
+        f"git checkout -B {shlex.quote(ref)} origin/{shlex.quote(ref)} >> {shlex.quote(log_path)} 2>&1 && "
         f"touch /tmp/.harness_last_activity && "
         f"cd {cfg.remote_repo}/backend && "
         f"(setsid nohup bash -lc {shlex.quote(drive)} >> {shlex.quote(log_path)} 2>&1 &) && "
@@ -278,6 +286,7 @@ def trigger_onboarding(cfg: Config, host: str, persona: str, runs: int = 1, keep
     return {
         "run_id": run_id,
         "persona": persona,
+        "ref": ref,
         "runs": int(runs),
         "log_path": log_path,
         "keep_up": keep_up,
