@@ -75,6 +75,7 @@ from api.routes import (
     conversation_router,
     hume_router,
     mart_router,
+    onboarding_router,
     photo_grading_router,
     pinterest_router,
     profile_router,
@@ -483,6 +484,7 @@ app.include_router(color_analysis_router)
 app.include_router(conversation_router)
 app.include_router(hume_router)
 app.include_router(mart_router)
+app.include_router(onboarding_router)
 app.include_router(photo_grading_router)
 app.include_router(pinterest_router)
 app.include_router(profile_router)
