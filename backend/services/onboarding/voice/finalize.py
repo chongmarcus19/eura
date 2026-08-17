@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any
 
 from services.fashion.color_vocab import is_color_term
@@ -157,7 +158,23 @@ def build_identity_facts(collected: dict[str, dict[str, Any]]) -> dict[str, Any]
 # which cost a whole feed). Widening it is Marcus's call on his own lane; this list
 # keeps onboarding correct in the meantime. Raised on the board.
 _SUPPLEMENTARY_COLOUR_WORDS = frozenset(
-    {"yellow", "pink", "red", "orange", "purple", "violet", "gold", "silver", "teal", "turquoise", "maroon", "mustard"}
+    {
+        "yellow",
+        "pink",
+        "red",
+        "orange",
+        "purple",
+        "violet",
+        "gold",
+        "silver",
+        "teal",
+        "turquoise",
+        "maroon",
+        "mustard",
+        "neon",
+        "pastel",
+        "fluorescent",
+    }
 )
 
 
@@ -166,10 +183,32 @@ def _is_colour(term: str) -> bool:
 
     One deterministic rule, applied at the writer, because BOTH stores have to
     agree — a term in the wrong one is a dislike Eura holds but the feed can't see.
+
+    TOKEN-WISE, not whole-term. Measured on the first real Qwen run: he said
+    "bright yellows or neon", and whole-term matching sent both to the attribute
+    lane, where the feed's colour rejection never looks. People state colours with
+    modifiers and in the plural; "yellow" on its own is the rare form.
+
+    The garment guard is what keeps this from becoming the bug `color_vocab`'s own
+    docstring records — "navy blazer" is a GARMENT the user avoids, not a colour,
+    and routing it to the colour lane would strip navy from a wardrobe over one
+    disliked jacket.
     """
     if is_color_term(term):
         return True
-    return term.strip().lower() in _SUPPLEMENTARY_COLOUR_WORDS
+
+    from services.mart.garment_vocab import has_garment_noun
+
+    if has_garment_noun(term):
+        return False
+
+    for token in re.findall(r"[a-z]+", term.lower()):
+        # Crude de-pluralisation: "yellows" -> "yellow". Enough for spoken colour
+        # words, and wrong only for words no colour vocabulary contains.
+        singular = token[:-1] if token.endswith("s") and len(token) > 3 else token
+        if singular in _SUPPLEMENTARY_COLOUR_WORDS or is_color_term(singular):
+            return True
+    return False
 
 
 def build_taste_extraction(collected: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -199,6 +238,9 @@ def build_taste_extraction(collected: dict[str, dict[str, Any]]) -> dict[str, An
     # IS a style anchor here ("I'd steal Aime Leon Dore's whole thing"), the same
     # way "old money" is, and `STYLE_TERM_LANES` already reads it.
     aesthetics += list(collected.get("aspiration", {}).get("brands") or [])
+    # "clean lines", "unfussy layering" — what they admire when they can't name
+    # who they admire. Same lane: it is a style anchor either way.
+    aesthetics += list(collected.get("aspiration", {}).get("admired_qualities") or [])
     if aesthetics:
         extraction["aesthetic_references"] = aesthetics[:8]
 
@@ -232,11 +274,21 @@ def build_taste_extraction(collected: dict[str, dict[str, Any]]) -> dict[str, An
     return extraction
 
 
-def build_anchor(collected: dict[str, dict[str, Any]], quotes: list[str]) -> dict[str, Any] | None:
+async def build_anchor(
+    collected: dict[str, dict[str, Any]], quotes: list[str], llm_client=None
+) -> dict[str, Any] | None:
     """The `taste_identity` seed, or None when there isn't enough behind it.
 
-    Deterministic — no LLM. The material is already extracted, and a second model
-    call here would be a chance to invent a taste identity that nobody stated.
+    TWO WAYS TO GET THE SENTENCE, and the first is now preferred: pick one the user
+    actually SAID (`anchor.choose_anchor_quote`). The model selects an index from
+    their own quotes and never writes text, which keeps the property the original
+    all-deterministic version was protecting — the anchor cannot assert a taste
+    nobody stated — while producing a sentence that reads, because a person wrote it.
+
+    Composition from extracted terms is the FALLBACK. It survives because a
+    mediocre anchor beats none, but it produced "unstructured, clean look, good fit
+    — leans simple and structured" on real speech: a description of a blazer in the
+    slot where his identity goes.
 
     Reuses `quiz_taste.synthesize_onboarding_anchor` so voice and quiz produce the
     SAME anchor shape at the SAME 0.50 confidence, which is the coaching inclusion
@@ -248,7 +300,17 @@ def build_anchor(collected: dict[str, dict[str, Any]], quotes: list[str]) -> dic
     if len(collected) < MIN_OK_EXTRACTIONS_FOR_ANCHOR or not quotes:
         return None
 
-    from services.onboarding.quiz_taste import synthesize_onboarding_anchor
+    from services.onboarding.quiz_taste import ONBOARDING_SEED_CONFIDENCE, synthesize_onboarding_anchor
+    from services.onboarding.voice.anchor import choose_anchor_quote
+
+    spoken = await choose_anchor_quote(quotes, llm_client)
+    if spoken:
+        return {
+            "synthesized_anchor": spoken,
+            "confidence": ONBOARDING_SEED_CONFIDENCE,
+            "set_at_session": 0,
+            "user_phrasing": quotes[:6],
+        }
 
     # `overall_style` leads the anchor sentence, so it has to read like a stylist
     # wrote it. Only SHORT descriptors qualify: the extractor is told to return
@@ -415,7 +477,7 @@ async def finalize_run(run_id: str, user_id: str) -> dict[str, Any]:
     else:
         summary["taste_terms_written"] = False
 
-    anchor = build_anchor(collected, quotes)
+    anchor = await build_anchor(collected, quotes)
     if anchor:
         summary["taste_identity_written"] = await asyncio.to_thread(db.upsert_taste_identity, user_id, anchor)
         summary["anchor"] = anchor["synthesized_anchor"]

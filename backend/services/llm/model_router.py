@@ -216,6 +216,23 @@ MODEL_ROUTES: dict[str, dict[str, str]] = {
     "memory_extraction": {"provider": "openai", "model": "gpt-4o-mini"},  # conversational entries
     "memory_distillation": {"provider": "openai", "model": "gpt-4o-mini"},  # post-session summary
     "memory_embedding": {"provider": "openai", "model": "text-embedding-3-small"},  # Tier 2 pgvector
+    # Onboarding. The seven per-turn EXTRACTORS stay on mini (`memory_extraction`):
+    # they run in the ~20s while the user answers the next question, and they are
+    # measurably fine at it — a rambling spoken answer yielded occupation, city,
+    # three colours, the avoids and the fit note.
+    #
+    # The ANCHOR is a different job — one call at finalize, picking which of this
+    # person's own sentences captures how they want to look. It looked like taste
+    # judgement, so terra (THE TASTE's model) was the obvious call. MEASURED
+    # instead, on the real transcript from the first Qwen run: mini, terra and luna
+    # all select the SAME quote, in 0.9s / 1.2s / 1.4s.
+    #
+    # So it stays on mini. The task is narrower than it looks — choose one of six
+    # short strings, returning an index — and a frontier model bought nothing
+    # measurable. One transcript is one sample; if real runs start producing bad
+    # picks, flip this line (or MODEL_ROUTE_ONBOARDING_ANCHOR=openai:gpt-5.6-terra)
+    # and re-measure rather than assuming the bigger model fixes it.
+    "onboarding_anchor": {"provider": "openai", "model": "gpt-4o-mini"},
 }
 
 # Env var override pattern: MODEL_ROUTE_<TASK_UPPER>=provider:model

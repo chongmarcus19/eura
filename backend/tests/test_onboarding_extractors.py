@@ -296,3 +296,53 @@ async def test_the_stored_shape_carries_fields_quotes_and_chips():
     stored = result.to_json()
     assert set(stored) == {"fields", "quotes", "chips"}
     assert stored["fields"]["occupation"] == "engineer"
+
+
+# --------------------------------------------------------------------------- #
+# Regressions from the first REAL Qwen run — speech the fixtures never produced
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_a_clause_never_reaches_the_style_lane():
+    """MEASURED on the first real run: "I try to keep it simple, but I do like a
+    little structure" arrived as two `aesthetic_references`, one opening with
+    "but". That lane is read by the mart feed and rendered into the coaching
+    prompt, so a clause there is wrong data in front of a user."""
+    llm = _FakeLLM(
+        {
+            "aesthetic_references": [
+                "I try to keep it simple",
+                "but I do like a little structure",
+                "workwear",
+                "quiet luxury",
+            ],
+            "garments": [],
+            "colors": [],
+            "quotes": [],
+        }
+    )
+    result = await EXTRACTORS[("style_now", 1)](_turn("style_now", "..."), llm)
+
+    assert result.fields["aesthetic_references"] == ["workwear", "quiet luxury"]
+
+
+@pytest.mark.asyncio
+async def test_describing_someone_you_cannot_name_is_still_an_answer():
+    """The real run gave a rich answer — "someone I know, navy blazer with really
+    clean lines, not flashy but intentional" — and the extractor returned NOTHING,
+    because it only looked for named people and brands. Most people don't name a
+    celebrity; the taste is in the description."""
+    llm = _FakeLLM(
+        {
+            "references": [],
+            "brands": [],
+            "admired_qualities": ["clean lines", "unfussy layering", "intentional"],
+            "quotes": ["not flashy, but it's got this really intentional look"],
+        }
+    )
+    result = await EXTRACTORS[("aspiration", 1)](_turn("aspiration", "..."), llm)
+
+    assert result.status == "ok", "a described style is an answer, not a gap"
+    assert "clean lines" in result.fields["admired_qualities"]
+    assert result.chips, "the app should have something to show for this turn"

@@ -135,6 +135,38 @@ def _clean_terms(value: Any, limit: int = 8) -> list[str]:
     return out
 
 
+# A style lane holds TERMS ("workwear", "quiet luxury"), not clauses. Measured on
+# the first real Qwen run: "I try to keep it simple, but I do like a little
+# structure" arrived as two entries in `aesthetic_references`, one of them opening
+# with "but". That lane is read by the mart feed and rendered into the coaching
+# prompt, so a clause there is wrong data in front of a user, not just untidy.
+_MAX_LANE_TERM_WORDS = 3
+_NON_TERM_LEADS = frozenset(
+    {"i", "but", "and", "so", "it", "that", "they", "we", "you", "my", "the", "a", "an", "not", "no"}
+)
+
+
+def _lane_terms(value: Any, limit: int = 8) -> list[str]:
+    """Clean a list down to things that can actually be a style lane.
+
+    Filtered here rather than only asked for in the prompt: the prompt reduces the
+    rate, and speech will always produce some clauses no instruction prevents.
+    Dropping a real term costs one lane entry; keeping a clause pollutes a store
+    two live readers consume.
+    """
+    out = []
+    for term in _clean_terms(value, limit * 2):
+        words = term.split()
+        if not words or len(words) > _MAX_LANE_TERM_WORDS:
+            continue
+        if words[0].lower().strip(",.") in _NON_TERM_LEADS:
+            continue
+        out.append(term)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _clean_text(value: Any, max_len: int = 200) -> str | None:
     if not isinstance(value, str):
         return None
@@ -286,6 +318,14 @@ Return JSON with EXACTLY this shape:
   "quotes": []
 }}
 
+`aesthetic_references` are SHORT TERMS — one to three words, the kind of label a
+stylist would use: "workwear", "quiet luxury", "minimal", "preppy". They are NOT
+clauses lifted from the sentence. "I try to keep it simple" and "but I do like a
+little structure" are NOT aesthetic references — they are quotes, and belong in
+`quotes`. If the user described their style without naming a lane, return an empty
+list and put their sentence in `quotes` instead. An empty list is the correct
+answer far more often than a paraphrase is.
+
 `colors` are colours they gravitate TOWARD, not ones they avoid — "mostly navy and
 grey" is two entries here. A colour they mention disliking belongs to a different
 question and must not appear in this list.
@@ -300,7 +340,7 @@ pretty boring" into a fashion label they didn't use — put it in quotes instead
 async def extract_style_now(turn: TurnInput, llm_client=None) -> ExtractionResult:
     data = await _run(turn, _STYLE_NOW_SYSTEM, llm_client)
     fields = {
-        "aesthetic_references": _clean_terms(data.get("aesthetic_references"), 6),
+        "aesthetic_references": _lane_terms(data.get("aesthetic_references"), 6),
         "garments": _clean_terms(data.get("garments"), 6),
         # Colours the user says they WEAR. Measured gap: a persona who said "navy,
         # black, olive mostly" had all three dropped, because this extractor had no
@@ -443,14 +483,22 @@ outright? A person, a brand, a whole era."
 
 Return JSON with EXACTLY this shape:
 {{
-  "references": [],   // e.g. ["Paul Newman", "70s Italian tailoring"] — people, eras, films
-  "brands": [],       // e.g. ["Aime Leon Dore"] — ONLY brands they actually named
+  "references": [],        // e.g. ["Paul Newman", "70s Italian tailoring"] — people, eras, films
+  "brands": [],            // e.g. ["Aime Leon Dore"] — ONLY brands they actually named
+  "admired_qualities": [], // e.g. ["clean lines", "unfussy layering"] — SHORT terms, 1-3 words
   "quotes": []
 }}
 
-If they named nobody ("not really", "I don't follow anyone"), return empty lists.
-That is a real answer and inventing a reference to fill the gap is the worst
-possible outcome here.
+MOST PEOPLE DO NOT NAME A CELEBRITY. They describe someone: "this guy I know who
+wears a navy blazer with really clean lines, not flashy but intentional". That is
+a complete answer, and the taste is in the DESCRIPTION — put it in
+`admired_qualities` as short terms ("clean lines", "not flashy", "intentional").
+Returning empty lists because nobody was NAMED throws away the entire answer, and
+this is the common case, not the exception.
+
+If they named nobody AND described nothing ("not really", "I don't follow
+anyone"), then return empty lists. That is also a real answer, and inventing a
+reference to fill the gap is the worst possible outcome here.
 
 {_SHARED_RULES}
 """
@@ -461,9 +509,11 @@ async def extract_aspiration(turn: TurnInput, llm_client=None) -> ExtractionResu
     fields = {
         "references": _clean_terms(data.get("references"), 5),
         "brands": _clean_terms(data.get("brands"), 5),
+        # What they admire when they can't name who they admire — the common case.
+        "admired_qualities": _lane_terms(data.get("admired_qualities"), 5),
     }
     quotes = _clean_terms(data.get("quotes"), 3)
-    return _result(fields, quotes, _build_chips(fields["brands"], fields["references"]))
+    return _result(fields, quotes, _build_chips(fields["brands"], fields["references"], fields["admired_qualities"]))
 
 
 # Keyed by (prompt_id, prompt_version) so a re-worded prompt is never parsed by an
