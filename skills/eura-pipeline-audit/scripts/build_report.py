@@ -161,6 +161,29 @@ def read_stable(value):
     return " ".join(parts) if parts else value
 
 
+def call_stable(value):
+    """Reduce THE CALL to its verdict token before scoring.
+
+    Same problem read_stable() solves for THE READ, and the same shape of fix.
+    CALL is a THREE-VALUE verdict (yes / almost / no) wrapped in short prose that
+    is rewritten every run. Scoring the prose with text similarity and expecting
+    it to "differ" across occasions flags a red whenever two contrasting
+    scenarios legitimately share a verdict — a floral maxi that is wrong for a
+    six-hour flight AND wrong for the dinner after it is the pipeline being
+    right. Measured on audit-9c94daa4: both red flags in the run were exactly
+    this, at 0.89 and 0.95 prose overlap over identical verdicts.
+
+    Comparing the token keeps the signal that matters — a verdict that does NOT
+    move across a deliberately contrasting pair is THE ROOM failing to reach THE
+    CALL — while the wording stops voting. With three possible values the score
+    is effectively binary, which is the honest resolution of a coarse output
+    rather than a loss of precision.
+    """
+    if isinstance(value, dict) and value.get("call"):
+        return str(value["call"]).lower().strip()
+    return value
+
+
 def stage_failed(value):
     """Did this stage fail rather than produce an answer?
 
@@ -297,7 +320,11 @@ def score_photo(photo, personas):
                 pa = (a.get("personas") or {}).get(p, {})
                 pb = (b.get("personas") or {}).get(p, {})
                 if pa.get(stage) or pb.get(stage):
-                    s = similarity(pa.get(stage), pb.get(stage))
+                    va, vb = pa.get(stage), pb.get(stage)
+                    if stage == "call":
+                        # Score the verdict, not the prose around it. See call_stable().
+                        va, vb = call_stable(va), call_stable(vb)
+                    s = similarity(va, vb)
                     # A failed persona cell must not be averaged in as a number.
                     # Dropping it keeps the mean over the cells that actually ran.
                     if s is None:

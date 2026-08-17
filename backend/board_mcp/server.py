@@ -140,7 +140,7 @@ def list_test_images(folder: str | None = None) -> list[str]:
 
 
 @mcp.tool()
-def view_test_images(names: str | None = None, folder: str | None = None) -> list:
+def view_test_images(names: str | None = None, folder: str | None = None, format: str = "inline") -> list:
     """See the outfit TEST IMAGES inline (board #464) — each photo baked in as base64 so you
     can do visual taste reads directly, no human paste step.
 
@@ -149,8 +149,16 @@ def view_test_images(names: str | None = None, folder: str | None = None) -> lis
     folder: path relative to backend/ (default: data/clothing_images — the 15/26 taste-calibration
             set). Point it at future test sets (build-loop photos, labeled dataset) as they land.
 
+    format: "inline" (default) bakes each image in as base64. "paths" returns
+            {name, path} instead — no image bytes, for when you only need to know
+            WHICH photos matched rather than to look at them.
+            NB there is deliberately no "url" here: this tool reads local disk, so
+            these files have no Drive link. Use view_drive_images for URLs.
+
     Same photos as the 'Eura Test Images' Drive folder; this reads the local test set directly.
     FREE: file read only, no LLM/network. Use list_test_images() first to see what's available."""
+    if format not in ("inline", "paths"):
+        return [f"format must be 'inline' or 'paths', got {format!r}"]
     base = _BACKEND / (folder or "data/clothing_images")
     if not base.is_dir():
         return [f"no such folder: {folder or 'data/clothing_images'} (pass folder= relative to backend/)"]
@@ -169,6 +177,9 @@ def view_test_images(names: str | None = None, folder: str | None = None) -> lis
     truncated = len(files) > CAP
     out: list = [f"{base.name}: {len(files)} image(s)" + (f" — showing first {CAP}" if truncated else "")]
     for f in files[:CAP]:
+        if format == "paths":
+            out.append({"name": f.name, "path": str(f)})
+            continue
         out.append(f.name)
         fmt = "png" if f.suffix.lower() == ".png" else "webp" if f.suffix.lower() == ".webp" else "jpeg"
         out.append(Image(data=f.read_bytes(), format=fmt))
@@ -308,7 +319,7 @@ def read_from_drive(filename: str, folder: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def view_drive_images(names: str | None = None, folder: str | None = None) -> list:
+def view_drive_images(names: str | None = None, folder: str | None = None, format: str = "inline") -> list:
     """See outfit photos from GOOGLE DRIVE inline (board #516) — the shared, seedable library.
 
     Same visual-read purpose as view_test_images, but sourced from Drive so the image set is not
@@ -316,11 +327,18 @@ def view_drive_images(names: str | None = None, folder: str | None = None) -> li
 
     names:  comma-separated filenames (extension optional). Omit to show the folder, capped.
     folder: Drive folder name or id; defaults to the Eura Test Images set.
+    format: "inline" (default) embeds the image bytes as base64. "url" downloads
+            nothing and returns {name, url, drive_file_id} — `url` is Drive's own
+            webViewLink, so it opens straight from chat. Use it whenever the
+            images are going to be viewed in a browser anyway; inline exists for
+            looking at something together turn-by-turn.
     model: OPTIONAL override for THE READ's model (board #545) — e.g. "gpt-5.6-terra",
            "claude-opus-4-6", "claude-haiku-4-5". Omit for the shipping default (Sonnet). The
            provider follows from the model name. It is part of the cache key, so two models on
            the same photo are two separate runs and never served from each other.
     """
+    if format not in ("inline", "url"):
+        return [f"format must be 'inline' or 'url', got {format!r}"]
     try:
         from board_mcp.drive_images import fetch_image, list_images
 
@@ -340,6 +358,10 @@ def view_drive_images(names: str | None = None, folder: str | None = None) -> li
     truncated = len(imgs) > CAP
     out: list = [f"{len(imgs)} image(s) from Drive" + (f" — showing first {CAP}" if truncated else "")]
     for i in imgs[:CAP]:
+        if format == "url":
+            # Never call fetch_image here — the whole point is to not move bytes.
+            out.append({"name": i["name"], "url": i.get("link", ""), "drive_file_id": i["id"]})
+            continue
         try:
             data = fetch_image(i["id"])
         except Exception as e:

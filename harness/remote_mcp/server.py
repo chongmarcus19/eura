@@ -231,19 +231,24 @@ def run_pipeline_audit(count: int = 10, mix_rate: float = 0.3, keep_up: bool = F
 
 
 @mcp.tool()
-def get_audit_report(date: str | None = None) -> str:
-    """Fetch a pipeline audit HTML report from Drive, ready to render as an artifact.
+def get_audit_report(date: str | None = None, format: str = "html") -> str | dict:
+    """Fetch a pipeline audit report from Drive.
 
     Args:
         date: YYYY-MM-DD. Omit for the most recent report.
+        format: "html" returns the document, ready to render as an artifact.
+            "url" never downloads the body and returns
+            {url, drive_file_id, filename, size_bytes} — use it when the report
+            is going to be opened in a browser anyway, which is most of the time.
 
-    Reports run ~50KB for 2 photos and proportionally more for a full batch; if
-    the HTML is very large this returns a pointer plus the Drive URL rather than
-    the whole document.
+    Reports run 55-75KB for a 3-photo batch, and routing that through a chat
+    context costs ~15-18K tokens per call. Anything over 30KB therefore returns
+    the pointer even under format="html"; `url` is Drive's own webViewLink, so it
+    is directly clickable.
     """
     try:
         name = f"audit_{date}.html" if date else None
-        return drive_client.get_audit_report(name)
+        return drive_client.get_audit_report(name, fmt=format)
     except Exception as e:  # noqa: BLE001
         return f"ERROR: {type(e).__name__}: {e}"
 
