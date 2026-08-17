@@ -137,6 +137,54 @@ def run_scenario(scenario_name: str, keep_up: bool = False) -> dict:
 
 
 @mcp.tool()
+def run_onboarding(persona: str = "smoke_jordan", runs: int = 1, keep_up: bool = False, ref: str = "main") -> dict:
+    """Take a simulated user through Eura's voice onboarding on EC2.
+
+    Qwen plays the person described by the persona file and answers her seven
+    questions in their own words; the run goes through the real extractors and the
+    real writers, then scores what Eura ended up holding against what the persona
+    file said was true.
+
+    persona: id under harness/personas (e.g. 'smoke_jordan').
+    runs:    how many independent runs — each starts from a fresh blank user, so
+             this measures variance rather than repeating one conversation.
+    keep_up: leave the shutdown watchdog off for a batch.
+    ref:     branch to run. Defaults to main; pass a feature branch to test
+             onboarding changes before they merge, which is when it matters.
+
+    Returns a run handle; read results with tail_run_log(log_path)."""
+    try:
+        cfg = _cfg()
+        boot = ec2_lifecycle.start(cfg, wait=True)
+        if not boot.get("ssh_ready"):
+            return {"error": "EC2 did not become ready in time", "boot": boot}
+        host = ec2_lifecycle.resolve_host(cfg)
+        # Onboarding's user IS Qwen — seven calls per run — so this is a tool with a
+        # genuine dependency, and a run launched before the model serves is a
+        # detached failure that still writes a scorecard reading 0/13. Same reason
+        # #582 moved the gate onto run_scenario, and the same shape of answer:
+        # refuse to start rather than start and fail.
+        vllm = ssh_runner.await_vllm(cfg, host)
+        if not vllm.get("vllm_serving"):
+            return {
+                "error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — onboarding not started",
+                "status": vllm,
+                "boot": boot,
+            }
+        # Bounded: `runs` is a number a human types, the box is billed by the hour,
+        # and the loop is detached — a slipped zero would not be noticed until the
+        # invoice. 25 is well past any batch worth reading by hand.
+        runs = max(1, min(int(runs), 25))
+        result = ssh_runner.trigger_onboarding(cfg, host, persona, runs=runs, keep_up=keep_up, ref=ref)
+        result["vllm"] = vllm
+        if boot.get("action") == "started":
+            result["boot"] = boot
+        return result
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@mcp.tool()
 def ssh_probe(connect_timeout: int = 5) -> dict:
     """Diagnose an ssh failure from inside the MCP's own process.
 

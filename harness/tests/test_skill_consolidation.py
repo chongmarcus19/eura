@@ -228,7 +228,7 @@ def test_the_audit_does_not_depend_on_vllm():
     assert not hits, f"pipeline_audit now references vLLM ({hits}) — revisit the gate"
 
 
-def test_only_the_scenario_runner_gates_on_vllm():
+def test_the_vllm_gate_sits_on_every_tool_whose_user_is_qwen():
     src = (REPO / "harness" / "remote_mcp" / "server.py").read_text(encoding="utf-8")
 
     def _body(fn):
@@ -237,6 +237,23 @@ def test_only_the_scenario_runner_gates_on_vllm():
         return src[start:nxt if nxt != -1 else len(src)]
 
     assert "await_vllm" in _body("run_scenario"), "the scenario's user IS Qwen"
+    assert "await_vllm" in _body("run_onboarding"), "onboarding's user is Qwen too — seven calls per run"
     assert "await_vllm" not in _body("run_pipeline_audit"), (
         "the audit never calls Qwen — gating it there blocks runs on an unused service"
     )
+
+
+def test_a_tool_that_waits_for_vllm_also_refuses_to_start_without_it():
+    """Waiting and then launching anyway is the same failure the gate exists to
+    prevent, just five minutes later: a detached run that fails for its whole
+    duration and still writes an artifact someone will read as a result."""
+    src = (REPO / "harness" / "remote_mcp" / "server.py").read_text(encoding="utf-8")
+
+    def _body(fn):
+        start = src.index(f"def {fn}(")
+        nxt = src.find("\n@mcp.tool()", start)
+        return src[start : nxt if nxt != -1 else len(src)]
+
+    for tool in ("run_scenario", "run_onboarding"):
+        body = _body(tool)
+        assert "vllm_serving" in body, f"{tool} waits for vLLM but never checks the answer"

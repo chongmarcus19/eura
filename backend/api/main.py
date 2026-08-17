@@ -75,6 +75,7 @@ from api.routes import (
     conversation_router,
     hume_router,
     mart_router,
+    onboarding_router,
     photo_grading_router,
     pinterest_router,
     profile_router,
@@ -221,6 +222,16 @@ async def lifespan(app: FastAPI):
                 # column whose comment pointed at a seam that will not exist. TRUE = spoken as
                 # the rating, FALSE = a turn tried and it did not land, NULL = nobody asked.
                 "059_verdict_artifacts_read_narrated.sql",
+                # Voice-first onboarding accumulator (board #137/#138). Two additive
+                # CREATE TABLE IF NOT EXISTS + indexes; idempotent, touches no existing
+                # table. Renumbered 054->060 on rebase — main landed its own 054 while
+                # this branch sat, and a number collision is exactly what let an
+                # unregistered migration hide for months (see the 003_* note above).
+                "060_add_onboarding_accumulator.sql",
+                # She always speaks; the user answers by voice OR text. One additive
+                # nullable column recording which, so typed answers can't hide inside
+                # runs labelled `onboarding_voice`.
+                "061_add_onboarding_input_mode.sql",
             ]
 
             with db.get_connection() as conn:
@@ -477,6 +488,7 @@ app.include_router(color_analysis_router)
 app.include_router(conversation_router)
 app.include_router(hume_router)
 app.include_router(mart_router)
+app.include_router(onboarding_router)
 app.include_router(photo_grading_router)
 app.include_router(pinterest_router)
 app.include_router(profile_router)
