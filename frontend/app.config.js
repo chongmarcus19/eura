@@ -70,6 +70,7 @@ export default {
     },
     plugins: [
       "expo-camera",
+      "expo-font",
       "expo-audio",
       "expo-image",
       "expo-location",

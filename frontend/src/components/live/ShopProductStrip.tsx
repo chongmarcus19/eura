@@ -1,3 +1,4 @@
+import { AppText as Text } from "../ui/AppText";
 /**
  * ShopProductStrip — the product picks from a shop turn, on screen while Eura names them.
  *
@@ -11,7 +12,7 @@
  */
 
 import React, { useCallback } from "react";
-import { View, Text, TouchableOpacity, ScrollView, Alert } from "react-native";
+import { View, TouchableOpacity, ScrollView, Alert } from "react-native";
 import Animated, { SlideInDown, SlideOutDown } from "react-native-reanimated";
 import { X, ImageIcon, ExternalLink } from "lucide-react-native";
 import * as WebBrowser from "expo-web-browser";

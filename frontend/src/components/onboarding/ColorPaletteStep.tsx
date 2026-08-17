@@ -1,5 +1,6 @@
+import { AppText as Text } from "../ui/AppText";
 import React, { useState, useEffect, useRef } from "react";
-import { View, Text, TouchableOpacity, Alert, Modal, StyleSheet, StatusBar } from "react-native";
+import { View, TouchableOpacity, Alert, Modal, StyleSheet, StatusBar } from "react-native";
 import { Image } from "expo-image";
 import { ScrollView } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
@@ -252,7 +253,7 @@ export function ColorPaletteStep({ onComplete, onManualSelect }: ColorPaletteSte
       <ScrollView className="flex-1 px-6 pt-8" contentContainerStyle={{ flexGrow: 1 }}>
         <Animated.View entering={FadeIn.duration(500)}>
           {/* Header */}
-          <Text style={{ color: colors.foreground }} className="text-3xl font-semibold mb-2">
+          <Text style={{ color: colors.foreground }} className="font-display text-3xl mb-2">
             Let's find your colors
           </Text>
           <Text style={{ color: colors.mutedForeground, opacity: 0.7 }} className="text-base mb-6">

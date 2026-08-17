@@ -7,6 +7,10 @@ module.exports = {
   presets: [require("nativewind/preset")],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ["BricolageGrotesque_400Regular"],
+        display: ["Righteous_400Regular"],
+      },
       colors: {
         charcoal: '#0D0D0F',
         'slate-gray': '#1C1C20',
@@ -42,4 +46,3 @@ module.exports = {
   },
   plugins: [],
 }
-

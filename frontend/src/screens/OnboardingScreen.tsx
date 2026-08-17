@@ -1,5 +1,6 @@
+import { AppText as Text } from "../components/ui/AppText";
 import React, { useState } from "react";
-import { View, Text, TouchableOpacity, Alert, ActivityIndicator, Platform } from "react-native";
+import { View, TouchableOpacity, Alert, ActivityIndicator, Platform } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -277,7 +278,7 @@ export function OnboardingScreen() {
             </TouchableOpacity>
             <Text
               style={{ color: colors.foreground }}
-              className="text-3xl font-semibold mb-2"
+              className="font-display text-3xl mb-2"
               accessibilityRole="header"
             >
               Welcome back
@@ -380,7 +381,7 @@ export function OnboardingScreen() {
             </TouchableOpacity>
             <Text
               style={{ color: colors.foreground }}
-              className="text-3xl font-semibold mb-2"
+              className="font-display text-3xl mb-2"
               accessibilityRole="header"
             >
               Create account
@@ -475,7 +476,7 @@ export function OnboardingScreen() {
             </Animated.View>
             <Text
               style={{ color: colors.foreground }}
-              className="text-4xl font-semibold text-center mb-3"
+              className="font-display text-4xl text-center mb-3"
               accessibilityRole="header"
             >
               Welcome to Eura

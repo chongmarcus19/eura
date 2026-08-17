@@ -1,10 +1,11 @@
+import { AppText as Text } from "./ui/AppText";
 /**
  * BridgeHandoff — Eura's transition from mock closet to real closet invitation.
  * Two buttons: "Let's do it" / "Maybe later". Clean, conversational.
  */
 
 import React from "react";
-import { View, Text, TouchableOpacity } from "react-native";
+import { View, TouchableOpacity } from "react-native";
 import Animated, { FadeIn, FadeInUp } from "react-native-reanimated";
 import { useTheme } from "../theme/ThemeContext";
 

@@ -1,5 +1,16 @@
 import './global.css';
 import React, { useEffect } from 'react';
+import {
+  BricolageGrotesque_200ExtraLight,
+  BricolageGrotesque_300Light,
+  BricolageGrotesque_400Regular,
+  BricolageGrotesque_500Medium,
+  BricolageGrotesque_600SemiBold,
+  BricolageGrotesque_700Bold,
+  BricolageGrotesque_800ExtraBold,
+  useFonts,
+} from '@expo-google-fonts/bricolage-grotesque';
+import { Righteous_400Regular } from '@expo-google-fonts/righteous';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer } from '@react-navigation/native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -81,6 +92,19 @@ function AppContent() {
 }
 
 export default function App() {
+  const [fontsLoaded] = useFonts({
+    BricolageGrotesque_200ExtraLight,
+    BricolageGrotesque_300Light,
+    BricolageGrotesque_400Regular,
+    BricolageGrotesque_500Medium,
+    BricolageGrotesque_600SemiBold,
+    BricolageGrotesque_700Bold,
+    BricolageGrotesque_800ExtraBold,
+    Righteous_400Regular,
+  });
+
+  if (!fontsLoaded) return null;
+
   return (
     <ErrorBoundary>
       <ThemeProvider>

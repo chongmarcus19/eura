@@ -1,3 +1,4 @@
+import { AppText as Text } from "../ui/AppText";
 /**
  * StyleStep — Gender presentation + aesthetic picks during onboarding.
  * Step 2 of 3 (after Color Palette, before Pinterest).
@@ -8,7 +9,7 @@
  */
 
 import React, { useState, useMemo } from "react";
-import { View, Text, TouchableOpacity, ScrollView } from "react-native";
+import { View, TouchableOpacity, ScrollView } from "react-native";
 import Animated, { FadeIn, FadeInUp } from "react-native-reanimated";
 import { useTheme } from "../../theme/ThemeContext";
 
@@ -137,7 +138,7 @@ export function StyleStep({ onComplete, onBack }: StyleStepProps) {
       >
         {/* Header */}
         <Animated.View entering={FadeIn.duration(500)}>
-          <Text className="text-3xl font-semibold mb-2" style={{ color: colors.foreground }}>
+          <Text className="font-display text-3xl mb-2" style={{ color: colors.foreground }}>
             Your style direction
           </Text>
           <Text className="text-base mb-8" style={{ color: colors.mutedForeground, opacity: 0.8 }}>

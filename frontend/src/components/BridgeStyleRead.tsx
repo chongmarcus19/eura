@@ -1,3 +1,4 @@
+import { AppText as Text } from "./ui/AppText";
 /**
  * BridgeStyleRead — Animated text reveal of Eura's personalized style read.
  * Not a modal — an overlay card. Sentence-by-sentence fade-in.
@@ -5,7 +6,7 @@
  */
 
 import React, { useEffect, useState } from "react";
-import { View, Text } from "react-native";
+import { View} from "react-native";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
 import { useTheme } from "../theme/ThemeContext";
 
