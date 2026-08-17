@@ -1,5 +1,6 @@
+import { AppText as Text } from "./ui/AppText";
 import React from "react";
-import { View, Text, TouchableOpacity, Modal, Pressable } from "react-native";
+import { View, TouchableOpacity, Modal, Pressable } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Camera, ShoppingBag, User } from "lucide-react-native";
 import Animated, {
@@ -73,7 +74,7 @@ export function Sidebar({ visible, onClose, activeView, onNavigate }: SidebarPro
                 <View style={{ transform: [{ scale: 0.6 }] }}>
                   <MiraOrb size="sm" state="idle" />
                 </View>
-                <Text style={{ color: colors.foreground }} className="text-2xl font-semibold">
+                <Text style={{ color: colors.foreground }} className="font-display text-2xl">
                   Eura
                 </Text>
               </View>

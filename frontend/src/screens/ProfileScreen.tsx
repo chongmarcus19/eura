@@ -1,7 +1,7 @@
+import { AppText as Text } from "../components/ui/AppText";
 import React, { useState, useEffect, useRef } from "react";
 import {
   View,
-  Text,
   ScrollView,
   TouchableOpacity,
   ActivityIndicator,
@@ -11,8 +11,8 @@ import {
   Linking,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useFocusEffect, useNavigation } from "@react-navigation/native";
-import { ChevronRight, Sparkles, Archive, AlertCircle, LogOut, Palette } from "lucide-react-native";
+import { useNavigation } from "@react-navigation/native";
+import { ChevronRight, AlertCircle, LogOut, Palette } from "lucide-react-native";
 import { Button } from "../components/ui/Button";
 import { Switch } from "../components/ui/Switch";
 import { useTheme } from "../theme/ThemeContext";
@@ -20,7 +20,7 @@ import { useSidebar } from "../contexts/SidebarContext";
 import { useAuth } from "../contexts/AuthContext";
 import * as pinterestService from "../services/api/pinterest.service";
 import type { PinterestStatus } from "../services/api/pinterest.service";
-import { getStyleSummary, getUserStats, type StyleSummary } from "../services/api/user.service";
+import { getStyleSummary, type StyleSummary } from "../services/api/user.service";
 import { onboardingService } from "../services/api/onboarding.service";
 import type { OnboardingStatus } from "../services/api/types";
 import { withAlpha } from "../utils/withAlpha";
@@ -33,10 +33,6 @@ export function ProfileScreen() {
   const navigation = useNavigation<any>();
   const [notifications, setNotifications] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
-
-  // Stats state
-  const [stats, setStats] = useState({ outfits: 0, items: 0 });
-  const [statsLoading, setStatsLoading] = useState(true);
 
   // Style summary state
   const [styleSummary, setStyleSummary] = useState<StyleSummary | null>(null);
@@ -52,7 +48,6 @@ export function ProfileScreen() {
 
   useEffect(() => {
     setActiveScreen("Profile");
-    fetchStats();
     fetchPinterestStatus();
     fetchStyleSummary();
     fetchOnboardingStatus();
@@ -84,32 +79,6 @@ export function ProfileScreen() {
       pollIntervalRef.current = null;
     }
   }, [pinterestStatus?.onboarding_status]);
-
-  // Refresh stats and status when screen comes into focus (e.g., returning from closet/outfits)
-  useFocusEffect(
-    React.useCallback(() => {
-      fetchStats();
-      fetchPinterestStatus();
-      fetchOnboardingStatus();
-      // Style summary is expensive — only refetch on pull-to-refresh
-      if (!styleSummary) fetchStyleSummary();
-    }, []),
-  );
-
-  const fetchStats = async () => {
-    try {
-      setStatsLoading(true);
-      const userStats = await getUserStats();
-      setStats({
-        items: userStats.totalItems,
-        outfits: userStats.totalOutfits,
-      });
-    } catch (error) {
-      console.error("Error fetching stats:", error);
-    } finally {
-      setStatsLoading(false);
-    }
-  };
 
   const fetchOnboardingStatus = async () => {
     try {
@@ -169,7 +138,7 @@ export function ProfileScreen() {
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
-    await Promise.all([refreshUser(), fetchStats(), fetchPinterestStatus(), fetchStyleSummary()]);
+    await Promise.all([refreshUser(), fetchPinterestStatus(), fetchStyleSummary()]);
     setIsRefreshing(false);
   };
 
@@ -243,7 +212,7 @@ export function ProfileScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <SafeAreaView className="flex-1">
+      <SafeAreaView edges={["top", "left", "right"]} className="flex-1">
         {/* Header */}
         <View
           style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}
@@ -253,7 +222,7 @@ export function ProfileScreen() {
             <View className="w-10" />
             <Text
               style={{ color: colors.foreground }}
-              className="text-xl font-semibold"
+              className="font-display text-xl"
               accessibilityRole="header"
             >
               Profile
@@ -265,6 +234,7 @@ export function ProfileScreen() {
         <ScrollView
           className="flex-1"
           showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: 0 }}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -304,56 +274,6 @@ export function ProfileScreen() {
             <Text style={{ color: colors.mutedForeground }} className="text-center mb-6">
               {user?.email || "Fashion Enthusiast"}
             </Text>
-
-            {/* Stats */}
-            <View className="flex-row gap-4 mb-8">
-              <View
-                style={{
-                  backgroundColor: withAlpha(colors.primary, 0.13),
-                  borderWidth: 1,
-                  borderColor: withAlpha(colors.primary, 0.25),
-                }}
-                className="flex-1 text-center p-5 rounded-2xl"
-              >
-                {statsLoading ? (
-                  <ActivityIndicator size="small" color={colors.primary} />
-                ) : (
-                  <Text
-                    style={{ color: colors.foreground }}
-                    className="text-2xl font-semibold mb-1 text-center"
-                  >
-                    {stats.outfits}
-                  </Text>
-                )}
-                <View className="flex-row items-center justify-center gap-1">
-                  <Sparkles size={16} color={colors.foreground} />
-                  <Text style={{ color: colors.mutedForeground }}>Outfits</Text>
-                </View>
-              </View>
-              <View
-                style={{
-                  backgroundColor: withAlpha(colors.primary, 0.13),
-                  borderWidth: 1,
-                  borderColor: withAlpha(colors.primary, 0.25),
-                }}
-                className="flex-1 text-center p-5 rounded-2xl"
-              >
-                {statsLoading ? (
-                  <ActivityIndicator size="small" color={colors.primary} />
-                ) : (
-                  <Text
-                    style={{ color: colors.foreground }}
-                    className="text-2xl font-semibold mb-1 text-center"
-                  >
-                    {stats.items}
-                  </Text>
-                )}
-                <View className="flex-row items-center justify-center gap-1">
-                  <Archive size={16} color={colors.foreground} />
-                  <Text style={{ color: colors.mutedForeground }}>Items</Text>
-                </View>
-              </View>
-            </View>
 
             {/* Style Summary */}
             <View

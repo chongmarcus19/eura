@@ -1,5 +1,6 @@
+import { AppText as Text } from "./AppText";
 import React from "react";
-import { Modal, View, Pressable, Text, ModalProps, TouchableOpacity } from "react-native";
+import { Modal, View, Pressable, ModalProps, TouchableOpacity } from "react-native";
 import { BlurView } from "@react-native-community/blur";
 import { X } from "lucide-react-native";
 import { cn } from "../../utils/cn";
@@ -49,7 +50,7 @@ export function Dialog({
                 <Text
                   accessibilityRole="header"
                   style={{ color: colors.popoverForeground }}
-                  className="text-2xl font-medium"
+                  className="font-display text-2xl"
                 >
                   {title}
                 </Text>

@@ -1,10 +1,11 @@
+import { AppText as Text } from "./ui/AppText";
 /**
  * BridgeCollage — Shows the flat-lay collage of the bridge outfit.
  * Displayed after user taps "This is the look" to commit the outfit.
  */
 
 import React, { useState, useEffect, useRef } from "react";
-import { View, Text, Image, ActivityIndicator, Dimensions } from "react-native";
+import { View, Image, ActivityIndicator, Dimensions } from "react-native";
 import Animated, { FadeIn, FadeInUp } from "react-native-reanimated";
 import { useTheme } from "../theme/ThemeContext";
 import { visualizeBridgeOutfit } from "../services/api/bridge.service";

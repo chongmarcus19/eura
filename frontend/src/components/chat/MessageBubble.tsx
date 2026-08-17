@@ -1,5 +1,6 @@
+import { AppText as Text } from "../ui/AppText";
 import React, { useMemo, useState } from "react";
-import { View, Text, TouchableOpacity, ScrollView } from "react-native";
+import { View, TouchableOpacity, ScrollView } from "react-native";
 import { Image } from "expo-image";
 import { Sparkles } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";

@@ -1,5 +1,6 @@
+import { AppTextInput as TextInput } from "../ui/AppText";
 import React from "react";
-import { View, TextInput, TouchableOpacity } from "react-native";
+import { View, TouchableOpacity } from "react-native";
 import { Image } from "expo-image";
 import { Send, ImagePlus, X } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";

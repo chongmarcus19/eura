@@ -24,6 +24,8 @@
     "format": "prettier --write \"src/**/*.{ts,tsx}\""
   },
   "dependencies": {
+    "@expo-google-fonts/bricolage-grotesque": "^0.4.1",
+    "@expo-google-fonts/righteous": "^0.4.1",
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@react-native-community/blur": "^4.4.1",
     "@react-native-google-signin/google-signin": "^16.1.2",
@@ -44,6 +46,7 @@
     "expo-camera": "~55.0.15",
     "expo-dev-client": "~55.0.26",
     "expo-file-system": "~55.0.16",
+    "expo-font": "~55.0.8",
     "expo-image": "~55.0.8",
     "expo-image-manipulator": "~55.0.15",
     "expo-image-picker": "~55.0.18",

@@ -1,5 +1,6 @@
+import { AppText as Text } from "./ui/AppText";
 import React, { Component, ErrorInfo, ReactNode } from "react";
-import { View, Text, TouchableOpacity } from "react-native";
+import { View, TouchableOpacity } from "react-native";
 import * as Sentry from "@sentry/react-native";
 import { colors as themeColorMap } from "../theme/colors";
 import { Appearance } from "react-native";

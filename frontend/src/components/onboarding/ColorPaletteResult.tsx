@@ -1,5 +1,6 @@
+import { AppText as Text } from "../ui/AppText";
 import React from "react";
-import { View, Text, ScrollView, TouchableOpacity } from "react-native";
+import { View, ScrollView, TouchableOpacity } from "react-native";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
 import { Lightbulb } from "lucide-react-native";
 import type { ColorAnalysisResponse } from "../../services/api/types";
@@ -206,7 +207,7 @@ export function ColorPaletteResult({
         >
           Your Season
         </Text>
-        <Text style={{ color: "#0D0D0F" }} className="text-3xl font-bold mb-3">
+        <Text style={{ color: "#0D0D0F" }} className="font-display text-3xl mb-3">
           {result.season}
         </Text>
 

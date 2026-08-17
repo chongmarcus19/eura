@@ -1,7 +1,7 @@
+import { AppText as Text } from "../components/ui/AppText";
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   View,
-  Text,
   Pressable,
   ScrollView,
   TouchableOpacity,
@@ -784,7 +784,7 @@ export function LiveScreen() {
                   >
                     <Text
                       style={{ color: colors.foreground }}
-                      className="text-2xl font-semibold mb-3 text-center"
+                      className="font-display text-2xl mb-3 text-center"
                     >
                       Hi, I'm Eura
                     </Text>

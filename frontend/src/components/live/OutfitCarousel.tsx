@@ -1,7 +1,7 @@
+import { AppText as Text } from "../ui/AppText";
 import React from "react";
 import {
   View,
-  Text,
   TouchableOpacity,
   ActivityIndicator,
   ScrollView,

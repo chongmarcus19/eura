@@ -1,7 +1,7 @@
+import { AppText as Text } from "../components/ui/AppText";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   View,
-  Text,
   FlatList,
   TouchableOpacity,
   Pressable,
@@ -16,7 +16,6 @@ import { Image } from "expo-image";
 import { MartSkeleton } from "../components/Skeleton";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  Filter,
   ExternalLink,
   AlertCircle,
   X,
@@ -399,8 +398,14 @@ export function MartScreen() {
   const renderItem = useCallback(
     ({ item, index }: { item: MartProduct; index: number }) => {
       const isBookmarked = bookmarkedIds.has(item.product_id);
+      const itemsInLastRow = filteredItems.length % 2 || 2;
+      const isInLastRow = index >= filteredItems.length - itemsInLastRow;
       return (
-        <Animated.View entering={FadeIn.delay(Math.min(index, 10) * 50)} className="w-[48%] mb-4">
+        <Animated.View
+          entering={FadeIn.delay(Math.min(index, 10) * 50)}
+          className="w-[48%]"
+          style={{ marginBottom: isInLastRow ? 0 : 16 }}
+        >
           <TouchableOpacity
             onPress={() => handleItemPress(item)}
             activeOpacity={0.7}
@@ -468,7 +473,7 @@ export function MartScreen() {
         </Animated.View>
       );
     },
-    [colors, bookmarkedIds, toggleBookmark],
+    [colors, bookmarkedIds, filteredItems.length, toggleBookmark],
   );
 
   // Footer component for infinite scroll loading / end-of-feed
@@ -618,7 +623,7 @@ export function MartScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <SafeAreaView className="flex-1">
+      <SafeAreaView edges={["top", "left", "right"]} className="flex-1">
         {/* Header */}
         <View
           style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}
@@ -629,18 +634,11 @@ export function MartScreen() {
             <Text
               accessibilityRole="header"
               style={{ color: colors.foreground }}
-              className="text-xl font-semibold"
+              className="font-display text-xl"
             >
-              Eura Mart
+              Mart
             </Text>
-            <TouchableOpacity
-              onPress={() => setShowFilterDialog(true)}
-              className="w-10 h-10 items-center justify-center rounded-full"
-              accessibilityRole="button"
-              accessibilityLabel="Filter products"
-            >
-              <Filter color={colors.foreground} size={20} />
-            </TouchableOpacity>
+            <View className="w-10" />
           </View>
 
           {/* Feed / Saved toggle */}
@@ -794,7 +792,7 @@ export function MartScreen() {
               keyExtractor={(item, index) => `${index}-${item.origin}-${item.product_id}`}
               numColumns={2}
               columnWrapperStyle={{ justifyContent: "space-between" }}
-              contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 80 }}
+              contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 0 }}
               showsVerticalScrollIndicator={false}
               ListHeaderComponent={showSaved ? null : renderHeader}
               ListFooterComponent={renderFooter}

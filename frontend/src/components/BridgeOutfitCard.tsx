@@ -1,3 +1,4 @@
+import { AppText as Text } from "./ui/AppText";
 /**
  * BridgeOutfitCard — Editorial outfit display with transparent item images.
  * Items arranged by visual hierarchy: hero garment large, supporting smaller.
@@ -6,7 +7,7 @@
  */
 
 import React from "react";
-import { View, Text, TouchableOpacity, Image, ActivityIndicator, Dimensions } from "react-native";
+import { View, TouchableOpacity, Image, ActivityIndicator, Dimensions } from "react-native";
 import Animated, { FadeIn, FadeInUp, FadeOut, Layout } from "react-native-reanimated";
 import { useTheme } from "../theme/ThemeContext";
 import type { BridgeOutfitItem } from "../services/api/bridge.service";

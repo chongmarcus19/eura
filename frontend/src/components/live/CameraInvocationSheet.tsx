@@ -1,3 +1,4 @@
+import { AppText as Text } from "../ui/AppText";
 /**
  * CameraInvocationSheet — the camera Eura only sees through when she's invited.
  *
@@ -11,7 +12,7 @@
  */
 
 import React, { useCallback, useRef, useState } from "react";
-import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet } from "react-native";
+import { View, TouchableOpacity, ActivityIndicator, StyleSheet } from "react-native";
 import { Image } from "expo-image";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CameraView } from "expo-camera";

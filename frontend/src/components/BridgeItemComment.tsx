@@ -1,10 +1,11 @@
+import { AppText as Text } from "./ui/AppText";
 /**
  * BridgeItemComment — Animated toast for per-item comments during add phase.
  * Centered on screen, fades in then auto-fades out after 4 seconds.
  */
 
 import React, { useEffect, useState } from "react";
-import { Text, Dimensions } from "react-native";
+import { Dimensions } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { useTheme } from "../theme/ThemeContext";
 

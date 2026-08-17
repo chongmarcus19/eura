@@ -1,5 +1,6 @@
+import { AppText as Text } from "./AppText";
 import React from "react";
-import { Pressable, Text, View, PressableProps, ActivityIndicator } from "react-native";
+import { Pressable, View, PressableProps, ActivityIndicator } from "react-native";
 import { cn } from "../../utils/cn";
 
 interface ButtonProps extends Omit<PressableProps, "children"> {
