@@ -4,6 +4,7 @@
     POST /onboarding/turn       here's an answer; what's next?
     POST /onboarding/finalize   write it into her memory (idempotent, usually automatic)
     GET  /onboarding/manifest   every clip, for prefetch
+    GET  /onboarding/audio/{key} the clip itself (committed to the repo, served from disk)
 
 THE LATENCY SHAPE (board #137 §5 Q2, ruled in #138). The turn round-trip is the
 heartbeat of this experience and dead air is the enemy, so exactly one expensive
@@ -30,6 +31,7 @@ import os
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
 
 from api.auth import get_current_user, rate_limiter
 from api.schemas import ApiResponse
@@ -210,6 +212,36 @@ async def get_manifest(current_user: dict = Depends(get_current_user)) -> dict[s
     every other route is and an unauthenticated hole is how one gets forgotten."""
     _require_enabled()
     return {"success": True, "data": manifest_mod.build_manifest()}
+
+
+@router.get("/audio/{audio_key}")
+async def get_audio(audio_key: str) -> FileResponse:
+    """Serve one of Eura's recorded questions.
+
+    The clips are committed to the repo and served from disk, so onboarding works
+    the moment main is deployed — no bucket, no upload step, no CDN to stand up
+    first. `ONBOARDING_AUDIO_BASE_URL` overrides this when a CDN exists.
+
+    DELIBERATELY UNAUTHENTICATED, unlike every other route here. These are eight
+    identical files served to every user, containing nothing about anyone — and an
+    <audio src> tag doesn't carry a bearer token, so requiring auth would mean the
+    client fetching bytes into memory just to play a sound. Nothing is protected by
+    guarding them.
+
+    The key is matched against the known set rather than joined onto a directory.
+    It arrives in a URL, and `../../.env` is also a filename.
+    """
+    _require_enabled()
+    path = manifest_mod.audio_path(audio_key)
+    if path is None:
+        raise _error("AUDIO_NOT_FOUND", "No such clip", status.HTTP_404_NOT_FOUND)
+    return FileResponse(
+        path,
+        media_type="audio/mpeg",
+        # Content-addressed filename: the bytes behind this URL can never change,
+        # so the client should never ask twice.
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @router.get("/state", response_model=ApiResponse)
