@@ -176,6 +176,7 @@ def build_app_feed_response(
     closet_size: int = 0,
     message: str | None = None,
     building: bool = False,
+    build_failed: bool = False,
 ) -> dict[str, Any]:
     """Turn a harness ``build_blended_feed`` result into the ``data`` payload for
     ``GET /mart/feed`` — a superset of ``MartFeedResponse`` (``mart.types.ts``).
@@ -208,6 +209,9 @@ def build_app_feed_response(
         # timeout — so it builds in the BACKGROUND and this flag tells the client to show a
         # loading state and re-fetch. Additive; absent/false on every stored drop.
         "building": building,
+        # A background build failed and automatic polling must stop. The client may
+        # explicitly retry with GET /mart/feed?retry=true.
+        "build_failed": build_failed,
         # --- MartFeedResponse optional fields kept for the header --------------
         "gap_count": len(items),
         # --- NEW additive fields (1d renders looks; feed_meta is drop provenance) ---
