@@ -206,11 +206,26 @@ def build_taste_extraction(collected: dict[str, dict[str, Any]]) -> dict[str, An
     # no positive-attribute lane any reader consumes, and inventing one would be the
     # quiz bug again. It earns its keep in the anchor instead, which IS read.
 
+    # Colours he says he WEARS. `gravitates_toward` is the lane the quiz has always
+    # written from favouriteColors and the feed reads for colour targeting; without
+    # this, a spoken "mostly navy and olive" was heard and then dropped, leaving
+    # voice onboarding behind the form on positive colour.
+    #
+    # Worth knowing: writing a positive colour also PRUNES a matching stored avoid
+    # (upsert_taste_extraction's un-learn path). That is the correct precedence —
+    # the newer statement wins, and a false permanent avoid is the costlier error.
+    liked_colors = list(collected.get("style_now", {}).get("colors") or [])
+
     avoids = list(collected.get("never_wear", {}).get("avoids") or [])
     avoid_colors = [a for a in avoids if _is_colour(a)]
     avoid_attributes = [a for a in avoids if not _is_colour(a)]
+    color_lane: dict[str, list[str]] = {}
+    if liked_colors:
+        color_lane["gravitates_toward"] = liked_colors[:6]
     if avoid_colors:
-        extraction["color_preferences"] = {"avoids": avoid_colors}
+        color_lane["avoids"] = avoid_colors
+    if color_lane:
+        extraction["color_preferences"] = color_lane
     if avoid_attributes:
         extraction["dislikes_constraints"] = {"attributes": avoid_attributes}
 

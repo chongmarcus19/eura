@@ -282,8 +282,13 @@ Return JSON with EXACTLY this shape:
 {{
   "aesthetic_references": [],  // e.g. ["workwear", "minimal"] — the style lanes they named
   "garments": [],              // e.g. ["chore jackets", "straight jeans"] — what they said they wear
+  "colors": [],                // e.g. ["navy", "olive"] — colours they said they WEAR or reach for
   "quotes": []
 }}
+
+`colors` are colours they gravitate TOWARD, not ones they avoid — "mostly navy and
+grey" is two entries here. A colour they mention disliking belongs to a different
+question and must not appear in this list.
 
 Use THEIR words for aesthetic_references where possible. Do not translate "I dress
 pretty boring" into a fashion label they didn't use — put it in quotes instead.
@@ -297,9 +302,15 @@ async def extract_style_now(turn: TurnInput, llm_client=None) -> ExtractionResul
     fields = {
         "aesthetic_references": _clean_terms(data.get("aesthetic_references"), 6),
         "garments": _clean_terms(data.get("garments"), 6),
+        # Colours the user says they WEAR. Measured gap: a persona who said "navy,
+        # black, olive mostly" had all three dropped, because this extractor had no
+        # colour field and finalize wrote no positive colour lane — which made voice
+        # onboarding WORSE than the quiz, where favouriteColors has always landed in
+        # `color_preferences.gravitates_toward`.
+        "colors": _clean_terms(data.get("colors"), 6),
     }
     quotes = _clean_terms(data.get("quotes"), 3)
-    return _result(fields, quotes, _build_chips(fields["aesthetic_references"], fields["garments"]))
+    return _result(fields, quotes, _build_chips(fields["aesthetic_references"], fields["colors"], fields["garments"]))
 
 
 _BEST_OUTFIT_SYSTEM = f"""You are reading one spoken answer to: "Tell me about something you

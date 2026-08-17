@@ -36,7 +36,11 @@ FULL_ANSWERS = {
         "chips": ["software engineer"],
     },
     "style_now": {
-        "fields": {"aesthetic_references": ["workwear", "minimal"], "garments": ["chore jackets"]},
+        "fields": {
+            "aesthetic_references": ["workwear", "minimal"],
+            "garments": ["chore jackets"],
+            "colors": ["navy", "grey"],
+        },
         "quotes": [],
         "chips": ["workwear"],
     },
@@ -146,6 +150,24 @@ def test_we_only_write_lanes_a_reader_actually_consumes():
         assert key in allowed_style_keys | {"color_preferences", "dislikes_constraints"}, (
             f"{key!r} would be silently dropped by upsert_taste_extraction"
         )
+
+
+def test_colours_he_says_he_wears_reach_the_lane_the_feed_reads():
+    """MEASURED gap: a persona said "navy, black, olive mostly" and all three were
+    dropped — the extractor had no colour field and finalize wrote no positive
+    colour lane, which left voice onboarding BEHIND the quiz, where favouriteColors
+    has always landed in `color_preferences.gravitates_toward`."""
+    extraction = build_taste_extraction(_collected("style_now"))
+
+    assert extraction["color_preferences"]["gravitates_toward"] == ["navy", "grey"]
+
+
+def test_positive_and_negative_colours_share_the_lane_without_colliding():
+    extraction = build_taste_extraction(_collected("style_now", "never_wear"))
+
+    colour = extraction["color_preferences"]
+    assert colour["gravitates_toward"] == ["navy", "grey"]
+    assert colour["avoids"] == ["yellow"]
 
 
 def test_avoids_with_no_colours_write_no_colour_lane():

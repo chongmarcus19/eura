@@ -236,6 +236,59 @@ def trigger_run(cfg: Config, host: str, scenario_name: str, keep_up: bool = Fals
     }
 
 
+def trigger_onboarding(cfg: Config, host: str, persona: str, runs: int = 1, keep_up: bool = False) -> dict[str, Any]:
+    """Kick off simulated ONBOARDING runs and return immediately with a handle.
+
+    Mirrors `trigger_run` deliberately — same detach, same log convention, same
+    git pull — because the difference between the two is which program the box
+    runs, not how it is driven.
+
+    The difference that matters is upstream of here: an onboarding run must start
+    from a BLANK user. The driver creates one itself (`--user-id` omitted) rather
+    than going through `set_profile`, which would seed a taste identity and a
+    background distilled row and leave onboarding with nothing to prove.
+    """
+    run_id = f"onboarding-{persona}-{uuid.uuid4().hex[:8]}"
+    log_path = f"/tmp/run_{run_id}.log"
+
+    keep_up_cmd = "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
+
+    # One process per run, sequential: they share the vLLM server and a single
+    # 8B model on one box does not get faster by being asked twice at once.
+    drive = (
+        f"for i in $(seq 1 {int(runs)}); do "
+        f"{cfg.remote_venv}/bin/python -m scripts.onboarding_drive --offline "
+        f"--answers qwen --persona {shlex.quote(persona)} >> {shlex.quote(log_path)} 2>&1; "
+        f"done"
+    )
+    remote = (
+        f"{keep_up_cmd}"
+        f"cd {cfg.remote_repo} && "
+        f"git pull --ff-only origin main >> {shlex.quote(log_path)} 2>&1 && "
+        f"touch /tmp/.harness_last_activity && "
+        f"cd {cfg.remote_repo}/backend && "
+        f"(setsid nohup bash -lc {shlex.quote(drive)} >> {shlex.quote(log_path)} 2>&1 &) && "
+        f"echo STARTED"
+    )
+
+    out = run_ssh(cfg, host, remote, timeout=120)
+    if "STARTED" not in out:
+        raise SSHError(f"unexpected trigger output: {out[:300]}")
+
+    return {
+        "run_id": run_id,
+        "persona": persona,
+        "runs": int(runs),
+        "log_path": log_path,
+        "keep_up": keep_up,
+        "status": "started",
+        "note": (
+            "Detached. Each run prints what Eura learned and a scorecard against the "
+            f"persona file; tail_run_log('{log_path}') to read them."
+        ),
+    }
+
+
 def await_vllm(cfg: Config, host: str, timeout_s: int = 300, poll_s: int = 15) -> dict[str, Any]:
     """Wait for vLLM to actually answer /health, not merely be `active` in systemd.
 

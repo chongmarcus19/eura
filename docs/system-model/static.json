@@ -896,7 +896,7 @@
         "eura_mcp/profiles.py:239",
         "scripts/phase_a_taste_identity_test.py:286",
         "services/memory/distillation_service.py:318",
-        "services/onboarding/voice/finalize.py:283",
+        "services/onboarding/voice/finalize.py:298",
         "services/visual_qa_service.py:165"
       ],
       "readers": [
@@ -907,12 +907,12 @@
         "services/memory/distillation_service.py:308",
         "services/memory/distillation_service.py:315",
         "services/memory/session_memory.py:127",
-        "services/onboarding/voice/finalize.py:277",
-        "services/onboarding/voice/finalize.py:279",
+        "services/onboarding/voice/finalize.py:292",
+        "services/onboarding/voice/finalize.py:294",
         "services/visual_qa_service.py:165",
         "tests/knowledge_layer/test_b3_memory_write.py:84",
         "tests/knowledge_layer/test_b3_memory_write.py:88",
-        "tests/test_onboarding_finalize.py:276"
+        "tests/test_onboarding_finalize.py:298"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -997,13 +997,14 @@
         "api/models.py:72",
         "api/models.py:199",
         "eura_mcp/profiles.py:214",
+        "scripts/onboarding_drive.py:317",
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/seed_test_data.py:89",
         "scripts/user_journey_harness.py:83",
         "services/storage/closet_db.py:168",
         "services/visual_qa_service.py:142",
         "tests/test_onboarding_accumulator.py:303",
-        "tests/test_onboarding_finalize.py:240"
+        "tests/test_onboarding_finalize.py:262"
       ],
       "readers": [
         "api/models.py:72",
@@ -1251,8 +1252,8 @@
         "services/storage/closet_db.py:896",
         "services/storage/closet_db.py:901",
         "services/visual_qa_service.py:161",
-        "tests/test_onboarding_finalize.py:276",
-        "tests/test_onboarding_finalize.py:280"
+        "tests/test_onboarding_finalize.py:298",
+        "tests/test_onboarding_finalize.py:302"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -1325,11 +1326,12 @@
         "api/models.py:72",
         "api/models.py:199",
         "eura_mcp/profiles.py:214",
+        "scripts/onboarding_drive.py:317",
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/user_journey_harness.py:83",
         "services/visual_qa_service.py:142",
         "tests/test_onboarding_accumulator.py:303",
-        "tests/test_onboarding_finalize.py:240"
+        "tests/test_onboarding_finalize.py:262"
       ],
       "readers": [
         "api/models.py:55",
@@ -1398,8 +1400,8 @@
         "services/memory/distillation_service.py:308",
         "services/memory/distillation_service.py:318",
         "services/memory/session_memory.py:57",
-        "services/onboarding/voice/finalize.py:277",
-        "services/onboarding/voice/finalize.py:283",
+        "services/onboarding/voice/finalize.py:292",
+        "services/onboarding/voice/finalize.py:298",
         "services/outfit_candidates/preferences.py:92",
         "services/sim/harness/state_store.py:249",
         "services/storage/admin.py:144",
@@ -1421,8 +1423,8 @@
         "tests/test_mart_state_locked_write.py:48",
         "tests/test_onboarding_accumulator.py:311",
         "tests/test_onboarding_accumulator.py:472",
-        "tests/test_onboarding_finalize.py:247",
-        "tests/test_onboarding_finalize.py:276",
+        "tests/test_onboarding_finalize.py:269",
+        "tests/test_onboarding_finalize.py:298",
         "tests/test_outfit_generation_scenarios.py:461"
       ],
       "select_star": [
@@ -5887,6 +5889,7 @@
         "controller/taste_context.py:186",
         "methods/retrieval.py:502",
         "scripts/onboarding_drive.py:98",
+        "scripts/onboarding_drive.py:99",
         "services/closet/profile.py:493",
         "services/closet/profile.py:513",
         "services/outfit_candidates/preferences.py:111",
@@ -5971,7 +5974,7 @@
       "readers": [
         "controller/handlers/chat_handlers.py:1545",
         "controller/taste_context.py:134",
-        "scripts/onboarding_drive.py:99",
+        "scripts/onboarding_drive.py:100",
         "services/closet/profile.py:492",
         "services/storage/closet_db.py:277",
         "services/storage/closet_db.py:637",
@@ -6439,7 +6442,7 @@
       "star_only_in": [],
       "writers": [
         "controller/mira_controller.py:1604",
-        "services/onboarding/voice/finalize.py:305"
+        "services/onboarding/voice/finalize.py:320"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
@@ -6459,7 +6462,7 @@
       "star_only_in": [],
       "writers": [
         "controller/mira_controller.py:1604",
-        "services/onboarding/voice/finalize.py:305"
+        "services/onboarding/voice/finalize.py:320"
       ],
       "readers": [],
       "select_star": [
@@ -6491,11 +6494,11 @@
       "star_only_in": [],
       "writers": [
         "controller/mira_controller.py:1604",
-        "services/onboarding/voice/finalize.py:305"
+        "services/onboarding/voice/finalize.py:320"
       ],
       "readers": [
         "services/memory/distillation_service.py:217",
-        "tests/test_onboarding_finalize.py:314"
+        "tests/test_onboarding_finalize.py:336"
       ],
       "select_star": [
         "tests/test_onboarding_finalize.py"
@@ -6526,7 +6529,7 @@
       "star_only_in": [],
       "writers": [
         "controller/mira_controller.py:1604",
-        "services/onboarding/voice/finalize.py:305"
+        "services/onboarding/voice/finalize.py:320"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
@@ -6548,7 +6551,7 @@
       "star_only_in": [],
       "writers": [
         "controller/mira_controller.py:1604",
-        "services/onboarding/voice/finalize.py:305"
+        "services/onboarding/voice/finalize.py:320"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
@@ -6570,7 +6573,7 @@
       "star_only_in": [],
       "writers": [
         "controller/mira_controller.py:1604",
-        "services/onboarding/voice/finalize.py:305"
+        "services/onboarding/voice/finalize.py:320"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
@@ -8300,7 +8303,7 @@
         "tests/test_onboarding_accumulator.py:328",
         "tests/test_onboarding_accumulator.py:347",
         "tests/test_onboarding_accumulator.py:410",
-        "tests/test_onboarding_finalize.py:377"
+        "tests/test_onboarding_finalize.py:399"
       ],
       "readers": [
         "services/onboarding/voice/store.py:239"
@@ -8371,7 +8374,7 @@
         "tests/test_onboarding_accumulator.py:328",
         "tests/test_onboarding_accumulator.py:347",
         "tests/test_onboarding_accumulator.py:410",
-        "tests/test_onboarding_finalize.py:377"
+        "tests/test_onboarding_finalize.py:399"
       ],
       "select_star": [
         "services/onboarding/voice/store.py",

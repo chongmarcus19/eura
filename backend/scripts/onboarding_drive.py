@@ -95,6 +95,7 @@ def snapshot(db, user_id: str) -> dict:
         "known_facts": dict(row.get("known_facts") or {}),
         "taste_identity": dict(row.get("taste_identity") or {}),
         "aesthetic_references": (dna.get("style_preferences") or {}).get("aesthetic_references", []),
+        "gravitates_toward": (dna.get("color_preferences") or {}).get("gravitates_toward", []),
         "color_avoids": (dna.get("color_preferences") or {}).get("avoids", []),
         "disliked_attributes": (dna.get("dislikes_constraints") or {}).get("attributes", []),
     }
@@ -123,7 +124,7 @@ def print_report(before: dict, after: dict) -> None:
     else:
         print("  (none written)")
 
-    for lane in ("aesthetic_references", "color_avoids", "disliked_attributes"):
+    for lane in ("aesthetic_references", "gravitates_toward", "color_avoids", "disliked_attributes"):
         added = [t for t in after[lane] if t not in before[lane]]
         print(f"\n{lane}\n  {added or '(nothing added)'}")
 
@@ -138,8 +139,41 @@ def print_report(before: dict, after: dict) -> None:
 # --------------------------------------------------------------------------- #
 
 
-async def drive_offline(user_id: str) -> int:
-    """Store + extractors + writers, in-process. Skips HTTP, TTS and Whisper."""
+def scripted_answers():
+    """The fixed persona in this file. Deterministic, free, and the default —
+    a regression run should not depend on a model being up."""
+
+    async def answer_for(prompt_id: str, question_text: str) -> str:
+        return PERSONA[prompt_id]
+
+    return answer_for
+
+
+def qwen_answers(persona_path: str):
+    """Answers from the Qwen box: a simulated user meeting Eura for the first time.
+
+    Imported lazily so the backend never depends on `harness/` unless you ask for
+    it, and so a missing vLLM server is an error at the point of use rather than
+    at import.
+    """
+    import sys as _sys
+
+    _sys.path.insert(0, str(_backend_root.parent))
+    from harness.onboarding_persona import make_answer_source
+    from harness.scenario import load_persona
+    from harness.vllm_client import VLLMClient
+
+    return make_answer_source(load_persona(persona_path), VLLMClient())
+
+
+async def drive_offline(user_id: str, answer_for=None, persona_ref: str | None = None) -> int:
+    """Store + extractors + writers, in-process. Skips HTTP, TTS and Whisper.
+
+    `answer_for(prompt_id, question_text) -> str` is the seam: the scripted
+    persona and the Qwen-backed one are interchangeable, and the walk itself never
+    learns where its answers came from. That is what keeps a simulated run and a
+    hand-driven one the same program.
+    """
     from services.onboarding.voice import sequencing, store
     from services.onboarding.voice.extractors import extract_for_turn
     from services.onboarding.voice.finalize import finalize_run
@@ -147,6 +181,7 @@ async def drive_offline(user_id: str) -> int:
     from services.onboarding.voice.prompts import PROMPT_SET_VERSION
     from services.storage.closet_db import ClosetDatabase
 
+    answer_for = answer_for or scripted_answers()
     db = ClosetDatabase()
     before = snapshot(db, user_id)
 
@@ -158,7 +193,7 @@ async def drive_offline(user_id: str) -> int:
         step = sequencing.next_step(turns, store.get_run(run.run_id, user_id).reask_count)
         if step is None:
             break
-        answer = PERSONA[step.prompt.prompt_id]
+        answer = await answer_for(step.prompt.prompt_id, step.text)
         print(f"\n  EURA  {step.text}")
         print(f"  USER  {answer}")
 
@@ -181,7 +216,22 @@ async def drive_offline(user_id: str) -> int:
     summary = await finalize_run(run.run_id, user_id)
     print(f"\nfinalize: {json.dumps(summary, indent=2, default=str)}")
 
-    print_report(before, snapshot(db, user_id))
+    after = snapshot(db, user_id)
+    print_report(before, after)
+
+    if persona_ref:
+        # The persona file is ground truth: it said who he was, and this counts how
+        # much of that survived the conversation. Scored here rather than eyeballed,
+        # because the point of running this at volume is a number that moves when a
+        # prompt changes.
+        import sys as _sys
+
+        _sys.path.insert(0, str(_backend_root.parent))
+        from harness.onboarding_scorecard import score_run
+        from harness.scenario import load_persona
+
+        print(score_run(load_persona(persona_ref), after).render())
+
     return 0
 
 
@@ -248,20 +298,46 @@ async def drive_live(base_url: str, email: str, password: str, text_mode: bool =
         return 0
 
 
+def create_blank_user(name: str = "sim_onboarding") -> str:
+    """A bare `users` row and NOTHING else.
+
+    Deliberately not `set_profile`: that seeds taste_identity and writes a
+    `(seeded background)` row into distilled_sessions, which consumes one of the
+    three coaching formation slots and makes a seeded persona's identity
+    effectively unwritable. Onboarding would then look like it did nothing. The
+    only honest starting state for measuring onboarding is empty.
+    """
+    import uuid as _uuid
+
+    from services.storage.closet_db import ClosetDatabase
+
+    user_id = str(_uuid.uuid4())
+    db = ClosetDatabase()
+    with db.get_connection() as conn:
+        conn.cursor().execute("INSERT INTO users (user_id, name) VALUES (%s, %s)", (user_id, name))
+    logger.info(f"created blank user {user_id}")
+    return user_id
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Drive voice onboarding end to end")
     parser.add_argument("--offline", action="store_true", help="no server, no audio — store + extractors + writers")
-    parser.add_argument("--user-id", help="user uuid (offline mode)")
+    parser.add_argument("--user-id", help="user uuid (offline mode); omit to create a blank one")
     parser.add_argument("--base-url", default="http://localhost:8000")
     parser.add_argument("--email")
     parser.add_argument("--password")
     parser.add_argument("--text", action="store_true", help="live mode: type the answers instead of speaking them")
+    parser.add_argument("--answers", choices=("scripted", "qwen"), default="scripted", help="where answers come from")
+    parser.add_argument(
+        "--persona", default="smoke_jordan", help="persona for --answers qwen (harness/personas/*.yaml)"
+    )
     args = parser.parse_args()
 
     if args.offline:
-        if not args.user_id:
-            parser.error("--offline needs --user-id")
-        return asyncio.run(drive_offline(args.user_id))
+        user_id = args.user_id or create_blank_user()
+        source = qwen_answers(args.persona) if args.answers == "qwen" else scripted_answers()
+        persona = args.persona if args.answers == "qwen" else None
+        return asyncio.run(drive_offline(user_id, source, persona))
 
     if not (args.email and args.password):
         parser.error("live mode needs --email and --password (or use --offline)")
