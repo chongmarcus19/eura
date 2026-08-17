@@ -405,9 +405,10 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "raw_session_logs.fsm_state is written and never read",
-      "detail": "Written by coaching; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
+      "detail": "Written by coaching + memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "controller/mira_controller.py:1604"
+        "controller/mira_controller.py:1604",
+        "services/onboarding/voice/finalize.py:305"
       ],
       "subject": "raw_session_logs.fsm_state",
       "candidate_only": true,

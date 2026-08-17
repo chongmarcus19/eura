@@ -2,7 +2,7 @@
   "counts": {
     "tables": 34,
     "columns": 361,
-    "files_parsed": 758
+    "files_parsed": 772
   },
   "schema": {
     "users": {
@@ -895,17 +895,23 @@
         "eura_mcp/profiles.py:239",
         "scripts/phase_a_taste_identity_test.py:286",
         "services/memory/distillation_service.py:318",
+        "services/onboarding/voice/finalize.py:283",
         "services/visual_qa_service.py:165"
       ],
       "readers": [
+        "scripts/onboarding_drive.py:91",
+        "scripts/onboarding_drive.py:95",
         "scripts/user_journey_harness.py:137",
         "scripts/user_journey_harness.py:141",
         "services/memory/distillation_service.py:308",
         "services/memory/distillation_service.py:315",
         "services/memory/session_memory.py:127",
+        "services/onboarding/voice/finalize.py:277",
+        "services/onboarding/voice/finalize.py:279",
         "services/visual_qa_service.py:165",
         "tests/knowledge_layer/test_b3_memory_write.py:84",
-        "tests/knowledge_layer/test_b3_memory_write.py:88"
+        "tests/knowledge_layer/test_b3_memory_write.py:88",
+        "tests/test_onboarding_finalize.py:276"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -995,7 +1001,8 @@
         "scripts/user_journey_harness.py:83",
         "services/storage/closet_db.py:168",
         "services/visual_qa_service.py:142",
-        "tests/test_onboarding_accumulator.py:303"
+        "tests/test_onboarding_accumulator.py:303",
+        "tests/test_onboarding_finalize.py:240"
       ],
       "readers": [
         "api/models.py:72",
@@ -1234,13 +1241,17 @@
         "services/visual_qa_service.py:161"
       ],
       "readers": [
+        "scripts/onboarding_drive.py:91",
+        "scripts/onboarding_drive.py:96",
         "services/closet/profile.py:413",
         "services/memory/session_memory.py:132",
         "services/storage/closet_db.py:821",
         "services/storage/closet_db.py:828",
         "services/storage/closet_db.py:896",
         "services/storage/closet_db.py:901",
-        "services/visual_qa_service.py:161"
+        "services/visual_qa_service.py:161",
+        "tests/test_onboarding_finalize.py:276",
+        "tests/test_onboarding_finalize.py:280"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -1316,7 +1327,8 @@
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/user_journey_harness.py:83",
         "services/visual_qa_service.py:142",
-        "tests/test_onboarding_accumulator.py:303"
+        "tests/test_onboarding_accumulator.py:303",
+        "tests/test_onboarding_finalize.py:240"
       ],
       "readers": [
         "api/models.py:55",
@@ -1352,6 +1364,7 @@
         "eura_mcp/profiles.py:239",
         "eura_mcp/profiles.py:353",
         "eura_mcp/profiles.py:442",
+        "scripts/onboarding_drive.py:91",
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/phase_a_taste_identity_test.py:342",
         "scripts/populate_db_from_images.py:86",
@@ -1384,6 +1397,8 @@
         "services/memory/distillation_service.py:308",
         "services/memory/distillation_service.py:318",
         "services/memory/session_memory.py:57",
+        "services/onboarding/voice/finalize.py:277",
+        "services/onboarding/voice/finalize.py:283",
         "services/outfit_candidates/preferences.py:92",
         "services/sim/harness/state_store.py:249",
         "services/storage/admin.py:144",
@@ -1405,6 +1420,8 @@
         "tests/test_mart_state_locked_write.py:48",
         "tests/test_onboarding_accumulator.py:311",
         "tests/test_onboarding_accumulator.py:472",
+        "tests/test_onboarding_finalize.py:247",
+        "tests/test_onboarding_finalize.py:276",
         "tests/test_outfit_generation_scenarios.py:461"
       ],
       "select_star": [
@@ -5868,6 +5885,7 @@
         "controller/taste_context.py:181",
         "controller/taste_context.py:186",
         "methods/retrieval.py:502",
+        "scripts/onboarding_drive.py:98",
         "services/closet/profile.py:493",
         "services/closet/profile.py:513",
         "services/outfit_candidates/preferences.py:111",
@@ -5952,6 +5970,7 @@
       "readers": [
         "controller/handlers/chat_handlers.py:1545",
         "controller/taste_context.py:134",
+        "scripts/onboarding_drive.py:99",
         "services/closet/profile.py:492",
         "services/storage/closet_db.py:277",
         "services/storage/closet_db.py:637",
@@ -6138,6 +6157,7 @@
         "api/routes/user.py:156",
         "controller/taste_context.py:132",
         "methods/retrieval.py:501",
+        "scripts/onboarding_drive.py:97",
         "services/closet/profile.py:513",
         "services/outfit_candidates/preferences.py:71",
         "services/pinterest/sync.py:264",
@@ -6401,39 +6421,49 @@
         "controller/mira_controller.py:1604"
       ],
       "readers": [],
-      "select_star": []
+      "select_star": [
+        "tests/test_onboarding_finalize.py"
+      ]
     },
     "raw_session_logs.eura_response": {
       "table": "raw_session_logs",
       "verdict": "live",
       "written_by": [
-        "coaching"
+        "coaching",
+        "memory"
       ],
       "read_by": [
         "memory"
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604"
+        "controller/mira_controller.py:1604",
+        "services/onboarding/voice/finalize.py:305"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
       ],
-      "select_star": []
+      "select_star": [
+        "tests/test_onboarding_finalize.py"
+      ]
     },
     "raw_session_logs.fsm_state": {
       "table": "raw_session_logs",
       "verdict": "write_only",
       "written_by": [
-        "coaching"
+        "coaching",
+        "memory"
       ],
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604"
+        "controller/mira_controller.py:1604",
+        "services/onboarding/voice/finalize.py:305"
       ],
       "readers": [],
-      "select_star": []
+      "select_star": [
+        "tests/test_onboarding_finalize.py"
+      ]
     },
     "raw_session_logs.id": {
       "table": "raw_session_logs",
@@ -6443,25 +6473,32 @@
       "star_only_in": [],
       "writers": [],
       "readers": [],
-      "select_star": []
+      "select_star": [
+        "tests/test_onboarding_finalize.py"
+      ]
     },
     "raw_session_logs.session_id": {
       "table": "raw_session_logs",
       "verdict": "live",
       "written_by": [
-        "coaching"
+        "coaching",
+        "memory"
       ],
       "read_by": [
         "memory"
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604"
+        "controller/mira_controller.py:1604",
+        "services/onboarding/voice/finalize.py:305"
       ],
       "readers": [
-        "services/memory/distillation_service.py:217"
+        "services/memory/distillation_service.py:217",
+        "tests/test_onboarding_finalize.py:314"
       ],
-      "select_star": []
+      "select_star": [
+        "tests/test_onboarding_finalize.py"
+      ]
     },
     "raw_session_logs.timestamp": {
       "table": "raw_session_logs",
@@ -6471,61 +6508,75 @@
       "star_only_in": [],
       "writers": [],
       "readers": [],
-      "select_star": []
+      "select_star": [
+        "tests/test_onboarding_finalize.py"
+      ]
     },
     "raw_session_logs.turn_number": {
       "table": "raw_session_logs",
       "verdict": "live",
       "written_by": [
-        "coaching"
+        "coaching",
+        "memory"
       ],
       "read_by": [
         "memory"
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604"
+        "controller/mira_controller.py:1604",
+        "services/onboarding/voice/finalize.py:305"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
       ],
-      "select_star": []
+      "select_star": [
+        "tests/test_onboarding_finalize.py"
+      ]
     },
     "raw_session_logs.user_id": {
       "table": "raw_session_logs",
       "verdict": "live",
       "written_by": [
-        "coaching"
+        "coaching",
+        "memory"
       ],
       "read_by": [
         "memory"
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604"
+        "controller/mira_controller.py:1604",
+        "services/onboarding/voice/finalize.py:305"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
       ],
-      "select_star": []
+      "select_star": [
+        "tests/test_onboarding_finalize.py"
+      ]
     },
     "raw_session_logs.user_turn": {
       "table": "raw_session_logs",
       "verdict": "live",
       "written_by": [
-        "coaching"
+        "coaching",
+        "memory"
       ],
       "read_by": [
         "memory"
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604"
+        "controller/mira_controller.py:1604",
+        "services/onboarding/voice/finalize.py:305"
       ],
       "readers": [
         "services/memory/distillation_service.py:217"
       ],
-      "select_star": []
+      "select_star": [
+        "tests/test_onboarding_finalize.py"
+      ]
     },
     "distilled_sessions.decisions_made": {
       "table": "distilled_sessions",
@@ -8247,7 +8298,8 @@
         "services/onboarding/voice/store.py:431",
         "tests/test_onboarding_accumulator.py:328",
         "tests/test_onboarding_accumulator.py:347",
-        "tests/test_onboarding_accumulator.py:410"
+        "tests/test_onboarding_accumulator.py:410",
+        "tests/test_onboarding_finalize.py:377"
       ],
       "readers": [
         "services/onboarding/voice/store.py:230"
@@ -8317,7 +8369,8 @@
         "services/onboarding/voice/store.py:498",
         "tests/test_onboarding_accumulator.py:328",
         "tests/test_onboarding_accumulator.py:347",
-        "tests/test_onboarding_accumulator.py:410"
+        "tests/test_onboarding_accumulator.py:410",
+        "tests/test_onboarding_finalize.py:377"
       ],
       "select_star": [
         "services/onboarding/voice/store.py",
