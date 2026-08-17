@@ -2,6 +2,7 @@
 
     GET  /onboarding/state      what to play next, and everything learned so far
     POST /onboarding/turn       here's an answer; what's next?
+    POST /onboarding/finalize   write it into her memory (idempotent, usually automatic)
     GET  /onboarding/manifest   every clip, for prefetch
 
 THE LATENCY SHAPE (board #137 §5 Q2, ruled in #138). The turn round-trip is the
@@ -35,6 +36,7 @@ from api.schemas import ApiResponse
 from services.onboarding.voice import manifest as manifest_mod
 from services.onboarding.voice import sequencing, store
 from services.onboarding.voice.extractors import extract_for_turn
+from services.onboarding.voice.finalize import finalize_run
 from services.onboarding.voice.prompts import PROMPT_SET_VERSION
 from services.onboarding.voice.transcribe import transcribe_answer
 
@@ -176,6 +178,20 @@ async def _extract_and_store(turn: store.OnboardingTurn) -> None:
         logger.warning(f"[ONB] extraction dispatch failed for turn {turn.id[:8]} (non-fatal): {e}")
 
 
+async def _finalize_quietly(run_id: str, user_id: str) -> None:
+    """Kick finalize without letting its failure reach the client.
+
+    A crash here leaves the run `awaiting_finalize`, which the next `/state` picks
+    up and re-kicks — the writers are all idempotent, so at-least-once is the safe
+    direction. What must NOT happen is the user seeing an error on the screen that
+    says onboarding is finished.
+    """
+    try:
+        await finalize_run(run_id, user_id)
+    except Exception as e:
+        logger.warning(f"[ONB] finalize failed for run {run_id[:8]} — will retry on next /state: {e}")
+
+
 # --------------------------------------------------------------------------- #
 # Endpoints
 # --------------------------------------------------------------------------- #
@@ -191,7 +207,10 @@ async def get_manifest(current_user: dict = Depends(get_current_user)) -> dict[s
 
 
 @router.get("/state", response_model=ApiResponse)
-async def get_state(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
+async def get_state(
+    background_tasks: BackgroundTasks,
+    current_user: dict = Depends(get_current_user),
+) -> dict[str, Any]:
     """Start or resume, and say what to play next.
 
     Idempotent — this is the client's entry point on first open, on returning to
@@ -208,7 +227,47 @@ async def get_state(current_user: dict = Depends(get_current_user)) -> dict[str,
         manifest_mod.audio_manifest_version(),
     )
     turns = await asyncio.to_thread(store.list_turns, run.run_id)
+
+    # A run stuck at `awaiting_finalize` is one whose writers never ran — the app
+    # was killed between the last answer and the background task, or finalize threw.
+    # Re-kicking here is the retry: it's why finalize is at-least-once and why every
+    # writer downstream is idempotent.
+    if run.status == store.RUN_AWAITING_FINALIZE:
+        logger.info(f"[ONB:{user_id[:8]}] resuming a run that never finalized — re-kicking")
+        background_tasks.add_task(_finalize_quietly, run.run_id, user_id)
+
     return {"success": True, "data": _state_payload(run, turns, resumed=resumed)}
+
+
+@router.post("/finalize", response_model=ApiResponse)
+async def post_finalize(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
+    """Write the conversation into Eura's memory. Idempotent.
+
+    Normally nobody calls this — the last turn dispatches it and `/state` re-kicks a
+    run that never finished. It's exposed because a client that wants to WAIT for
+    the writers before opening session 1 should be able to, and because "run it
+    again" is the first thing anyone debugging this will want.
+    """
+    _require_enabled()
+    user_id = current_user["user_id"]
+
+    run, _ = await asyncio.to_thread(
+        store.start_or_resume_run,
+        user_id,
+        PROMPT_SET_VERSION,
+        manifest_mod.audio_manifest_version(),
+    )
+    turns = await asyncio.to_thread(store.list_turns, run.run_id)
+    if not sequencing.is_complete(turns):
+        raise _error(
+            "ONBOARDING_INCOMPLETE",
+            "Not every prompt has been answered yet",
+            status.HTTP_409_CONFLICT,
+            {"next_prompt": _next_prompt_payload(sequencing.next_step(turns, run.reask_count))},
+        )
+
+    result = await finalize_run(run.run_id, user_id)
+    return {"success": True, "data": result}
 
 
 @router.post("/turn", response_model=ApiResponse)
@@ -336,7 +395,11 @@ async def post_turn(
         moved = await asyncio.to_thread(store.mark_awaiting_finalize, run.run_id, user_id)
         if moved:
             run = await asyncio.to_thread(store.get_run, run.run_id, user_id)
-            logger.info(f"[ONB:{user_id[:8]}] run {run.run_id[:8]} answered in full — awaiting finalize")
+            logger.info(f"[ONB:{user_id[:8]}] run {run.run_id[:8]} answered in full — finalizing")
+            # Dispatched, not awaited, for the same reason extraction is: the last
+            # turn's response should land as fast as every other one. The client
+            # sees `done` immediately and the writers run behind it.
+            background_tasks.add_task(_finalize_quietly, run.run_id, user_id)
 
     logger.info(
         f"[ONB:{user_id[:8]}] turn {sequence_num} ({prompt_id}) | stored={stored_status} "

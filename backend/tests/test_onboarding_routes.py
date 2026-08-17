@@ -313,9 +313,66 @@ def test_a_skip_never_spends_the_re_ask_budget(client, fake_store):
     assert fake_store.runs[run_id].reask_count == 0
 
 
-def test_the_last_answer_leaves_the_run_awaiting_finalize(client, fake_store):
+def test_the_last_answer_dispatches_finalize_without_waiting_for_it(client, fake_store):
+    """The last turn's response must land as fast as every other one — the client
+    sees `done` immediately and the writers run behind it."""
+    run_id, _ = _start(client)
+    with (
+        _stub_transcription(),
+        _stub_extractor(),
+        patch("api.routes.onboarding.finalize_run", new_callable=AsyncMock) as finalize,
+    ):
+        for seq, prompt in enumerate(PROMPT_SEQUENCE):
+            _post_turn(client, run_id, prompt.prompt_id, seq)
+
+    assert finalize.await_count == 1
+    source = (Path(__file__).parent.parent / "api" / "routes" / "onboarding.py").read_text()
+    assert "background_tasks.add_task(_finalize_quietly" in source
+
+
+def test_a_run_that_never_finalized_is_re_kicked_on_the_next_state(client, fake_store):
+    """The retry. A run stuck at awaiting_finalize is one whose writers never ran —
+    app killed between the last answer and the background task, or finalize threw."""
+    run_id, _ = _start(client)
+    with _stub_transcription(), _stub_extractor(), patch("api.routes.onboarding.finalize_run", new_callable=AsyncMock):
+        for seq, prompt in enumerate(PROMPT_SEQUENCE):
+            _post_turn(client, run_id, prompt.prompt_id, seq)
+
+    with patch("api.routes.onboarding.finalize_run", new_callable=AsyncMock) as finalize:
+        client.get("/onboarding/state")
+
+    assert finalize.await_count == 1
+
+
+def test_a_finalize_failure_never_reaches_the_user(client, fake_store):
+    """They just finished onboarding. Whatever went wrong behind the screen, the
+    screen says done — and the next /state retries it."""
+    run_id, _ = _start(client)
+    with (
+        _stub_transcription(),
+        _stub_extractor(),
+        patch("api.routes.onboarding.finalize_run", new_callable=AsyncMock, side_effect=RuntimeError("db down")),
+    ):
+        for seq, prompt in enumerate(PROMPT_SEQUENCE):
+            response = _post_turn(client, run_id, prompt.prompt_id, seq)
+
+    assert response.status_code == 200
+    assert response.json()["data"]["done"] is True
+
+
+def test_finalize_refuses_an_unfinished_conversation(client):
     run_id, _ = _start(client)
     with _stub_transcription(), _stub_extractor():
+        _post_turn(client, run_id, "intro_who", 0)
+
+    response = client.post("/onboarding/finalize")
+    assert response.status_code == 409
+    assert response.headers["X-Error-Code"] == "ONBOARDING_INCOMPLETE"
+
+
+def test_the_last_answer_leaves_the_run_awaiting_finalize(client, fake_store):
+    run_id, _ = _start(client)
+    with _stub_transcription(), _stub_extractor(), patch("api.routes.onboarding.finalize_run", new_callable=AsyncMock):
         for seq, prompt in enumerate(PROMPT_SEQUENCE):
             body = _post_turn(client, run_id, prompt.prompt_id, seq).json()["data"]
 
@@ -381,7 +438,7 @@ def test_a_turn_against_an_unknown_run_is_a_404(client):
 
 def test_a_finished_run_takes_no_more_turns(client, fake_store):
     run_id, _ = _start(client)
-    with _stub_transcription(), _stub_extractor():
+    with _stub_transcription(), _stub_extractor(), patch("api.routes.onboarding.finalize_run", new_callable=AsyncMock):
         for seq, prompt in enumerate(PROMPT_SEQUENCE):
             _post_turn(client, run_id, prompt.prompt_id, seq)
 

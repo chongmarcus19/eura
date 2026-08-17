@@ -37,6 +37,7 @@ from datetime import datetime
 SOURCE_CONVERSATION = "conversation"
 SOURCE_REJECTION = "rejection"
 SOURCE_ONBOARDING_QUIZ = "onboarding_quiz"
+SOURCE_ONBOARDING_VOICE = "onboarding_voice"
 SOURCE_PINTEREST = "pinterest"
 
 BASE_CONFIDENCE: dict[str, float] = {
@@ -55,6 +56,13 @@ BASE_CONFIDENCE: dict[str, float] = {
     # Picked from a fixed list at onboarding. #67 rates a quiz answer as an explicit
     # statement, same as speech — the user did actively choose it, so it tracks conversation.
     SOURCE_ONBOARDING_QUIZ: 0.75,
+    # SPOKEN at onboarding, in their own words, in answer to a direct question (board
+    # #138 Q4). Tracks conversation for the same reason the quiz does — this is a
+    # statement, not an inference — and it is deliberately its OWN source rather than
+    # reusing `onboarding_quiz`: the two are the arms of the experiment this whole
+    # workstream exists to run, and a shared label makes "did voice beat the form?"
+    # unanswerable after the fact.
+    SOURCE_ONBOARDING_VOICE: 0.75,
     # Inferred from pins by `services/pinterest/vocabulary` — two hops from anything the
     # user said (image -> vocabulary term -> avoid), so it starts lower and has to earn
     # its way up like everything else. Unchanged by #71.
@@ -335,6 +343,14 @@ def strongest_meta(*metas: dict | None) -> dict:
 # with dislikes is the whole point: a casual avoid stays a lean until reconfirmed, but a
 # deliberate positive pick is core immediately. Applies to the POSITIVE lanes only; the
 # avoid renderer keeps using rank_terms, so an onboarding dislike is unaffected.
+#
+# SOURCE_ONBOARDING_VOICE is deliberately NOT in this set, pending a ruling. A spoken
+# answer is at least as deliberate as a tap on a chip, so the #76 argument applies —
+# but it reaches a term through two lossy hops the quiz doesn't have (speech ->
+# Whisper -> extractor), and flooring at core means a mis-transcription becomes a
+# commitment Eura builds around from session 1. Voice positives therefore follow the
+# normal conviction curve for now. Adding the source here later is one line; un-flooring
+# terms already stored at core is not.
 POSITIVE_FLOOR_SOURCES = frozenset({SOURCE_ONBOARDING_QUIZ, SOURCE_PINTEREST})
 
 
