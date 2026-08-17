@@ -72,6 +72,19 @@ FULL_ANSWERS = {
 }
 
 
+class _FakeSelector:
+    """Stands in for the anchor picker. `index` -1 means "none of these quotes is a
+    statement about how they want to look" — which is what drives the fallback."""
+
+    def __init__(self, index: int = -1):
+        self._index = index
+        self.calls: list[dict] = []
+
+    async def analyze_with_text_async(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"index": self._index}
+
+
 def _collected(*prompt_ids: str) -> dict[str, dict]:
     return {pid: FULL_ANSWERS[pid]["fields"] for pid in (prompt_ids or FULL_ANSWERS)}
 
@@ -209,11 +222,12 @@ def test_avoids_with_no_colours_write_no_colour_lane():
 # --------------------------------------------------------------------------- #
 
 
-def test_the_anchor_is_seeded_at_the_coaching_inclusion_threshold():
+@pytest.mark.asyncio
+async def test_the_anchor_is_seeded_at_the_coaching_inclusion_threshold():
     """0.50 exactly: rendered from turn one of session 1, above the 0.40 an
     unconsulted behavioural extraction produces so it survives sessions 1-2, below
     the 0.65 a strong session-3 extraction earns so coaching supersedes it."""
-    anchor = build_anchor(_collected(), ["felt like the sharpest guy in the room"])
+    anchor = await build_anchor(_collected(), ["felt like the sharpest guy in the room"], _FakeSelector())
 
     assert anchor["confidence"] == 0.50
     assert anchor["set_at_session"] == 0
@@ -221,16 +235,18 @@ def test_the_anchor_is_seeded_at_the_coaching_inclusion_threshold():
     assert "workwear" in anchor["synthesized_anchor"]
 
 
-def test_the_users_own_words_ride_along():
+@pytest.mark.asyncio
+async def test_the_users_own_words_ride_along():
     """They outlive the anchor: upsert_taste_identity accumulates user_phrasing
     independent of its confidence branch, so a stronger coaching extraction
     replaces the sentence and leaves these standing."""
     quotes = ["felt like the sharpest guy in the room", "nothing that looks like it's trying"]
-    anchor = build_anchor(_collected(), quotes)
+    anchor = await build_anchor(_collected(), quotes, _FakeSelector())
     assert anchor["user_phrasing"] == quotes
 
 
-def test_a_speech_fragment_never_leads_the_anchor():
+@pytest.mark.asyncio
+async def test_a_speech_fragment_never_leads_the_anchor():
     """MEASURED on the first real drive, which produced "no tie, everything sat
     right — leans workwear-ish". The extractor is told to return short descriptors
     and mostly does, but speech is messy; one fragment in the lead position turns
@@ -242,31 +258,34 @@ def test_a_speech_fragment_never_leads_the_anchor():
         "garments": ["navy suit"],
     }
 
-    anchor = build_anchor(collected, ["felt like the sharpest guy in the room"])
+    anchor = await build_anchor(collected, ["felt like the sharpest guy in the room"], _FakeSelector())
 
     assert "everything sat right" not in anchor["synthesized_anchor"]
     assert "sharp" in anchor["synthesized_anchor"]
 
 
-def test_when_every_descriptor_is_a_fragment_the_anchor_leads_with_a_name():
+@pytest.mark.asyncio
+async def test_when_every_descriptor_is_a_fragment_the_anchor_leads_with_a_name():
     """Falling back to who they'd steal from beats leading with a fragment — a
     name is at least concrete."""
     collected = dict(_collected())
     collected["best_outfit"] = {"liked_attributes": ["it all just sat right nicely somehow"]}
 
-    anchor = build_anchor(collected, ["a quote"])
+    anchor = await build_anchor(collected, ["a quote"], _FakeSelector())
 
     assert "Paul Newman" in anchor["synthesized_anchor"]
 
 
-def test_one_thin_answer_earns_no_anchor():
+@pytest.mark.asyncio
+async def test_one_thin_answer_earns_no_anchor():
     """A confident summary of almost nothing is worse than no summary — the
     coaching prompt renders it as if Eura had concluded it."""
-    assert build_anchor(_collected("style_now"), ["something"]) is None
+    assert await build_anchor(_collected("style_now"), ["something"], _FakeSelector()) is None
 
 
-def test_no_quotes_earns_no_anchor():
-    assert build_anchor(_collected(), []) is None
+@pytest.mark.asyncio
+async def test_no_quotes_earns_no_anchor():
+    assert await build_anchor(_collected(), [], _FakeSelector()) is None
 
 
 # --------------------------------------------------------------------------- #
@@ -478,3 +497,67 @@ async def test_answers_from_an_abandoned_run_are_merged_in(db_user):
     assert "Aime Leon Dore" in (dna.get("style_preferences") or {}).get("aesthetic_references", []), (
         "last week's answer still counts"
     )
+
+
+# --------------------------------------------------------------------------- #
+# The anchor is CHOSEN from his own words, not composed
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_the_anchor_is_a_sentence_he_actually_said():
+    """Composition produced "unstructured, clean look, good fit — leans simple and
+    structured" on real speech: a description of a BLAZER in the slot where his
+    identity goes. Selection cannot do that, because every word came from him."""
+    quotes = [
+        "my days kind of meander",
+        "It's all about feeling put together without looking like I'm trying too hard",
+    ]
+
+    anchor = await build_anchor(_collected(), quotes, _FakeSelector(index=1))
+
+    assert (
+        anchor["synthesized_anchor"] == "It's all about feeling put together without looking like I'm trying too hard"
+    )
+    assert anchor["confidence"] == 0.50
+    assert anchor["set_at_session"] == 0
+
+
+@pytest.mark.asyncio
+async def test_the_model_may_only_choose_never_write():
+    """The safety property the all-deterministic version was protecting. The
+    selector returns an INDEX; if it could return text it could assert a taste
+    nobody stated, which is what the anchor is read back to the user as."""
+    selector = _FakeSelector(index=0)
+    quotes = ["clean but not stiff"]
+
+    await build_anchor(_collected(), quotes, selector)
+
+    system = selector.calls[0]["system_message"] if selector.calls else ""
+    if system:
+        assert "ONLY choose" in system
+        assert "Do not write" in system
+
+
+@pytest.mark.asyncio
+async def test_when_nothing_he_said_is_about_how_he_wants_to_look_we_compose():
+    """A conversation can be entirely factual. Falling back to composition keeps an
+    anchor rather than none — mediocre beats absent, and absent beats invented."""
+    anchor = await build_anchor(_collected(), ["I'm a product designer"], _FakeSelector(index=-1))
+
+    assert anchor is not None
+    assert "leans" in anchor["synthesized_anchor"], "the composed shape"
+
+
+@pytest.mark.asyncio
+async def test_a_dead_selector_still_produces_an_anchor():
+    """One failed call must not cost the user their taste identity."""
+
+    class _Broken:
+        async def analyze_with_text_async(self, **kwargs):
+            raise RuntimeError("upstream 500")
+
+    anchor = await build_anchor(_collected(), ["clean but not stiff"], _Broken())
+
+    assert anchor is not None
+    assert anchor["confidence"] == 0.50

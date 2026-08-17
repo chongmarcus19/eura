@@ -274,11 +274,21 @@ def build_taste_extraction(collected: dict[str, dict[str, Any]]) -> dict[str, An
     return extraction
 
 
-def build_anchor(collected: dict[str, dict[str, Any]], quotes: list[str]) -> dict[str, Any] | None:
+async def build_anchor(
+    collected: dict[str, dict[str, Any]], quotes: list[str], llm_client=None
+) -> dict[str, Any] | None:
     """The `taste_identity` seed, or None when there isn't enough behind it.
 
-    Deterministic — no LLM. The material is already extracted, and a second model
-    call here would be a chance to invent a taste identity that nobody stated.
+    TWO WAYS TO GET THE SENTENCE, and the first is now preferred: pick one the user
+    actually SAID (`anchor.choose_anchor_quote`). The model selects an index from
+    their own quotes and never writes text, which keeps the property the original
+    all-deterministic version was protecting — the anchor cannot assert a taste
+    nobody stated — while producing a sentence that reads, because a person wrote it.
+
+    Composition from extracted terms is the FALLBACK. It survives because a
+    mediocre anchor beats none, but it produced "unstructured, clean look, good fit
+    — leans simple and structured" on real speech: a description of a blazer in the
+    slot where his identity goes.
 
     Reuses `quiz_taste.synthesize_onboarding_anchor` so voice and quiz produce the
     SAME anchor shape at the SAME 0.50 confidence, which is the coaching inclusion
@@ -290,7 +300,17 @@ def build_anchor(collected: dict[str, dict[str, Any]], quotes: list[str]) -> dic
     if len(collected) < MIN_OK_EXTRACTIONS_FOR_ANCHOR or not quotes:
         return None
 
-    from services.onboarding.quiz_taste import synthesize_onboarding_anchor
+    from services.onboarding.quiz_taste import ONBOARDING_SEED_CONFIDENCE, synthesize_onboarding_anchor
+    from services.onboarding.voice.anchor import choose_anchor_quote
+
+    spoken = await choose_anchor_quote(quotes, llm_client)
+    if spoken:
+        return {
+            "synthesized_anchor": spoken,
+            "confidence": ONBOARDING_SEED_CONFIDENCE,
+            "set_at_session": 0,
+            "user_phrasing": quotes[:6],
+        }
 
     # `overall_style` leads the anchor sentence, so it has to read like a stylist
     # wrote it. Only SHORT descriptors qualify: the extractor is told to return
@@ -457,7 +477,7 @@ async def finalize_run(run_id: str, user_id: str) -> dict[str, Any]:
     else:
         summary["taste_terms_written"] = False
 
-    anchor = build_anchor(collected, quotes)
+    anchor = await build_anchor(collected, quotes)
     if anchor:
         summary["taste_identity_written"] = await asyncio.to_thread(db.upsert_taste_identity, user_id, anchor)
         summary["anchor"] = anchor["synthesized_anchor"]
