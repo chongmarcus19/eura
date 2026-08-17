@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any
 
 from services.fashion.color_vocab import is_color_term
@@ -157,7 +158,23 @@ def build_identity_facts(collected: dict[str, dict[str, Any]]) -> dict[str, Any]
 # which cost a whole feed). Widening it is Marcus's call on his own lane; this list
 # keeps onboarding correct in the meantime. Raised on the board.
 _SUPPLEMENTARY_COLOUR_WORDS = frozenset(
-    {"yellow", "pink", "red", "orange", "purple", "violet", "gold", "silver", "teal", "turquoise", "maroon", "mustard"}
+    {
+        "yellow",
+        "pink",
+        "red",
+        "orange",
+        "purple",
+        "violet",
+        "gold",
+        "silver",
+        "teal",
+        "turquoise",
+        "maroon",
+        "mustard",
+        "neon",
+        "pastel",
+        "fluorescent",
+    }
 )
 
 
@@ -166,10 +183,32 @@ def _is_colour(term: str) -> bool:
 
     One deterministic rule, applied at the writer, because BOTH stores have to
     agree — a term in the wrong one is a dislike Eura holds but the feed can't see.
+
+    TOKEN-WISE, not whole-term. Measured on the first real Qwen run: he said
+    "bright yellows or neon", and whole-term matching sent both to the attribute
+    lane, where the feed's colour rejection never looks. People state colours with
+    modifiers and in the plural; "yellow" on its own is the rare form.
+
+    The garment guard is what keeps this from becoming the bug `color_vocab`'s own
+    docstring records — "navy blazer" is a GARMENT the user avoids, not a colour,
+    and routing it to the colour lane would strip navy from a wardrobe over one
+    disliked jacket.
     """
     if is_color_term(term):
         return True
-    return term.strip().lower() in _SUPPLEMENTARY_COLOUR_WORDS
+
+    from services.mart.garment_vocab import has_garment_noun
+
+    if has_garment_noun(term):
+        return False
+
+    for token in re.findall(r"[a-z]+", term.lower()):
+        # Crude de-pluralisation: "yellows" -> "yellow". Enough for spoken colour
+        # words, and wrong only for words no colour vocabulary contains.
+        singular = token[:-1] if token.endswith("s") and len(token) > 3 else token
+        if singular in _SUPPLEMENTARY_COLOUR_WORDS or is_color_term(singular):
+            return True
+    return False
 
 
 def build_taste_extraction(collected: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -199,6 +238,9 @@ def build_taste_extraction(collected: dict[str, dict[str, Any]]) -> dict[str, An
     # IS a style anchor here ("I'd steal Aime Leon Dore's whole thing"), the same
     # way "old money" is, and `STYLE_TERM_LANES` already reads it.
     aesthetics += list(collected.get("aspiration", {}).get("brands") or [])
+    # "clean lines", "unfussy layering" — what they admire when they can't name
+    # who they admire. Same lane: it is a style anchor either way.
+    aesthetics += list(collected.get("aspiration", {}).get("admired_qualities") or [])
     if aesthetics:
         extraction["aesthetic_references"] = aesthetics[:8]
 

@@ -170,6 +170,34 @@ def test_positive_and_negative_colours_share_the_lane_without_colliding():
     assert colour["avoids"] == ["yellow"]
 
 
+def test_colours_are_recognised_the_way_people_say_them():
+    """MEASURED on the first real run: "bright yellows or neon" both landed in the
+    attribute lane, where the feed's colour rejection never looks. People state
+    colours with modifiers and in the plural; the bare word is the rare form."""
+    extraction = build_taste_extraction({"never_wear": {"avoids": ["bright yellows", "neon", "anything shiny"]}})
+
+    avoids = extraction["color_preferences"]["avoids"]
+    assert "bright yellows" in avoids
+    assert "neon" in avoids
+    assert extraction["dislikes_constraints"]["attributes"] == ["anything shiny"]
+
+
+def test_a_disliked_garment_is_not_mistaken_for_a_disliked_colour():
+    """The guard that keeps token-wise matching from becoming the bug color_vocab's
+    own docstring records. "navy blazer" is a GARMENT he avoids — routing it to the
+    colour lane would strip navy from his wardrobe over one disliked jacket."""
+    extraction = build_taste_extraction({"never_wear": {"avoids": ["navy blazer", "skinny jeans"]}})
+
+    assert "color_preferences" not in extraction
+    assert extraction["dislikes_constraints"]["attributes"] == ["navy blazer", "skinny jeans"]
+
+
+def test_what_he_admires_reaches_the_style_lane_even_when_he_names_nobody():
+    extraction = build_taste_extraction({"aspiration": {"admired_qualities": ["clean lines", "unfussy layering"]}})
+
+    assert "clean lines" in extraction["aesthetic_references"]
+
+
 def test_avoids_with_no_colours_write_no_colour_lane():
     extraction = build_taste_extraction({"never_wear": {"avoids": ["skinny jeans"]}})
     assert "color_preferences" not in extraction
