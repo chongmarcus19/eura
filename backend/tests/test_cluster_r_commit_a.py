@@ -552,19 +552,28 @@ def test_opinion_hold_still_fires_on_a_prod_pushback_turn(monkeypatch):
     assert "OPINION HOLD:" in _prompt(_PUSHBACK_CTX)
 
 
-def test_opinion_hold_is_suppressed_on_a_reasoned_pushback_turn(monkeypatch):
-    """The point of the gate: THE TASTE emitted taste_why, so the mandate to state a reason would
-    have her invent a SECOND one that need not agree with it."""
-    monkeypatch.setenv("EURA_REASONED_COACHING", "1")
-    assert "OPINION HOLD:" not in _prompt({**_PUSHBACK_CTX, "verdict": _A_VERDICT})
+def test_opinion_hold_is_no_longer_suppressed_by_a_held_verdict(monkeypatch):
+    """INVERTED at board #3, deliberately. Cluster R suppressed the opinion hold whenever a verdict
+    was on the context — but `verdict_present` reads SESSION state, and the verdict does not age, so
+    one photo killed opinion maintenance for the whole session. Phase 0 (board #2, C1/C2) measured
+    it: a pushback turn six beats after a photo got no OPINION HOLD and no reason handed to her
+    either, which is the case the test below always said must never happen.
+
+    The original concern — THE TASTE emitted taste_why, so the mandate would have her invent a
+    SECOND reason that need not agree — is real, and is now handled on the turn it applies to by the
+    `verdict_active` section ("use the reason you were given"). See
+    tests/test_reasoned_turn_gate.py::test_pass_22_and_verdict_active_can_coexist."""
+    for v in ("EURA_REASONED_COACHING", "EURA_COACHING_FORK_ENABLED"):
+        monkeypatch.delenv(v, raising=False)
+    assert "OPINION HOLD:" in _prompt({**_PUSHBACK_CTX, "verdict": _A_VERDICT})
 
 
-def test_opinion_hold_still_fires_with_the_flag_on_but_NO_verdict(monkeypatch):
-    """The branch that makes the gate correct rather than merely convenient. fork_active is
-    `flag AND verdict_present`, so a flagged turn with no verdict is NOT reasoned — no reason has
-    been worked out, the mandate is all she has, and suppressing it there would leave her with
-    nothing to say. This is the case my first comment claimed did not exist."""
-    monkeypatch.setenv("EURA_REASONED_COACHING", "1")
+def test_opinion_hold_fires_on_a_pushback_turn_with_NO_verdict(monkeypatch):
+    """The case that was always meant to be protected: no verdict means no reason has been worked
+    out, the mandate is all she has, and suppressing it would leave her with nothing to say. It now
+    holds unconditionally rather than only when a flag happened to be off."""
+    for v in ("EURA_REASONED_COACHING", "EURA_COACHING_FORK_ENABLED"):
+        monkeypatch.delenv(v, raising=False)
     assert "OPINION HOLD:" in _prompt(_PUSHBACK_CTX)
 
 

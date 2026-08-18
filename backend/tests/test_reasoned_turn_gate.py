@@ -117,6 +117,41 @@ def test_the_superseded_clauses_still_ship_on_a_reasoned_turn():
     assert read.index(_SUPERSEDED_REASONING_MOMENTS) < read.index(_SECTION_MARK)
 
 
+# --- Pass 22 fires in BOTH arms -------------------------------------------------------------
+
+# A pushback turn: Eura suggested something last turn, the user just declined it.
+_PUSHBACK = {
+    "modality": "text",
+    "transcript": "nah I'll keep the hoodie",
+    "recent_conversation": "User: what do you think\nEura: I'd swap the hoodie for the navy blazer",
+    "_primary_intent": "rate_outfit",
+    "verdict_frame_hash": "frame-A",
+    "current_frame_hash": "frame-A",
+}
+
+
+def test_pass_22_fires_with_and_without_a_verdict():
+    """Cluster R commit B suppressed the opinion hold on ANY turn carrying a verdict, and the verdict
+    is session-lived — so one photo killed it for the rest of the session, including chat turns where
+    no reason had been handed to her at all. Phase 0 measured True/False here; both are True now.
+
+    The original concern (do not invent a SECOND reason when THE TASTE already emitted one) is handled
+    by the verdict_active section on the turn it actually applies to."""
+    mark = ep._OPINION_HOLD_22.splitlines()[0]
+    assert mark in _prompt(_PUSHBACK), "Pass 22 stopped firing on a plain pushback turn"
+    assert mark in _prompt({**_PUSHBACK, "verdict": _VERDICT}), "Pass 22 still suppressed by a verdict"
+
+
+def test_pass_22_and_verdict_active_can_coexist():
+    """They constrain different things — whether she states a reason vs where it comes from — so
+    co-firing is not a contradiction. Pass 22 sits at highest recency (adjacent to the user turn),
+    which is correct: it wins on whether to speak."""
+    prompt = _prompt({**_PUSHBACK, "verdict": _VERDICT})
+    mark = ep._OPINION_HOLD_22.splitlines()[0]
+    assert mark in prompt and _SECTION_MARK in prompt
+    assert prompt.index(_SECTION_MARK) < prompt.index(mark), "Pass 22 must sit after the section"
+
+
 # --- Section wiring -----------------------------------------------------------------------
 
 
