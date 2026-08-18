@@ -314,6 +314,53 @@ def render_taste(art) -> dict[str, Any]:
     }
 
 
+def phase_cost(art) -> dict[str, Any]:
+    """What this pipeline run actually cost, per phase and in total.
+
+    Every phase already returns tokens_in/tokens_out on its PhaseRun and nothing
+    has ever read them — the numbers were computed and dropped on the floor, so
+    "what does a run cost" could only be answered by counting call sites and
+    multiplying, which is how it got answered wrong twice.
+
+    MERGE-AWARE, for the same reason _phase_ms is: two phases can share one
+    physical call, and the pair's cost is recorded ONCE on the phase that owns
+    it. Summing every row would double-count; skipping the passenger loses
+    nothing, because its tokens are already inside the owner's numbers. The
+    passenger is still listed, marked with the call it rode in, so a reader can
+    see it was not forgotten.
+
+    Tokens are the honest unit here. Dollars would need a price table per model
+    that goes stale silently, and the models in this pipeline change.
+    """
+    runs = getattr(art, "phase_runs", None) or []
+    by_phase: dict[str, Any] = {}
+    tin = tout = 0
+    for r in runs:
+        merged = getattr(r, "merged_into", None)
+        row = {
+            "model": getattr(r, "model", None),
+            "tokens_in": getattr(r, "tokens_in", 0) or 0,
+            "tokens_out": getattr(r, "tokens_out", 0) or 0,
+            "latency_ms": getattr(r, "latency_ms", 0) or 0,
+        }
+        if merged:
+            row["merged_into"] = merged
+        else:
+            tin += row["tokens_in"]
+            tout += row["tokens_out"]
+        by_phase[r.phase] = row
+    return {
+        "by_phase": by_phase,
+        "total_tokens_in": tin,
+        "total_tokens_out": tout,
+        "total_tokens": tin + tout,
+        "note": (
+            "Merged phases carry their cost on the owning call; passengers are listed "
+            "with merged_into and excluded from the totals to avoid double counting."
+        ),
+    }
+
+
 def render_call(art) -> dict[str, Any]:
     """yes / almost / no. NOT a model — arithmetic at the join, from THE ROOM's occasion fit and the
     worst break severity in THE READ. Shown with its inputs so a surprising verdict is traceable to
@@ -336,4 +383,8 @@ def render_call(art) -> dict[str, Any]:
             "THE ROOM": _phase_ms(art, "situation"),
             "THE TASTE": _phase_ms(art, "fit"),
         },
+        # Attached to THE CALL because it is the last shared stage, so one run's
+        # cost is captured exactly once per photo x scenario rather than once per
+        # persona. See phase_cost().
+        "cost": phase_cost(art),
     }

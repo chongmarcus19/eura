@@ -331,6 +331,21 @@ async def run_audit(count: int = 10, mix_rate: float = 0.3, seed: str | None = N
             errors.append(f"report upload: {e}")
             _log(f"  ⚠ report upload failed: {e} (HTML remains at {html_path})")
 
+        # The run doc, not just the report. run.json holds every stage's output,
+        # which makes it a REPLAY FIXTURE: build_report can be re-run against it
+        # offline, so scoring and report work cost nothing instead of costing an
+        # audit. Until now it stayed in the EC2 workdir, which meant yesterday's
+        # run was unreachable from anywhere else and fixtures had to be
+        # hand-written. Uploading it is what turns "we have fixtures" into "we
+        # can use them". Failure is non-fatal: the report already landed.
+        try:
+            await board.save_local_file_to_drive(
+                str(run_path), AUDIT_FOLDER, f"run_{today}.json")
+            _log(f"run doc uploaded: run_{today}.json")
+        except MCPToolError as e:
+            errors.append(f"run doc upload: {e}")
+            _log(f"  ⚠ run doc upload failed: {e} (run.json remains at {run_path})")
+
         updated = json.loads(state_out.read_text(encoding="utf-8")) if state_out.exists() else state
         # Advance only the index for the gender that actually ran. The old single
         # `persona_rotation_index` is migrated away by the shared selector.
