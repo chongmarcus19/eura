@@ -29,7 +29,15 @@ from .mcp_client import MCPClient, MCPToolError
 from .persona_driver import PersonaDriver
 from .scenario import Persona
 
-__all__ = ["CoachRun", "CoachTurn", "EuraMCP", "SandboxMCP", "eura_text", "run_coach_loop", "seed_args"]
+__all__ = [
+    "CoachRun",
+    "CoachTurn",
+    "EuraMCP",
+    "SandboxMCP",
+    "eura_text",
+    "run_coach_loop",
+    "seed_args",
+]
 
 
 class EuraMCP(MCPClient):
@@ -65,7 +73,14 @@ class SandboxMCP(MCPClient):
     USER_PREFIX = "test_sim_"
 
     #: sandbox_create's signature, minus user_id. Anything else is a schema error.
-    _CREATE_KEYS = ("persona_id", "blank", "taste_identity", "known_facts", "owns", "occasion")
+    _CREATE_KEYS = (
+        "persona_id",
+        "blank",
+        "taste_identity",
+        "known_facts",
+        "owns",
+        "occasion",
+    )
 
     #: Seconds between polls, and the ceiling before a turn is called lost. The
     #: first turn pays controller + knowledge + embedding warm-up, and the server
@@ -78,7 +93,9 @@ class SandboxMCP(MCPClient):
         self.dropped_profile_keys: list[str] = []
 
     async def send_message(self, user_id: str, text: str, **kwargs: Any) -> dict:
-        first = await self._call("sandbox_coach", {"user_id": user_id, "text": text, **kwargs})
+        first = await self._call(
+            "sandbox_coach", {"user_id": user_id, "text": text, **kwargs}
+        )
         job_id = first.get("job_id")
         if first.get("status") != "building" or not job_id:
             return first  # a synchronous turn, or a shape we should not guess at
@@ -89,21 +106,32 @@ class SandboxMCP(MCPClient):
         while waited < self.POLL_TIMEOUT:
             await asyncio.sleep(self.POLL_SECONDS)
             waited += self.POLL_SECONDS
-            job = await self._call("sandbox_coach_status", {"user_id": user_id, "job_id": job_id})
+            job = await self._call(
+                "sandbox_coach_status", {"user_id": user_id, "job_id": job_id}
+            )
             status = job.get("status")
             if status == "complete":
                 return job
             if status == "failed":
-                raise MCPToolError("sandbox_coach", str(job.get("error") or "job failed"), job)
+                raise MCPToolError(
+                    "sandbox_coach", str(job.get("error") or "job failed"), job
+                )
             # A stale id means the server restarted mid-run. Polling on would burn
             # the whole timeout waiting for a job that no longer exists.
             if status == "unknown":
-                raise MCPToolError("sandbox_coach", f"job {job_id} is unknown (server restarted?)", job)
-        raise MCPToolError("sandbox_coach", f"job {job_id} did not finish within {self.POLL_TIMEOUT:.0f}s")
+                raise MCPToolError(
+                    "sandbox_coach", f"job {job_id} is unknown (server restarted?)", job
+                )
+        raise MCPToolError(
+            "sandbox_coach",
+            f"job {job_id} did not finish within {self.POLL_TIMEOUT:.0f}s",
+        )
 
     async def set_profile(self, user_id: str, persona: dict[str, Any]) -> dict:
         args = {k: v for k, v in persona.items() if k in self._CREATE_KEYS}
-        self.dropped_profile_keys = sorted(k for k in persona if k not in self._CREATE_KEYS)
+        self.dropped_profile_keys = sorted(
+            k for k in persona if k not in self._CREATE_KEYS
+        )
         return await self._call("sandbox_create", {"user_id": user_id, **args})
 
     async def reset(self, user_id: str) -> dict:
@@ -122,6 +150,21 @@ class SandboxMCP(MCPClient):
         return {"skipped": "sandbox manages its own session lifecycle"}
 
 
+# What send_message reports about the reasoned turn, kept per turn (board #3 / Phase 2).
+# verdict_active is the per-turn section gate — the C1/C2 fix — and the user_msg_* flags say whether
+# the held read and its rules reached the USER message, which is where they land and where nothing
+# else can see them.
+REASONED_TURN_FIELDS: tuple[str, ...] = (
+    "verdict_active",
+    "verdict_disposition",
+    "verdict_frame_hash",
+    "user_msg_captured",
+    "user_msg_has_followup_rule",
+    "user_msg_has_choose_rule",
+    "user_msg_has_lead_rule",
+)
+
+
 @dataclass
 class CoachTurn:
     n: int
@@ -136,6 +179,16 @@ class CoachTurn:
     intent: str = ""
     knowledge_fired: list[Any] = field(default_factory=list)
     latency_ms: Any = None
+    # SAME ARGUMENT AS build_loop ABOVE, for the reasoned turn (board #3 / Phase 2). send_message
+    # already reports which coaching arm ran and what reached the USER message; keeping it means a
+    # four-turn run is scorable mechanically instead of by reading transcripts back.
+    #
+    # These are the fields Phase 2's per-turn assertions are defined on, and they cannot be
+    # re-derived from prose: `verdict_active` is a prompt-assembly fact, and the user_msg_* flags
+    # describe FOLLOW_UP_RULE / CHOOSE_RULE / LEAD_RULE, which are injected into the user message and
+    # never appear in what Eura says. Dropping the result dict on the floor is what made the harness
+    # unable to see them at all.
+    reasoned: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -201,8 +254,9 @@ def eura_text(result: Any) -> str:
     return ""
 
 
-def seed_args(persona: Persona, scenario: dict[str, Any] | None = None,
-              cold: bool = False) -> dict[str, Any]:
+def seed_args(
+    persona: Persona, scenario: dict[str, Any] | None = None, cold: bool = False
+) -> dict[str, Any]:
     """The profile kwargs for this run — the COLD/WARM decision, made in one place.
 
     COLD drops `owns` and nothing else. Taste identity, rejections and colours are
@@ -257,12 +311,16 @@ async def run_coach_loop(
         a crash of the harness itself.
         """
         if out_path:
-            out_path.write_text(json.dumps(run.to_dict(), indent=2, default=str), encoding="utf-8")
+            out_path.write_text(
+                json.dumps(run.to_dict(), indent=2, default=str), encoding="utf-8"
+            )
         return run
 
     prefix = getattr(mcp, "USER_PREFIX", "test_")
     if not user_id.startswith(prefix):
-        run.errors.append(f"user_id must start with {prefix!r} for {type(mcp).__name__}: {user_id!r}")
+        run.errors.append(
+            f"user_id must start with {prefix!r} for {type(mcp).__name__}: {user_id!r}"
+        )
         return _persist()
 
     # The brief and the seed have to describe the same world. Catching the
@@ -316,12 +374,25 @@ async def run_coach_loop(
                 fired = result.get("knowledge_fired")
                 turn.knowledge_fired = list(fired) if isinstance(fired, list) else []
                 turn.latency_ms = result.get("latency_ms")
+                # Copied by an explicit key list rather than wholesale: the result dict also carries
+                # prompt excerpts and the full user message, which would bloat every artifact and
+                # bury the signal. A field added to send_message and not added here is invisible —
+                # tests/test_coach_loop.py asserts the set so that cannot happen quietly.
+                turn.reasoned = {
+                    k: result.get(k) for k in REASONED_TURN_FIELDS if k in result
+                }
             if not turn.eura:
                 # Not fatal, but never silent: an empty reply is what an unread
                 # job handle looks like, and from the transcript alone it is
                 # indistinguishable from Eura genuinely saying nothing.
-                keys = ", ".join(sorted(result)[:8]) if isinstance(result, dict) else type(result).__name__
-                run.notes.append(f"turn {i}: no spoken line in the reply (keys: {keys})")
+                keys = (
+                    ", ".join(sorted(result)[:8])
+                    if isinstance(result, dict)
+                    else type(result).__name__
+                )
+                run.notes.append(
+                    f"turn {i}: no spoken line in the reply (keys: {keys})"
+                )
             eura_said = turn.eura
         except Exception as e:  # noqa: BLE001
             turn.error = f"eura: {type(e).__name__}: {e}"
