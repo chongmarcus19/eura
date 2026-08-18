@@ -164,6 +164,40 @@ def _excerpt_window(prompt: str, marker: str, size: int = _EXCERPT_WINDOW) -> st
     return window
 
 
+def _user_msg_signals() -> dict:
+    """The last coaching call's USER message, reduced to presence flags plus an excerpt.
+
+    Read from persona_client.LAST_CALL_CAPTURE rather than threaded through, for the same reason
+    LAST_PROMPT_CAPTURE is a module global: nothing on the live path reads it. Flags rather than the
+    whole message because the user message carries the full structured read on a follow-up turn and
+    would swamp a per-turn diagnostic block; the excerpt is there for a human to eyeball.
+    """
+    out = {
+        "user_msg_captured": False,
+        "user_msg_has_followup_rule": False,
+        "user_msg_has_choose_rule": False,
+        "user_msg_has_lead_rule": False,
+        "user_msg_excerpt": None,
+    }
+    try:
+        import services.llm.persona_client as pc
+
+        call = pc.LAST_CALL_CAPTURE
+        if not isinstance(call, dict):
+            return out
+        msg = call.get("prompt") or ""
+        if not msg:
+            return out
+        out["user_msg_captured"] = True
+        out["user_msg_has_followup_rule"] = "this is a FOLLOW-UP, not a new read" in msg
+        out["user_msg_has_choose_rule"] = "HOW TO USE THE READ ABOVE — this part is YOURS" in msg
+        out["user_msg_has_lead_rule"] = "WHAT THIS TURN IS ABOUT" in msg
+        out["user_msg_excerpt"] = msg[:1500] + "…" if len(msg) > 1500 else msg
+    except Exception:
+        pass  # a diagnostic must never break the turn it is describing
+    return out
+
+
 def prompt_snapshot() -> dict:
     """Read-only snapshot of the last assembled coaching prompt (Step 0 + Step 2a).
 
@@ -197,6 +231,21 @@ def prompt_snapshot() -> dict:
         "brevity_directive": None,
         "_primary_intent": None,
         "_prior_substantive_turn": None,
+        # Reasoned-turn arm (board #3). Without these the harness can see the prompt but not
+        # whether the reasoned SECTION rendered, which is the thing a Phase 1/2 failure has to be
+        # attributed to. verdict_active is the section gate; disposition and the frame hash say
+        # which read it was gating on.
+        "verdict_active": False,
+        "verdict_disposition": None,
+        "verdict_frame_hash": None,
+        # The USER message of the last coaching call. FOLLOW_UP_RULE / CHOOSE_RULE / LEAD_RULE are
+        # injected there, not into the system prompt, and they outrank every system-prompt tail —
+        # so a run that reads only the system prompt is blind to what most constrained the reply.
+        "user_msg_captured": False,
+        "user_msg_has_followup_rule": False,
+        "user_msg_has_choose_rule": False,
+        "user_msg_has_lead_rule": False,
+        "user_msg_excerpt": None,
     }
     try:
         import controller.eura_persona as ep
@@ -267,6 +316,10 @@ def prompt_snapshot() -> dict:
             "brevity_directive": brevity,
             "_primary_intent": cap.get("primary_intent"),
             "_prior_substantive_turn": cap.get("prior_substantive_turn"),
+            "verdict_active": bool(cap.get("verdict_active")),
+            "verdict_disposition": cap.get("disposition"),
+            "verdict_frame_hash": cap.get("verdict_frame_hash"),
+            **_user_msg_signals(),
         }
     except Exception:
         return default
