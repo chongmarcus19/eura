@@ -30,6 +30,33 @@ from .scenario import Persona
 __all__ = ["MartMCP", "MartRun", "MartTurn", "mart_profile", "run_mart_loop"]
 
 
+_GENDER = {"male": "men", "m": "men", "man": "men", "men": "men",
+           "female": "women", "f": "women", "woman": "women", "women": "women"}
+
+
+def _as_phrases(items: Any) -> list[str]:
+    """Flatten a known_facts list into the plain strings the mart reads.
+
+    A persona YAML writes `- budget_tier: mid`, which parses to a single-key
+    DICT, so known_facts.preferences is a list of dicts rather than of strings.
+    The mart lowercases and strips each entry, so a dict reaches it as
+    `'dict' object has no attribute 'strip'` — the second failure of the first
+    live run, after the taste_identity one.
+
+    Flattened as "key value" rather than dropping the key: `mid` alone loses
+    that it was a budget, and the need generator reads these as prose.
+    """
+    out: list[str] = []
+    for item in items or []:
+        if isinstance(item, dict):
+            out.extend(f"{k} {v}".strip() for k, v in item.items())
+        elif isinstance(item, (list, tuple)):
+            out.extend(str(x) for x in item)
+        elif item is not None:
+            out.append(str(item))
+    return out
+
+
 def mart_profile(persona: Persona, tier: str = "cold") -> dict[str, Any]:
     """Translate a harness Persona into the struct mart_surface expects.
 
@@ -53,12 +80,17 @@ def mart_profile(persona: Persona, tier: str = "cold") -> dict[str, Any]:
     identity = " / ".join(
         str(ti[k]) for k in ("practical", "aspirational", "emotional") if ti.get(k)
     ) or str(ti.get("synthesized_anchor") or "")
+    raw_gender = str((kf.get("identity") or {}).get("gender")
+                     or persona.character_notes.get("gender") or "men").strip().casefold()
     return {
-        "gender": (kf.get("identity") or {}).get("gender") or persona.character_notes.get("gender") or "men",
+        # The mart wants the SHOPPING gender (men/women), not the demographic
+        # one a persona file writes ("male"). Passing "male" through would sit in
+        # the need generator unmatched rather than failing loudly.
+        "gender": _GENDER.get(raw_gender, "men"),
         "taste_identity": identity,
-        "preferences": list(kf.get("preferences") or []),
-        "rejections": list(kf.get("rejections") or []),
-        "owns": list(persona.owns or []),
+        "preferences": _as_phrases(kf.get("preferences")),
+        "rejections": _as_phrases(kf.get("rejections")),
+        "owns": _as_phrases(persona.owns),
     }
 
 

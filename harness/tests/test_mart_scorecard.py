@@ -250,12 +250,46 @@ def test_mart_profile_falls_back_to_the_anchor_when_parts_are_absent():
     assert prof["taste_identity"] == "quiet and durable"
 
 
-def test_mart_profile_is_all_strings_and_lists():
-    """Any nested dict here is another .lower() waiting to happen."""
+def test_mart_profile_is_strings_all_the_way_down():
+    """The version of this test that only checked the CONTAINER passed while
+    preferences was a list of dicts, and the live run failed on .strip().
+    Check the ELEMENTS."""
+    from harness.mart_loop import mart_profile
+    from harness.scenario import load_persona
+
+    prof = mart_profile(load_persona("smoke_jordan"))
+    for k, v in prof.items():
+        assert isinstance(v, (str, list)), f"{k} is {type(v).__name__}"
+        if isinstance(v, list):
+            for i, item in enumerate(v):
+                assert isinstance(item, str), f"{k}[{i}] is {type(item).__name__}"
+                item.strip().lower()  # exactly what the mart does to it
+
+
+def test_yaml_single_key_dicts_are_flattened_not_dropped():
+    """`- budget_tier: mid` parses to a dict. Keeping only the value loses that
+    it was a budget; the need generator reads these as prose."""
     from harness.mart_loop import mart_profile
     from harness.scenario import Persona
 
-    prof = mart_profile(Persona(id="p", taste_identity={"practical": "x"},
-                                known_facts={"preferences": ["a"]}, owns=["b"]))
-    for k, v in prof.items():
-        assert isinstance(v, (str, list)), f"{k} is {type(v).__name__}"
+    prof = mart_profile(Persona(
+        id="p", taste_identity={"practical": "x"},
+        known_facts={"preferences": [{"budget_tier": "mid"}, "earthy tones"]}))
+    assert "budget_tier mid" in prof["preferences"]
+    assert "earthy tones" in prof["preferences"]
+
+
+def test_shopping_gender_is_normalised():
+    """A persona file writes "male"; the mart wants the shopping gender. Passing
+    "male" through would sit unmatched in the need generator rather than fail."""
+    from harness.mart_loop import mart_profile
+    from harness.scenario import Persona
+
+    def g(value):
+        return mart_profile(Persona(id="p", taste_identity={"practical": "x"},
+                                    known_facts={"identity": {"gender": value}}))["gender"]
+
+    assert g("male") == "men"
+    assert g("female") == "women"
+    assert g("women") == "women"
+    assert g("something odd") == "men"
