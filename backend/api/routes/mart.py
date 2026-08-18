@@ -194,7 +194,10 @@ async def get_feed(
 # 3. SIGNALS ACCUMULATE, THEY DO NOT REGEN (CD #207 P0-B). `regen_now` is left at its default
 #    False, so state lands immediately and the rebuild waits for the drop. The engine's own default
 #    governs; this route asserts nothing about cadence.
-SIGNAL_KINDS = ("positive", "negative", "interest")
+# `undo` (board id 5(c)/20) reverses whichever explicit reaction the item currently carries —
+# the client sends the same `product_id` and does not say which, because the ledger already
+# knows and the client's view of it can be stale.
+SIGNAL_KINDS = ("positive", "negative", "interest", "undo")
 
 # `history` grows one entry per turn and is serialized into the ledger — in the harness it lives in
 # a process dict and dies with it, but here it is one JSONB column that only ever grows. Capped at
@@ -257,7 +260,12 @@ def _signal_response(turn: dict[str, Any] | None) -> dict[str, Any]:
         "reply": turn.get("reply") or "",
         "unresolved": unresolved,
         "ambiguous": bool(turn.get("ambiguous")),
+        # An undo is never a save, whichever reaction it reversed — the client drives its heart
+        # icon off this, and an undo that answered `saved: true` would restore the very state the
+        # user just asked to remove.
         "saved": turn.get("kind") == "positive" and not unresolved,
+        # Present-only: which reaction was reversed, so the client can clear the right control.
+        **({"undid": turn["undid"]} if turn.get("undid") else {}),
         "turn": turn.get("turn", 0),
     }
 

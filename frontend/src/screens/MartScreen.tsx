@@ -423,25 +423,55 @@ export function MartScreen() {
 
   const handleReaction = useCallback(
     async (item: Pick<MartProduct, "product_id">, signal: "positive" | "negative") => {
-      if (reactingIds.has(item.product_id) || reactionsByProductId[item.product_id]) return;
+      if (reactingIds.has(item.product_id)) return;
+
+      // TAPPING THE SAME CONTROL AGAIN TAKES THE REACTION BACK.
+      //
+      // This used to be a hard no-op, which made a mis-tap permanent: a like or a dislike puts
+      // the item on a terminal shelf, so it left the feed for good with no way back. Tapping the
+      // OTHER control on an already-reacted card is still blocked — that is a mind-change, and
+      // it means undoing first, which we make them do explicitly rather than guessing at.
+      const existing = reactionsByProductId[item.product_id];
+      const isUndo = existing === signal;
+      if (existing && !isUndo) return;
 
       setFeedbackError(null);
       setReactingIds((previous) => new Set(previous).add(item.product_id));
       try {
-        const response = await martService.recordSignal(item.product_id, signal);
+        const response = isUndo
+          ? await martService.undoSignal(item.product_id)
+          : await martService.recordSignal(item.product_id, signal);
         if (response.unresolved) {
-          setFeedbackError("That item is no longer in this drop. Refresh to see the latest picks.");
+          setFeedbackError(
+            isUndo
+              ? "That reaction is no longer on record. Refresh to see the latest picks."
+              : "That item is no longer in this drop. Refresh to see the latest picks.",
+          );
           return;
         }
-        setReactionsByProductId((previous) => ({ ...previous, [item.product_id]: signal }));
+        setReactionsByProductId((previous) => {
+          const next = { ...previous };
+          if (isUndo) {
+            delete next[item.product_id];
+          } else {
+            next[item.product_id] = signal;
+          }
+          return next;
+        });
         setFeedbackReply(
           response.reply ||
-            (signal === "positive"
-              ? "Got it — Eura will show you more in this direction."
-              : "Got it — Eura will steer away from this."),
+            (isUndo
+              ? "Undone."
+              : signal === "positive"
+                ? "Got it — Eura will show you more in this direction."
+                : "Got it — Eura will steer away from this."),
         );
       } catch {
-        setFeedbackError("Eura couldn't save that reaction. Please try again.");
+        setFeedbackError(
+          isUndo
+            ? "Eura couldn't undo that. Please try again."
+            : "Eura couldn't save that reaction. Please try again.",
+        );
       } finally {
         setReactingIds((previous) => {
           const next = new Set(previous);

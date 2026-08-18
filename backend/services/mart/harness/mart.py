@@ -62,7 +62,8 @@ logger = logging.getLogger(__name__)
 
 Completer = Callable[[str], Awaitable[str]]
 
-SIGNALS = ("positive", "negative", "interest")
+# `undo` is a signal in the same sense the others are: it is something the user did to a card.
+SIGNALS = ("positive", "negative", "interest", "undo")
 
 # Conservative nudge: a broad `away` term (typed feedback "less streetwear") must be seen
 # this many times before it promotes from a soft "less X" lean to a hard avoid (CD #195:
@@ -2450,6 +2451,66 @@ class Mart:
         bucket[t] = bucket.get(t, 0) + 1
         return t
 
+    def _unbump(self, bucket: dict[str, int], term: Any) -> str:
+        """The inverse of `_bump` — one count back off `toward` / `away` / `interest`.
+
+        ROUTES THROUGH THE SAME CLEAN + MERGE PATH, which is the only reason it can find the key
+        at all: `_bump` stores `_merge_spelling(_clean_term(term))`, so reversing on the raw term
+        would miss every entry whose stored spelling differs from the one handed in — a silent
+        no-op that leaves the count standing while the reply says it was undone.
+
+        Deletes the key at zero rather than storing 0, so an undone term and a never-mentioned one
+        serialize identically. A count that has already reached zero is left alone: this is an
+        undo, not a negation, and it must never push a term into a direction the user never
+        expressed."""
+        t = _clean_term(term)
+        if not t:
+            return ""
+        t = _merge_spelling(bucket, t)
+        if bucket.get(t, 0) <= 0:
+            return ""
+        bucket[t] -= 1
+        if bucket[t] <= 0:
+            del bucket[t]
+        return t
+
+    def _remove_saved(self, payload: dict[str, Any]) -> bool:
+        """Take one item off the saved shelf, keyed EXACTLY. Returns whether anything left.
+
+        DELIBERATELY NOT `remove_saved`, which matches substrings via `_match_key` because it
+        serves a human typing "take the boots off my list". An undo names one card and must remove
+        exactly that card — a forgiving match here would quietly delete a second saved item that
+        happened to share a word, and the user would never be told."""
+        k = _saved_key(payload)
+        if k == ("", ""):
+            return False
+        before = len(self.saved_collection)
+        self.saved_collection = [s for s in self.saved_collection if _saved_key(s) != k]
+        return len(self.saved_collection) < before
+
+    def _remove_disliked(self, payload: dict[str, Any]) -> bool:
+        """Lift an item's terminal exclusion. Returns whether one was actually lifted."""
+        k = _std_id(payload)
+        if not (k[0] and k[1]):
+            return False
+        row = [k[0], k[1]]
+        if row not in self.disliked_items:
+            return False
+        self.disliked_items = [x for x in self.disliked_items if list(x) != row]
+        # `disliked_keys` IS DELIBERATELY LEFT ALONE, and this is the one place undo is knowingly
+        # incomplete. That bucket holds the C5 (brand, garment) demote family, and it is SHARED:
+        # two disliked Filson jackets deposit one entry. Attributing an entry back to the item
+        # being undone is not possible from what is persisted — `disliked_items` rows are
+        # [title, source] and carry no brand, so there is no way to ask whether any OTHER dislike
+        # still implies this family.
+        #
+        # SO THE RESIDUE IS THE SAFE ERROR. Leaving it means that family stays softly demoted after
+        # an undo; removing it means silently lifting a demote a DIFFERENT dislike is still
+        # earning, which the user has no way to see. A soft demote is a ranking nudge and never an
+        # exclusion (Marcus, R1), so the item is fully shoppable again either way — which is what
+        # the undo actually promised.
+        return True
+
     def _score(
         self,
         term: Any,
@@ -3797,6 +3858,71 @@ class Mart:
                 },
                 regen_now=regen_now and not repeat,
                 dirties=not repeat,  # nothing changed, so nothing to rebuild
+            )
+        if signal_type == "undo":
+            # BOARD id 5 (c) / id 20 — TAKING A REACTION BACK.
+            #
+            # §1 of the score model says "no signal at any magnitude is irreversible"; until now
+            # that was true of everything a user could SAY and of nothing they could TAP. A like or
+            # a dislike was terminal in the literal sense — `_terminal_excludes` reads both shelves
+            # to bar the item from every future drop — so a mis-tap removed a product from the feed
+            # permanently with no way back.
+            #
+            # KEYED OFF THE TERMINAL SETS, NOT OFF THE FEED. `_resolve_card` already ran, but which
+            # reaction to reverse is a question about STORED STATE, not about the current drop:
+            # a liked item has left the feed by construction, so asking the feed what happened to
+            # it would answer "nothing" for every item this can legitimately undo.
+            was_saved, was_disliked = self._is_saved(payload), self._is_disliked(payload)
+            if not (was_saved or was_disliked):
+                return await self._commit_turn(
+                    {
+                        "turn": self.turn,
+                        "kind": "undo",
+                        "ref": ref_label,
+                        # Honest rather than cheerful: an undo of something that was never reacted
+                        # to changed nothing, and saying "undone" would be the same over-claim the
+                        # reply buckets exist to prevent.
+                        "reply": "There's nothing to undo on that one.",
+                        "unresolved": True,
+                    },
+                    regen_now=False,
+                    dirties=False,
+                )
+            if was_saved:
+                # The exact inverse of the positive arm, in reverse order. APPROXIMATE UNDER
+                # CLAMPING and that is CD's ruling (board id 11): `_score` floors negative
+                # accumulation monotonically, so a score that was clamped on the way down does not
+                # return to precisely where it started. Users cannot perceive the difference at the
+                # floor, and the exact version means rebuilding scores from an event log — a
+                # different and much larger project.
+                for t in terms:
+                    self._unbump(self.toward, t)
+                    self._score(t, -W_GESTURE, brand_only=_kind == "item")
+                if _kind == "item" and (_cat := payload.get("category")):
+                    self._score(_cat, -W_CATEGORY, category=True)
+                self._remove_saved(payload)
+                reply = "Took that back off your saved list."
+            else:
+                for t in terms:
+                    self._score(t, W_BRAND_DISLIKE, brand_only=True)
+                self._remove_disliked(payload)
+                reply = "Got it — I'll put that back in the mix."
+            return await self._commit_turn(
+                {
+                    "turn": self.turn,
+                    "kind": "undo",
+                    "ref": ref_label,
+                    # DRAFT COPY, pending the batched voice pass — same treatment as bucket four
+                    # and the M1 question.
+                    "reply": reply,
+                    "card": _signal_card(payload),
+                    # Which way it went, for the activity panel: "undo" alone cannot tell a
+                    # restored like from a lifted dislike, and they read very differently.
+                    "undid": "positive" if was_saved else "negative",
+                },
+                # DIRTIES, unlike the repeat guard. Something genuinely changed: the item is
+                # eligible for the feed again, which is most of what the user was asking for.
+                regen_now=regen_now,
             )
         if signal_type == "negative":
             # CD #229 D3: a gesture on a card is an ITEM dislike -> hard-exclude the EXACT item

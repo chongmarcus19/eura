@@ -135,6 +135,8 @@ export interface MartSignalResponse {
   ambiguous: boolean;
   saved: boolean;
   turn: number;
+  /** Which reaction an `undo` reversed, so we clear the right control. Absent on other signals. */
+  undid?: "positive" | "negative";
 }
 
 export interface MartFeedbackResponse {
