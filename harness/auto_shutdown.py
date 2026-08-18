@@ -30,12 +30,27 @@ KEEP_UP_MARKER = Path("/tmp/.harness_keep_up")
 
 # Any of these running means work is in flight.
 #
+# EVERY driver has to be listed. Two of them were missing until a coaching run
+# exposed it: a coach run survived only BY ACCIDENT, because it holds an
+# `eura_mcp.server` child that happened to match, while a MART run holds
+# `mart_mcp.server` and matched nothing — so the box would have powered off
+# under it at the 15-minute mark. An audit is 30-50 minutes and matched only
+# through the same accident. A driver added here without a pattern is a run the
+# box will kill halfway through, and the symptom is "SSH suddenly broke".
+#
 # NOTE the escaped dots. `pgrep -f` takes an ERE, so an unescaped
 # "harness.orchestrator" matches "harness/orchestrator.py" too — which means a
 # stray `vim harness/orchestrator.py`, a grep, or even this watchdog's own
 # invocation line would read as "busy" and the box would never shut down.
 # Anchor on the real invocation form instead: `-m harness.orchestrator`.
-BUSY_PATTERNS = (r"-m harness\.orchestrator", r"-m eura_mcp\.server")
+BUSY_PATTERNS = (
+    r"-m harness\.orchestrator",
+    r"-m harness\.pipeline_audit\.run",
+    r"-m harness\.coach_drive",
+    r"-m harness\.mart_drive",
+    r"-m scripts\.onboarding_drive",
+    r"-m eura_mcp\.server",
+)
 
 
 def _pgrep(pattern: str) -> bool:

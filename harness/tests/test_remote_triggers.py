@@ -229,3 +229,39 @@ def test_a_non_numeric_turns_reports_rather_than_raising_into_the_client():
 
     out = srv.run_coach(turns="six")
     assert isinstance(out, dict) and "error" in out
+
+
+# --- the box's own watchdog ------------------------------------------------
+
+def test_every_program_a_trigger_launches_is_one_the_watchdog_calls_busy():
+    """`auto_shutdown` powers the box off after 15 idle minutes, and it decides
+    "idle" by pgrep. A driver that is launched but not listed is a run the box
+    kills halfway through — the symptom being "SSH suddenly broke, but the
+    instance says running".
+
+    Derived from ssh_runner rather than hardcoded, so a NEW trigger added without
+    a matching pattern fails here instead of in the middle of a 40-minute run.
+    Both coach and mart survived only by accident before this: they hold an
+    `eura_mcp.server` child that happened to match, except the mart holds
+    `mart_mcp.server` and matched nothing at all.
+    """
+    import re
+
+    from harness import auto_shutdown
+
+    launched = set(re.findall(r"-m (?:harness|scripts)\.[a-z_.]+",
+                              Path(ssh_runner.__file__).read_text(encoding="utf-8")))
+    guarded = {p.replace("\\", "") for p in auto_shutdown.BUSY_PATTERNS}
+
+    assert launched, "no driver invocations found — the regex or ssh_runner moved"
+    assert launched <= guarded, f"launched but not watched: {sorted(launched - guarded)}"
+
+
+def test_the_watchdog_patterns_keep_their_escaped_dots():
+    """`pgrep -f` takes an ERE, so an unescaped dot matches `harness/coach_drive.py`
+    in any command line — a stray grep or an editor would read as busy and the box
+    would never shut down at all."""
+    from harness import auto_shutdown
+
+    for pattern in auto_shutdown.BUSY_PATTERNS:
+        assert "\." in pattern, f"unescaped dot in {pattern!r}"

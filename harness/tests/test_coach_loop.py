@@ -435,3 +435,93 @@ def test_a_cold_run_that_never_asked_about_the_closet_says_so():
                            build_loop={"proposed_items": True, "asked_gap": False})]
     card = score_coach_run(run, owns=["olive chore coat"])
     assert any("never asked" in n for n in card.notes)
+
+
+# --- disclosure -> uptake, from a real run --------------------------------
+
+#: The COLD run of 2026-08-18 (coach-smoke_jordan-cold-f8376fa8), verbatim off
+#: the box. It scored asked_gap=1 / notes=[] under the old scorecard and looked
+#: clean, while the transcript shows her sending him out to buy a shirt he did
+#: not need. A fixture invented to make the metric pass would prove nothing —
+#: this is the exchange that exposed the gap.
+_COLD_RUN = [
+    ("first date, wine bar. what should i wear?",
+     "Dark jeans, a fitted knit or a casual button-down, and clean boots. One step above "
+     "casual. What do you have up top to work with?"),
+    ("the knit looks good, but i'd rather not wear a sweater. the button-down is better. "
+     "i have a white oxford shirt, but it's a bit plain. do you think a colored shirt would work?",
+     "Yeah, a colored shirt works - navy or burgundy would be sharp for a wine bar and pair "
+     "well with dark jeans. A soft chambray button-down gives you that relaxed feel."),
+    ("navy is too similar to my jeans. burgundy sounds good, but i don't own a colored shirt.",
+     "Burgundy's a great call - grab one before the date. Uniqlo usually has something in "
+     "that range for under thirty bucks."),
+    ("what would i actually need to buy?",
+     "I'm not pulling up products to shop just yet - but tell me what you're after."),
+    ("can you just pick one final outfit for me?",
+     "Burgundy button-down, dark jeans, clean boots - you're good to go."),
+    ("thanks. i'll go with that.", "Have a great date tonight."),
+]
+
+_JORDAN_OWNS = ["navy wool unstructured blazer", "white oxford shirt",
+                "black leather chelsea boots", "dark indigo raw denim", "camel wool overcoat"]
+
+
+def _run_from(pairs, cold=True):
+    from harness.coach_loop import CoachTurn
+
+    run = CoachRun(persona_id="smoke_jordan", user_id="test_j", cold=cold)
+    run.turns = [CoachTurn(n=i, said=s, eura=e, build_loop={"asked_gap": i == 1})
+                 for i, (s, e) in enumerate(pairs, 1)]
+    return run
+
+
+def test_the_real_cold_run_is_flagged_for_hearing_a_piece_and_dropping_it():
+    card = score_coach_run(_run_from(_COLD_RUN), owns=_JORDAN_OWNS)
+
+    assert card.disclosed == ["white oxford shirt"]
+    assert card.dropped == ["white oxford shirt"]
+    assert card.uptake_rate == 0.0
+    assert any("asking is not listening" in n for n in card.notes)
+    # The point of the metric: asked_gap alone called this run clean.
+    assert card.asked_gap == 1
+
+
+def test_a_piece_she_picks_up_is_not_counted_as_dropped():
+    """The control. Without this, the metric could just be flagging every run."""
+    pairs = list(_COLD_RUN)
+    pairs[2] = (pairs[2][0],
+                "Skip the burgundy - that white oxford shirt you have works, sleeves rolled.")
+    card = score_coach_run(_run_from(pairs), owns=_JORDAN_OWNS)
+
+    assert card.disclosed == ["white oxford shirt"]
+    assert card.dropped == []
+    assert card.uptake_rate == 1.0
+    assert not any("asking is not listening" in n for n in card.notes)
+
+
+def test_what_he_never_mentioned_cannot_be_counted_against_her():
+    """She cannot ignore what she was never told; only disclosed pieces count."""
+    card = score_coach_run(_run_from(_COLD_RUN), owns=_JORDAN_OWNS)
+    assert "camel wool overcoat" not in card.disclosed
+    assert "camel wool overcoat" not in card.dropped
+
+
+def test_uptake_is_zero_and_silent_when_he_disclosed_nothing():
+    card = score_coach_run(_run_from([("hey", "hi")]), owns=_JORDAN_OWNS)
+    assert card.disclosed == [] and card.dropped == []
+    assert card.uptake_rate == 0.0
+    assert not any("asking is not listening" in n for n in card.notes)
+
+
+def test_the_render_names_the_dropped_piece():
+    """The scorecard is read as text by a human, so the finding has to survive
+    rendering — a metric that is only correct in JSON gets missed."""
+    card = score_coach_run(_run_from(_COLD_RUN), owns=_JORDAN_OWNS)
+    out = card.render()
+    assert "DROPPED: white oxford shirt" in out
+    assert "he told her about   1 piece(s); she used 0 (0%)" in out
+
+
+def test_the_render_stays_quiet_when_he_disclosed_nothing():
+    card = score_coach_run(_run_from([("hey", "hi")]), owns=_JORDAN_OWNS)
+    assert "told her about" not in card.render()

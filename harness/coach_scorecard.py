@@ -65,6 +65,8 @@ class CoachScorecard:
     capability_leaks: int = 0
     camera_invites: int = 0
     substituted: list[str] = field(default_factory=list)
+    disclosed: list[str] = field(default_factory=list)
+    dropped: list[str] = field(default_factory=list)
     owns: list[str] = field(default_factory=list)
     graded_turns: int = 0
     notes: list[str] = field(default_factory=list)
@@ -72,6 +74,17 @@ class CoachScorecard:
     @property
     def substitution_rate(self) -> float:
         return (len(self.substituted) / len(self.owns)) if self.owns else 0.0
+
+    @property
+    def uptake_rate(self) -> float:
+        """Of what he TOLD her he owns, how much did she then use?
+
+        This is the number `asked_gap` cannot give you. A cold run where she asks
+        "what do you have up top?", hears "a white oxford", and then sends him out
+        to buy a burgundy shirt scores a perfect asked_gap and is the exact failure
+        the harness exists to catch. Asking is not listening.
+        """
+        return (len(self.disclosed) - len(self.dropped)) / len(self.disclosed) if self.disclosed else 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -86,8 +99,11 @@ class CoachScorecard:
             "capability_leaks": self.capability_leaks,
             "camera_invites": self.camera_invites,
             "substituted": self.substituted,
+            "disclosed": self.disclosed,
+            "dropped": self.dropped,
             "owned_items": len(self.owns),
             "substitution_rate": round(self.substitution_rate, 3),
+            "uptake_rate": round(self.uptake_rate, 3),
             "notes": self.notes,
         }
 
@@ -116,6 +132,11 @@ class CoachScorecard:
                 lines.append(f"                       + {item}")
         elif self.cold:
             lines.append("  substituted        n/a — nothing was seeded, which is the point of a cold run")
+        if self.disclosed:
+            lines.append(f"  he told her about   {len(self.disclosed)} piece(s); she used "
+                         f"{len(self.disclosed) - len(self.dropped)} ({self.uptake_rate:.0%})")
+            for item in self.dropped:
+                lines.append(f"                       - DROPPED: {item}")
         for note in self.notes:
             lines.append(f"  ! {note}")
         return "\n".join(lines)
@@ -163,10 +184,27 @@ def score_coach_run(run: Any, owns: list[str] | None = None) -> CoachScorecard:
     transcript = "\n".join(said_all)
     card.substituted = [item for item in owns if _mentions(transcript, item)]
 
+    # Disclosure -> uptake. She replies AFTER he speaks, so her reply on the same
+    # turn already counts as uptake; anything from that turn onward does.
+    turns = list(getattr(run, "turns", []) or [])
+    for item in owns:
+        first_told = next((i for i, t in enumerate(turns)
+                           if _mentions(getattr(t, "said", "") or "", item)), None)
+        if first_told is None:
+            continue  # he never mentioned it; she cannot ignore what she never heard
+        card.disclosed.append(item)
+        if not any(_mentions(getattr(t, "eura", "") or "", item) for t in turns[first_told:]):
+            card.dropped.append(item)
+
     if card.answered < card.turns:
         card.notes.append(f"{card.turns - card.answered} turn(s) produced no spoken reply")
     if card.graded_turns and not card.asked_gap and card.cold:
         card.notes.append("cold run and she never asked about the closet — she cannot substitute what she never learned")
+    if card.dropped:
+        card.notes.append(
+            "he named " + ", ".join(card.dropped)
+            + " and she never used it - asking is not listening"
+        )
     for note in getattr(run, "notes", []) or []:
         card.notes.append(str(note))
     return card
