@@ -1128,10 +1128,20 @@ def get_system_prompt(
         # break assembly.
         try:
             global LAST_PROMPT_CAPTURE
+            _cc_cap = coaching_context or {}
             LAST_PROMPT_CAPTURE = {
                 "prompt": prompt,
-                "primary_intent": (coaching_context or {}).get("_primary_intent"),
-                "prior_substantive_turn": (coaching_context or {}).get("_prior_substantive_turn"),
+                "primary_intent": _cc_cap.get("_primary_intent"),
+                "prior_substantive_turn": _cc_cap.get("_prior_substantive_turn"),
+                # WHICH ARM RAN. Phase 0 found the capture could not tell a reasoned turn from a
+                # normal one, so a Phase 1/2 failure could not be attributed to an arm. The KEY is
+                # stable; its PREDICATE is the thing under change (session-scoped today, per-turn
+                # once the fork converges), which is exactly what wants measuring across that edit.
+                "verdict_active": _fork_reasoned,
+                # The read the arm was running on, when there was one: its call, and the photo it
+                # was computed for. Enough to tell "wrong arm" from "right arm, wrong read".
+                "disposition": ((_cc_cap.get("verdict") or {}).get("derived") or {}).get("disposition"),
+                "verdict_frame_hash": _cc_cap.get("verdict_frame_hash"),
             }
         except Exception:
             pass  # instrumentation must never break prompt assembly
