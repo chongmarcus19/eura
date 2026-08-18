@@ -1,0 +1,156 @@
+"""One persona, one brief, whichever surface is being driven.
+
+Qwen already plays the user in scenario runs and in onboarding. The mart, the
+build loop and the sandbox each still have CC supplying the user's words. That is
+expensive per turn, but the reason to change it is not cost — it is that CC is not
+the same user twice. Across a long session the character drifts, and drift in the
+thing you are measuring *with* is indistinguishable from drift in the thing you
+are measuring. Qwen is pinned: same weights, same brief, same behaviour next week,
+which is the same argument the persona fixtures make.
+
+WHY THIS MODULE EXISTS AT ALL. Each surface takes the user's turn through exactly
+one parameter — `send_message(text=...)`, `sandbox_coach(text=...)`,
+`mart_surface(feedback=...)`. Porting them separately would work, and would leave
+three prompts describing the same person slightly differently. Then a mart finding
+and a persona-brief artifact become impossible to tell apart. One driver, one
+brief, three callers.
+
+WHAT IT DOES NOT DO: judge anything. It plays the user and stops there. The mart
+already has a taste judge, and a model that both produces and grades behaviour is
+marking its own homework.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from .persona_prompt import build_persona_prompt, build_reaction_instruction, build_turn_instruction
+from .scenario import Persona
+from .vllm_client import VLLMClient
+
+__all__ = ["PersonaDriver", "Reaction", "parse_reaction"]
+
+# Qwen is told to answer with one of these, alone on the last line. Anything else
+# is treated as typed feedback, which is the honest fallback: a model that ignored
+# the format still said something a person could have said.
+_SIGNALS = ("more", "less", "save", "skip")
+
+_SIGNAL_LINE = re.compile(
+    r"^\s*(?P<sig>more|less|save|skip)\s*[:\-]\s*(?P<card>.+?)\s*$",
+    re.I | re.M,
+)
+
+
+@dataclass
+class Reaction:
+    """One mart turn: either a tap on a card, or something typed.
+
+    The mart surface takes these as different parameters (`signal`+`card` vs
+    `feedback`), and they are not interchangeable — a typed dislike is an
+    immediate avoid, while a signal is one soft nudge. Keeping them distinct here
+    means the loop never quietly converts a tap into a sentence.
+    """
+
+    signal: str = ""
+    card: str = ""
+    feedback: str = ""
+
+    @property
+    def is_signal(self) -> bool:
+        return bool(self.signal and self.card)
+
+    def as_kwargs(self) -> dict[str, str]:
+        if self.is_signal:
+            return {"signal": self.signal, "card": self.card}
+        return {"feedback": self.feedback}
+
+
+def parse_reaction(text: str, known_cards: list[str] | None = None) -> Reaction:
+    """Read Qwen's answer as either a tap or typed feedback.
+
+    Strict about the card: a signal naming something that is not on screen is
+    worse than no signal, because the mart would either error or silently apply
+    it to nothing. When the named card cannot be matched the whole answer is
+    demoted to feedback, where a stray word is harmless.
+    """
+    text = (text or "").strip()
+    if not text:
+        return Reaction(feedback="")
+
+    m = None
+    for m_ in _SIGNAL_LINE.finditer(text):
+        m = m_  # last match wins; models often reason first and answer last
+    if m:
+        card = m.group("card").strip().strip("\"'`")
+        if known_cards:
+            match = _closest_card(card, known_cards)
+            if match is None:
+                return Reaction(feedback=text)
+            card = match
+        return Reaction(signal=m.group("sig").lower(), card=card)
+    return Reaction(feedback=text)
+
+
+def _closest_card(named: str, cards: list[str]) -> str | None:
+    """Match on containment either way — a model rarely repeats a title exactly."""
+    n = named.casefold().strip()
+    for c in cards:
+        if c.casefold() == n:
+            return c
+    for c in cards:
+        cf = c.casefold()
+        if n and (n in cf or cf in n):
+            return c
+    return None
+
+
+class PersonaDriver:
+    """Generates the user's next turn for whichever surface is asking."""
+
+    def __init__(self, persona: Persona, client: VLLMClient | None = None,
+                 scenario: dict[str, Any] | None = None):
+        self.persona = persona
+        self.client = client or VLLMClient()
+        self.scenario = scenario or {}
+        self._system = build_persona_prompt(persona, self.scenario)
+
+    async def next_turn(self, eura_said: str, seed: str = "") -> str:
+        """The user's reply in a coaching conversation."""
+        user = eura_said.strip() or "(Eura has not said anything yet — open the conversation.)"
+        if seed:
+            user = f"{user}\n\n{build_turn_instruction(seed)}"
+        return _clean(await self.client.generate(self._system, user))
+
+    async def next_reaction(self, cards: list[dict[str, Any]], seed: str = "") -> Reaction:
+        """The user's reaction to a mart drop.
+
+        The mart is the one surface where the user reacts to PRODUCTS rather than
+        to a sentence, so the instruction has to render the cards. Everything
+        about who he is still comes from the same brief.
+        """
+        titles = [_card_title(c) for c in cards]
+        user = build_reaction_instruction(cards, seed=seed)
+        return parse_reaction(_clean(await self.client.generate(self._system, user)), titles)
+
+
+def _clean(text: str) -> str:
+    """Strip the wrappers Qwen adds despite being told not to.
+
+    Observed in the onboarding harness: a spoken line returned inside quotes, and
+    a leading "Sure!" before the actual turn. Both would be sent verbatim to Eura
+    as if the user had said them.
+    """
+    t = (text or "").strip()
+    if len(t) >= 2 and t[0] in "\"'" and t[-1] == t[0]:
+        t = t[1:-1].strip()
+    return t
+
+
+def _card_title(card: dict[str, Any]) -> str:
+    for key in ("title", "name", "display_title", "product_title"):
+        v = card.get(key)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return str(card.get("id") or "").strip()

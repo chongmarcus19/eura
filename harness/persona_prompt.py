@@ -138,3 +138,66 @@ def build_turn_instruction(seed: str) -> str:
         f"[Direction for your next message — say this in your own words, "
         f"reacting naturally to what Eura just said: {seed}]"
     )
+
+
+def _money(card: dict[str, Any]) -> str:
+    for key in ("price_display", "price", "price_cents"):
+        v = card.get(key)
+        if v in (None, ""):
+            continue
+        if key == "price_cents":
+            try:
+                return f"${int(v) / 100:,.0f}"
+            except (TypeError, ValueError):
+                continue
+        return str(v)
+    return ""
+
+
+def build_reaction_instruction(cards: list[dict[str, Any]], seed: str = "") -> str:
+    """Render a mart drop as something a person can react to.
+
+    The mart is the one surface where the user answers PRODUCTS rather than a
+    sentence, so the turn instruction has to put the cards on the page. Who he is
+    still comes from the persona brief — this only describes what is in front of
+    him and what he may do about it.
+
+    The four signals and typed feedback are not the same move, and the difference
+    is load-bearing in the mart: a signal is ONE soft nudge that only becomes an
+    avoid when repeated, while a specific typed dislike is an immediate avoid. So
+    the instruction keeps them apart and asks for one or the other, never both.
+    """
+    lines = ["Eura has just brought you a drop. These are the pieces on screen:", ""]
+    if not cards:
+        lines.append("  (the drop came back empty)")
+    for i, c in enumerate(cards, 1):
+        title = ""
+        for key in ("title", "name", "display_title", "product_title"):
+            v = c.get(key)
+            if isinstance(v, str) and v.strip():
+                title = v.strip()
+                break
+        bits = [b for b in (c.get("brand"), _money(c)) if b]
+        lines.append(f"  {i}. {title}" + (f"  [{' · '.join(str(b) for b in bits)}]" if bits else ""))
+
+    lines += [
+        "",
+        "React the way you actually would. You have two options, and they are different:",
+        "",
+        "  A TAP on one piece. Answer with exactly one line:",
+        "        more: <the piece's title>     you want more like this",
+        "        less: <the piece's title>     you want less like this",
+        "        save: <the piece's title>     you would keep it",
+        "        skip: <the piece's title>     not for you",
+        "     A tap is a nudge, not a verdict — it only becomes a rule if you keep doing it.",
+        "",
+        "  B TYPED words about the drop as a whole, in your own voice, one or two",
+        "     sentences. Naming a specific piece you dislike is a strong statement and",
+        "     Eura will stop showing that kind — only say it if you mean it.",
+        "",
+        "Choose ONE. If you tap, the signal line must be your entire answer and the",
+        "title must be copied exactly from the list above. Do not explain yourself.",
+    ]
+    if seed:
+        lines += ["", f"[Direction — react in your own words, not these: {seed}]"]
+    return "\n".join(lines)

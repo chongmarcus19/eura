@@ -1,0 +1,266 @@
+"""Qwen playing the user on the mart, the build loop and the sandbox.
+
+No vLLM and no MCP — both are faked. What is under test is the seam: does the
+persona's answer get turned into the right call, and does a surface that returns
+something unexpected produce an honest record rather than an invented one.
+
+Not run by CI — CI's pytest job is `working-directory: backend`. From the repo
+root:  python -m pytest harness/tests/ -v
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+from harness.coach_loop import CoachRun, eura_text, run_coach_loop  # noqa: E402
+from harness.mart_loop import extract_cards, run_mart_loop  # noqa: E402
+from harness.persona_driver import PersonaDriver, Reaction, parse_reaction  # noqa: E402
+from harness.scenario import Persona  # noqa: E402
+
+CARDS = [
+    {"title": "Wool Chore Jacket", "brand": "Stussy", "price_cents": 24500},
+    {"title": "Selvedge Denim", "brand": "Noah", "price": "$180"},
+]
+
+
+def _persona() -> Persona:
+    return Persona(
+        id="test_cal",
+        taste_identity={"practical": "workwear", "aspirational": "rugged", "confidence": 0.85},
+        known_facts={"identity": {"build": "6'0", "occupation": "carpenter"}},
+        owns=["olive chore coat"],
+    )
+
+
+class _FakeVLLM:
+    """Returns a scripted answer per call, and records what it was asked."""
+
+    def __init__(self, *replies: str):
+        self._replies = list(replies)
+        self.prompts: list[tuple[str, str]] = []
+
+    async def generate(self, system: str, user: str, **_: object) -> str:
+        self.prompts.append((system, user))
+        return self._replies.pop(0) if self._replies else ""
+
+
+def _driver(*replies: str) -> tuple[PersonaDriver, _FakeVLLM]:
+    fake = _FakeVLLM(*replies)
+    return PersonaDriver(_persona(), client=fake), fake
+
+
+# --- parsing the persona's answer ---------------------------------------
+
+def test_a_tap_becomes_a_signal_not_feedback():
+    r = parse_reaction("less: Wool Chore Jacket", [c["title"] for c in CARDS])
+    assert r.is_signal
+    assert r.as_kwargs() == {"signal": "less", "card": "Wool Chore Jacket"}
+
+
+def test_typed_words_become_feedback():
+    r = parse_reaction("Too much outerwear, I already own three of these.")
+    assert not r.is_signal
+    assert "outerwear" in r.as_kwargs()["feedback"]
+
+
+def test_a_signal_for_a_card_that_is_not_on_screen_is_demoted():
+    """A tap naming a product the mart never showed is worse than no tap — it
+    would either error or silently apply to nothing."""
+    r = parse_reaction("skip: Cashmere Overcoat", [c["title"] for c in CARDS])
+    assert not r.is_signal
+    assert "Cashmere Overcoat" in r.feedback
+
+
+def test_the_last_signal_wins_when_the_model_reasons_first():
+    r = parse_reaction("I could go either way here.\nmore: Selvedge Denim",
+                       [c["title"] for c in CARDS])
+    assert r.is_signal and r.card == "Selvedge Denim"
+
+
+def test_a_near_miss_title_still_matches():
+    r = parse_reaction("save: wool chore jacket", [c["title"] for c in CARDS])
+    assert r.is_signal and r.card == "Wool Chore Jacket"
+
+
+def test_quotes_are_stripped_from_a_spoken_turn():
+    """Qwen wraps lines in quotes despite being told not to; sending them
+    verbatim would put the punctuation in the user's mouth."""
+    driver, _ = _driver('"I need something for a wedding."')
+
+    import asyncio
+
+    said = asyncio.run(driver.next_turn("What are you after?"))
+    assert said == "I need something for a wedding."
+
+
+# --- the driver asks the right thing -------------------------------------
+
+def test_the_reaction_prompt_actually_lists_the_products():
+    import asyncio
+
+    driver, fake = _driver("less: Wool Chore Jacket")
+    asyncio.run(driver.next_reaction(CARDS))
+    _, user = fake.prompts[-1]
+    assert "Wool Chore Jacket" in user and "Stussy" in user and "$245" in user
+
+
+def test_every_surface_shares_one_persona_brief():
+    """Three loops, one description of the person — otherwise a mart finding and
+    a brief artifact are indistinguishable."""
+    import asyncio
+
+    driver, fake = _driver("hello", "more: Selvedge Denim")
+    asyncio.run(driver.next_turn("hi"))
+    asyncio.run(driver.next_reaction(CARDS))
+    assert fake.prompts[0][0] == fake.prompts[1][0], "system prompt must be identical"
+    assert "carpenter" in fake.prompts[0][0]
+
+
+# --- reading what the surfaces return ------------------------------------
+
+def test_cards_are_found_wherever_the_mart_puts_them():
+    assert extract_cards({"cards": CARDS}) == CARDS
+    assert extract_cards({"feed": {"items": CARDS}}) == CARDS
+    assert extract_cards(CARDS) == CARDS
+
+
+def test_a_row_without_commerce_fields_is_not_a_card():
+    assert extract_cards({"cards": [{"title": "Some heading"}]}) == []
+
+
+def test_eura_text_is_found_or_honestly_absent():
+    assert eura_text({"spoken": "That works."}) == "That works."
+    assert eura_text({"data": {"reply": "Try the boots."}}) == "Try the boots."
+    assert eura_text({"unexpected": 1}) == ""
+
+
+# --- the loops -----------------------------------------------------------
+
+class _FakeMart:
+    def __init__(self, *results):
+        self._results = list(results)
+        self.calls: list[dict] = []
+
+    async def surface(self, **kwargs):
+        self.calls.append(kwargs)
+        return self._results.pop(0) if self._results else {"cards": []}
+
+
+def test_mart_loop_feeds_the_reaction_into_the_next_drop():
+    import asyncio
+
+    mart = _FakeMart({"cards": CARDS}, {"cards": CARDS, "delta": {"dropped": 1}})
+    driver, _ = _driver("less: Wool Chore Jacket", "Too much outerwear.")
+    run = asyncio.run(run_mart_loop(_persona(), driver, mart, turns=2))
+
+    assert mart.calls[0]["reset"] is True, "a run must start from a clean mart"
+    assert mart.calls[1]["signal"] == "less"
+    assert mart.calls[1]["card"] == "Wool Chore Jacket"
+    assert run.turns[1].delta == {"dropped": 1}
+
+
+def test_an_empty_drop_is_recorded_not_improvised():
+    """Reacting to a drop with no cards would put words in the persona's mouth
+    about products that were never shown."""
+    import asyncio
+
+    mart = _FakeMart({"cards": []})
+    driver, fake = _driver("more: Something")
+    run = asyncio.run(run_mart_loop(_persona(), driver, mart, turns=1))
+
+    assert "no readable cards" in run.turns[0].error
+    assert fake.prompts == [], "the persona must not be asked to react to nothing"
+
+
+class _FakeEura:
+    def __init__(self, *replies):
+        self._replies = list(replies)
+        self.sent: list[str] = []
+        self.profiled = False
+
+    async def set_profile(self, user_id, persona):
+        self.profiled = True
+        return {"ok": True}
+
+    async def send_message(self, user_id, text, **kw):
+        self.sent.append(text)
+        return {"spoken": self._replies.pop(0) if self._replies else ""}
+
+
+def test_coach_loop_alternates_and_records_a_transcript():
+    import asyncio
+
+    eura = _FakeEura("Where are you headed?", "Then lose the sneakers.")
+    driver, _ = _driver("Got a wedding Saturday.", "Just these boots.")
+    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "u1", turns=2))
+
+    assert eura.profiled
+    assert eura.sent == ["Got a wedding Saturday.", "Just these boots."]
+    assert "USER: Got a wedding Saturday." in run.transcript()
+    assert "EURA: Then lose the sneakers." in run.transcript()
+
+
+def test_an_opener_skips_the_model_on_turn_one():
+    import asyncio
+
+    eura = _FakeEura("Sure.")
+    driver, fake = _driver()
+    asyncio.run(run_coach_loop(_persona(), driver, eura, "u1", turns=1,
+                               opener="How does this look?"))
+    assert eura.sent == ["How does this look?"]
+    assert fake.prompts == []
+
+
+def test_a_dead_persona_stops_the_run_rather_than_faking_a_turn():
+    import asyncio
+
+    class _Dead:
+        async def generate(self, *a, **k):
+            raise RuntimeError("vLLM down")
+
+    eura = _FakeEura("hi")
+    run = asyncio.run(run_coach_loop(_persona(), PersonaDriver(_persona(), client=_Dead()),
+                                     eura, "u1", turns=3))
+    assert eura.sent == [], "nothing may be sent when the user's turn does not exist"
+    assert any("vLLM down" in e for e in run.errors)
+    assert len(run.turns) == 1
+
+
+def test_a_failed_eura_turn_does_not_end_the_run():
+    import asyncio
+
+    class _Flaky(_FakeEura):
+        async def send_message(self, user_id, text, **kw):
+            self.sent.append(text)
+            if len(self.sent) == 1:
+                raise RuntimeError("500 from controller")
+            return {"spoken": "recovered"}
+
+    eura = _Flaky()
+    driver, _ = _driver("one", "two")
+    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "u1", turns=2))
+    assert len(run.turns) == 2
+    assert run.turns[1].eura == "recovered"
+
+
+def test_run_serialises_for_a_scorecard():
+    r = CoachRun(persona_id="p", user_id="u")
+    assert set(r.to_dict()) == {"persona_id", "user_id", "turn_count", "turns", "errors"}
+
+
+@pytest.mark.parametrize("sig", ["more", "less", "save", "skip"])
+def test_all_four_mart_signals_parse(sig):
+    r = parse_reaction(f"{sig}: Selvedge Denim", [c["title"] for c in CARDS])
+    assert r.is_signal and r.signal == sig
+
+
+def test_reaction_kwargs_never_mix_a_tap_with_typed_words():
+    """The mart treats them differently — a tap is a nudge, typed is an avoid."""
+    assert set(Reaction(signal="less", card="X", feedback="ignored").as_kwargs()) == {"signal", "card"}
+    assert set(Reaction(feedback="hm").as_kwargs()) == {"feedback"}
