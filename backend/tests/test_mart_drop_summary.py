@@ -114,12 +114,18 @@ def test_an_overlong_summary_is_dropped_not_truncated():
     assert "drop_summary" not in trace
 
 
-def test_generate_needs_still_works_with_no_trace_at_all():
+def test_generate_needs_still_works_with_no_trace_at_all(caplog):
+    """And says nothing about it. Written with the length check second, a caller passing no trace
+    took the warning branch and logged a perfectly good 23-char summary as "dropped" for being too
+    long — a log line that lied about which of two unrelated conditions had fired."""
+
     async def _fake(_prompt: str) -> str:
         return json.dumps({"drop_summary": SUMMARY, "needs": [NEED]})
 
-    needs = asyncio.run(generate_needs({"gender": "men"}, completer=_fake, n=1))
+    with caplog.at_level("WARNING"):
+        needs = asyncio.run(generate_needs({"gender": "men"}, completer=_fake, n=1))
     assert len(needs) == 1
+    assert "drop_summary" not in caplog.text
 
 
 # --- the prompt ---------------------------------------------------------------------------------

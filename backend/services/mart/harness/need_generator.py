@@ -836,6 +836,28 @@ def _focus_directive(profile: dict[str, Any]) -> tuple[str, str]:
 _ADJACENCY_MAX_BRANDS = 6
 
 
+def _price_steps(profile: dict[str, Any], category: str) -> int:
+    """Accumulated price direction for one category — positive meaning cheaper.
+
+    PER-CATEGORY THEN GLOBAL, the same precedence `_user_ceiling` uses and for the same reason:
+    "these boots are too pricey" is a later, more specific thought than "too expensive", and the
+    ceiling architecture has resolved per-category since #66. They do not sum — a user who said
+    both gets the specific one for that category, not the two added together, because adding them
+    would make a general grumble compound silently inside every category he ever named."""
+    steps = profile.get("price_steps") or {}
+    if not isinstance(steps, dict):
+        return 0
+    for key in (str(category or "").strip().lower(), ""):
+        v = steps.get(key)
+        if v is None or isinstance(v, bool):
+            continue
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
 def _user_ceiling(profile: dict[str, Any], category: str) -> float | None:
     """The user's stated ceiling for one category — R5 Pass F (F2), Problem 21.
 
@@ -1314,10 +1336,14 @@ async def generate_needs(
     # produced no usable summary writes nothing, so the blend dict — which IS `Mart.feed`, and is
     # persisted whole into `users.mart_state` — stays byte-identical for every caller that never
     # gets one (persona runs, eval fixtures, an older model returning a bare array).
-    if trace is not None and drop_summary and len(drop_summary) <= _DROP_SUMMARY_MAX:
-        trace["drop_summary"] = drop_summary
-    elif drop_summary:
+    # LENGTH FIRST, THEN THE TRACE. Written the other way round, a caller that passes no trace at
+    # all (the harness fixtures, and every test that only wants the needs) took the warning branch
+    # and logged a perfectly good 23-character summary as "dropped" for being too long. The two
+    # conditions are unrelated and reading them as one made the log lie about which happened.
+    if drop_summary and len(drop_summary) > _DROP_SUMMARY_MAX:
         logger.warning("mart: drop_summary was %d chars (max %d) — dropped", len(drop_summary), _DROP_SUMMARY_MAX)
+    elif trace is not None and drop_summary:
+        trace["drop_summary"] = drop_summary
 
     g = graph if graph is not None else _safe_graph()
     gender = _gender_of(profile)
@@ -1369,6 +1395,23 @@ async def generate_needs(
             # The report has to be able to say a HUMAN set this, distinctly from the graph-derived
             # bands. `resolve_budget_ceiling_with_source` labels the rung it used, and none of its
             # rungs mean "the user said so" — `explicit` means a per-query budget on the spec.
+            nd.constraints["budget_ceiling_source"] = "user_stated"
+        # Board id 11/16 — the UNNUMBERED nudge ("too expensive"), applied last.
+        #
+        # AFTER the min() above, not before, so "too expensive" always actually tightens. Applied
+        # before it, a user who had already said "nothing over $80" would get no movement at all
+        # whenever the graph band was the looser of the two — which is the exact person most likely
+        # to say it again.
+        #
+        # RAISING NEVER CROSSES A STATED CEILING. "Show me nicer stuff" is a real request and may
+        # lift a graph band, but a number the user gave is their word and stays the hard cap; only
+        # another number may move it.
+        steps = _price_steps(profile, nd.category)
+        if cap and steps:
+            from services.mart.harness.mart import _stepped_ceiling
+
+            stepped = _stepped_ceiling(cap, steps)
+            cap = min(stepped, user_cap) if (steps < 0 and user_cap is not None) else stepped
             nd.constraints["budget_ceiling_source"] = "user_stated"
         if cap:
             nd.constraints["budget_max"] = int(cap)

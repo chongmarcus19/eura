@@ -266,6 +266,9 @@ class Feedback:
     # string became a taste direction the generator was asked to steer by — and it must not be
     # silently deleted either, which is what produced the dead-end reply this closes.
     references: list[dict[str, str]] = field(default_factory=list)
+    # Board id 11/16 — a price nudge with NO NUMBER ("too expensive"). Separate from `budget`,
+    # which is strictly numeric ceilings; see `_as_price_direction`.
+    price_direction: list[dict[str, str]] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -346,7 +349,8 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         f"{ctx}\n"
         "Return ONLY a JSON object. Every entry in `toward` and `away` is "
         '{"term": "...", "strength": "..."}:\n'
-        '{"toward": [], "away": [], "target_negative": [], "adjacent_to": [], "budget": []}\n\n'
+        '{"toward": [], "away": [], "target_negative": [], "adjacent_to": [], "budget": [], '
+        '"price_direction": []}\n\n'
         "DECIDE IN THREE STEPS, IN THIS ORDER.\n\n"
         "STEP 0 — SEPARATE THE TARGET FROM THE REASON. Most feedback names a TARGET and gives a "
         "REASON for it. ONLY THE TARGET BECOMES A TERM. A reason never becomes a term of its own, "
@@ -397,8 +401,15 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         '    "keep shoes under 200" -> {"ceiling": 200, "category": "shoes"}\n'
         "  A ceiling is NOT a rejection. Do NOT also put the price phrase in `away` or "
         "`target_negative` — those hold taste, not numbers.\n"
-        '  Only emit this when the user states an actual NUMBER. "nothing too expensive" has no '
-        "number, so it is not a budget — leave it out entirely.\n\n"
+        "  Only emit this when the user states an actual NUMBER. No number -> `price_direction`.\n"
+        "- price_direction: the user says the prices are wrong but gives NO number. Entries are "
+        '{"move": "cheaper"|"pricier", "category": "<category or empty>"}.\n'
+        '    "too expensive" / "these are pricey" -> {"move": "cheaper", "category": ""}\n'
+        '    "these shoes are too expensive" -> {"move": "cheaper", "category": "shoes"}\n'
+        '    "show me nicer stuff" / "these look cheap" -> {"move": "pricier", "category": ""}\n'
+        "  A price complaint is NOT a taste rejection. Do NOT also put it in `away` — the user is "
+        "not rejecting the GARMENT, they are objecting to what it costs.\n"
+        "  If they gave a number, it is a `budget` ceiling and does NOT also go here.\n\n"
         "STEP 2 — HOW HARD THEY SAID IT. Three values:\n"
         '- "soft": hedged, comparative or mild. "isn\'t really my thing", "not my favorite", '
         '"a bit too loud", "a little less", "maybe slightly fewer", "I\'m not sure about".\n'
@@ -460,6 +471,14 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         "'nothing over 100 dollars please' -> "
         'budget=[{"ceiling":100,"category":""}]   '
         "(a NUMBER, not a rejection — nothing goes in `away`)\n"
+        "'too expensive' -> "
+        'price_direction=[{"move":"cheaper","category":""}]   '
+        "(no number, so not a budget — and NOT a taste rejection either)\n"
+        "'these boots are way too pricey' -> "
+        'price_direction=[{"move":"cheaper","category":"boots"}]   '
+        "(nothing goes in `away` — they object to the price, not to boots)\n"
+        "'these all look kind of cheap, show me nicer' -> "
+        'price_direction=[{"move":"pricier","category":""}]\n'
         "'I'd spend more on boots than tees' -> "
         "budget=[]   (no number stated)\n\n"
         f'Message: "{message}"'
@@ -588,6 +607,103 @@ def _as_budget(v: Any) -> list[dict[str, Any]]:
             continue
         seen.add(category)
         out.append({"ceiling": ceiling, "category": category})
+    return out
+
+
+# ONE STEP OF "too expensive", as a multiplier on the resolved ceiling. 0.75 is a quarter off —
+# big enough that the next drop visibly moves, small enough that one comment does not relocate the
+# user to a different market. It COMPOUNDS, like every other repeated signal here: saying it twice
+# means it did not land hard enough the first time.
+_PRICE_STEP = 0.75
+# ...but not without end. Three steps is 0.42x, which is as far as a directionless nudge should be
+# able to move a band on its own — past that the user is describing a different budget and should
+# be asked for a number rather than guessed at.
+_PRICE_STEPS_MAX = 3
+# A floor so a compounded nudge cannot produce an unshoppable ceiling. Never allowed to RAISE a
+# cap (see `_stepped_ceiling`) — a floor that pushed a $10 band up would be inventing budget the
+# user never mentioned.
+_PRICE_FLOOR = 20.0
+
+
+def _stepped_ceiling(cap: float, steps: int) -> float:
+    """A resolved ceiling, moved by `steps` of price direction. Pure; `steps` 0 -> unchanged.
+
+    Positive steps mean CHEAPER (the "too expensive" direction), so the sign reads the way the
+    user's sentence does rather than the way the multiplier does."""
+    if not cap or not steps:
+        return cap
+    steps = max(-_PRICE_STEPS_MAX, min(_PRICE_STEPS_MAX, steps))
+    out = cap * (_PRICE_STEP**steps)
+    # The floor may lift the result, but never above where it started: on a band already under the
+    # floor, "cheaper" leaves it alone instead of raising it.
+    return max(out, min(_PRICE_FLOOR, cap))
+
+
+# A PRICE DIRECTION with no number — "too expensive", "these are pricey", "show me nicer stuff".
+# The complement of `_as_budget`, and the reason it is a separate channel: a ceiling is a NUMBER
+# the user can be held to, and this is a nudge with no number in it at all. Folding a directionless
+# entry into `budget` would break that field's whole contract ("a ceiling must be a positive
+# number") for every consumer that reads it.
+#
+# MEASURED across the 15-message sweep (board id 10): "too expensive" returned a completely empty
+# parse and wrote nothing, while "nothing over $80" worked perfectly. The prompt was explicitly
+# telling the model to discard it — "has no number, so it is not a budget — leave it out entirely".
+# Board id 11 pulled this forward ahead of occasion on the grounds that it is probably one of the
+# most common things anyone types into that box, and it is a parser addition rather than a
+# mechanism.
+# "cheaper" / "pricier", NOT "lower" / "higher", and NOT under a key called `direction`.
+#
+# `test_the_prompt_never_names_the_strength_tier_after_the_sign_axis` caught the first draft of
+# this, and it was right to. That pin exists because the strength tier was once called `direction`,
+# which collides with the toward/away SIGN axis — asked to label "a little less denim would be
+# good" with a strength called `direction`, the model put denim in TOWARD, stably, dialling UP the
+# thing the user asked to reduce. A sign inversion is the worst failure shape available here
+# because it produces a confident, well-formed parse that is exactly backwards.
+#
+# The mechanism does not transfer literally (this is a price axis, not the toward/away one), but
+# the pin is deliberately blunt and reintroducing the word into the same prompt is not worth
+# arguing with. `cheaper`/`pricier` is also plainly better vocabulary: "lower" is ambiguous
+# between lower PRICE and lower QUALITY, and "show me lower" is not a sentence anyone means one
+# way. The blunt test made the prompt clearer.
+_PRICE_MOVES: frozenset[str] = frozenset({"cheaper", "pricier"})
+# The spellings the first draft used, plus the obvious near-misses. Tolerated on the way IN only —
+# the prompt asks for one vocabulary and this absorbs a model that reaches for a synonym, exactly
+# as `_as_weighted` still maps the retired `direction` strength label rather than degrading it.
+_PRICE_MOVE_ALIASES: dict[str, str] = {
+    "lower": "cheaper",
+    "down": "cheaper",
+    "less": "cheaper",
+    "cheap": "cheaper",
+    "higher": "pricier",
+    "up": "pricier",
+    "more": "pricier",
+    "nicer": "pricier",
+    "pricey": "pricier",
+}
+
+
+def _as_price_direction(v: Any) -> list[dict[str, str]]:
+    """Parse `price_direction` into `[{"move": "cheaper"|"pricier", "category": str}]`.
+
+    Anything that is not a known move is DROPPED rather than guessed at. A misread move sends the
+    user's whole feed the wrong way on price, which is worse than hearing nothing — the same
+    reasoning `_as_weighted` uses for degrading an unknown strength to soft rather than to
+    `eliminate`."""
+    if not isinstance(v, list):
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for x in v:
+        raw = (x.get("move") or x.get("direction")) if isinstance(x, dict) else x
+        move = str(raw or "").strip().lower()
+        move = _PRICE_MOVE_ALIASES.get(move, move)
+        if move not in _PRICE_MOVES:
+            continue
+        category = str(x.get("category") or "").strip().lower() if isinstance(x, dict) else ""
+        if category in seen:
+            continue
+        seen.add(category)
+        out.append({"move": move, "category": category})
     return out
 
 
@@ -919,6 +1035,7 @@ async def classify_feedback(
         target_negative=target_negative,
         adjacent=adjacent,
         budget=budget,
+        price_direction=_as_price_direction(obj.get("price_direction")),
         references=references,
         # Parsed unconditionally, not behind the flag. With the legacy prompt every entry is a bare
         # string, so this yields the soft tier for every term — which is exactly what the flag-off
@@ -1066,6 +1183,7 @@ def _feedback_reply(
     routes: dict[str, dict[str, Any]] | None = None,
     references: list[dict[str, str]] | None = None,
     feed_brands: list[str] | None = None,
+    price_direction: list[dict[str, str]] | None = None,
 ) -> str:
     """The utility-voice acknowledgement for typed feedback.
 
@@ -1142,6 +1260,13 @@ def _feedback_reply(
             continue
         amount = f"${cap:,.0f}" if float(cap) == int(cap) else f"${cap:,.2f}"
         budget_bits.append(f"keeping {b.get('category') or 'everything'} under {amount}")
+    # The unnumbered nudge. It CANNOT say a number, and must not invent one — the resolved band it
+    # moves is per-category and is not known here, so a sentence quoting a figure would be quoting
+    # something the user never said and we cannot yet check. DRAFT COPY, on the bucket-four
+    # precedent, batched with the other pending items.
+    for d in price_direction or []:
+        what = d.get("category") or "things"
+        budget_bits.append(f"finding cheaper {what}" if d.get("move") == "cheaper" else f"stepping {what} up a bit")
 
     bits = []
     if firm_toward := _of(RES_SCORE, toward):
@@ -2006,6 +2131,12 @@ class Mart:
         # the item-scoped case ("nothing over a hundred on jackets"); the time-bounded case has no
         # mechanism, is deliberately out of scope, and is logged here rather than built.
         self.budget_ceilings: dict[str, float] = {}
+        # Board id 11/16 — accumulated PRICE DIRECTION per category ("" = global). Signed step
+        # count, positive meaning cheaper. Its own bucket rather than a mutation of
+        # `budget_ceilings`, because a stated number and an unnumbered nudge are different kinds of
+        # claim: the number is the user's word and must stay exactly what they said, while this is
+        # a lever applied to whatever band the graph resolves.
+        self.price_steps: dict[str, int] = {}
         # R3 Pass E — the CONTINUOUS score ledger, which is what the rerank actually reads.
         # `{target: {"score": float, "ts": iso8601}}`, keyed by resolved brand SLUG / graph taste
         # TAG (never a display string — see `_score_targets`). The integer buckets above are
@@ -2125,6 +2256,11 @@ class Mart:
         # from a blob is dropped rather than coerced — a ceiling that cannot be compared to a
         # price is not a ceiling, and admitting one would filter nothing while reporting a cap.
         self.budget_ceilings = _clean_ceilings(state.get("budget_ceilings"))
+        self.price_steps = {
+            str(k).strip().lower(): int(v)
+            for k, v in (state.get("price_steps") or {}).items()
+            if isinstance(v, (int, float)) and not isinstance(v, bool)
+        }
         # R3 Pass E — the continuous ledger. ABSENT on any blob written before this change, which
         # is the migration: derive it from the integer buckets at the gesture weight (±1 each,
         # which is exactly what those counts meant) rather than shipping a migration script for a
@@ -2422,6 +2558,8 @@ class Mart:
         # never be given. Absent-key, so a profile with no stated ceiling is byte-identical.
         if self.budget_ceilings:
             prof["budget_ceilings"] = dict(self.budget_ceilings)
+        if self.price_steps:
+            prof["price_steps"] = dict(self.price_steps)
         prof["preferences"] = _dedup(prefs)
         prof["rejections"] = _dedup(rej)
         if color_prefs:
@@ -2704,6 +2842,10 @@ class Mart:
                 "adjacency_asks": [dict(a) for a in self.adjacency_asks],
                 # R5 Pass F (F2) — see `budget_ceilings` in __init__ for the open persistence ruling.
                 "budget_ceilings": dict(self.budget_ceilings),
+                # PRESENT-ONLY, following `cat_scores`: a user who never nudged price serializes a
+                # byte-identical ledger, which matters because this dict is persisted into
+                # `users.mart_state`.
+                **({"price_steps": dict(self.price_steps)} if self.price_steps else {}),
                 # R3 Pass E — the continuous ledger. Written alongside the integer buckets for one
                 # release; `load_state` derives them from toward/away when absent, so a blob
                 # written before this change hydrates without a migration script.
@@ -3345,6 +3487,25 @@ class Mart:
         # in the rejection bucket enforcing nothing).
         for b in fb.budget:
             self.budget_ceilings[b["category"]] = b["ceiling"]
+        # Board id 11/16 — the unnumbered price nudge. Same standing as the ceilings above: a
+        # constraint, not a taste, so it writes no score and moves no lane.
+        #
+        # ACCUMULATES AND IS CLAMPED AT WRITE TIME. Repeating yourself has to mean something — the
+        # user said it again because the last drop was still too dear — but a directionless nudge
+        # must not be able to walk a band to zero over a long session, so the stored value is
+        # bounded rather than the applied one. Storing an unbounded count and clamping only on read
+        # would make three "cheaper"s and thirty indistinguishable in the ledger while looking
+        # identical in the feed, which is the kind of state nobody can debug later.
+        for d in fb.price_direction:
+            step = 1 if d["move"] == "cheaper" else -1
+            nxt = self.price_steps.get(d["category"], 0) + step
+            nxt = max(-_PRICE_STEPS_MAX, min(_PRICE_STEPS_MAX, nxt))
+            if nxt:
+                self.price_steps[d["category"]] = nxt
+            else:
+                # Back to neutral — drop the key rather than storing 0, so an unnudged category and
+                # one nudged back to centre serialize the same way.
+                self.price_steps.pop(d["category"], None)
         # The ledger is now written. Arm the guard HERE, before the rebuild, not after it — the
         # rebuild is the part that fails (it is the only part that calls out to Anthropic), and a
         # guard armed after it would miss the exact retry it exists to catch.
@@ -3357,6 +3518,7 @@ class Mart:
             budget=fb.budget,
             references=fb.references,
             feed_brands=_feed_brands(self.feed),
+            price_direction=fb.price_direction,
         )
         return await self._commit_turn(
             {"turn": self.turn, "kind": "feedback", "message": message, "reply": reply}, regen_now=regen_now
