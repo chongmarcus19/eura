@@ -1995,6 +1995,11 @@ class MiraController(
             # the frame in hand and falls back to prod on a mismatch. getattr-guarded like the line
             # above: bare SimpleNamespace mocks in older tests have neither method.
             "verdict_frame_hash": getattr(self.state, "get_verdict_frame_hash", lambda: None)(),
+            # The photo she is looking at RIGHT NOW, so the reasoned-turn section can check the
+            # held verdict describes it (board #3 / #484 Q1). Without this the section gate has a
+            # verdict's frame hash and nothing to compare it against. getattr-guarded like the two
+            # lines above: bare SimpleNamespace mocks in older tests have no _frame_hash.
+            "current_frame_hash": getattr(self, "_frame_hash", lambda: None)(),
             "camera_active": self.camera_active,
             # Camera capability, as reported by the phone. She has no other way to know whether she
             # CAN look, or whether they've already told her no — and offering a look that can't

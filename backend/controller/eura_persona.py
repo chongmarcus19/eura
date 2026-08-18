@@ -790,24 +790,14 @@ def get_system_prompt(
     # NEW: Delegate to coaching prompt when context is provided.
     # intent_classifier and combiner keep their existing minimal prompts.
     if coaching_context and handler not in ("intent_classifier", "combiner"):
-        # Coaching FORK route hook (board #381 Q1). Default OFF, on a SEPARATE flag
-        # (EURA_COACHING_FORK_ENABLED), engaging ONLY when the flag is on AND a verdict is present.
-        # Flag off OR verdict absent => prod build_coaching_prompt, byte-identical to today (the
-        # load-bearing safety property, enumerated in tests/reasoner/test_fork_plumbing.py). The
-        # clone is a byte-copy at commit 1 so even the fork branch is currently identical to prod;
-        # strip slices land on the clone AFTER the zero-strip reroute (Q3 inverted). The volatile
-        # tails below are guarded IN PLACE via fork_strips_tail (empty registry at commit 1).
-        from prompts.eura_coaching_fork import build_coaching_prompt_fork, verdict_present
-        from prompts.eura_coaching_system import build_coaching_prompt
+        # ONE BUILDER (board #3 convergence). The fork clone and its route hook are deleted: the
+        # reasoned turn is now a CONDITIONAL SECTION (`verdict_active`), gated per-turn by
+        # eura_coaching_system.is_read_delivery, exactly like voice_mode / camera_open /
+        # commerce_active. The fork was scaffolding to keep prod's prompt untouched while the
+        # thinking pipeline was built; the pipeline shipped, so the scaffolding comes out.
+        from prompts.eura_coaching_system import build_coaching_prompt, is_read_delivery
 
-        # VERDICT-CONDITIONAL, NOT UNCONDITIONAL (board #712). The flag is gone but this branch is
-        # NOT: general_chat and fashion_question turns carry no verdict and must keep the normal
-        # prompt. Making this unconditional would route every conversational turn through the
-        # reasoned prompt — a far larger change than the routing deletion this PR is.
-        if verdict_present(coaching_context):
-            prompt = build_coaching_prompt_fork(coaching_context)
-        else:
-            prompt = build_coaching_prompt(coaching_context)
+        prompt = build_coaching_prompt(coaching_context)
         # Pass 5A — inject lane garment-vocab into SESSION CONTEXT, right before the
         # user turn (A/B winner, board id=11). None => no confident lane / womenswear
         # => inject nothing. Targets the "User said:" marker in build_coaching_prompt's
@@ -942,7 +932,7 @@ def get_system_prompt(
         # Prod is untouched: with the flag off, fork_active is False and this fires exactly as today.
         _fork_reasoned = False
         try:
-            from prompts.eura_coaching_fork import verdict_present
+            from prompts.eura_coaching_system import verdict_present
 
             _fork_reasoned = verdict_present(coaching_context or {})
         except Exception:
@@ -1134,10 +1124,10 @@ def get_system_prompt(
                 "primary_intent": _cc_cap.get("_primary_intent"),
                 "prior_substantive_turn": _cc_cap.get("_prior_substantive_turn"),
                 # WHICH ARM RAN. Phase 0 found the capture could not tell a reasoned turn from a
-                # normal one, so a Phase 1/2 failure could not be attributed to an arm. The KEY is
-                # stable; its PREDICATE is the thing under change (session-scoped today, per-turn
-                # once the fork converges), which is exactly what wants measuring across that edit.
-                "verdict_active": _fork_reasoned,
+                # normal one, so a Phase 1/2 failure could not be attributed to an arm. Now that
+                # there is one builder this names the SECTION GATE — whether `verdict_active`
+                # rendered — which is the thing that actually decides what she was told.
+                "verdict_active": is_read_delivery(coaching_context),
                 # The read the arm was running on, when there was one: its call, and the photo it
                 # was computed for. Enough to tell "wrong arm" from "right arm, wrong read".
                 "disposition": ((_cc_cap.get("verdict") or {}).get("derived") or {}).get("disposition"),

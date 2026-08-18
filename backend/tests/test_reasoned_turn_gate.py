@@ -1,0 +1,231 @@
+"""The reasoned turn is a CONDITIONAL SECTION, gated per-turn (board #3 convergence).
+
+Successor to test_fork_plumbing.py. The fork clone is deleted, so its byte-identity, strip-registry
+and mutation-prohibition tests went with it — they guarded a second builder that no longer exists.
+
+What survives is the property those tests were protecting, restated against the section gate, plus
+the one thing the fork's tests never asserted and could not have: THE GATE IS PER-TURN. That
+omission is the C1/C2 defect Phase 0 (board #2) found. `verdict_present` reads SESSION state — the
+verdict does not age, and frames stopped ageing when is_frame_stale lost its 30s window — so one
+photo put every remaining turn in the session, general chat included, onto the reasoned prompt and
+kept Pass 22 suppressed for all of them. test_chat_turn_holding_the_same_verdict_is_not_reasoned is
+the assertion that would have caught it.
+
+Pure: no LLM, no DB.
+"""
+
+from __future__ import annotations
+
+import inspect
+
+import controller.eura_persona as ep
+import prompts.eura_coaching_system as ecs
+from controller.session_state import CV_CONTEXT_MAX_AGE_SECONDS, SessionState
+
+_VERDICT = {
+    "artifact_id": "test",
+    "verdict_block": {"verdict": {"judgment": "solid"}},
+    "derived": {"disposition": "almost"},
+}
+
+# Distinctive head of the verdict_active section. Verbatim, so a reword in the section that is not
+# mirrored here breaks this test rather than silently rendering nothing anyone asserts on.
+_SECTION_MARK = "A READ HAS ALREADY BEEN WORKED OUT FOR THIS OUTFIT"
+
+# The two clauses verdict_active supersedes. They still SHIP on a reasoned turn — a conditional
+# section can only follow them, never replace them the way FORK_REASON_REWRITES did — so the
+# override is carried by recency plus the section naming them. Asserted so that stays deliberate.
+_SUPERSEDED_REASONING_MOMENTS = "Generate your own reason from the actual pieces in front of you."
+_SUPERSEDED_DISAGREEMENT = "then say why you'd go a different way."
+
+# A read-delivery turn: verdict present, rating intent, and the verdict's photo is the photo in hand.
+_READ_TURN = {
+    "transcript": "how does this look",
+    "modality": "text",
+    "_primary_intent": "rate_outfit",
+    "verdict": _VERDICT,
+    "verdict_frame_hash": "frame-A",
+    "current_frame_hash": "frame-A",
+}
+
+
+def _prompt(ctx):
+    return ep.get_system_prompt("rating", "text", coaching_context=ctx)
+
+
+# --- The convergence contract -------------------------------------------------------------
+
+
+def test_read_delivery_turn_renders_the_section():
+    assert _SECTION_MARK in _prompt(_READ_TURN)
+    assert ep.LAST_PROMPT_CAPTURE["verdict_active"] is True
+
+
+def test_chat_turn_holding_the_same_verdict_is_not_reasoned():
+    """THE C1/C2 REGRESSION TEST. Same session, same held verdict, same photo — a chat turn is not
+    a read-delivery turn. Under the fork this rendered the reasoned prompt and suppressed Pass 22
+    for the rest of the session."""
+    ctx = {**_READ_TURN, "_primary_intent": "general_chat"}
+    assert _SECTION_MARK not in _prompt(ctx)
+    assert ep.LAST_PROMPT_CAPTURE["verdict_active"] is False
+
+
+def test_a_verdict_for_another_photo_does_not_render():
+    """Photo identity (#484 Q1). The section tells her to use a reason she was given; pointing it at
+    a read of a DIFFERENT outfit points her at a reason that never arrives."""
+    ctx = {**_READ_TURN, "current_frame_hash": "frame-B"}
+    assert _SECTION_MARK not in _prompt(ctx)
+
+
+def test_an_unstamped_verdict_does_not_render():
+    """No frame hash on either side => OFF, not on. Deliberately stricter than
+    rating_handlers._verdict_matches_frame, whose permissive 'no hash -> True' branch is right for
+    the narrator and wrong here."""
+    ctx = {**_READ_TURN, "verdict_frame_hash": None, "current_frame_hash": None}
+    assert _SECTION_MARK not in _prompt(ctx)
+
+
+def test_no_verdict_never_renders_on_any_intent():
+    for intent in ("rate_outfit", "analyze_outfit", "general_chat", "fashion_question", "small_talk"):
+        ctx = {**_READ_TURN, "_primary_intent": intent, "verdict": None}
+        assert _SECTION_MARK not in _prompt(ctx), f"section rendered with no verdict on {intent}"
+        assert ep.LAST_PROMPT_CAPTURE["verdict_active"] is False
+
+
+def test_both_read_delivery_intents_are_reachable():
+    """rate_outfit and analyze_outfit both reach the rating narrator, so both deliver a read."""
+    for intent in ("rate_outfit", "analyze_outfit"):
+        assert _SECTION_MARK in _prompt({**_READ_TURN, "_primary_intent": intent}), intent
+
+
+def test_the_section_is_the_only_difference_between_the_two_turns():
+    """Convergence property, restated from the deleted byte-identity test: one builder, and the
+    reasoned turn differs from the plain turn by this section and nothing else."""
+    read = _prompt(_READ_TURN)
+    chat = _prompt({**_READ_TURN, "_primary_intent": "general_chat"})
+    assert len(read) > len(chat)
+    assert chat == read.replace("\n\n---\n\n" + ecs._PROMPT_SECTIONS["verdict_active"], "", 1)
+
+
+def test_the_superseded_clauses_still_ship_on_a_reasoned_turn():
+    """A rewrite became an OVERRIDE: both texts are present and recency resolves them. If this ever
+    fails, someone has turned the section back into a replacement — which is a different design and
+    needs the contradiction re-argued, not a test update."""
+    read = _prompt(_READ_TURN)
+    assert _SUPERSEDED_REASONING_MOMENTS in read
+    assert _SUPERSEDED_DISAGREEMENT in read
+    assert read.index(_SUPERSEDED_REASONING_MOMENTS) < read.index(_SECTION_MARK)
+
+
+# --- Section wiring -----------------------------------------------------------------------
+
+
+def test_verdict_active_is_last_in_the_conditional_order():
+    """Insertion order is recency. The section overrides two CORE sections, so any position clears
+    those; last position also clears every other conditional."""
+    keys = list(ecs._CONDITIONAL_SECTIONS.keys())
+    assert keys[-1] == "verdict_active", f"verdict_active is not last: {keys[-1]!r}"
+    assert keys[-2] == "consultation_opener"
+    # The fourteen the behavior register records are untouched, taste_identity still second-to-last
+    # among them.
+    assert keys[-3] == "taste_identity"
+
+
+def test_verdict_active_is_excluded_from_the_backwards_compat_blob():
+    """EURA_COACHING_PROMPT concatenates every section. A presence-signal section in there would
+    assert a read exists on every turn — the opposite of what it means. Same class as
+    commerce_empty_search / commerce_search_pending."""
+    assert _SECTION_MARK not in ecs.EURA_COACHING_PROMPT
+
+
+def test_core_sections_are_untouched_by_convergence():
+    """The behavior register's thirteen, in order. Convergence adds a CONDITIONAL section only."""
+    assert ecs._CORE_SECTIONS == [
+        "identity",
+        "personality",
+        "core_coaching",
+        "default_diversity",
+        "taste_few_shots",
+        "styling_knowledge",
+        "reasoning_moments",
+        "disagreement_register",
+        "wardrobe_awareness",
+        "body_rule",
+        "messy_user_resilience",
+        "never_does",
+        "phrase_suppression",
+    ]
+
+
+def test_the_fork_builder_is_gone():
+    """One builder. A reintroduced clone would silently re-split the prompt surface."""
+    import pytest
+
+    with pytest.raises(ImportError):
+        import prompts.eura_coaching_fork  # noqa: F401
+
+    assert "build_coaching_prompt_fork" not in inspect.getsource(ep.get_system_prompt)
+
+
+# --- Predicate unit ------------------------------------------------------------------------
+
+
+def test_verdict_present_predicate():
+    assert ecs.verdict_present({"verdict": _VERDICT}) is True
+    assert ecs.verdict_present({}) is False
+    assert ecs.verdict_present({"verdict": None}) is False  # never a partial; None => no read
+    assert ecs.verdict_present(None) is False
+
+
+def test_is_read_delivery_predicate():
+    assert ecs.is_read_delivery(_READ_TURN) is True
+    assert ecs.is_read_delivery(None) is False
+    assert ecs.is_read_delivery({**_READ_TURN, "verdict": None}) is False
+    assert ecs.is_read_delivery({**_READ_TURN, "_primary_intent": "general_chat"}) is False
+    assert ecs.is_read_delivery({**_READ_TURN, "_primary_intent": None}) is False
+    assert ecs.is_read_delivery({**_READ_TURN, "current_frame_hash": "other"}) is False
+    assert ecs.is_read_delivery({**_READ_TURN, "current_frame_hash": None}) is False
+
+
+# --- Verdict state: session-lived, superseded by signal, never by a clock -------------------
+
+
+def test_verdict_is_session_lived_not_aged():
+    """get_verdict has no freshness window (unlike get_fresh_cv_context). A verdict stamped 'long
+    ago' still returns — the turn-5 boots case needs it after cv_context has aged to None.
+
+    Note this is exactly the property that made session-scoped ROUTING wrong: the verdict outliving
+    the turn is correct for the DATA and wrong as a gate. Both live here on purpose."""
+    from datetime import datetime, timedelta
+
+    st = SessionState(user_id="u")
+    st.set_verdict(_VERDICT)
+    st.verdict_timestamp = datetime.now() - timedelta(seconds=CV_CONTEXT_MAX_AGE_SECONDS * 10)
+    assert st.get_verdict() == _VERDICT
+
+
+def test_verdict_supersede_and_clear():
+    st = SessionState(user_id="u")
+    assert st.get_verdict() is None
+    st.set_verdict(_VERDICT)
+    assert st.get_verdict() == _VERDICT
+    newer = {"artifact_id": "newer"}
+    st.set_verdict(newer)  # a new camera read supersedes
+    assert st.get_verdict() == newer
+    st.set_verdict(None)  # explicit invalidation
+    assert st.get_verdict() is None
+    st.set_verdict(_VERDICT)
+    st.clear_temporary_state()  # session timeout
+    assert st.get_verdict() is None
+    assert st.verdict_timestamp is None
+
+
+def test_build_coaching_context_wires_the_verdict_and_both_frame_hashes():
+    """Source-level; end-to-end needs a full controller. current_frame_hash is what gives the gate
+    something to compare the verdict's frame against — without it the photo-identity guard is dead."""
+    from controller.mira_controller import MiraController
+
+    src = inspect.getsource(MiraController._build_coaching_context)
+    assert '"verdict":' in src and "get_verdict" in src, "verdict wiring dropped"
+    assert '"verdict_frame_hash":' in src, "verdict_frame_hash wiring dropped"
+    assert '"current_frame_hash":' in src, "current_frame_hash wiring dropped — the gate cannot compare"

@@ -572,7 +572,7 @@ class ChatHandlersMixin:
         what it is today. Never raises: a follow-up must not die on a malformed artifact.
         """
         try:
-            from prompts.eura_coaching_fork import verdict_present
+            from prompts.eura_coaching_system import verdict_present
             from prompts.reasoner_advisor import render_followup_context
 
             from .rating_handlers import _verdict_matches_frame

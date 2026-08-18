@@ -70,18 +70,18 @@ def _coaching_slugs(ctx: dict) -> list[str]:
 
 
 async def _coach(uuid: str, arm: str, verdict_dict, score_result):
-    """One coaching render arm. arm in {fork1, fork2, prod}. Returns (response, coaching_slugs)."""
-    import prompts.eura_coaching_fork as ecf
+    """One coaching render arm. arm in {fork1, fork2, prod}. Returns (response, coaching_slugs).
+
+    The arms are now separated by the VERDICT alone (set_verdict below), not by a flag: the flag
+    stopped being read at #563 and the fork builder is gone at board #3. `prod` gets no verdict, so
+    the reasoned section does not render; the fork arms get one.
+    """
+    import prompts.eura_coaching_system as ecs
     from controller.mira_controller import MiraController
 
-    if arm == "prod":
-        os.environ.pop("EURA_COACHING_FORK_ENABLED", None)
-    else:
-        os.environ["EURA_COACHING_FORK_ENABLED"] = "1"
-
-    orig = ecf.build_coaching_prompt_fork
-    if arm == "fork2":  # strip the selector injection from the fork coaching prompt (#424 §3)
-        ecf.build_coaching_prompt_fork = lambda ctx: orig(ctx, disable_knowledge_injection=True)
+    orig = ecs.build_coaching_prompt
+    if arm == "fork2":  # strip the selector injection from the coaching prompt (#424 §3)
+        ecs.build_coaching_prompt = lambda ctx: orig(ctx, disable_knowledge_injection=True)
     try:
         controller = MiraController(user_id=uuid, modality="voice")
         controller.state.set_verdict(verdict_dict if arm != "prod" else None)
@@ -96,8 +96,7 @@ async def _coach(uuid: str, arm: str, verdict_dict, score_result):
             occasion_known=True,
         )
     finally:
-        ecf.build_coaching_prompt_fork = orig
-        os.environ.pop("EURA_COACHING_FORK_ENABLED", None)
+        ecs.build_coaching_prompt = orig
     return (resp or "").strip(), cslugs
 
 

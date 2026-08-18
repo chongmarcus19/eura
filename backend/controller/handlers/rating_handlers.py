@@ -1794,7 +1794,7 @@ class RatingHandlersMixin:
             # "NO FALLBACK (#488): the fork is the product... would hide fork failures behind a
             # plausible answer". #711 applies that existing decision to the voice door. Voice keeps
             # its own wording, because on voice there is a next beat to recover on.
-            from prompts.eura_coaching_fork import verdict_present
+            from prompts.eura_coaching_system import verdict_present
 
             # FRAME IDENTITY (board #484 Q1): a verdict computed for a different PHOTO must not be
             # voiced for this one. The occasion guard inside the builder cannot see photo identity —
