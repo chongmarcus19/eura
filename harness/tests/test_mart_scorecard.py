@@ -1,0 +1,204 @@
+"""Does the scorecard answer the question the mart actually poses?
+
+The mart's contract is that a soft signal REPEATED becomes a hard avoid. So the
+measurable claim is not "the feed changed" — feeds change on their own — it is
+"the feed changed in the direction asked". These pin that distinction, and the
+control that keeps it honest.
+
+Not run by CI — CI's pytest job is `working-directory: backend`. From the repo
+root:  python -m pytest harness/tests/ -v
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+from harness.mart_scorecard import score_mart_run  # noqa: E402
+
+JACKET = {"id": "a", "title": "Wool Chore Jacket", "brand": "Stussy"}
+DENIM = {"id": "b", "title": "Selvedge Denim Jeans", "brand": "Noah"}
+TEE = {"id": "c", "title": "Pima Cotton Tee", "brand": "Buck Mason"}
+
+
+def _run(*turns) -> dict:
+    return {"turns": [dict(n=i + 1, **t) for i, t in enumerate(turns)]}
+
+
+def _react(signal="", card="", feedback=""):
+    return {"signal": signal, "card": card, "feedback": feedback}
+
+
+# --- the four signals ----------------------------------------------------
+
+def test_less_is_honoured_when_the_kind_disappears():
+    card = score_mart_run(_run(
+        {"cards": [JACKET, DENIM], "reaction": _react("less", "Wool Chore Jacket")},
+        {"cards": [DENIM, TEE], "reaction": {}},
+    ))
+    assert card.asks[0].honoured is True
+    assert card.rate == 1.0
+
+
+def test_less_is_a_miss_when_it_comes_back():
+    card = score_mart_run(_run(
+        {"cards": [JACKET, DENIM], "reaction": _react("less", "Wool Chore Jacket")},
+        {"cards": [JACKET, TEE], "reaction": {}},
+    ))
+    assert card.asks[0].honoured is False
+    assert "still present" in card.asks[0].why
+
+
+def test_save_is_honoured_when_it_persists():
+    card = score_mart_run(_run(
+        {"cards": [JACKET, DENIM], "reaction": _react("save", "Wool Chore Jacket")},
+        {"cards": [JACKET], "reaction": {}},
+    ))
+    assert card.asks[0].honoured is True
+
+
+def test_save_is_a_miss_when_it_vanishes():
+    card = score_mart_run(_run(
+        {"cards": [JACKET], "reaction": _react("save", "Wool Chore Jacket")},
+        {"cards": [TEE], "reaction": {}},
+    ))
+    assert card.asks[0].honoured is False
+    assert "despite save" in card.asks[0].why
+
+
+def test_more_wants_the_kind_to_return():
+    honoured = score_mart_run(_run(
+        {"cards": [DENIM], "reaction": _react("more", "Selvedge Denim Jeans")},
+        {"cards": [DENIM, TEE], "reaction": {}},
+    ))
+    missed = score_mart_run(_run(
+        {"cards": [DENIM], "reaction": _react("more", "Selvedge Denim Jeans")},
+        {"cards": [TEE], "reaction": {}},
+    ))
+    assert honoured.asks[0].honoured is True
+    assert missed.asks[0].honoured is False
+
+
+# --- matching is by KIND, not by SKU -------------------------------------
+
+def test_a_different_sku_of_the_same_GARMENT_still_counts_as_present():
+    """The mart is not asked to drop one SKU, it is asked to stop showing that
+    KIND — so a different wool jacket is the signal being ignored."""
+    other_jacket = {"id": "z", "title": "Wool Field Jacket", "brand": "Noah"}
+    card = score_mart_run(_run(
+        {"cards": [JACKET], "reaction": _react("less", "Wool Chore Jacket")},
+        {"cards": [other_jacket], "reaction": {}},
+    ))
+    assert card.asks[0].honoured is False, "same garment kind should read as present"
+
+
+def test_the_same_brand_in_a_different_garment_does_NOT_count():
+    """`less: Wool Chore Jacket` asks for less of that GARMENT, not less of that
+    brand. Scoring a Stussy trouser as a miss would punish the mart for
+    correctly narrowing the kind while keeping a brand he likes."""
+    same_brand_other_kind = {"id": "z", "title": "Canvas Work Pant", "brand": "Stussy"}
+    card = score_mart_run(_run(
+        {"cards": [JACKET], "reaction": _react("less", "Wool Chore Jacket")},
+        {"cards": [same_brand_other_kind], "reaction": {}},
+    ))
+    assert card.asks[0].honoured is True
+
+
+# --- refusals to score ---------------------------------------------------
+
+def test_the_last_ask_is_unjudgeable_not_a_miss():
+    """Nothing followed it, so there is no evidence either way."""
+    card = score_mart_run(_run(
+        {"cards": [JACKET], "reaction": _react("less", "Wool Chore Jacket")},
+    ))
+    assert card.asks[0].honoured is None
+    assert card.rate is None
+    assert "no drop followed" in card.asks[0].why
+
+
+def test_an_empty_next_drop_is_not_scored_as_success():
+    """A drop that returned nothing removes everything — counting that as
+    honouring `less` would score a broken mart as a working one."""
+    card = score_mart_run(_run(
+        {"cards": [JACKET], "reaction": _react("less", "Wool Chore Jacket")},
+        {"cards": [], "reaction": {}},
+    ))
+    assert card.asks[0].honoured is None
+    assert "no cards" in card.asks[0].why
+
+
+def test_vague_typed_feedback_is_not_scored():
+    card = score_mart_run(_run(
+        {"cards": [JACKET], "reaction": _react(feedback="nah")},
+        {"cards": [JACKET], "reaction": {}},
+    ))
+    assert card.asks[0].honoured is None
+    assert "too vague" in card.asks[0].why
+
+
+def test_specific_typed_feedback_is_scored():
+    card = score_mart_run(_run(
+        {"cards": [JACKET], "reaction": _react(feedback="less wool chore jackets please")},
+        {"cards": [TEE], "reaction": {}},
+    ))
+    assert card.asks[0].honoured is True
+
+
+# --- the control ---------------------------------------------------------
+
+def test_churn_is_measured_so_a_score_can_be_read_against_it():
+    card = score_mart_run(_run(
+        {"cards": [JACKET, DENIM], "reaction": _react("less", "Wool Chore Jacket")},
+        {"cards": [TEE], "reaction": {}},
+    ))
+    assert card.mean_churn == 1.0  # both previous cards gone
+
+
+def test_high_churn_is_flagged_in_the_render():
+    """An honoured signal against a feed that reshuffles wholesale is not
+    evidence, and the report should not let a reader miss that."""
+    card = score_mart_run(_run(
+        {"cards": [JACKET, DENIM], "reaction": _react("less", "Wool Chore Jacket")},
+        {"cards": [TEE], "reaction": {}},
+    ))
+    assert "CAUTION" in card.render()
+
+
+def test_low_churn_is_not_flagged():
+    card = score_mart_run(_run(
+        {"cards": [JACKET, DENIM, TEE], "reaction": _react("save", "Pima Cotton Tee")},
+        {"cards": [JACKET, DENIM, TEE], "reaction": {}},
+    ))
+    assert "CAUTION" not in card.render()
+
+
+# --- shape ---------------------------------------------------------------
+
+def test_a_run_with_no_asks_says_so():
+    card = score_mart_run(_run({"cards": [JACKET], "reaction": {}}))
+    assert card.rate is None
+    assert any("never asked" in n for n in card.notes)
+
+
+def test_scorecard_serialises():
+    card = score_mart_run(_run(
+        {"cards": [JACKET], "reaction": _react("less", "Wool Chore Jacket")},
+        {"cards": [TEE], "reaction": {}},
+    ))
+    d = card.to_dict()
+    assert set(d) == {"asks", "judged", "honoured", "rate", "mean_churn", "notes"}
+    assert d["rate"] == 1.0
+
+
+def test_it_accepts_a_martrun_object_not_just_a_dict():
+    from harness.mart_loop import MartRun, MartTurn
+
+    run = MartRun(persona_id="p")
+    run.turns = [
+        MartTurn(n=1, cards=[JACKET], reaction=_react("less", "Wool Chore Jacket")),
+        MartTurn(n=2, cards=[TEE]),
+    ]
+    assert score_mart_run(run).asks[0].honoured is True
