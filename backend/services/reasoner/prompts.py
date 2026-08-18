@@ -1001,6 +1001,14 @@ FLOOR_SYSTEM = (
     "3. `disqualifying` is what makes someone read wrong NO MATTER WHAT ELSE they add. Removing it "
     "is the only fix. Gym clothes at a black-tie wedding. Keep it short and be sure — anything a "
     "jacket would rescue is NOT disqualifying, it is a missing requirement.\n"
+    "3b. `replaces` is the subset of `required` he CANNOT satisfy by putting something on over what "
+    "he is already wearing, because that slot is already taken and the thing in it has to come off "
+    "first. 'A tie' goes on over a shirt — an addition, so NOT in this list. 'Dark tailored "
+    "trousers' and 'dress shoes' do not: he is already wearing trousers and shoes, and meeting the "
+    "requirement means changing them. Quote the requirement text EXACTLY as you wrote it in "
+    "`required`. This is the difference between 'you are nearly there, add a jacket' and 'this is "
+    "not the right outfit for this room', so put a requirement here only when adding genuinely "
+    "cannot reach it. An empty list is common and correct — most requirements are additions.\n"
     "4. Emit ONE entry per bucket the occasion could REASONABLY mean. Usually exactly one. Emit two "
     "ONLY when the phrase genuinely does not pin down the formality — 'the office' does not tell "
     "you whose office; 'a black tie wedding' does. Do not hedge for the sake of it.\n"
@@ -1046,6 +1054,7 @@ def build_floor_prompt(occasion: str, setting_facts: dict[str, str] | None = Non
         "    {\n"
         f'      "bucket": one of [{buckets}],\n'
         '      "required": [str],       // 2-4 elements, or [] when the occasion demands nothing\n'
+        '      "replaces": [str],       // the subset of `required` that adding cannot reach (rule 3b); often []\n'
         '      "disqualifying": [str]   // what no addition can rescue; [] is common and correct\n'
         "    }\n"
         "  ],\n"
