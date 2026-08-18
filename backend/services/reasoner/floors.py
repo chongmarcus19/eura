@@ -97,9 +97,22 @@ class FloorSpec:
     bucket: str
     required: list[str] = field(default_factory=list)
     disqualifying: list[str] = field(default_factory=list)
+    # WHICH REQUIREMENTS CANNOT BE MET BY ADDING (board #3 follow-up, the funeral case). A SUBSET of
+    # `required`, verbatim. "A tie" can go on over what he is already wearing; "dark tailoring" and
+    # "dress shoes" cannot — something is already in that slot and has to come off first. Before this
+    # existed is_replacement had to GUESS the difference from whether anything at all was satisfied,
+    # which held for a total miss and broke on every partially-right outfit. Empty is the safe
+    # default and reproduces the old behaviour exactly, so a step-1 response without the key, an
+    # override row without it, and every existing test all degrade to today.
+    replaces: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"bucket": self.bucket, "required": list(self.required), "disqualifying": list(self.disqualifying)}
+        return {
+            "bucket": self.bucket,
+            "required": list(self.required),
+            "disqualifying": list(self.disqualifying),
+            "replaces": list(self.replaces),
+        }
 
 
 @dataclass
@@ -168,6 +181,7 @@ def find_override(occasion: str) -> OccasionFloor | None:
                     bucket=s.get("bucket", "casual"),
                     required=list(s.get("required") or []),
                     disqualifying=list(s.get("disqualifying") or []),
+                    replaces=list(s.get("replaces") or []),
                 )
                 for s in (row.get("plausible") or [])
             ]
@@ -198,7 +212,13 @@ class FloorCheck:
         return not self.missing and not self.disqualifiers_present
 
 
-def is_replacement(check: FloorCheck) -> bool:
+def _norm_req(text: str) -> str:
+    """Requirement text, flattened for comparison. Step 3 is told to quote requirements VERBATIM
+    into satisfied/missing, so this only has to survive case and whitespace drift, not paraphrase."""
+    return " ".join((text or "").lower().split()).strip(" .,;:")
+
+
+def is_replacement(check: FloorCheck, spec: FloorSpec | None = None) -> bool:
     """Does fixing this mean CHANGING the outfit, or ADDING to it? (board #579 §4 / #582)
 
     THE DISTINCTION CD REACHED FOR AND THE DATA CONFIRMED. Every `off` we have ever observed came
@@ -207,18 +227,39 @@ def is_replacement(check: FloorCheck) -> bool:
     present would have deleted the veto entirely. The real difference is not whether a fix exists,
     it is WHAT KIND:
 
-        a DISQUALIFIER must be REMOVED          -> replacement, the outfit does not survive -> off
-        a missing REQUIREMENT can be ADDED      -> addition, the outfit survives      -> borderline
+        a DISQUALIFIER must be REMOVED             -> replacement, the outfit does not survive -> off
+        a missing REQUIREMENT that REPLACES a slot -> replacement, ditto                       -> off
+        a missing REQUIREMENT that can be ADDED    -> addition, the outfit survives      -> borderline
 
-    The zero-satisfied clause is the case none of us listed at #579: black_tank at a black tie
-    wedding has no disqualifier but satisfies nothing either, and calling that an "addition" would
-    be describing a complete change of clothes as putting a jacket on.
+    THE MIDDLE CLAUSE IS NEW, AND IT IS THE FUNERAL CASE. Audit photo 8 — a jacket and cargo
+    trousers at a funeral service — came back `almost`, and Marcus's note was "it should just say
+    this is not appropriate for a funeral service, period". The question below was always the right
+    one; what it lacked was any data to answer it with, so it used a proxy: did the outfit satisfy
+    NOTHING. That proxy is exactly right for a total miss and wrong the moment the outfit is
+    PARTIALLY right — the jacket satisfied "a jacket", so the zero-satisfied clause never fired, and
+    the veto then rode entirely on whether the generated floor happened to enumerate cargo trousers
+    as disqualifying. A veto that depends on an enumeration being complete is the per-row fix this
+    module's own header (see FLOOR_FIRES_AT) argues against.
+
+    So the floor now DECLARES which requirements replace rather than add, at generation time, from
+    the occasion alone. `spec` omitted or with an empty `replaces` reproduces the old behaviour
+    exactly.
+
+    The zero-satisfied clause stays: black_tank at a black tie wedding has no disqualifier and
+    satisfies nothing either, and calling that an "addition" would be describing a complete change
+    of clothes as putting a jacket on.
 
     Deterministic, and it reads the structured floor rather than parsing the bridge TEXT — a
     model-labelled field would drift the way `off` drifted, and string-matching a free-text bridge
-    against a garment list is the brittle parse CD wanted avoided.
+    against a garment list is the brittle parse CD wanted avoided. The comparison here is against
+    the floor's OWN requirement strings, which step 3 is instructed to quote verbatim — not against
+    free text and not against a garment vocabulary.
     """
     if check.disqualifiers_present:
+        return True
+    replaces = {_norm_req(r) for r in (spec.replaces if spec else [])}
+    replaces.discard("")
+    if replaces and any(_norm_req(m) in replaces for m in check.missing):
         return True
     return not check.satisfied and bool(check.missing)
 

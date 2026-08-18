@@ -189,3 +189,100 @@ def test_resolution_shape_holds_without_any_image():
     assert floor.resolved is not None and floor.resolved.bucket == "formal"
     assert floor.spans_buckets is False
     assert floor.to_dict()["plausible"][0]["required"] == ["dark tailoring"]
+
+
+# ---------------------------------------------------------------------------
+# `replaces` — the funeral case (board #3 follow-up, audit photo 8)
+# ---------------------------------------------------------------------------
+# "This is almost there — tuck the shirt into the trousers before the jacket goes back on", said
+# about a jacket and cargo trousers at a funeral service. Marcus: "it should just say this is not
+# appropriate for a funeral service, period."
+#
+# is_replacement was asking the right question and had nothing to answer it with, so it guessed from
+# whether ANYTHING was satisfied. The jacket satisfied "a jacket", so the guess said "he can add his
+# way out of this" and the veto rode entirely on the generated floor happening to enumerate cargo
+# trousers as disqualifying. The floor now declares which requirements adding cannot reach.
+
+
+def _formal_floor(**kw):
+    from services.reasoner.floors import FloorSpec, OccasionFloor
+
+    return OccasionFloor(occasion="a funeral service", plausible=[FloorSpec("formal", **kw)])
+
+
+def test_a_missing_replacement_requirement_is_not_bridgeable():
+    """PHOTO 8. Partially right — the jacket satisfies something — but what is missing has to
+    replace what he is already wearing, so no addition reaches it."""
+    from services.reasoner.floors import FloorCheck, is_replacement
+
+    spec = _formal_floor(
+        required=["dark tailoring", "dress shoes"], replaces=["dark tailoring", "dress shoes"]
+    ).plausible[0]
+    check = FloorCheck(bucket="formal", satisfied=["a jacket"], missing=["dark tailoring"], disqualifiers_present=[])
+    assert is_replacement(check, spec) is True
+
+
+def test_a_missing_ADDITION_requirement_stays_bridgeable():
+    """THE OTHER HALF, and the reason this is not just 'missing anything at a coded room is a no'.
+    A tie goes on over the shirt he is wearing. "Nearly there, add a tie" is the honest answer, and
+    a fix that collapsed this into a hard no would be worse than the defect it replaced."""
+    from services.reasoner.floors import FloorCheck, is_replacement
+
+    spec = _formal_floor(required=["a tie", "a suit"], replaces=["a suit"]).plausible[0]
+    check = FloorCheck(bucket="business_formal", satisfied=["a suit"], missing=["a tie"], disqualifiers_present=[])
+    assert is_replacement(check, spec) is False
+
+
+def test_replaces_matches_verbatim_text_case_and_space_insensitively():
+    """Step 3 is told to quote requirement text VERBATIM into missing, so the match only has to
+    survive case and whitespace — not paraphrase. Asserted so nobody loosens it into a fuzzy match."""
+    from services.reasoner.floors import FloorCheck, is_replacement
+
+    spec = _formal_floor(required=["Dark Tailoring"], replaces=["Dark Tailoring"]).plausible[0]
+    assert is_replacement(FloorCheck(bucket="formal", satisfied=["a jacket"], missing=["  dark   tailoring "]), spec)
+    # ...and a requirement that merely CONTAINS the words is not the same requirement.
+    assert not is_replacement(
+        FloorCheck(bucket="formal", satisfied=["a jacket"], missing=["dark tailoring or a dark suit"]), spec
+    )
+
+
+def test_absent_replaces_reproduces_the_old_behaviour_exactly():
+    """The safe default. A step-1 response without the key, an override row without it, and a spec
+    that was never given one must all behave the way they did before this field existed."""
+    from services.reasoner.floors import FloorCheck, is_replacement
+
+    spec = _formal_floor(required=["dark tailoring"]).plausible[0]
+    partially_right = FloorCheck(bucket="formal", satisfied=["a jacket"], missing=["dark tailoring"])
+    satisfies_nothing = FloorCheck(bucket="formal", satisfied=[], missing=["dark tailoring"])
+    disqualified = FloorCheck(bucket="formal", satisfied=["a jacket"], disqualifiers_present=["gym shorts"])
+    assert is_replacement(partially_right, spec) is False  # the old guess, unchanged
+    assert is_replacement(satisfies_nothing, spec) is True  # the black_tank clause, unchanged
+    assert is_replacement(disqualified, spec) is True  # the disqualifier clause, unchanged
+    assert is_replacement(partially_right, None) is False  # and with no spec at all
+
+
+def test_the_funeral_turn_reaches_disposition_no_end_to_end():
+    """The whole join, because the defect was only visible at the end of it: floor fold -> occasion
+    fit -> disposition. This is the assertion that would have caught photo 8."""
+    from services.reasoner.config import derive_disposition
+    from services.reasoner.floors import FloorCheck
+    from services.reasoner.pipeline import apply_floor
+    from services.reasoner.schema import SituationBlock
+
+    floor = _formal_floor(required=["dark tailoring", "dress shoes"], replaces=["dark tailoring", "dress shoes"])
+    check = FloorCheck(bucket="formal", satisfied=["a jacket"], missing=["dark tailoring"], disqualifiers_present=[])
+    situation = SituationBlock(occasion_fit="borderline", what_clashes="", bridge="")
+    apply_floor(situation, floor, [check])
+    assert situation.occasion_fit == "off"
+    assert derive_disposition(occasion_fit=situation.occasion_fit, max_break_severity="major") == "no"
+
+
+def test_replaces_is_dropped_when_it_is_not_a_declared_requirement():
+    """`replaces` can only ever HARDEN the read, so it is the strict half of the contract: a model
+    naming a replacement it never required would otherwise smuggle in a veto for something the floor
+    does not actually demand."""
+    from services.reasoner.phases import floor_spec_from_payload
+
+    spec = floor_spec_from_payload({"bucket": "formal", "required": ["a suit"], "replaces": ["a helmet", "a suit"]})
+    assert spec.replaces == ["a suit"]
+    assert floor_spec_from_payload({"bucket": "formal", "required": ["a suit"]}).replaces == []

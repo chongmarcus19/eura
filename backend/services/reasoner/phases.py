@@ -480,15 +480,7 @@ async def run_floor(
         logger.warning("[REASONER_FLOOR] unparseable floor for %r; proceeding without one", occasion)
         return None, None
 
-    specs = [
-        FloorSpec(
-            bucket=str(s.get("bucket") or "casual"),
-            required=[str(x) for x in (s.get("required") or []) if str(x).strip()],
-            disqualifying=[str(x) for x in (s.get("disqualifying") or []) if str(x).strip()],
-        )
-        for s in (payload.get("plausible") or [])
-        if isinstance(s, dict)
-    ]
+    specs = [floor_spec_from_payload(s) for s in (payload.get("plausible") or []) if isinstance(s, dict)]
     if not specs:
         return None, None
 
@@ -660,6 +652,32 @@ async def run_observation_room(
         merged_into="observation+room" if room is not None else None,
     )
     return observation, room, checks, run
+
+
+def floor_spec_from_payload(s: dict) -> "FloorSpec":
+    """One STEP 1 `plausible` entry -> a FloorSpec. Module level so the coercion is testable without
+    an LLM call, since it is the half of the contract that can HARDEN a read.
+
+    `replaces` is validated as a SUBSET of `required`, and anything outside it is DROPPED rather than
+    kept. Marking a requirement as a replacement is what turns "nearly there, add a jacket" into
+    "this is not the right outfit for this room", so a model naming a replacement it never required
+    would smuggle in a veto for something the floor does not actually demand. Same posture as the
+    bucket validation in run_observation_room: not in the requested set, not a weaker signal — a
+    different question, so it does not count.
+    """
+    from .floors import FloorSpec
+
+    required = [str(x) for x in (s.get("required") or []) if str(x).strip()]
+    _req = {" ".join(str(r).lower().split()) for r in required}
+    replaces = [
+        str(x) for x in (s.get("replaces") or []) if str(x).strip() and " ".join(str(x).lower().split()) in _req
+    ]
+    return FloorSpec(
+        bucket=str(s.get("bucket") or "casual"),
+        required=required,
+        disqualifying=[str(x) for x in (s.get("disqualifying") or []) if str(x).strip()],
+        replaces=replaces,
+    )
 
 
 async def run_situation(

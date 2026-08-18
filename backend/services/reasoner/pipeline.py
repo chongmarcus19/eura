@@ -243,7 +243,11 @@ def apply_floor(situation: SituationBlock, floor: Any, checks: list[Any]) -> Sit
     # FAILS THE FLOOR. Which KIND of failure decides whether the veto survives (#579 §4 / #582):
     # a disqualifier must be REMOVED so the outfit does not survive the fix -> off, veto intact;
     # a missing requirement can be ADDED so it does -> borderline, bridgeable.
-    severity = "off" if is_replacement(worst) else "borderline"
+    # The spec for the bucket we are judging against, so is_replacement can read the floor's own
+    # `replaces` declaration instead of guessing from whether anything was satisfied. No matching
+    # spec (a check against a bucket that vanished) degrades to the old satisfied-count behaviour.
+    _spec = next((s for s in getattr(floor, "plausible", []) if getattr(s, "bucket", None) == worst.bucket), None)
+    severity = "off" if is_replacement(worst, _spec) else "borderline"
     order = {"on": 0, "conditional": 1, "borderline": 1, "off": 2}
     if order.get(severity, 0) > order.get(situation.occasion_fit, 0):
         situation.occasion_fit = severity
