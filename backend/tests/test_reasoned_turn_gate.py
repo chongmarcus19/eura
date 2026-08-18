@@ -295,3 +295,49 @@ def test_send_message_forwards_every_prompt_snapshot_key():
         f"prompt_snapshot exposes {missing} but send_message never forwards them — "
         "add them to the return dict or the harness cannot see them"
     )
+
+
+# --- Pass 22 is observable, not just present (board #29 item 2) -----------------------------
+
+
+def test_the_opinion_hold_is_reported_on_the_turn_it_fires():
+    """f6288dc3's entire behavioural delta, made mechanically checkable.
+
+    Cluster R suppressed Pass 22 on any turn carrying a verdict, and the verdict is session-lived, so
+    one photo switched opinion maintenance off for the rest of the session. Restoring it is one
+    conjunct — and until this field existed nothing could tell "she was told to hold the opinion and
+    did not" from "the gate never fired", which left the whole commit resting on a subjective read.
+
+    INJECTION-SIDE on purpose. Whether she then holds it in one clause is a human's judgement; whether
+    she was told to is a fact, and facts are what a regression run should assert."""
+    mark = ep._OPINION_HOLD_22_SENTINEL
+    assert mark in ep._OPINION_HOLD_22, "the sentinel must be a prefix of the block it detects"
+
+    fired = _prompt(_PUSHBACK)
+    assert mark in fired
+    assert ep.LAST_PROMPT_CAPTURE["opinion_hold"] is True
+
+    # A turn with no declined suggestion: the block is absent and the flag says so.
+    _prompt({**_PUSHBACK, "transcript": "how do I look", "recent_conversation": "User: hi\nEura: hey"})
+    assert ep.LAST_PROMPT_CAPTURE["opinion_hold"] is False
+
+
+def test_the_opinion_hold_flag_survives_a_verdict():
+    """The regression this exists to catch. Same pushback, with a verdict held — the flag must stay
+    True, because that is exactly the turn Cluster R used to silence."""
+    _prompt({**_PUSHBACK, "verdict": _VERDICT})
+    assert ep.LAST_PROMPT_CAPTURE["opinion_hold"] is True
+
+
+def test_prompt_snapshot_and_send_message_both_carry_the_opinion_hold():
+    """Four layers between the write and the harness, two of them hand-listed. This field has a
+    predecessor that was computed correctly, forwarded one layer, and dropped at the next — which is
+    what made three clean smoke sessions unreadable. Asserted at every hop."""
+    import inspect
+
+    import eura_mcp.diagnostics as diag
+    import eura_mcp.server as server
+
+    _prompt(_PUSHBACK)
+    assert diag.prompt_snapshot()["prompt_has_opinion_hold"] is True
+    assert 'prompt_diag.get("prompt_has_opinion_hold")' in inspect.getsource(server.send_message)
