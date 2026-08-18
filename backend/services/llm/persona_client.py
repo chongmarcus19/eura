@@ -80,6 +80,16 @@ _CACHE_BLOCK_LABELS = {1: ("prefix",), 2: ("core", "tail")}
 # tell "this block changed" from "it didn't" across one arc.
 _PREFIX_HASH_CHARS = 8
 
+# Last coaching LLM call, for the harness. The ONE place the system message and the user
+# message are both in scope: the system prompt is captured by eura_persona.LAST_PROMPT_CAPTURE
+# on the way out of get_system_prompt, but the handlers build the user message AFTERWARDS, and
+# that is where FOLLOW_UP_RULE / CHOOSE_RULE / LEAD_RULE actually land. Without this the content
+# that most constrains the reply is invisible to Phase 1 and Phase 2.
+#
+# Mirrors the LAST_PROMPT_CAPTURE discipline (controller/taste_context.py:25 cites it as the
+# pattern): module global, written on the live path, read by nothing on it.
+LAST_CALL_CAPTURE: dict | None = None
+
 
 class PersonaClient:
     """Task-routed LLM client. One instance per task.
@@ -289,6 +299,17 @@ class PersonaClient:
         # stage=coaching_llm log line gives the per-call number + provider/model
         # directly (no session/user in scope here — correlate via the summary line).
         _t0 = time.monotonic()
+        # Capture both messages for the harness (see LAST_CALL_CAPTURE). Read-only, guarded,
+        # and first so a later raise still leaves the inputs of the failing call inspectable.
+        try:
+            global LAST_CALL_CAPTURE
+            LAST_CALL_CAPTURE = {
+                "task": self.task,
+                "system_message": system_message,
+                "prompt": prompt,
+            }
+        except Exception:
+            pass  # instrumentation must never break a coaching call
         # Fix 14 — task-scoped temperature override (see PERSONA_RESPONSE_TEMPERATURE
         # docstring above). Single source of truth; the override is invisible to
         # callers and won't drift if someone later patches a default elsewhere.

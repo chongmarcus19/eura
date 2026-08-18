@@ -63,6 +63,7 @@ def _resolve_uuid(profile: str) -> str:
 
 
 async def _drive(profile: str, handler: str, modality: str) -> int:
+    import controller.eura_persona as ep
     from controller.eura_persona import get_system_prompt
     from controller.mira_controller import MiraController
 
@@ -75,39 +76,29 @@ async def _drive(profile: str, handler: str, modality: str) -> int:
     assert ctx.get("verdict") == _CANNED_VERDICT, "FAIL: verdict did not reach coaching_context"
     wiring_ok = True
 
-    # 2) ROUTING + INERTNESS: same context, flag off vs on -> byte-identical prompt.
-    os.environ.pop("EURA_COACHING_FORK_ENABLED", None)
-    prod_prompt = get_system_prompt(handler, modality, coaching_context=ctx)
+    # 2) GATING: same session, two turns. The reasoned section is PER-TURN, so a rating turn
+    #    renders it and a chat turn holding the SAME verdict does not. That difference is the
+    #    control arm now — the old flag-off/flag-on comparison measured nothing, because the
+    #    flag stopped being read at #563 and the fork builder is gone at board #3.
+    reasoned_prompt = get_system_prompt(handler, modality, coaching_context=ctx)
+    reasoned_on = ep.LAST_PROMPT_CAPTURE.get("verdict_active") is True
 
-    os.environ["EURA_COACHING_FORK_ENABLED"] = "1"
-    fork_prompt = get_system_prompt(handler, modality, coaching_context=ctx)
+    chat_ctx = {**ctx, "_primary_intent": "general_chat"}
+    chat_prompt = get_system_prompt(handler, modality, coaching_context=chat_ctx)
+    chat_off = ep.LAST_PROMPT_CAPTURE.get("verdict_active") is False
 
-    # 3) ROUTING engaged: prove the fork branch actually ran (not just equal output by luck).
-    import prompts.eura_coaching_fork as ecf
+    # 3) The section is the ONLY difference between the two turns.
+    marker = "A READ HAS ALREADY BEEN WORKED OUT FOR THIS OUTFIT"
+    section_only = (marker in reasoned_prompt) and (marker not in chat_prompt)
 
-    engaged = {"n": 0}
-    real = ecf.build_coaching_prompt_fork
-    ecf.build_coaching_prompt_fork = lambda c: (engaged.__setitem__("n", engaged["n"] + 1), real(c))[1]
-    try:
-        _ = get_system_prompt(handler, modality, coaching_context=ctx)  # flag still on
-    finally:
-        ecf.build_coaching_prompt_fork = real
-    os.environ.pop("EURA_COACHING_FORK_ENABLED", None)
-
-    identical = prod_prompt == fork_prompt
     print(f"profile={profile} handler={handler} modality={modality}")
-    print(f"  [wiring]   verdict reaches coaching_context : {'PASS' if wiring_ok else 'FAIL'}")
-    print(f"  [routing]  fork branch engaged (flag on)    : {'PASS' if engaged['n'] == 1 else 'FAIL'}")
-    print(f"  [inertness] fork prompt == prod prompt      : {'PASS' if identical else 'FAIL'}")
-    print(f"  prompt chars: prod={len(prod_prompt)} fork={len(fork_prompt)}")
-    if not identical:
-        # Localize the first divergence for debugging.
-        for i, (a, b) in enumerate(zip(prod_prompt, fork_prompt)):
-            if a != b:
-                print(f"  first diff at char {i}: prod={prod_prompt[i : i + 40]!r} fork={fork_prompt[i : i + 40]!r}")
-                break
-    ok = wiring_ok and engaged["n"] == 1 and identical
-    print(f"\nCONTROL ARM: {'GREEN — routing + inertness proven (NOT a quality result)' if ok else 'RED'}")
+    print(f"  [wiring]  verdict reaches coaching_context   : {'PASS' if wiring_ok else 'FAIL'}")
+    print(f"  [gating]  rating turn renders the section    : {'PASS' if reasoned_on else 'FAIL'}")
+    print(f"  [gating]  chat turn, same verdict, does not  : {'PASS' if chat_off else 'FAIL'}")
+    print(f"  [section] marker present exactly on the read : {'PASS' if section_only else 'FAIL'}")
+    print(f"  prompt chars: reasoned={len(reasoned_prompt)} chat={len(chat_prompt)}")
+    ok = wiring_ok and reasoned_on and chat_off and section_only
+    print(f"\nCONTROL ARM: {'GREEN — per-turn gating proven (NOT a quality result)' if ok else 'RED'}")
     return 0 if ok else 1
 
 

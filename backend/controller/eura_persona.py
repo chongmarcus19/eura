@@ -790,24 +790,14 @@ def get_system_prompt(
     # NEW: Delegate to coaching prompt when context is provided.
     # intent_classifier and combiner keep their existing minimal prompts.
     if coaching_context and handler not in ("intent_classifier", "combiner"):
-        # Coaching FORK route hook (board #381 Q1). Default OFF, on a SEPARATE flag
-        # (EURA_COACHING_FORK_ENABLED), engaging ONLY when the flag is on AND a verdict is present.
-        # Flag off OR verdict absent => prod build_coaching_prompt, byte-identical to today (the
-        # load-bearing safety property, enumerated in tests/reasoner/test_fork_plumbing.py). The
-        # clone is a byte-copy at commit 1 so even the fork branch is currently identical to prod;
-        # strip slices land on the clone AFTER the zero-strip reroute (Q3 inverted). The volatile
-        # tails below are guarded IN PLACE via fork_strips_tail (empty registry at commit 1).
-        from prompts.eura_coaching_fork import build_coaching_prompt_fork, verdict_present
-        from prompts.eura_coaching_system import build_coaching_prompt
+        # ONE BUILDER (board #3 convergence). The fork clone and its route hook are deleted: the
+        # reasoned turn is now a CONDITIONAL SECTION (`verdict_active`), gated per-turn by
+        # eura_coaching_system.is_read_delivery, exactly like voice_mode / camera_open /
+        # commerce_active. The fork was scaffolding to keep prod's prompt untouched while the
+        # thinking pipeline was built; the pipeline shipped, so the scaffolding comes out.
+        from prompts.eura_coaching_system import build_coaching_prompt, is_read_delivery
 
-        # VERDICT-CONDITIONAL, NOT UNCONDITIONAL (board #712). The flag is gone but this branch is
-        # NOT: general_chat and fashion_question turns carry no verdict and must keep the normal
-        # prompt. Making this unconditional would route every conversational turn through the
-        # reasoned prompt — a far larger change than the routing deletion this PR is.
-        if verdict_present(coaching_context):
-            prompt = build_coaching_prompt_fork(coaching_context)
-        else:
-            prompt = build_coaching_prompt(coaching_context)
+        prompt = build_coaching_prompt(coaching_context)
         # Pass 5A — inject lane garment-vocab into SESSION CONTEXT, right before the
         # user turn (A/B winner, board id=11). None => no confident lane / womenswear
         # => inject nothing. Targets the "User said:" marker in build_coaching_prompt's
@@ -925,34 +915,25 @@ def get_system_prompt(
         # turn-specific directive.
         _eura_prior = _eura_turns(_recent)
         _user_msg_22 = (coaching_context or {}).get("transcript") or ""
-        # Cluster R commit B: this mandate — "state why your original pick was stronger before moving
-        # on" — is the third site that asks her to compose a reason from nothing. On the reasoned
-        # path THE TASTE emits taste_why, so the mandate would have her invent a SECOND, different
-        # reason for the same opinion, and the two would not have to agree.
+        # Cluster R commit B suppressed this on any turn carrying a verdict, to stop her inventing a
+        # SECOND reason when THE TASTE had already emitted taste_why. The concern was right; the gate
+        # was not. `verdict_present` reads SESSION state, so one photo suppressed the opinion hold for
+        # every remaining turn of the session — including chat turns six beats later where no read is
+        # injected, no reason has been handed to her, and the mandate to state one was the only thing
+        # she had. That is the C1/C2 defect from Phase 0 (board #2), and the suppression is gone.
         #
-        # Gated on fork_active, which is `flag on AND verdict present` — so this IS per-turn, and
-        # that is correct HERE even though the fork BODY is turn-invariant (#392 §2). The two are
-        # different surfaces: #392 constrains the assembled section body, while this is a TAIL
-        # injected afterwards, and the codebase's own tail-suppression predicate (fork_strips_tail)
-        # is defined on fork_active for exactly this reason.
+        # The concern is now handled where it actually applies: on a read-delivery turn the
+        # `verdict_active` section tells her to use the reason she was given. The two do not
+        # contradict, because they constrain different things — Pass 22 decides WHETHER she states a
+        # reason, verdict_active decides WHERE it comes from. Composed: "state why your pick was
+        # stronger, using the reason you were given."
         #
-        # Per-turn is also the behaviour we want. No verdict means no reason has been worked out, so
-        # the mandate to state one is the only thing she has and it still fires. With a verdict, the
-        # taste why exists and the mandate would have her invent a competing one.
-        # Prod is untouched: with the flag off, fork_active is False and this fires exactly as today.
-        _fork_reasoned = False
-        try:
-            from prompts.eura_coaching_fork import verdict_present
-
-            _fork_reasoned = verdict_present(coaching_context or {})
-        except Exception:
-            pass  # a broken import must never silently change prompt assembly
-        if (
-            not _fork_reasoned
-            and _eura_prior
-            and has_pushback_pattern(_user_msg_22)
-            and has_suggestion_language(_eura_prior[-1])
-        ):
+        # They also rarely co-fire: Pass 22 needs suggestion language in Eura's PRIOR turn plus
+        # pushback in THIS one, and such a turn classifies as chat, not rate_outfit, so
+        # is_read_delivery is already False. When they do co-fire, position resolves it — this
+        # injects adjacent to "User said:" at highest recency, so it wins on whether to speak, which
+        # is correct.
+        if _eura_prior and has_pushback_pattern(_user_msg_22) and has_suggestion_language(_eura_prior[-1]):
             prompt = prompt.replace("User said:", _OPINION_HOLD_22 + "\n\n" + "User said:", 1)
             try:  # instrument fire rate — matches the [WEATHER_16_1] idiom above
                 import logging as _logging
@@ -1128,10 +1109,20 @@ def get_system_prompt(
         # break assembly.
         try:
             global LAST_PROMPT_CAPTURE
+            _cc_cap = coaching_context or {}
             LAST_PROMPT_CAPTURE = {
                 "prompt": prompt,
-                "primary_intent": (coaching_context or {}).get("_primary_intent"),
-                "prior_substantive_turn": (coaching_context or {}).get("_prior_substantive_turn"),
+                "primary_intent": _cc_cap.get("_primary_intent"),
+                "prior_substantive_turn": _cc_cap.get("_prior_substantive_turn"),
+                # WHICH ARM RAN. Phase 0 found the capture could not tell a reasoned turn from a
+                # normal one, so a Phase 1/2 failure could not be attributed to an arm. Now that
+                # there is one builder this names the SECTION GATE — whether `verdict_active`
+                # rendered — which is the thing that actually decides what she was told.
+                "verdict_active": is_read_delivery(coaching_context),
+                # The read the arm was running on, when there was one: its call, and the photo it
+                # was computed for. Enough to tell "wrong arm" from "right arm, wrong read".
+                "disposition": ((_cc_cap.get("verdict") or {}).get("derived") or {}).get("disposition"),
+                "verdict_frame_hash": _cc_cap.get("verdict_frame_hash"),
             }
         except Exception:
             pass  # instrumentation must never break prompt assembly

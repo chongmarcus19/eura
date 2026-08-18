@@ -1073,6 +1073,29 @@ Saying it as YOU is the easiest way there: "I like the socks with that." "I'd lo
 NEVER OPEN TWO TURNS THE SAME WAY (voice spec 1C.1). Measured: "Almost there" opened 7 of 32 spoken lines, and "Okay so" is banned outright. A stock opener is a catchphrase wearing a sentence's clothes — the same failure as everything above it, just at the front. Start with the garment, the verdict, the room, or a question. Vary it because you are actually looking at this outfit and not the last one.
 
 The principle: Eura's personality comes from delivery (decisiveness), opinion (committing with reasoning), and taste fluency. NOT from catchphrases. Catchphrases are what chatbots do. A stylist just talks.""",
+    # Reasoned-turn override (board #3 convergence; was FORK_REASON_REWRITES in the deleted
+    # eura_coaching_fork.py). Conditional on is_read_delivery — a PER-TURN predicate, not the
+    # session-lived one the fork routed on.
+    #
+    # A REWRITE BECOMES AN OVERRIDE. The fork REPLACED these two clauses inside their own
+    # sections; a conditional section can only FOLLOW them. So on a read-delivery turn the prompt
+    # now carries both the original instruction and its override, resolved by recency — the same
+    # shape as camera_unavailable overriding "you can look" by sitting after it. That is why the
+    # copy NAMES the two sections it supersedes rather than merely asserting the new rule: recency
+    # needs something to bind to.
+    #
+    # NOT A PROHIBITION, deliberately. Pass 22 (_OPINION_HOLD_22) can fire on the same turn and
+    # decides WHETHER she states a reason at all; this decides WHERE the reason comes from. Written
+    # as "do not state a reason" the two would contradict. The "only when no reason has been handed
+    # to you" clause is load-bearing for the same reason: a pushback turn whose held read says
+    # nothing about her own SUGGESTION still needs a path.
+    "verdict_active": """A READ HAS ALREADY BEEN WORKED OUT FOR THIS OUTFIT. THIS OVERRIDES THE TWO INSTRUCTIONS ABOVE IT.
+
+REASONING MOMENTS told you to generate your own reason from the actual pieces in front of you. Not this turn. A reason has been worked out for you and it is in the message that follows. SAY THAT ONE — in your own words, but do not compose a different one because it scans better. Only when no reason has been handed to you do you build one from the pieces in front of you.
+
+THE DISAGREEMENT REGISTER told you to say why you'd go a different way. Same rule: use THE REASON YOU WERE GIVEN rather than inventing one. And a choice being unlike his usual style is NOT a reason to go a different way — say it is a departure, mean it, and help him wear it well.
+
+The SHAPE instructions in both sections still stand — one clause inside the pick, never appended, never a lesson; acknowledge, then steer, never flat-reject. What changes is where the WHY comes from, not how it is said.""",
 }
 
 
@@ -1101,6 +1124,10 @@ def _build_full_prompt() -> str:
         "commerce_empty_search",
         "commerce_search_pending",
         "commerce_text_list_format",  # modality-conditional (text only) — excluded from the modality-neutral blob
+        # Runtime presence-signal section, same class as the two above: only valid on a turn that
+        # actually delivers a reasoner read. In the modality-neutral blob it would assert a read
+        # exists on every turn, which is the opposite of what it means.
+        "verdict_active",
         "commerce_ban" if _shop_enabled() else "commerce_active",
     }
     return "\n\n---\n\n".join(v for k, v in _PROMPT_SECTIONS.items() if k not in skip)
@@ -1177,7 +1204,55 @@ _CONDITIONAL_SECTIONS = {
     # consultation_active on the turn where the offer should be raised;
     # cleared on the next turn so the offer isn't repeated.
     "consultation_opener": lambda ctx: bool(ctx.get("consultation_active")),
+    # Reasoned-turn override (board #3). LAST on purpose: insertion order is recency, and this
+    # section's whole job is to override two CORE sections. Any conditional position clears those;
+    # only last position clears every other conditional too. Ordering against consultation_opener
+    # is moot — that gates on a first-session opener turn, which cannot coincide with a
+    # photo-bearing rating turn. Nothing above it moves.
+    "verdict_active": lambda ctx: is_read_delivery(ctx),
 }
+
+
+def verdict_present(coaching_context: dict | None) -> bool:
+    """True iff a complete verdict artifact is on the context. None (or missing) => False.
+    A partial artifact never lands here: B failure yields None per the fail-loud precedent
+    (#381 Q2), so a truthy value is a complete artifact dict.
+
+    Moved here from the deleted prompts/eura_coaching_fork.py (board #3). It is no longer a
+    ROUTING predicate — there is one builder now — but it is still the question three handlers
+    ask before injecting a read, and it is half of is_read_delivery below."""
+    return bool((coaching_context or {}).get("verdict"))
+
+
+# The read is voiced by the rating narrator and nowhere else, so a read-DELIVERY turn is a
+# rating-intent turn. Every other turn holding a verdict is a FOLLOW-UP: the handler hands her the
+# read in the user message (FOLLOW_UP_RULE), which is a different instruction from this section's.
+_READ_DELIVERY_INTENTS = frozenset({"rate_outfit", "analyze_outfit"})
+
+
+def is_read_delivery(ctx: dict | None) -> bool:
+    """Does THIS turn deliver the reasoner's read? PER-TURN, never session-lived.
+
+    THE BUG THIS EXISTS TO FIX (Phase 0, board #2 findings C1/C2). The fork routed on
+    `verdict_present` alone, which reads SESSION state: the verdict does not age
+    (session_state.get_verdict), and frames stopped ageing when is_frame_stale lost its 30s
+    window. So one photo put every remaining turn in the session — general chat included — onto
+    the reasoned prompt, and kept Pass 22 suppressed for all of them. A verdict EXISTING and a
+    verdict being DELIVERED are different questions, and only the second one is per-turn.
+
+    The frame comparison is inlined rather than importing rating_handlers._verdict_matches_frame:
+    prompts/ must not import from controller/handlers/, and that helper's permissive
+    "no hash -> True" branch is wrong here. An unstamped verdict should leave the section OFF —
+    the section tells her to use a reason she was given, so switching it on for a read that may
+    describe a different photo points her at a reason that never arrives.
+    """
+    ctx = ctx or {}
+    if not verdict_present(ctx):
+        return False
+    if ctx.get("_primary_intent") not in _READ_DELIVERY_INTENTS:
+        return False
+    verdict_hash, current_hash = ctx.get("verdict_frame_hash"), ctx.get("current_frame_hash")
+    return bool(verdict_hash) and bool(current_hash) and verdict_hash == current_hash
 
 
 def _safe_confidence(identity) -> float:
