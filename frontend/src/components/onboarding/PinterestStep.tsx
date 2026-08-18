@@ -1,12 +1,13 @@
 import { AppText as Text } from "../ui/AppText";
 import React, { useState, useEffect, useRef } from "react";
-import { View, TouchableOpacity, ActivityIndicator } from "react-native";
+import { View, TouchableOpacity } from "react-native";
 import { Image } from "expo-image";
 import { ScrollView } from "react-native";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
 import * as pinterestService from "../../services/api/pinterest.service";
 import type { Board } from "../../services/api/pinterest.service";
 import { useTheme } from "../../theme/ThemeContext";
+import { HangerLoader } from "../ui/HangerLoader";
 
 interface PinterestStepProps {
   onComplete: () => void;
@@ -180,7 +181,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
                 </Text>
               </View>
               {isConnecting ? (
-                <ActivityIndicator color="#E60023" />
+                <HangerLoader size={20} color="#E60023" />
               ) : (
                 <>
                   <Text style={{ color: colors.foreground }} className="text-lg font-semibold mb-1">
@@ -234,7 +235,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
 
           {loadingBoards ? (
             <View className="items-center py-12">
-              <ActivityIndicator color={colors.primary} size="large" />
+              <HangerLoader size={48} color={colors.primary} />
               <Text
                 style={{ color: colors.mutedForeground, opacity: 0.6 }}
                 className="text-sm mt-3"

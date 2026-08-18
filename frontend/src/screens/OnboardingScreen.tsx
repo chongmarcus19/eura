@@ -1,6 +1,6 @@
 import { AppText as Text } from "../components/ui/AppText";
 import React, { useState } from "react";
-import { View, TouchableOpacity, Alert, ActivityIndicator, Platform } from "react-native";
+import { View, TouchableOpacity, Alert, Platform } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -10,6 +10,7 @@ import { GoogleSignin } from "@react-native-google-signin/google-signin";
 import * as AppleAuthentication from "expo-apple-authentication";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
+import { HangerLoader } from "../components/ui/HangerLoader";
 import { MiraOrb } from "../components/MiraOrb";
 import { RootStackParamList } from "../types/navigation";
 import { useAuth } from "../contexts/AuthContext";
@@ -336,7 +337,7 @@ export function OnboardingScreen() {
               accessibilityLabel={authLoading ? "Signing in" : "Sign in"}
             >
               {authLoading ? (
-                <ActivityIndicator color={colors.primaryForeground} />
+                <HangerLoader size={20} color={colors.primaryForeground} />
               ) : (
                 <Text
                   style={{ color: colors.primaryForeground }}
@@ -433,7 +434,7 @@ export function OnboardingScreen() {
               accessibilityLabel={authLoading ? "Creating account" : "Create account"}
             >
               {authLoading ? (
-                <ActivityIndicator color={colors.primaryForeground} />
+                <HangerLoader size={20} color={colors.primaryForeground} />
               ) : (
                 <Text
                   style={{ color: colors.primaryForeground }}

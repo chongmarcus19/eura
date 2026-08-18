@@ -4,7 +4,6 @@ import {
   View,
   ScrollView,
   TouchableOpacity,
-  ActivityIndicator,
   Alert,
   RefreshControl,
   Linking,
@@ -16,6 +15,7 @@ import { useNavigation, useRoute, type RouteProp } from "@react-navigation/nativ
 import { ArrowLeft, RefreshCw, Unplug, Info, X } from "lucide-react-native";
 import type { RootStackParamList } from "../types/navigation";
 import { useTheme } from "../theme/ThemeContext";
+import { HangerLoader } from "../components/ui/HangerLoader";
 import { withAlpha } from "../utils/withAlpha";
 import { FeatureFlags } from "../config/featureFlags";
 import * as pinterestService from "../services/api/pinterest.service";
@@ -390,7 +390,7 @@ export function TasteProfileScreen() {
             {/* ── Summary ────────────────────────────────────────── */}
             {profileLoading ? (
               <View className="items-center py-8">
-                <ActivityIndicator size="large" color={colors.primary} />
+                <HangerLoader size={48} color={colors.primary} />
                 <Text style={{ color: colors.mutedForeground }} className="mt-3">
                   Loading your taste profile...
                 </Text>
@@ -531,11 +531,7 @@ export function TasteProfileScreen() {
                 }}
                 className="rounded-2xl p-6 mb-5 items-center"
               >
-                <ActivityIndicator
-                  size="large"
-                  color={colors.primary}
-                  style={{ marginBottom: 16 }}
-                />
+                <HangerLoader size={48} color={colors.primary} style={{ marginBottom: 16 }} />
                 <Text
                   style={{ color: colors.foreground }}
                   className="text-base font-semibold mb-2 text-center"
@@ -571,7 +567,7 @@ export function TasteProfileScreen() {
               </View>
 
               {signalsLoading ? (
-                <ActivityIndicator size="small" color={colors.primary} />
+                <HangerLoader size={20} color={colors.primary} />
               ) : signals.length > 0 ? (
                 <View className="flex-row flex-wrap" style={{ marginHorizontal: -4 }}>
                   {signals.map((signal) => (
@@ -632,11 +628,7 @@ export function TasteProfileScreen() {
 
                 {creatingBoard ? (
                   <View className="flex-row items-center">
-                    <ActivityIndicator
-                      size="small"
-                      color={colors.primary}
-                      style={{ marginRight: 8 }}
-                    />
+                    <HangerLoader size={20} color={colors.primary} style={{ marginRight: 8 }} />
                     <Text style={{ color: colors.mutedForeground }} className="text-xs">
                       Creating your private Eura Style board on Pinterest...
                     </Text>
@@ -700,11 +692,7 @@ export function TasteProfileScreen() {
               {/* Syncing state */}
               {isSyncing && (
                 <View className="flex-row items-center mb-3">
-                  <ActivityIndicator
-                    size="small"
-                    color={colors.primary}
-                    style={{ marginRight: 8 }}
-                  />
+                  <HangerLoader size={20} color={colors.primary} style={{ marginRight: 8 }} />
                   <Text style={{ color: colors.primary }} className="text-sm font-medium">
                     Syncing...
                   </Text>
@@ -837,7 +825,7 @@ export function TasteProfileScreen() {
 
               {loadingBoards ? (
                 <View className="items-center py-12">
-                  <ActivityIndicator color={colors.primary} size="large" />
+                  <HangerLoader size={48} color={colors.primary} />
                   <Text style={{ color: colors.mutedForeground }} className="text-sm mt-3">
                     Loading your boards...
                   </Text>

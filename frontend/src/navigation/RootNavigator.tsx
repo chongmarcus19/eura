@@ -5,7 +5,7 @@ import {
   type MaterialTopTabBarProps,
 } from "@react-navigation/material-top-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
-import { View, ActivityIndicator, TouchableOpacity } from "react-native";
+import { View, TouchableOpacity } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import Animated, {
@@ -19,6 +19,7 @@ import type { MainTabParamList, RootStackParamList } from "../types/navigation";
 import { useTheme } from "../theme/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 import { prefetchFeed } from "../services/api/mart.service";
+import { HangerLoader } from "../components/ui/HangerLoader";
 
 // Import screens
 import {
@@ -300,7 +301,7 @@ export function RootNavigator() {
           backgroundColor: colors.background,
         }}
       >
-        <ActivityIndicator size="large" color={colors.primary} />
+        <HangerLoader size={48} color={colors.primary} />
       </View>
     );
   }

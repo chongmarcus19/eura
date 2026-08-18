@@ -4,13 +4,13 @@ import {
   View,
   ScrollView,
   TouchableOpacity,
-  ActivityIndicator,
   RefreshControl,
   Alert,
   AppState,
   Linking,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { HangerLoader } from "../components/ui/HangerLoader";
 import { useNavigation } from "@react-navigation/native";
 import { ChevronRight, AlertCircle, LogOut, Palette } from "lucide-react-native";
 import { Button } from "../components/ui/Button";
@@ -296,7 +296,7 @@ export function ProfileScreen() {
               </View>
               {summaryLoading ? (
                 <View className="flex-row items-center gap-2">
-                  <ActivityIndicator size="small" color={colors.primary} />
+                  <HangerLoader size={20} color={colors.primary} />
                   <Text style={{ color: colors.mutedForeground }}>
                     Loading your style profile...
                   </Text>
@@ -464,8 +464,8 @@ export function ProfileScreen() {
                       </Text>
                       {pinterestStatus.onboarding_status === "scanning" ? (
                         <View className="flex-row items-center">
-                          <ActivityIndicator
-                            size="small"
+                          <HangerLoader
+                            size={20}
                             color={colors.primary}
                             style={{ marginRight: 8 }}
                           />
@@ -516,7 +516,7 @@ export function ProfileScreen() {
                     accessibilityState={{ disabled: pinterestLoading }}
                   >
                     {pinterestLoading ? (
-                      <ActivityIndicator size="small" color={colors.primaryForeground} />
+                      <HangerLoader size={20} color={colors.primaryForeground} />
                     ) : (
                       <Text style={{ color: colors.primaryForeground }} className="font-semibold">
                         Connect Pinterest
