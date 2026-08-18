@@ -1,0 +1,437 @@
+"""The coaching loop's seams: COLD/WARM seeding, and the sandbox's async turn.
+
+Half of this file is ordinary unit testing. The other half — everything under
+"the fixtures must match the real servers" — exists because three live failures
+in one week all had the same root cause: a fixture built from an interface that
+was imagined rather than read. Those tests parse the ACTUAL backend source and
+fail when it moves, which is the only kind of assertion that would have caught
+any of them.
+
+Not run by CI — CI's pytest job is `working-directory: backend`. From the repo
+root:  python -m pytest harness/tests/ -v
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+from harness.coach_loop import (  # noqa: E402
+    CoachRun,
+    EuraMCP,
+    SandboxMCP,
+    eura_text,
+    run_coach_loop,
+    seed_args,
+)
+from harness.coach_scorecard import score_coach_run  # noqa: E402
+from harness.mcp_client import MCPToolError  # noqa: E402
+from harness.persona_driver import PersonaDriver  # noqa: E402
+from harness.scenario import Persona  # noqa: E402
+
+BACKEND = REPO / "backend"
+
+
+def _persona() -> Persona:
+    return Persona(
+        id="test_cal",
+        taste_identity={"labels": ["rugged"]},
+        known_facts={"identity": {"occupation": "carpenter"}},
+        colors={"gravitates_toward": ["olive"]},
+        owns=["olive chore coat", "brown leather boots"],
+    )
+
+
+class _FakeVLLM:
+    def __init__(self, *replies):
+        self._replies = list(replies)
+
+    async def generate(self, messages, max_tokens=200, temperature=0.8):
+        return self._replies.pop(0) if self._replies else "ok"
+
+
+class _FakeEura:
+    USER_PREFIX = "test_"
+
+    def __init__(self, *replies):
+        self._replies = list(replies)
+        self.seeded: dict = {}
+        self.sent: list[str] = []
+        self.session_ended = False
+
+    async def reset(self, user_id):
+        return {"ok": True}
+
+    async def set_profile(self, user_id, persona):
+        self.seeded = dict(persona)
+        return {"ok": True}
+
+    async def send_message(self, user_id, text, **kw):
+        self.sent.append(text)
+        return {"response": self._replies.pop(0) if self._replies else "sure"}
+
+    async def end_session(self, user_id):
+        self.session_ended = True
+        return {"ok": True}
+
+
+# --- COLD vs WARM ---------------------------------------------------------
+
+def test_cold_withholds_the_wardrobe_and_nothing_else():
+    """A cold closet is not a blank user — only `owns` is unknown to her.
+
+    Dropping taste or rejections too would be testing onboarding, which has its
+    own harness; here she is meant to know WHO he is and not WHAT he owns.
+    """
+    p = _persona()
+    warm = seed_args(p, {"occasion": "wedding"}, cold=False)
+    cold = seed_args(p, {"occasion": "wedding"}, cold=True)
+
+    assert "owns" in warm and warm["owns"] == p.owns
+    assert "owns" not in cold
+    assert set(warm) - set(cold) == {"owns"}
+    assert cold["taste_identity"] and cold["known_facts"] and cold["colors"]
+
+
+def test_the_scenario_reaches_the_seed():
+    args = seed_args(_persona(), {"occasion": "wedding", "in_play": "picking a jacket"})
+    assert args["occasion"] == "wedding"
+    assert args["in_play"] == "picking a jacket"
+
+
+def test_a_cold_run_seeds_no_closet_end_to_end():
+    eura = _FakeEura("What's the occasion?", "Then keep it simple.")
+    driver = PersonaDriver(_persona(), client=_FakeVLLM("a wedding", "just boots"),
+                           closet_known=False)
+    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "test_cal",
+                                     turns=2, cold=True))
+    assert "owns" not in eura.seeded
+    assert run.to_dict()["closet"] == "cold"
+    assert not run.errors
+
+
+def test_a_brief_and_a_seed_that_disagree_are_called_out():
+    """The failure this prevents is unreadable from the transcript alone: a
+    persona told to withhold a closet Eura was handed makes her look forgetful."""
+    eura = _FakeEura("hi")
+    driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"), closet_known=True)
+    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "test_cal",
+                                     turns=1, cold=True))
+    assert any("disagree" in n for n in run.notes)
+
+
+def test_the_session_is_evicted_so_the_next_run_can_distil():
+    eura = _FakeEura("hi")
+    driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"))
+    asyncio.run(run_coach_loop(_persona(), driver, eura, "test_cal", turns=1))
+    assert eura.session_ended
+
+
+def test_a_wrong_prefix_stops_the_run_before_it_seeds():
+    eura = _FakeEura("hi")
+    driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"))
+    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "cal", turns=1))
+    assert run.errors and "test_" in run.errors[0]
+    assert eura.seeded == {}, "nothing may be seeded under a non-test id"
+
+
+# --- the sandbox's async turn ---------------------------------------------
+
+class _StubSandbox(SandboxMCP):
+    """SandboxMCP with the transport replaced — the polling logic is the subject."""
+
+    def __init__(self, *responses):
+        super().__init__(backend_dir=BACKEND)
+        self._responses = list(responses)
+        self.calls: list[tuple[str, dict]] = []
+        self.POLL_SECONDS = 0.0
+
+    async def _call(self, tool, args):
+        self.calls.append((tool, args))
+        return self._responses.pop(0)
+
+
+def test_a_building_turn_is_polled_until_the_reply_arrives():
+    """sandbox_coach returns a JOB, not a turn. Treating the handle as the reply
+    records an empty answer and feeds "" to the persona as if Eura said nothing."""
+    mcp = _StubSandbox(
+        {"slug": "test_sim_cal", "status": "building", "job_id": "j1", "poll": "sandbox_coach_status"},
+        {"status": "building", "job_id": "j1"},
+        {"status": "complete", "response": "Lose the sneakers.", "build_loop": {"asked_gap": True}},
+    )
+    out = asyncio.run(mcp.send_message("test_sim_cal", "hey"))
+    assert eura_text(out) == "Lose the sneakers."
+    assert [c[0] for c in mcp.calls] == ["sandbox_coach", "sandbox_coach_status", "sandbox_coach_status"]
+
+
+def test_a_failed_job_raises_rather_than_returning_an_empty_turn():
+    mcp = _StubSandbox(
+        {"status": "building", "job_id": "j1"},
+        {"status": "failed", "error": "controller blew up"},
+    )
+    with pytest.raises(MCPToolError, match="controller blew up"):
+        asyncio.run(mcp.send_message("test_sim_cal", "hey"))
+
+
+def test_an_unknown_job_gives_up_instead_of_burning_the_timeout():
+    """`unknown` means the server restarted; the job will never complete."""
+    mcp = _StubSandbox({"status": "building", "job_id": "j1"}, {"status": "unknown"})
+    with pytest.raises(MCPToolError, match="unknown"):
+        asyncio.run(mcp.send_message("test_sim_cal", "hey"))
+
+
+def test_a_synchronous_turn_is_passed_straight_through():
+    mcp = _StubSandbox({"response": "already done", "status": "complete"})
+    out = asyncio.run(mcp.send_message("test_sim_cal", "hey"))
+    assert eura_text(out) == "already done"
+    assert len(mcp.calls) == 1
+
+
+def test_the_sandbox_profile_is_filtered_and_the_drop_is_reported():
+    mcp = _StubSandbox({"ok": True})
+    asyncio.run(mcp.set_profile("test_sim_cal", seed_args(_persona(), {"occasion": "wedding"})))
+    _, args = mcp.calls[0]
+    assert "colors" not in args, "sandbox_create has no colors param — this is a schema error"
+    assert args["owns"] and args["occasion"] == "wedding"
+    assert mcp.dropped_profile_keys == ["colors"]
+
+
+def test_the_sandbox_does_not_get_an_end_session_it_has_no_tool_for():
+    """eura pools ONE controller per user so a run must evict the session; the
+    sandbox owns that lifecycle itself and has no such tool. Calling it there
+    raised on every run and left a note that read like a failure."""
+    mcp = _StubSandbox()
+    out = asyncio.run(mcp.end_session("test_sim_cal"))
+    assert mcp.calls == [], "no tool call may be made — sandbox_mcp has no end_session"
+    assert "skipped" in out
+
+
+def test_an_aborted_run_still_writes_its_artifact(tmp_path):
+    """The run that stops at the prefix check is exactly the one someone needs
+    the record of, and the runner has already printed the artifact directory."""
+    out = tmp_path / "run.json"
+    eura = _FakeEura("hi")
+    driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"))
+    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "cal", turns=1, out_path=out))
+
+    assert run.errors
+    assert out.exists(), "an aborted run left an empty artifact directory"
+    assert json.loads(out.read_text(encoding="utf-8"))["errors"]
+
+
+def test_a_failed_seed_also_writes_its_artifact(tmp_path):
+    class _Broken(_FakeEura):
+        async def set_profile(self, user_id, persona):
+            raise RuntimeError("seed exploded")
+
+    out = tmp_path / "run.json"
+    driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"))
+    asyncio.run(run_coach_loop(_persona(), driver, _Broken(), "test_cal", turns=1, out_path=out))
+    assert "seed exploded" in out.read_text(encoding="utf-8")
+
+
+# --- the fixtures must match the real servers ------------------------------
+#
+# Everything below reads backend source rather than trusting a remembered shape.
+
+def _func(path: Path, name: str) -> ast.FunctionDef | ast.AsyncFunctionDef:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return node
+    raise AssertionError(f"{name}() not found in {path} — it was renamed or moved")
+
+
+def _dict_keys(node: ast.Dict) -> set[str]:
+    return {k.value for k in node.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+
+
+needs_backend = pytest.mark.skipif(not BACKEND.exists(), reason="backend/ not present")
+
+
+@needs_backend
+def test_sandbox_create_still_takes_exactly_the_keys_we_send():
+    """PR-proofing the filter: if sandbox_create grows a param we silently stop
+    seeding it, and if it loses one we start sending a schema error."""
+    fn = _func(BACKEND / "sandbox_mcp" / "server.py", "sandbox_create")
+    params = {a.arg for a in fn.args.args} - {"user_id"}
+    assert set(SandboxMCP._CREATE_KEYS) == params, (
+        f"sandbox_create's signature moved: {params ^ set(SandboxMCP._CREATE_KEYS)}")
+
+
+@needs_backend
+def test_the_prefix_guard_matches_the_one_the_server_enforces():
+    """`require_test_slug` is the only thing keeping harness runs off real users,
+    and the box holds the full prod secret set. If its literal ever changes, our
+    pre-flight check would wave through ids the server then refuses — or worse,
+    stop refusing ones it should."""
+    src = (BACKEND / "eura_mcp" / "profiles.py").read_text(encoding="utf-8")
+    fn = _func(BACKEND / "eura_mcp" / "profiles.py", "require_test_slug")
+    literals = {n.value for n in ast.walk(fn)
+                if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.endswith("_")}
+    assert EuraMCP.USER_PREFIX in literals, (
+        f"require_test_slug no longer guards on {EuraMCP.USER_PREFIX!r}: {literals}")
+    assert "require_test_slug" in src
+    # The sandbox's own `test_sim_` is a documented convention on top of that
+    # guard, not a second enforcement — so it must remain a valid test_ slug.
+    assert SandboxMCP.USER_PREFIX.startswith(EuraMCP.USER_PREFIX)
+
+
+@needs_backend
+def test_eura_text_finds_the_line_in_send_messages_real_return():
+    """The bug this pins: `eura_text` scans a priority list of key names. If the
+    real return ever carries an earlier-priority key that is NOT the spoken line,
+    every transcript silently records the wrong text."""
+    fn = _func(BACKEND / "eura_mcp" / "server.py", "send_message")
+    out_keys: set[str] = set()
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict):
+            if any(isinstance(t, ast.Name) and t.id == "out" for t in node.targets):
+                out_keys = _dict_keys(node.value)
+    assert out_keys, "send_message's return dict was not found — the shape moved"
+    assert "response" in out_keys
+
+    ahead_of_response = {"spoken", "text", "reply"} & out_keys
+    assert not ahead_of_response, (
+        f"send_message now returns {ahead_of_response}, which eura_text prefers over "
+        "'response' — reorder the key list or the transcript records the wrong text")
+
+
+@needs_backend
+def test_the_scorecard_reads_the_build_loop_keys_the_server_actually_emits():
+    fn = _func(BACKEND / "eura_mcp" / "build_loop.py", "grade")
+    emitted: set[str] = set()
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict):
+            emitted = _dict_keys(node.value)
+    assert emitted, "build_loop.grade()'s return dict was not found"
+    scored = {"proposed_items", "named_specific", "asked_gap", "capability_leak", "camera_invite"}
+    assert scored <= emitted, f"the scorecard reads keys grade() no longer emits: {scored - emitted}"
+
+
+# --- the scorecard --------------------------------------------------------
+
+def test_the_scorecard_counts_the_servers_grading_not_its_own():
+    run = CoachRun(persona_id="p", user_id="test_p", cold=False)
+    from harness.coach_loop import CoachTurn
+
+    run.turns = [
+        CoachTurn(n=1, eura="Try the olive chore coat over a tee.",
+                  build_loop={"proposed_items": True, "named_specific": True,
+                              "asked_gap": False, "capability_leak": False,
+                              "camera_invite": {"invited": False}}),
+        CoachTurn(n=2, eura="What shoes do you have?",
+                  build_loop={"proposed_items": False, "named_specific": False,
+                              "asked_gap": True, "capability_leak": False,
+                              "camera_invite": {"invited": True}}),
+    ]
+    card = score_coach_run(run, owns=["olive chore coat", "brown leather boots"])
+    assert (card.proposed, card.asked_gap, card.camera_invites) == (1, 1, 1)
+    assert card.substituted == ["olive chore coat"], "only the piece she actually named"
+
+
+def test_a_turn_with_no_reply_is_counted_as_unanswered():
+    from harness.coach_loop import CoachTurn
+
+    run = CoachRun(persona_id="p", user_id="test_p")
+    run.turns = [CoachTurn(n=1, eura=""), CoachTurn(n=2, eura="hi")]
+    card = score_coach_run(run, owns=[])
+    assert card.answered == 1
+    assert any("no spoken reply" in n for n in card.notes)
+
+
+def test_one_shared_word_is_not_a_substitution():
+    """`_mentions` needs two content words. Crediting 'wool' alone would score a
+    substitution off any wool anything, which reads as evidence and is noise."""
+    from harness.coach_loop import CoachTurn
+
+    run = CoachRun(persona_id="p", user_id="test_p")
+    run.turns = [CoachTurn(n=1, eura="a wool something")]
+    card = score_coach_run(run, owns=["navy wool unstructured blazer"])
+    assert card.substituted == []
+
+
+# --- the runner ------------------------------------------------------------
+#
+# `drive()` is where the COLD/WARM contract is actually wired — one flag has to
+# reach both the seed and the persona brief — and it had no test at all.
+
+def test_the_runner_writes_all_three_artifacts(tmp_path):
+    import asyncio as _a
+
+    from harness.coach_drive import drive
+
+    rc = _a.run(drive("smoke_jordan", turns=2, cold=False, server="eura", dry_run=True,
+                      out_dir=tmp_path, seeds=None, occasion="wedding", in_play="picking a jacket",
+                      user_id="", backend=None))
+    assert rc == 0
+    run_dir = next(tmp_path.iterdir())
+    written = {f.name for f in run_dir.iterdir()}
+    assert written == {"run.json", "transcript.md", "scorecard.json"}
+    assert "EURA:" in (run_dir / "transcript.md").read_text(encoding="utf-8")
+
+
+def test_the_runner_carries_cold_into_the_artifact_and_the_directory_name(tmp_path):
+    """A run whose artifact does not say which condition produced it is a run
+    nobody can compare against another."""
+    import asyncio as _a
+
+    from harness.coach_drive import drive
+
+    _a.run(drive("smoke_jordan", turns=1, cold=True, server="eura", dry_run=True,
+                 out_dir=tmp_path, seeds=None, occasion="", in_play="", user_id="", backend=None))
+    run_dir = next(tmp_path.iterdir())
+    assert run_dir.name.endswith("_cold")
+    payload = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert payload["closet"] == "cold"
+    assert payload["notes"] == [], "a cold run must not report a brief/seed disagreement"
+
+
+def test_the_runner_defaults_the_user_id_to_the_servers_prefix(tmp_path):
+    import asyncio as _a
+
+    from harness.coach_drive import drive
+
+    _a.run(drive("smoke_jordan", turns=1, cold=False, server="eura", dry_run=True,
+                 out_dir=tmp_path, seeds=None, occasion="", in_play="", user_id="", backend=None))
+    payload = json.loads((next(tmp_path.iterdir()) / "run.json").read_text(encoding="utf-8"))
+    assert payload["user_id"].startswith("test_")
+
+
+@needs_backend
+def test_the_dry_fixture_emits_the_build_loop_keys_the_real_server_does():
+    """--dry-run exercises the scorecard, so its fixture IS the contract under
+    test there. A fixture that drifts from grade() makes every dry run green
+    against a shape production never produces."""
+    import asyncio as _a
+
+    from harness.coach_drive import _DryEura
+
+    fn = _func(BACKEND / "eura_mcp" / "build_loop.py", "grade")
+    emitted: set[str] = set()
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict):
+            emitted = _dict_keys(node.value)
+
+    turn = _a.run(_DryEura().send_message("test_x", "hi"))
+    assert set(turn["build_loop"]) == emitted, "the dry fixture drifted from build_loop.grade()"
+
+
+def test_a_cold_run_that_never_asked_about_the_closet_says_so():
+    """The headline finding of a cold run: she cannot substitute from a wardrobe
+    she never learned, and the scorecard should not leave that to be noticed."""
+    from harness.coach_loop import CoachTurn
+
+    run = CoachRun(persona_id="p", user_id="test_p", cold=True)
+    run.turns = [CoachTurn(n=1, eura="Wear something navy.",
+                           build_loop={"proposed_items": True, "asked_gap": False})]
+    card = score_coach_run(run, owns=["olive chore coat"])
+    assert any("never asked" in n for n in card.notes)

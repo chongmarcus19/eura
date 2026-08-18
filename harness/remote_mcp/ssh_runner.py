@@ -342,7 +342,11 @@ def run_status(cfg: Config, host: str) -> dict[str, Any]:
         # endpoint for ~2min after boot. Only /health answering proves it can serve.
         # `|| true`, NOT `|| echo 000`: curl already prints 000 on a failed
         # connection, so the echo appended a second one and yielded "000000".
-        "curl -s -m 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:8001/health || true"
+        "curl -s -m 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:8001/health || true; echo '---'; "
+        # Appended, never inserted: every reader below indexes parts[] positionally,
+        # so a new probe in the middle silently re-points uptime at a pgrep count.
+        r"pgrep -fc -- '-m harness\.coach_drive' || true; echo '---'; "
+        r"pgrep -fc -- '-m harness\.mart_drive' || true"
     )
     out = run_ssh(cfg, host, remote, timeout=45)
     parts = [p.strip() for p in out.split("---")]
@@ -360,14 +364,19 @@ def run_status(cfg: Config, host: str) -> dict[str, Any]:
         return parts[i].splitlines()[0].strip()
 
     scenario_procs, audit_procs = _count(0), _count(1)
+    coach_procs, mart_procs = _count(7), _count(8)
     vllm_http = _first_line(6)
     return {
         "orchestrator_running": scenario_procs > 0,
         "orchestrator_procs": scenario_procs,
         "audit_running": audit_procs > 0,
         "audit_procs": audit_procs,
-        # What stop_ec2() checks — must cover every kind of run.
-        "busy": (scenario_procs + audit_procs) > 0,
+        "coach_running": coach_procs > 0,
+        "mart_running": mart_procs > 0,
+        # What stop_ec2() checks — must cover EVERY kind of run. It did not know
+        # about the audit once, and a 40-minute run was stoppable as "idle";
+        # adding a driver without adding it here reproduces exactly that.
+        "busy": (scenario_procs + audit_procs + coach_procs + mart_procs) > 0,
         "uptime": parts[2] if len(parts) > 2 else None,
         # `vllm` is the systemd unit state; `vllm_serving` is the only one that
         # means a run will get tokens back. Gate audits on vllm_serving.
@@ -439,4 +448,103 @@ def trigger_audit(cfg: Config, host: str, count: int = 10, mix_rate: float = 0.3
         "eta_minutes": max(3, int(count * 3.5)),
         "note": ("Detached run. Poll ec2_status() or tail_run_log(log_path); "
                  "the report lands in Drive folder 'Eura Coaching Audit'."),
+    }
+
+
+def trigger_coach(cfg: Config, host: str, persona: str = "smoke_jordan", turns: int = 6,
+                  cold: bool = False, server: str = "eura", keep_up: bool = False,
+                  ref: str = "main", occasion: str = "") -> dict[str, Any]:
+    """Kick off a COACHING run (the build loop) and return immediately.
+
+    Mirrors `trigger_onboarding` deliberately — same detach, same log convention,
+    same fetch-and-checkout — because what differs between the harness runners is
+    which program the box executes, not how it is driven.
+
+    Unlike the pipeline audit this DOES need vLLM: Qwen plays the user on every
+    turn. The caller gates on `await_vllm`, and a run started before the model can
+    serve is a detached failure that still writes a log nobody asked for.
+    """
+    run_id = f"coach-{persona}-{'cold' if cold else 'warm'}-{uuid.uuid4().hex[:8]}"
+    log_path = f"/tmp/run_{run_id}.log"
+    keep_up_cmd = "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
+
+    drive = (
+        f"{cfg.remote_venv}/bin/python -m harness.coach_drive "
+        f"--persona {shlex.quote(persona)} --turns {int(turns)} "
+        f"--server {shlex.quote(server)}"
+        + (" --cold" if cold else "")
+        + (f" --occasion {shlex.quote(occasion)}" if occasion else "")
+    )
+    remote = (
+        f"{keep_up_cmd}"
+        f"cd {cfg.remote_repo} && "
+        f"git fetch origin {shlex.quote(ref)} >> {shlex.quote(log_path)} 2>&1 && "
+        f"git checkout -B {shlex.quote(ref)} origin/{shlex.quote(ref)} >> {shlex.quote(log_path)} 2>&1 && "
+        f"touch /tmp/.harness_last_activity && "
+        f"(setsid nohup bash -lc {shlex.quote(drive)} >> {shlex.quote(log_path)} 2>&1 &) && "
+        f"echo STARTED"
+    )
+    out = run_ssh(cfg, host, remote, timeout=120)
+    if "STARTED" not in out:
+        raise SSHError(f"unexpected coach trigger output: {out[:300]}")
+    return {
+        "run_id": run_id,
+        "kind": "coach",
+        "persona": persona,
+        "closet": "cold" if cold else "warm",
+        "server": server,
+        "turns": int(turns),
+        "ref": ref,
+        "log_path": log_path,
+        "keep_up": keep_up,
+        "status": "started",
+        "note": (
+            "Detached. Every turn is a real coaching call — that is the meter. "
+            f"tail_run_log('{log_path}') for the scorecard and the transcript."
+        ),
+    }
+
+
+def trigger_mart(cfg: Config, host: str, persona: str = "smoke_jordan", turns: int = 5,
+                 tier: str = "cold", keep_up: bool = False, ref: str = "main") -> dict[str, Any]:
+    """Kick off a MART run (drop, react, drop again) and return immediately.
+
+    Same shape as `trigger_coach`. The meter here is the mart itself: every turn
+    is a real drop with a product search behind it, so `turns` is the dial that
+    costs money, not the persona.
+    """
+    run_id = f"mart-{persona}-{uuid.uuid4().hex[:8]}"
+    log_path = f"/tmp/run_{run_id}.log"
+    keep_up_cmd = "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
+
+    drive = (
+        f"{cfg.remote_venv}/bin/python -m harness.mart_drive "
+        f"--persona {shlex.quote(persona)} --turns {int(turns)} --tier {shlex.quote(tier)}"
+    )
+    remote = (
+        f"{keep_up_cmd}"
+        f"cd {cfg.remote_repo} && "
+        f"git fetch origin {shlex.quote(ref)} >> {shlex.quote(log_path)} 2>&1 && "
+        f"git checkout -B {shlex.quote(ref)} origin/{shlex.quote(ref)} >> {shlex.quote(log_path)} 2>&1 && "
+        f"touch /tmp/.harness_last_activity && "
+        f"(setsid nohup bash -lc {shlex.quote(drive)} >> {shlex.quote(log_path)} 2>&1 &) && "
+        f"echo STARTED"
+    )
+    out = run_ssh(cfg, host, remote, timeout=120)
+    if "STARTED" not in out:
+        raise SSHError(f"unexpected mart trigger output: {out[:300]}")
+    return {
+        "run_id": run_id,
+        "kind": "mart",
+        "persona": persona,
+        "tier": tier,
+        "turns": int(turns),
+        "ref": ref,
+        "log_path": log_path,
+        "keep_up": keep_up,
+        "status": "started",
+        "note": (
+            "Detached. Every turn is a real drop (product search, and the taste judge "
+            f"when it runs). tail_run_log('{log_path}') for the scorecard."
+        ),
     }

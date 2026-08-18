@@ -9,38 +9,117 @@ The reason to move this off CC is not per-turn cost. It is that the build loop's
 whole value is volume and consistency: fifty personas walked through a coaching
 arc, each one the same person on Tuesday as on Friday. A tester who drifts in and
 out of character contaminates precisely the signal being graded.
+
+COLD vs WARM is the axis this loop exists to run both sides of. WARM seeds `owns`,
+so Eura starts already knowing the wardrobe. COLD seeds nothing — the closet stays
+private to the persona and she has to coach it out of him, which is the real
+product condition because there is no closet upload. The seeding side and the
+persona brief MUST agree, so `run_coach_loop` derives both from one flag.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .mcp_client import MCPClient
+from .mcp_client import MCPClient, MCPToolError
 from .persona_driver import PersonaDriver
 from .scenario import Persona
 
-__all__ = ["CoachRun", "CoachTurn", "EuraMCP", "SandboxMCP", "run_coach_loop"]
+__all__ = ["CoachRun", "CoachTurn", "EuraMCP", "SandboxMCP", "eura_text", "run_coach_loop", "seed_args"]
 
 
 class EuraMCP(MCPClient):
     """`eura-profile-injection` — the default, already the base class's target."""
 
     SERVER_MODULE = "eura_mcp.server"
+    USER_PREFIX = "test_"
 
 
 class SandboxMCP(MCPClient):
-    """`eura-sandbox` — the persistent loop. sandbox_coach wraps send_message."""
+    """`eura-sandbox` — the persistent loop. sandbox_coach wraps send_message.
+
+    Three things differ from the profile-injection server, and each one fails
+    QUIETLY rather than loudly if it is ignored:
+
+      1. `sandbox_coach` is ASYNC BY DEFAULT. With `wait="auto"` it returns
+         `{status:'building', job_id}` and the reply lands later via
+         `sandbox_coach_status`. A caller that treats that handle as the turn
+         finds no spoken line in it, records an empty reply, and then feeds ""
+         to the persona as if Eura had said nothing — a transcript that reads as
+         a mute stylist and is actually an unread job ticket. So we poll.
+         `wait="sync"` is NOT the fix: the server's own docstring says the first
+         turn's cold start can exceed the MCP's 4-minute ceiling, which is
+         precisely why the async path exists.
+      2. `sandbox_create` takes a NARROWER profile than `set_profile` — no
+         `colors`, no `sessions_summary`. Passing the full persona dict is a
+         schema error, so we filter, and we report what was dropped rather than
+         silently seeding a thinner user than the caller asked for.
+      3. `user_id` must start with `test_sim_`, not `test_`.
+    """
 
     SERVER_MODULE = "sandbox_mcp.server"
+    USER_PREFIX = "test_sim_"
+
+    #: sandbox_create's signature, minus user_id. Anything else is a schema error.
+    _CREATE_KEYS = ("persona_id", "blank", "taste_identity", "known_facts", "owns", "occasion")
+
+    #: Seconds between polls, and the ceiling before a turn is called lost. The
+    #: first turn pays controller + knowledge + embedding warm-up, and the server
+    #: warns that can exceed four minutes, so the ceiling is generous on purpose.
+    POLL_SECONDS = 3.0
+    POLL_TIMEOUT = 900.0
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.dropped_profile_keys: list[str] = []
 
     async def send_message(self, user_id: str, text: str, **kwargs: Any) -> dict:
-        return await self._call("sandbox_coach", {"user_id": user_id, "text": text, **kwargs})
+        first = await self._call("sandbox_coach", {"user_id": user_id, "text": text, **kwargs})
+        job_id = first.get("job_id")
+        if first.get("status") != "building" or not job_id:
+            return first  # a synchronous turn, or a shape we should not guess at
+        return await self._await_job(user_id, str(job_id))
+
+    async def _await_job(self, user_id: str, job_id: str) -> dict:
+        waited = 0.0
+        while waited < self.POLL_TIMEOUT:
+            await asyncio.sleep(self.POLL_SECONDS)
+            waited += self.POLL_SECONDS
+            job = await self._call("sandbox_coach_status", {"user_id": user_id, "job_id": job_id})
+            status = job.get("status")
+            if status == "complete":
+                return job
+            if status == "failed":
+                raise MCPToolError("sandbox_coach", str(job.get("error") or "job failed"), job)
+            # A stale id means the server restarted mid-run. Polling on would burn
+            # the whole timeout waiting for a job that no longer exists.
+            if status == "unknown":
+                raise MCPToolError("sandbox_coach", f"job {job_id} is unknown (server restarted?)", job)
+        raise MCPToolError("sandbox_coach", f"job {job_id} did not finish within {self.POLL_TIMEOUT:.0f}s")
 
     async def set_profile(self, user_id: str, persona: dict[str, Any]) -> dict:
-        return await self._call("sandbox_create", {"user_id": user_id, **persona})
+        args = {k: v for k, v in persona.items() if k in self._CREATE_KEYS}
+        self.dropped_profile_keys = sorted(k for k in persona if k not in self._CREATE_KEYS)
+        return await self._call("sandbox_create", {"user_id": user_id, **args})
+
+    async def reset(self, user_id: str) -> dict:
+        return await self._call("sandbox_reset", {"user_id": user_id})
+
+    async def end_session(self, user_id: str) -> dict:
+        """No-op: this server has no `end_session`, and does not need one.
+
+        The profile-injection server pools ONE controller per user, so a run must
+        evict the session or only the first of a batch ever distils. The sandbox
+        owns that lifecycle itself — `sandbox_coach` writes the transcript and
+        session memory, and distillation happens on its own terms. Calling the
+        eura tool here would raise on every sandbox run and leave a note that
+        reads like a failure, so the difference is stated rather than swallowed.
+        """
+        return {"skipped": "sandbox manages its own session lifecycle"}
 
 
 @dataclass
@@ -49,14 +128,25 @@ class CoachTurn:
     said: str = ""
     eura: str = ""
     error: str = ""
+    # The MCP already grades the build loop per turn (`build_loop`: proposed_items,
+    # named_specific, asked_gap, camera_invite, capability_leak). Keeping it means
+    # a run is scorable without a second model reading the transcript back — and
+    # scoring off the server's own signal beats re-deriving it from prose here.
+    build_loop: dict[str, Any] = field(default_factory=dict)
+    intent: str = ""
+    knowledge_fired: list[Any] = field(default_factory=list)
+    latency_ms: Any = None
 
 
 @dataclass
 class CoachRun:
     persona_id: str
     user_id: str
+    cold: bool = False
+    scenario: dict[str, Any] = field(default_factory=dict)
     turns: list[CoachTurn] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     def transcript(self) -> str:
         out = []
@@ -73,19 +163,23 @@ class CoachRun:
         return {
             "persona_id": self.persona_id,
             "user_id": self.user_id,
+            "closet": "cold" if self.cold else "warm",
+            "scenario": self.scenario,
             "turn_count": len(self.turns),
             "turns": [t.__dict__ for t in self.turns],
             "errors": self.errors,
+            "notes": self.notes,
         }
 
 
 def eura_text(result: Any) -> str:
     """Pull Eura's spoken line out of a send_message result.
 
-    Shapes differ across the two servers and have moved before, so this looks for
-    the line rather than assuming a path. Returning "" is honest — the loop then
-    records a turn with no reply instead of feeding the persona a stringified
-    dict as if Eura had said it.
+    `send_message` puts it at `response`, and `sandbox_coach_status` spreads that
+    same turn dict alongside a `status` — so both are covered by one path. This
+    still LOOKS for the line rather than hard-coding it, because the shape has
+    moved before. Returning "" is honest: the loop then records a turn with no
+    reply instead of feeding the persona a stringified dict as if Eura had spoken.
     """
     if isinstance(result, str):
         try:
@@ -107,6 +201,25 @@ def eura_text(result: Any) -> str:
     return ""
 
 
+def seed_args(persona: Persona, scenario: dict[str, Any] | None = None,
+              cold: bool = False) -> dict[str, Any]:
+    """The profile kwargs for this run — the COLD/WARM decision, made in one place.
+
+    COLD drops `owns` and nothing else. Taste identity, rejections and colours are
+    all things a user states in conversation, so a cold closet is not a blank user;
+    it is a user whose WARDROBE is unknown. Dropping the rest would be testing
+    onboarding, which already has its own harness.
+    """
+    args = persona.to_mcp_dict()
+    if cold:
+        args.pop("owns", None)
+    for key in ("in_play", "occasion"):
+        value = (scenario or {}).get(key)
+        if value:
+            args[key] = value
+    return args
+
+
 async def run_coach_loop(
     persona: Persona,
     driver: PersonaDriver,
@@ -115,23 +228,68 @@ async def run_coach_loop(
     turns: int = 6,
     seeds: list[str] | None = None,
     opener: str = "",
+    scenario: dict[str, Any] | None = None,
+    cold: bool = False,
+    reset_first: bool = True,
     out_path: Path | None = None,
 ) -> CoachRun:
     """Seed the persona, then let Qwen carry a conversation for N turns.
 
     `seeds` steer the arc without scripting it — each is passed as direction and
     Qwen phrases the turn itself. That matters beyond realism: the controller
-    caches on the transcript, so a literal repeated string would short-circuit
-    the pipeline and null the diagnostics.
+    caches on the transcript, so a repeated literal string would short-circuit the
+    pipeline and null the diagnostics.
+
+    `reset_first` defaults on because the controller is cached per user — a second
+    run against a live controller answers from the previous seed, and the
+    transcript reads like a stylist with a memory rather than a stale fixture.
     """
-    run = CoachRun(persona_id=persona.id, user_id=user_id)
+    scenario = scenario or {}
+    run = CoachRun(persona_id=persona.id, user_id=user_id, cold=cold, scenario=scenario)
     seeds = seeds or []
 
+    def _persist() -> CoachRun:
+        """Write the artifact on EVERY exit, including the aborted ones.
+
+        A run that stops at the prefix check or a failed seed is exactly the run
+        someone needs the record of, and the runner has already printed the
+        artifact directory by then — an empty one makes a real failure look like
+        a crash of the harness itself.
+        """
+        if out_path:
+            out_path.write_text(json.dumps(run.to_dict(), indent=2, default=str), encoding="utf-8")
+        return run
+
+    prefix = getattr(mcp, "USER_PREFIX", "test_")
+    if not user_id.startswith(prefix):
+        run.errors.append(f"user_id must start with {prefix!r} for {type(mcp).__name__}: {user_id!r}")
+        return _persist()
+
+    # The brief and the seed have to describe the same world. Catching the
+    # mismatch here beats reading a transcript wondering why she never asked
+    # about his closet — or why she asked about one she was handed.
+    if bool(getattr(driver, "closet_known", True)) == bool(cold):
+        run.notes.append(
+            f"driver/seed disagree: persona brief has closet_known="
+            f"{getattr(driver, 'closet_known', True)} but the run is "
+            f"{'COLD' if cold else 'WARM'}"
+        )
+
+    if reset_first:
+        try:
+            await mcp.reset(user_id)
+        except Exception as e:  # noqa: BLE001 — a fresh user has nothing to reset
+            run.notes.append(f"reset: {type(e).__name__}: {e}")
+
     try:
-        await mcp.set_profile(user_id, persona.to_mcp_dict())
+        await mcp.set_profile(user_id, seed_args(persona, scenario, cold=cold))
     except Exception as e:  # noqa: BLE001
         run.errors.append(f"set_profile: {type(e).__name__}: {e}")
-        return run
+        return _persist()
+
+    dropped = getattr(mcp, "dropped_profile_keys", None)
+    if dropped:
+        run.notes.append(f"server ignored profile keys: {', '.join(dropped)}")
 
     eura_said = ""
     for i in range(1, turns + 1):
@@ -151,12 +309,31 @@ async def run_coach_loop(
         try:
             result = await mcp.send_message(user_id, turn.said)
             turn.eura = eura_text(result)
+            if isinstance(result, dict):
+                bl = result.get("build_loop")
+                turn.build_loop = bl if isinstance(bl, dict) else {}
+                turn.intent = str(result.get("intent") or "")
+                fired = result.get("knowledge_fired")
+                turn.knowledge_fired = list(fired) if isinstance(fired, list) else []
+                turn.latency_ms = result.get("latency_ms")
+            if not turn.eura:
+                # Not fatal, but never silent: an empty reply is what an unread
+                # job handle looks like, and from the transcript alone it is
+                # indistinguishable from Eura genuinely saying nothing.
+                keys = ", ".join(sorted(result)[:8]) if isinstance(result, dict) else type(result).__name__
+                run.notes.append(f"turn {i}: no spoken line in the reply (keys: {keys})")
             eura_said = turn.eura
         except Exception as e:  # noqa: BLE001
             turn.error = f"eura: {type(e).__name__}: {e}"
             run.errors.append(f"turn {i}: {turn.error}")
         run.turns.append(turn)
 
-    if out_path:
-        out_path.write_text(json.dumps(run.to_dict(), indent=2, default=str), encoding="utf-8")
-    return run
+    # The pooled controller holds ONE fixed session_id and distill uses ON
+    # CONFLICT DO NOTHING, so without eviction only the first session of a batch
+    # ever distils. Same rule orchestrator.py encodes for scenario runs.
+    try:
+        await mcp.end_session(user_id)
+    except Exception as e:  # noqa: BLE001 — advisory; the transcript is already captured
+        run.notes.append(f"end_session: {type(e).__name__}: {e}")
+
+    return _persist()

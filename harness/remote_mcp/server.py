@@ -86,7 +86,15 @@ def stop_ec2(wait: bool = False) -> dict:
                     # only orchestrator_running would happily stop the box 40
                     # minutes into a 180-call audit.
                     if st.get("busy") or st.get("orchestrator_running") or st.get("audit_running"):
-                        kind = "pipeline audit" if st.get("audit_running") else "orchestrator run"
+                        kind = next(
+                            (label for flag, label in (
+                                ("audit_running", "pipeline audit"),
+                                ("coach_running", "coaching run"),
+                                ("mart_running", "mart run"),
+                                ("orchestrator_running", "orchestrator run"),
+                            ) if st.get(flag)),
+                            "harness run",
+                        )
                         return {
                             "error": f"refusing to stop: a {kind} is in flight",
                             "status": st,
@@ -310,6 +318,97 @@ def get_audit_report(date: str | None = None, format: str = "html") -> str | dic
         return drive_client.get_audit_report(name, fmt=format)
     except Exception as e:  # noqa: BLE001
         return f"ERROR: {type(e).__name__}: {e}"
+
+
+@mcp.tool()
+def run_coach(persona: str = "smoke_jordan", turns: int = 6, cold: bool = False,
+              server: str = "eura", keep_up: bool = False, ref: str = "main",
+              occasion: str = "") -> dict:
+    """Run the BUILD LOOP on EC2 — Qwen plays the user, Eura coaches, auto-starting the box.
+
+    Args:
+        persona: persona id under harness/personas/ (default smoke_jordan).
+        turns:   coaching turns. EVERY turn is a real controller call — this is the meter.
+        cold:    True seeds NO wardrobe, so she has to ask what he owns before she can
+                 substitute from it. That is the real product condition (there is no
+                 closet upload) and the only setting under which "did she ask?" means
+                 anything. False (WARM) seeds `owns` and is the easier, cheaper run.
+        server:  "eura" (eura-profile-injection, prod-shaped) or "sandbox" (durable loop).
+        occasion: overrides the seeded occasion.
+
+    Returns immediately with a run handle; the run is detached and outlives the SSH
+    session. Poll ec2_status(), then tail_run_log(log_path) for the scorecard —
+    which counts the MCP's own per-turn build_loop grading (proposed / named a piece /
+    asked the gap / capability leaks), not a second opinion of her prose.
+    """
+    try:
+        # Checked BEFORE the box is started, because the run is detached: an argument
+        # the driver rejects would otherwise boot an instance, report "started", and
+        # die on the box seconds later with the caller none the wiser. Inside the
+        # try so a non-numeric `turns` reports like every other failure here — this
+        # module's rule is that a harness door reports, never raises into the client.
+        if server not in ("eura", "sandbox"):
+            return {"error": f"server must be 'eura' or 'sandbox', got {server!r}"}
+        if int(turns) < 1:
+            return {"error": f"turns must be at least 1, got {turns}"}
+        cfg = _cfg()
+        # See run_scenario: `state == running` is NOT proof the box is usable.
+        boot = ec2_lifecycle.start(cfg, wait=True)
+        if not boot.get("ssh_ready"):
+            return {"error": "EC2 did not become ready in time", "boot": boot}
+        host = ec2_lifecycle.resolve_host(cfg)
+        # Qwen writes every user turn here, so unlike the pipeline audit this run
+        # genuinely depends on vLLM. Starting before it serves produces a detached
+        # failure that still writes a log.
+        vllm = ssh_runner.await_vllm(cfg, host)
+        if not vllm.get("vllm_serving"):
+            return {"error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — coaching run not started",
+                    "status": vllm, "boot": boot}
+        result = ssh_runner.trigger_coach(cfg, host, persona=persona, turns=turns, cold=cold,
+                                          server=server, keep_up=keep_up, ref=ref,
+                                          occasion=occasion)
+        if boot.get("action") == "started":
+            result["boot"] = boot
+            result["note"] = result.get("note", "") + " EC2 was started for this run; the first turn also pays model warm-up."
+        return result
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@mcp.tool()
+def run_mart(persona: str = "smoke_jordan", turns: int = 5, tier: str = "cold",
+             keep_up: bool = False, ref: str = "main") -> dict:
+    """Run the MART loop on EC2 — Qwen reacts to drop after drop, auto-starting the box.
+
+    Args:
+        persona: persona id under harness/personas/.
+        turns:   mart drops. EVERY drop is a real product search — this is the meter.
+        tier:    budget tier passed through to mart_surface.
+
+    The mart's contract is that a soft signal REPEATED becomes a hard avoid, so a
+    single drop cannot evaluate it; the scorecard reports whether a stated preference
+    reached the NEXT drop, against churn as the control. Detached — poll ec2_status(),
+    then tail_run_log(log_path).
+    """
+    try:
+        if int(turns) < 1:
+            return {"error": f"turns must be at least 1, got {turns}"}
+        cfg = _cfg()
+        boot = ec2_lifecycle.start(cfg, wait=True)
+        if not boot.get("ssh_ready"):
+            return {"error": "EC2 did not become ready in time", "boot": boot}
+        host = ec2_lifecycle.resolve_host(cfg)
+        vllm = ssh_runner.await_vllm(cfg, host)
+        if not vllm.get("vllm_serving"):
+            return {"error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — mart run not started",
+                    "status": vllm, "boot": boot}
+        result = ssh_runner.trigger_mart(cfg, host, persona=persona, turns=turns,
+                                         tier=tier, keep_up=keep_up, ref=ref)
+        if boot.get("action") == "started":
+            result["boot"] = boot
+        return result
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
 
 
 @mcp.tool()

@@ -110,11 +110,18 @@ class PersonaDriver:
     """Generates the user's next turn for whichever surface is asking."""
 
     def __init__(self, persona: Persona, client: VLLMClient | None = None,
-                 scenario: dict[str, Any] | None = None):
+                 scenario: dict[str, Any] | None = None, closet_known: bool = True):
         self.persona = persona
         self.client = client or VLLMClient()
         self.scenario = scenario or {}
-        self._system = build_persona_prompt(persona, self.scenario)
+        # COLD/WARM: whether Eura was seeded with `owns`. It has to reach the brief
+        # because the persona plays the two conditions differently — a cold user
+        # answers wardrobe questions, a warm one refers back to shared knowledge.
+        # The caller that seeds and the caller that briefs must agree, or the run
+        # measures nothing: a persona told to withhold a closet Eura already has
+        # produces a transcript where she looks like she forgot.
+        self.closet_known = closet_known
+        self._system = build_persona_prompt(persona, self.scenario, closet_known=closet_known)
         # Running history, in the shape orchestrator.py established: the persona's
         # own turns are `assistant`, and Eura's replies are `user` — from the
         # persona model's point of view Eura is the one talking TO it. Without

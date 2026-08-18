@@ -1,0 +1,231 @@
+"""What the box is actually told to run, and what counts as busy.
+
+Two failure modes are covered here, both of which are invisible until something
+expensive breaks:
+
+  * A trigger that builds the wrong remote command starts a detached process that
+    fails on the box and still writes a log, so the caller sees "started" and
+    finds out forty minutes later.
+  * A run kind that `run_status` does not know about reads as IDLE, and
+    `stop_ec2` will then happily power the box off mid-run. That has already
+    happened once — the audit was missing from the pgrep list for a whole release.
+
+Not run by CI — CI's pytest job is `working-directory: backend`. From the repo
+root:  python -m pytest harness/tests/ -v
+"""
+
+from __future__ import annotations
+
+import shlex
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+from harness.remote_mcp import ssh_runner  # noqa: E402
+from harness.remote_mcp.config import Config  # noqa: E402
+
+
+@pytest.fixture
+def cfg() -> Config:
+    # Every field, from the real frozen dataclass — a fixture that guesses the
+    # shape is the bug this whole file is here to stop.
+    return Config(
+        instance_id="i-test",
+        region="us-east-1",
+        ssh_key="/nowhere/key.cer",
+        ssh_user="ubuntu",
+        ssh_host="",
+        drive_folder_id=None,
+        remote_repo="/home/ubuntu/eura-repo",
+        remote_venv="/home/ubuntu/eura-venv",
+    )
+
+
+@pytest.fixture
+def captured(monkeypatch) -> list[str]:
+    """Record the remote command instead of running it."""
+    sent: list[str] = []
+
+    def _fake(cfg, host, remote_cmd, timeout=60):
+        sent.append(remote_cmd)
+        return "STARTED\n"
+
+    monkeypatch.setattr(ssh_runner, "run_ssh", _fake)
+    return sent
+
+
+def _argv(remote_cmd: str) -> list[str]:
+    """The argv the box will actually receive.
+
+    The driver call is `shlex.quote`d into a `bash -lc '<payload>'`, so asserting
+    on the raw remote string tests the quoting of the quoting. Unwrapping to argv
+    tests the thing that matters: what the program is invoked with.
+    """
+    tokens = shlex.split(remote_cmd)
+    return shlex.split(tokens[tokens.index("-lc") + 1])
+
+
+# --- what the box is told to run ------------------------------------------
+
+def test_a_coaching_run_is_detached_so_it_outlives_the_ssh_session(cfg, captured):
+    ssh_runner.trigger_coach(cfg, "1.2.3.4", persona="smoke_jordan", turns=4)
+    cmd = captured[0]
+    assert "setsid nohup" in cmd, "a run that dies with the SSH session is not a run"
+    assert cmd.endswith("echo STARTED")
+    argv = _argv(cmd)
+    assert argv[1:3] == ["-m", "harness.coach_drive"]
+    assert argv[argv.index("--persona") + 1] == "smoke_jordan"
+    assert argv[argv.index("--turns") + 1] == "4"
+
+
+def test_cold_reaches_the_command_line_and_the_run_id(cfg, captured):
+    """`--cold` is the difference between the real product test and the easy one;
+    a handle that does not say which ran makes two logs indistinguishable."""
+    warm = ssh_runner.trigger_coach(cfg, "1.2.3.4", cold=False)
+    cold = ssh_runner.trigger_coach(cfg, "1.2.3.4", cold=True)
+
+    assert "--cold" not in _argv(captured[0])
+    assert "--cold" in _argv(captured[1])
+    assert warm["closet"] == "warm" and cold["closet"] == "cold"
+    assert "warm" in warm["run_id"] and "cold" in cold["run_id"]
+
+
+def test_the_run_marks_the_box_active_so_the_watchdog_does_not_kill_it(cfg, captured):
+    """`auto_shutdown` powers the box off 15 minutes after the marker goes stale,
+    and only the triggers touch it — polling status does not."""
+    ssh_runner.trigger_coach(cfg, "1.2.3.4")
+    assert "touch /tmp/.harness_last_activity" in captured[0]
+
+
+def test_keep_up_is_cleared_unless_asked_for(cfg, captured):
+    """Leaving keep_up set means the box never self-stops and bills all night."""
+    ssh_runner.trigger_coach(cfg, "1.2.3.4", keep_up=False)
+    ssh_runner.trigger_coach(cfg, "1.2.3.4", keep_up=True)
+    assert "rm -f /tmp/.harness_keep_up" in captured[0]
+    assert "touch /tmp/.harness_keep_up" in captured[1]
+
+
+def test_a_branch_is_checked_out_rather_than_merged(cfg, captured):
+    """A harness that can only run `main` cannot test anything before it merges."""
+    ssh_runner.trigger_coach(cfg, "1.2.3.4", ref="feat/coach-loop-live")
+    cmd = captured[0]
+    ref = shlex.quote("feat/coach-loop-live")
+    assert f"git fetch origin {ref}" in cmd
+    assert f"git checkout -B {ref} origin/{ref}" in cmd
+    assert "git pull" not in cmd, "pull leaves the box on a merge of two refs"
+
+
+def test_an_occasion_with_a_space_survives_the_nested_quoting(cfg, captured):
+    """It is quoted twice — once into `bash -lc`, once by the shell reading that —
+    so a naive f-string here would split the occasion into three arguments."""
+    ssh_runner.trigger_coach(cfg, "1.2.3.4", occasion="first date, wine bar")
+    argv = _argv(captured[0])
+    assert argv[argv.index("--occasion") + 1] == "first date, wine bar"
+
+
+def test_a_mart_run_drives_the_mart_and_carries_its_tier(cfg, captured):
+    handle = ssh_runner.trigger_mart(cfg, "1.2.3.4", persona="smoke_jordan", turns=3, tier="warm")
+    argv = _argv(captured[0])
+    assert argv[1:3] == ["-m", "harness.mart_drive"]
+    assert argv[argv.index("--turns") + 1] == "3"
+    assert argv[argv.index("--tier") + 1] == "warm"
+    assert handle["kind"] == "mart"
+
+
+def test_a_trigger_that_does_not_confirm_raises(cfg, monkeypatch):
+    """No STARTED means nothing is running — returning a handle would be a lie."""
+    monkeypatch.setattr(ssh_runner, "run_ssh", lambda *a, **k: "bash: git: not found")
+    with pytest.raises(ssh_runner.SSHError):
+        ssh_runner.trigger_coach(cfg, "1.2.3.4")
+
+
+# --- what counts as busy ---------------------------------------------------
+
+def _status(monkeypatch, coach: int = 0, mart: int = 0, scenario: int = 0, audit: int = 0):
+    """Assemble a run_status probe output with the counts under test.
+
+    Built by joining the SAME separator the real probe uses, in the real order,
+    so a probe added in the middle rather than appended breaks this test — which
+    is exactly what re-points `uptime` at a process count.
+    """
+    parts = [str(scenario), str(audit), "up 3 minutes", "active",
+             "/tmp/run_x.log", "no_keep_up", "200", str(coach), str(mart)]
+    monkeypatch.setattr(ssh_runner, "run_ssh", lambda *a, **k: "\n---\n".join(parts))
+    return ssh_runner.run_status(None, "1.2.3.4")
+
+
+def test_a_coaching_run_makes_the_box_busy(monkeypatch):
+    st = _status(monkeypatch, coach=1)
+    assert st["coach_running"] is True
+    assert st["busy"] is True, "stop_ec2 would otherwise power off mid-run"
+
+
+def test_a_mart_run_makes_the_box_busy(monkeypatch):
+    st = _status(monkeypatch, mart=1)
+    assert st["mart_running"] is True and st["busy"] is True
+
+
+def test_an_idle_box_is_still_idle(monkeypatch):
+    st = _status(monkeypatch)
+    assert st["busy"] is False
+    assert st["coach_running"] is False and st["mart_running"] is False
+
+
+def test_the_appended_probes_did_not_shift_the_existing_fields(monkeypatch):
+    """The regression this guards: inserting a probe mid-list silently re-points
+    every field after it, so `uptime` becomes a pgrep count and vllm reads wrong."""
+    st = _status(monkeypatch, scenario=2, audit=1, coach=1, mart=1)
+    assert st["uptime"] == "up 3 minutes"
+    assert st["vllm"] == "active"
+    assert st["vllm_serving"] is True
+    assert st["latest_log"] == "/tmp/run_x.log"
+    assert st["keep_up"] is False
+    assert (st["orchestrator_procs"], st["audit_procs"]) == (2, 1)
+
+
+# --- the tools reject bad arguments before booting anything ----------------
+
+def test_a_bad_server_is_rejected_before_the_box_is_started():
+    """The run is detached, so an argument the driver rejects would otherwise
+    boot an instance, report "started", and die on the box seconds later."""
+    from harness.remote_mcp import server as srv
+
+    out = srv.run_coach(server="nope")
+    assert "error" in out and "eura" in out["error"]
+    assert "run_id" not in out
+
+
+@pytest.mark.parametrize("tool", ["run_coach", "run_mart"])
+def test_zero_turns_is_rejected_rather_than_starting_an_empty_run(tool):
+    from harness.remote_mcp import server as srv
+
+    out = getattr(srv, tool)(turns=0)
+    assert "error" in out and "at least 1" in out["error"]
+
+
+def test_a_box_running_older_code_does_not_crash_the_status_read(monkeypatch):
+    """The Windows MCP updates the moment Claude Desktop restarts; the box only
+    updates when a run git-pulls. So a status read against a box that predates
+    the coach/mart probes is a REAL state, not a hypothetical — and it must
+    degrade to "not running" rather than raising IndexError."""
+    old_probe = ["0", "1", "up 3 minutes", "active", "/tmp/audit-x.log", "no_keep_up", "200"]
+    monkeypatch.setattr(ssh_runner, "run_ssh", lambda *a, **k: "\n---\n".join(old_probe))
+    st = ssh_runner.run_status(None, "1.2.3.4")
+
+    assert st["coach_running"] is False and st["mart_running"] is False
+    assert st["audit_running"] is True
+    assert st["busy"] is True, "the audit it DOES know about must still protect the box"
+
+
+def test_a_non_numeric_turns_reports_rather_than_raising_into_the_client():
+    """`a harness door must report its failure, never raise into the client` —
+    the rule the whole MCP layer is built on, and easy to break with a bare
+    int() in front of the try."""
+    from harness.remote_mcp import server as srv
+
+    out = srv.run_coach(turns="six")
+    assert isinstance(out, dict) and "error" in out

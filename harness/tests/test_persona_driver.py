@@ -208,10 +208,30 @@ def test_an_empty_drop_is_recorded_not_improvised():
 
 
 class _FakeEura:
+    """The real client's surface, not a convenient subset.
+
+    `reset` and `end_session` are here because run_coach_loop calls them and the
+    real MCPClient has them. A fake missing a method the loop calls still passes
+    (the loop treats both as advisory), which is precisely how a fixture drifts
+    away from the object it stands in for.
+    """
+
+    USER_PREFIX = "test_"
+
     def __init__(self, *replies):
         self._replies = list(replies)
         self.sent: list[str] = []
         self.profiled = False
+        self.was_reset = False
+        self.session_ended = False
+
+    async def reset(self, user_id):
+        self.was_reset = True
+        return {"ok": True}
+
+    async def end_session(self, user_id):
+        self.session_ended = True
+        return {"ok": True}
 
     async def set_profile(self, user_id, persona):
         self.profiled = True
@@ -227,7 +247,7 @@ def test_coach_loop_alternates_and_records_a_transcript():
 
     eura = _FakeEura("Where are you headed?", "Then lose the sneakers.")
     driver, _ = _driver("Got a wedding Saturday.", "Just these boots.")
-    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "u1", turns=2))
+    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "test_u1", turns=2))
 
     assert eura.profiled
     assert eura.sent == ["Got a wedding Saturday.", "Just these boots."]
@@ -240,7 +260,7 @@ def test_an_opener_skips_the_model_on_turn_one():
 
     eura = _FakeEura("Sure.")
     driver, fake = _driver()
-    asyncio.run(run_coach_loop(_persona(), driver, eura, "u1", turns=1,
+    asyncio.run(run_coach_loop(_persona(), driver, eura, "test_u1", turns=1,
                                opener="How does this look?"))
     assert eura.sent == ["How does this look?"]
     assert fake.prompts == []
@@ -255,7 +275,7 @@ def test_a_dead_persona_stops_the_run_rather_than_faking_a_turn():
 
     eura = _FakeEura("hi")
     run = asyncio.run(run_coach_loop(_persona(), PersonaDriver(_persona(), client=_Dead()),
-                                     eura, "u1", turns=3))
+                                     eura, "test_u1", turns=3))
     assert eura.sent == [], "nothing may be sent when the user's turn does not exist"
     assert any("vLLM down" in e for e in run.errors)
     assert len(run.turns) == 1
@@ -273,14 +293,15 @@ def test_a_failed_eura_turn_does_not_end_the_run():
 
     eura = _Flaky()
     driver, _ = _driver("one", "two")
-    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "u1", turns=2))
+    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "test_u1", turns=2))
     assert len(run.turns) == 2
     assert run.turns[1].eura == "recovered"
 
 
 def test_run_serialises_for_a_scorecard():
     r = CoachRun(persona_id="p", user_id="u")
-    assert set(r.to_dict()) == {"persona_id", "user_id", "turn_count", "turns", "errors"}
+    assert set(r.to_dict()) == {"persona_id", "user_id", "closet", "scenario",
+                                "turn_count", "turns", "errors", "notes"}
 
 
 @pytest.mark.parametrize("sig", ["more", "less", "save", "skip"])

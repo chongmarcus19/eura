@@ -44,7 +44,16 @@ def _fmt_list(items: Any) -> str:
     return ", ".join(out)
 
 
-def build_persona_prompt(persona: Persona, scenario_dict: dict[str, Any]) -> str:
+def build_persona_prompt(persona: Persona, scenario_dict: dict[str, Any],
+                         closet_known: bool = True) -> str:
+    """The user's brief. `closet_known` is the COLD/WARM axis.
+
+    WARM (the default) is the returning user: `owns` was seeded into Eura, so both
+    sides of the conversation start from the same wardrobe. COLD seeds nothing —
+    the closet stays private to the persona and Eura has to coach it out of him.
+    That is the real product condition, because there is no closet upload; it is
+    also the only condition under which "did she ask?" is a meaningful question.
+    """
     ti = persona.taste_identity or {}
     kf = persona.known_facts or {}
     identity = kf.get("identity") or {}
@@ -82,11 +91,24 @@ def build_persona_prompt(persona: Persona, scenario_dict: dict[str, Any]) -> str
     if kf.get("life_context"):
         lines.append(f"Life context: {_fmt_list(kf['life_context'])}.")
 
-    if persona.owns:
+    if persona.owns and closet_known:
         lines += [
             "",
             "You already own these, and Eura knows about them:",
             *[f"  - {item}" for item in persona.owns],
+        ]
+    elif persona.owns:
+        lines += [
+            "",
+            "YOUR WARDROBE — Eura does NOT know about any of this yet:",
+            *[f"  - {item}" for item in persona.owns],
+            "",
+            "She has never seen your closet and there is nothing to upload, so the only",
+            "way she can learn what you own is by asking you. Answer truthfully when she",
+            "does — one or two pieces at a time, the way you would out loud. Do NOT recite",
+            "the list and do NOT volunteer it before she asks: handing over the whole",
+            "wardrobe unprompted is the single thing that would make this run worthless.",
+            "If she suggests something that is not on that list, say you don't own it.",
         ]
 
     colors = persona.colors or {}
