@@ -27,7 +27,39 @@ from .mcp_client import MCPClient
 from .persona_driver import PersonaDriver, Reaction
 from .scenario import Persona
 
-__all__ = ["MartMCP", "MartRun", "MartTurn", "run_mart_loop"]
+__all__ = ["MartMCP", "MartRun", "MartTurn", "mart_profile", "run_mart_loop"]
+
+
+def mart_profile(persona: Persona, tier: str = "cold") -> dict[str, Any]:
+    """Translate a harness Persona into the struct mart_surface expects.
+
+    The two are NOT the same shape and assuming they were is what made the first
+    live run fail three turns with `'dict' object has no attribute 'lower'`:
+    `Persona.to_mcp_dict()` is built for eura_mcp's set_profile, where
+    taste_identity is a DICT of practical/aspirational/emotional. The mart's
+    persona (services/mart/harness/personas.py) declares it as a STRING, because
+    the need generator reads it as prose.
+
+    So this flattens the identity to a sentence, lifts preferences and rejections
+    out of known_facts where the mart expects them top-level, and supplies the
+    gender the mart needs and the harness Persona has nowhere to put.
+
+    A translation, not a change to either side: both shapes are load-bearing for
+    their own surface, and making one imitate the other would break the surface
+    that already works.
+    """
+    ti = persona.taste_identity or {}
+    kf = persona.known_facts or {}
+    identity = " / ".join(
+        str(ti[k]) for k in ("practical", "aspirational", "emotional") if ti.get(k)
+    ) or str(ti.get("synthesized_anchor") or "")
+    return {
+        "gender": (kf.get("identity") or {}).get("gender") or persona.character_notes.get("gender") or "men",
+        "taste_identity": identity,
+        "preferences": list(kf.get("preferences") or []),
+        "rejections": list(kf.get("rejections") or []),
+        "owns": list(persona.owns or []),
+    }
 
 
 class MartMCP(MCPClient):
@@ -130,12 +162,12 @@ async def run_mart_loop(
         turn = MartTurn(n=i)
         try:
             if i == 1:
-                result = await mcp.surface(profile=persona.to_mcp_dict(), tier=tier, reset=True)
+                result = await mcp.surface(profile=mart_profile(persona, tier), tier=tier, reset=True)
             else:
                 prev = run.turns[-1]
                 reaction = Reaction(**prev.reaction) if prev.reaction else None
                 kwargs = reaction.as_kwargs() if reaction else {"feedback": ""}
-                result = await mcp.surface(profile=persona.to_mcp_dict(), tier=tier, **kwargs)
+                result = await mcp.surface(profile=mart_profile(persona, tier), tier=tier, **kwargs)
         except Exception as e:  # noqa: BLE001 — one bad drop must not end the run
             turn.error = f"{type(e).__name__}: {e}"
             run.errors.append(f"turn {i}: {turn.error}")

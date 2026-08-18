@@ -202,3 +202,60 @@ def test_it_accepts_a_martrun_object_not_just_a_dict():
         MartTurn(n=2, cards=[TEE]),
     ]
     assert score_mart_run(run).asks[0].honoured is True
+
+
+# --- the profile seam ----------------------------------------------------
+#
+# The first live run failed three turns with "'dict' object has no attribute
+# 'lower'". Persona.to_mcp_dict() is eura_mcp's shape, where taste_identity is a
+# DICT; the mart declares it as a STRING because its need generator reads prose.
+# Assuming one struct served both surfaces is what broke it.
+
+def test_mart_profile_flattens_taste_identity_to_a_string():
+    from harness.mart_loop import mart_profile
+    from harness.scenario import Persona
+
+    p = Persona(
+        id="test_cal",
+        taste_identity={"practical": "workwear", "aspirational": "rugged",
+                        "emotional": "grounded"},
+        known_facts={"preferences": ["earth tones"], "rejections": ["logos"],
+                     "identity": {"gender": "men"}},
+        owns=["olive chore coat"],
+    )
+    prof = mart_profile(p)
+    assert isinstance(prof["taste_identity"], str), "the mart calls .lower() on this"
+    assert "workwear" in prof["taste_identity"]
+    assert prof["preferences"] == ["earth tones"]
+    assert prof["rejections"] == ["logos"]
+    assert prof["owns"] == ["olive chore coat"]
+    assert prof["gender"] == "men"
+
+
+def test_mart_profile_never_emits_the_eura_mcp_keys():
+    """Sending known_facts/colors to the mart is what a copied struct would do."""
+    from harness.mart_loop import mart_profile
+    from harness.scenario import Persona
+
+    prof = mart_profile(Persona(id="p", taste_identity={"practical": "x"},
+                                known_facts={"identity": {}}, colors={"analysis": {}}))
+    assert "known_facts" not in prof and "colors" not in prof
+
+
+def test_mart_profile_falls_back_to_the_anchor_when_parts_are_absent():
+    from harness.mart_loop import mart_profile
+    from harness.scenario import Persona
+
+    prof = mart_profile(Persona(id="p", taste_identity={"synthesized_anchor": "quiet and durable"}))
+    assert prof["taste_identity"] == "quiet and durable"
+
+
+def test_mart_profile_is_all_strings_and_lists():
+    """Any nested dict here is another .lower() waiting to happen."""
+    from harness.mart_loop import mart_profile
+    from harness.scenario import Persona
+
+    prof = mart_profile(Persona(id="p", taste_identity={"practical": "x"},
+                                known_facts={"preferences": ["a"]}, owns=["b"]))
+    for k, v in prof.items():
+        assert isinstance(v, (str, list)), f"{k} is {type(v).__name__}"
