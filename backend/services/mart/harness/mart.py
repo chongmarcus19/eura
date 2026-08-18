@@ -258,6 +258,14 @@ class Feedback:
     # channel is purely extra. Empty when the magnitude classifier is off, and `apply_feedback`
     # then falls back to the soft tier for every term.
     weights: dict[str, float] = field(default_factory=dict)
+    # M1 (board id 5 decision (a), option B) — terms that POINTED at something in the drop
+    # ("this brand", "the first one") instead of naming a taste. `[{"term": ..., "kind": ...}]`.
+    #
+    # ITS OWN BUCKET, for the same reason `adjacent` has one: a reference is a QUESTION, not a
+    # preference. It must never reach `toward`/`away` — that is board #6 P1, where a raw card
+    # string became a taste direction the generator was asked to steer by — and it must not be
+    # silently deleted either, which is what produced the dead-end reply this closes.
+    references: list[dict[str, str]] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -801,6 +809,73 @@ def _is_contentless(term: str) -> bool:
     return all(t in _CONTENTLESS_LEAD or t in _WRAPPER_TAIL for t in tokens)
 
 
+# M1 (board id 5 decision (a), option B). THE POINTING WORDS — what separates a REFERENCE from
+# filler once `_is_contentless` has said the term carries no taste content of its own.
+#
+# The distinction this draws did not exist before, and its absence was a measured bug. MEASURED,
+# live gpt-4o-mini over 15 realistic messages: "stop showing me this brand" produced
+# `away: [{"term": "this brand", "strength": "eliminate"}]` — the classifier working perfectly,
+# catching the direction AND the strongest magnitude in the vocabulary — and `_drop_contentless`
+# then deleted it, because "this" is a determiner and "brand" is a filler noun. Zero writes, and
+# the user was told "I can't handle a request like that just yet."
+#
+# THE USER NAMED SOMETHING. They pointed at it instead of spelling it out, which is what a person
+# does in a box that sits directly under the thing they are looking at. Deleting the pointer and
+# deleting a genuine "show me things" are not the same act, and answering them the same way is
+# what made a working classifier look broken.
+_DEICTIC_POINTERS: frozenset[str] = frozenset({"this", "that", "these", "those", "it", "them"})
+
+# Ordinals reach the same place by a different road: "the first one" is NOT contentless (`first`
+# is in neither set), so it survived the guard and landed in bucket four — "I've noted the first
+# one, though that isn't something I can act on yet." Honest, and still a dead end for a message
+# that pointed at a specific card. Measured in the same sweep.
+_DEICTIC_ORDINALS: frozenset[str] = frozenset({"first", "second", "third", "last", "top", "bottom", "next", "previous"})
+
+
+def _is_reference(term: str) -> bool:
+    """True when `term` POINTS at something in the drop rather than naming a taste.
+
+    The test is deliberately narrow: every token must already be content-free (a determiner, a
+    filler noun, or an ordinal), AND at least one of them must be a pointer or an ordinal. Both
+    halves are load-bearing.
+
+    THE FIRST HALF is what keeps a real term safe. `_CONTENTLESS_LEAD`'s own docstring records
+    why: an earlier version of the emptiness test reused `rejection_lexicon._canon`, which strips
+    INTENSIFIERS, so "loud", "big" and "excessive" all canonicalised to '' — and a user rejecting
+    "loud" would have been deleted in silence. Requiring every token to be content-free means a
+    term carrying any real word ("this loud print") is never treated as a bare pointer.
+
+    THE SECOND HALF is what keeps filler filler. "show me things" and "show me something" must
+    still be dropped without comment — nothing was named, so there is nothing to ask about. Only
+    a term that actually points earns a question.
+
+        'this brand'    -> True         'things'    -> False (filler, still dropped)
+        'this vibe'     -> True         'something' -> False (filler, still dropped)
+        'the first one' -> True         'loud'      -> False (a real term, always kept)
+        'that stuff'    -> True         'this loud print' -> False (carries a real word)
+    """
+    from services.fashion.rejection_lexicon import _WRAPPER_TAIL, _norm
+
+    tokens = re.findall(r"[a-z0-9]+", _norm(term))
+    if not tokens:
+        return False
+    allowed = all(t in _CONTENTLESS_LEAD or t in _WRAPPER_TAIL or t in _DEICTIC_ORDINALS for t in tokens)
+    return allowed and any(t in _DEICTIC_POINTERS or t in _DEICTIC_ORDINALS for t in tokens)
+
+
+# What a reference was pointing AT, when the noun says so. Only used to pick which question to
+# ask — a wrong guess costs a slightly-off question, never a ledger write.
+_BRAND_REFERENT: frozenset[str] = frozenset({"brand", "brands", "label", "labels", "maker"})
+
+
+def _reference_kind(term: str) -> str:
+    """ "brand" when the reference names a brand ("this brand"), else "item"."""
+    from services.fashion.rejection_lexicon import _norm
+
+    tokens = re.findall(r"[a-z0-9]+", _norm(term))
+    return "brand" if any(t in _BRAND_REFERENT for t in tokens) else "item"
+
+
 async def classify_feedback(
     message: str, *, feed: dict[str, Any] | None = None, completer: Completer | None = None
 ) -> Feedback:
@@ -817,16 +892,48 @@ async def classify_feedback(
         return Feedback(raw={"unparsed": str(obj)[:200]})
     adjacent = _as_adjacency(obj.get("adjacent_to"))
     budget = _as_budget(obj.get("budget"))
+    # M1 — SPLIT THE REFERENCES OUT FIRST, across every direction bucket, before the guards run.
+    # A reference is dropped from the term lists exactly as before (it must never reach the
+    # ledger), but it is now CARRIED rather than discarded, so the reply can ask which one.
+    references: list[dict[str, str]] = []
+    seen_refs: set[str] = set()
+    for bucket in ("toward", "away", "target_negative"):
+        for term in _as_list(obj.get(bucket)):
+            if _is_reference(term) and term.lower() not in seen_refs:
+                seen_refs.add(term.lower())
+                references.append({"term": term, "kind": _reference_kind(term), "direction": bucket})
+    if references:
+        logger.info(
+            "mart: %d unresolved reference(s) in the parse: %s", len(references), [r["term"] for r in references]
+        )
+
+    def _terms(bucket: str) -> list[str]:
+        return [t for t in _as_list(obj.get(bucket)) if not _is_reference(t)]
+
+    toward = _drop_adjacency_seeds(_drop_contentless(_terms("toward")), adjacent)
+    away = _drop_price_phrases(_drop_contentless(_terms("away")))
+    target_negative = _drop_price_phrases(_drop_contentless(_terms("target_negative")))
     return Feedback(
-        toward=_drop_adjacency_seeds(_drop_contentless(_as_list(obj.get("toward"))), adjacent),
-        away=_drop_price_phrases(_drop_contentless(_as_list(obj.get("away")))),
-        target_negative=_drop_price_phrases(_drop_contentless(_as_list(obj.get("target_negative")))),
+        toward=toward,
+        away=away,
+        target_negative=target_negative,
         adjacent=adjacent,
         budget=budget,
+        references=references,
         # Parsed unconditionally, not behind the flag. With the legacy prompt every entry is a bare
         # string, so this yields the soft tier for every term — which is exactly what the flag-off
         # path wants anyway, and it means the two paths differ ONLY in what the model was asked.
-        weights={**_as_weighted(obj.get("toward"), 1.0), **_as_weighted(obj.get("away"), -1.0)},
+        #
+        # FILTERED TO THE SURVIVORS (board id 5, riding with M1). This read the RAW obj, so a term
+        # the guards had just deleted still left its magnitude behind — measured: "stop showing me
+        # this brand" produced an empty `away` and `weights == {"this brand": -10.0}`. Harmless
+        # today only because every consumer looks a weight up BY a term in `toward`/`away`, which
+        # is a guarantee about the callers rather than about the data. One filter closes it.
+        weights={
+            k: v
+            for k, v in {**_as_weighted(obj.get("toward"), 1.0), **_as_weighted(obj.get("away"), -1.0)}.items()
+            if k in set(toward) | set(away) | set(target_negative)
+        },
         raw=obj,
     )
 
@@ -918,6 +1025,37 @@ def _routed_phrase(term: str, route: dict[str, Any] | None) -> str:
     return term
 
 
+# M1 — DRAFT COPY, PENDING VOICE SIGN-OFF, batched with the other three draft-copy items
+# (5B reasoning lines, 5C accessory/camera lines, `_ADJACENCY_PHRASING`) per board id 5 (d).
+# The MECHANISM is settled; the wording is Marcus's.
+#
+# The question names the drop's brands only when the reference was brand-shaped. For anything
+# else it points at the affordance that CAN carry a reference — the card itself — because the
+# feedback box has no card context and pretending otherwise is how "this brand" became a taste
+# term in the first place.
+_REFERENCE_QUESTION_BRAND = "Which brand do you mean — {names}?"
+_REFERENCE_QUESTION_ITEM = "Which one do you mean? Tap the piece itself and I'll take it from there."
+# How many brands to offer before the question stops being a question. A drop carries 8-10 cards.
+_REFERENCE_BRAND_CAP = 4
+
+
+def _reference_question(references: list[dict[str, str]], feed_brands: list[str] | None) -> str:
+    """The clarifying question for a reference that could not be resolved — M1, option B.
+
+    ASKS RATHER THAN GUESSES. The alternative considered and rejected was resolving "this brand"
+    to whichever brand the drop shows most, which invents a target the user never named — the
+    board #6 P1 failure with an extra step of inference in front of it.
+
+    One question, however many references: two pointers in one message are one confusion, and
+    two questions in a row read as an interrogation."""
+    if not references:
+        return ""
+    names = [b for b in (feed_brands or []) if b][:_REFERENCE_BRAND_CAP]
+    if any(r.get("kind") == "brand" for r in references) and names:
+        return _REFERENCE_QUESTION_BRAND.format(names=_join(names))
+    return _REFERENCE_QUESTION_ITEM
+
+
 def _feedback_reply(
     toward: list[str],
     away: list[str],
@@ -926,6 +1064,8 @@ def _feedback_reply(
     adjacency: list[dict[str, Any]] | None = None,
     budget: list[dict[str, Any]] | None = None,
     routes: dict[str, dict[str, Any]] | None = None,
+    references: list[dict[str, str]] | None = None,
+    feed_brands: list[str] | None = None,
 ) -> str:
     """The utility-voice acknowledgement for typed feedback.
 
@@ -1127,6 +1267,15 @@ def _feedback_reply(
         # Distinct from bucket four, which is the honest MISS — a term the user named that reached
         # no channel. That has its own ratified copy above and the two are disjoint by construction:
         # bucket four requires a term, this branch requires none.
+        # M1 — A REFERENCE IS NOT A ZERO-WRITE. Bucket five's copy exists to say that NOTHING was
+        # taken, and it is right whenever that is true. It stopped being true for a pointed
+        # message: the user named something, we simply could not tell which one, and the answer to
+        # "which one" is a question rather than an apology. Measured over 15 realistic messages,
+        # 3 of the 6 bucket-five cases were pointers.
+        if not (tail or adjacency_bits or budget_bits) and (
+            question := _reference_question(references or [], feed_brands)
+        ):
+            return question
         lead = "Got it." if (tail or adjacency_bits or budget_bits) else "I can't handle a request like that just yet."
     return " ".join(
         [
@@ -3201,7 +3350,13 @@ class Mart:
         # guard armed after it would miss the exact retry it exists to catch.
         self._last_feedback = message
         reply = _feedback_reply(
-            fb.toward, fb.away + fb.target_negative, resolution, adjacency=adjacency, budget=fb.budget
+            fb.toward,
+            fb.away + fb.target_negative,
+            resolution,
+            adjacency=adjacency,
+            budget=fb.budget,
+            references=fb.references,
+            feed_brands=_feed_brands(self.feed),
         )
         return await self._commit_turn(
             {"turn": self.turn, "kind": "feedback", "message": message, "reply": reply}, regen_now=regen_now
