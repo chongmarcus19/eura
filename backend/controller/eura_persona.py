@@ -755,6 +755,13 @@ _WEATHER_LAYER_16_1_DEEP_COLD = (  # below 45°F
 # Pass 18 disagreement_register directive (read-only eura_coaching_system.py), which
 # under-fires (~30%). Fires only when the user declines a suggestion; accept, hold the
 # opinion in ONE clause, then pivot — never re-push the declined item.
+# _OPINION_HOLD_22_SENTINEL is the SINGLE SOURCE OF TRUTH for the block's opening, on the same
+# discipline as _COVERAGE_GAP_SENTINEL and _MEMORY_FEWSHOT_SENTINEL above: the diagnostic references
+# it off this module rather than re-typing the text, so a reword cannot silently flip the check to
+# False. Phase 2 asserts on it (board #29 item 2) — Pass 22 is the entire behavioural delta of
+# f6288dc3, and before this there was no way to tell "it fired and she ignored it" from "it never
+# fired at all".
+_OPINION_HOLD_22_SENTINEL = "OPINION HOLD: They just declined your suggestion"
 _OPINION_HOLD_22 = (
     "OPINION HOLD: They just declined your suggestion. Accept their choice and do NOT "
     "re-push. But in ONE clause, state why your original pick was stronger before moving "
@@ -1123,6 +1130,9 @@ def get_system_prompt(
                 # was computed for. Enough to tell "wrong arm" from "right arm, wrong read".
                 "disposition": ((_cc_cap.get("verdict") or {}).get("derived") or {}).get("disposition"),
                 "verdict_frame_hash": _cc_cap.get("verdict_frame_hash"),
+                # Pass 22 (f6288dc3). An INJECTION-side signal, not an output one: it says she was
+                # TOLD to hold the opinion, which is the half a transcript cannot show.
+                "opinion_hold": _OPINION_HOLD_22_SENTINEL in prompt,
             }
         except Exception:
             pass  # instrumentation must never break prompt assembly

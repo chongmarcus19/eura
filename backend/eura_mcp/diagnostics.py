@@ -238,6 +238,7 @@ def prompt_snapshot() -> dict:
         "verdict_active": False,
         "verdict_disposition": None,
         "verdict_frame_hash": None,
+        "prompt_has_opinion_hold": False,
         # The USER message of the last coaching call. FOLLOW_UP_RULE / CHOOSE_RULE / LEAD_RULE are
         # injected there, not into the system prompt, and they outrank every system-prompt tail —
         # so a run that reads only the system prompt is blind to what most constrained the reply.
@@ -319,6 +320,10 @@ def prompt_snapshot() -> dict:
             "verdict_active": bool(cap.get("verdict_active")),
             "verdict_disposition": cap.get("disposition"),
             "verdict_frame_hash": cap.get("verdict_frame_hash"),
+            # Pass 22 — did the opinion hold reach the model this turn? Injection-side, so a fixture
+            # can tell "she was told and ignored it" from "the gate never fired", the same way
+            # memory_fewshot and coverage_hedge do for their blocks.
+            "prompt_has_opinion_hold": bool(cap.get("opinion_hold")),
             **_user_msg_signals(),
         }
     except Exception:

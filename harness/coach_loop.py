@@ -162,6 +162,10 @@ REASONED_TURN_FIELDS: tuple[str, ...] = (
     "user_msg_has_followup_rule",
     "user_msg_has_choose_rule",
     "user_msg_has_lead_rule",
+    # Pass 22, injection-side (board #29 item 2). The whole behavioural delta of f6288dc3, and the
+    # one field that separates "she was told to hold the opinion and did not" from "the gate never
+    # fired" — a distinction a transcript cannot make.
+    "prompt_has_opinion_hold",
 )
 
 

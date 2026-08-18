@@ -615,6 +615,8 @@ async def send_message(
         "verdict_active": prompt_diag.get("verdict_active"),
         "verdict_disposition": prompt_diag.get("verdict_disposition"),
         "verdict_frame_hash": prompt_diag.get("verdict_frame_hash"),
+        # Pass 22 (f6288dc3), injection-side. Phase 2's B1 assertion reads this.
+        "prompt_has_opinion_hold": prompt_diag.get("prompt_has_opinion_hold"),
         # The USER message of this turn's coaching call. FOLLOW_UP_RULE / CHOOSE_RULE / LEAD_RULE are
         # injected there rather than into the system prompt, and they outrank every system-prompt
         # tail — a turn read only through the prompt_* fields above is blind to what most constrained
