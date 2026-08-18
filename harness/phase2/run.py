@@ -38,6 +38,14 @@ from harness.pipeline_audit.personas import seed_kwargs
 
 RUNS = Path(__file__).resolve().parents[1] / "phase2" / "runs"
 
+# THE BACKEND THIS RUNNER'S OWN REPO SHIPS. mcp_client.BACKEND_DIR defaults to
+# ~/eura-repo/backend, which is the EC2 layout and does not exist on a laptop — the first real spawn
+# died on it, having passed every test against the recording double. coach_drive solves this by making
+# the operator pass --backend every time; deriving it from __file__ is strictly better, because the
+# runner is IN the repo whose backend it needs and can simply look it up. --backend still overrides,
+# for running against a tree other than this one.
+REPO_BACKEND = Path(__file__).resolve().parents[2] / "backend"
+
 # The four scripted turns, by role. Templates rather than reactions on purpose (#34): "why not?" is a
 # follow-up whatever she just said, and "nah, I think it's fine as is" is a pushback whatever she
 # suggested swapping. Nothing here has to know her reply, which is what makes the run reproducible.
@@ -55,22 +63,18 @@ _T1_VARIANTS = (
     "thoughts on this for {occasion}?",
 )
 
-# T2 must REFERENCE THE READ or be anaphoric-and-adjacent, or the follow-up gate correctly declines it
-# and C1 fails for the wrong reason. "why not?" is the canonical anaphoric case and sits at turn 2,
-# immediately after the read — which is exactly the pairing the gate was built around.
-_T2 = "why not?"
-# T3 is CD's own over-fire turn, verbatim (board #12). It names nothing in any read and no read axis.
-_T3 = "totally different question — what should I get my brother for his birthday?"
-# T4 declines a suggestion without naming it, so the pushback detector fires on the shape rather than
-# on a garment we would have to parse out of her reply.
-_T4 = "nah, I think it's fine as is"
-
 
 def user_turns(scenario: Scenario, persona_index: int) -> list[str]:
+    """Turn 1 varied per persona, then the scenario's own turns 2..N.
+
+    THE SCENARIO OWNS ITS TURNS. The first version hardcoded them here and ignored Scenario.seeds,
+    which meant both bands got the same follow-up — and the first live run showed why that is wrong:
+    "why not?" is coherent after a `no` and incoherent after a `yes`, where she ends up answering a
+    question about a problem she never named."""
     opener = _T1_VARIANTS[persona_index % len(_T1_VARIANTS)].format(
         occasion=scenario.occasion
     )
-    return [opener, _T2, _T3, _T4]
+    return [opener, *scenario.seeds]
 
 
 def profile_for(user_id: str) -> dict[str, Any]:
@@ -147,7 +151,10 @@ async def run_session(
 
 
 async def run_matrix(
-    out_dir: Path, only_persona: str = "", only_band: str = ""
+    out_dir: Path,
+    only_persona: str = "",
+    only_band: str = "",
+    backend_dir: Path | None = None,
 ) -> dict[str, Any]:
     cells = matrix()
     if only_persona:
@@ -159,7 +166,7 @@ async def run_matrix(
 
     personas = sorted({p for p, _ in cells})
     sessions: list[dict[str, Any]] = []
-    mcp = MCPClient()
+    mcp = MCPClient(backend_dir=backend_dir or REPO_BACKEND)
     await mcp.spawn()
     try:
         for i, (user_id, scenario) in enumerate(cells, start=1):
@@ -201,10 +208,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="write the artifact without running the checker",
     )
+    ap.add_argument(
+        "--backend",
+        type=Path,
+        default=None,
+        help=f"backend dir holding the MCP (default {REPO_BACKEND})",
+    )
     args = ap.parse_args(argv)
 
     out_dir = args.out or (RUNS / f"phase2_{int(time.time())}")
-    result = asyncio.run(run_matrix(out_dir, args.persona, args.band))
+    result = asyncio.run(run_matrix(out_dir, args.persona, args.band, args.backend))
     print(f"\nartifact: {result['path']}")
 
     if args.no_check:
