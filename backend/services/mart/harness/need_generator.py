@@ -912,6 +912,50 @@ def _adjacency_directive(profile: dict[str, Any]) -> str:
     )
 
 
+# How many events to name at once. Past this the drop stops being a drop and becomes an errand
+# list, and the per-category cap means it could not serve them all anyway.
+_OCCASION_MAX = 2
+
+
+def _occasion_directive(profile: dict[str, Any]) -> str:
+    """The EVENT line — board id 5/18, the last of the measured bucket-five classes.
+
+    OBSERVED and quoted in `_feedback_reply`'s bucket-five comment: "I've got a wedding in
+    September, show me things for that" produced an empty toward, no mechanism existed to carry it,
+    the feed was unchanged in register, and the drop that followed contained a flannel plaid shirt,
+    a wax bucket hat and two blank crewnecks. Nothing was wrong with any step; there was no step.
+
+    ONE OR TWO SLOTS, NOT THE DROP. An occasion is a reason to propose something specific, not a
+    reason to abandon the rest of a curated feed — the user still wants his drop, with a wedding
+    answer in it. This says so explicitly, because a model handed an event will happily theme
+    everything around it.
+
+    NEVER A TASTE. The line names the event and asks for pieces for it; it does not say he LIKES
+    the event's register. CLAUDE.md's conservative-extraction rule is the whole reason this channel
+    exists separately from `toward` — a man buying one suit for one wedding has not become a suit
+    person, and the ledger must not learn that he has.
+
+    ABSENT-KEY, so a profile with no occasion produces a byte-identical prompt —
+    `build_generation_prompt` is documented AND tested as a cache key.
+    """
+    live = [o for o in (profile.get("occasions") or []) if isinstance(o, dict) and str(o.get("occasion") or "").strip()]
+    if not live:
+        return ""
+    named = "; ".join(
+        f"{str(o['occasion']).strip()}"
+        + (f" ({str(o.get('when')).strip()})" if str(o.get("when") or "").strip() else "")
+        for o in live[:_OCCASION_MAX]
+    )
+    return (
+        f"- HE HAS SOMETHING COMING UP: {named}. Use ONE or TWO of the slots below for pieces that "
+        f"would genuinely work for that, and leave the rest as his ordinary drop — he still wants "
+        f"the usual. Read the occasion for its FORMALITY and its SETTING (a wedding is not a job "
+        f"interview; a trip needs things that pack and layer), and stay inside his taste while you "
+        f"do it. This is an EVENT, not a preference: do not treat it as a lasting direction, and do "
+        f"not theme the whole drop around it.\n"
+    )
+
+
 def build_generation_prompt(
     profile: dict[str, Any],
     *,
@@ -948,6 +992,7 @@ def build_generation_prompt(
     season_line = _season_guidance(profile)
     focus_line, mix_lead = _focus_directive(profile)  # L1/L2: '' + original mix when not narrowing
     adjacency_line = _adjacency_directive(profile)
+    occasion_line = _occasion_directive(profile)
     # CD Pass B: at cold tier the closet is too thin to assert absence, so frame the diverse
     # spread as affinity (never "you're missing X"). Keeps the LLM-written rationale coherent
     # with the deterministic gap->affinity relabel in generate_needs. '' when warm -> the
@@ -977,6 +1022,7 @@ def build_generation_prompt(
         f"- AVOID (his dislikes — never surface these or anything close): {avoid_str}\n"
         f"- Already owns: {owns_str}\n"
         f"{adjacency_line}"
+        f"{occasion_line}"
         f"{focus_line}"
         f"{color_line}"
         f"{season_line}"

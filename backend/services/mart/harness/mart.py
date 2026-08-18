@@ -269,6 +269,11 @@ class Feedback:
     # Board id 11/16 — a price nudge with NO NUMBER ("too expensive"). Separate from `budget`,
     # which is strictly numeric ceilings; see `_as_price_direction`.
     price_direction: list[dict[str, str]] = field(default_factory=list)
+    # Board id 5 / 18 — a dated EVENT the drop should serve ("a wedding in September"). Its own
+    # bucket for the same reason as `adjacent` and `budget`: it is a CONSTRAINT on what to propose,
+    # not a taste. CLAUDE.md is explicit that Taste Ledger extraction never infers preference from
+    # an occasion request — a man buying a suit for one wedding has not become a suit person.
+    occasions: list[dict[str, str]] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -350,7 +355,7 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         "Return ONLY a JSON object. Every entry in `toward` and `away` is "
         '{"term": "...", "strength": "..."}:\n'
         '{"toward": [], "away": [], "target_negative": [], "adjacent_to": [], "budget": [], '
-        '"price_direction": []}\n\n'
+        '"price_direction": [], "occasions": []}\n\n'
         "DECIDE IN THREE STEPS, IN THIS ORDER.\n\n"
         "STEP 0 — SEPARATE THE TARGET FROM THE REASON. Most feedback names a TARGET and gives a "
         "REASON for it. ONLY THE TARGET BECOMES A TERM. A reason never becomes a term of its own, "
@@ -409,7 +414,17 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         '    "show me nicer stuff" / "these look cheap" -> {"move": "pricier", "category": ""}\n'
         "  A price complaint is NOT a taste rejection. Do NOT also put it in `away` — the user is "
         "not rejecting the GARMENT, they are objecting to what it costs.\n"
-        "  If they gave a number, it is a `budget` ceiling and does NOT also go here.\n\n"
+        "  If they gave a number, it is a `budget` ceiling and does NOT also go here.\n"
+        "- occasions: a specific EVENT or TRIP they need clothes for. Entries are "
+        '{"occasion": "<the event>", "when": "<their words for when, or empty>"}.\n'
+        '    "I have a wedding coming up" -> {"occasion": "wedding", "when": ""}\n'
+        '    "I\'ve got a wedding in September" -> {"occasion": "wedding", "when": "September"}\n'
+        '    "going to Italy next month" -> {"occasion": "trip to Italy", "when": "next month"}\n'
+        '    "need something for a job interview" -> {"occasion": "job interview", "when": ""}\n'
+        "  AN OCCASION IS NOT A TASTE. Do NOT also put it in `toward` — needing a suit for one "
+        "wedding does not mean he wants more suits in general. Emit the EVENT only, never the "
+        "garment he might need for it: that is our job, not his.\n"
+        '  A vague mood is not an occasion. "something for the weekend" is not an event.\n\n'
         "STEP 2 — HOW HARD THEY SAID IT. Three values:\n"
         '- "soft": hedged, comparative or mild. "isn\'t really my thing", "not my favorite", '
         '"a bit too loud", "a little less", "maybe slightly fewer", "I\'m not sure about".\n'
@@ -479,6 +494,14 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         "(nothing goes in `away` — they object to the price, not to boots)\n"
         "'these all look kind of cheap, show me nicer' -> "
         'price_direction=[{"move":"pricier","category":""}]\n'
+        "'I have a wedding coming up' -> "
+        'occasions=[{"occasion":"wedding","when":""}]   '
+        "(nothing in `toward` — he has not become a suit person)\n"
+        "'I've got a wedding in September, show me things for that' -> "
+        'occasions=[{"occasion":"wedding","when":"September"}]   '
+        "(`things` is filler, not a term)\n"
+        "'heading to Italy in the spring' -> "
+        'occasions=[{"occasion":"trip to Italy","when":"spring"}]\n'
         "'I'd spend more on boots than tees' -> "
         "budget=[]   (no number stated)\n\n"
         f'Message: "{message}"'
@@ -607,6 +630,57 @@ def _as_budget(v: Any) -> list[dict[str, Any]]:
             continue
         seen.add(category)
         out.append({"ceiling": ceiling, "category": category})
+    return out
+
+
+# HOW LONG AN OCCASION LIVES, COUNTED IN DROPS — not in days.
+#
+# THE RULING I OWE CD (board id 4 / 18). An occasion is the first thing this ledger has held that
+# genuinely EXPIRES: a September wedding is not a weak preference in October, it is over, and
+# `decay_score` is the wrong shape for it — decay fades a signal towards irrelevance, while an
+# event stops mattering on a date whether or not it faded.
+#
+# THE OBVIOUS ANSWER IS A DATE, AND I AM NOT TAKING IT. Read-time expiry against a wall clock makes
+# feed output a function of when it was executed, which is exactly what `_decay_disabled` exists to
+# suppress ("validation is 5-runs-averaged... unreproducible") and why board id 1 §9 rules a wall
+# clock out of this harness. Taking it would mean a SECOND env flag suppressing a SECOND clock, and
+# `adjacency_asks` and `budget_ceilings` already carry open persistence rulings — a third would be
+# worse than the problem.
+#
+# SO: THE DROP IS THE UNIT. It is the mart's own cadence, it is already persisted (`drops_shown`),
+# it needs no clock, and it is how the user actually experiences this — "you kept showing me
+# wedding stuff" is counted in drops, not in days. Four is the weekly-drop model's month.
+#
+# THE STATED DATE IS NOT DISCARDED, it is just not the expiry mechanism. "September" rides along as
+# TEXT on the occasion record and reaches the generation prompt, so the search is shaped by it
+# ("wedding in September" proposes differently from "wedding next week") while the LIFETIME stays
+# reproducible. What the date is FOR and what governs expiry are two questions, and conflating them
+# is what forced the wall clock in the first place.
+_OCCASION_WINDOW_DROPS = 4
+
+
+def _as_occasions(v: Any) -> list[dict[str, str]]:
+    """Parse `occasions` into `[{"occasion": str, "when": str}]`.
+
+    `occasion` is required and `when` is optional — "I have a wedding coming up" is a complete,
+    actionable statement and must not be dropped for lacking a date. `when` is free TEXT, never
+    parsed into one: we do not need to know which September, only to say it back to the generator.
+    """
+    if not isinstance(v, list):
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for x in v:
+        raw = x.get("occasion") if isinstance(x, dict) else x
+        occasion = _clean_term(str(raw or ""))
+        if not occasion or _is_contentless(occasion):
+            continue
+        key = occasion.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        when = _clean_term(str(x.get("when") or "")) if isinstance(x, dict) else ""
+        out.append({"occasion": occasion, "when": when})
     return out
 
 
@@ -1036,6 +1110,7 @@ async def classify_feedback(
         adjacent=adjacent,
         budget=budget,
         price_direction=_as_price_direction(obj.get("price_direction")),
+        occasions=_as_occasions(obj.get("occasions")),
         references=references,
         # Parsed unconditionally, not behind the flag. With the legacy prompt every entry is a bare
         # string, so this yields the soft tier for every term — which is exactly what the flag-off
@@ -1184,6 +1259,7 @@ def _feedback_reply(
     references: list[dict[str, str]] | None = None,
     feed_brands: list[str] | None = None,
     price_direction: list[dict[str, str]] | None = None,
+    occasions: list[dict[str, str]] | None = None,
 ) -> str:
     """The utility-voice acknowledgement for typed feedback.
 
@@ -1267,6 +1343,20 @@ def _feedback_reply(
     for d in price_direction or []:
         what = d.get("category") or "things"
         budget_bits.append(f"finding cheaper {what}" if d.get("move") == "cheaper" else f"stepping {what} up a bit")
+
+    # The events. Their own sentence rather than a `bits` entry, because "Got it — leaning more
+    # into X and a wedding" reads as a taste. DRAFT COPY, on the bucket-four precedent.
+    #
+    # SAYS THE OCCASION BACK, INCLUDING THE DATE IF THEY GAVE ONE. That is the whole correction
+    # loop for this channel: "for the September wedding" is checkable, and a user who meant a
+    # different September, or a different wedding, can say so.
+    occasion_bits: list[str] = []
+    for o in occasions or []:
+        name = str(o.get("occasion") or "").strip()
+        if not name:
+            continue
+        when = str(o.get("when") or "").strip()
+        occasion_bits.append(f"the {name} {'' if not when else 'in ' + when}".strip())
 
     bits = []
     if firm_toward := _of(RES_SCORE, toward):
@@ -1397,16 +1487,24 @@ def _feedback_reply(
         # message: the user named something, we simply could not tell which one, and the answer to
         # "which one" is a question rather than an apology. Measured over 15 realistic messages,
         # 3 of the 6 bucket-five cases were pointers.
-        if not (tail or adjacency_bits or budget_bits) and (
+        if not (tail or adjacency_bits or budget_bits or occasion_bits) and (
             question := _reference_question(references or [], feed_brands)
         ):
             return question
-        lead = "Got it." if (tail or adjacency_bits or budget_bits) else "I can't handle a request like that just yet."
+        lead = (
+            "Got it."
+            if (tail or adjacency_bits or budget_bits or occasion_bits)
+            else "I can't handle a request like that just yet."
+        )
     return " ".join(
         [
             lead,
             *([f"{_join(adjacency_bits)}."] if adjacency_bits else []),
             *([f"{_join(budget_bits)[:1].upper()}{_join(budget_bits)[1:]}."] if budget_bits else []),
+            # AFTER the budget line and BEFORE the hedges: an event is the most concrete thing in
+            # any of these sentences, and burying it under "though that's not something I can pin
+            # to a category yet" would read as though the wedding were the part we could not act on.
+            *([f"I'll pull some things together for {_join(occasion_bits)}."] if occasion_bits else []),
             *tail,
         ]
     )
@@ -2137,6 +2235,9 @@ class Mart:
         # claim: the number is the user's word and must stay exactly what they said, while this is
         # a lever applied to whatever band the graph resolves.
         self.price_steps: dict[str, int] = {}
+        # Board id 5/18 — live EVENTS, each stamped with the drop it was mentioned at so it can
+        # expire. `[{"occasion": str, "when": str, "drop": int}]`. See `_OCCASION_WINDOW_DROPS`.
+        self.occasions: list[dict[str, Any]] = []
         # R3 Pass E — the CONTINUOUS score ledger, which is what the rerank actually reads.
         # `{target: {"score": float, "ts": iso8601}}`, keyed by resolved brand SLUG / graph taste
         # TAG (never a display string — see `_score_targets`). The integer buckets above are
@@ -2256,6 +2357,15 @@ class Mart:
         # from a blob is dropped rather than coerced — a ceiling that cannot be compared to a
         # price is not a ceiling, and admitting one would filter nothing while reporting a cap.
         self.budget_ceilings = _clean_ceilings(state.get("budget_ceilings"))
+        self.occasions = [
+            {
+                "occasion": str(o.get("occasion") or ""),
+                "when": str(o.get("when") or ""),
+                "drop": int(o.get("drop") or 0),
+            }
+            for o in (state.get("occasions") or [])
+            if isinstance(o, dict) and str(o.get("occasion") or "").strip()
+        ]
         self.price_steps = {
             str(k).strip().lower(): int(v)
             for k, v in (state.get("price_steps") or {}).items()
@@ -2560,6 +2670,8 @@ class Mart:
             prof["budget_ceilings"] = dict(self.budget_ceilings)
         if self.price_steps:
             prof["price_steps"] = dict(self.price_steps)
+        if live := self._live_occasions():
+            prof["occasions"] = [{"occasion": o["occasion"], "when": o["when"]} for o in live]
         prof["preferences"] = _dedup(prefs)
         prof["rejections"] = _dedup(rej)
         if color_prefs:
@@ -2846,6 +2958,10 @@ class Mart:
                 # byte-identical ledger, which matters because this dict is persisted into
                 # `users.mart_state`.
                 **({"price_steps": dict(self.price_steps)} if self.price_steps else {}),
+                # PRESENT-ONLY, and EXPIRED ONES ARE NOT WRITTEN BACK. An event that has aged out
+                # is not history worth keeping — it is a standing instruction we have stopped
+                # following, and leaving it in the blob invites a future reader to honour it.
+                **({"occasions": [dict(o) for o in self._live_occasions()]} if self._live_occasions() else {}),
                 # R3 Pass E — the continuous ledger. Written alongside the integer buckets for one
                 # release; `load_state` derives them from toward/away when absent, so a blob
                 # written before this change hydrates without a migration script.
@@ -2918,6 +3034,20 @@ class Mart:
             if len(item) == 2 and item[0] and item[1]:
                 out[(item[0], item[1])] = "negative"
         return out
+
+    def _live_occasions(self) -> list[dict[str, Any]]:
+        """The occasions still worth serving — mentioned within the last `_OCCASION_WINDOW_DROPS`.
+
+        COUNTED IN DROPS, NOT DAYS, and `drops_shown` is the counter: it is already persisted,
+        already the mart's cadence unit, and needs no clock. See `_OCCASION_WINDOW_DROPS` for why a
+        date was rejected as the mechanism.
+
+        A ledger restored with no `drops_shown` (a legacy blob, a reset) reads every occasion as
+        current rather than as expired. That is the safe direction: serving a wedding one drop too
+        long is a mild irrelevance, while silently dropping one the user is counting on is the
+        failure they would actually notice."""
+        now = len(self.drops_shown)
+        return [o for o in self.occasions if now - int(o.get("drop") or 0) < _OCCASION_WINDOW_DROPS]
 
     def exclusion_set(self) -> set[tuple[str, str]]:
         """Standalone items to keep OUT of the next drop: TERMINAL (liked/disliked, forever) +
@@ -3506,6 +3636,18 @@ class Mart:
                 # Back to neutral — drop the key rather than storing 0, so an unnudged category and
                 # one nudged back to centre serialize the same way.
                 self.price_steps.pop(d["category"], None)
+        # Board id 5/18 — the events. Same standing as the ceilings and the price nudge: a
+        # constraint on what to propose, never a taste. CLAUDE.md is explicit that taste extraction
+        # must not infer preference from an occasion request, and this is the channel that makes
+        # obeying that possible — before it, "wedding" had nowhere to go but `toward`.
+        #
+        # STAMPED WITH THE CURRENT DROP COUNT, which is what lets it expire without a clock.
+        # Re-mentioning an occasion RE-STAMPS it rather than duplicating: saying "that wedding is
+        # coming up" again is the same event, freshly urgent, not a second wedding.
+        for occ in fb.occasions:
+            key = occ["occasion"].lower()
+            self.occasions = [o for o in self.occasions if str(o.get("occasion", "")).lower() != key]
+            self.occasions.append({"occasion": occ["occasion"], "when": occ["when"], "drop": len(self.drops_shown)})
         # The ledger is now written. Arm the guard HERE, before the rebuild, not after it — the
         # rebuild is the part that fails (it is the only part that calls out to Anthropic), and a
         # guard armed after it would miss the exact retry it exists to catch.
@@ -3519,6 +3661,7 @@ class Mart:
             references=fb.references,
             feed_brands=_feed_brands(self.feed),
             price_direction=fb.price_direction,
+            occasions=fb.occasions,
         )
         return await self._commit_turn(
             {"turn": self.turn, "kind": "feedback", "message": message, "reply": reply}, regen_now=regen_now
