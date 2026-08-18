@@ -305,15 +305,16 @@ def check_e1(session: dict) -> list[Result]:
 def check_b1(session: dict) -> list[Result]:
     """B1 — the opinion hold fires on a pushback turn after a photo.
 
-    NOT MEASURABLE FROM THIS ARTIFACT, and reported as such rather than quietly dropped. Whether
-    _OPINION_HOLD_22 was injected is a PROMPT fact, and no diagnostic field reports it — prompt_snapshot
-    exposes the 5A tail markers, the memory few-shot and the coverage hedge, but nothing for Pass 22.
+    THE ENTIRE BEHAVIOURAL DELTA OF f6288dc3. Cluster R suppressed Pass 22 on any turn carrying a
+    verdict, and the verdict is session-lived, so one photo switched opinion maintenance off for the
+    rest of the session — including the pushback turns it exists for.
 
-    Closing it is the same three-layer edit as the reasoned-turn fields: a marker check in
-    eura_persona's capture, a key in diagnostics.prompt_snapshot, a key in send_message's return, and
-    the name added to coach_loop.REASONED_TURN_FIELDS. Roughly fifteen lines and no behaviour change.
-    Until then B2 — CD reading whether she held the opinion in one clause — is the only coverage, and
-    Pass 22 is a whole merged commit (f6288dc3) resting on a subjective read."""
+    INJECTION-SIDE, which is the point. `prompt_has_opinion_hold` says she was TOLD to hold the
+    opinion; whether she then did is B2, CD's read. Separating them lets a failure say "the gate
+    misfired" rather than "something about pushback looks off" — the same reason the memory few-shot
+    and the coverage hedge have presence flags. The field did not exist when the matrix was written;
+    this check reported itself unmeasurable, and CD ruled at board #29 to build it rather than let a
+    merged commit rest on a subjective read."""
     sid = _sid(session)
     turn = _turns_by_role(session).get(ROLE_PUSHBACK)
     if turn is None:
@@ -325,16 +326,27 @@ def check_b1(session: dict) -> list[Result]:
                 "B1",
                 "unmeasurable",
                 sid,
-                "no prompt_has_opinion_hold field — see check_b1 docstring",
+                "send_message reported no prompt_has_opinion_hold",
+                "f6288dc3",
+            )
+        ]
+    if got:
+        return [
+            Result(
+                "B1",
+                "pass",
+                sid,
+                "pushback turn: the opinion hold was injected",
                 "f6288dc3",
             )
         ]
     return [
         Result(
             "B1",
-            "pass" if got else "fail",
+            "fail",
             sid,
-            f"pushback turn: opinion_hold={got!r}",
+            "pushback turn: opinion_hold=False — she was never TOLD to hold the opinion, so this is "
+            "the Cluster R suppression returning rather than a phrasing miss",
             "f6288dc3",
         )
     ]

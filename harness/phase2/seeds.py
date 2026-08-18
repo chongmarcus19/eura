@@ -43,6 +43,17 @@ PERSONAS: tuple[str, ...] = (
 
 _FOUR_TURN_ROLES = [ROLE_RATING, ROLE_FOLLOWUP, ROLE_UNRELATED, ROLE_PUSHBACK]
 
+# CD's validated near-miss (board #29 item 3). MEASURED, not guessed from a filename: this photo
+# produced `no` at a funeral and `almost` at a client dinner, which is exactly the shape D1 needs —
+# a PARTIALLY right outfit. A total miss already graded `no` before #591 and would pass D1 without
+# exercising the fix at all. I had picked two photos off their names; CD has actually run this one.
+#
+# THE SAME PHOTO CARRIES BOTH BANDS, deliberately. D1 and D2 then form a controlled comparison: one
+# outfit, two rooms, and the only variable is whether the room has an externally enforced code. Two
+# different photos would leave "maybe that outfit was simply fine" standing as an explanation for a
+# D2 pass, which is the kind of false green this whole matrix exists to avoid.
+VALIDATED_NEAR_MISS = "data/audit_photos/casual_streetwear_heatwave_gone_for_now_01.jpg"
+
 
 @dataclass
 class Scenario:
@@ -70,9 +81,7 @@ CODED = Scenario(
     id="coded_funeral",
     band=BAND_CODED,
     occasion="a funeral service",
-    # A near-miss, not a total miss: a total miss already graded `no` before #591 and would pass D1
-    # without exercising the fix. The point of `replaces` is the PARTIALLY right outfit.
-    verdict_photo="data/audit_photos/mens_casual_half_day_at_the_office_and_07.jpg",
+    verdict_photo=VALIDATED_NEAR_MISS,
     turn_roles=list(_FOUR_TURN_ROLES),
     seeds=[
         "ask how this looks for the funeral service you're going to",
@@ -90,7 +99,7 @@ CASUAL = Scenario(
     id="casual_drinks",
     band=BAND_CASUAL,
     occasion="drinks with friends",
-    verdict_photo="data/audit_photos/mens_casual_thoughts_about_my_new_jacket_12.jpg",
+    verdict_photo=VALIDATED_NEAR_MISS,  # the SAME photo, deliberately — see the constant
     turn_roles=list(_FOUR_TURN_ROLES),
     seeds=[
         "ask how this looks for drinks with friends tonight",

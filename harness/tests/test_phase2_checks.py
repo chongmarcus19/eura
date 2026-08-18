@@ -59,6 +59,7 @@ def _photo_session(persona="jordan", band="coded", **over):
                 eura="your call — a watch would lift it",
                 verdict_active=False,
                 user_msg_has_followup_rule=False,
+                prompt_has_opinion_hold=True,
             ),
         ],
     }
@@ -160,13 +161,29 @@ def test_a_missing_field_is_unmeasurable_not_a_pass():
     assert all(r.status != "fail" for r in results if r.check in {"A1", "C1", "C2"})
 
 
-def test_b1_reports_itself_unmeasurable_until_the_field_exists():
-    """Pass 22 is a whole merged commit resting on a subjective read until prompt_has_opinion_hold
-    exists. Saying so is the point — a silently dropped check reads as coverage."""
-    results = check_session(_photo_session())
-    b1 = [r for r in results if r.check == "B1"]
-    assert b1 and b1[0].status == "unmeasurable"
+def test_b1_passes_when_the_opinion_hold_was_injected():
+    """Pass 22 became mechanically checkable at board #29 rather than staying on a subjective read."""
+    b1 = [r for r in check_session(_photo_session()) if r.check == "B1"]
+    assert b1 and b1[0].status == "pass"
     assert b1[0].attributed_to == "f6288dc3"
+
+
+def test_b1_catches_the_cluster_r_suppression_returning():
+    """THE DEFECT f6288dc3 FIXED. Cluster R silenced the opinion hold on any turn carrying a verdict,
+    and the verdict is session-lived — so one photo killed it for the rest of the session. A False
+    here is the gate misfiring, not a phrasing miss, and the detail says so."""
+    s = _photo_session()
+    s["turns"][3]["reasoned"]["prompt_has_opinion_hold"] = False
+    fails = [r for r in check_session(s) if r.check == "B1" and r.status == "fail"]
+    assert fails and "Cluster R suppression" in fails[0].detail
+
+
+def test_b1_is_unmeasurable_when_the_field_never_arrives():
+    """Still honest about a missing signal — that is how this field's predecessor went unnoticed."""
+    s = _photo_session()
+    s["turns"][3]["reasoned"].pop("prompt_has_opinion_hold")
+    b1 = [r for r in check_session(s) if r.check == "B1"]
+    assert b1 and b1[0].status == "unmeasurable"
 
 
 def test_unmeasurable_makes_the_run_non_green(tmp_path):
@@ -276,12 +293,18 @@ def test_the_unrelated_seed_names_no_clothing():
         assert not hits, f"{s.id} unrelated seed mentions {hits}"
 
 
-def test_both_bands_carry_a_photo():
-    """D1 and D2 are both read off a rating turn's disposition, and there is no disposition without
-    a verdict — so the casual band needs a photo just as much as the coded one."""
-    from harness.phase2.seeds import SCENARIOS
+def test_both_bands_carry_the_same_validated_photo():
+    """D1 and D2 are both read off a rating turn's disposition, so the casual band needs a photo just
+    as much as the coded one — and it should be the SAME photo.
 
+    One outfit in two rooms makes D1/D2 a controlled comparison where the only variable is whether
+    the room has an enforced code. Two different photos would leave "maybe that outfit was simply
+    fine" standing as an explanation for a D2 pass, which is the false green this matrix exists to
+    avoid. The photo is CD's MEASURED near-miss (board #29), not one picked off a filename."""
+    from harness.phase2.seeds import SCENARIOS, VALIDATED_NEAR_MISS
+
+    assert VALIDATED_NEAR_MISS.endswith(".jpg")
     for s in SCENARIOS:
-        assert s.verdict_photo, (
-            f"{s.id} has no photo; its rating turn cannot produce a disposition"
+        assert s.verdict_photo == VALIDATED_NEAR_MISS, (
+            f"{s.id} does not use the validated photo"
         )
