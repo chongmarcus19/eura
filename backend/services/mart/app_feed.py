@@ -312,6 +312,14 @@ def build_app_feed_response(
         "gap_count": len(items),
         # --- NEW additive fields (1d renders looks; feed_meta is drop provenance) ---
         "looks": looks,
+        # ONE LINE, IN EURA'S VOICE, ABOUT THIS DROP (board id 14). Written by need-gen in the
+        # same call that planned the needs, so it costs nothing extra, and it is what makes the
+        # feedback box usable: the user cannot correct a drop they cannot see the reasoning for.
+        #
+        # "" rather than absent when a drop has none — a legacy stored drop, a persona run, or a
+        # generation that returned the older bare array. The client renders nothing on empty and
+        # never has to tell "no summary" apart from "field missing".
+        "drop_summary": str(blend.get("drop_summary") or ""),
         # Which cards this user has already reacted to, so the client's card lock survives a
         # restart instead of re-opening every card for a second, double-counting tap. Always
         # present (empty on a drop with no reactions) — a client must never have to tell "no

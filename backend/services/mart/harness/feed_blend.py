@@ -1410,6 +1410,12 @@ async def build_blended_feed(
     # R5 Pass F (F5) — same present-only treatment, same reason.
     if needgen_trace.get("adjacency_resolution"):
         blend["adjacency_resolution"] = needgen_trace["adjacency_resolution"]
+    # Board id 14 — the one line the user reads above the drop, written by need-gen in the SAME
+    # call that planned the needs (no extra model call). Present-only for the same reason as the
+    # two above, and it matters most here: this dict is persisted whole into `users.mart_state`,
+    # and a stored drop from before this change simply has no summary rather than a null one.
+    if needgen_trace.get("drop_summary"):
+        blend["drop_summary"] = needgen_trace["drop_summary"]
     blend["origins"] = {
         "looks": blend["looks_included"],
         **{

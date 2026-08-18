@@ -776,11 +776,20 @@ export function MartScreen() {
           </View>
         )}
 
-        {/* Drop message — Eura's own line for this drop (converged feed) */}
-        {feedData?.message ? (
+        {/* Eura's line for this drop.
+         *
+         * `drop_summary` is what she actually says — "grabbed you some fall layers and a couple
+         * boots, keeping it under $150". It WINS over `message`, which is only a count ("Your
+         * drop — 2 looks and 8 pieces"), because showing both stacks a sentence on top of a
+         * restatement of the same drop. `message` stays as the fallback for a drop built before
+         * summaries existed, and for the building / build-failed states that have no drop yet.
+         *
+         * It sits directly above the feedback box on purpose: the summary is what gives the user
+         * something concrete to push back on, and the place to push back is the next element. */}
+        {feedData?.drop_summary || feedData?.message ? (
           <View style={{ backgroundColor: colors.secondary }} className="p-3 rounded-xl mb-4">
             <Text style={{ color: colors.mutedForeground }} className="text-sm text-center">
-              {feedData.message}
+              {feedData?.drop_summary || feedData?.message}
             </Text>
           </View>
         ) : null}

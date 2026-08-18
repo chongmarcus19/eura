@@ -114,6 +114,15 @@ export interface MartFeedResponse {
    * that path. Looks that were LIKED are, under their `look:<id>` id.
    */
   reactions?: Record<string, "positive" | "negative">;
+  /**
+   * One casual line from Eura about THIS drop — "grabbed you some fall layers and a couple
+   * boots, keeping it under $150". Written by need-gen in the same call that plans the needs,
+   * so it costs no extra model call.
+   *
+   * It is what makes the feedback box usable: the user cannot correct a drop whose reasoning
+   * they cannot see. Empty string (never absent) on a legacy drop — render nothing.
+   */
+  drop_summary?: string;
 }
 
 // ============================================

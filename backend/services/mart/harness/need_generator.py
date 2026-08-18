@@ -23,6 +23,8 @@ so tests run offline with a fake — same pattern as brand_graph_research.py.
 
 from __future__ import annotations
 
+import contextlib
+import json
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -968,9 +970,38 @@ def build_generation_prompt(
         f"garment + material/style, e.g. 'waxed cotton field jacket' not 'a jacket'). "
         f"{_GENDER_POSSESSIVE[gender]} items only. "
         f"Do NOT include price or budget — that's handled separately.\n\n"
-        f"Respond ONLY with a JSON array of {n} objects:\n"
-        f'[{{"category": "outerwear", "query": "waxed cotton field jacket", "intent": "vouched", '
-        f'"origin": "gap", "rationale": "one sentence in your voice on why him, why now"}}]\n'
+        # ALWAYS SECOND PERSON. Board id 14. `rationale` is USER-FACING copy — `app_feed`
+        # serializes it and the detail modal renders it — and it was flipping between addressing
+        # him and describing him, sometimes inside one drop: "your black leather sneakers handle
+        # the casual lane" next to "he already gravitates toward waxed cotton" and "belongs in his
+        # rotation". The prompt invited it by describing the user in third person throughout and
+        # then asking for a sentence "in your voice", so the model wrote ABOUT him about half the
+        # time — to a reader who IS him.
+        #
+        # Constrains the OUTPUT only. The prompt's own address ("You are Eura", "you know this
+        # about him") is left alone: "you" there means the model, and rewriting it would collide
+        # with the role framing for no gain.
+        f"VOICE — APPLIES TO EVERY `rationale` AND TO `drop_summary`:\n"
+        f"- ALWAYS address him directly as 'you' / 'your'. NEVER write 'he', 'him', or 'his' — he "
+        f'is the one reading this. "your APC denim", never "his APC denim".\n'
+        f"- Talk like a friend who knows his taste, not like a stylist presenting a curation. No "
+        f"performance, no 'curated', no 'aesthetic profile', no 'pieces that complement'.\n\n"
+        f"Also write ONE `drop_summary`: a single casual line, to him, about what you grabbed this "
+        f"time and roughly why. Like a text, not a headline. Specific enough that he could push "
+        f'back on it ("actually I don\'t like earth tones", "my budget is lower") — so name the '
+        f"actual things and any budget you stuck to. Lowercase start is fine. No greeting.\n"
+        f'GOOD: "grabbed you some fall layers and a couple boots, keeping it under $150"\n'
+        f'GOOD: "mostly workwear-ish stuff plus a jacket for that trip you mentioned"\n'
+        f'GOOD: "went with your usual vibe this time, nothing too formal"\n'
+        f'BAD:  "Curated a selection aligned with your aesthetic profile"\n'
+        f'BAD:  "Pulling from your lane — earthy tones, workwear roots"\n'
+        f'BAD:  "waxed cotton field jacket, selvedge denim, shetland crew"  (a query dump, not a sentence)\n\n'
+        f"Respond ONLY with a JSON object:\n"
+        f'{{"drop_summary": "one casual line to him about this drop", "needs": [\n'
+        f'  {{"category": "outerwear", "query": "waxed cotton field jacket", "intent": "vouched", '
+        f'"origin": "gap", "rationale": "one sentence, to him, on why this and why now"}}\n'
+        f"]}}\n"
+        f"`needs` has exactly {n} objects. "
         f"category: one of {'/'.join(pool)} (denim jorts count as shorts). "
         f'intent: "vouched" (you recommend the kind of thing) or "open" '
         f"(a specific named product)."
@@ -1203,6 +1234,55 @@ def _record_adjacency_resolution(profile: dict[str, Any], trace: dict[str, Any] 
     }
 
 
+def _parse_needs_payload(raw: str) -> tuple[str, list[dict[str, Any]]]:
+    """Model text -> (drop_summary, need objects). Never raises.
+
+    TOLERATES BOTH SHAPES, and that is the whole design. The prompt now asks for
+    `{"drop_summary": ..., "needs": [...]}`, but a model that returns the older bare ARRAY must
+    still produce a full drop — it just produces one without a summary. THE SUMMARY MUST NEVER BE
+    ABLE TO COST THE DROP: the drop is the product and the summary is a sentence about it, so
+    every failure here degrades to `("", needs)` rather than to `("", [])`.
+
+    `parse_json_array` cannot be used for the object shape and must not be reached with it:
+    handed `{"drop_summary": ..., "needs": [...]}` it falls through to `[data]` and returns the
+    WRAPPER as a single need — a drop of one nonsense row that looks like a model failure. It is
+    still the salvage path for anything neither shape parses, where its regex recovers an array
+    out of surrounding prose.
+    """
+    text = raw.strip()
+    if text.startswith("```"):  # fenced — strip the fence before the shape test
+        text = re.sub(r"^```[a-z]*\n?|\n?```$", "", text).strip()
+    # A SENTINEL, NOT None. `json.loads("null")` returns None, which would be indistinguishable
+    # from "nothing parsed" — and the two want opposite handling: valid-but-useless returns empty,
+    # unparseable goes to the regex salvage. Conflating them sent "null" into `parse_json_array`,
+    # which iterates its parse result and raised TypeError.
+    unparsed = object()
+    data: Any = unparsed
+    with contextlib.suppress(json.JSONDecodeError, TypeError):
+        data = json.loads(text)
+    if isinstance(data, dict) and isinstance(data.get("needs"), list):
+        summary = str(data.get("drop_summary") or "").strip()
+        return summary, [d for d in data["needs"] if isinstance(d, dict)]
+    if isinstance(data, list):
+        return "", [d for d in data if isinstance(d, dict)]
+    if data is not unparsed:
+        # WELL-FORMED JSON OF THE WRONG SHAPE — `{}`, `null`, `{"needs": "not a list"}`. There is
+        # nothing here to salvage, and handing it on is worse than returning empty: `parse_json_array`
+        # answers a dict with `[data]` (the wrapper as a single nonsense need) and raises TypeError
+        # outright on `null`, because its own contract assumes text it had to dig an array out of.
+        return "", []
+    # Nothing parsed at all -> the regex salvage, which is what that helper is FOR: recovering an
+    # array from a model that wrapped it in prose.
+    return "", parse_json_array(raw)
+
+
+# A drop summary is one sentence. A model that ignores that and returns a paragraph is not worth
+# rendering at the top of the feed, and a truncated one reads worse than none — so an over-long
+# summary is DROPPED rather than cut. Generous enough that every GOOD example in the prompt (the
+# longest is 62 chars) clears it several times over.
+_DROP_SUMMARY_MAX = 240
+
+
 async def generate_needs(
     profile: dict[str, Any],
     *,
@@ -1229,7 +1309,15 @@ async def generate_needs(
     raw = await fn(
         build_generation_prompt(profile, n=n, knowledge_rules=knowledge_rules, hold_categories=hold_categories)
     )
-    objs = parse_json_array(raw)
+    drop_summary, objs = _parse_needs_payload(raw)
+    # PRESENT-ONLY on the trace, following `taste_resolution` / `adjacency_resolution`: a run that
+    # produced no usable summary writes nothing, so the blend dict — which IS `Mart.feed`, and is
+    # persisted whole into `users.mart_state` — stays byte-identical for every caller that never
+    # gets one (persona runs, eval fixtures, an older model returning a bare array).
+    if trace is not None and drop_summary and len(drop_summary) <= _DROP_SUMMARY_MAX:
+        trace["drop_summary"] = drop_summary
+    elif drop_summary:
+        logger.warning("mart: drop_summary was %d chars (max %d) — dropped", len(drop_summary), _DROP_SUMMARY_MAX)
 
     g = graph if graph is not None else _safe_graph()
     gender = _gender_of(profile)
