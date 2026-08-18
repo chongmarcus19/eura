@@ -1818,6 +1818,21 @@ class RatingHandlersMixin:
 
             user_msg = _fork_msg
             self._last_narration_used_fork = True
+            # SHE IS ABOUT TO SAY IT — record which photo's read, and where in the session (board #3
+            # item 1). The follow-up injection on chat turns carries FOLLOW_UP_RULE, which opens
+            # "You ALREADY gave him this read"; without this mark that instruction could reach a turn
+            # where she had delivered nothing, and tell her to withhold a read she never gave.
+            # Stamped BEFORE the model call for the same reason _last_narration_used_fork is: the
+            # decision to voice it is what happened here, and a downstream failure is a failed turn,
+            # not a turn where the read was never chosen.
+            try:
+                if self.fsm is not None:
+                    self.fsm.in_session_state["read_voiced_frame"] = self._frame_hash()
+                    self.fsm.in_session_state["read_voiced_turn"] = len(
+                        getattr(self.state, "conversation_history", []) or []
+                    )
+            except Exception:
+                logger.debug("could not mark the read as voiced", exc_info=True)
 
             # F4 (board #463): MEASURE-ONLY, and it OUTLIVES the routing deletion on purpose. The
             # scorer is still computed upstream until PR #2, so this keeps measuring how often the

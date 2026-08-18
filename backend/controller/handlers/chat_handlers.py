@@ -584,6 +584,46 @@ class ChatHandlersMixin:
             if not _verdict_matches_frame(ctx.get("verdict_frame_hash"), frame_hash):
                 logger.info("[REASONER_FOLLOWUP] skipped | reason=verdict_is_for_another_frame")
                 return ""
+            # (1) SHE ACTUALLY SAID IT. FOLLOW_UP_RULE opens "You ALREADY gave him this read" — on a
+            # turn where the rating narrator never voiced one (a misrouted first turn, or a verdict
+            # it refused as malformed) that sentence is FALSE, and it tells her to withhold a read
+            # she has not given. Keyed on the frame so a read voiced for a previous photo does not
+            # license a follow-up about this one.
+            voiced_frame = None
+            voiced_turn = None
+            if getattr(self, "fsm", None) is not None:
+                voiced_frame = self.fsm.in_session_state.get("read_voiced_frame")
+                voiced_turn = self.fsm.in_session_state.get("read_voiced_turn")
+            if not voiced_frame or voiced_frame != frame_hash:
+                logger.info("[REASONER_FOLLOWUP] skipped | reason=read_was_never_voiced_for_this_frame")
+                return ""
+
+            # (2) THIS TURN CONTINUES FROM IT. Before this, the only question asked was "does a
+            # verdict exist" — and since frames stopped ageing, that is every general-chat and
+            # fashion-question turn for the rest of the session. CD's smoke caught the full
+            # structured read landing on "what should I get my brother for his birthday".
+            #
+            # TWO WAYS IN, and neither is the fixed garment vocabulary the d2 tests warned off
+            # (test_d2_followup_verdict.py:109). references_read tests what he SAID against what SHE
+            # ASSESSED — this artifact's own garments, plus the axes the reasoner's Mechanic literal
+            # judges on. is_anaphoric_followup catches the subject-free replies ("why not?") that no
+            # word list can, and is paired with ADJACENCY because "why not?" only means the read when
+            # it sits next to it.
+            #
+            # UNDER-FIRING IS THE CHOSEN FAILURE MODE (board #17, CD's ruling). A missed follow-up
+            # returns the turn to its pre-#478 state with GROUNDED SPECIFICS and the coverage hedge
+            # still standing against confabulation. An over-fire puts a closure-flavoured instruction
+            # at the highest-recency position in the call, competing with 1C.1 and the 5C.1 accessory
+            # beat — the Q12 mechanism that once produced 0/10 accessory finishes.
+            from controller.coaching_keywords import is_anaphoric_followup, references_read
+
+            said = ctx.get("transcript") or ""
+            turn_now = int(ctx.get("session_turn_count") or 0)
+            adjacent = voiced_turn is not None and (turn_now - int(voiced_turn)) <= 1
+            if not (references_read(said, ctx.get("verdict")) or (adjacent and is_anaphoric_followup(said))):
+                logger.info("[REASONER_FOLLOWUP] skipped | reason=turn_does_not_continue_the_read")
+                return ""
+
             block = render_followup_context(ctx.get("verdict"))
             if block:
                 logger.info("[REASONER_FOLLOWUP] held read injected into a chat turn")
