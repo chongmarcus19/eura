@@ -37,11 +37,15 @@ export function Input({ label, error, containerClassName, className, ...props }:
           backgroundColor: colors.secondary,
           color: colors.foreground,
           borderWidth: 1,
-          borderColor: error ? "#d4183d" : focused ? colors.primary : "transparent",
+          borderColor: error ? colors.destructive : focused ? colors.primary : "transparent",
         }}
         className={cn("h-12 px-4 rounded-xl", className)}
       />
-      {error && <Text className="text-sm text-[#d4183d]">{error}</Text>}
+      {error && (
+        <Text style={{ color: colors.destructive }} className="text-sm">
+          {error}
+        </Text>
+      )}
     </View>
   );
 }

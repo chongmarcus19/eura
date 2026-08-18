@@ -3,6 +3,7 @@ import React from "react";
 import { Pressable, PressableProps } from "react-native";
 import { cn } from "../../utils/cn";
 import { HangerLoader } from "./HangerLoader";
+import { useTheme } from "../../theme/ThemeContext";
 
 interface ButtonProps extends Omit<PressableProps, "children"> {
   variant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
@@ -21,9 +22,10 @@ export function Button({
   className,
   ...props
 }: ButtonProps) {
+  const { colors } = useTheme();
   const variantClasses = {
-    default: "bg-periwinkle",
-    destructive: "bg-[#d4183d]",
+    default: "bg-evergreen",
+    destructive: "bg-destructive",
     outline: "border border-border bg-background",
     secondary: "bg-soft-stone",
     ghost: "bg-transparent",
@@ -43,7 +45,7 @@ export function Button({
     outline: "text-charcoal dark:text-off-white",
     secondary: "text-charcoal",
     ghost: "text-charcoal dark:text-off-white",
-    link: "text-periwinkle underline",
+    link: "text-evergreen underline",
   };
 
   const textSizeClasses = {
@@ -69,7 +71,10 @@ export function Button({
       )}
     >
       {loading ? (
-        <HangerLoader size={20} color={variant === "default" ? "#F7F6F3" : "#0D0D0F"} />
+        <HangerLoader
+          size={20}
+          color={variant === "default" ? colors.primaryForeground : colors.foreground}
+        />
       ) : typeof children === "string" ? (
         <Text className={cn("font-medium", textVariantClasses[variant], textSizeClasses[size])}>
           {children}

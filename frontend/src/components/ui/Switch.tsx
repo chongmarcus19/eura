@@ -34,7 +34,7 @@ export function Switch({ value, onValueChange, disabled = false, className }: Sw
       accessibilityState={{ checked: value, disabled }}
       className={cn(
         "w-11 h-6 rounded-full justify-center",
-        value ? "bg-periwinkle" : "bg-soft-stone dark:bg-slate-gray",
+        value ? "bg-evergreen" : "bg-soft-stone dark:bg-slate-gray",
         disabled && "opacity-50",
         className,
       )}

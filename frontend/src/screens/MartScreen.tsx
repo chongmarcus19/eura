@@ -606,7 +606,7 @@ export function MartScreen() {
                     style={{
                       backgroundColor: selected
                         ? isPositive
-                          ? colors.primary
+                          ? colors.cosmicPlum
                           : colors.destructive
                         : colors.secondary,
                       borderWidth: selected ? 0 : 1,
@@ -624,8 +624,8 @@ export function MartScreen() {
                     ) : isPositive ? (
                       <ThumbsUp
                         size={15}
-                        color={selected ? colors.primaryForeground : colors.foreground}
-                        fill={selected ? colors.primaryForeground : "transparent"}
+                        color={selected ? colors.cosmicPlumForeground : colors.foreground}
+                        fill={selected ? colors.cosmicPlumForeground : "transparent"}
                       />
                     ) : (
                       <ThumbsDown
@@ -641,8 +641,12 @@ export function MartScreen() {
 
             {/* Single badge — outfit unlock or gap label */}
             <View className="mt-2 flex-row items-center gap-1">
-              <Target size={12} color={colors.primary} />
-              <Text style={{ color: colors.primary }} className="text-xs flex-1" numberOfLines={1}>
+              <Target size={12} color={colors.southernGold} />
+              <Text
+                style={{ color: colors.southernGold }}
+                className="text-xs flex-1"
+                numberOfLines={1}
+              >
                 {getBadgeText(item)}
               </Text>
             </View>
@@ -1000,7 +1004,10 @@ export function MartScreen() {
                   fetchSavedItems();
                 }}
                 className="pb-2"
-                style={{ borderBottomWidth: showSaved ? 2 : 0, borderBottomColor: colors.primary }}
+                style={{
+                  borderBottomWidth: showSaved ? 2 : 0,
+                  borderBottomColor: colors.cosmicPlum,
+                }}
                 accessibilityRole="tab"
                 accessibilityLabel={`Saved${bookmarkedIds.size > 0 ? `, ${bookmarkedIds.size} items` : ""}`}
                 accessibilityState={{ selected: showSaved }}
