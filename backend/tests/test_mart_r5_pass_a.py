@@ -78,9 +78,14 @@ def test_four_card_negatives_are_invisible_in_away_scores_and_visible_in_demotio
     `away_scores` is not stale here and no amount of fixing it helps, because a card negative never
     writes an away TERM and that method iterates `self.away`.
     """
-    m = _mart([_item("Blazer", "Aime Leon Dore", "nordstrom.com")])
-    for _ in range(4):
-        _signal(m, "negative", "Blazer", "nordstrom.com")
+    # FOUR DISTINCT CARDS, ONE BRAND. This used to dislike the same card four times, which
+    # production cannot reach — a dislike is a TERMINAL exclude (`_terminal_excludes` reads
+    # `disliked_items`), so the card never returns to be disliked again. The only thing that ever
+    # produced a repeat was the double-count bug the repeat guard now closes. The arithmetic is
+    # unchanged: 4 x -2.7 = -10.8, clamped to SCORE_FLOOR.
+    m = _mart([_item(t, "Aime Leon Dore", "nordstrom.com") for t in ("Blazer", "Chore Coat", "Cardigan", "Overshirt")])
+    for title in ("Blazer", "Chore Coat", "Cardigan", "Overshirt"):
+        _signal(m, "negative", title, "nordstrom.com")
 
     view = m.state_view()
     assert view["away_scores"] == {}, "the away channel cannot see a card negative — that is the defect"
@@ -156,10 +161,12 @@ def test_demotions_orders_hardest_first():
     """A reviewer reads the top of this dict, so the hardest demotion has to be there. Ordering is
     part of the contract, not incidental — the observed failure was a reader missing a demotion
     entirely, and burying the biggest one under a decayed -0.1 repeats it in miniature."""
-    m = _mart([_item("A", "Aime Leon Dore", "s.com"), _item("B", "Nautica", "t.com")])
+    # Three DISTINCT Nautica cards, for the same reason as above: a repeat on one card is not a
+    # state production can reach, and is no longer one the ledger will double-count.
+    m = _mart([_item("A", "Aime Leon Dore", "s.com")] + [_item(t, "Nautica", "t.com") for t in ("B", "B2", "B3")])
     _signal(m, "negative", "A", "s.com")
-    for _ in range(3):
-        _signal(m, "negative", "B", "t.com")
+    for title in ("B", "B2", "B3"):
+        _signal(m, "negative", title, "t.com")
 
     assert list(m.state_view()["demotions"]) == ["brand:nautica", "brand:aime_leon_dore"]
 

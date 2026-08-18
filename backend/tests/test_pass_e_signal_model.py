@@ -273,17 +273,78 @@ def test_card_dislike_writes_a_brand_score_but_never_the_legacy_away_bucket():
 def test_three_card_likes_are_a_preference_not_a_sweep():
     """Marcus, board id 10: three taps must NOT reach tier +2. At the old 3.0 boundary they did, and
     tier +2 means "wins the top slot of every need it enters" — measured, 3-4 of 7 feed slots off
-    three taps. Five likes, or one spoken strong preference, is what the top tier costs now."""
+    three taps. Five likes, or one spoken strong preference, is what the top tier costs now.
+
+    THREE DISTINCT CARDS, ONE BRAND — which is what this test has always been about ("three likes
+    on one brand is a soft preference expressed through action", `apply_signal`). It used to like
+    the SAME card three times, a state production cannot reach: the first like puts the item on the
+    saved shelf, and `_terminal_excludes` reads that shelf to bar it from every later drop, so it
+    can never come back to be liked again. The only thing that ever produced a repeat was the
+    double-count bug the repeat guard now closes, so the old form measured the defect. The
+    arithmetic it pins — 3 x W_GESTURE, tier 1, short of SCORE_STRONG — is unchanged."""
     m = _mart()
-    for _ in range(3):
-        m.feed, m.dirty = _feed_with("Filson"), False
-        asyncio.run(m.apply_signal("positive", {"title": "Waxed Trucker Jacket", "source": "filson.com"}))
+    for title in ("Waxed Trucker Jacket", "Mackinaw Cruiser", "Tin Cloth Vest"):
+        m.feed, m.dirty = _feed_with("Filson", title), False
+        asyncio.run(m.apply_signal("positive", {"title": title, "source": "filson.com"}))
     assert m.score_for("brand", "filson") == 3 * W_GESTURE
     assert m.score_for("brand", "filson") < SCORE_STRONG
     assert eng._taste_tier(m.score_for("brand", "filson")) == 1
     # Five reaches it; so does one spoken strong preference on its own.
     assert eng._taste_tier(5 * W_GESTURE) == 2
     assert eng._taste_tier(W_DIRECTION) == 2
+
+
+# --- the repeat guard (board id 5 P0) ------------------------------------------------------
+#
+# `MartScreen.reactionsByProductId` is plain `useState`, so an app restart re-opened every card
+# and a second tap landed a second weight. The terminal sets were already idempotent; the SCORE
+# writes were not.
+
+
+def test_a_repeated_like_does_not_move_the_ledger_twice():
+    m = _mart()
+    m.feed, m.dirty = _feed_with("Filson"), False
+    ref = {"title": "Waxed Trucker Jacket", "source": "filson.com"}
+    first = asyncio.run(m.apply_signal("positive", ref))
+    m.dirty = False
+    second = asyncio.run(m.apply_signal("positive", ref))
+
+    assert m.score_for("brand", "filson") == W_GESTURE, "the second like must write nothing"
+    assert m.toward.get("Filson") == 1
+    assert len(m.saved_collection) == 1
+    # The user tapped save and the item IS saved — reporting a failure would be a lie.
+    assert second["reply"] == first["reply"]
+    assert not second.get("unresolved")
+    assert second.get("repeat") is True and "repeat" not in first
+    assert not m.dirty, "a repeat changed nothing, so it must not arm a rebuild"
+
+
+def test_a_repeated_dislike_does_not_move_the_ledger_twice():
+    m = _mart()
+    m.feed, m.dirty = _feed_with("Filson"), False
+    ref = {"title": "Waxed Trucker Jacket", "source": "filson.com"}
+    first = asyncio.run(m.apply_signal("negative", ref))
+    m.dirty = False
+    second = asyncio.run(m.apply_signal("negative", ref))
+
+    assert m.score_for("brand", "filson") == -W_BRAND_DISLIKE, "the second dislike must write nothing"
+    assert m.disliked_items == [["waxed trucker jacket", "filson.com"]]
+    assert second["reply"] == first["reply"]
+    assert not second.get("unresolved")
+    assert second.get("repeat") is True and "repeat" not in first
+    assert not m.dirty
+
+
+def test_the_guard_keys_each_terminal_set_with_its_own_key():
+    """A like and a dislike are separate kinds against separate sets — liking a card must not make
+    a later dislike of it look like a repeat (that is a mind-change, and reversing it is undo)."""
+    m = _mart()
+    m.feed, m.dirty = _feed_with("Filson"), False
+    ref = {"title": "Waxed Trucker Jacket", "source": "filson.com"}
+    asyncio.run(m.apply_signal("positive", ref))
+    turn = asyncio.run(m.apply_signal("negative", ref))
+    assert not turn.get("repeat")
+    assert m.disliked_items, "the dislike still landed"
 
 
 def test_interest_writes_half_weight_to_the_category_not_the_brand():

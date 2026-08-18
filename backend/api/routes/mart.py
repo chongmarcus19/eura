@@ -124,7 +124,13 @@ async def get_feed(
             mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
             await mart.ensure_feed()
             logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop=True")
-            return {"success": True, "data": build_app_feed_response(mart.feed, closet_size=closet_size)}
+            # `reactions` rides the stored drop only — the building / failed branches have no Mart
+            # and therefore no reaction state to report. It is what lets the client's card lock
+            # survive a restart; without it every card re-opens for a second, double-counting tap.
+            return {
+                "success": True,
+                "data": build_app_feed_response(mart.feed, closet_size=closet_size, reactions=mart.reactions()),
+            }
 
         # A prior background build failed. Do not let an automatic four-second poll start the
         # whole build again. An explicit UI retry clears the latch and permits exactly one new

@@ -462,6 +462,58 @@ def test_look_items_get_the_same_backstop():
 
 
 # --------------------------------------------------------------------------- #
+# data.reactions — the client's card lock, rehydrated from server truth.        #
+# The JOIN is the whole risk: the ledger keys on `product_identity` and the wire #
+# keys on `product_id`, and a mismatch is a silent miss (every card reads        #
+# un-reacted) rather than an error.                                             #
+# --------------------------------------------------------------------------- #
+
+
+def test_reactions_are_keyed_by_the_wire_product_id():
+    from services.mart.harness.identity import product_identity
+
+    entry = _standalone_entry()
+    blend = {"feed": [entry]}
+    ledger = {product_identity(entry): "positive"}
+
+    data = build_app_feed_response(blend, reactions=ledger)
+    pid = data["items"][0]["product_id"]
+    assert data["reactions"] == {pid: "positive"}, "must key on the id the card carries"
+
+
+def test_reactions_join_a_look_on_its_look_prefixed_id():
+    entry = _look_entry()
+    data = build_app_feed_response({"feed": [entry]}, reactions={("look", "old_money_weekend"): "positive"})
+    assert data["reactions"] == {data["looks"][0]["product_id"]: "positive"}
+    assert data["looks"][0]["product_id"].startswith("look:")
+
+
+def test_reactions_ignore_cards_that_are_not_in_this_drop():
+    data = build_app_feed_response({"feed": [_standalone_entry()]}, reactions={("other", "card"): "negative"})
+    assert data["reactions"] == {}
+
+
+def test_reactions_is_always_present_even_when_empty():
+    """A client must never have to tell 'no reactions' apart from 'field missing'."""
+    assert build_app_feed_response({"feed": [_standalone_entry()]})["reactions"] == {}
+    assert build_app_feed_response(None)["reactions"] == {}
+
+
+def test_reactions_round_trip_through_the_real_mart_method():
+    """The producer and the consumer of this key, joined for real — a hand-built dict on both
+    sides would agree with itself while the two real functions drifted apart."""
+    from services.mart.harness.mart import Mart
+
+    entry = _standalone_entry()
+    mart = Mart({"taste_identity": "minimalist"}, looks=[])
+    mart.saved_collection = [entry]
+    mart.disliked_items = []
+
+    data = build_app_feed_response({"feed": [entry]}, reactions=mart.reactions())
+    assert data["reactions"] == {data["items"][0]["product_id"]: "positive"}
+
+
+# --------------------------------------------------------------------------- #
 # The blocker guard (§1): product_id must survive the REAL resolver→blend hops, #
 # not just a hand-built fixture. These import the real functions so the         #
 # whitelist in looks_resolver._summary can't silently drop product_id again.    #

@@ -28,6 +28,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from services.mart.display_title import display_title
+from services.mart.harness.identity import product_identity
 
 logger = logging.getLogger(__name__)
 
@@ -243,6 +244,14 @@ def _default_message(n_looks: int, n_items: int) -> str:
     return "No picks right now — check back soon."
 
 
+def _reaction_key(entry: dict[str, Any]) -> tuple[str, str]:
+    """The key `Mart.reactions()` filed this entry under. Must agree with that method exactly —
+    a mismatch here is a silent miss (every card reads as un-reacted), not an error."""
+    if entry.get("type") == "look":
+        return ("look", str(entry.get("look_id") or "").strip().lower())
+    return product_identity(entry)
+
+
 def build_app_feed_response(
     blend: dict[str, Any] | None,
     *,
@@ -250,6 +259,7 @@ def build_app_feed_response(
     message: str | None = None,
     building: bool = False,
     build_failed: bool = False,
+    reactions: dict[tuple[str, str], str] | None = None,
 ) -> dict[str, Any]:
     """Turn a harness ``build_blended_feed`` result into the ``data`` payload for
     ``GET /mart/feed`` — a superset of ``MartFeedResponse`` (``mart.types.ts``).
@@ -264,6 +274,19 @@ def build_app_feed_response(
     feed = blend.get("feed") or []
     items = [serialize_item(e) for e in feed if e.get("type") != "look"]
     looks = [serialize_look(e) for e in feed if e.get("type") == "look"]
+
+    # THE WIRE CONTRACT, stated once so it cannot be got wrong: the key here is the SAME
+    # `product_id` string the card carries (and the same one the client already posts back to
+    # /mart/signal), so the client does a plain string lookup and never normalizes anything.
+    # The identity -> product_id conversion happens HERE, server-side, deliberately: the ledger
+    # speaks `product_identity` and the wire speaks `product_id`, and those two keyspaces must
+    # not be collapsed — `_product_id_of` is what MINTED the id the client is holding.
+    reaction_map: dict[str, str] = {}
+    for entry in feed:
+        kind = (reactions or {}).get(_reaction_key(entry))
+        if kind:
+            is_look = entry.get("type") == "look"
+            reaction_map[_look_product_id(entry) if is_look else _product_id_of(entry)] = kind
 
     if building:
         message = message or "Eura is putting your drop together…"
@@ -289,6 +312,11 @@ def build_app_feed_response(
         "gap_count": len(items),
         # --- NEW additive fields (1d renders looks; feed_meta is drop provenance) ---
         "looks": looks,
+        # Which cards this user has already reacted to, so the client's card lock survives a
+        # restart instead of re-opening every card for a second, double-counting tap. Always
+        # present (empty on a drop with no reactions) — a client must never have to tell "no
+        # reactions" apart from "field missing".
+        "reactions": reaction_map,
         "feed_meta": {
             "size": blend.get("size"),
             "ratio": blend.get("ratio"),

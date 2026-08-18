@@ -2592,6 +2592,42 @@ class Mart:
                 out.add((x[0], x[1]))
         return out
 
+    def reactions(self) -> dict[tuple[str, str], str]:
+        """Which cards the user has already reacted to — `{identity: "positive"|"negative"}`.
+
+        READ-ONLY, and derived rather than stored: the two terminal sets ARE the reaction state
+        (`saved_collection` is what a like leaves behind, `disliked_items` what a dislike does), so
+        a third set recording the same fact could only ever drift from them.
+
+        WHY IT LEAVES THE ENGINE AT ALL. The app's card lock lived in React state, so an app
+        restart re-opened every card and a second tap wrote a second weight. The client cannot fix
+        that from its own memory — only the server knows. `app_feed` re-keys this onto the wire
+        `product_id` and the client seeds its lock from it.
+
+        KEYED WITH `product_identity`, the one shared normalizer (R3 Pass C), because `app_feed`
+        computes the same key off the FEED ENTRY to join the two. `disliked_items` rows are already
+        stored in that keyspace (`_std_id` is `product_identity`); saved payloads are raw feed
+        entries, so they normalize the same way. Looks take `("look", look_id)` — a look reacts as
+        a unit (CD #200) and has no (title, source) of its own.
+
+        A DISLIKED LOOK IS NOT REPRESENTABLE HERE, and that is honest rather than overlooked: the
+        look arm of `apply_signal` writes to `away` and records nothing identifying the look, so
+        there is no membership to report. It would need a new persisted set, which belongs to undo
+        (Item 2), not to this. The client simply gets no prior state for that one case."""
+        out: dict[tuple[str, str], str] = {}
+        for saved in self.saved_collection:
+            if not isinstance(saved, dict):
+                continue
+            look_id = str(saved.get("look_id") or "").strip().lower()
+            key = ("look", look_id) if look_id else product_identity(saved)
+            if key[0] and key[1]:
+                out[key] = "positive"
+        # len==2 guard mirrors `_terminal_excludes` — a hydrated ledger is external input.
+        for item in self.disliked_items:
+            if len(item) == 2 and item[0] and item[1]:
+                out[(item[0], item[1])] = "negative"
+        return out
+
     def exclusion_set(self) -> set[tuple[str, str]]:
         """Standalone items to keep OUT of the next drop: TERMINAL (liked/disliked, forever) +
         the last `no_repeat_window` drops' items (NEUTRAL, resurface after the window). CD #229
@@ -3237,7 +3273,31 @@ class Mart:
             # makes more-like-it) AND the REMOVAL (the item goes to the saved shelf and, via
             # `_terminal_excludes` reading `saved_collection`, leaves the feed churn so it isn't
             # re-suggested). Removal without the boost would just quiet the feed — backwards.
-            for t in terms:
+            # BOARD id 5 P0 — A REPEAT GESTURE MUST NOT MOVE THE LEDGER TWICE.
+            #
+            # INSIDE THE ROW LOCK, and that is load-bearing: the route's `_mutate` builds this Mart
+            # from the freshly-locked blob and calls `apply_signal` inside the transaction, so this
+            # reads post-lock state. Moving the check outside that lock re-opens the double-write.
+            #
+            # The terminal sets were ALREADY idempotent — `_add_saved` and `_add_disliked` both
+            # test membership before appending, and `_add_disliked` returns True on a repeat
+            # specifically so the reply stays honest. What was NEVER guarded is the SCORE writes,
+            # which run before and around those calls.
+            #
+            # The client-side lock hid it: `MartScreen.reactionsByProductId` is plain `useState`,
+            # so an app restart re-opened every card and a second tap landed a second W_GESTURE /
+            # W_BRAND_DISLIKE. Against a three-tap suppression band that is a third of the way to
+            # suppressing a brand the user disliked exactly once.
+            #
+            # DELIBERATELY NOT BUILT ON `_last_feedback`. That window is session-local and never
+            # persisted, so in prod — where the Mart is rebuilt per request — it can never fire. A
+            # guard that looks right and is dead in production is the failure this whole thread
+            # keeps finding.
+            repeat = self._is_saved(payload)
+            # Emptied rather than wrapping twenty lines of commented scoring in an `if`, which
+            # would re-indent code this change has no business touching.
+            scored_terms = () if repeat else terms
+            for t in scored_terms:
                 self._bump(self.toward, t)
                 # R3 Pass E §7 — a card gesture writes BOTH: the score delta AND the item action.
                 # Gentle per tap (W_GESTURE), meaningful at 3, and it COMPOUNDS, which is the point:
@@ -3257,9 +3317,12 @@ class Mart:
             # roles at once, so crediting its lane to one category would be inventing a signal the
             # gesture did not carry. Writing once per gesture rather than once per term also keeps
             # a two-term look from depositing a double-weight category it never named.
-            if _kind == "item" and (_cat := payload.get("category")):
-                self._score(_cat, W_CATEGORY, category=True)
-            self._add_saved(payload)
+            if not repeat:
+                if _kind == "item" and (_cat := payload.get("category")):
+                    self._score(_cat, W_CATEGORY, category=True)
+                self._add_saved(payload)
+            # THE SAME REPLY EITHER WAY. The user tapped save and the item IS saved; saying
+            # anything else would report a failure where none happened.
             reply = f"Saved — more {ref_label} like this." if terms else "Saved."
             return await self._commit_turn(
                 {
@@ -3268,8 +3331,12 @@ class Mart:
                     "ref": ref_label,
                     "reply": reply,
                     "card": _signal_card(payload),
+                    # Present-only, following the ledger's serialization convention — a user who
+                    # never double-taps writes a byte-identical turn.
+                    **({"repeat": True} if repeat else {}),
                 },
-                regen_now=regen_now,
+                regen_now=regen_now and not repeat,
+                dirties=not repeat,  # nothing changed, so nothing to rebuild
             )
         if signal_type == "negative":
             # CD #229 D3: a gesture on a card is an ITEM dislike -> hard-exclude the EXACT item
@@ -3307,7 +3374,19 @@ class Mart:
             # The integer `away` bucket is deliberately NOT written here: that bucket is the legacy
             # prompt channel, where a single tap would promote to a hard AVOID line at
             # PROMOTE_THRESHOLD=2.
-            if _kind == "item" and self._add_disliked(payload):
+            # The same repeat guard as the positive arm above — see that comment block for why
+            # this must stay inside the row lock and why `_last_feedback` is the wrong mechanism.
+            #
+            # ITEM ARM ONLY, because it is the only arm with a terminal set to key on. A LOOK
+            # dislike writes to `away` and records nothing that identifies the look, so there is
+            # no membership question to ask; making it idempotent would mean inventing a new
+            # persisted set, which is Item 2 (undo) territory, not this fix.
+            repeat = _kind == "item" and self._is_disliked(payload)
+            if repeat:
+                # Byte-identical to the first tap's reply: the item IS excluded, which is exactly
+                # what the user asked for and what `_add_disliked` already promises on a repeat.
+                reply = "Got it — I won't show that one again."
+            elif _kind == "item" and self._add_disliked(payload):
                 for t in terms:
                     # `brand_only`: the comment above says this writes "the BRAND SCORE", and until
                     # CD board id 28 it silently did not — an off-graph brand fell through to a lane.
@@ -3340,8 +3419,10 @@ class Mart:
                     "ref": ref_label,
                     "reply": reply,
                     "card": _signal_card(payload),
+                    **({"repeat": True} if repeat else {}),
                 },
-                regen_now=regen_now,
+                regen_now=regen_now and not repeat,
+                dirties=not repeat,  # nothing changed, so nothing to rebuild
             )
         # interest — passive, accumulate only, NO regen (CD #200: weakest signal). CD #207
         # P1-B: a tap signals the GARMENT CATEGORY (overcoat/outerwear), not the retailer —
@@ -3439,6 +3520,26 @@ class Mart:
         k = _saved_key(payload)
         if k != ("", "") and all(_saved_key(s) != k for s in self.saved_collection):
             self.saved_collection.append(payload)
+
+    def _is_saved(self, payload: dict[str, Any]) -> bool:
+        """Is this exact card already on the saved shelf? The read half of `_add_saved`.
+
+        KEYED WITH `_saved_key`, THE SAME FUNCTION THAT PUT IT THERE. `_std_id` is a DIFFERENT
+        normalizer (`product_identity`) and using it here would ask the question about one
+        keyspace and answer it from another — a miss that reads as "not saved yet" and lets the
+        double-write straight through. One set, one key; see `_is_disliked` for the other pair."""
+        k = _saved_key(payload)
+        return k != ("", "") and any(_saved_key(s) == k for s in self.saved_collection)
+
+    def _is_disliked(self, payload: dict[str, Any]) -> bool:
+        """Is this exact item already a terminal exclude? The read half of `_add_disliked`.
+
+        Keyed with `_std_id`, which is what `disliked_items` stores — the same one-set-one-key
+        rule as `_is_saved`, and deliberately NOT unified with it: they are two different
+        normalizers today, and collapsing them would be a third identity scheme, which is the
+        mis-target class board #6/#12 already cost us twice."""
+        k = _std_id(payload)
+        return bool(k[0] and k[1]) and [k[0], k[1]] in self.disliked_items
 
     def remove_saved(self, ref: Any) -> bool:
         """Manual remove / fulfilled (bought) / delisted — items leave the saved

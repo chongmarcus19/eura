@@ -203,6 +203,14 @@ export function MartScreen() {
       setFeedData(response);
       setItems(response.items);
       setLooks(response.looks ?? []);
+      // Rehydrate the card lock from SERVER truth, on every drop that lands.
+      //
+      // This state used to be local-only, which meant an app restart re-opened every card the
+      // user had already reacted to — and a second tap wrote a SECOND weight into the taste
+      // ledger. The backend now refuses the duplicate write, but without this the card still
+      // renders un-reacted, so the user sees a heart that does nothing. Server truth also
+      // survives a reinstall and follows the user across devices.
+      setReactionsByProductId(response.reactions ?? {});
       pageRef.current = 1;
       setHasMore(response.has_more);
       hasMoreRef.current = response.has_more;
