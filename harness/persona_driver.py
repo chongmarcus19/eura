@@ -115,13 +115,32 @@ class PersonaDriver:
         self.client = client or VLLMClient()
         self.scenario = scenario or {}
         self._system = build_persona_prompt(persona, self.scenario)
+        # Running history, in the shape orchestrator.py established: the persona's
+        # own turns are `assistant`, and Eura's replies are `user` — from the
+        # persona model's point of view Eura is the one talking TO it. Without
+        # this the persona re-meets Eura every turn and cannot refer back to what
+        # it just said, which is most of what makes a multi-turn run worth having.
+        self._history: list[dict[str, str]] = []
+
+    def _messages(self, user_content: str) -> list[dict[str, str]]:
+        return [
+            {"role": "system", "content": self._system},
+            *self._history,
+            {"role": "user", "content": user_content},
+        ]
 
     async def next_turn(self, eura_said: str, seed: str = "") -> str:
         """The user's reply in a coaching conversation."""
-        user = eura_said.strip() or "(Eura has not said anything yet — open the conversation.)"
+        said = eura_said.strip()
+        user = said or "(Eura has not said anything yet — open the conversation.)"
         if seed:
             user = f"{user}\n\n{build_turn_instruction(seed)}"
-        return _clean(await self.client.generate(self._system, user))
+        reply = _clean(await self.client.generate(
+            messages=self._messages(user), max_tokens=200, temperature=0.8))
+        if said:
+            self._history.append({"role": "user", "content": said})
+        self._history.append({"role": "assistant", "content": reply})
+        return reply
 
     async def next_reaction(self, cards: list[dict[str, Any]], seed: str = "") -> Reaction:
         """The user's reaction to a mart drop.
@@ -129,10 +148,17 @@ class PersonaDriver:
         The mart is the one surface where the user reacts to PRODUCTS rather than
         to a sentence, so the instruction has to render the cards. Everything
         about who he is still comes from the same brief.
+
+        Deliberately NOT added to the conversation history: the mart is a
+        stateful surface of its own, and replaying five rendered card lists into
+        the context would crowd out the persona and drift the character — the
+        exact failure this module exists to avoid.
         """
         titles = [_card_title(c) for c in cards]
-        user = build_reaction_instruction(cards, seed=seed)
-        return parse_reaction(_clean(await self.client.generate(self._system, user)), titles)
+        raw = await self.client.generate(
+            messages=self._messages(build_reaction_instruction(cards, seed=seed)),
+            max_tokens=120, temperature=0.8)
+        return parse_reaction(_clean(raw), titles)
 
 
 def _clean(text: str) -> str:

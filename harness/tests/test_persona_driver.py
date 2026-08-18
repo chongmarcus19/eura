@@ -39,15 +39,44 @@ def _persona() -> Persona:
 
 
 class _FakeVLLM:
-    """Returns a scripted answer per call, and records what it was asked."""
+    """Scripted answers, with the REAL VLLMClient.generate signature.
+
+    The first cut of this fake took (system, user) positionally. The real client
+    takes `messages: list[dict]`, so every test here passed against an interface
+    that does not exist, and the driver failed on its first live call with an
+    HTTP 400. `test_fake_matches_the_real_client_signature` pins them together.
+    """
 
     def __init__(self, *replies: str):
         self._replies = list(replies)
-        self.prompts: list[tuple[str, str]] = []
+        self.calls: list[list[dict]] = []
 
-    async def generate(self, system: str, user: str, **_: object) -> str:
-        self.prompts.append((system, user))
+    async def generate(self, messages: list[dict], max_tokens: int = 200,
+                       temperature: float = 0.8) -> str:
+        self.calls.append(messages)
         return self._replies.pop(0) if self._replies else ""
+
+    @property
+    def prompts(self) -> list[tuple[str, str]]:
+        """(system, last user content) per call — readability for assertions."""
+        out = []
+        for msgs in self.calls:
+            system = next((m["content"] for m in msgs if m["role"] == "system"), "")
+            user = next((m["content"] for m in reversed(msgs) if m["role"] == "user"), "")
+            out.append((system, user))
+        return out
+
+
+def test_fake_matches_the_real_client_signature():
+    """The bug this file shipped: a fake with an interface the real client does
+    not have. Compare them rather than trusting the fake."""
+    import inspect
+
+    from harness.vllm_client import VLLMClient
+
+    real = inspect.signature(VLLMClient.generate).parameters
+    fake = inspect.signature(_FakeVLLM.generate).parameters
+    assert list(real) == list(fake), f"real={list(real)} fake={list(fake)}"
 
 
 def _driver(*replies: str) -> tuple[PersonaDriver, _FakeVLLM]:
@@ -264,3 +293,32 @@ def test_reaction_kwargs_never_mix_a_tap_with_typed_words():
     """The mart treats them differently — a tap is a nudge, typed is an avoid."""
     assert set(Reaction(signal="less", card="X", feedback="ignored").as_kwargs()) == {"signal", "card"}
     assert set(Reaction(feedback="hm").as_kwargs()) == {"feedback"}
+
+
+def test_history_carries_across_turns():
+    """Without history the persona re-meets Eura every turn and cannot refer back
+    to what it just said, which is most of a multi-turn run's value."""
+    import asyncio
+
+    driver, fake = _driver("Wedding on Saturday.", "Just the boots.")
+    asyncio.run(driver.next_turn("What are you dressing for?"))
+    asyncio.run(driver.next_turn("What shoes do you own?"))
+
+    second = fake.calls[1]
+    assert second[0]["role"] == "system"
+    # Eura is `user` and the persona is `assistant`, per orchestrator.py.
+    assert {"role": "assistant", "content": "Wedding on Saturday."} in second
+    assert any(m["role"] == "user" and "What are you dressing for?" in m["content"]
+               for m in second)
+
+
+def test_mart_reactions_stay_out_of_the_conversation_history():
+    """Replaying rendered card lists into the context would crowd out the persona
+    and drift the character."""
+    import asyncio
+
+    driver, fake = _driver("more: Selvedge Denim", "Something for a wedding.")
+    asyncio.run(driver.next_reaction(CARDS))
+    asyncio.run(driver.next_turn("What are you after?"))
+
+    assert not any("Wool Chore Jacket" in m["content"] for m in fake.calls[1])
