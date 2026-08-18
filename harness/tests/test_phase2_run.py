@@ -62,7 +62,9 @@ class _FakeMCP:
             "verdict_disposition": self.disposition,
             "verdict_frame_hash": "fh",
             "user_msg_captured": True,
-            "user_msg_has_followup_rule": text == "why not?",
+            # The follow-up differs by band now, so match either — keying on one literal would make
+            # the casual cell's follow-up silently read as unrelated.
+            "user_msg_has_followup_rule": text in {"why not?", "what about the shoes?"},
             "user_msg_has_choose_rule": first,
             "user_msg_has_lead_rule": first,
             "prompt_has_opinion_hold": text.startswith("nah"),
@@ -73,14 +75,21 @@ class _FakeMCP:
 
 
 def test_four_turns_in_the_agreed_roles():
+    """Turn 1 is generated per persona; 2..4 come from the scenario. PUSHBACK sits at 3 and the tangent
+    at 4, because Pass 22 reads her PRIOR turn — after the brother's-birthday answer there is no
+    suggestion left to hold."""
     turns = user_turns(CODED, 0)
     assert len(turns) == 4 == len(CODED.turn_roles)
     assert CODED.occasion in turns[0]
-    assert (
-        turns[1] == "why not?"
-    )  # anaphoric AND adjacent — the pairing the gate was built around
-    assert "brother" in turns[2]  # CD's own over-fire turn, verbatim
-    assert turns[3].startswith("nah")
+    assert turns[1] == "why not?"  # anaphoric AND adjacent, and coherent after a `no`
+    assert turns[2].startswith("nah")  # pushback, next to something she suggested
+    assert "brother" in turns[3]  # the tangent, last
+
+
+def test_the_bands_get_different_follow_ups():
+    """The first live run: "why not?" after a casual `yes` produced an incoherent exchange — she
+    answered a question about a problem she had never named. The follow-up has to suit the read."""
+    assert user_turns(CODED, 0)[1] != user_turns(CASUAL, 0)[1]
 
 
 def test_the_opening_line_varies_across_personas():

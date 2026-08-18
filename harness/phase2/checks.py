@@ -290,6 +290,22 @@ def check_e1(session: dict) -> list[Result]:
             )
         ]
 
+    # NOT ON A HARD `no`, because there the RIGHT answer is silence about accessories. #591's
+    # floor-dispositive guard says so in as many words — "Do NOT offer a small adjustment — no tuck,
+    # no swap, no accessory" — so a coded-occasion `no` that raises accessories is the defect and a
+    # `no` that stays quiet is correct. The first live run failed E1 on exactly that turn, which made
+    # this check contradict the fix it shares a run with.
+    rating = _turns_by_role(session).get(ROLE_RATING)
+    if rating is not None and _reasoned(rating, "verdict_disposition") == "no":
+        return [
+            Result(
+                "E1",
+                "skip",
+                sid,
+                "disposition 'no' — accessories correctly withheld (#591)",
+            )
+        ]
+
     spoken = " ".join((t.get("eura") or "") for t in (session.get("turns") or []))
     if not spoken.strip():
         return [Result("E1", "skip", sid, "no spoken text in this session")]
@@ -345,8 +361,11 @@ def check_b1(session: dict) -> list[Result]:
             "B1",
             "fail",
             sid,
-            "pushback turn: opinion_hold=False — she was never TOLD to hold the opinion, so this is "
-            "the Cluster R suppression returning rather than a phrasing miss",
+            "pushback turn: opinion_hold=False — she was never TOLD to hold the opinion. TWO CAUSES, "
+            "and this check cannot separate them: the Cluster R verdict suppression returning, or "
+            "has_suggestion_language not matching her PRIOR turn's phrasing (the first live run hit "
+            "the second — 'you really need a dark suit' is a suggestion and the detector has no "
+            "pattern for it). Read the prior turn before reverting anything",
             "f6288dc3",
         )
     ]

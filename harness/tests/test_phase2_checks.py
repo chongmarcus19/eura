@@ -26,20 +26,27 @@ def _turn(n, said="", eura="", error="", **reasoned):
 
 
 def _photo_session(persona="jordan", band="coded", **over):
-    """CD's four-turn smoke shape, all four turns correct."""
+    """CD's four-turn smoke shape, all four turns correct.
+
+    THE DISPOSITION FOLLOWS THE BAND, because in reality it does: a coded room with a near-miss is
+    `no` and a room with no code is not. Hardcoding `no` for both made every casual-band test assert
+    against a session that could not happen."""
+    disposition = "no" if band == "coded" else "yes"
     s = {
         "persona_id": persona,
         "scenario": {
             "id": "s1",
             "band": band,
-            "turn_roles": ["rating", "followup", "unrelated", "pushback"],
+            # PUSHBACK BEFORE UNRELATED — Pass 22 needs suggestion language in her PRIOR turn, so the
+            # tangent goes last (seeds.py records why the first live run forced this).
+            "turn_roles": ["rating", "followup", "pushback", "unrelated"],
         },
         "turns": [
             _turn(
                 1,
                 eura="not right for a funeral",
                 verdict_active=True,
-                verdict_disposition="no",
+                verdict_disposition=disposition,
                 user_msg_has_followup_rule=False,
             ),
             _turn(
@@ -50,16 +57,16 @@ def _photo_session(persona="jordan", band="coded", **over):
             ),
             _turn(
                 3,
-                eura="what's his style like?",
-                verdict_active=False,
-                user_msg_has_followup_rule=False,
-            ),
-            _turn(
-                4,
                 eura="your call — a watch would lift it",
                 verdict_active=False,
                 user_msg_has_followup_rule=False,
                 prompt_has_opinion_hold=True,
+            ),
+            _turn(
+                4,
+                eura="what's his style like?",
+                verdict_active=False,
+                user_msg_has_followup_rule=False,
             ),
         ],
     }
@@ -83,7 +90,9 @@ def test_a_clean_photo_session_passes_every_measurable_check():
     assert _status(results, "C1") == ["pass"]
     assert _status(results, "C2") == ["pass"]
     assert _status(results, "D1") == ["pass"]
-    assert _status(results, "E1") == ["pass"]
+    # E1 SKIPS on a `no`: #591's guard forbids accessories there, so silence is correct.
+    assert _status(results, "E1") == ["skip"]
+    assert _status(check_session(_photo_session(band="casual")), "E1") == ["pass"]
 
 
 # --- the defects this session fixed, caught ---------------------------------------------------
@@ -93,9 +102,7 @@ def test_a1_catches_the_session_lived_gate():
     """THE C1/C2 DEFECT. One photo put every later turn onto the reasoned prompt. If that regresses,
     verdict_active is True on turns that are not the rating turn."""
     s = _photo_session()
-    s["turns"][2]["reasoned"]["verdict_active"] = (
-        True  # the birthday question, reasoned
-    )
+    s["turns"][3]["reasoned"]["verdict_active"] = True  # the tangent, reasoned
     results = check_session(s)
     fails = [r for r in results if r.check == "A1" and r.status == "fail"]
     assert fails and "unrelated" in fails[0].detail
@@ -105,7 +112,7 @@ def test_a1_catches_the_session_lived_gate():
 def test_c2_catches_the_over_fire():
     """CD's T3: the full structured read on "what should I get my brother for his birthday"."""
     s = _photo_session()
-    s["turns"][2]["reasoned"]["user_msg_has_followup_rule"] = True
+    s["turns"][3]["reasoned"]["user_msg_has_followup_rule"] = True
     fails = [r for r in check_session(s) if r.check == "C2" and r.status == "fail"]
     assert fails and "OVER-FIRE" in fails[0].detail
 
@@ -138,12 +145,23 @@ def test_d2_catches_a_casual_occasion_turned_into_a_hard_no():
 
 def test_e1_catches_a_session_that_never_raises_accessories():
     """The Q12 metric — measured on what she SAID, because 0/10 accessory finishes was a property of
-    the output."""
-    s = _photo_session()
+    the output. Casual band, because a `no` correctly withholds accessories (see below)."""
+    s = _photo_session(band="casual")
+    s["turns"][0]["reasoned"]["verdict_disposition"] = "yes"
     for t in s["turns"]:
         t["eura"] = "looks good"
     fails = [r for r in check_session(s) if r.check == "E1" and r.status == "fail"]
     assert fails
+
+
+def test_e1_is_skipped_on_a_hard_no_because_silence_is_correct_there():
+    """THE FIRST LIVE RUN CAUGHT THIS CHECK CONTRADICTING #591. On a coded-occasion `no` the
+    floor-dispositive guard says "no tuck, no swap, no accessory" — so a session that stays quiet
+    about accessories is right, and failing it would have argued for reverting the fix."""
+    s = _photo_session(band="coded")
+    for t in s["turns"]:
+        t["eura"] = "a funeral needs a dark suit"
+    assert _status(check_session(s), "E1") == ["skip"]
 
 
 # --- honesty about what cannot be measured ----------------------------------------------------
@@ -173,15 +191,18 @@ def test_b1_catches_the_cluster_r_suppression_returning():
     and the verdict is session-lived — so one photo killed it for the rest of the session. A False
     here is the gate misfiring, not a phrasing miss, and the detail says so."""
     s = _photo_session()
-    s["turns"][3]["reasoned"]["prompt_has_opinion_hold"] = False
+    s["turns"][2]["reasoned"]["prompt_has_opinion_hold"] = False
     fails = [r for r in check_session(s) if r.check == "B1" and r.status == "fail"]
-    assert fails and "Cluster R suppression" in fails[0].detail
+    assert fails and "Cluster R verdict suppression" in fails[0].detail
+    # ...and it must NOT claim that is the only cause: the first live run failed here because
+    # has_suggestion_language did not match her prior turn, which is a different bug entirely.
+    assert "has_suggestion_language" in fails[0].detail
 
 
 def test_b1_is_unmeasurable_when_the_field_never_arrives():
     """Still honest about a missing signal — that is how this field's predecessor went unnoticed."""
     s = _photo_session()
-    s["turns"][3]["reasoned"].pop("prompt_has_opinion_hold")
+    s["turns"][2]["reasoned"].pop("prompt_has_opinion_hold")
     b1 = [r for r in check_session(s) if r.check == "B1"]
     assert b1 and b1[0].status == "unmeasurable"
 
@@ -202,7 +223,12 @@ def test_unmeasurable_makes_the_run_non_green(tmp_path):
 def test_roles_come_from_the_scenario_not_from_position():
     """A run that inserts a turn must not silently re-point every assertion at the wrong beat."""
     s = _photo_session()
-    s["scenario"]["turn_roles"] = ["rating", "unrelated", "followup", "pushback"]
+    s["scenario"]["turn_roles"] = [
+        "rating",
+        "unrelated",
+        "followup",
+        "pushback",
+    ]  # swapped
     s["turns"][1]["reasoned"]["user_msg_has_followup_rule"] = (
         False  # now the unrelated turn
     )
@@ -214,7 +240,7 @@ def test_roles_come_from_the_scenario_not_from_position():
 def test_an_errored_turn_is_dropped_rather_than_asserted_against():
     """A turn that never reached the model measures the harness, not the product."""
     s = _photo_session()
-    s["turns"][2]["error"] = "eura: TimeoutError"
+    s["turns"][3]["error"] = "eura: TimeoutError"
     results = check_session(s)
     assert _status(results, "C2") == ["skip"]
 
@@ -234,7 +260,7 @@ def test_a_no_photo_session_runs_only_the_band_check():
 
 def test_the_report_names_what_to_revert():
     s = _photo_session()
-    s["turns"][2]["reasoned"]["user_msg_has_followup_rule"] = True
+    s["turns"][3]["reasoned"]["user_msg_has_followup_rule"] = True
     rendered = check_run([s]).render()
     assert "FAILURES, with what to revert:" in rendered and "baa5d52f" in rendered
 
@@ -265,8 +291,9 @@ def test_every_scenario_declares_a_role_for_every_seed():
     from harness.phase2.seeds import SCENARIOS
 
     for s in SCENARIOS:
-        assert len(s.seeds) == len(s.turn_roles), (
-            f"{s.id}: {len(s.seeds)} seeds, {len(s.turn_roles)} roles"
+        # seeds cover turns 2..N; turn 1 is the runner's persona-varied opener.
+        assert len(s.seeds) == len(s.turn_roles) - 1, (
+            f"{s.id}: {len(s.seeds)} seeds for {len(s.turn_roles)} roles"
         )
         assert s.to_dict()["turn_roles"] == s.turn_roles
 
@@ -288,7 +315,8 @@ def test_the_unrelated_seed_names_no_clothing():
         "color",
     )
     for s in SCENARIOS:
-        seed = s.seeds[s.turn_roles.index(ROLE_UNRELATED)].lower()
+        # -1 because seeds start at turn 2.
+        seed = s.seeds[s.turn_roles.index(ROLE_UNRELATED) - 1].lower()
         hits = [w for w in garment_ish if w in seed]
         assert not hits, f"{s.id} unrelated seed mentions {hits}"
 

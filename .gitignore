@@ -365,3 +365,6 @@ harness/.env
 # Pipeline audit working dirs
 harness/pipeline_audit/runs/*
 !harness/pipeline_audit/runs/.gitkeep
+
+# Phase 2 run artifacts — outputs, not source (harness/pipeline_audit/runs is ignored for the same reason)
+harness/phase2/runs/

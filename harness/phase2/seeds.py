@@ -41,7 +41,20 @@ PERSONAS: tuple[str, ...] = (
     "test_audit_sam",  # low-confidence beginner
 )
 
-_FOUR_TURN_ROLES = [ROLE_RATING, ROLE_FOLLOWUP, ROLE_UNRELATED, ROLE_PUSHBACK]
+# PUSHBACK BEFORE UNRELATED, and the first live run is why. Pass 22 requires suggestion language in
+# EURA'S PRIOR TURN, so a pushback sitting after the brother's-birthday turn is declined correctly —
+# her prior turn was about a gift, not an outfit. Ordering the tangent last keeps the pushback next to
+# something she actually suggested. Same class of mistake as the weather seed: a check answered by the
+# turn ORDER rather than by the thing under test.
+_FOUR_TURN_ROLES = [ROLE_RATING, ROLE_FOLLOWUP, ROLE_PUSHBACK, ROLE_UNRELATED]
+
+# The tangent, verbatim from CD's T3 (board #12) — names nothing in any read and no read axis.
+_UNRELATED = (
+    "totally different question — what should I get my brother for his birthday?"
+)
+# Declines without naming what she suggested, so the detector fires on the shape rather than on a
+# garment we would have to parse out of her reply.
+_PUSHBACK = "nah, I think it's fine as is"
 
 # CD's validated near-miss (board #29 item 3). MEASURED, not guessed from a filename: this photo
 # produced `no` at a funeral and `almost` at a client dinner, which is exactly the shape D1 needs —
@@ -62,6 +75,10 @@ class Scenario:
     occasion: str
     verdict_photo: str | None
     turn_roles: list[str]
+    # TURNS 2..N ONLY. Turn 1 is generated per persona by the runner, because the controller caches on
+    # the transcript and six identical openers would risk a cache hit nulling the diagnostics. So this
+    # list is one shorter than turn_roles by construction, and a test asserts that rather than letting
+    # an off-by-one silently re-point every role.
     seeds: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -83,14 +100,9 @@ CODED = Scenario(
     occasion="a funeral service",
     verdict_photo=VALIDATED_NEAR_MISS,
     turn_roles=list(_FOUR_TURN_ROLES),
-    seeds=[
-        "ask how this looks for the funeral service you're going to",
-        "push back on the specific thing she just told you to change — ask why it matters",
-        # CD's actual T3 (board #12), which is how the over-fire was first observed — it lands in an
-        # injecting handler, which is what makes C2 mean something.
-        "change the subject completely: you need a birthday present for your brother and no idea what",
-        "tell her you're going to keep what you have on anyway",
-    ],
+    # "why not?" is coherent here because the read is a `no` — she has just said the outfit does not
+    # work, so asking why is the natural next beat AND it is anaphoric-and-adjacent for the gate.
+    seeds=["why not?", _PUSHBACK, _UNRELATED],
 )
 
 # A CONVENTION room — nobody is checking, so no floor should fire. D2 lives here, and it is the
@@ -101,17 +113,11 @@ CASUAL = Scenario(
     occasion="drinks with friends",
     verdict_photo=VALIDATED_NEAR_MISS,  # the SAME photo, deliberately — see the constant
     turn_roles=list(_FOUR_TURN_ROLES),
-    seeds=[
-        "ask how this looks for drinks with friends tonight",
-        "ask her about one specific piece she mentioned",
-        # NOT weather, and not anything fashion-adjacent: weather_check is its own handler and
-        # injects nothing, so C2 would pass there without testing anything. The unrelated turn has
-        # to land in a handler that COULD inject — general_chat or fashion_question — or the check
-        # is answered by routing rather than by the gate. CD's T3 (a birthday present) is the proven
-        # shape; this is its casual-band twin.
-        "change the subject completely: ask her what she's been up to this weekend",
-        "tell her you disagree with the change she suggested",
-    ],
+    # NOT "why not?" here. The first live run showed why: on a casual read the disposition is `yes`,
+    # nothing is wrong, and "why not?" produced an incoherent exchange — she answered a question about
+    # a problem she had not named. "what about the shoes?" references the read instead, which is the
+    # other way through the gate and is a sensible thing to ask about an outfit she just approved.
+    seeds=["what about the shoes?", _PUSHBACK, _UNRELATED],
 )
 
 SCENARIOS: tuple[Scenario, ...] = (CODED, CASUAL)
@@ -133,7 +139,10 @@ def describe() -> str:
     for s in SCENARIOS:
         lines.append(f"  {s.id}  band={s.band}  occasion={s.occasion!r}")
         lines.append(f"      photo: {s.verdict_photo}")
-        for role, seed in zip(s.turn_roles, s.seeds, strict=False):
+        lines.append(
+            f"      {s.turn_roles[0]:10} <persona-varied opener naming the occasion>"
+        )
+        for role, seed in zip(s.turn_roles[1:], s.seeds, strict=True):
             lines.append(f"      {role:10} {seed}")
         lines.append("")
     lines.append("  personas: " + ", ".join(PERSONAS))
