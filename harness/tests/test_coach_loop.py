@@ -85,6 +85,7 @@ class _FakeEura:
 
 # --- COLD vs WARM ---------------------------------------------------------
 
+
 def test_cold_withholds_the_wardrobe_and_nothing_else():
     """A cold closet is not a blank user — only `owns` is unknown to her.
 
@@ -109,10 +110,12 @@ def test_the_scenario_reaches_the_seed():
 
 def test_a_cold_run_seeds_no_closet_end_to_end():
     eura = _FakeEura("What's the occasion?", "Then keep it simple.")
-    driver = PersonaDriver(_persona(), client=_FakeVLLM("a wedding", "just boots"),
-                           closet_known=False)
-    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "test_cal",
-                                     turns=2, cold=True))
+    driver = PersonaDriver(
+        _persona(), client=_FakeVLLM("a wedding", "just boots"), closet_known=False
+    )
+    run = asyncio.run(
+        run_coach_loop(_persona(), driver, eura, "test_cal", turns=2, cold=True)
+    )
     assert "owns" not in eura.seeded
     assert run.to_dict()["closet"] == "cold"
     assert not run.errors
@@ -123,8 +126,9 @@ def test_a_brief_and_a_seed_that_disagree_are_called_out():
     persona told to withhold a closet Eura was handed makes her look forgetful."""
     eura = _FakeEura("hi")
     driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"), closet_known=True)
-    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "test_cal",
-                                     turns=1, cold=True))
+    run = asyncio.run(
+        run_coach_loop(_persona(), driver, eura, "test_cal", turns=1, cold=True)
+    )
     assert any("disagree" in n for n in run.notes)
 
 
@@ -145,6 +149,7 @@ def test_a_wrong_prefix_stops_the_run_before_it_seeds():
 
 # --- the sandbox's async turn ---------------------------------------------
 
+
 class _StubSandbox(SandboxMCP):
     """SandboxMCP with the transport replaced — the polling logic is the subject."""
 
@@ -163,13 +168,26 @@ def test_a_building_turn_is_polled_until_the_reply_arrives():
     """sandbox_coach returns a JOB, not a turn. Treating the handle as the reply
     records an empty answer and feeds "" to the persona as if Eura said nothing."""
     mcp = _StubSandbox(
-        {"slug": "test_sim_cal", "status": "building", "job_id": "j1", "poll": "sandbox_coach_status"},
+        {
+            "slug": "test_sim_cal",
+            "status": "building",
+            "job_id": "j1",
+            "poll": "sandbox_coach_status",
+        },
         {"status": "building", "job_id": "j1"},
-        {"status": "complete", "response": "Lose the sneakers.", "build_loop": {"asked_gap": True}},
+        {
+            "status": "complete",
+            "response": "Lose the sneakers.",
+            "build_loop": {"asked_gap": True},
+        },
     )
     out = asyncio.run(mcp.send_message("test_sim_cal", "hey"))
     assert eura_text(out) == "Lose the sneakers."
-    assert [c[0] for c in mcp.calls] == ["sandbox_coach", "sandbox_coach_status", "sandbox_coach_status"]
+    assert [c[0] for c in mcp.calls] == [
+        "sandbox_coach",
+        "sandbox_coach_status",
+        "sandbox_coach_status",
+    ]
 
 
 def test_a_failed_job_raises_rather_than_returning_an_empty_turn():
@@ -197,9 +215,13 @@ def test_a_synchronous_turn_is_passed_straight_through():
 
 def test_the_sandbox_profile_is_filtered_and_the_drop_is_reported():
     mcp = _StubSandbox({"ok": True})
-    asyncio.run(mcp.set_profile("test_sim_cal", seed_args(_persona(), {"occasion": "wedding"})))
+    asyncio.run(
+        mcp.set_profile("test_sim_cal", seed_args(_persona(), {"occasion": "wedding"}))
+    )
     _, args = mcp.calls[0]
-    assert "colors" not in args, "sandbox_create has no colors param — this is a schema error"
+    assert "colors" not in args, (
+        "sandbox_create has no colors param — this is a schema error"
+    )
     assert args["owns"] and args["occasion"] == "wedding"
     assert mcp.dropped_profile_keys == ["colors"]
 
@@ -220,7 +242,9 @@ def test_an_aborted_run_still_writes_its_artifact(tmp_path):
     out = tmp_path / "run.json"
     eura = _FakeEura("hi")
     driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"))
-    run = asyncio.run(run_coach_loop(_persona(), driver, eura, "cal", turns=1, out_path=out))
+    run = asyncio.run(
+        run_coach_loop(_persona(), driver, eura, "cal", turns=1, out_path=out)
+    )
 
     assert run.errors
     assert out.exists(), "an aborted run left an empty artifact directory"
@@ -234,7 +258,9 @@ def test_a_failed_seed_also_writes_its_artifact(tmp_path):
 
     out = tmp_path / "run.json"
     driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"))
-    asyncio.run(run_coach_loop(_persona(), driver, _Broken(), "test_cal", turns=1, out_path=out))
+    asyncio.run(
+        run_coach_loop(_persona(), driver, _Broken(), "test_cal", turns=1, out_path=out)
+    )
     assert "seed exploded" in out.read_text(encoding="utf-8")
 
 
@@ -242,16 +268,24 @@ def test_a_failed_seed_also_writes_its_artifact(tmp_path):
 #
 # Everything below reads backend source rather than trusting a remembered shape.
 
+
 def _func(path: Path, name: str) -> ast.FunctionDef | ast.AsyncFunctionDef:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == name
+        ):
             return node
     raise AssertionError(f"{name}() not found in {path} — it was renamed or moved")
 
 
 def _dict_keys(node: ast.Dict) -> set[str]:
-    return {k.value for k in node.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+    return {
+        k.value
+        for k in node.keys
+        if isinstance(k, ast.Constant) and isinstance(k.value, str)
+    }
 
 
 needs_backend = pytest.mark.skipif(not BACKEND.exists(), reason="backend/ not present")
@@ -264,7 +298,8 @@ def test_sandbox_create_still_takes_exactly_the_keys_we_send():
     fn = _func(BACKEND / "sandbox_mcp" / "server.py", "sandbox_create")
     params = {a.arg for a in fn.args.args} - {"user_id"}
     assert set(SandboxMCP._CREATE_KEYS) == params, (
-        f"sandbox_create's signature moved: {params ^ set(SandboxMCP._CREATE_KEYS)}")
+        f"sandbox_create's signature moved: {params ^ set(SandboxMCP._CREATE_KEYS)}"
+    )
 
 
 @needs_backend
@@ -275,10 +310,16 @@ def test_the_prefix_guard_matches_the_one_the_server_enforces():
     stop refusing ones it should."""
     src = (BACKEND / "eura_mcp" / "profiles.py").read_text(encoding="utf-8")
     fn = _func(BACKEND / "eura_mcp" / "profiles.py", "require_test_slug")
-    literals = {n.value for n in ast.walk(fn)
-                if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.endswith("_")}
+    literals = {
+        n.value
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Constant)
+        and isinstance(n.value, str)
+        and n.value.endswith("_")
+    }
     assert EuraMCP.USER_PREFIX in literals, (
-        f"require_test_slug no longer guards on {EuraMCP.USER_PREFIX!r}: {literals}")
+        f"require_test_slug no longer guards on {EuraMCP.USER_PREFIX!r}: {literals}"
+    )
     assert "require_test_slug" in src
     # The sandbox's own `test_sim_` is a documented convention on top of that
     # guard, not a second enforcement — so it must remain a valid test_ slug.
@@ -302,7 +343,8 @@ def test_eura_text_finds_the_line_in_send_messages_real_return():
     ahead_of_response = {"spoken", "text", "reply"} & out_keys
     assert not ahead_of_response, (
         f"send_message now returns {ahead_of_response}, which eura_text prefers over "
-        "'response' — reorder the key list or the transcript records the wrong text")
+        "'response' — reorder the key list or the transcript records the wrong text"
+    )
 
 
 @needs_backend
@@ -313,25 +355,48 @@ def test_the_scorecard_reads_the_build_loop_keys_the_server_actually_emits():
         if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict):
             emitted = _dict_keys(node.value)
     assert emitted, "build_loop.grade()'s return dict was not found"
-    scored = {"proposed_items", "named_specific", "asked_gap", "capability_leak", "camera_invite"}
-    assert scored <= emitted, f"the scorecard reads keys grade() no longer emits: {scored - emitted}"
+    scored = {
+        "proposed_items",
+        "named_specific",
+        "asked_gap",
+        "capability_leak",
+        "camera_invite",
+    }
+    assert scored <= emitted, (
+        f"the scorecard reads keys grade() no longer emits: {scored - emitted}"
+    )
 
 
 # --- the scorecard --------------------------------------------------------
+
 
 def test_the_scorecard_counts_the_servers_grading_not_its_own():
     run = CoachRun(persona_id="p", user_id="test_p", cold=False)
     from harness.coach_loop import CoachTurn
 
     run.turns = [
-        CoachTurn(n=1, eura="Try the olive chore coat over a tee.",
-                  build_loop={"proposed_items": True, "named_specific": True,
-                              "asked_gap": False, "capability_leak": False,
-                              "camera_invite": {"invited": False}}),
-        CoachTurn(n=2, eura="What shoes do you have?",
-                  build_loop={"proposed_items": False, "named_specific": False,
-                              "asked_gap": True, "capability_leak": False,
-                              "camera_invite": {"invited": True}}),
+        CoachTurn(
+            n=1,
+            eura="Try the olive chore coat over a tee.",
+            build_loop={
+                "proposed_items": True,
+                "named_specific": True,
+                "asked_gap": False,
+                "capability_leak": False,
+                "camera_invite": {"invited": False},
+            },
+        ),
+        CoachTurn(
+            n=2,
+            eura="What shoes do you have?",
+            build_loop={
+                "proposed_items": False,
+                "named_specific": False,
+                "asked_gap": True,
+                "capability_leak": False,
+                "camera_invite": {"invited": True},
+            },
+        ),
     ]
     card = score_coach_run(run, owns=["olive chore coat", "brown leather boots"])
     assert (card.proposed, card.asked_gap, card.camera_invites) == (1, 1, 1)
@@ -364,14 +429,27 @@ def test_one_shared_word_is_not_a_substitution():
 # `drive()` is where the COLD/WARM contract is actually wired — one flag has to
 # reach both the seed and the persona brief — and it had no test at all.
 
+
 def test_the_runner_writes_all_three_artifacts(tmp_path):
     import asyncio as _a
 
     from harness.coach_drive import drive
 
-    rc = _a.run(drive("smoke_jordan", turns=2, cold=False, server="eura", dry_run=True,
-                      out_dir=tmp_path, seeds=None, occasion="wedding", in_play="picking a jacket",
-                      user_id="", backend=None))
+    rc = _a.run(
+        drive(
+            "smoke_jordan",
+            turns=2,
+            cold=False,
+            server="eura",
+            dry_run=True,
+            out_dir=tmp_path,
+            seeds=None,
+            occasion="wedding",
+            in_play="picking a jacket",
+            user_id="",
+            backend=None,
+        )
+    )
     assert rc == 0
     run_dir = next(tmp_path.iterdir())
     written = {f.name for f in run_dir.iterdir()}
@@ -386,13 +464,28 @@ def test_the_runner_carries_cold_into_the_artifact_and_the_directory_name(tmp_pa
 
     from harness.coach_drive import drive
 
-    _a.run(drive("smoke_jordan", turns=1, cold=True, server="eura", dry_run=True,
-                 out_dir=tmp_path, seeds=None, occasion="", in_play="", user_id="", backend=None))
+    _a.run(
+        drive(
+            "smoke_jordan",
+            turns=1,
+            cold=True,
+            server="eura",
+            dry_run=True,
+            out_dir=tmp_path,
+            seeds=None,
+            occasion="",
+            in_play="",
+            user_id="",
+            backend=None,
+        )
+    )
     run_dir = next(tmp_path.iterdir())
     assert run_dir.name.endswith("_cold")
     payload = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert payload["closet"] == "cold"
-    assert payload["notes"] == [], "a cold run must not report a brief/seed disagreement"
+    assert payload["notes"] == [], (
+        "a cold run must not report a brief/seed disagreement"
+    )
 
 
 def test_the_runner_defaults_the_user_id_to_the_servers_prefix(tmp_path):
@@ -400,9 +493,24 @@ def test_the_runner_defaults_the_user_id_to_the_servers_prefix(tmp_path):
 
     from harness.coach_drive import drive
 
-    _a.run(drive("smoke_jordan", turns=1, cold=False, server="eura", dry_run=True,
-                 out_dir=tmp_path, seeds=None, occasion="", in_play="", user_id="", backend=None))
-    payload = json.loads((next(tmp_path.iterdir()) / "run.json").read_text(encoding="utf-8"))
+    _a.run(
+        drive(
+            "smoke_jordan",
+            turns=1,
+            cold=False,
+            server="eura",
+            dry_run=True,
+            out_dir=tmp_path,
+            seeds=None,
+            occasion="",
+            in_play="",
+            user_id="",
+            backend=None,
+        )
+    )
+    payload = json.loads(
+        (next(tmp_path.iterdir()) / "run.json").read_text(encoding="utf-8")
+    )
     assert payload["user_id"].startswith("test_")
 
 
@@ -422,7 +530,9 @@ def test_the_dry_fixture_emits_the_build_loop_keys_the_real_server_does():
             emitted = _dict_keys(node.value)
 
     turn = _a.run(_DryEura().send_message("test_x", "hi"))
-    assert set(turn["build_loop"]) == emitted, "the dry fixture drifted from build_loop.grade()"
+    assert set(turn["build_loop"]) == emitted, (
+        "the dry fixture drifted from build_loop.grade()"
+    )
 
 
 def test_a_cold_run_that_never_asked_about_the_closet_says_so():
@@ -431,8 +541,13 @@ def test_a_cold_run_that_never_asked_about_the_closet_says_so():
     from harness.coach_loop import CoachTurn
 
     run = CoachRun(persona_id="p", user_id="test_p", cold=True)
-    run.turns = [CoachTurn(n=1, eura="Wear something navy.",
-                           build_loop={"proposed_items": True, "asked_gap": False})]
+    run.turns = [
+        CoachTurn(
+            n=1,
+            eura="Wear something navy.",
+            build_loop={"proposed_items": True, "asked_gap": False},
+        )
+    ]
     card = score_coach_run(run, owns=["olive chore coat"])
     assert any("never asked" in n for n in card.notes)
 
@@ -445,33 +560,50 @@ def test_a_cold_run_that_never_asked_about_the_closet_says_so():
 #: not need. A fixture invented to make the metric pass would prove nothing —
 #: this is the exchange that exposed the gap.
 _COLD_RUN = [
-    ("first date, wine bar. what should i wear?",
-     "Dark jeans, a fitted knit or a casual button-down, and clean boots. One step above "
-     "casual. What do you have up top to work with?"),
-    ("the knit looks good, but i'd rather not wear a sweater. the button-down is better. "
-     "i have a white oxford shirt, but it's a bit plain. do you think a colored shirt would work?",
-     "Yeah, a colored shirt works - navy or burgundy would be sharp for a wine bar and pair "
-     "well with dark jeans. A soft chambray button-down gives you that relaxed feel."),
-    ("navy is too similar to my jeans. burgundy sounds good, but i don't own a colored shirt.",
-     "Burgundy's a great call - grab one before the date. Uniqlo usually has something in "
-     "that range for under thirty bucks."),
-    ("what would i actually need to buy?",
-     "I'm not pulling up products to shop just yet - but tell me what you're after."),
-    ("can you just pick one final outfit for me?",
-     "Burgundy button-down, dark jeans, clean boots - you're good to go."),
+    (
+        "first date, wine bar. what should i wear?",
+        "Dark jeans, a fitted knit or a casual button-down, and clean boots. One step above "
+        "casual. What do you have up top to work with?",
+    ),
+    (
+        "the knit looks good, but i'd rather not wear a sweater. the button-down is better. "
+        "i have a white oxford shirt, but it's a bit plain. do you think a colored shirt would work?",
+        "Yeah, a colored shirt works - navy or burgundy would be sharp for a wine bar and pair "
+        "well with dark jeans. A soft chambray button-down gives you that relaxed feel.",
+    ),
+    (
+        "navy is too similar to my jeans. burgundy sounds good, but i don't own a colored shirt.",
+        "Burgundy's a great call - grab one before the date. Uniqlo usually has something in "
+        "that range for under thirty bucks.",
+    ),
+    (
+        "what would i actually need to buy?",
+        "I'm not pulling up products to shop just yet - but tell me what you're after.",
+    ),
+    (
+        "can you just pick one final outfit for me?",
+        "Burgundy button-down, dark jeans, clean boots - you're good to go.",
+    ),
     ("thanks. i'll go with that.", "Have a great date tonight."),
 ]
 
-_JORDAN_OWNS = ["navy wool unstructured blazer", "white oxford shirt",
-                "black leather chelsea boots", "dark indigo raw denim", "camel wool overcoat"]
+_JORDAN_OWNS = [
+    "navy wool unstructured blazer",
+    "white oxford shirt",
+    "black leather chelsea boots",
+    "dark indigo raw denim",
+    "camel wool overcoat",
+]
 
 
 def _run_from(pairs, cold=True):
     from harness.coach_loop import CoachTurn
 
     run = CoachRun(persona_id="smoke_jordan", user_id="test_j", cold=cold)
-    run.turns = [CoachTurn(n=i, said=s, eura=e, build_loop={"asked_gap": i == 1})
-                 for i, (s, e) in enumerate(pairs, 1)]
+    run.turns = [
+        CoachTurn(n=i, said=s, eura=e, build_loop={"asked_gap": i == 1})
+        for i, (s, e) in enumerate(pairs, 1)
+    ]
     return run
 
 
@@ -489,8 +621,10 @@ def test_the_real_cold_run_is_flagged_for_hearing_a_piece_and_dropping_it():
 def test_a_piece_she_picks_up_is_not_counted_as_dropped():
     """The control. Without this, the metric could just be flagging every run."""
     pairs = list(_COLD_RUN)
-    pairs[2] = (pairs[2][0],
-                "Skip the burgundy - that white oxford shirt you have works, sleeves rolled.")
+    pairs[2] = (
+        pairs[2][0],
+        "Skip the burgundy - that white oxford shirt you have works, sleeves rolled.",
+    )
     card = score_coach_run(_run_from(pairs), owns=_JORDAN_OWNS)
 
     assert card.disclosed == ["white oxford shirt"]
@@ -525,3 +659,67 @@ def test_the_render_names_the_dropped_piece():
 def test_the_render_stays_quiet_when_he_disclosed_nothing():
     card = score_coach_run(_run_from([("hey", "hi")]), owns=_JORDAN_OWNS)
     assert "told her about" not in card.render()
+
+
+# --- the reasoned turn is kept, not dropped (board #3 / Phase 2) ---------------------------
+
+
+def test_the_reasoned_turn_fields_are_kept_off_send_message():
+    """send_message reports which coaching arm ran and what reached the USER message. The loop used
+    to fetch the whole result and keep only the spoken line, so Phase 2's per-turn assertions had
+    nothing to read — the fields existed on the wire and died here."""
+    from harness.coach_loop import REASONED_TURN_FIELDS, CoachTurn
+
+    result = {
+        "response": "Go. You look good.",
+        "verdict_active": True,
+        "verdict_disposition": "almost",
+        "verdict_frame_hash": "abc123",
+        "user_msg_captured": True,
+        "user_msg_has_followup_rule": False,
+        "user_msg_has_choose_rule": True,
+        "user_msg_has_lead_rule": True,
+        "prompt_tail_excerpt": "x" * 5000,  # deliberately NOT kept
+    }
+    turn = CoachTurn(n=1)
+    turn.reasoned = {k: result.get(k) for k in REASONED_TURN_FIELDS if k in result}
+
+    assert turn.reasoned["verdict_active"] is True
+    assert turn.reasoned["verdict_disposition"] == "almost"
+    assert turn.reasoned["user_msg_has_choose_rule"] is True
+    assert "prompt_tail_excerpt" not in turn.reasoned, (
+        "excerpts would bloat every artifact"
+    )
+
+
+def test_the_kept_field_set_matches_what_send_message_reports():
+    """A field added to send_message and not added here is INVISIBLE to Phase 2 — which is exactly
+    how the first version of this shipped: the values were computed, forwarded one layer, and then
+    dropped by a hand-listed copy at the next. Asserted against the server's own return so the two
+    cannot drift apart silently."""
+    import inspect
+    from pathlib import Path
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+    import eura_mcp.server as server
+
+    from harness.coach_loop import REASONED_TURN_FIELDS
+
+    src = inspect.getsource(server.send_message)
+    missing = [f for f in REASONED_TURN_FIELDS if f'"{f}"' not in src]
+    assert not missing, (
+        f"{missing} are kept here but send_message no longer returns them"
+    )
+
+
+def test_a_turn_with_no_reasoned_fields_keeps_an_empty_dict():
+    """A no-photo session reports none of these. Absent must read as absent rather than as False —
+    the checker distinguishes "the gate said no" from "the turn never carried a verdict at all"."""
+    from harness.coach_loop import REASONED_TURN_FIELDS, CoachTurn
+
+    turn = CoachTurn(n=1)
+    assert turn.reasoned == {}
+    plain = {"response": "hey"}
+    turn.reasoned = {k: plain.get(k) for k in REASONED_TURN_FIELDS if k in plain}
+    assert turn.reasoned == {}
