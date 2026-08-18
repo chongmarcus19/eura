@@ -469,7 +469,12 @@ async def post_feedback(
         probe = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
 
         # --- the LLM half, outside the lock ---------------------------------
-        from services.mart.harness.mart import _default_completer, classify_feedback
+        from services.mart.harness.mart import (
+            _default_completer,
+            acknowledge,
+            classify_feedback,
+            feedback_is_unactionable,
+        )
 
         captured_raw: dict[str, str] = {}
 
@@ -478,7 +483,7 @@ async def post_feedback(
             captured_raw["raw"] = out
             return out
 
-        await classify_feedback(message, feed=probe.feed, completer=_capture)
+        parsed = await classify_feedback(message, feed=probe.feed, completer=_capture)
         if "raw" not in captured_raw:
             # The model was unreachable. `classify_feedback` would degrade to an empty Feedback (a
             # no-op turn), but recording a turn that changed nothing reads to the user like their
@@ -498,6 +503,22 @@ async def post_feedback(
         async def _replay(prompt: str) -> str:
             return captured_raw["raw"]
 
+        # Board id 20 — the acknowledgment, and it is made HERE for a structural reason rather
+        # than a stylistic one: `_mutate` below runs inside `apply_mart_state`'s row lock, whose
+        # contract forbids I/O, so a second model call cannot live in the engine. Both calls sit
+        # outside the lock, exactly as the classify call already did.
+        #
+        # ONLY WHEN NOTHING LANDED. `feedback_is_unactionable` is pure — it asks the graph and the
+        # router, never the ledger — which is what lets the decision be made out here and still
+        # agree with the reply the engine independently produces inside.
+        #
+        # A FAILURE COSTS NOTHING. `acknowledge` answers "" on an unreachable model, an empty
+        # response or an over-long one, and "" means the engine keeps its ratified copy. So the
+        # worst case of this whole feature is today's behaviour, one extra call later.
+        ack = ""
+        if feedback_is_unactionable(parsed):
+            ack = await acknowledge(message)
+
         profile = probe.profile
         captured: dict[str, Any] = {}
 
@@ -505,7 +526,7 @@ async def post_feedback(
             if not (isinstance(locked, dict) and locked.get("feed")):
                 return None
             mart = mart_factory.build_mart(profile, state=locked, feedback_completer=_replay)
-            captured["turn"] = asyncio.run(mart.apply_feedback(message, regen_now=False))
+            captured["turn"] = asyncio.run(mart.apply_feedback(message, regen_now=False, ack=ack))
             ledger = _capped_ledger(mart)
             captured["dirty"] = bool(ledger.get("dirty"))
             return ledger

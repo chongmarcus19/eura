@@ -1067,6 +1067,81 @@ def _reference_kind(term: str) -> str:
     return "brand" if any(t in _BRAND_REFERENT for t in tokens) else "item"
 
 
+def feedback_is_unactionable(fb: Feedback) -> bool:
+    """True when this parse will produce a dead-end reply — bucket four or bucket five.
+
+    PURE, AND THAT IS WHY IT EXISTS. In prod `apply_feedback` runs INSIDE `apply_mart_state`'s row
+    lock, where `apply_mart_state`'s contract forbids I/O — so the acknowledgment call has to be
+    made BEFORE the lock, next to the classify call that is already hoisted out. Which means
+    deciding "will this dead-end?" without the ledger.
+
+    It can be decided without one. Every structured channel is a fact about the PARSE, and whether
+    a taste term reaches a target is a question for the graph (`_score_targets`) and the router
+    (`route_toward_term`), neither of which reads user state. The ledger only affects HOW MUCH a
+    term moves, never whether it landed anywhere — so this agrees with the reply that
+    `_feedback_reply` will independently produce.
+    """
+    from services.mart.harness.need_generator import ROUTE_NONE, route_toward_term
+
+    if fb.budget or fb.adjacent or fb.occasions or fb.price_direction or fb.references or fb.target_negative:
+        return False
+    for term in list(fb.toward) + list(fb.away):
+        if _score_targets(term):
+            return False
+    return not any(route_toward_term(t)["kind"] != ROUTE_NONE for t in fb.toward)
+
+
+# DRAFT COPY — the MECHANISM is what board id 20 asked for; the wording is Marcus's and rides the
+# batched voice pass with the other draft items.
+#
+# THE WHOLE RISK IS THE OVER-CLAIM, and it is why this prompt spends more words forbidding things
+# than asking for them. Buckets four and five exist SPECIFICALLY to avoid telling the user we took
+# a direction we did not take — rulings A1 and C3 both closed exactly that — and handing a language
+# model the same turn with no constraint is the fastest way to reopen it. The deterministic reply
+# stays as the fallback for every failure, so the worst case is today's behaviour.
+_ACK_PROMPT = (
+    "A user typed this into the feedback box of a shopping feed:\n"
+    '"{message}"\n\n'
+    "We could not turn it into anything actionable — no brand, no style direction, no price, no "
+    "occasion. You are Eura, their stylist. Reply in ONE short sentence, like a friend texting.\n\n"
+    "HARD RULES:\n"
+    "- Do NOT claim you will change, steer, adjust, or look for anything. You are not going to.\n"
+    "- Do NOT invent a preference they did not state.\n"
+    "- Do NOT apologise or say you are limited.\n"
+    "- Ask them for the ONE thing that would let you act: what they'd want instead, or which "
+    "part they mean.\n"
+    "- No greeting, no sign-off, no emoji. Lowercase start is fine.\n\n"
+    "GOOD: \"not feeling these? tell me what you'd rather see and I'll go again\"\n"
+    'GOOD: "what is it about them — the cut, the colours, the price?"\n'
+    'BAD:  "Got it, I\'ll steer away from that."   (claims a change that did not happen)\n'
+    'BAD:  "I can\'t handle that request yet."      (apologising, which is what we already do)\n'
+    "Reply with the sentence only."
+)
+
+# One sentence. Anything longer is the model explaining itself, which is the register this is
+# meant to replace — and a truncated reply reads worse than the deterministic one it displaces.
+_ACK_MAX_CHARS = 160
+
+
+async def acknowledge(message: str, *, completer: Completer | None = None) -> str:
+    """One Eura-voice sentence for a message nothing could be done with. "" on ANY failure.
+
+    Returning "" is not a degraded path, it is the DESIGNED one: the caller keeps the ratified
+    deterministic reply, so an unreachable model, an over-long answer or a refusal all land on
+    exactly today's behaviour rather than on an apology about an apology."""
+    fn = completer or _default_completer
+    try:
+        out = (await fn(_ACK_PROMPT.format(message=message[:400]))).strip()
+    except Exception as e:
+        logger.warning("mart: acknowledgment failed (%s); falling back to the deterministic reply", e)
+        return ""
+    out = out.strip().strip('"').strip()
+    if not out or len(out) > _ACK_MAX_CHARS:
+        logger.info("mart: acknowledgment unusable (%d chars); falling back", len(out))
+        return ""
+    return out
+
+
 async def classify_feedback(
     message: str, *, feed: dict[str, Any] | None = None, completer: Completer | None = None
 ) -> Feedback:
@@ -3533,7 +3608,7 @@ class Mart:
 
     # -- signal intake (the four signals, CD #200) --------------------------
 
-    async def apply_feedback(self, message: str, *, regen_now: bool = True) -> dict[str, Any]:
+    async def apply_feedback(self, message: str, *, regen_now: bool = True, ack: str = "") -> dict[str, Any]:
         """TYPED FEEDBACK (signal 1) — the only text input. Broad leans compound; a
         specific typed dislike is a hard avoid (matching the explicit-negative gesture)."""
         await self.ensure_feed()  # need the feed for brand context + a v0 for the delta
@@ -3724,6 +3799,16 @@ class Mart:
             price_direction=fb.price_direction,
             occasions=fb.occasions,
         )
+        # Board id 20 — the minimal acknowledgment, SUBSTITUTED not appended.
+        #
+        # `ack` is pre-computed by the caller because in prod this method runs inside the row lock,
+        # where I/O is forbidden; the route makes both model calls outside it. Empty on every
+        # failure path, and empty is the DESIGNED value: the ratified deterministic reply stands.
+        #
+        # ONLY OVER A DEAD END, checked against the same predicate the caller used, so a reply that
+        # actually reported a change can never be replaced by a question about nothing.
+        if ack and feedback_is_unactionable(fb):
+            reply = ack
         return await self._commit_turn(
             {"turn": self.turn, "kind": "feedback", "message": message, "reply": reply}, regen_now=regen_now
         )
