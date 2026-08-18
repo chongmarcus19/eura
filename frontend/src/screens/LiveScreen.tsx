@@ -5,7 +5,6 @@ import {
   Pressable,
   ScrollView,
   TouchableOpacity,
-  ActivityIndicator,
   Alert,
   FlatList,
   KeyboardAvoidingView,
@@ -16,6 +15,7 @@ import {
 } from "react-native";
 import { Image } from "expo-image";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { HangerLoader } from "../components/ui/HangerLoader";
 import { Camera } from "expo-camera";
 import { Mic, MicOff, RotateCcw, MessageCircle, Camera as CameraIcon } from "lucide-react-native";
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from "react-native-reanimated";
@@ -921,7 +921,7 @@ export function LiveScreen() {
                 )}
                 {connectionStatus === "connecting" && (
                   <View className="items-center mb-4">
-                    <ActivityIndicator color="#A2A7F2" />
+                    <HangerLoader size={20} color="#A2A7F2" />
                     <Text style={{ color: colors.mutedForeground, marginTop: 8 }}>
                       Connecting to Eura...
                     </Text>
@@ -963,7 +963,7 @@ export function LiveScreen() {
                       className="flex-row items-center gap-2 px-4 py-2 rounded-full"
                       style={{ backgroundColor: withAlpha(colors.primary, 0.25) }}
                     >
-                      <ActivityIndicator color="#A2A7F2" size="small" />
+                      <HangerLoader size={20} color="#A2A7F2" />
                       <Text style={{ color: colors.foreground, fontSize: 14 }}>
                         Eura's looking...
                       </Text>

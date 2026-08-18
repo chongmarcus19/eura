@@ -5,7 +5,12 @@
 
 import { Image } from "expo-image";
 import { http } from "./client";
-import { MartProduct, MartFeedResponse } from "./mart.types";
+import {
+  MartProduct,
+  MartFeedResponse,
+  MartSignalResponse,
+  MartFeedbackResponse,
+} from "./mart.types";
 
 /**
  * Get the product feed (auto-detects starter vs gap mode)
@@ -62,10 +67,28 @@ export type MartSignal = "positive" | "negative" | "interest";
  */
 export async function sendSignal(productId: string, signal: MartSignal): Promise<void> {
   try {
-    await http.post("/mart/signal", { product_id: productId, signal });
+    await recordSignal(productId, signal);
   } catch {
     // Dark flag, offline, stale drop — none of these should surface to the user.
   }
+}
+
+/**
+ * Record an explicit card reaction and return the server's acknowledgement.
+ *
+ * Unlike `sendSignal`, callers use this for a visible UI state and therefore need to know when a
+ * stale drop or a disabled surface prevented the signal from landing.
+ */
+export async function recordSignal(
+  productId: string,
+  signal: MartSignal,
+): Promise<MartSignalResponse> {
+  return http.post<MartSignalResponse>("/mart/signal", { product_id: productId, signal });
+}
+
+/** Apply broad written direction to the current Mart drop. */
+export async function sendFeedback(message: string): Promise<MartFeedbackResponse> {
+  return http.post<MartFeedbackResponse>("/mart/feedback", { message });
 }
 
 /**
@@ -106,6 +129,8 @@ export const martService = {
   getBookmarkIds,
   getBookmarks,
   sendSignal,
+  recordSignal,
+  sendFeedback,
   prefetchFeed,
   resetPrefetch,
 };

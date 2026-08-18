@@ -5,12 +5,14 @@ import {
   FlatList,
   TouchableOpacity,
   Pressable,
-  ActivityIndicator,
   RefreshControl,
   Linking,
   Modal,
   AppState,
   ScrollView,
+  TextInput,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from "react-native";
 import { Image } from "expo-image";
 import { MartSkeleton } from "../components/Skeleton";
@@ -22,11 +24,25 @@ import {
   Target,
   ImageIcon,
   Heart,
+  ThumbsUp,
+  ThumbsDown,
+  Send,
+  Sparkles,
+  Info,
 } from "lucide-react-native";
-import Animated, { FadeIn } from "react-native-reanimated";
+import Animated, {
+  Easing,
+  FadeIn,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from "react-native-reanimated";
 import * as WebBrowser from "expo-web-browser";
 
 import { Dialog } from "../components/ui/Dialog";
+import { HangerLoader } from "../components/ui/HangerLoader";
 import { ProductImage } from "../components/ui/ProductImage";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useTheme } from "../theme/ThemeContext";
@@ -84,6 +100,7 @@ export function MartScreen() {
   const [looks, setLooks] = useState<MartLook[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isPullingToRefresh, setIsPullingToRefresh] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // First-drop background build: the backend returns `building: true` with an empty drop
@@ -114,6 +131,37 @@ export function MartScreen() {
 
   // Detail modal
   const [selectedItem, setSelectedItem] = useState<MartProduct | null>(null);
+
+  // Feed shaping — written feedback has a deliberate submit guard because the backend records
+  // duplicate messages as independent taste magnitudes.
+  const [feedbackText, setFeedbackText] = useState("");
+  const [isFeedbackFocused, setIsFeedbackFocused] = useState(false);
+  const [showMartInfo, setShowMartInfo] = useState(false);
+  const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
+  const [feedbackReply, setFeedbackReply] = useState<string | null>(null);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [reactingIds, setReactingIds] = useState<Set<string>>(new Set());
+  const [reactionsByProductId, setReactionsByProductId] = useState<
+    Record<string, "positive" | "negative">
+  >({});
+
+  const feedbackGlow = useSharedValue(0.35);
+  useEffect(() => {
+    feedbackGlow.value = withRepeat(
+      withSequence(
+        withTiming(1, { duration: 1400, easing: Easing.inOut(Easing.quad) }),
+        withTiming(0.35, { duration: 1400, easing: Easing.inOut(Easing.quad) }),
+      ),
+      -1,
+      false,
+    );
+  }, [feedbackGlow]);
+  const feedbackGlowStyle = useAnimatedStyle(() => ({
+    opacity: 0.38 + feedbackGlow.value * 0.42,
+    transform: [{ scale: 1 + feedbackGlow.value * 0.01 }],
+    shadowOpacity: 0.32 + feedbackGlow.value * 0.4,
+    shadowRadius: 10 + feedbackGlow.value * 11,
+  }));
 
   // Track when feed was last fetched to detect staleness
   const lastFetchTime = useRef<number>(0);
@@ -279,19 +327,8 @@ export function MartScreen() {
     async (item: MartProduct) => {
       const isBookmarked = bookmarkedIds.has(item.product_id);
       trackEvent(isBookmarked ? "unlike" : "like", item.product_id, item.origin);
-      // The same tap, now also a TASTE signal (CD ruling 1): saving is the positive gesture, so
-      // Eura leans toward this lane and stops re-showing the piece you already picked. Analytics
-      // keeps its own write above — the two are different questions ("what did they touch" vs
-      // "what do they like") and the tracking table has never fed the feed.
-      //
-      // ONLY THE SAVE DIRECTION. There is no un-signal: `negative` is a rejection with a terminal
-      // exclude, and un-saving is "I changed my mind about keeping it", not "never show me this".
-      // The engine's counterpart is `Mart.remove_saved`, which has no route yet — so un-saving
-      // currently leaves the ledger's saved shelf untouched. Flagged on the board, not papered
-      // over here.
-      if (!isBookmarked) {
-        martService.sendSignal(item.product_id, "positive");
-      }
+      // A bookmark is a shopping action. Taste direction is deliberately expressed by the thumbs
+      // controls, so saving something does not silently mean "show me more of this."
       // Optimistic update
       setBookmarkedIds((prev) => {
         const next = new Set(prev);
@@ -365,13 +402,74 @@ export function MartScreen() {
     });
   };
 
-  const handleItemPress = async (item: MartProduct) => {
+  const handleItemPress = (item: MartProduct) => {
     trackEvent("card_click", item.product_id, item.origin, { mode: item.mode, brand: item.brand });
     trackEvent("modal_open", item.product_id, item.origin, { mode: item.mode });
     setSelectedItem(item);
+    // Opening a card is intentionally a weak, implicit signal. It remains fire-and-forget so
+    // a network problem never blocks product detail.
+    martService.sendSignal(item.product_id, "interest");
     // No closet-integration scoring fetch — that /mart/feed/item path is retired by the
     // converged feed (mode is always "starter"). The detail modal renders Eura's rationale.
   };
+
+  const handleReaction = useCallback(
+    async (item: Pick<MartProduct, "product_id">, signal: "positive" | "negative") => {
+      if (reactingIds.has(item.product_id) || reactionsByProductId[item.product_id]) return;
+
+      setFeedbackError(null);
+      setReactingIds((previous) => new Set(previous).add(item.product_id));
+      try {
+        const response = await martService.recordSignal(item.product_id, signal);
+        if (response.unresolved) {
+          setFeedbackError("That item is no longer in this drop. Refresh to see the latest picks.");
+          return;
+        }
+        setReactionsByProductId((previous) => ({ ...previous, [item.product_id]: signal }));
+        setFeedbackReply(
+          response.reply ||
+            (signal === "positive"
+              ? "Got it — Eura will show you more in this direction."
+              : "Got it — Eura will steer away from this."),
+        );
+      } catch {
+        setFeedbackError("Eura couldn't save that reaction. Please try again.");
+      } finally {
+        setReactingIds((previous) => {
+          const next = new Set(previous);
+          next.delete(item.product_id);
+          return next;
+        });
+      }
+    },
+    [reactingIds, reactionsByProductId],
+  );
+
+  const handleFeedbackSubmit = useCallback(async () => {
+    const message = feedbackText.trim();
+    if (!message || isSubmittingFeedback) return;
+
+    setIsSubmittingFeedback(true);
+    setFeedbackError(null);
+    try {
+      const response = await martService.sendFeedback(message);
+      if (response.unresolved) {
+        setFeedbackError(response.reply || "Open a drop before shaping it.");
+        return;
+      }
+      setFeedbackText("");
+      setFeedbackReply(response.reply || "Got it — Eura has noted that direction.");
+    } catch {
+      setFeedbackError("Eura couldn't save that feedback. Please try again.");
+    } finally {
+      setIsSubmittingFeedback(false);
+    }
+  }, [feedbackText, isSubmittingFeedback]);
+
+  const handleFeedScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const isPulling = event.nativeEvent.contentOffset.y < -8;
+    setIsPullingToRefresh((previous) => (previous === isPulling ? previous : isPulling));
+  }, []);
 
   // Buy action
   const handleBuy = async (url: string) => {
@@ -397,9 +495,11 @@ export function MartScreen() {
   // Render a single product card
   const renderItem = useCallback(
     ({ item, index }: { item: MartProduct; index: number }) => {
-      const isBookmarked = bookmarkedIds.has(item.product_id);
       const itemsInLastRow = filteredItems.length % 2 || 2;
       const isInLastRow = index >= filteredItems.length - itemsInLastRow;
+      const isBookmarked = bookmarkedIds.has(item.product_id);
+      const reaction = reactionsByProductId[item.product_id];
+      const isReacting = reactingIds.has(item.product_id);
       return (
         <Animated.View
           entering={FadeIn.delay(Math.min(index, 10) * 50)}
@@ -447,6 +547,56 @@ export function MartScreen() {
               </Pressable>
             </View>
 
+            {/* Taste controls sit outside the photography; the heart remains the save action. */}
+            <View className="mt-2 flex-row gap-2">
+              {(["positive", "negative"] as const).map((signal) => {
+                const selected = reaction === signal;
+                const isPositive = signal === "positive";
+                return (
+                  <Pressable
+                    key={signal}
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      handleReaction(item, signal);
+                    }}
+                    disabled={isReacting || !!reaction}
+                    className="w-8 h-8 rounded-full items-center justify-center"
+                    style={{
+                      backgroundColor: selected
+                        ? isPositive
+                          ? colors.primary
+                          : colors.destructive
+                        : colors.secondary,
+                      borderWidth: selected ? 0 : 1,
+                      borderColor: colors.border,
+                    }}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isPositive ? `More like ${item.title}` : `Mark ${item.title} not for me`
+                    }
+                    accessibilityState={{ disabled: isReacting || !!reaction, selected }}
+                  >
+                    {isReacting ? (
+                      <HangerLoader size={15} color={colors.foreground} />
+                    ) : isPositive ? (
+                      <ThumbsUp
+                        size={15}
+                        color={selected ? colors.primaryForeground : colors.foreground}
+                        fill={selected ? colors.primaryForeground : "transparent"}
+                      />
+                    ) : (
+                      <ThumbsDown
+                        size={15}
+                        color={selected ? "#fff" : colors.foreground}
+                        fill={selected ? "#fff" : "transparent"}
+                      />
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
+
             {/* Single badge — outfit unlock or gap label */}
             <View className="mt-2 flex-row items-center gap-1">
               <Target size={12} color={colors.primary} />
@@ -473,38 +623,151 @@ export function MartScreen() {
         </Animated.View>
       );
     },
-    [colors, bookmarkedIds, filteredItems.length, toggleBookmark],
+    [
+      colors,
+      bookmarkedIds,
+      filteredItems.length,
+      toggleBookmark,
+      reactingIds,
+      reactionsByProductId,
+      handleReaction,
+    ],
   );
+
+  // Looks retain their original horizontal card treatment, without a section heading.
+  const renderLooks = useCallback(() => {
+    if (showSaved || looks.length === 0) return null;
+    return (
+      <View className="mt-5 mb-2">
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 12, paddingRight: 8 }}
+        >
+          {looks.map((look) => (
+            <View
+              key={look.product_id}
+              style={{
+                backgroundColor: colors.secondary,
+                width: 248,
+                borderRadius: 16,
+                padding: 12,
+              }}
+            >
+              <Text
+                style={{ color: colors.foreground }}
+                className="font-semibold"
+                numberOfLines={1}
+              >
+                {look.name || "Look"}
+              </Text>
+              {look.taste_lane ? (
+                <Text
+                  style={{ color: colors.mutedForeground }}
+                  className="text-xs mb-2"
+                  numberOfLines={1}
+                >
+                  {look.taste_lane}
+                </Text>
+              ) : (
+                <View className="mb-2" />
+              )}
+              <View className="flex-row flex-wrap gap-2">
+                {look.items.slice(0, 4).map((piece) => (
+                  <TouchableOpacity
+                    key={piece.product_id}
+                    onPress={() => handleBuy(piece.product_url)}
+                    activeOpacity={0.7}
+                    style={{ width: 104 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${piece.title}, ${piece.brand}, ${piece.price}`}
+                  >
+                    <View
+                      style={{ backgroundColor: colors.background }}
+                      className="aspect-[3/4] rounded-xl overflow-hidden items-center justify-center"
+                    >
+                      {piece.image_url ? (
+                        <MartImage
+                          url={piece.image_url}
+                          style={{ width: "100%", height: "100%" }}
+                        />
+                      ) : (
+                        <ImageIcon
+                          size={28}
+                          color={colors.mutedForeground}
+                          style={{ opacity: 0.3 }}
+                        />
+                      )}
+                    </View>
+                    <Text
+                      style={{ color: colors.mutedForeground }}
+                      className="text-[10px] mt-1"
+                      numberOfLines={1}
+                    >
+                      {piece.brand}
+                    </Text>
+                    <Text
+                      style={{ color: colors.foreground }}
+                      className="text-xs"
+                      numberOfLines={1}
+                    >
+                      {piece.price}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    );
+  }, [colors, handleBuy, looks, showSaved]);
 
   // Footer component for infinite scroll loading / end-of-feed
   const renderFooter = useCallback(() => {
     if (showSaved) return null;
     if (isLoadingMore) {
       return (
-        <View className="py-6 items-center">
-          <ActivityIndicator size="small" color={colors.primary} />
-          <Text style={{ color: colors.mutedForeground }} className="mt-2 text-sm">
-            Loading more...
-          </Text>
-        </View>
+        <>
+          {renderLooks()}
+          <View className="py-6 items-center">
+            <HangerLoader size={20} color={colors.primary} />
+            <Text style={{ color: colors.mutedForeground }} className="mt-2 text-sm">
+              Loading more...
+            </Text>
+          </View>
+        </>
       );
     }
     if (!hasMore && items.length > 0) {
       return (
-        <View className="py-6 items-center">
-          <Text style={{ color: colors.mutedForeground }} className="text-sm">
-            You've seen all recommendations
-          </Text>
-        </View>
+        <>
+          {renderLooks()}
+          <View className="py-6 items-center">
+            <Text style={{ color: colors.mutedForeground }} className="text-sm">
+              You&apos;ve seen all recommendations
+            </Text>
+          </View>
+        </>
       );
     }
-    return null;
-  }, [isLoadingMore, hasMore, items.length, colors, showSaved]);
+    return renderLooks();
+  }, [isLoadingMore, hasMore, items.length, colors, showSaved, renderLooks]);
 
   // Header (mode banner + active filter count)
   const renderHeader = useCallback(
     () => (
-      <>
+      <View>
+        {(isPullingToRefresh || isRefreshing) && (
+          <View
+            pointerEvents="none"
+            style={{ position: "absolute", top: -76, left: 0, right: 0 }}
+            className="items-center"
+          >
+            <HangerLoader size={56} color={colors.primary} accessibilityLabel="Refreshing Mart" />
+          </View>
+        )}
+
         {/* Drop message — Eura's own line for this drop (converged feed) */}
         {feedData?.message ? (
           <View style={{ backgroundColor: colors.secondary }} className="p-3 rounded-xl mb-4">
@@ -514,94 +777,100 @@ export function MartScreen() {
           </View>
         ) : null}
 
-        {/* Looks Eura made for you — outfit containers (converged feed data.looks[]) */}
-        {looks.length > 0 && (
-          <View className="mb-5">
-            <Text style={{ color: colors.foreground }} className="text-base font-semibold mb-2">
-              Looks Eura made for you
-            </Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 12, paddingRight: 8 }}
-            >
-              {looks.map((look) => (
-                <View
-                  key={look.product_id}
-                  style={{
-                    backgroundColor: colors.secondary,
-                    width: 248,
-                    borderRadius: 16,
-                    padding: 12,
-                  }}
-                >
-                  <Text
-                    style={{ color: colors.foreground }}
-                    className="font-semibold"
-                    numberOfLines={1}
-                  >
-                    {look.name || "Look"}
-                  </Text>
-                  {look.taste_lane ? (
-                    <Text
-                      style={{ color: colors.mutedForeground }}
-                      className="text-xs mb-2"
-                      numberOfLines={1}
-                    >
-                      {look.taste_lane}
-                    </Text>
-                  ) : (
-                    <View className="mb-2" />
-                  )}
-                  <View className="flex-row flex-wrap gap-2">
-                    {look.items.slice(0, 4).map((piece) => (
-                      <TouchableOpacity
-                        key={piece.product_id}
-                        onPress={() => handleBuy(piece.product_url)}
-                        activeOpacity={0.7}
-                        style={{ width: 104 }}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${piece.title}, ${piece.brand}, ${piece.price}`}
-                      >
-                        <View
-                          style={{ backgroundColor: colors.background }}
-                          className="aspect-[3/4] rounded-xl overflow-hidden items-center justify-center"
-                        >
-                          {piece.image_url ? (
-                            <MartImage
-                              url={piece.image_url}
-                              style={{ width: "100%", height: "100%" }}
-                            />
-                          ) : (
-                            <ImageIcon
-                              size={28}
-                              color={colors.mutedForeground}
-                              style={{ opacity: 0.3 }}
-                            />
-                          )}
-                        </View>
-                        <Text
-                          style={{ color: colors.mutedForeground }}
-                          className="text-[10px] mt-1"
-                          numberOfLines={1}
-                        >
-                          {piece.brand}
-                        </Text>
-                        <Text
-                          style={{ color: colors.foreground }}
-                          className="text-xs"
-                          numberOfLines={1}
-                        >
-                          {piece.price}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </View>
-              ))}
-            </ScrollView>
+        {/* A clear, conversational composer with a restrained full-field glow. */}
+        <Animated.View className="mb-5">
+          <View className="flex-row items-center mb-2">
+            <View className="flex-row items-center gap-2 flex-1">
+              <Sparkles size={18} color={colors.primary} />
+              <Text style={{ color: colors.foreground }} className="text-lg font-semibold">
+                Shape your Mart with Eura
+              </Text>
+            </View>
           </View>
-        )}
+          <View
+            style={{
+              borderWidth: 1,
+              borderColor: colors.border,
+              borderRadius: 16,
+              paddingLeft: 12,
+              paddingRight: 6,
+              paddingVertical: 5,
+            }}
+            className="relative flex-row items-center gap-2"
+          >
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                feedbackGlowStyle,
+                {
+                  backgroundColor: colors.background,
+                  borderWidth: 2,
+                  borderColor: colors.primary,
+                  borderRadius: 18,
+                  shadowColor: colors.primary,
+                  shadowOffset: { width: 0, height: 0 },
+                  elevation: 10,
+                  position: "absolute",
+                  top: -2,
+                  right: -2,
+                  bottom: -2,
+                  left: -2,
+                },
+              ]}
+            />
+            <TextInput
+              value={feedbackText}
+              onChangeText={setFeedbackText}
+              onFocus={() => setIsFeedbackFocused(true)}
+              onBlur={() => setIsFeedbackFocused(false)}
+              placeholder="Tell Eura anything…"
+              placeholderTextColor={colors.mutedForeground}
+              multiline
+              maxLength={500}
+              editable={!isSubmittingFeedback}
+              style={{
+                color: colors.foreground,
+                flex: 1,
+                paddingHorizontal: 0,
+                paddingVertical: 7,
+                minHeight: 40,
+                maxHeight: isFeedbackFocused || feedbackText.trim() ? 86 : 40,
+              }}
+              accessibilityLabel="Tell Eura anything to shape your Mart"
+            />
+            <TouchableOpacity
+              onPress={handleFeedbackSubmit}
+              disabled={!feedbackText.trim() || isSubmittingFeedback}
+              style={{
+                backgroundColor:
+                  feedbackText.trim() && !isSubmittingFeedback ? colors.foreground : colors.muted,
+              }}
+              className="w-9 h-9 rounded-full items-center justify-center"
+              accessibilityRole="button"
+              accessibilityLabel="Send feedback"
+              accessibilityState={{ disabled: !feedbackText.trim() || isSubmittingFeedback }}
+            >
+              {isSubmittingFeedback ? (
+                <HangerLoader size={16} color={colors.background} />
+              ) : (
+                <Send
+                  size={16}
+                  color={feedbackText.trim() ? colors.background : colors.mutedForeground}
+                />
+              )}
+            </TouchableOpacity>
+          </View>
+          {feedbackReply ? (
+            <Text style={{ color: colors.mutedForeground }} className="text-xs mt-2">
+              {feedbackReply}
+            </Text>
+          ) : null}
+          {feedbackError ? (
+            <Text style={{ color: colors.destructive }} className="text-xs mt-3">
+              {feedbackError}
+            </Text>
+          ) : null}
+        </Animated.View>
 
         {/* Active filter count */}
         {(filters.categories.length > 0 || filters.brands.length > 0) && (
@@ -616,9 +885,24 @@ export function MartScreen() {
             </TouchableOpacity>
           </View>
         )}
-      </>
+      </View>
     ),
-    [feedData, colors, filters, filteredItems.length, items.length, looks, handleBuy],
+    [
+      feedData,
+      colors,
+      filters,
+      filteredItems.length,
+      items.length,
+      feedbackText,
+      isFeedbackFocused,
+      isSubmittingFeedback,
+      feedbackReply,
+      feedbackError,
+      handleFeedbackSubmit,
+      feedbackGlowStyle,
+      isPullingToRefresh,
+      isRefreshing,
+    ],
   );
 
   return (
@@ -642,39 +926,50 @@ export function MartScreen() {
           </View>
 
           {/* Feed / Saved toggle */}
-          <View className="flex-row mt-2 gap-3">
-            <TouchableOpacity
-              onPress={() => setShowSaved(false)}
-              className="pb-2"
-              style={{ borderBottomWidth: showSaved ? 0 : 2, borderBottomColor: colors.primary }}
-              accessibilityRole="tab"
-              accessibilityLabel="For You"
-              accessibilityState={{ selected: !showSaved }}
-            >
-              <Text
-                style={{ color: showSaved ? colors.mutedForeground : colors.foreground }}
-                className="text-sm font-medium"
+          <View className="flex-row items-center justify-between mt-2">
+            <View className="flex-row gap-3">
+              <TouchableOpacity
+                onPress={() => setShowSaved(false)}
+                className="pb-2"
+                style={{ borderBottomWidth: showSaved ? 0 : 2, borderBottomColor: colors.primary }}
+                accessibilityRole="tab"
+                accessibilityLabel="For You"
+                accessibilityState={{ selected: !showSaved }}
               >
-                For You
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => {
-                setShowSaved(true);
-                fetchSavedItems();
-              }}
-              className="pb-2"
-              style={{ borderBottomWidth: showSaved ? 2 : 0, borderBottomColor: colors.primary }}
-              accessibilityRole="tab"
-              accessibilityLabel={`Saved${bookmarkedIds.size > 0 ? `, ${bookmarkedIds.size} items` : ""}`}
-              accessibilityState={{ selected: showSaved }}
-            >
-              <Text
-                style={{ color: showSaved ? colors.foreground : colors.mutedForeground }}
-                className="text-sm font-medium"
+                <Text
+                  style={{ color: showSaved ? colors.mutedForeground : colors.foreground }}
+                  className="text-sm font-medium"
+                >
+                  For You
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  setShowSaved(true);
+                  fetchSavedItems();
+                }}
+                className="pb-2"
+                style={{ borderBottomWidth: showSaved ? 2 : 0, borderBottomColor: colors.primary }}
+                accessibilityRole="tab"
+                accessibilityLabel={`Saved${bookmarkedIds.size > 0 ? `, ${bookmarkedIds.size} items` : ""}`}
+                accessibilityState={{ selected: showSaved }}
               >
-                Saved{bookmarkedIds.size > 0 ? ` (${bookmarkedIds.size})` : ""}
-              </Text>
+                <Text
+                  style={{ color: showSaved ? colors.foreground : colors.mutedForeground }}
+                  className="text-sm font-medium"
+                >
+                  Saved{bookmarkedIds.size > 0 ? ` (${bookmarkedIds.size})` : ""}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity
+              onPress={() => setShowMartInfo(true)}
+              className="w-8 h-8 rounded-full items-center justify-center"
+              accessibilityRole="button"
+              accessibilityLabel="How to shape your Mart"
+              hitSlop={8}
+            >
+              <Info size={18} color={colors.mutedForeground} />
             </TouchableOpacity>
           </View>
         </View>
@@ -715,7 +1010,7 @@ export function MartScreen() {
           <>
             {isBuilding && !showSaved && (
               <View className="px-4 pt-4 pb-1 flex-row items-center gap-2">
-                <ActivityIndicator size="small" color={colors.primary} />
+                <HangerLoader size={20} color={colors.primary} />
                 <Text style={{ color: colors.mutedForeground }} className="text-sm">
                   {feedData?.message || "Eura is putting your drop together…"}
                 </Text>
@@ -800,15 +1095,48 @@ export function MartScreen() {
               onEndReachedThreshold={0.5}
               viewabilityConfig={viewabilityConfig}
               onViewableItemsChanged={onViewableItemsChanged}
+              onScroll={handleFeedScroll}
+              scrollEventThrottle={16}
               refreshControl={
                 <RefreshControl
                   refreshing={isRefreshing}
                   onRefresh={() => (showSaved ? fetchSavedItems() : fetchFeed(true, true))}
-                  tintColor={colors.primary}
+                  tintColor="transparent"
+                  colors={["transparent"]}
                 />
               }
             />
           )}
+
+        <Dialog
+          visible={showMartInfo}
+          onClose={() => setShowMartInfo(false)}
+          title="Shape your Mart"
+          showCloseButton
+        >
+          <View className="gap-4">
+            <Text style={{ color: colors.popoverForeground }} className="text-base leading-6">
+              Talk to Eura like you would a stylist. Tell her what you&apos;re getting into, what
+              you want more of, or what you&apos;d like to see less of.
+            </Text>
+            <View style={{ backgroundColor: colors.secondary }} className="p-4 rounded-xl gap-2">
+              <Text style={{ color: colors.foreground }} className="text-sm">
+                “I&apos;m getting more into running, can you find me running shoes under $200?”
+              </Text>
+              <Text style={{ color: colors.foreground }} className="text-sm">
+                “I&apos;m trying to expand my jewelry collection. Show me more jewelry.”
+              </Text>
+              <Text style={{ color: colors.foreground }} className="text-sm">
+                “[Brand] doesn&apos;t fit my body type. Stop showing me items from them.”
+              </Text>
+            </View>
+            <Text style={{ color: colors.mutedForeground }} className="text-sm leading-5">
+              Eura uses your feedback to regularly update your Mart with items that better match
+              what you want. She&apos;s like a personal stylist who keeps shopping for you over
+              time.
+            </Text>
+          </View>
+        </Dialog>
 
         {/* Filter Dialog */}
         <Dialog
@@ -969,6 +1297,67 @@ export function MartScreen() {
                       </Pressable>
                     )}
                   </View>
+
+                  {selectedItem && (
+                    <View className="flex-row gap-2 mb-4">
+                      {(["positive", "negative"] as const).map((signal) => {
+                        const reaction = reactionsByProductId[selectedItem.product_id];
+                        const isReacting = reactingIds.has(selectedItem.product_id);
+                        const selected = reaction === signal;
+                        const isPositive = signal === "positive";
+                        return (
+                          <Pressable
+                            key={signal}
+                            onPress={() => handleReaction(selectedItem, signal)}
+                            disabled={isReacting || !!reaction}
+                            className="flex-1 h-11 rounded-xl flex-row items-center justify-center gap-2"
+                            style={{
+                              backgroundColor: selected
+                                ? isPositive
+                                  ? colors.primary
+                                  : colors.destructive
+                                : colors.secondary,
+                              borderWidth: selected ? 0 : 1,
+                              borderColor: colors.border,
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel={
+                              isPositive ? "Show me more like this" : "Mark this item not for me"
+                            }
+                            accessibilityState={{ disabled: isReacting || !!reaction, selected }}
+                          >
+                            {isReacting ? (
+                              <HangerLoader size={16} color={colors.foreground} />
+                            ) : isPositive ? (
+                              <ThumbsUp
+                                size={16}
+                                color={selected ? colors.primaryForeground : colors.foreground}
+                                fill={selected ? colors.primaryForeground : "transparent"}
+                              />
+                            ) : (
+                              <ThumbsDown
+                                size={16}
+                                color={selected ? "#fff" : colors.foreground}
+                                fill={selected ? "#fff" : "transparent"}
+                              />
+                            )}
+                            <Text
+                              style={{
+                                color: selected
+                                  ? isPositive
+                                    ? colors.primaryForeground
+                                    : "#fff"
+                                  : colors.foreground,
+                              }}
+                              className="text-sm font-semibold"
+                            >
+                              {isPositive ? "More like this" : "Not for me"}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  )}
 
                   {/* Brand / Title / Price */}
                   <Text style={{ color: colors.mutedForeground }} className="text-sm">

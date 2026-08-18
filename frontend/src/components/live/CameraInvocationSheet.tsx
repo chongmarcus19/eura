@@ -12,7 +12,7 @@ import { AppText as Text } from "../ui/AppText";
  */
 
 import React, { useCallback, useRef, useState } from "react";
-import { View, TouchableOpacity, ActivityIndicator, StyleSheet } from "react-native";
+import { View, TouchableOpacity, StyleSheet } from "react-native";
 import { Image } from "expo-image";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CameraView } from "expo-camera";
@@ -20,6 +20,7 @@ import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { X, SwitchCamera, Mic, MicOff } from "lucide-react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { MiraOrb } from "../MiraOrb";
+import { HangerLoader } from "../ui/HangerLoader";
 import type { AgentState } from "../../hooks/useHumeEVI";
 
 /**
@@ -268,7 +269,7 @@ export function CameraInvocationSheet({
               >
                 {isSending ? (
                   <>
-                    <ActivityIndicator color="#0D0D0F" size="small" />
+                    <HangerLoader size={20} color="#0D0D0F" />
                     <Text style={{ color: "#0D0D0F", fontSize: 16, fontWeight: "600" }}>
                       Showing Eura...
                     </Text>

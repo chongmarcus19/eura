@@ -7,13 +7,14 @@ import { AppText as Text } from "./ui/AppText";
  */
 
 import React from "react";
-import { View, TouchableOpacity, Image, ActivityIndicator, Dimensions } from "react-native";
+import { View, TouchableOpacity, Image, Dimensions } from "react-native";
 import Animated, { FadeIn, FadeInUp, FadeOut, Layout } from "react-native-reanimated";
 import { useTheme } from "../theme/ThemeContext";
 import type { BridgeOutfitItem } from "../services/api/bridge.service";
 import { SCENARIO_OPTIONS } from "../hooks/usePostOnboardingBridge";
 import { API_BASE_URL } from "../services/api/config";
 import { getAccessToken } from "../services/api/client";
+import { HangerLoader } from "./ui/HangerLoader";
 
 interface BridgeOutfitCardProps {
   items: BridgeOutfitItem[];
@@ -145,7 +146,7 @@ function ItemTile({
                   justifyContent: "center",
                 }}
               >
-                <ActivityIndicator size="small" color={colors.primary} />
+                <HangerLoader size={20} color={colors.primary} />
               </View>
             )}
           </View>
@@ -290,7 +291,7 @@ export function BridgeOutfitCard({
               justifyContent: "center",
             }}
           >
-            <ActivityIndicator size="large" color={colors.primary} />
+            <HangerLoader size={48} color={colors.primary} />
             <Text className="text-xs mt-2" style={{ color: colors.mutedForeground }}>
               Restyling...
             </Text>

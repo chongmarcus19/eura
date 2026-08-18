@@ -1,7 +1,8 @@
 import { AppText as Text } from "./AppText";
 import React from "react";
-import { Pressable, View, PressableProps, ActivityIndicator } from "react-native";
+import { Pressable, PressableProps } from "react-native";
 import { cn } from "../../utils/cn";
+import { HangerLoader } from "./HangerLoader";
 
 interface ButtonProps extends Omit<PressableProps, "children"> {
   variant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
@@ -68,7 +69,7 @@ export function Button({
       )}
     >
       {loading ? (
-        <ActivityIndicator color={variant === "default" ? "#F7F6F3" : "#0D0D0F"} />
+        <HangerLoader size={20} color={variant === "default" ? "#F7F6F3" : "#0D0D0F"} />
       ) : typeof children === "string" ? (
         <Text className={cn("font-medium", textVariantClasses[variant], textSizeClasses[size])}>
           {children}

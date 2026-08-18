@@ -5,10 +5,11 @@ import { AppText as Text } from "./ui/AppText";
  */
 
 import React, { useState, useEffect, useRef } from "react";
-import { View, Image, ActivityIndicator, Dimensions } from "react-native";
+import { View, Image, Dimensions } from "react-native";
 import Animated, { FadeIn, FadeInUp } from "react-native-reanimated";
 import { useTheme } from "../theme/ThemeContext";
 import { visualizeBridgeOutfit } from "../services/api/bridge.service";
+import { HangerLoader } from "./ui/HangerLoader";
 
 interface BridgeCollageProps {
   itemIds: string[];
@@ -71,7 +72,7 @@ export function BridgeCollage({ itemIds, gender }: BridgeCollageProps) {
             backgroundColor: colors.secondary,
           }}
         >
-          <ActivityIndicator size="large" color={colors.primary} />
+          <HangerLoader size={48} color={colors.primary} />
           <Text className="text-sm mt-3" style={{ color: colors.mutedForeground }}>
             Putting your look together...
           </Text>

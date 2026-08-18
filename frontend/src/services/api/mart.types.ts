@@ -104,6 +104,26 @@ export interface MartFeedResponse {
 }
 
 // ============================================
+// Feed shaping responses
+// ============================================
+
+export interface MartSignalResponse {
+  reply: string;
+  unresolved: boolean;
+  ambiguous: boolean;
+  saved: boolean;
+  turn: number;
+}
+
+export interface MartFeedbackResponse {
+  reply: string;
+  unresolved: boolean;
+  turn: number;
+  /** The next scheduled feed refresh can fold this feedback into the drop. */
+  dirty: boolean;
+}
+
+// ============================================
 // Filter State
 // ============================================
 

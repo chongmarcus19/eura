@@ -1,19 +1,13 @@
 import { AppText as Text } from "../ui/AppText";
 import React from "react";
-import {
-  View,
-  TouchableOpacity,
-  ActivityIndicator,
-  ScrollView,
-  FlatList,
-  useWindowDimensions,
-} from "react-native";
+import { View, TouchableOpacity, ScrollView, FlatList, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
 import Animated, { SlideInDown, SlideOutDown } from "react-native-reanimated";
 import { GestureDetector, Gesture } from "react-native-gesture-handler";
 import { runOnJS } from "react-native-reanimated";
 import { X } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";
+import { HangerLoader } from "../ui/HangerLoader";
 import type { OutfitItem, OutfitGroup } from "../../hooks/useEuraSidecar";
 
 export interface OutfitCarouselProps {
@@ -102,7 +96,7 @@ export function OutfitCarousel({
             justifyContent: "center",
           }}
         >
-          <ActivityIndicator size="large" color={colors.foreground} />
+          <HangerLoader size={48} color={colors.foreground} />
           <Text
             style={{
               color: colors.mutedForeground,
@@ -345,7 +339,11 @@ function MultiOutfitPager({
                           contentFit="cover"
                         />
                       ) : (
-                        <ActivityIndicator color={colors.mutedForeground} style={{ flex: 1 }} />
+                        <HangerLoader
+                          size={20}
+                          color={colors.mutedForeground}
+                          style={{ flex: 1 }}
+                        />
                       )}
                     </View>
                     <Text
