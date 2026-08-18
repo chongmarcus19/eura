@@ -136,9 +136,76 @@ def test_catalog_rows_carry_no_immersive_token(catalog_rows):
 
 
 def test_catalog_retailer_url_is_final_at_emit(catalog_rows):
-    """SerpAPI leaves retailer_url None until enrichment resolves it; Catalog's checkout_url IS
-    the destination, so the card never renders a dead link."""
+    """SerpAPI leaves retailer_url None until enrichment resolves it; Catalog's row carries its
+    own destination, so the card never renders a dead link."""
     assert all(row["retailer_url"] for row in catalog_rows)
+
+
+# --- the buy destination: product page, never the cart -------------------------------------
+#
+# `retailer_url` used to read `checkout_url or product_url`, and Shopify's checkout_url is a
+# CART PERMALINK — it adds the variant to the cart and opens the cart page. Every Catalog card
+# in the drop opened a cart. These four pin the three-tier precedence that replaced it.
+
+
+def _variant(**over):
+    v = {"price": {"amount": 11000, "currency": "USD"}, "seller": {"name": "Sunspel", "url": "https://us.sunspel.com"}}
+    v.update(over)
+    return {"title": "Linen Shirt", "variants": [v]}
+
+
+def test_variant_url_beats_checkout_url():
+    """THE BUG. Both present -> the product page wins, because the checkout url is a cart."""
+    row = to_feed_dict(
+        _variant(
+            url="https://us.sunspel.com/products/linen-shirt?variant=1", checkout_url="https://us.sunspel.com/cart/1:1"
+        )
+    )
+    assert row["retailer_url"] == "https://us.sunspel.com/products/linen-shirt?variant=1"
+
+
+def test_checkout_url_still_wins_over_the_seller_homepage():
+    """THE TRAP. With no variant url, checkout_url must still be preferred — the tempting
+    one-line reorder (`product_url or checkout_url`) would fall through to `seller_url`, the
+    brand HOMEPAGE, which is worse than the cart it was fixing."""
+    row = to_feed_dict(_variant(checkout_url="https://us.sunspel.com/cart/1:1"))
+    assert row["retailer_url"] == "https://us.sunspel.com/cart/1:1"
+
+
+def test_seller_homepage_is_the_last_resort_not_the_second():
+    """Neither url present: the row still emits rather than being dropped, and lands on the
+    only destination it has."""
+    row = to_feed_dict(_variant())
+    assert row is not None
+    assert row["retailer_url"] == "https://us.sunspel.com"
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"url": "https://us.sunspel.com/products/x", "checkout_url": "https://us.sunspel.com/cart/1:1"},
+        {"checkout_url": "https://us.sunspel.com/cart/1:1"},
+        {},
+    ],
+)
+def test_seller_domain_is_unaffected_by_the_precedence_change(over):
+    """`seller_domain` reads `_public_host(seller_url) or _public_host(product_url)`. Splitting
+    the variant url out of `product_url` must not move it — that field decides source
+    classification for the whole row."""
+    assert to_feed_dict(_variant(**over))["seller_domain"] == "us.sunspel.com"
+
+
+def test_catalog_fixture_no_cart_urls(catalog_rows):
+    """The RECORDED Shopify response, end to end through the mapper — the closest thing to real
+    Catalog data we hold locally, which is why this belongs in CI rather than in a snippet
+    someone runs by hand. Every buy destination must be a product page."""
+    from services.mart.app_feed import _is_cart_url
+
+    assert catalog_rows, "fixture produced no rows"
+    for row in catalog_rows:
+        assert "/cart/" not in row["retailer_url"], row["retailer_url"]
+        assert not _is_cart_url(row["retailer_url"]), row["retailer_url"]
+        assert "/products/" in row["retailer_url"], row["retailer_url"]
 
 
 # --- stamping and dedup --------------------------------------------------------------------

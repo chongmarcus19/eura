@@ -21,9 +21,17 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from services.mart.app_feed import build_app_feed_response, serialize_item, serialize_look
+from services.mart.app_feed import (
+    _is_cart_url,
+    build_app_feed_response,
+    serialize_item,
+    serialize_look,
+    serialize_look_item,
+)
 from services.mart.harness.feed_blend import look_to_feed_entry
 from services.mart.harness.looks_resolver import _summary as looks_resolver_summary
 
@@ -382,6 +390,75 @@ def test_item_fields_sourced_from_correct_keys():
 def test_product_url_falls_back_to_url_when_no_retailer_url():
     e = _standalone_entry(retailer_url=None)
     assert serialize_item(e)["product_url"] == "https://google/shopping/overcoat"
+
+
+# --------------------------------------------------------------------------- #
+# The cart-URL backstop. `catalog_mapper` is where cart links are prevented;    #
+# this is the belt-and-braces guard for a mapper regression, a Shopify response #
+# shape change, or a future retrieval engine that mints one.                    #
+# --------------------------------------------------------------------------- #
+
+CART = "https://us.sunspel.com/cart/45672032862260:1?_gsid=abc"
+PRODUCT = "https://us.sunspel.com/products/linen-shirt?variant=45672032862260"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        CART,
+        "https://shop.example/cart",
+        "https://shop.example/checkout",
+        "https://shop.example/checkouts/abc123",
+        "https://shop.example/x?add-to-cart=991",
+    ],
+)
+def test_cart_urls_are_recognised(url):
+    assert _is_cart_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        PRODUCT,
+        # THE FALSE-POSITIVE CLASS a substring match would condemn. Both are legitimate product
+        # slugs, and losing a card's real destination is worse than the cart it was fixing.
+        "https://shop.example/products/checkout-tote",
+        "https://shop.example/products/go-cart-tee",
+        "https://google/shopping/overcoat",
+        "",
+        None,
+        12345,
+    ],
+)
+def test_product_pages_are_not_flagged(url):
+    assert not _is_cart_url(url)
+
+
+def test_cart_retailer_url_is_demoted_to_the_product_page():
+    it = serialize_item(_standalone_entry(retailer_url=CART, url=PRODUCT))
+    assert it["product_url"] == PRODUCT
+
+
+def test_a_cart_only_item_still_ships_its_link():
+    """NEVER DROP THE ITEM. A card pointing at a cart beats no card, and a silent filter here
+    would subtract from the drop with nothing in the short-reason instrumentation able to say
+    why."""
+    it = serialize_item(_standalone_entry(retailer_url=CART, url=CART))
+    assert it["product_url"] == CART
+    it = serialize_item(_standalone_entry(retailer_url=CART, url=None))
+    assert it["product_url"] == CART
+
+
+def test_the_backstop_does_not_disturb_the_ordinary_answer():
+    """retailer_url still wins over url — board #133, unchanged."""
+    it = serialize_item(_standalone_entry())
+    assert it["product_url"] == "https://apc.com/overcoat"
+
+
+def test_look_items_get_the_same_backstop():
+    """A look's pieces are bought the same way its standalone cousins are."""
+    piece = {"title": "Linen Shirt", "source": "Sunspel", "retailer_url": CART, "url": PRODUCT}
+    assert serialize_look_item(piece)["product_url"] == PRODUCT
 
 
 # --------------------------------------------------------------------------- #

@@ -23,13 +23,83 @@ Design invariants the contract test enforces:
 from __future__ import annotations
 
 import hashlib
+import logging
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from services.mart.display_title import display_title
+
+logger = logging.getLogger(__name__)
 
 # The standalone origins the engine emits (gap/affinity/enhancement). Used as the non-null
 # fallback for `origin` when an entry omits it, so the field is always a stable key.
 _DEFAULT_ORIGIN = "affinity"
+
+# --------------------------------------------------------------------------------------------
+# The buy link — and the cart-URL backstop
+# --------------------------------------------------------------------------------------------
+
+# Path SEGMENTS that mean "this URL is a cart or a checkout, not a product page".
+#
+# SEGMENTS, NOT SUBSTRINGS, and the distinction is load-bearing: `/products/checkout-tote` and
+# `/products/go-cart` are legitimate product slugs that a naive `"/cart" in url` would condemn,
+# and condemning a good URL is the failure that actually reaches a user (they lose the card's
+# real destination for a made-up reason). Splitting on "/" makes the test exact.
+_CART_PATH_SEGMENTS: frozenset[str] = frozenset({"cart", "carts", "checkout", "checkouts"})
+
+# Shopify and most carts also expose an add-to-cart as a QUERY param on an otherwise ordinary
+# path, which the segment test cannot see.
+_CART_QUERY_KEYS: frozenset[str] = frozenset({"add-to-cart", "add_to_cart"})
+
+
+def _is_cart_url(url: Any) -> bool:
+    """True when `url` lands the user in a cart/checkout rather than on a product page.
+
+    THE ROW THIS EXISTS FOR: Shopify Catalog's `checkout_url` is a cart permalink
+    (`https://us.sunspel.com/cart/45672032862260:1?_gsid=...`) — it ADDS the variant to the cart
+    and opens the cart page. `catalog_mapper` now prefers the variant's product url, so this is
+    the belt-and-braces guard for anything that still slips through: a mapper regression, a
+    Shopify response shape change, or a row minted by some future retrieval engine.
+
+    Never raises. A URL it cannot parse is not a cart URL — the safe direction, because the
+    caller DOWNGRADES on a true and keeps the link on a false."""
+    if not isinstance(url, str) or not url.strip():
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # malformed input is not our problem to diagnose here
+        return False
+    if any(seg.lower() in _CART_PATH_SEGMENTS for seg in parts.path.split("/") if seg):
+        return True
+    return any(k.lower() in _CART_QUERY_KEYS for k in parse_qs(parts.query))
+
+
+def _buy_url(entry: dict[str, Any]) -> Any:
+    """The URL the card's buy button opens: `retailer_url or url`, with cart URLs demoted.
+
+    The ordinary answer is unchanged — the resolved retailer link wins over the Google Shopping
+    link (board #133), which is what every existing caller and test expects.
+
+    THE BACKSTOP NEVER DROPS THE ITEM, deliberately. A card pointing at a cart still beats no
+    card at all, and the blend's short-reason instrumentation attributes every missing slot to a
+    stage — a silent filter here would subtract from the drop with nothing able to say why. So
+    the only move available is to prefer the OTHER url when the chosen one is a cart and the
+    other one is not; when both are carts (or the other is empty) the chosen one still ships."""
+    retailer, url = entry.get("retailer_url"), entry.get("url")
+    # Spelled out rather than `other = url if chosen is retailer else retailer`: an identity
+    # test between two strings is true or false for reasons (interning) that have nothing to do
+    # with the question being asked.
+    chosen, other = (retailer, url) if retailer else (url, retailer)
+    if _is_cart_url(chosen) and other and not _is_cart_url(other):
+        logger.warning(
+            "mart: cart URL demoted on the buy link (title=%r source=%r cart=%r) — "
+            "the mapper should not be minting these; check catalog_mapper.to_feed_dict",
+            entry.get("title"),
+            entry.get("source"),
+            chosen,
+        )
+        return other
+    return chosen
 
 
 def _synth_product_id(title: Any, source: Any) -> str:
@@ -86,8 +156,9 @@ def serialize_item(entry: dict[str, Any]) -> dict[str, Any]:
         "price": entry.get("price"),
         "currency": entry.get("price_currency") or "USD",
         "image_url": entry.get("image_url"),
-        # resolved retailer link (board #133) wins over the Google Shopping link.
-        "product_url": entry.get("retailer_url") or entry.get("url"),
+        # resolved retailer link (board #133) wins over the Google Shopping link, with the
+        # cart-URL backstop applied — see `_buy_url`.
+        "product_url": _buy_url(entry),
         "source": entry.get("source"),
         "rating": entry.get("rating"),
         "reviews": entry.get("reviews"),
@@ -122,7 +193,9 @@ def serialize_look_item(it: dict[str, Any]) -> dict[str, Any]:
         "price": it.get("price"),
         "currency": it.get("price_currency") or "USD",
         "image_url": it.get("image_url"),
-        "product_url": it.get("retailer_url") or it.get("url"),
+        # Same buy link, same backstop as `serialize_item` — a look's pieces are bought the
+        # same way its standalone cousins are, and a cart URL is no better inside a look.
+        "product_url": _buy_url(it),
         "source": it.get("source"),
         # role context (what this piece IS in the look)
         "slot": it.get("slot"),
