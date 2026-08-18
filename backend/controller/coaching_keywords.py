@@ -405,3 +405,186 @@ def asked_to_look_without_marker(text: str, invoked: bool) -> bool:
     if invoked or not text:
         return False
     return asked_to_look_in_words(text)
+
+
+# ---------------------------------------------------------------------------
+# IS THIS TURN CONTINUING FROM THE READ SHE JUST GAVE? (board #3 item 1)
+#
+# The held reasoner read used to be injected into EVERY general-chat and fashion-question turn for
+# the rest of the session once a photo had landed, because the gate asked only "does a verdict
+# exist". Frames stopped ageing, so that is every such turn — CD's smoke caught her being handed a
+# full structured outfit analysis, plus "you ALREADY gave him this read", on "what should I get my
+# brother for his birthday".
+#
+# WHY THIS IS NOT THE KEYWORD SCAN THE d2 TESTS WARNED OFF. test_d2_followup_verdict.py:109 chose
+# fire-on-both-handlers precisely because a keyword scan is a coin flip, and that objection is
+# correct about a FIXED garment vocabulary: "why not?" contains no garment noun, and it is the
+# canonical follow-up the whole feature exists for. So neither half here is a vocabulary scan.
+# `references_read` tests what he SAID against what SHE ASSESSED — the garments on this verdict's
+# own perception block — and `is_anaphoric_followup` catches the subject-free continuations by
+# their shape, with adjacency (checked by the caller) doing the work a word list cannot.
+# ---------------------------------------------------------------------------
+
+# Subject-free continuations. Each only means something as a reply to what was just said, which is
+# why the caller pairs them with adjacency: "why not?" three turns after an unrelated tangent is not
+# about the outfit, and the same string next to the read is.
+_ANAPHORIC_FOLLOWUP_RE = re.compile(
+    r"^\s*(?:but\s+|and\s+|so\s+|ok(?:ay)?[,\s]+|hmm+[,\s]+)?"
+    r"(?:why(?:\s+not)?|how\s+come|really|seriously|are\s+you\s+sure|you\s+sure|says?\s+who|"
+    r"what\s+if|what\s+about\s+(?:it|that|this)|how\s+so|in\s+what\s+way|explain|"
+    r"is\s+it|isn'?t\s+it|does\s+it|doesn'?t\s+it|do\s+you\s+think\s+so)\b",
+    re.I,
+)
+
+# Words too generic to mean "he is talking about the outfit she read" even when they appear in a
+# garment description. Colours are NOT here: "the olive one" is exactly the reference CD ruled we
+# should catch, and condition (1) bounds the false-positive risk to turns after a voiced read.
+_READ_TOKEN_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "with",
+        "in",
+        "on",
+        "of",
+        "to",
+        "for",
+        "at",
+        "it",
+        "its",
+        "his",
+        "her",
+        "their",
+        "some",
+        "very",
+        "quite",
+        "bit",
+        "slightly",
+        "look",
+        "looks",
+        "looking",
+        "wearing",
+        "worn",
+        "outfit",
+        "fit",
+        "piece",
+        "pieces",
+        "item",
+        "items",
+        "thing",
+        "things",
+        "style",
+        "styled",
+        "one",
+        "ones",
+        "light",
+        "dark",
+        "plain",
+        "simple",
+        "casual",
+        "smart",
+        "nice",
+        "good",
+        "well",
+        "clean",
+        "over",
+        "under",
+        "up",
+        "down",
+    }
+)
+
+
+def read_tokens(verdict: dict | None) -> frozenset[str]:
+    """The words THIS read actually used about the garments — role, description, colour, material,
+    pattern. The vocabulary is the artifact's, not a fixed list, which is the whole point: a turn
+    "references the read" when it names something she assessed, not when it happens to contain a
+    clothing word.
+
+    Never raises. An unparseable or empty perception block yields an empty set, and an empty set
+    means `references_read` is False — the anaphoric half then decides, and if that also declines the
+    turn is exactly what it is today.
+    """
+    if not isinstance(verdict, dict):
+        return frozenset()
+    perception = verdict.get("perception")
+    garments = (perception or {}).get("garments") if isinstance(perception, dict) else None
+    if not isinstance(garments, list):
+        return frozenset()
+    words: set[str] = set()
+    for g in garments:
+        if not isinstance(g, dict):
+            continue
+        fields = [g.get("role"), g.get("description"), g.get("colorway"), g.get("pattern"), g.get("material")]
+        colors = g.get("colors")
+        if isinstance(colors, list):
+            fields.extend(colors)
+        for f in fields:
+            if not isinstance(f, str):
+                continue
+            for w in re.findall(r"[a-z]+", f.lower()):
+                if len(w) > 2 and w not in _READ_TOKEN_STOPWORDS:
+                    words.add(w)
+    return frozenset(words)
+
+
+# THE AXES THE READ WORKS IN, sourced from the reasoner's own Mechanic vocabulary
+# (services/reasoner/schema.Mechanic) rather than invented here, plus the surface spellings a person
+# uses for them. "Is the colour okay?" names no garment and is not anaphoric, and it is unmistakably
+# about the read — because colour is one of the five things the read judges. A closed schema literal
+# is structured data in the same sense the garment list is; this is not a clothing vocabulary
+# creeping back in through the side door, and if the schema gains a mechanic this should gain its
+# spellings.
+_READ_AXIS_WORDS = frozenset(
+    {
+        "proportion",
+        "proportions",
+        "proportional",
+        "color",
+        "colors",
+        "colour",
+        "colours",
+        "colouring",
+        "coloring",
+        "fit",
+        "fits",
+        "fitted",
+        "fitting",
+        "layering",
+        "layer",
+        "layers",
+        "layered",
+        "occasion",
+    }
+)
+
+
+def references_read(text: str, verdict: dict | None) -> bool:
+    """Does this turn name something the read assessed — a GARMENT it named, or an AXIS it judges on?
+
+    Whole-word rather than substring so "tee" does not fire on "between" and "top" does not fire on
+    "stopped" — the failure mode a naive `in` check has, and the one that would make this the coin
+    flip the d2 tests warned about.
+    """
+    if not text:
+        return False
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    if words & _READ_AXIS_WORDS:
+        return True
+    tokens = read_tokens(verdict)
+    return bool(tokens and (words & tokens))
+
+
+def is_anaphoric_followup(text: str) -> bool:
+    """A short, subject-free continuation — "why not?", "how come?", "are you sure?". Meaningless
+    except as a reply, which is why the caller also requires it to be ADJACENT to the read.
+
+    Length-capped: "why not just buy a whole new wardrobe for my brother's wedding in June" opens
+    like a continuation and is not one. Real ones are short.
+    """
+    if not text or len(text.split()) > 12:
+        return False
+    return bool(_ANAPHORIC_FOLLOWUP_RE.match(text))

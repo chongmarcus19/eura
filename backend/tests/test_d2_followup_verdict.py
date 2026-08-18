@@ -36,12 +36,25 @@ _VERDICT = {
 }
 
 
-def _me(*, frame_hash="H"):
-    return SimpleNamespace(_frame_hash=lambda f=None: frame_hash)
+def _me(*, frame_hash="H", voiced_frame="H", voiced_turn=2):
+    """A controller that has ALREADY VOICED the read for this photo (board #3 item 1, condition 1).
+
+    Before that condition existed this only needed a frame hash. FOLLOW_UP_RULE opens "You ALREADY
+    gave him this read", so the injection is only honest on a turn where she did — and the mark the
+    rating narrator stamps is what says so."""
+    fsm = SimpleNamespace(in_session_state={"read_voiced_frame": voiced_frame, "read_voiced_turn": voiced_turn})
+    return SimpleNamespace(_frame_hash=lambda f=None: frame_hash, fsm=fsm)
 
 
-def _ctx(*, verdict=_VERDICT, frame_hash="H"):
-    return {"verdict": verdict, "verdict_frame_hash": frame_hash}
+def _ctx(*, verdict=_VERDICT, frame_hash="H", transcript="why not?", turn=3):
+    """A turn that CONTINUES the read (condition 2). "why not?" is the canonical beat-3 follow-up and
+    the case no garment vocabulary can reach — it fires on being anaphoric AND adjacent."""
+    return {
+        "verdict": verdict,
+        "verdict_frame_hash": frame_hash,
+        "transcript": transcript,
+        "session_turn_count": turn,
+    }
 
 
 def test_held_read_reaches_a_followup_turn(monkeypatch):
@@ -53,6 +66,27 @@ def test_held_read_reaches_a_followup_turn(monkeypatch):
     assert "the hem shortens the leg" in out  # the mechanic that answers "why not?"
     assert "take the hem up an inch" in out
     assert FOLLOW_UP_RULE in out
+
+
+def test_an_unrelated_turn_gets_nothing_even_with_a_voiced_read(monkeypatch):
+    """THE OVER-FIRE (board #3 item 1). Same session, same photo, read already voiced — and "what
+    should I get my brother for his birthday" must carry none of it. Before the continuation gate
+    this turn received the full structured read plus "You ALREADY gave him this read", at the highest
+    recency in the call, competing with 1C.1 and the 5C.1 accessory beat."""
+    monkeypatch.setenv("EURA_COACHING_FORK_ENABLED", "1")
+    gift = _ctx(transcript="what should I get my brother for his birthday")
+    assert ChatHandlersMixin._fork_followup_context(_me(), gift) == ""
+
+
+def test_a_read_that_was_never_voiced_injects_nothing(monkeypatch):
+    """Condition (1) on its own. A verdict for this frame exists and the turn IS a follow-up, but the
+    narrator never delivered the read — a misrouted first turn, or a verdict it refused as malformed.
+    Telling her "you already gave him this read" there is false, and would have her withhold a read
+    she has not given."""
+    monkeypatch.setenv("EURA_COACHING_FORK_ENABLED", "1")
+    assert ChatHandlersMixin._fork_followup_context(_me(voiced_frame=None), _ctx()) == ""
+    # ...and a read voiced for the PREVIOUS photo does not license a follow-up about this one.
+    assert ChatHandlersMixin._fork_followup_context(_me(voiced_frame="OTHER"), _ctx()) == ""
 
 
 def test_no_verdict_injects_nothing(monkeypatch):
