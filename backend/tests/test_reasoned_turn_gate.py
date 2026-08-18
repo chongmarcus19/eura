@@ -264,3 +264,34 @@ def test_build_coaching_context_wires_the_verdict_and_both_frame_hashes():
     assert '"verdict":' in src and "get_verdict" in src, "verdict wiring dropped"
     assert '"verdict_frame_hash":' in src, "verdict_frame_hash wiring dropped"
     assert '"current_frame_hash":' in src, "current_frame_hash wiring dropped — the gate cannot compare"
+
+
+# --- The diagnostic actually reaches the harness -------------------------------------------
+
+
+def test_send_message_forwards_every_prompt_snapshot_key():
+    """THREE LAYERS, TWO OF THEM HAND-LISTED, AND I MISSED BOTH IN TURN.
+
+    eura_persona writes LAST_PROMPT_CAPTURE; diagnostics.prompt_snapshot() rebuilds it into an
+    explicit dict; eura_mcp.server.send_message rebuilds THAT into another explicit dict. A field
+    added at the bottom is invisible at the top unless every layer is edited, and the failure is
+    silent — the harness reports a missing key as a missing behaviour, which is how CD's smoke came
+    back saying the convergence looked inert when it was fine.
+
+    So: every key prompt_snapshot() can return must appear in send_message's return construction.
+    Source-level because calling send_message needs a controller pool, a DB and an LLM.
+    """
+    import inspect as _inspect
+
+    import eura_mcp.diagnostics as diag
+    import eura_mcp.server as server
+
+    keys = set(diag.prompt_snapshot().keys())
+    assert keys, "prompt_snapshot returned nothing — the shape check below would be vacuous"
+
+    src = _inspect.getsource(server.send_message)
+    missing = sorted(k for k in keys if f'prompt_diag.get("{k}")' not in src)
+    assert not missing, (
+        f"prompt_snapshot exposes {missing} but send_message never forwards them — "
+        "add them to the return dict or the harness cannot see them"
+    )

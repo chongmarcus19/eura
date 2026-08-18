@@ -485,7 +485,26 @@ async def send_message(
                 utterance=text,
                 session_id=str(getattr(controller, "session_id", "seam")),
             )
-            controller.state.set_verdict(_verdict_d)
+            # LAND THE PHOTO, NOT JUST THE READ (board #3). Prod gets here via
+            # receive_invocation_frame, which calls set_frame FIRST and then stamps the verdict with
+            # that frame's hash — so the held read always knows which photo it describes. This seam
+            # only ever did the second half, which was invisible until is_read_delivery started
+            # requiring both hashes to be present AND equal. Without the frame there is nothing to
+            # compare against, so the reasoned section could never render through this path and the
+            # seam would report the convergence inert when it is not.
+            from pathlib import Path as _Path
+
+            try:
+                _frame_bytes = _Path(verdict_photo).read_bytes()
+                controller.state.set_frame(_frame_bytes)
+            except Exception:
+                _frame_bytes = None
+                import logging as _logging
+
+                _logging.getLogger(__name__).warning(
+                    "verdict_photo: could not land the frame; verdict_active will stay False"
+                )
+            controller.state.set_verdict(_verdict_d, frame_hash=controller._frame_hash() if _frame_bytes else None)
 
         # Read it back the way prod does (hume.py) — through the freshness window, not from a local.
         # On a turn with no new read this correctly serves a still-fresh EARLIER one, or None.
@@ -588,6 +607,23 @@ async def send_message(
         "brevity_directive": prompt_diag.get("brevity_directive"),
         "_primary_intent": prompt_diag.get("_primary_intent"),
         "_prior_substantive_turn": prompt_diag.get("_prior_substantive_turn"),
+        # Board #3 convergence — WHICH ARM RAN. `verdict_active` is the per-turn section gate
+        # (is_read_delivery), so it answers the question a render test cannot: did the reasoned
+        # section actually render on THIS turn, on a real controller. The disposition and frame hash
+        # say which read it was gating on, and the frame hash is half the gate — when it is None or
+        # differs from the live frame, verdict_active is False BY DESIGN, not by failure.
+        "verdict_active": prompt_diag.get("verdict_active"),
+        "verdict_disposition": prompt_diag.get("verdict_disposition"),
+        "verdict_frame_hash": prompt_diag.get("verdict_frame_hash"),
+        # The USER message of this turn's coaching call. FOLLOW_UP_RULE / CHOOSE_RULE / LEAD_RULE are
+        # injected there rather than into the system prompt, and they outrank every system-prompt
+        # tail — a turn read only through the prompt_* fields above is blind to what most constrained
+        # the reply. `user_msg_has_followup_rule` on an unrelated chat turn is the over-fire signal.
+        "user_msg_captured": prompt_diag.get("user_msg_captured"),
+        "user_msg_has_followup_rule": prompt_diag.get("user_msg_has_followup_rule"),
+        "user_msg_has_choose_rule": prompt_diag.get("user_msg_has_choose_rule"),
+        "user_msg_has_lead_rule": prompt_diag.get("user_msg_has_lead_rule"),
+        "user_msg_excerpt": prompt_diag.get("user_msg_excerpt"),
         # Build-loop grading aid (spec §A.2): specific-piece naming, single gap-question,
         # and the live A9 capability-leak check — so a propose->gap->substitute turn is
         # scorable without re-reading the transcript. `in_play` echoed for context.
@@ -747,6 +783,12 @@ def set_camera(
     return inspect_camera(user_id, modality=modality)
 
 
+# Deterministic stand-in photo for the OFFLINE verdict seam. Never decoded — the harness only ever
+# hashes it, and the reasoner is not run on this path. Bytes rather than a file so inject_verdict
+# stays dependency-free and works on a machine with no fixtures checked out.
+_STUB_FRAME_BYTES = b"eura-mcp-offline-verdict-stub-frame"
+
+
 @mcp.tool()
 def inject_verdict(user_id: str, verdict_json: str, modality: str = "voice") -> dict:
     """Canned/offline coaching-fork seam (board #381): set a full verdict artifact on SessionState
@@ -770,10 +812,23 @@ def inject_verdict(user_id: str, verdict_json: str, modality: str = "voice") -> 
         return {"error": f"verdict_json is not valid JSON: {e}"}
     if not isinstance(verdict, dict):
         return {"error": "verdict_json must be a JSON object (a full VerdictArtifact dict) or null"}
-    controller.state.set_verdict(verdict)
-    _vb = verdict.get("verdict_block") or {}
+    # A VERDICT WITHOUT A PHOTO CANNOT BE DELIVERED (board #3). is_read_delivery requires the held
+    # read's frame hash and the live frame's hash to both exist and match, because a read of a
+    # previous outfit must never be voiced for the outfit in hand. This tool used to stamp no hash at
+    # all, so every injected verdict scored verdict_active False and the offline seam could not reach
+    # the reasoned path — which reads as "the convergence is inert" rather than "the seam is
+    # incomplete". Mirror what receive_invocation_frame does in prod: land a frame, then stamp the
+    # verdict with that frame's hash.
+    #
+    # Reuse the live frame when the session already has one (a camera_sim turn, or an earlier
+    # verdict_photo), so injection does not silently replace the photo under an existing read.
+    # Otherwise stub a deterministic one — this is the offline seam, there is no real photo, and
+    # "she holds a read of something he showed her" is exactly the state being simulated.
+    if not getattr(controller.state, "current_frame", None):
+        controller.state.set_frame(_STUB_FRAME_BYTES)
+    controller.state.set_verdict(verdict, frame_hash=controller._frame_hash())
     _disp = (verdict.get("derived") or {}).get("disposition") if isinstance(verdict, dict) else None
-    return {"set": True, "disposition": _disp}
+    return {"set": True, "disposition": _disp, "frame_hash": controller.state.get_verdict_frame_hash()}
 
 
 @mcp.tool()
