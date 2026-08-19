@@ -136,6 +136,7 @@ async def run_review_loop(
     cold: bool = False,
     reset_first: bool = True,
     out_path: Path | None = None,
+    photo_bytes_fn: Any = None,
 ) -> ReviewRun:
     """Seed the persona, converse for `turns`, and send `photo` on `photo_turn`.
 
@@ -146,6 +147,10 @@ async def run_review_loop(
 
     A missing photo is NOT an error. The women's arm is thin (ledger F-009) and a pool with no
     match for a persona should produce a text-only run plus a loud note, not a dead run.
+
+    `photo_bytes_fn` overrides how the persona's copy of the pixels is fetched. It exists so a
+    dry run can exercise the PHOTO PATH without Drive credentials — a dry run that silently skips
+    the photo turn is proving the shape of a different run than the one that will execute.
     """
     scenario = scenario or {}
     run = ReviewRun(persona_id=persona.id, user_id=user_id, cold=cold, scenario=scenario,
@@ -200,7 +205,7 @@ async def run_review_loop(
         # ---- the user's turn ------------------------------------------------
         try:
             if sending:
-                image_bytes = _photo_bytes(photo, photo_folder)
+                image_bytes = (photo_bytes_fn or _photo_bytes)(photo, photo_folder)
                 turn.said = await driver.next_turn_with_photo(eura_said, image_bytes, seed=seed)
                 turn.photo = photo.to_dict()
             else:
