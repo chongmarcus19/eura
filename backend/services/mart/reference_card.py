@@ -333,6 +333,11 @@ _SWAP_RE = re.compile(
 # modifier. Commas and semicolons are here for the same reason.
 _MODIFIER_BOUNDARY = ".!?:;," + "\u2014\u2013"  # + em dash, en dash
 
+# "Women's" contains "men's", so the women pattern must be tested first wherever both are used.
+# Mirrors services/shopify/normalize._TITLE_GENDER — same job at the other end of the pipe.
+_TITLE_WOMENS = re.compile(r"\b(?:wo?m[ae]n(?:'|\u2019)?s|womens|ladies)\b", re.IGNORECASE)
+_TITLE_MENS = re.compile(r"\bm[ae]n(?:'|\u2019)?s\b", re.IGNORECASE)
+
 _MODIFIER_STOP = frozenset(
     {
         "a",
@@ -467,6 +472,27 @@ def refine_phrase(phrase: str, response_text: str) -> str:
         j -= 1
 
     return " ".join([*mods, toks[idx].lower()])
+
+
+def _drop_wrong_gender(rows: list[dict], gender: str) -> list[dict]:
+    """Rows whose TITLE names the other gender, dropped.
+
+    Belt for the sync's braces. `normalize._extract_gender` now reads the title, so new rows are
+    tagged correctly — but the index is rebuilt daily, and until it is, 546 of the 9,903 men/unisex
+    rows are titled "Women's" (stores that tag nothing inherit `brand.default_gender` for their
+    whole catalogue). Showing a man a "Women's Wool Cruiser Coat" is the most obviously wrong card
+    this feature can produce, so it is worth checking here as well rather than only at ingestion.
+
+    Deliberately NOT pushed into `query_local_products`: that is shared with the feed and the looks
+    path, both of which have frozen fixtures, and this is a stopgap with a known expiry.
+    """
+    if gender not in ("men", "women"):
+        return rows
+    other = _TITLE_WOMENS if gender == "men" else _TITLE_MENS
+    kept = [r for r in rows if not other.search(str(r.get("title") or ""))]
+    if len(kept) != len(rows):
+        logger.info("[REFCARD] dropped %d mis-gendered row(s) for gender=%s", len(rows) - len(kept), gender)
+    return kept
 
 
 def _best_row(rows: list[dict], phrase: str) -> dict | None:
@@ -745,10 +771,25 @@ async def _lookup(phrase: str, gender: str) -> dict | None:
         # TWO PASSES, narrow then wide. The first asks for the SUBTYPE she named ("camp collar"),
         # which the category predicate alone cannot express; the second drops it. An over-specific
         # subtype must degrade to the right family rather than to silence.
-        modifiers = [t for t in _WORD_RE.findall(phrase)][:-1]
-        rows = await asyncio.to_thread(_query, modifiers or None)
+        modifiers = [t.lower() for t in _WORD_RE.findall(phrase)][:-1]
+        rows = _drop_wrong_gender(await asyncio.to_thread(_query, modifiers or None), gender)
         if not rows and modifiers:
-            rows = await asyncio.to_thread(_query, None)
+            # WIDE FALLBACK, BUT NOT UNCONDITIONAL. The narrow pass AND-s every modifier, so it
+            # misses often and the fallback used to accept whatever sorted first in the family.
+            # Measured, that is where every bad card came from: "insulated parka" returned a
+            # LIGHTWEIGHT field parka and "merino knit" returned a SHORT SLEEVE knit — on a snow
+            # trip. Each one contradicts the advice it is supposed to illustrate, which for a
+            # comprehension aid is worse than showing nothing (this module says so twice and then
+            # did the opposite here).
+            #
+            # So the fallback still widens, but the row must carry at least ONE of her modifiers.
+            # That keeps the cards where only some modifiers are in the title ("black fitted tee"
+            # -> a black tee) and drops the ones where none are ("insulated parka" -> any parka).
+            wide = _drop_wrong_gender(await asyncio.to_thread(_query, None), gender)
+            rows = [r for r in wide if any(m in (r.get("title") or "").lower() for m in modifiers)]
+            if not rows:
+                _log(Outcome.INDEX_MISS, phrase, extra=" reason=no_modifier_match")
+                return None
     except Exception as e:
         logger.warning("[REFCARD] lookup failed for %r (no card): %s", phrase, e)
         return None

@@ -339,12 +339,34 @@ def _extract_colors(product: dict[str, Any]) -> list[str]:
     return found
 
 
+# A product whose TITLE names a gender. Stores that tag nothing per-product otherwise inherit
+# `brand.default_gender` for their entire catalogue — including the half of it that is not that
+# gender. Measured on the live index: 546 of 9,903 men/unisex rows were titled "Women's" (5.5%),
+# almost all of them Filson and Rowing Blazers, whose /products.json carries no gender tag at all.
+# A card path then showed a man a "Women's Wool Cruiser Coat".
+_TITLE_GENDER = re.compile(r"\b(?:wo?m[ae]n(?:'|\u2019)?s|ladies)\b|\bwomens\b", re.IGNORECASE)
+_TITLE_MENS = re.compile(r"\bm[ae]n(?:'|\u2019)?s\b", re.IGNORECASE)
+
+
 def _extract_gender(product: dict[str, Any], brand: ShopifyBrand) -> str:
-    """Per-product tag (mens/womens) wins; else the brand's config default."""
+    """Per-product tag (mens/womens) wins, then an explicit gender in the TITLE, then the brand
+    default.
+
+    The title is trusted over the brand default and nothing else: it is the merchant's own words
+    about that specific product, so it is strictly better evidence than a per-store fallback —
+    but it is still weaker than a real tag, which is why it sits second rather than first.
+    """
     for tag in product.get("tags") or []:
         g = normalize_gender(str(tag))
         if g:
             return g
+    title = str(product.get("title") or "")
+    # Check women first: "Women's" contains "men's" as a substring, so the men pattern alone
+    # would claim every women's product in the catalogue.
+    if _TITLE_GENDER.search(title):
+        return "women"
+    if _TITLE_MENS.search(title):
+        return "men"
     return brand.default_gender
 
 

@@ -1362,3 +1362,37 @@ def test_title_tokens_cannot_smuggle_a_like_wildcard(local_db):
     assert ours(["_"]) == []
     # ...and escaping does not break an ordinary token.
     assert len(ours(["Work"])) == 1
+
+
+# ---------------------------------------------------------------------------
+# Gender from the title, when the store tags nothing.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [
+        ("Women's Wool Long Cruiser Coat", "women"),
+        ("Women’s Chambray Shirt", "women"),  # typographic apostrophe
+        ("Womens 13-oz. Work Jeans", "women"),
+        ("Ladies Field Jacket", "women"),
+        ("Men's Mackinaw Cruiser", "men"),
+        ("Mackinaw Wool Cruiser", "men"),  # unmarked -> brand default
+    ],
+)
+def test_gender_falls_back_to_the_title_before_the_brand_default(title, expected):
+    """A store that tags nothing per-product otherwise inherits `brand.default_gender` for its
+    ENTIRE catalogue, including the half that is not that gender. Measured on the live index:
+    546 of 9,903 men/unisex rows were titled "Women's", almost all Filson and Rowing Blazers."""
+    from services.shopify.brand_config import BRANDS_BY_KEY
+    from services.shopify.normalize import _extract_gender
+
+    assert _extract_gender({"title": title, "tags": []}, BRANDS_BY_KEY["filson"]) == expected
+
+
+def test_an_explicit_tag_still_beats_the_title():
+    """The title is better evidence than a per-store fallback, and worse evidence than a real tag."""
+    from services.shopify.brand_config import BRANDS_BY_KEY
+    from services.shopify.normalize import _extract_gender
+
+    assert _extract_gender({"title": "Womens Coat", "tags": ["mens"]}, BRANDS_BY_KEY["filson"]) == "men"

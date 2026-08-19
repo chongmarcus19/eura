@@ -410,3 +410,60 @@ async def test_the_seam_survives_a_controller_with_no_state(on):
 
 def test_the_cap_is_a_real_number():
     assert MAX_REFERENCE_CARDS >= 4, "a full outfit is three or four slots plus an alternative"
+
+
+# ---------------------------------------------------------------------------
+# 7. The card has to make sense for what she SAID, not just for the garment family.
+#    Both of these were found by testing situations rather than mechanics.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_wide_fallback_will_not_contradict_her_modifiers(on):
+    """ "insulated parka" returned a LIGHTWEIGHT field parka and "merino knit" returned a SHORT
+    SLEEVE knit — on a snow trip. The narrow pass AND-s every modifier so it misses often, and the
+    fallback used to take whatever sorted first in the family. A card that contradicts the advice
+    it illustrates is worse than no card."""
+    on(lambda spec, **kw: [] if kw.get("title_tokens") else [_row(title="Lightweight Field Parka")])
+    assert await resolve_reference_cards("You'll want an insulated parka.", "snow trip") == []
+
+
+@pytest.mark.asyncio
+async def test_the_wide_fallback_keeps_a_partial_modifier_match(on):
+    """The rule is at least ONE modifier, not all of them — otherwise "black fitted tee" loses its
+    card to a title that says black but not fitted, which is a perfectly good illustration."""
+    on(lambda spec, **kw: [] if kw.get("title_tokens") else [_row(title="Pocket T-Shirt ~ Black")])
+    cards = await resolve_reference_cards("A black fitted tee works.", "drinks")
+    assert [c["item_name"] for c in cards] == ["Pocket T-Shirt ~ Black"]
+
+
+@pytest.mark.asyncio
+async def test_a_bare_garment_still_takes_any_row_in_the_family(on):
+    """With no modifiers there is nothing to contradict, so any trouser illustrates "trousers"."""
+    on(lambda spec, **kw: [_row(title="Officer Trousers")])
+    assert len(await resolve_reference_cards("Trousers would work.", "dinner")) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_womens_product_never_reaches_a_mens_profile(on):
+    """546 of 9,903 men/unisex rows in the live index are titled "Women's" — stores that tag
+    nothing inherit the brand default for their whole catalogue. Showing a man a "Women's Wool
+    Cruiser Coat" is the most obviously wrong card this feature can produce."""
+    on(lambda spec, **kw: [_row(title="Women's Wool Long Cruiser Coat"), _row(title="Mariner Coat")])
+    cards = await resolve_reference_cards("A wool coat would work.", "cold out")
+    assert [c["item_name"] for c in cards] == ["Mariner Coat"]
+
+
+@pytest.mark.asyncio
+async def test_an_all_womens_result_cards_nothing_for_a_man(on):
+    on(lambda spec, **kw: [_row(title="Women's Wool Cruiser Coat")])
+    assert await resolve_reference_cards("A wool coat would work.", "cold out") == []
+
+
+@pytest.mark.asyncio
+async def test_the_gender_guard_runs_the_other_way_too(on):
+    """ "Women's" contains "men's" as a substring — a naive men pattern would strip every women's
+    row from a women's profile."""
+    on(lambda spec, **kw: [_row(title="Women's Wool Cruiser Coat"), _row(title="Men's Mackinaw")])
+    cards = await resolve_reference_cards("A wool coat would work.", "cold out", gender="women")
+    assert [c["item_name"] for c in cards] == ["Women's Wool Cruiser Coat"]
