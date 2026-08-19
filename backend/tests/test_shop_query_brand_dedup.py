@@ -373,6 +373,23 @@ def test_r4_nouns_that_stopped_being_deflected_also_infer_a_category():
         assert rc.infer_spec_category(q) == "knitwear", q
 
 
+def test_a_generic_shoe_query_carries_no_category():
+    """Prod, three turns in a row: "Find me some Kobe shoes", "Can you find me some Nike shoes",
+    "Find me some on shoes" — every one inferred `boots`, which sends Shopify the taxonomy node
+    taxonomy.py labels "Boots, NOT Shoes". Shopify obeyed and returned hiking boots, and Eura
+    opened three consecutive answers by disowning her own results. Measured with the filter off:
+    "mens kobe shoes" returns the Kobe 11 Protro. A word that names a silhouette keeps its
+    mapping; a word that names the whole category does not.
+    """
+    assert rc.infer_spec_category("kobe shoes") == ""
+    assert rc.infer_spec_category("nike shoes") == ""
+    assert rc.infer_spec_category("dress shoes") == ""
+    # Silhouette words still steer.
+    assert rc.infer_spec_category("chelsea boots") == "boots"
+    assert rc.infer_spec_category("black boots") == "boots"
+    assert rc.infer_spec_category("white sneakers") == "sneakers"
+
+
 def test_every_mapped_category_is_actually_steerable():
     """A category that isn't a steerable graph cell is dropped by the caller, so mapping a noun
     to one is a no-op wearing the appearance of a fix."""

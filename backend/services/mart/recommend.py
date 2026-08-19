@@ -258,7 +258,20 @@ _NOUN_TO_CATEGORY: dict[str, str] = {
     "chelsea": "boots",
     "derby": "boots",
     "loafer": "boots",
-    "shoe": "boots",  # graph 'boots' cell covers boots_dress_shoes
+    # "shoe" IS DELIBERATELY UNMAPPED. It used to resolve to `boots` ("the graph's boots cell
+    # covers boots_dress_shoes"), which is defensible for a FEED need — the need generator says
+    # boots when it means boots. It is wrong for a user, and prod showed it three times in a row:
+    # "Find me some Kobe shoes", "Can you find me some Nike shoes" and "Find me some on shoes" all
+    # inferred `boots`, which sends Shopify the taxonomy node `aa-8-3` — the one taxonomy.py
+    # labels "Boots, NOT Shoes. Shoes (aa-8) re-admits the sneakers this filter exists to
+    # exclude." Shopify did exactly as told and returned hiking boots, and Eura had to open three
+    # consecutive turns by disowning her own results.
+    #
+    # Unmapped, the query does the work, which is what a person naming a shoe wants. Measured:
+    #   "mens kobe shoes" typed=aa-8-3 -> THE BLACK MAMBA, Bozeman Low Leather, Merrell Moab 3
+    #   "mens kobe shoes" untyped      -> Kobe 11 Protro Mamba Day, Kobe I Protro, Kobe AF1
+    # `sneaker`/`trainer` keep their mapping: those words name a silhouette, so the filter helps.
+    # `boot`/`chelsea`/`derby` keep theirs for the same reason.
     "sneaker": "sneakers",
     "trainer": "sneakers",
     "sweater": "knitwear",
