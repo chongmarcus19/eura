@@ -601,7 +601,7 @@ export function MartScreen() {
                       e.stopPropagation?.();
                       handleReaction(item, signal);
                     }}
-                    disabled={isReacting || !!reaction}
+                    disabled={isReacting || (!!reaction && !selected)}
                     className="w-8 h-8 rounded-full items-center justify-center"
                     style={{
                       backgroundColor: selected
@@ -615,9 +615,16 @@ export function MartScreen() {
                     hitSlop={8}
                     accessibilityRole="button"
                     accessibilityLabel={
-                      isPositive ? `More like ${item.title}` : `Mark ${item.title} not for me`
+                      selected
+                        ? `Undo reaction to ${item.title}`
+                        : isPositive
+                          ? `More like ${item.title}`
+                          : `Mark ${item.title} not for me`
                     }
-                    accessibilityState={{ disabled: isReacting || !!reaction, selected }}
+                    accessibilityState={{
+                      disabled: isReacting || (!!reaction && !selected),
+                      selected,
+                    }}
                   >
                     {isReacting ? (
                       <HangerLoader size={15} color={colors.foreground} />
@@ -1367,7 +1374,7 @@ export function MartScreen() {
                           <Pressable
                             key={signal}
                             onPress={() => handleReaction(selectedItem, signal)}
-                            disabled={isReacting || !!reaction}
+                            disabled={isReacting || (!!reaction && !selected)}
                             className="flex-1 h-11 rounded-xl flex-row items-center justify-center gap-2"
                             style={{
                               backgroundColor: selected
@@ -1380,9 +1387,16 @@ export function MartScreen() {
                             }}
                             accessibilityRole="button"
                             accessibilityLabel={
-                              isPositive ? "Show me more like this" : "Mark this item not for me"
+                              selected
+                                ? "Undo this reaction"
+                                : isPositive
+                                  ? "Show me more like this"
+                                  : "Mark this item not for me"
                             }
-                            accessibilityState={{ disabled: isReacting || !!reaction, selected }}
+                            accessibilityState={{
+                              disabled: isReacting || (!!reaction && !selected),
+                              selected,
+                            }}
                           >
                             {isReacting ? (
                               <HangerLoader size={16} color={colors.foreground} />
