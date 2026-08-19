@@ -313,6 +313,38 @@ _NOUN_TO_CATEGORY: dict[str, str] = {
 _steerable_cells_cache: set[str] | None = None
 
 
+def _named_shop_brands(query: str) -> list[str]:
+    """Brands the user NAMED that we can query first-party, as graph slugs.
+
+    Board id 8 P5. Only brands carrying a Shopify shop GID come back, because the whole point is
+    to reach that merchant's own shop instead of the open web — a graph brand without a GID is not
+    routable and steering to it would only narrow a SerpAPI query for no gain. A brand we have
+    never heard of (SKIMS, today) yields nothing and the query goes open-web, which is measurably
+    fine: it returns real SKIMS product.
+
+    Best-effort by construction. Any failure returns [] and the search behaves exactly as it did
+    before this function existed.
+    """
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+        from services.mart.retrieval.router import SELLER_CLASS_EXCLUDED, FIELD_SELLER_CLASS, FIELD_SHOP_GID
+
+        graph = get_brand_graph()
+        named: list[str] = []
+        for record in graph.detect_brands_in_text(query or "", max_brands=2):
+            if not str(record.get(FIELD_SHOP_GID) or "").strip():
+                continue
+            if str(record.get(FIELD_SELLER_CLASS) or "").strip().lower() == SELLER_CLASS_EXCLUDED:
+                continue
+            slug = str(record.get("brand") or "").strip()
+            if slug:
+                named.append(slug)
+        return named
+    except Exception as e:  # pragma: no cover - defensive
+        logger.debug("named-brand steer unavailable: %s", e)
+        return []
+
+
 def infer_spec_category(query: str) -> str:
     """Infer a spec-category cell from a shop query via the garment HEAD noun, or ''
     when the noun is ambiguous/unknown. '' leaves the caller's category unset -> the
@@ -566,6 +598,33 @@ async def recommend_products(
         from services.shopify.feed_hook import SERP_LEADS, augment_search_fn
 
         _search_fn = augment_search_fn(_search_fn, spec, policy=SERP_LEADS)
+
+    # Board id 8 P5 — WHEN THE USER NAMES A BRAND WE OWN A SHOP GID FOR, ASK THAT SHOP.
+    #
+    # The brand steer is derived from the CATEGORY (`plan_brand_gate_query` reads the graph cell),
+    # never from a brand the user actually said. So "find me some Sporty and Rich items" reached
+    # the retriever with brands=None, routed `no_catalog_brand`, and spent 7657ms on the open web
+    # — for a first_party brand whose Shopify shop GID is sitting in our own graph. Measured
+    # against 400-900ms for a Catalog-served query.
+    #
+    # Applied at the SEARCH-FN BOUNDARY rather than in the brand gate, and only when the engine
+    # passes brands=None: the gate's category steer is a different decision made for different
+    # reasons, and it keeps whatever it chose. This is the same seam `augment_search_fn` above
+    # already uses, so the composition is one the module knows how to reason about.
+    _named = _named_shop_brands(query)
+    if _named:
+        _inner_fn = _search_fn
+
+        def _brand_steered(q, brands, max_results, start=0, **kw):
+            return _inner_fn(q, brands if brands else _named, max_results, start, **kw)
+
+        # The retriever asks the CLOSURE what kwargs it accepts, so the markers have to survive
+        # the wrap or `need_category` / `gender` / `widening` silently stop being forwarded.
+        for _flag in ("accepts_need_category", "accepts_widening", "accepts_gender", "engine_name"):
+            if hasattr(_inner_fn, _flag):
+                setattr(_brand_steered, _flag, getattr(_inner_fn, _flag))
+        _search_fn = _brand_steered
+        logger.info("[SHOP] named_brand_steer brands=%s query=%r", _named, query)
 
     async def _steered() -> list[Any]:
         # Today's brand-steered call (the OR-list path). Kept intact as the fallback.

@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -34,11 +35,24 @@ _singleton: BrandGraph | None = None
 _PRICE_RANGE_RE = re.compile("\\$?\\s*(\\d+)\\s*[-\u2013]\\s*\\$?\\s*(\\d+)")
 
 
+def _fold_accents(value: str) -> str:
+    """Strip diacritics so a brand is findable however the speaker (or the STT) spells it.
+
+    Board id 8 P5. Fashion brand names carry accents that nobody types and no transcriber
+    agrees on: `aime leon dore` and `ald` both resolved, and "Aimé Léon Dore" — the spelling
+    the brand itself uses — did not, so a shop request naming it found no brand at all.
+    Decomposes to NFD and drops the combining marks, which turns é into e and leaves every
+    unaccented name byte-identical.
+    """
+    return "".join(c for c in unicodedata.normalize("NFD", value) if not unicodedata.combining(c))
+
+
 def _normalize_lookup_key(value: str) -> str:
     """Collapse spaces, hyphens, and underscores to a single underscore so
     "Alex Mill", "alex-mill", "alex_mill" and "ALEX  MILL" all hash the same.
-    Used for both the slug index and the alias index."""
-    return re.sub(r"[\s_-]+", "_", value.strip().lower()).strip("_")
+    Used for both the slug index and the alias index. Accents are folded first, so
+    "Aimé Léon Dore" hashes with "aime_leon_dore"."""
+    return re.sub(r"[\s_-]+", "_", _fold_accents(value).strip().lower()).strip("_")
 
 
 class BrandGraph:
@@ -342,7 +356,9 @@ class BrandGraph:
             return []
         seen: set[str] = set()
         out: list[dict[str, Any]] = []
-        for raw_match in regex.findall(text.lower()):
+        # Folded on BOTH sides — the terms when the regex is built, the transcript here — or a
+        # user who spells the brand the way the brand does would miss it (board id 8 P5).
+        for raw_match in regex.findall(_fold_accents(text.lower())):
             record = self.get_brand(raw_match)
             if record is None:
                 continue
@@ -368,14 +384,14 @@ class BrandGraph:
             if isinstance(slug, str) and slug.strip():
                 # Slugs use underscores; allow either underscore or space in the
                 # transcript to match (e.g. "alex_mill" matches "Alex Mill").
-                terms.add(slug.strip().lower().replace("_", " "))
-                terms.add(slug.strip().lower())
+                terms.add(_fold_accents(slug.strip().lower().replace("_", " ")))
+                terms.add(_fold_accents(slug.strip().lower()))
             full_name = record.get("full_name")
             if isinstance(full_name, str) and full_name.strip():
-                terms.add(full_name.strip().lower())
+                terms.add(_fold_accents(full_name.strip().lower()))
             for alias in record.get("aliases") or []:
                 if isinstance(alias, str) and alias.strip():
-                    terms.add(alias.strip().lower())
+                    terms.add(_fold_accents(alias.strip().lower()))
 
         if not terms:
             return None

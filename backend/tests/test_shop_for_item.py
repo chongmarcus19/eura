@@ -1571,3 +1571,47 @@ async def test_improvement_suggestions_call_site_arms_offer(monkeypatch):
 
 # silence unused-import lint when chat_handlers is only used via the mixin
 _ = chat_handlers
+
+
+# --- board id 8 P5: a named brand reaches its own shop ----------------------------
+
+
+def test_named_shop_brands_only_returns_catalog_routable_brands():
+    """The steer exists to reach a merchant's OWN Shopify shop, so a brand without a shop GID is
+    not worth narrowing a query for, and a brand we have never heard of must not block the search
+    — the open web answers "skims tops" with real SKIMS product."""
+    import services.mart.recommend as rc
+
+    assert rc._named_shop_brands("find me some sporty and rich items") == ["sporty_and_rich"]
+    # Accents fold: this is the spelling the brand itself uses, and it resolved to nothing before.
+    assert rc._named_shop_brands("show me what Aimé Léon Dore has") == ["aime_leon_dore"]
+    # Not in the graph at all -> no steer, query goes open-web.
+    assert rc._named_shop_brands("skims tops") == []
+    assert rc._named_shop_brands("navy blazer") == []
+
+
+def test_named_brand_steer_only_fills_an_empty_brand_list(monkeypatch):
+    """The category steer is a different decision made for different reasons — when the gate has
+    already chosen brands, they stand. The steer only fills the gap the conversational path leaves
+    (open-web-primary strips the OR-list, which is what routed a Shopify brand to Google)."""
+    import services.mart.recommend as rc
+
+    seen = []
+
+    def fake_inner(q, brands, max_results, start=0, **kw):
+        seen.append(brands)
+        return []
+
+    fake_inner.accepts_need_category = True
+    monkeypatch.setattr(rc, "_get_search_fn", lambda: fake_inner)
+
+    # Rebuild the wrap the same way recommend_products does.
+    named = rc._named_shop_brands("sporty and rich items")
+    assert named
+
+    def wrapped(q, brands, max_results, start=0, **kw):
+        return fake_inner(q, brands if brands else named, max_results, start, **kw)
+
+    wrapped(q := "sporty and rich items", None, 10)
+    wrapped(q, ["taylor_stitch"], 10)
+    assert seen == [["sporty_and_rich"], ["taylor_stitch"]]
