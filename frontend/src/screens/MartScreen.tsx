@@ -1303,6 +1303,9 @@ export function MartScreen() {
           )}
 
         {/* Product Grid — FlatList with infinite scroll */}
+        {/* `renderHeader()` is intentionally passed as an element. The callback depends on
+            feedbackText, and passing its changing function identity as the component type would
+            remount the TextInput on every keystroke and drop focus. */}
         {!isLoading &&
           !isBuilding &&
           !(showSaved && isSavedLoading) &&
@@ -1316,7 +1319,7 @@ export function MartScreen() {
               columnWrapperStyle={{ justifyContent: "space-between" }}
               contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 0 }}
               showsVerticalScrollIndicator={false}
-              ListHeaderComponent={showSaved ? null : renderHeader}
+              ListHeaderComponent={showSaved ? null : renderHeader()}
               ListFooterComponent={renderFooter}
               onEndReached={showSaved ? undefined : loadNextPage}
               onEndReachedThreshold={0.5}
