@@ -119,6 +119,12 @@ GARMENT_NOUNS: frozenset[str] = frozenset(
         "dresses",
         "skirt",
         "skirts",
+        # Streetwear vocabulary Eura uses constantly and this set did not carry: "wide-leg cargos"
+        # extracted nothing at all, while "cargo pants" worked only because `pants` is the noun.
+        # Folded to `pant` by `_GARMENT_FAMILY` below, which is where the index keys them.
+        "cargo",
+        "cargos",
+        "cargoes",
     }
 )
 
@@ -341,6 +347,11 @@ _GARMENT_FAMILY: dict[str, str] = {
     # holding trousers and slacks is holding one silhouette twice, and without this the
     # per-garment cap would never compare them.
     "slacks": "trousers",
+    # Cargos ARE pants — the index files 34 of them under `pant` and 23 under `shorts`, and a
+    # separate `cargo` category would match neither. Same dialect-variant job as `slacks`.
+    "cargo": "pant",
+    "cargos": "pant",
+    "cargoes": "pant",
 }
 
 

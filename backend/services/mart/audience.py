@@ -48,8 +48,20 @@ logger = logging.getLogger(__name__)
 # graph-backed guard would rescue it either. The corpus simply contained no Paul Smith. Known cost
 # of the cut, stated rather than discovered later: `Timberland TD 6" Premium Waterproof Boot` is
 # NOT caught. Dropping a real adult label is the worse error.
+# BABY IS CONDITIONAL, and the condition is what makes it safe to add. The word does two jobs in
+# product titles: an infant sub-line ("Kith Baby Apollo Shirt", "Kith Baby Mercer 8 Pant") and an
+# ADULT GARMENT STYLE ("Signature Logo Ribbed Baby Tee" — a fitted cropped tee, Sporty & Rich).
+# Measured on the live index: 14 titles contain the word, 12 infant and 2 style. A bare `\bbaby\b`
+# would drop the style ones, and dropping a real adult product is the worse error (the same
+# reasoning that cut the size-code arm above).
+#
+# So the arm fires on `baby` EXCEPT when a garment noun follows it directly, which is exactly the
+# shape of the style usage. Added because the reference-card path served a "Kith Baby Sunset Palm
+# Graphic Tee" to an adult asking for streetwear, and this filter is the one that should have
+# caught it — the shop path and the feed had the same hole.
 AGE_RE = re.compile(
     r"\b(?:kids'?|children'?s?|toddlers?|infants?|youth|boys'?|girls'?"
+    r"|newborns?|bab(?:y|ies)(?!\s+(?:tee|t-?shirt|top|doll))"
     r"|pre[-\s]?school|grade[-\s]?school|little kid|big kid)\b",
     re.I,
 )

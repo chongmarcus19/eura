@@ -1131,11 +1131,23 @@ Top colors: {color_summary}.
         )
 
         if outfit_create_re.search(input_lower):
-            outfit_redirects = [
-                "I'm not building full outfits yet — show me what you're wearing and I'll coach you through it.",
-                "Outfit-from-scratch isn't my thing right now. Throw on something and I'll help you sharpen it.",
-            ]
-            return {"response": random.choice(outfit_redirects), "data": None}
+            # COACH IT, don't decline it. This branch used to return one of two canned lines
+            # ("Outfit-from-scratch isn't my thing right now"), and that was wrong twice over.
+            #
+            # It is wrong on capability: she answers these well. The SAME phrasing that lands
+            # here also classifies as suggest_improvements on other turns, and when it does the
+            # user gets "Wide-leg cargos, a graphic tee, and a chunky sneaker — that's your
+            # foundation." Which reply you get is a coin flip on the classifier, so the decline
+            # was never protecting a limit — it was making one misclassification unrecoverable.
+            #
+            # It is wrong on intent too: this handler's own docstring says Mode 1 exists to
+            # "redirect to what Eura can do, not generic deflection". Handing the turn to the
+            # coaching handler IS that redirect; a canned string was a stand-in for it.
+            #
+            # Phase 0's severing is untouched. That severed outfit GENERATION — the dormant
+            # methods/generation pipeline — and nothing here reaches it. Coaching answers in
+            # prose, which is what she was doing on the turns that classified differently.
+            return await self._handle_fashion_question(params, user_input, context)
 
         if closet_re.search(input_lower):
             closet_redirects = [

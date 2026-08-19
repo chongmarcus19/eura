@@ -198,13 +198,34 @@ class TestUnclearRedirects:
             "help me put together a look",
         ],
     )
-    async def test_outfit_creation_redirects(self, phrase):
+    async def test_outfit_creation_is_coached_not_declined(self, phrase):
+        """CONTRACT CHANGED, deliberately. This used to assert one of two canned declines
+        ("Outfit-from-scratch isn't my thing right now").
+
+        That decline was never protecting a limit. The same phrasing classifies as
+        suggest_improvements on other turns, and when it does the user gets a real outfit —
+        "Wide-leg cargos, a graphic tee, and a chunky sneaker" — so which reply you got was a
+        coin flip on the classifier, and the decline made a misclassification unrecoverable.
+
+        Phase 0's severing is untouched: that severed outfit GENERATION (the dormant
+        methods/generation pipeline), this branch never reached it, and coaching in prose is
+        what she was already doing on the turns that classified elsewhere.
+
+        Still asserted: the turn reaches the COACHING handler, and no canned decline survives.
+        """
         stub = _Stub()
+        called: dict = {}
+
+        async def _coach(params, user_input, context):
+            called["user_input"] = user_input
+            return {"response": "Wide-leg cargos and a graphic tee.", "data": {"question": user_input}}
+
+        stub._handle_fashion_question = _coach
         result = await stub._handle_unclear_request({}, phrase, {})
-        # Either of the two outfit-creation redirect strings.
-        assert "not building full outfits yet" in result["response"] or "Outfit-from-scratch" in result["response"], (
-            f"Expected outfit redirect for {phrase!r}, got: {result['response']!r}"
-        )
+
+        assert called.get("user_input") == phrase, f"{phrase!r} did not reach the coaching handler"
+        assert "Outfit-from-scratch" not in result["response"]
+        assert "not building full outfits yet" not in result["response"]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

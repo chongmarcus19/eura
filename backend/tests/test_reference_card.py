@@ -467,3 +467,100 @@ async def test_the_gender_guard_runs_the_other_way_too(on):
     on(lambda spec, **kw: [_row(title="Women's Wool Cruiser Coat"), _row(title="Men's Mackinaw")])
     cards = await resolve_reference_cards("A wool coat would work.", "cold out", gender="women")
     assert [c["item_name"] for c in cards] == ["Women's Wool Cruiser Coat"]
+
+
+# ---------------------------------------------------------------------------
+# 8. The shelf has to match the lane, and the modifier rule has to tell a constraint
+#    from a silhouette. Both found on the phone, not in a unit test.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "mods,must",
+    [
+        (["chunky"], []),
+        (["oversized", "boxy"], []),
+        (["wide-leg"], []),
+        (["insulated"], ["insulated"]),
+        (["merino"], ["merino"]),
+        (["waterproof"], ["waterproof"]),
+        (["black"], ["black"]),
+        (["leather"], ["leather"]),
+        (["dark", "chunky"], ["dark"]),
+    ],
+)
+def test_a_constraint_is_not_a_silhouette(mods, must):
+    """ "insulated parka" answered with a LIGHTWEIGHT parka argues against the advice. "chunky
+    sneaker" answered with an ordinary sneaker is merely less specific — and requiring the word
+    dropped it entirely, because no title in the index says "chunky"."""
+    assert rc.constraint_modifiers(mods) == must
+
+
+@pytest.mark.asyncio
+async def test_a_silhouette_modifier_still_falls_back_to_the_family(on):
+    on(lambda spec, **kw: [] if kw.get("title_tokens") else [_row(title="Basketball Sneaker")])
+    cards = await resolve_reference_cards("A chunky sneaker finishes it.", "streetwear fit")
+    assert [c["item_name"] for c in cards] == ["Basketball Sneaker"]
+
+
+@pytest.mark.asyncio
+async def test_a_constraint_modifier_still_blocks_the_family(on):
+    on(lambda spec, **kw: [] if kw.get("title_tokens") else [_row(title="Lightweight Field Parka")])
+    assert await resolve_reference_cards("You want an insulated parka.", "snow trip") == []
+
+
+@pytest.mark.asyncio
+async def test_the_shelf_follows_the_stated_aesthetic(on):
+    """The Belstaff miss. Both rows are tees and both match the word "graphic"; only one is on a
+    streetwear shelf, and that is the half the user actually noticed."""
+    on(
+        lambda spec, **kw: [
+            {**ROW, "title": "Competition Momentum Graphic Tee", "brand": "Belstaff"},
+            {**ROW, "title": "Classic Logo Graphic Tee", "brand": "Kith"},
+        ]
+    )
+    cards = await resolve_reference_cards("A graphic tee works.", "make me a streetwear outfit")
+    assert cards[0]["brand"] == "Kith"
+
+
+@pytest.mark.asyncio
+async def test_the_shelf_follows_the_occasion_when_no_aesthetic_is_stated(on):
+    on(
+        lambda spec, **kw: [
+            {**ROW, "title": "Cargo Pant", "brand": "Stüssy"},
+            {**ROW, "title": "Officer Trouser", "brand": "Drake's"},
+        ]
+    )
+    cards = await resolve_reference_cards("Dark trousers would work.", "what do I wear to a wedding")
+    assert cards[0]["brand"] == "Drake's"
+
+
+@pytest.mark.asyncio
+async def test_a_turn_with_no_lane_keeps_the_querys_own_order(on):
+    """Stating no lane must not invent one — the first row stands."""
+    on(lambda spec, **kw: [{**ROW, "title": "A", "brand": "Belstaff"}, {**ROW, "title": "B", "brand": "Kith"}])
+    cards = await resolve_reference_cards("A tee works.", "what should I wear tonight")
+    assert cards[0]["item_name"] == "A"
+
+
+@pytest.mark.asyncio
+async def test_the_lane_ranks_and_never_filters(on):
+    """21 brands is a small index. A hard lane filter empties most categories, and an on-family
+    off-lane card beats no card."""
+    on(lambda spec, **kw: [{**ROW, "title": "Heritage Tee", "brand": "Belstaff"}])
+    cards = await resolve_reference_cards("A graphic tee works.", "make me a streetwear outfit")
+    assert len(cards) == 1, "off-lane is a demotion, not an exclusion"
+
+
+@pytest.mark.asyncio
+async def test_a_childrens_product_never_reaches_an_adult(on):
+    """Prod served a "Kith Baby Sunset Palm Graphic Tee" to an adult asking for streetwear."""
+    on(lambda spec, **kw: [_row(title="Kith Baby Sunset Palm Graphic Tee"), _row(title="Classic Tee")])
+    cards = await resolve_reference_cards("A graphic tee works.", "streetwear fit")
+    assert [c["item_name"] for c in cards] == ["Classic Tee"]
+
+
+def test_cargos_are_a_garment():
+    """Streetwear vocabulary the shared noun set did not carry — "wide-leg cargos" extracted
+    nothing at all, while "cargo pants" worked only because `pants` is the noun."""
+    assert extract_garments("Wide-leg cargos and a graphic tee.") == ["wide-leg cargos", "graphic tee"]

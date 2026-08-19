@@ -474,6 +474,23 @@ def refine_phrase(phrase: str, response_text: str) -> str:
     return " ".join([*mods, toks[idx].lower()])
 
 
+def _drop_unsuitable(rows: list[dict], gender: str) -> list[dict]:
+    """Rows that are for a different PERSON than the one being coached — wrong gender, or a child.
+
+    Both are title-level facts the index gets wrong at ingestion, and both produce the most
+    obviously broken card this feature can show. A men's profile was served a "Women's Wool
+    Cruiser Coat"; a streetwear ask was served a "Kith BABY Sunset Palm Graphic Tee".
+
+    `is_age_class` is the shop path's existing predicate, reused rather than re-expressed. Its
+    wrapper `drop_age_items` is NOT used: that has a never-empty floor which is correct when the
+    result feeds narration and wrong here, where showing nothing beats showing a baby tee.
+    """
+    from services.mart.audience import is_age_class
+
+    rows = [r for r in rows if not is_age_class(str(r.get("title") or ""))]
+    return _drop_wrong_gender(rows, gender)
+
+
 def _drop_wrong_gender(rows: list[dict], gender: str) -> list[dict]:
     """Rows whose TITLE names the other gender, dropped.
 
@@ -495,7 +512,61 @@ def _drop_wrong_gender(rows: list[dict], gender: str) -> list[dict]:
     return kept
 
 
-def _best_row(rows: list[dict], phrase: str) -> dict | None:
+# Attributes a product either HAS or does not. `MATERIAL_MODIFIERS` and `COLOR_WORDS` cover
+# most of it; these are the functional claims that vocabulary has no reason to carry.
+# Tone words. Not in COLOR_WORDS — those are hues — but they have real opposites, and in a
+# PICTURE a light-wash jean shown for "dark jeans" contradicts at a glance exactly the way a
+# lightweight parka does for "insulated". Colour is the most visible error a card can make.
+_TONE_MODIFIERS: frozenset[str] = frozenset({"dark", "light", "pale", "bright", "deep"})
+
+_FUNCTIONAL_MODIFIERS: frozenset[str] = frozenset(
+    {
+        "insulated",
+        "waterproof",
+        "water-resistant",
+        "merino",
+        "thermal",
+        "technical",
+        "lined",
+        "padded",
+        "down",
+        "windproof",
+        "shearling",
+        "breathable",
+        "packable",
+    }
+)
+
+
+def constraint_modifiers(mods: list[str]) -> list[str]:
+    """The modifiers a product can CONTRADICT, as opposed to merely under-specify.
+
+    This distinction is the whole difference between two failures. "insulated parka" answered with
+    a LIGHTWEIGHT parka is wrong — insulation is a property the product does or does not have, and
+    the card argues against the advice. "chunky sneaker" answered with an ordinary sneaker is
+    merely less specific; it still shows a sneaker, which is what the user needed to see.
+
+    So colour, material and function must match before a fallback row is accepted, and silhouette
+    words (chunky, oversized, relaxed, boxy, wide-leg, fitted) must not be required to. Requiring
+    them was measured dropping "chunky sneaker" entirely — a real recommendation, carded as
+    nothing, because no product title in the index contains the word "chunky".
+    """
+    from services.mart.garment_vocab import COLOR_WORDS, GARMENT_NOUNS, MATERIAL_MODIFIERS
+
+    return [
+        m
+        for m in mods
+        if m in COLOR_WORDS
+        or m in MATERIAL_MODIFIERS
+        or m in _FUNCTIONAL_MODIFIERS
+        or m in _TONE_MODIFIERS
+        # A garment word among the modifiers is a SUBTYPE the fold dropped (see `_search_tokens`).
+        # "cargos" answered with a pleated trouser contradicts; it does not under-specify.
+        or m in GARMENT_NOUNS
+    ]
+
+
+def _best_row(rows: list[dict], phrase: str, ctx: Any = None) -> dict | None:
     """The row that best MATCHES what she named, preferring one whose title carries her modifiers.
 
     `query_local_products` filters on `canonical_category` — the coarse family — so "camp collar
@@ -506,16 +577,26 @@ def _best_row(rows: list[dict], phrase: str) -> dict | None:
     the head noun) and prefer the best; ties and total misses fall back to the first usable row,
     which is still the right family.
     """
+    from services.mart.style_context import brand_taste_tags
+
     usable = [r for r in rows if isinstance(r, dict) and (r.get("image_url") or "").strip()]
     if not usable:
         return None
     tokens = [t.lower() for t in _WORD_RE.findall(phrase)][:-1]  # drop the head noun
-    if not tokens:
+    want = getattr(ctx, "taste_tags", frozenset()) or frozenset()
+
+    def _score(r: dict) -> tuple[int, int]:
+        # LANE FIRST, then wording. A streetwear ask answered with a Belstaff moto tee was right
+        # on the word ("graphic" is in the title) and wrong on the shelf, and the shelf is the
+        # thing the user actually noticed. Ties fall through to `max`'s first-wins, which keeps
+        # the query's own ordering.
+        lane = 1 if want and (brand_taste_tags(r.get("brand") or "") & want) else 0
+        words = sum(1 for t in tokens if t in (r.get("title") or "").lower())
+        return (lane, words)
+
+    if not tokens and not want:
         return usable[0]
-    return max(
-        usable,
-        key=lambda r: sum(1 for t in tokens if t in (r.get("title") or "").lower()),
-    )
+    return max(usable, key=_score)
 
 
 def extract_garments(response_text: str) -> list[str]:
@@ -674,6 +755,7 @@ async def resolve_reference_cards(
     user_text: str,
     *,
     gender: str = "men",
+    style: Any = None,
 ) -> list[dict]:
     """Cards for every piece she named, ordered head-to-toe. [] when nothing qualifies.
 
@@ -686,6 +768,13 @@ async def resolve_reference_cards(
     if not getattr(cfg, "EURA_VISUAL_CARDS_ENABLED", False):
         _log(Outcome.FLAG_OFF, "")
         return []
+
+    # What lane this turn is asking for. Resolved here rather than passed in from the handler so
+    # every caller gets it for free and none of them has to know the vocabulary; `style` is only
+    # an injection point for tests.
+    from services.mart.style_context import resolve_style_context
+
+    ctx = style if style is not None else resolve_style_context(user_text, response_text)
 
     garments = extract_garments(response_text)
     if not garments:
@@ -719,7 +808,7 @@ async def resolve_reference_cards(
     # ever stops serialising, this becomes parallel for free.
     import asyncio
 
-    results = await asyncio.gather(*(_lookup(p, gender) for p in survivors), return_exceptions=True)
+    results = await asyncio.gather(*(_lookup(p, gender, ctx) for p in survivors), return_exceptions=True)
 
     picked: list[dict] = []
     for phrase, card in zip(survivors, results, strict=False):
@@ -750,7 +839,36 @@ async def resolve_reference_cards(
     return out
 
 
-async def _lookup(phrase: str, gender: str) -> dict | None:
+def _search_tokens(phrase: str) -> list[str]:
+    """The words to narrow on: the modifiers, plus the head noun when folding it lost meaning.
+
+    `canonical_garment` folds variants onto the category the index actually keys ("cargos" ->
+    `pant`), which is right for FINDING the shelf and wrong for choosing a row on it: every
+    trouser in the catalogue is a `pant`, so "wide-leg cargos" came back a pleated herringbone
+    trouser. The word "cargo" is the whole difference and it was being dropped as the head noun.
+
+    So when the fold changes the word, the original comes back as a search token — and as a
+    CONSTRAINT one (see `constraint_modifiers`), because a garment subtype is something a product
+    either is or is not. A pleated trouser shown for "cargos" contradicts rather than
+    under-specifies.
+    """
+    from services.mart.garment_vocab import GARMENT_NOUNS, canonical_garment
+
+    tokens = [t.lower() for t in _WORD_RE.findall(phrase)]
+    head = tokens[-1] if tokens else ""
+    mods = tokens[:-1]
+    category = canonical_garment(phrase) or ""
+    # Folded away: neither string contains the other ("cargo" vs "pant"). Plural/singular folds
+    # ("chinos" -> "chino") share a stem and carry no extra meaning.
+    if head and category and category not in head and head not in category:
+        # SINGULAR, because the token goes into a LIKE against product titles and the index says
+        # "CARGO PANT" while she says "cargos". `%cargos%` matches nothing.
+        singular = head[:-1] if head.endswith("s") and head[:-1] in GARMENT_NOUNS else head
+        mods.append(singular)
+    return mods
+
+
+async def _lookup(phrase: str, gender: str, ctx: Any = None) -> dict | None:
     """One garment -> one card, or None. Every failure path is a None, never a raise."""
     phrase = refine_phrase(phrase, phrase)  # normalise spacing/casing; text-level work is done
 
@@ -771,8 +889,8 @@ async def _lookup(phrase: str, gender: str) -> dict | None:
         # TWO PASSES, narrow then wide. The first asks for the SUBTYPE she named ("camp collar"),
         # which the category predicate alone cannot express; the second drops it. An over-specific
         # subtype must degrade to the right family rather than to silence.
-        modifiers = [t.lower() for t in _WORD_RE.findall(phrase)][:-1]
-        rows = _drop_wrong_gender(await asyncio.to_thread(_query, modifiers or None), gender)
+        modifiers = _search_tokens(phrase)
+        rows = _drop_unsuitable(await asyncio.to_thread(_query, modifiers or None), gender)
         if not rows and modifiers:
             # WIDE FALLBACK, BUT NOT UNCONDITIONAL. The narrow pass AND-s every modifier, so it
             # misses often and the fallback used to accept whatever sorted first in the family.
@@ -785,11 +903,14 @@ async def _lookup(phrase: str, gender: str) -> dict | None:
             # So the fallback still widens, but the row must carry at least ONE of her modifiers.
             # That keeps the cards where only some modifiers are in the title ("black fitted tee"
             # -> a black tee) and drops the ones where none are ("insulated parka" -> any parka).
-            wide = _drop_wrong_gender(await asyncio.to_thread(_query, None), gender)
-            rows = [r for r in wide if any(m in (r.get("title") or "").lower() for m in modifiers)]
-            if not rows:
-                _log(Outcome.INDEX_MISS, phrase, extra=" reason=no_modifier_match")
-                return None
+            wide = _drop_unsuitable(await asyncio.to_thread(_query, None), gender)
+            must = constraint_modifiers(modifiers)
+            if must:
+                wide = [r for r in wide if any(m in (r.get("title") or "").lower() for m in must)]
+                if not wide:
+                    _log(Outcome.INDEX_MISS, phrase, extra=" reason=no_constraint_match")
+                    return None
+            rows = wide
     except Exception as e:
         logger.warning("[REFCARD] lookup failed for %r (no card): %s", phrase, e)
         return None
@@ -798,7 +919,7 @@ async def _lookup(phrase: str, gender: str) -> dict | None:
         _log(Outcome.INDEX_MISS, phrase)
         return None
 
-    row = _best_row(rows, phrase)
+    row = _best_row(rows, phrase, ctx)
     if row is None:
         _log(Outcome.NO_IMAGE, phrase, extra=f" rows={len(rows)}")
         return None
