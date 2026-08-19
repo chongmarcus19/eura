@@ -149,6 +149,44 @@ class PersonaDriver:
         self._history.append({"role": "assistant", "content": reply})
         return reply
 
+    async def next_turn_with_photo(
+        self, eura_said: str, image_bytes: bytes, seed: str = "", max_px: int | None = None
+    ) -> str:
+        """The user's reply on a turn where they SHOW her something.
+
+        The persona LOOKS at the photo before writing. That is the whole point of the vision
+        swap: a driver told in prose what it is holding writes about a description, and the
+        thing it sends Eura then has no necessary relation to the pixels she receives.
+
+        THE IMAGE IS NOT KEPT IN HISTORY — only the text the persona produced. Two reasons, and
+        the second is the one that bites. Cost: every later turn would re-send the photo and
+        re-pay its ~625 prompt tokens. Behaviour: a persona still staring at the photo five
+        turns later keeps re-describing it instead of answering Eura, because the image stays
+        the most salient thing in its context. A person who showed you something once does not
+        keep holding it up.
+        """
+        from .image_turn import MAX_IMAGE_PX, image_user_turn
+
+        said = eura_said.strip()
+        parts = [said] if said else []
+        parts.append(
+            "This is the photo you are about to send her. Write ONLY the message you send with "
+            "it — what you want to know about what you are wearing."
+        )
+        if seed:
+            parts.append(build_turn_instruction(seed))
+        instruction = "\n\n".join(parts)
+
+        turn = image_user_turn(instruction, image_bytes, max_px or MAX_IMAGE_PX)
+        reply = _clean(await self.client.generate(
+            messages=[{"role": "system", "content": self._system}, *self._history, turn],
+            max_tokens=200, temperature=0.8))
+        if said:
+            self._history.append({"role": "user", "content": said})
+        # Text only. See the docstring: the pixels are deliberately not carried forward.
+        self._history.append({"role": "assistant", "content": reply})
+        return reply
+
     async def next_reaction(self, cards: list[dict[str, Any]], seed: str = "") -> Reaction:
         """The user's reaction to a mart drop.
 

@@ -319,6 +319,7 @@ async def send_message(
     shop_async: str = "immediate",
     camera_result: str | list | dict | None = None,
     verdict_photo: str | None = None,
+    photo_folder: str | None = None,
 ) -> dict:
     """Send a turn through the real MiraController and return response + diagnostics.
 
@@ -354,6 +355,20 @@ async def send_message(
       - `brevity_directive` and `prompt_has_prior_session/episodic_recall/insession_history/
         memory_fewshot` — prompt-assembly diagnostics ("why").
     (These are present in the dict even though the brief list above is shorter.)
+
+    verdict_photo: run the REAL reasoner (OBSERVATION -> READ -> ROOM -> TASTE -> CALL) on an
+    actual photo for THIS turn and hand the verdict to coaching. Unlike camera_result — which is
+    scripted text and a stub frame, and therefore tests no vision at all — this is pixels.
+    Accepts a local path (absolute, or relative to backend/) OR a FILENAME in a Drive folder,
+    resolved local-first so existing callers are unaffected. `photo_folder` names the Drive
+    folder for the filename form, e.g. "Eura Visual QA (pipeline)"; omit it for the default set.
+    A Drive name is what makes a run reproducible on another machine — local paths silently make
+    a run machine-specific.
+
+    On a turn that computes one, the return carries the FULL verdict artifact under `verdict` —
+    her actual read, not just the `verdict_active`/`verdict_disposition` flags. The key is ABSENT
+    on turns that computed none, so "no verdict this turn" stays distinguishable from "the verdict
+    was empty".
 
     disable_knowledge (B1 on/off diff): "off" (default), "selector" (zero the
     knowledge selector + celebrity-framework floor), or "selector+brand" (also
@@ -430,6 +445,7 @@ async def send_message(
         # rating frame-gate passes and it takes the camera-OFF sequential route to the
         # (monkeypatched) scorer, which returns the scripted read. Restored after the turn.
         _cam_sim = False
+        _verdict_artifact: dict | None = None
         if camera_result is not None and fsm is not None:
             from controller.camera_transport import receive_invocation_frame
             from eura_mcp import camera_sim
@@ -478,8 +494,11 @@ async def send_message(
         if verdict_photo:
             from eura_mcp.reasoner_seam import compute_verdict_from_photo
 
+            # Resolve ONCE and reuse: the reasoner reads these bytes and the frame-hash is
+            # stamped from them, so two resolutions could disagree and read as verdict_active=False.
+            _photo_path = _resolve_photo(verdict_photo, photo_folder)
             _verdict_d, _a_ms, _b_ms = await compute_verdict_from_photo(
-                verdict_photo,
+                _photo_path,
                 user_uuid,
                 occasion=scenario.get("occasion"),
                 utterance=text,
@@ -495,7 +514,7 @@ async def send_message(
             from pathlib import Path as _Path
 
             try:
-                _frame_bytes = _Path(verdict_photo).read_bytes()
+                _frame_bytes = _Path(_photo_path).read_bytes()
                 controller.state.set_frame(_frame_bytes)
             except Exception:
                 _frame_bytes = None
@@ -505,6 +524,7 @@ async def send_message(
                     "verdict_photo: could not land the frame; verdict_active will stay False"
                 )
             controller.state.set_verdict(_verdict_d, frame_hash=controller._frame_hash() if _frame_bytes else None)
+            _verdict_artifact = _verdict_d
 
         # Read it back the way prod does (hume.py) — through the freshness window, not from a local.
         # On a turn with no new read this correctly serves a still-fresh EARLIER one, or None.
@@ -612,6 +632,13 @@ async def send_message(
         # section actually render on THIS turn, on a real controller. The disposition and frame hash
         # say which read it was gating on, and the frame hash is half the gate — when it is None or
         # differs from the live frame, verdict_active is False BY DESIGN, not by failure.
+        # THE ARTIFACT, not just the flags. verdict_active/disposition say WHICH ARM RAN; they do
+        # not say what she actually read, weighed or concluded. The artifact was computed on this
+        # turn and thrown away, so a harness wanting her reasoning had to re-run the inspect_*
+        # stages — paying for the same pixels a second time. Present ONLY on a turn that computed
+        # one; absent (not null) otherwise, so "no verdict this turn" and "verdict was empty" stay
+        # distinguishable.
+        **({"verdict": _verdict_artifact} if _verdict_artifact is not None else {}),
         "verdict_active": prompt_diag.get("verdict_active"),
         "verdict_disposition": prompt_diag.get("verdict_disposition"),
         "verdict_frame_hash": prompt_diag.get("verdict_frame_hash"),
@@ -783,6 +810,38 @@ def set_camera(
         log_tag=f"sim:{user_id}",
     )
     return inspect_camera(user_id, modality=modality)
+
+
+# Photos handed to `verdict_photo` used to be LOCAL PATHS ONLY, which quietly made a run
+# machine-specific: `harness/phase2/seeds.py` points at data/audit_photos/... and that folder is
+# EMPTY in a fresh checkout, so the seam raises FileNotFoundError rather than degrading. A Drive
+# name works from any machine — the same argument list_drive_images makes for the shared library.
+_PHOTO_CACHE = _BACKEND / "data" / "_verdict_photo_cache"
+
+
+def _resolve_photo(ref: str, folder: str | None = None) -> str:
+    """A local path for `ref`, fetching it from Drive by NAME if it is not already on disk.
+
+    Order is local-first ON PURPOSE, so every existing caller passing a real path keeps its exact
+    behaviour and pays no Drive round-trip. Only an unresolvable ref is treated as a Drive name.
+
+    The download is cached under data/_verdict_photo_cache rather than a temp dir: a run sends the
+    same photo to the reasoner AND lands it as the frame, and re-fetching between those two reads
+    would risk two different byte strings for one logical photo — which is precisely what the
+    frame-hash comparison exists to detect, so it would surface as a spurious verdict_active=False.
+    """
+    for candidate in (Path(ref), _BACKEND / ref):
+        if candidate.is_file():
+            return str(candidate)
+
+    from board_mcp.pipeline_inspect import load_image
+
+    name = Path(ref).name
+    _PHOTO_CACHE.mkdir(parents=True, exist_ok=True)
+    dest = _PHOTO_CACHE / name
+    if not dest.is_file():
+        dest.write_bytes(load_image(name, folder))
+    return str(dest)
 
 
 # Deterministic stand-in photo for the OFFLINE verdict seam. Never decoded — the harness only ever

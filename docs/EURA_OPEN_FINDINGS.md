@@ -149,6 +149,15 @@ On `drive.file` scope a hand-made folder is invisible to every tool and **fails 
 
 **Do not loosen `_looks_like_card`** to accept anything — that manufactures cards.
 
+### F-020 · `data/audit_photos/` is empty, so two runners cannot run at all
+**Source:** board #772 · **Owner:** UNOWNED
+
+`harness/phase2/seeds.py` pins `VALIDATED_NEAR_MISS = "data/audit_photos/casual_streetwear_heatwave_gone_for_now_01.jpg"` and `backend/scripts/room_matrix.py` expects `data/audit_photos/audit_manifest.json`. The folder is EMPTY in a fresh checkout and nothing in the repo populates it.
+
+*Consequence:* `phase2` raises FileNotFoundError inside `compute_verdict_from_photo` on its first photo turn rather than reporting a missing fixture, and `room_matrix.py` cannot start. Neither failure names the real cause.
+
+*Related fix already landed:* `verdict_photo` now accepts a Drive filename, so new callers are machine-independent. The two existing runners still point at the empty local folder — either populate it, or repoint them at the Drive pool.
+
 ### F-019 · Non-engagement is not tracked
 **Source:** standing debt · **Owner:** UNOWNED
 
