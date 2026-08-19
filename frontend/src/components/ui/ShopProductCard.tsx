@@ -25,6 +25,29 @@ import type { ShopProduct } from "../../services/api/types";
 export const SHOP_CARD_WIDTH = 140;
 
 /**
+ * The card's full height at a given width, image well included.
+ *
+ * EXPORTED BECAUSE A CONTAINER HAS TO KNOW IT. A horizontal ScrollView has no intrinsic
+ * cross-axis size, so inside a parent whose height is unbounded — a FlatList row, which is what a
+ * chat bubble is — it claims all the space there is and the row grows past the bottom of the
+ * screen, burying the text input. (The voice strip escapes this only by accident of being an
+ * absolutely-positioned sheet, where height is content-driven.) The fix is a definite height on
+ * the container, and that number has to come from here: a second place that knows the card's
+ * proportions is exactly the drift this shared component exists to prevent.
+ *
+ * The text block is: brand (11pt + 8 margin), title (up to two 13pt lines + 2 margin), and the
+ * price row (13pt + 4 margin). Cards without a brand or with a one-line title are SHORTER than
+ * this, which is why the container aligns to flex-start rather than stretching them.
+ */
+export function shopCardHeight(width: number = SHOP_CARD_WIDTH): number {
+  const imageWell = Math.round(width * 1.25);
+  const brandLine = 8 + 14;
+  const titleLines = 2 + 2 * 18;
+  const priceRow = 4 + 18;
+  return imageWell + brandLine + titleLines + priceRow;
+}
+
+/**
  * `product_url` is third-party data — it comes off a retailer listing, not out of our own API. An
  * arbitrary scheme handed to the OS is a deeplink into whatever app claims it, so only ever open
  * plain web links.

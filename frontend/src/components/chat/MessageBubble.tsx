@@ -4,7 +4,7 @@ import { View, TouchableOpacity, ScrollView } from "react-native";
 import { Image } from "expo-image";
 import { Sparkles } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";
-import { ShopProductCard } from "../ui/ShopProductCard";
+import { ShopProductCard, shopCardHeight } from "../ui/ShopProductCard";
 import type { Message, ShopProduct, ShopProductsAttachment } from "../../services/api/types";
 
 /**
@@ -15,6 +15,8 @@ import type { Message, ShopProduct, ShopProductsAttachment } from "../../service
 const MAX_SHOP_CARDS = 5;
 /** Narrower than the voice strip's 140 — a chat bubble is ~280pt wide, so two cards and a peek. */
 const CHAT_CARD_WIDTH = 116;
+/** Fixed height for the strip — see the note at its ScrollView, and `shopCardHeight`. */
+const CHAT_CARD_HEIGHT = shopCardHeight(CHAT_CARD_WIDTH);
 
 interface OutfitItemData {
   item_id: string;
@@ -274,7 +276,12 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress }: Mes
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 10, paddingRight: 4 }}
+              // THE HEIGHT IS LOAD-BEARING. A horizontal ScrollView has no intrinsic cross-axis
+              // size, and a chat bubble is a FlatList row — unbounded height — so without this
+              // the strip claims every pixel below it and the bubble runs off the bottom of the
+              // screen, burying the text input. Measured from the card so the two cannot drift.
+              style={{ height: CHAT_CARD_HEIGHT }}
+              contentContainerStyle={{ gap: 10, paddingRight: 4, alignItems: "flex-start" }}
             >
               {shopProducts.map((product, index) => (
                 <ShopProductCard
