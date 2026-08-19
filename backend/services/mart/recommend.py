@@ -242,6 +242,18 @@ _NOUN_TO_CATEGORY: dict[str, str] = {
     "trench": "outerwear",
     "blazer": "outerwear",
     "vest": "outerwear",
+    # Board id 5 P4 — the outerwear words board R4 P1 added to GARMENT_NOUNS so a bare "find me a
+    # bomber" would stop being deflected. They were never added HERE, so they passed the guard and
+    # then inferred no category: no taxonomy filter, no Catalog tier-2 call, straight to the open
+    # web. The noun-less deflect was fixed and the engine bypass was left behind it.
+    "bomber": "outerwear",
+    "windbreaker": "outerwear",
+    "puffer": "outerwear",
+    "anorak": "outerwear",
+    "peacoat": "outerwear",
+    "overcoat": "outerwear",
+    "raincoat": "outerwear",
+    "gilet": "outerwear",
     "boot": "boots",
     "chelsea": "boots",
     "derby": "boots",
@@ -252,6 +264,10 @@ _NOUN_TO_CATEGORY: dict[str, str] = {
     "sweater": "knitwear",
     "knit": "knitwear",
     "cardigan": "knitwear",
+    # Board id 5 P4 — same class as the outerwear block above. `_GARMENT_FAMILY` already reads
+    # both as sweaters for dedup; the category map never learned them.
+    "turtleneck": "knitwear",
+    "mockneck": "knitwear",
     "sweatshirt": "sweatshirts",
     "hoodie": "sweatshirts",
     "crewneck": "sweatshirts",
@@ -267,7 +283,22 @@ _NOUN_TO_CATEGORY: dict[str, str] = {
     "slacks": "trousers",  # board id 5 P1 — added with the noun, so slacks never search categoryless
     "pant": "trousers",
     "chinos": "chinos",
+    # THE SINGULAR IS THE LIVE KEY, and this is the bug the whole commit is named for. `chino`
+    # joined GARMENT_NOUNS in board R4 P1, which means `_norm` now folds chinos -> chino — so
+    # every "find me some chinos" resolved to a noun this map had no entry for, inferred '',
+    # sent no taxonomy filter, skipped Catalog tier 2 and went to SerpAPI. Measured: chinos took
+    # `reason=no_catalog_brand need=None` at 2518ms while "navy blazer" took
+    # `engine=catalog tier=2 need='outerwear'` at 725ms. Fixed here rather than in `_norm`,
+    # which is shared with the intent classifier, `_clean_shop_query` and `_dedup`.
+    "chino": "chinos",
     "shorts": "shorts",
+    # `dress` and `skirt` are deliberately STILL ABSENT, against the first draft of this commit.
+    # garment_vocab.py already ruled on it: mapping `dress -> dresses` "steers a MEN'S dress-shirt
+    # query into the dresses cell". `_GARMENT_MODIFIERS` covers the compounds that have a later
+    # head noun (dress shirt -> shirt, dress boots -> boot), but not the ones whose head is not in
+    # the vocabulary at all — "dress socks" falls back to the modifier and would land a men's sock
+    # query in the women's-dress taxonomy node (aa-1-4). The women's lane needs its own pass, not
+    # a two-line add here.
     "suit": "suits",
     "belt": "accessories",
     "watch": "accessories",

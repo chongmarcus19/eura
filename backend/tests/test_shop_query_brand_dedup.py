@@ -349,6 +349,47 @@ def test_infer_category_head_noun():
     assert rc.infer_spec_category("white sneakers") == "sneakers"
 
 
+def test_chinos_infers_its_category_through_the_singular():
+    """Board id 5 P4 — the silent Catalog bypass. `chino` joined GARMENT_NOUNS in board R4 P1,
+    which made `_norm` fold chinos -> chino; the category map only had the plural, so every
+    "find me some chinos" inferred '', sent no taxonomy filter, skipped Catalog tier 2 and went
+    to the open web. Measured before the fix: `reason=no_catalog_brand need=None` at 2518ms,
+    against `engine=catalog tier=2` for a blazer at 725ms.
+    """
+    assert rc.infer_spec_category("chinos") == "chinos"
+    assert rc.infer_spec_category("slim fit chinos") == "chinos"
+    assert rc.infer_spec_category("chino") == "chinos"
+
+
+def test_r4_nouns_that_stopped_being_deflected_also_infer_a_category():
+    """The other half of the same class. Board R4 P1 added these words so a bare request would
+    stop being deflected by the noun-less guard, but never added them here — so they passed the
+    guard and then bypassed the engine. Fixing the deflect without fixing the category just moved
+    where the request was lost.
+    """
+    for q in ("bomber", "windbreaker", "puffer", "anorak", "peacoat", "overcoat", "raincoat", "gilet"):
+        assert rc.infer_spec_category(q) == "outerwear", q
+    for q in ("turtleneck", "mockneck"):
+        assert rc.infer_spec_category(q) == "knitwear", q
+
+
+def test_every_mapped_category_is_actually_steerable():
+    """A category that isn't a steerable graph cell is dropped by the caller, so mapping a noun
+    to one is a no-op wearing the appearance of a fix."""
+    assert set(rc._NOUN_TO_CATEGORY.values()) <= rc._steerable_cells()
+
+
+def test_dress_stays_unmapped_so_a_mens_query_cannot_land_in_the_dresses_cell():
+    """garment_vocab already ruled on this: mapping dress -> dresses "steers a MEN'S dress-shirt
+    query into the dresses cell". The modifier rule covers compounds with a later head noun, but
+    not one whose head is outside the vocabulary — "dress socks" would inherit the women's-dress
+    taxonomy node. Left unmapped on purpose; the women's lane needs its own pass.
+    """
+    assert rc.infer_spec_category("dress shirt") == "shirts"
+    assert rc.infer_spec_category("dress boots") == "boots"
+    assert rc.infer_spec_category("dress socks") == ""
+
+
 def test_infer_category_ambiguous_and_unknown_stay_unmapped():
     # oxford = shirt vs shoe -> intentionally unmapped; bare 'chukkas' not in vocab;
     # noun-less request -> "". All fall back to open-web (no regression).
