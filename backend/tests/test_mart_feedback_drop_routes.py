@@ -201,6 +201,7 @@ def test_no_stored_drop_writes_nothing(route):
     drop = _drop(mart_module)
 
     assert fb["data"]["unresolved"] is True
+    assert fb["data"]["accepted"] is False
     assert drop["data"]["building"] is False
     assert db.writes == []
     assert calls["model"] == 0, "no drop -> the model is never called either"
@@ -216,11 +217,23 @@ def test_feedback_applies_the_nudge_to_the_ledger(route):
     resp = _feedback(mart_module, "less streetwear, more old-money")
 
     assert resp["success"] is True
+    assert resp["data"]["accepted"] is True
     assert len(db.writes) == 1
     ledger = db.writes[0]
     assert ledger["toward"], "the nudge's toward half landed"
     assert ledger["away"], "the nudge's away half landed"
     assert ledger["turn"] == 1
+
+
+def test_feedback_reports_a_dead_end_as_not_accepted(route):
+    """A conversational reply is not evidence that the Mart understood or applied the input."""
+    db = _FakeDb(_stored_state())
+    mart_module, _ = route(db, model_response="{}")
+
+    resp = _feedback(mart_module, "*")
+
+    assert resp["data"]["unresolved"] is False, "the honest failure still records a turn"
+    assert resp["data"]["accepted"] is False, "nothing actionable landed"
 
 
 def test_feedback_makes_exactly_one_model_call(route):
@@ -259,6 +272,7 @@ def test_feedback_records_nothing_when_the_model_is_unreachable(route):
     resp = _feedback(mart_module, "less streetwear")
 
     assert resp["data"]["unresolved"] is True
+    assert resp["data"]["accepted"] is False
     assert "couldn't read that" in resp["data"]["reply"]
     assert db.writes == []
 
