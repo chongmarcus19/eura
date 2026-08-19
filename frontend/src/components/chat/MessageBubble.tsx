@@ -4,7 +4,17 @@ import { View, TouchableOpacity, ScrollView } from "react-native";
 import { Image } from "expo-image";
 import { Sparkles } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";
-import type { Message } from "../../services/api/types";
+import { ShopProductCard } from "../ui/ShopProductCard";
+import type { Message, ShopProduct, ShopProductsAttachment } from "../../services/api/types";
+
+/**
+ * The voice door caps the wire at 5 (backend `MAX_SHOP_CARDS`) and so does the text door. Enforced
+ * again on render because this payload is PERSISTED on the message: a bubble from before either
+ * cap existed is still in someone's history, and a chat turn is not a place to scroll a catalogue.
+ */
+const MAX_SHOP_CARDS = 5;
+/** Narrower than the voice strip's 140 — a chat bubble is ~280pt wide, so two cards and a peek. */
+const CHAT_CARD_WIDTH = 116;
 
 interface OutfitItemData {
   item_id: string;
@@ -63,6 +73,27 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress }: Mes
       return { outfitItems: items.filter((it: any) => it.item_id), outfitGroups: null };
     } catch {
       return { outfitItems: [], outfitGroups: null };
+    }
+  }, [isUser, message.attachments]);
+
+  // Parse the shop-turn attachment — the picks from a text-mode "find me a navy blazer". Same
+  // shape the sidecar pushes on a voice turn (backend card_contract.py), so the same card renders
+  // it. Mirrors the outfit branch above, including the swallow-on-failure: a malformed payload
+  // must cost the products, never the message the user is reading.
+  const shopProducts = useMemo<ShopProduct[]>(() => {
+    if (isUser || !message.attachments) return [];
+    const attachment = message.attachments.find(
+      (a) => a.type === "products" && typeof a.data === "string",
+    );
+    if (!attachment?.data) return [];
+    try {
+      const payload = JSON.parse(attachment.data) as ShopProductsAttachment;
+      if (!Array.isArray(payload?.products)) return [];
+      // A card with neither a title nor a brand renders as an empty tile, which is worse than one
+      // fewer — the same rule both backend doors apply before they send.
+      return payload.products.filter((p) => p && (p.title || p.brand)).slice(0, MAX_SHOP_CARDS);
+    } catch {
+      return [];
     }
   }, [isUser, message.attachments]);
 
@@ -232,6 +263,31 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress }: Mes
               </View>
             );
           })()}
+
+        {/* Shop picks — the products she just named, inline in the bubble. A horizontal scroll
+            rather than the outfit grid, for the reason the voice strip is one too: these are
+            alternatives to choose between, not pieces of one look. Deliberately NOT a bottom
+            sheet — in text mode the picks belong to the message that produced them, so they
+            scroll away with it instead of covering the conversation. */}
+        {shopProducts.length > 0 && (
+          <View style={{ marginTop: message.content ? 12 : 0 }}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 10, paddingRight: 4 }}
+            >
+              {shopProducts.map((product, index) => (
+                <ShopProductCard
+                  // Products carry no id from the engine; the retailer URL is the stable
+                  // identity, and the index keeps the key unique if two picks share a listing.
+                  key={`${product.product_url || product.title}-${index}`}
+                  product={product}
+                  width={CHAT_CARD_WIDTH}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        )}
       </View>
 
       {/* Suggestion chips (assistant only) */}

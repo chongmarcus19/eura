@@ -83,6 +83,14 @@ GARMENT_NOUNS: frozenset[str] = frozenset(
         "sweatpant",
         "tank",
         "chino",
+        # Board id 5 P1. Three prod shop requests died on the noun-less guard in
+        # `_handle_shop_for_item` — all three named slacks ("a pair of slacks", "some slacks from
+        # Uniqlo"), which this set had no word for, so she answered "what are you hunting for?" to
+        # a user who had just told her. PLURAL-ONLY, like jeans/shorts/trousers: `_norm` strips one
+        # trailing 's' only when the singular is in this set, so adding "slack" here would fold
+        # slacks -> slack and orphan the `_NOUN_TO_CATEGORY["slacks"]` key — the exact silent
+        # bypass `chino` caused (board id 5 P4). The singular is handled by `_GARMENT_SINGULAR`.
+        "slacks",
         # BGX board 113/118 (A2). The women's lane had no word for its two defining silhouettes,
         # and the absence was load-bearing in three separate places:
         #   * the per-garment cap — "Floral Midi Dress" keyed '' and fell back to `cat:dresses`
@@ -309,6 +317,10 @@ _GARMENT_FAMILY: dict[str, str] = {
     # cross-garment one, so it does not violate the head-noun rule above.
     "dresses": "dress",
     "skirts": "skirt",
+    # Board id 5 P1. Dialect variant of one garment, which is what this map is for — a drop
+    # holding trousers and slacks is holding one silhouette twice, and without this the
+    # per-garment cap would never compare them.
+    "slacks": "trousers",
 }
 
 
@@ -319,7 +331,14 @@ _GARMENT_FAMILY: dict[str, str] = {
 # canonical_garment's own helper, so GARMENT_NOUNS (shared with first_garment_noun / the intent
 # classifier / _clean_shop_query) is untouched. Only these three need it; chinos already carries
 # both 'chino' and 'chinos', which is why it never had the bug.
-_GARMENT_SINGULAR: dict[str, str] = {"jean": "jeans", "short": "shorts", "trouser": "trousers"}
+_GARMENT_SINGULAR: dict[str, str] = {
+    "jean": "jeans",
+    "short": "shorts",
+    "trouser": "trousers",
+    # Board id 5 P1 — same shape as the three above: retail titles write it singular ("Pleated
+    # Slack"), and `slacks` is plural-only in GARMENT_NOUNS for the reason recorded there.
+    "slack": "slacks",
+}
 
 
 def _garment_base(tok: str) -> str:

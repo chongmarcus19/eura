@@ -87,9 +87,40 @@ def test_parse_shop_budget(text, expected):
         ("recommend me a crewneck", "crewneck"),
         ("where can i get chelsea boots", "chelsea boots"),
         ("i'm looking for a waxed cotton jacket around $250", "waxed cotton jacket"),
+        # Board id 5 P1 — the seven prod/board inputs. The first three searched NOTHING before
+        # this: the lead-in survived extraction and "slacks" wasn't a word she knew, so the
+        # noun-less guard deflected a request that named a garment perfectly clearly.
+        ("Can you please find me a pair of slacks", "slacks"),
+        ("I want some slacks from Uniqlo", "slacks from uniqlo"),
+        ("Just search for me a pair of Uniqlo slacks", "uniqlo slacks"),
+        ("Find me a navy blazer", "navy blazer"),
+        ("I need some black boots under 200", "black boots"),
+        ("Can you look up some jackets for me", "jackets"),
+        ("What do you have in lightweight chinos", "lightweight chinos"),
+        ("$100 just find me the damn bag", "bag"),
+        ("show me options for boots", "boots"),
     ],
 )
 def test_clean_shop_query(text, expected):
+    assert _clean_shop_query(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        # The lead-in list widened (board id 5 P1), which widens the chance of eating a word that
+        # WAS the query. These pin the head that must survive.
+        ("what do you have in the taylor stitch chinos", "taylor stitch chinos"),
+        # "pair of" is stripped only at the HEAD — mid-sentence it's ordinary English.
+        ("find me a jacket for a pair of events", "jacket for a pair of events"),
+        # The clause clip still wins over the wider lead-in list.
+        (
+            "find me a heavyweight overshirt, something I can wear as a light layer over a tee",
+            "heavyweight overshirt",
+        ),
+    ],
+)
+def test_clean_shop_query_does_not_overstrip(text, expected):
     assert _clean_shop_query(text) == expected
 
 
@@ -606,6 +637,8 @@ async def test_handler_gated_off_deflects_without_search(monkeypatch):
         # board #31: explicit search verbs added to the keep-list
         "pull up some chelsea boots",
         "show me options for boots",
+        # board id 5 P1: slacks joined the noun alternation, so this stops costing an LLM call
+        "find me some slacks",
     ],
 )
 def test_regex_routes_shop(text):

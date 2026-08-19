@@ -21,6 +21,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from services.mart.card_contract import SHOP_CARD_FIELDS
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -219,6 +221,69 @@ class TestSendMessage:
         assert body["success"] is True
         assert "userMessage" in body["data"]
         assert "assistantMessage" in body["data"]
+
+    def test_send_message_attaches_shop_products(self, client):
+        """Board id 5 P3. A shop turn's picks reached this route as response_data and were
+        logged, then dropped — the text door had no products branch at all, so a user who typed
+        "find me a navy blazer" paid for a live search and saw no cards. Same whitelist the
+        sidecar sends, so one card component renders both doors."""
+        import json as _json
+
+        c, conv_model, ctrl, rl = client
+        ctrl.process_user_request = AsyncMock(
+            return_value={
+                "response": "The Filson is the one.",
+                "data": {
+                    "query": "field jacket",
+                    "budget_max": 300.0,
+                    "products": [
+                        {
+                            "title": "Rugged Field Jacket",
+                            "brand": "Filson",
+                            "price": "$250",
+                            "source": "filson.com",
+                            "source_type": "",
+                            "image_url": "https://img/1.jpg",
+                            "product_url": "https://filson.com/1",
+                            # Engine business the phone was never promised — must not ride along.
+                            "immersive_token": "tok",
+                            "category": "outerwear",
+                        },
+                        # Titleless AND brandless — an empty card is worse than one fewer.
+                        {"title": "", "brand": "", "price": "$10"},
+                    ],
+                },
+            }
+        )
+        resp = c.post(f"/conversation/{_CONV_ID}/message", json={"content": "find me a field jacket"})
+        assert resp.status_code == 200
+
+        attachments = conv_model.add_message.call_args.kwargs["attachments"]
+        assert [a["type"] for a in attachments] == ["products"]
+        payload = _json.loads(attachments[0]["data"])
+        assert payload["query"] == "field jacket"
+        assert len(payload["products"]) == 1  # the empty row is dropped
+        assert set(payload["products"][0]) == set(SHOP_CARD_FIELDS)  # whitelist, not passthrough
+
+    def test_send_message_malformed_products_does_not_cost_the_turn(self, client):
+        """A card must never cost the answer. `data["products"]` is a list everywhere the shop
+        handler builds it, but this route's except-all turns any surprise here into a 502 — so a
+        non-list would trade the user's whole coaching reply for a card that was never going to
+        render. Voice takes the same guard in push_shop_products."""
+        c, conv_model, ctrl, rl = client
+        ctrl.process_user_request = AsyncMock(
+            return_value={"response": "Try a navy blazer.", "data": {"products": {"oops": "a dict"}}}
+        )
+        resp = c.post(f"/conversation/{_CONV_ID}/message", json={"content": "find me a blazer"})
+        assert resp.status_code == 200
+        assert conv_model.add_message.call_args.kwargs["attachments"] is None
+
+    def test_send_message_without_products_attaches_nothing(self, client):
+        # A coaching turn must stay exactly as it was — no empty container, no attachment key.
+        c, conv_model, ctrl, rl = client
+        resp = c.post(f"/conversation/{_CONV_ID}/message", json={"content": "what goes with navy"})
+        assert resp.status_code == 200
+        assert conv_model.add_message.call_args.kwargs["attachments"] is None
 
     def test_send_message_conversation_not_found(self, client):
         c, conv_model, ctrl, rl = client

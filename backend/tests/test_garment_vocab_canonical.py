@@ -138,6 +138,32 @@ def test_plural_only_nouns_key_the_same_in_either_spelling(plural, singular, exp
     assert canonical_garment(plural) == canonical_garment(singular)
 
 
+def test_slacks_key_as_trousers_in_either_spelling():
+    """Board id 5 P1. Slacks were absent from the vocabulary entirely — three prod shop requests
+    named them and got "what are you hunting for?" back. They are trousers by another name, so
+    they must key as trousers (one silhouette, one slot in the per-garment cap), and the singular
+    retail spelling must key the same as the plural.
+    """
+    assert canonical_garment("Wool Flannel Slacks") == "trousers"
+    assert canonical_garment("Pleated Slack") == "trousers"
+    assert canonical_garment("Wool Flannel Slacks") == canonical_garment("Wool Flannel Trousers")
+
+
+def test_slack_singular_stays_out_of_the_noun_set():
+    """The trap this add had to avoid. `_norm` strips one trailing 's' ONLY when the singular is
+    in GARMENT_NOUNS — so putting "slack" in the set would fold slacks -> slack and orphan the
+    `_NOUN_TO_CATEGORY["slacks"]` key, which is exactly how `chino` silently lost its category
+    (board id 5 P4). The singular belongs in `_GARMENT_SINGULAR`, not in the noun set.
+    """
+    from services.mart.garment_vocab import GARMENT_NOUNS
+    from services.mart.recommend import infer_spec_category
+
+    assert "slacks" in GARMENT_NOUNS
+    assert "slack" not in GARMENT_NOUNS
+    assert first_garment_noun("wool slacks") == "slacks"
+    assert infer_spec_category("wool slacks") == "trousers"
+
+
 def test_singular_short_is_not_mislabeled_as_the_earlier_noun():
     # Extra teeth on the shorts case: before the fix the invisible singular 'short' let
     # head-final fall back to 'chino', so "Chino Short" wrongly keyed as a chino.

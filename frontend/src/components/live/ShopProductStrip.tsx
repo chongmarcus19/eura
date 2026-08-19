@@ -9,27 +9,21 @@ import { AppText as Text } from "../ui/AppText";
  *
  * Renders nothing when there are no products, so a coaching turn, a search that came back empty,
  * and EURA_SHOP_ENABLED being off all look the same on screen: no strip at all.
+ *
+ * THIS FILE OWNS THE OVERLAY, NOT THE CARD. The card itself moved to ui/ShopProductCard when the
+ * text door started rendering the same picks inline in a chat bubble — one component, so the two
+ * surfaces can't drift on what a pick looks like or which URLs are safe to open. What stays here
+ * is everything that is specific to talking to her: the bottom sheet, the slide animation, the
+ * dismiss control, and the count line she is speaking over.
  */
 
-import React, { useCallback } from "react";
-import { View, TouchableOpacity, ScrollView, Alert } from "react-native";
+import React from "react";
+import { View, TouchableOpacity, ScrollView } from "react-native";
 import Animated, { SlideInDown, SlideOutDown } from "react-native-reanimated";
-import { X, ImageIcon, ExternalLink } from "lucide-react-native";
-import * as WebBrowser from "expo-web-browser";
+import { X } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";
-import { ProductImage } from "../ui/ProductImage";
+import { ShopProductCard, SHOP_CARD_WIDTH } from "../ui/ShopProductCard";
 import type { ShopProduct } from "../../hooks/useEuraSidecar";
-
-const CARD_WIDTH = 140;
-
-/**
- * `product_url` is third-party data — it comes off a SerpAPI result, not out of our own API. An
- * arbitrary scheme handed to the OS is a deeplink into whatever app claims it, so only ever open
- * plain web links.
- */
-function isOpenableWebUrl(url: string): boolean {
-  return /^https?:\/\//i.test(url.trim());
-}
 
 export interface ShopProductStripProps {
   products: ShopProduct[] | null;
@@ -38,28 +32,6 @@ export interface ShopProductStripProps {
 
 export function ShopProductStrip({ products, onDismiss }: ShopProductStripProps) {
   const { colors } = useTheme();
-
-  const openProduct = useCallback(async (product: ShopProduct) => {
-    const url = product.product_url;
-    if (!url || !isOpenableWebUrl(url)) return;
-    try {
-      // IN-APP browser, never `Linking.openURL`. Handing the URL to the OS foregrounds Safari,
-      // which puts this app in `background` — and useHumeEVI's AppState handler calls
-      // `disconnect()` on `background`, which is a full hang-up (isSessionActive -> false), not a
-      // suspend. So `Linking.openURL` here would end the conversation the instant a user tapped a
-      // card, and take the cards down with it (the sidecar disconnect clears shopProducts).
-      // SFSafariViewController presents inside the app, so the call survives the detour.
-      //
-      // Deliberately WITHOUT MartScreen's `catch { Linking.openURL(url) }` fallback: on the Mart
-      // screen there is no live call to protect, here there is, and hanging up on her is a worse
-      // outcome than an un-opened link.
-      await WebBrowser.openBrowserAsync(url);
-    } catch (err) {
-      // A dead retailer link is a bad card, not a bad session — she keeps talking.
-      console.warn("[ShopProductStrip] Could not open product URL:", err);
-      Alert.alert("Couldn't open that", "The link for this one didn't work.");
-    }
-  }, []);
 
   if (!products || products.length === 0) return null;
 
@@ -120,87 +92,15 @@ export function ShopProductStrip({ products, onDismiss }: ShopProductStripProps)
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}
       >
-        {products.map((product, index) => {
-          // One source of truth for "is this card tappable" — the press handler, the disabled
-          // state and the little link glyph must all agree, or a card offers an affordance it
-          // won't honour.
-          const canOpen = isOpenableWebUrl(product.product_url || "");
-          return (
-            <TouchableOpacity
-              // Products carry no id from the engine; the retailer URL is the stable identity,
-              // and the index keeps the key unique if two picks share one listing.
-              key={`${product.product_url || product.title}-${index}`}
-              onPress={() => openProduct(product)}
-              activeOpacity={0.7}
-              disabled={!canOpen}
-              style={{ width: CARD_WIDTH }}
-              accessibilityRole="link"
-              accessibilityLabel={
-                `${product.title}${product.brand ? `, ${product.brand}` : ""}` +
-                `${product.price ? `, ${product.price}` : ""}` +
-                `${product.source ? `, at ${product.source}` : ""}`
-              }
-              accessibilityHint={canOpen ? "Opens the product page" : undefined}
-            >
-              <View
-                style={{
-                  backgroundColor: colors.secondary,
-                  width: CARD_WIDTH,
-                  height: CARD_WIDTH * 1.25,
-                  borderRadius: 16,
-                  overflow: "hidden",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                {product.image_url ? (
-                  <ProductImage
-                    url={product.image_url}
-                    style={{ width: "100%", height: "100%" }}
-                    contentFit="contain"
-                  />
-                ) : (
-                  <ImageIcon size={32} color={colors.mutedForeground} style={{ opacity: 0.3 }} />
-                )}
-              </View>
-
-              {product.brand ? (
-                <Text
-                  style={{ color: colors.mutedForeground, fontSize: 11, marginTop: 8 }}
-                  numberOfLines={1}
-                >
-                  {product.brand}
-                </Text>
-              ) : null}
-
-              <Text
-                style={{ color: colors.foreground, fontSize: 13, fontWeight: "500", marginTop: 2 }}
-                numberOfLines={2}
-              >
-                {product.title}
-              </Text>
-
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}>
-                {product.price ? (
-                  <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "600" }}>
-                    {product.price}
-                  </Text>
-                ) : null}
-                {product.source ? (
-                  <Text
-                    style={{ color: colors.mutedForeground, fontSize: 11, flex: 1 }}
-                    numberOfLines={1}
-                  >
-                    {/* Secondhand is a feature for this user, not a caveat — same posture the
-                      narration takes when Eura says "this one's on Grailed". */}
-                    {product.source_type === "resale" ? `${product.source} · used` : product.source}
-                  </Text>
-                ) : null}
-                {canOpen ? <ExternalLink size={11} color={colors.mutedForeground} /> : null}
-              </View>
-            </TouchableOpacity>
-          );
-        })}
+        {products.map((product, index) => (
+          <ShopProductCard
+            // Products carry no id from the engine; the retailer URL is the stable identity,
+            // and the index keeps the key unique if two picks share one listing.
+            key={`${product.product_url || product.title}-${index}`}
+            product={product}
+            width={SHOP_CARD_WIDTH}
+          />
+        ))}
       </ScrollView>
     </Animated.View>
   );

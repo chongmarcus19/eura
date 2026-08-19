@@ -11,6 +11,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { ensureValidToken } from "../services/api/auth.service";
 import { API_BASE_URL } from "../services/api/config";
+import type { ShopProduct } from "../services/api/types";
 
 // Types shared with other components (previously exported from useLiveKit)
 export interface OutfitItem {
@@ -32,17 +33,12 @@ export interface OutfitItem {
  *
  * Every field is a string and may be empty: the backend whitelists these off the Mart engine's
  * result and empties are normal (a resale listing with no brand, a pick with no thumbnail).
+ *
+ * THE TYPE MOVED to services/api/types.ts when the text door started sending the same payload —
+ * it is the backend's card contract now, not this hook's private shape. Re-exported here so the
+ * existing importers (LiveScreen, ShopProductStrip) are unaffected.
  */
-export interface ShopProduct {
-  title: string;
-  brand: string;
-  price: string;
-  source: string;
-  /** "resale" for secondhand (Grailed, StockX, …); "" otherwise. */
-  source_type: string;
-  image_url: string;
-  product_url: string;
-}
+export type { ShopProduct } from "../services/api/types";
 
 export interface OutfitGroup {
   label: string;

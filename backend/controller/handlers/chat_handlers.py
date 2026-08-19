@@ -32,13 +32,28 @@ logger = logging.getLogger(__name__)
 # Lead-in verbs stripped so the SEARCH query is the garment phrase, not the whole
 # utterance ("find me a navy field jacket under $300" -> "navy field jacket"). The
 # engine gendered-prepends + query-shapes from here, so keep it to the item.
+#
+# Board id 5 P1: the polite prefix is REPEATABLE and the verb list carries the conversational
+# forms. Three prod requests reached the handler and searched nothing because the phrasing was
+# ordinary English rather than a command — "can you please find me a pair of slacks" kept its
+# whole lead-in, and two more like it. The prefix was a single optional group, so the second
+# courtesy word ("can you" + "please") survived and rode into the query.
 _SHOP_LEAD_INS = re.compile(
-    r"^(?:can you |could you |please |hey )?"
-    r"(?:find|get|show|recommend|suggest|look for|search for|shop for|buy|purchase|cop|pick up|"
-    r"help me find|i need|i want|i'?m looking for|where can i (?:get|buy|find)|point me to)"
+    r"^(?:(?:hey|so|ok|okay|just|please|can you|could you|would you|will you)\s+)*"
+    r"(?:show me options for|what do you have in|what have you got in|do you have any|got any|"
+    r"help me find|hook me up with|where can i (?:get|buy|find)|point me to|"
+    r"find|get|show|recommend|suggest|look for|look up|look at|pull up|search for|shop for|"
+    r"buy|purchase|cop|pick up|i need|i want|i'?d like|i'?m after|i'?m looking for)"
     r"\b(?:\s+me)?(?:\s+a|\s+an|\s+some|\s+the)?\s*",
     re.IGNORECASE,
 )
+# Quantifier head left behind once the lead-in's determiner is consumed: "…find me a PAIR OF
+# slacks" strips to "pair of slacks". Anchored so it only ever eats the head of the query — a
+# mid-sentence "for a pair of events" is none of its business.
+_SHOP_QUANTIFIER_HEAD = re.compile(r"^(?:pair of|couple of|couple|few)\s+", re.IGNORECASE)
+# Emphasis the user leans on when they're tired of asking ("just find me the damn bag"). Carries
+# no search signal and reads as a product word to the engine.
+_SHOP_INTENSIFIERS = re.compile(r"\b(?:damn|goddamn|freaking|frickin'?|bloody)\b", re.IGNORECASE)
 # Budget clause: cue word BEFORE the number — "under $300", "below 300", "max 250",
 # "around $200", "for under 300", plus natural voice phrasings "I can do 200" / "I'd
 # spend 200" / "spend up to 200" (board #4 Q1).
@@ -292,6 +307,10 @@ def _clean_shop_query(text: str) -> str:
     stripped = _SHOP_BUDGET.sub("", text.lower())
     stripped = _SHOP_PRICE_PLAIN.sub("", stripped)
     stripped = _SHOP_LEAD_INS.sub("", stripped.strip())
+    # Board id 5 P1 — run AFTER the lead-in strip: the quantifier is only exposed once the
+    # determiner in front of it ("a pair of") has been eaten.
+    stripped = _SHOP_QUANTIFIER_HEAD.sub("", stripped)
+    stripped = _SHOP_INTENSIFIERS.sub("", stripped)
     stripped = re.sub(r"\b(for me|for myself|please|thanks|thank you)\b", "", stripped, flags=re.IGNORECASE)
     stripped = re.sub(r"\s+", " ", stripped).strip(" .,!?")
 
@@ -1545,6 +1564,17 @@ Top colors: {color_summary}.
         # non-empty but noun-less text ("whole outfit. can you find me") that would otherwise
         # reach SerpAPI as a raw "mens ..." query. No nameable piece -> ask, don't search.
         if not query or not has_garment_noun(query):
+            # Board id 5 P1 — this return was SILENT. A garment word missing from GARMENT_NOUNS
+            # looks identical in prod to a user who genuinely said nothing nameable: she answers
+            # "what are you hunting for?" to someone who just told her, and finding out which word
+            # was missing took a code trace. One line makes it a grep. The guard itself stays —
+            # it exists so a VAD-truncated utterance can't reach the engine as a bare "mens …"
+            # query (board R4 P1) — but a vocabulary gap should never again be invisible.
+            logger.info(
+                "shop_for_item: deflected (no garment noun) — utterance=%r extracted=%r",
+                user_input[:120],
+                query,
+            )
             return {
                 "response": "What are you hunting for? Name the piece and I'll pull some options.",
                 "data": None,
@@ -1733,6 +1763,19 @@ Top colors: {color_summary}.
         # `ctx.get("modality") == "text"` gate would never fire on the narration turn
         # without this. Scoped to the narrator (the only path that renders products).
         coaching_ctx["modality"] = self.modality
+        # Board id 5 P2 — THE PRODUCTS FOR THIS TURN ARE IN HAND. On the same-turn peek path the
+        # pending slot is deliberately not consumed until narration RETURNS (so a narration
+        # failure leaves the results intact for the next turn), which means the raw state read in
+        # _build_coaching_context reports shop_search_pending=True while we are standing here
+        # holding the picks. That injects `commerce_search_pending` — "you have found nothing so
+        # far this turn, do NOT narrate products" — into the very prompt asking her to narrate
+        # them, and she follows it: five bags on screen and "before I narrow it down, what's the
+        # bag for?" out loud. The section's own worked example is that exact sentence.
+        #
+        # Scoped to the narrator, like the modality line above. The next-turn path
+        # (_narrate_pending_shop) already clears the slot before calling us, and the sync path
+        # never fires one, so this only corrects the one path that could lie.
+        coaching_ctx["shop_search_pending"] = False
         system_msg = get_system_prompt(
             "general_chat",
             self.modality,
