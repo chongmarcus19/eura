@@ -272,15 +272,24 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress }: Mes
             sheet — in text mode the picks belong to the message that produced them, so they
             scroll away with it instead of covering the conversation. */}
         {shopProducts.length > 0 && (
-          <View style={{ marginTop: message.content ? 12 : 0 }}>
+          // THE HEIGHT LIVES ON THIS VIEW, NOT ON THE SCROLLVIEW, and that is the whole fix.
+          // A horizontal ScrollView has no intrinsic cross-axis size, so in a FlatList row —
+          // unbounded height — it claims everything below it and the bubble runs off the screen,
+          // burying the input. The obvious `style={{ height }}` on the ScrollView does NOT work
+          // here: babel.config.js sets `jsxImportSource: 'nativewind'`, so every element goes
+          // through NativeWind's runtime, which owns `style` on a wrapped ScrollView. Measured on
+          // the simulator — with the height on the ScrollView the strip laid out at 444pt and its
+          // own onLayout never fired at all; moved onto this plain View it lays out at 227.
+          <View
+            style={{
+              marginTop: message.content ? 12 : 0,
+              height: CHAT_CARD_HEIGHT,
+              overflow: "hidden",
+            }}
+          >
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              // THE HEIGHT IS LOAD-BEARING. A horizontal ScrollView has no intrinsic cross-axis
-              // size, and a chat bubble is a FlatList row — unbounded height — so without this
-              // the strip claims every pixel below it and the bubble runs off the bottom of the
-              // screen, burying the text input. Measured from the card so the two cannot drift.
-              style={{ height: CHAT_CARD_HEIGHT }}
               contentContainerStyle={{ gap: 10, paddingRight: 4, alignItems: "flex-start" }}
             >
               {shopProducts.map((product, index) => (
