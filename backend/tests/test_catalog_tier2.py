@@ -111,6 +111,40 @@ def test_an_unmapped_category_takes_no_ungated_call(tier2_on):
     assert "ungated" not in _shape(client.shops_seen), "no ungated call was made at all"
 
 
+def test_no_category_at_all_still_reaches_shopify(tier2_on):
+    """THE OTHER HALF OF THE SAFETY ARGUMENT, and the opposite answer.
+
+    The test above is about a NAMED category this codebase has no node for — there, the caller
+    knows what it asked for and guessing a node could zero it, so SerpAPI is the safer instrument.
+    A conversational query has no category at all ("balaclava", "cargos", "tops", "carhartt wip"),
+    and skipping the call for those sent every one of them to the open web: measured 13.5s and 32s
+    on the SerpAPI path, past the 25s ceiling that cancels the search and loses it. There is no
+    node to guess wrong here, and the user's own words are the precision control. Live Catalog with
+    no filter answers all four in 313-627ms with on-target product.
+    """
+    r, client, serp = _retriever([], [_row(f"Balaclava {c}") for c in "ABCD"])
+    out = r.search("balaclava", None, 10, 0, need_category=None)
+    assert len(out) == 4 and serp.calls == 0
+    assert _shape(client.shops_seen) == ["ungated"]
+    assert r.stats["tier2_untyped_calls"] == 1
+    assert r.stats["tier2_skipped_unmapped"] == 0, "an absent category is not an unmapped one"
+
+
+def test_an_empty_string_category_counts_as_no_category():
+    """`infer_spec_category` returns "" rather than None when it cannot place a query, and that is
+    the value the conversational path actually passes. The two must not diverge."""
+    import utils.config as cfg
+
+    prior = getattr(cfg, "EURA_CATALOG_TIER2_UNGATED", False)
+    cfg.EURA_CATALOG_TIER2_UNGATED = True
+    try:
+        r, client, serp = _retriever([], [_row("Cargo Pant")])
+        out = r.search("cargos", None, 10, 0, need_category="")
+        assert out and serp.calls == 0 and r.stats["tier2_untyped_calls"] == 1
+    finally:
+        cfg.EURA_CATALOG_TIER2_UNGATED = prior
+
+
 def test_the_same_product_from_both_tiers_ships_once(tier2_on):
     """An ungated search over 2M merchants legitimately re-finds what the gated call just returned.
     Deduped on NORMALISED TITLE, matching `map_products` and `harness.identity` — Catalog assigns

@@ -143,9 +143,23 @@ class CatalogRetriever:
         if not getattr(cfg, "EURA_CATALOG_TIER2_UNGATED", False):
             return []
         taxonomy_ids = taxonomy_ids_for(need_category)
-        if not taxonomy_ids:
+        if not taxonomy_ids and need_category:
+            # A NAMED category that this file has no node for (dress_shoes, loafers, sweatpants).
+            # The ruling above stands for these: `taxonomy.py` records that guessing a node could
+            # zero the category, and the caller knows what it asked for, so SerpAPI's relevance is
+            # the safer instrument.
             self.stats["widening_tier2_skipped_unmapped" if widening else "tier2_skipped_unmapped"] += 1
             return []
+        if not taxonomy_ids:
+            # NO category at all — a free-text conversational query ("balaclava", "cargos", "tops",
+            # "carhartt wip"). Different case from the one above and it deserves the opposite
+            # answer: there is no category to guess wrong, the user's own words ARE the precision
+            # control, and skipping the call sent every such query to the open web. Measured
+            # against live Catalog with no filter: balaclava 313ms and real balaclavas, cargo
+            # pants 559ms, leggings 627ms, "carhartt wip jacket" 446ms — against 13.5s and 32s on
+            # the SerpAPI path for the same asks, which is past the 25s background ceiling that
+            # cancels the search and loses it entirely. Shopify first, SerpAPI as the fallback.
+            self.stats["tier2_untyped_calls"] += 1
         try:
             raw = self.client.search(query, shops=None, taxonomy_ids=taxonomy_ids, limit=max_results, gender=gender)
             self.stats["tier2_calls"] += 1
