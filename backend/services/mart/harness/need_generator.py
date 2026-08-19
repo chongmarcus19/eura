@@ -1054,16 +1054,21 @@ def build_generation_prompt(
         f'is the one reading this. "your APC denim", never "his APC denim".\n'
         f"- Talk like a friend who knows his taste, not like a stylist presenting a curation. No "
         f"performance, no 'curated', no 'aesthetic profile', no 'pieces that complement'.\n\n"
-        f"Also write ONE `drop_summary`: a single casual line, to him, about what you grabbed this "
-        f"time and roughly why. Like a text, not a headline. Specific enough that he could push "
-        f'back on it ("actually I don\'t like earth tones", "my budget is lower") — so name the '
-        f"actual things and any budget you stuck to. Lowercase start is fine. No greeting.\n"
-        f'GOOD: "grabbed you some fall layers and a couple boots, keeping it under $150"\n'
-        f'GOOD: "mostly workwear-ish stuff plus a jacket for that trip you mentioned"\n'
-        f'GOOD: "went with your usual vibe this time, nothing too formal"\n'
-        f'BAD:  "Curated a selection aligned with your aesthetic profile"\n'
-        f'BAD:  "Pulling from your lane — earthy tones, workwear roots"\n'
-        f'BAD:  "waxed cotton field jacket, selvedge denim, shetland crew"  (a query dump, not a sentence)\n\n'
+        f"Also write ONE `drop_summary`: a single sentence, to him, about what you picked this "
+        f"time and roughly why. Specific enough that he could push back on it (\"actually I don't "
+        f'like earth tones", "my budget is lower") — so name the actual things and any budget you '
+        f"stuck to.\n"
+        f"WRITE LIKE A NORMAL PERSON TEXTING, NOT LIKE A BRAND. No stylised quips, no clipped "
+        f'fragments for effect, no "X, not Y" constructions, no em-dash flourishes for their own '
+        f"sake. If a phrase sounds like an ad line or a tagline, rewrite it plainer. Start with a "
+        f"capital letter and write it as a proper sentence. No greeting.\n"
+        f'GOOD: "Grabbed you some fall layers and a couple of boots, keeping it under $150."\n'
+        f'GOOD: "Mostly workwear this time, plus a jacket for that trip you mentioned."\n'
+        f'GOOD: "Stuck close to your usual this time, nothing too formal."\n'
+        f'BAD:  "Curated a selection aligned with your aesthetic profile."\n'
+        f'BAD:  "Nothing loud, nothing fast."  (a tagline, not a sentence)\n'
+        f'BAD:  "Quiet pieces. Considered shapes."  (clipped fragments for effect)\n'
+        f'BAD:  "waxed cotton field jacket, selvedge denim, shetland crew"  (a query dump)\n\n'
         f"Respond ONLY with a JSON object:\n"
         f'{{"drop_summary": "one casual line to him about this drop", "needs": [\n'
         f'  {{"category": "outerwear", "query": "waxed cotton field jacket", "intent": "vouched", '

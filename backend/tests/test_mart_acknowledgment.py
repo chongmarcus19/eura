@@ -101,6 +101,23 @@ def test_an_unusable_answer_falls_back_to_empty(bad):
     assert _ack(bad) == ""
 
 
+def test_a_contraction_is_not_an_unbalanced_quote():
+    """The first cut of the quote guard counted apostrophes and threw away four of five good
+    replies — "didn't" carries exactly one. An apostrophe is a letter in English."""
+    good = "I couldn't quite get that, try something like less formal."
+    assert _ack(good) == good
+
+
+def test_a_reply_carrying_double_quotes_is_rejected():
+    """Measured from a live run: `try specifying a style like "bohemian or a budget like "under $50.`
+
+    Note it carries TWO quotes, both used as openers — so a parity check (my first cut) calls it
+    balanced and lets it through. The prompt forbids quotation marks, so their presence is itself
+    evidence the model went off-script."""
+    assert _ack('try a style like "bohemian or a budget like "under $50.') == ""
+    assert _ack('try something like "less formal".') == ""
+
+
 def test_an_unreachable_model_falls_back_to_empty():
     async def _boom(_p: str) -> str:
         raise RuntimeError("no model")

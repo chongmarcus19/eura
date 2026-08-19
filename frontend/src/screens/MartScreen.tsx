@@ -458,14 +458,18 @@ export function MartScreen() {
           }
           return next;
         });
-        setFeedbackReply(
-          response.reply ||
-            (isUndo
-              ? "Undone."
-              : signal === "positive"
+        // AN UNDO SAYS NOTHING (board id 23). It is a toggle: the control flips back and that is
+        // the whole feedback. Rendering a bubble would have Eura narrating a button press, and
+        // the backend returns an empty reply for exactly this reason. Anything it did return, we
+        // would still ignore here.
+        if (!isUndo) {
+          setFeedbackReply(
+            response.reply ||
+              (signal === "positive"
                 ? "Got it — Eura will show you more in this direction."
                 : "Got it — Eura will steer away from this."),
-        );
+          );
+        }
       } catch {
         setFeedbackError(
           isUndo

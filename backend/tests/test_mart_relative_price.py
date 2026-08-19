@@ -220,6 +220,14 @@ def test_a_price_nudge_is_not_the_zero_write_bucket():
 def test_higher_reads_as_up_not_down():
     reply = _feedback_reply([], [], {}, price_direction=[{"move": "pricier", "category": ""}])
     assert "cheaper" not in reply
+    assert "more expensive" in reply
+
+
+def test_the_pricier_line_is_plain_not_a_quip():
+    """Board id 23: "stepping things up a bit" was an AI quip. Plain also says what will actually
+    happen — the ceiling moves, which is a price fact rather than a vibe."""
+    reply = _feedback_reply([], [], {}, price_direction=[{"move": "pricier", "category": ""}])
+    assert "stepping" not in reply.lower()
 
 
 # --- the prompt ---------------------------------------------------------------------------------

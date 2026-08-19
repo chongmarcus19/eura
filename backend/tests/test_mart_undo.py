@@ -113,9 +113,23 @@ def test_undoing_something_never_reacted_to_writes_nothing():
     assert not m.dirty, "nothing changed, so nothing to rebuild"
 
 
-def test_an_undo_of_nothing_does_not_claim_success():
+def test_a_successful_undo_says_nothing_at_all():
+    """Board id 23: an undo is a UI TOGGLE — tap the thumb, tap again to clear it. A toggle that
+    answers back is Eura narrating a button press."""
     m = _mart([_item()])
-    assert "undone" not in _signal(m, "undo")["reply"].lower()
+    _signal(m, "positive")
+    assert _signal(m, "undo")["reply"] == ""
+
+    m2 = _mart([_item()])
+    _signal(m2, "negative")
+    assert _signal(m2, "undo")["reply"] == ""
+
+
+def test_an_undo_of_nothing_still_reports_that_nothing_happened():
+    """The unresolved path is not Eura copy — it is how the client knows the tap did not land."""
+    turn = _signal(_mart([_item()]), "undo")
+    assert turn["unresolved"] is True
+    assert "undone" not in (turn["reply"] or "").lower()
 
 
 def test_undo_twice_is_a_no_op_the_second_time():

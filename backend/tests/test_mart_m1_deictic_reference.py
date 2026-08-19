@@ -31,7 +31,7 @@ from services.mart.harness.mart import (
     _feedback_reply,
     _is_reference,
     _reference_kind,
-    _REFERENCE_QUESTION_ITEM,
+    _REFERENCE_REDIRECT_ITEM,
 )
 
 BUCKET_FIVE = "I can't handle a request like that just yet."
@@ -73,40 +73,34 @@ def test_a_brand_reference_is_distinguishable_from_an_item_one():
 # --- the reply -------------------------------------------------------------------------------
 
 
-def test_a_brand_reference_asks_which_brand_and_names_the_drop():
-    reply = _feedback_reply([], [], {}, references=[{"term": "this brand", "kind": "brand"}], feed_brands=FEED_BRANDS)
-    assert reply != BUCKET_FIVE
-    assert "Which brand" in reply
-    assert "Stüssy" in reply and "A.P.C." in reply
+def test_the_redirect_is_never_a_question():
+    """Board id 22/23. The feedback box is FIRE AND FORGET — there is no reply path, so a question
+    hands the user something they cannot answer, which is worse than the dead end it replaced."""
+    for refs in (
+        [{"term": "this brand", "kind": "brand"}],
+        [{"term": "this vibe", "kind": "item"}],
+        [{"term": "this brand", "kind": "brand"}, {"term": "this vibe", "kind": "item"}],
+    ):
+        reply = _feedback_reply([], [], {}, references=refs, feed_brands=FEED_BRANDS)
+        assert reply != BUCKET_FIVE
+        assert "?" not in reply, reply
 
 
-def test_the_brand_list_is_capped_so_the_question_stays_a_question():
-    reply = _feedback_reply([], [], {}, references=[{"term": "this brand", "kind": "brand"}], feed_brands=FEED_BRANDS)
-    assert "Nike" not in reply, "a drop's whole brand list is not a question"
-
-
-def test_an_item_reference_points_at_the_affordance_that_can_carry_one():
-    """The feedback box has no card context. Naming brands at someone who pointed at a VIBE would
-    be answering a question they did not ask."""
+def test_the_redirect_points_at_the_control_that_can_carry_a_reference():
     reply = _feedback_reply([], [], {}, references=[{"term": "this vibe", "kind": "item"}], feed_brands=FEED_BRANDS)
-    assert reply == _REFERENCE_QUESTION_ITEM
+    assert reply == _REFERENCE_REDIRECT_ITEM
+    assert "tapping the item" in reply
 
 
-def test_a_brand_reference_with_no_feed_brands_falls_back_rather_than_asking_an_empty_question():
+def test_a_brand_reference_says_naming_it_would_work():
+    reply = _feedback_reply([], [], {}, references=[{"term": "this brand", "kind": "brand"}], feed_brands=FEED_BRANDS)
+    assert "brand" in reply and "naming it" in reply
+
+
+def test_a_brand_reference_with_no_feed_brands_falls_back_to_the_item_redirect():
+    """ "Try naming it" is advice about a feed the user cannot see when the drop has no brands."""
     reply = _feedback_reply([], [], {}, references=[{"term": "this brand", "kind": "brand"}], feed_brands=[])
-    assert reply == _REFERENCE_QUESTION_ITEM
-
-
-def test_two_pointers_ask_one_question():
-    """Two pointers in one message are one confusion; two questions read as an interrogation."""
-    reply = _feedback_reply(
-        [],
-        [],
-        {},
-        references=[{"term": "this brand", "kind": "brand"}, {"term": "this vibe", "kind": "item"}],
-        feed_brands=FEED_BRANDS,
-    )
-    assert reply.count("?") == 1
+    assert reply == _REFERENCE_REDIRECT_ITEM
 
 
 def test_bucket_five_survives_for_a_message_that_really_took_nothing():

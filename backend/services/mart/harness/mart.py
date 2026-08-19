@@ -1102,19 +1102,28 @@ def feedback_is_unactionable(fb: Feedback) -> bool:
 _ACK_PROMPT = (
     "A user typed this into the feedback box of a shopping feed:\n"
     '"{message}"\n\n'
-    "We could not turn it into anything actionable — no brand, no style direction, no price, no "
-    "occasion. You are Eura, their stylist. Reply in ONE short sentence, like a friend texting.\n\n"
+    "We could not turn it into anything actionable. You are Eura, their stylist. Reply in ONE "
+    "short sentence.\n\n"
+    "THIS IS A NUDGE, NOT A QUESTION. The box is fire-and-forget — they cannot reply to you. Say "
+    "plainly that it did not land, then show them the KIND of thing that would.\n\n"
     "HARD RULES:\n"
+    "- Do NOT ask a question. They have no way to answer it.\n"
     "- Do NOT claim you will change, steer, adjust, or look for anything. You are not going to.\n"
     "- Do NOT invent a preference they did not state.\n"
-    "- Do NOT apologise or say you are limited.\n"
-    "- Ask them for the ONE thing that would let you act: what they'd want instead, or which "
-    "part they mean.\n"
-    "- No greeting, no sign-off, no emoji. Lowercase start is fine.\n\n"
-    "GOOD: \"not feeling these? tell me what you'd rather see and I'll go again\"\n"
-    'GOOD: "what is it about them — the cut, the colours, the price?"\n'
-    'BAD:  "Got it, I\'ll steer away from that."   (claims a change that did not happen)\n'
-    'BAD:  "I can\'t handle that request yet."      (apologising, which is what we already do)\n'
+    "- Do NOT apologise, and do not say you are limited or still learning.\n"
+    "- Talk like a normal person. No stylised quips, no clever fragments, no taglines. If it "
+    "sounds like a brand voice, rewrite it plainer.\n"
+    "- USE ONLY THESE EXAMPLES, WORD FOR WORD, and pick one or two: less formal / more earthy "
+    "tones / nothing over $100 / a brand you like. Do NOT invent your own examples.\n"
+    "- Do NOT use quotation marks of any kind in your reply.\n"
+    "- No greeting, no sign-off, no emoji.\n\n"
+    "GOOD: I could not quite get that — try something more specific, like less formal or nothing "
+    "over $100.\n"
+    "GOOD: That one is a bit vague for me. Try naming a style, a brand you like, or a budget.\n"
+    "BAD:  What part is not your style?          (a question they cannot answer)\n"
+    "BAD:  Got it, I will steer away from that.  (claims a change that did not happen)\n"
+    "BAD:  Noted. Nothing loud, nothing vague.   (a stylised quip, not a sentence)\n"
+    "BAD:  Try something like boho chic.         (an invented example, and off-register)\n"
     "Reply with the sentence only."
 )
 
@@ -1136,6 +1145,23 @@ async def acknowledge(message: str, *, completer: Completer | None = None) -> st
         logger.warning("mart: acknowledgment failed (%s); falling back to the deterministic reply", e)
         return ""
     out = out.strip().strip('"').strip()
+    # An UNBALANCED DOUBLE quote ships a visibly broken sentence — measured: `try specifying a
+    # style like "bohemian or a budget like "under $50.` The prompt forbids quotes; this is the
+    # backstop for a model that used them anyway, and dropping the reply is right because the
+    # deterministic copy underneath is never broken.
+    #
+    # ANY DOUBLE QUOTE, not an unbalanced one. Counting parity was my first cut and it does not
+    # catch the measured failure at all: that string carried TWO quotes, both used as openers, so
+    # it is even and passes. The prompt forbids quotation marks outright, so their presence is
+    # already evidence the model went off-script — and the deterministic copy underneath is never
+    # broken, which makes rejecting cheap.
+    #
+    # APOSTROPHES ARE NOT QUOTES. The parity version also counted them and threw away four of five
+    # perfectly good replies, because "didn't" and "isn't" carry exactly one. An apostrophe is a
+    # letter in English, not an opening delimiter waiting to be closed.
+    if '"' in out:
+        logger.info("mart: acknowledgment had an unbalanced quote; falling back")
+        return ""
     if not out or len(out) > _ACK_MAX_CHARS:
         logger.info("mart: acknowledgment unusable (%d chars); falling back", len(out))
         return ""
@@ -1301,8 +1327,12 @@ def _routed_phrase(term: str, route: dict[str, Any] | None) -> str:
 # else it points at the affordance that CAN carry a reference — the card itself — because the
 # feedback box has no card context and pretending otherwise is how "this brand" became a taste
 # term in the first place.
-_REFERENCE_QUESTION_BRAND = "Which brand do you mean — {names}?"
-_REFERENCE_QUESTION_ITEM = "Which one do you mean? Tap the piece itself and I'll take it from there."
+# NOT A QUESTION — board id 23. The feedback box is FIRE AND FORGET: there is no reply path, so
+# asking "which one do you mean?" hands the user a question they cannot answer, which is worse
+# than the dead end it replaced. It has to be a REDIRECT: say what went wrong and point at the
+# control that CAN carry a reference.
+_REFERENCE_REDIRECT_BRAND = "I couldn't tell which brand you meant — try naming it, or tap the item directly."
+_REFERENCE_REDIRECT_ITEM = "I couldn't tell which one you meant — try tapping the item directly."
 # How many brands to offer before the question stops being a question. A drop carries 8-10 cards.
 _REFERENCE_BRAND_CAP = 4
 
@@ -1318,10 +1348,13 @@ def _reference_question(references: list[dict[str, str]], feed_brands: list[str]
     two questions in a row read as an interrogation."""
     if not references:
         return ""
+    # The drop's brands are no longer NAMED in the copy (that was the question form), but their
+    # presence still decides which redirect fits: with no brands in the drop, "try naming it" is
+    # advice about a feed the user cannot see.
     names = [b for b in (feed_brands or []) if b][:_REFERENCE_BRAND_CAP]
     if any(r.get("kind") == "brand" for r in references) and names:
-        return _REFERENCE_QUESTION_BRAND.format(names=_join(names))
-    return _REFERENCE_QUESTION_ITEM
+        return _REFERENCE_REDIRECT_BRAND
+    return _REFERENCE_REDIRECT_ITEM
 
 
 def _feedback_reply(
@@ -1418,7 +1451,12 @@ def _feedback_reply(
     # precedent, batched with the other pending items.
     for d in price_direction or []:
         what = d.get("category") or "things"
-        budget_bits.append(f"finding cheaper {what}" if d.get("move") == "cheaper" else f"stepping {what} up a bit")
+        # "stepping things up a bit" was an AI quip (board id 23). Plain is better, and it also
+        # says what will actually happen — the ceiling goes UP, which is a price statement, not a
+        # vibe. The `cheaper` half was already plain and is unchanged.
+        budget_bits.append(
+            f"finding cheaper {what}" if d.get("move") == "cheaper" else f"finding more expensive {what}"
+        )
 
     # The events. Their own sentence rather than a `bits` entry, because "Got it — leaning more
     # into X and a wedding" reads as a taste. DRAFT COPY, on the bucket-four precedent.
@@ -1434,16 +1472,28 @@ def _feedback_reply(
         when = str(o.get("when") or "").strip()
         occasion_bits.append(f"the {name} {'' if not when else 'in ' + when}".strip())
 
+    # TOWARD LEADS (board id 23). Order inside this list is the order of the sentence, and the
+    # measured failure was a reading one: "more earthy tones, less preppy" produced "Got it —
+    # dialing back the preppy. Earthy tones noted as a colour to lean on." The away led because the
+    # colour was not in `bits` at all — it went to `tail`, which renders after the lead AND after
+    # the budget line, stranding the thing the user asked FOR in a trailing status report.
+    #
+    # A COLOUR IS A TOWARD. It belongs here, with the other towards, ahead of the aways.
     bits = []
+    if colors := _of(RES_COLOR, toward):
+        # KEEPS THE RATIFIED PHRASE, just in the leading position. My first cut said "leaning into
+        # navy", which reads as the RES_SCORE lane claim ("leaning more into X") and collapses a
+        # distinction `test_a_colour_is_neither_claimed_as_a_lane_nor_called_a_miss` exists to
+        # protect: a colour is neither a lane nor a miss, it is its own channel
+        # (`preferred_colors`, read by `_color_guidance`). The wording says so; the position is
+        # what board id 23 asked to change.
+        bits.append(f"noting {_join(colors)} as a colour to lean on")
     if firm_toward := _of(RES_SCORE, toward):
         bits.append(f"leaning more into {_join(firm_toward)}")
     if firm_away := _of(RES_SCORE, away):
         bits.append(f"dialing back the {_join(firm_away)}")
 
     tail = []
-    if colors := _of(RES_COLOR, toward):
-        name = _join(colors)
-        tail.append(f"{name[:1].upper()}{name[1:]} noted as a colour to lean on.")
     # BUCKET FIVE — THE ROUTED STEER (R5 Pass F, F0b). The mirror of the Pass B over-claim, and the
     # last population in this function that was being described wrongly.
     #
@@ -3986,20 +4036,20 @@ class Mart:
                 if _kind == "item" and (_cat := payload.get("category")):
                     self._score(_cat, -W_CATEGORY, category=True)
                 self._remove_saved(payload)
-                reply = "Took that back off your saved list."
             else:
                 for t in terms:
                     self._score(t, W_BRAND_DISLIKE, brand_only=True)
                 self._remove_disliked(payload)
-                reply = "Got it — I'll put that back in the mix."
             return await self._commit_turn(
                 {
                     "turn": self.turn,
                     "kind": "undo",
                     "ref": ref_label,
-                    # DRAFT COPY, pending the batched voice pass — same treatment as bucket four
-                    # and the M1 question.
-                    "reply": reply,
+                    # NO REPLY, deliberately (board id 23). An undo is a UI TOGGLE — tap the thumb,
+                    # tap it again to clear it — and a toggle that answers back is Eura narrating a
+                    # button press. The ledger reversal is silent; the control flips and that is the
+                    # whole feedback. Empty rather than absent so `_signal_response` keeps its shape.
+                    "reply": "",
                     "card": _signal_card(payload),
                     # Which way it went, for the activity panel: "undo" alone cannot tell a
                     # restored like from a lifted dislike, and they read very differently.

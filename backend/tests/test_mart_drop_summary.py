@@ -144,10 +144,24 @@ def test_the_prompt_forbids_third_person_in_user_facing_copy():
     assert "NEVER write 'he', 'him', or 'his'" in p
 
 
-def test_the_prompt_carries_the_friend_voice_examples():
+def test_the_prompt_carries_the_voice_examples():
     p = build_generation_prompt({"gender": "men", "taste_identity": "rugged"}, n=3)
-    assert "grabbed you some fall layers" in p
+    assert "Grabbed you some fall layers" in p
     assert "aesthetic profile" in p, "the BAD examples are what pin the register"
+
+
+def test_the_prompt_bans_the_tagline_register(caplog):
+    """Board id 23, Wahab: "nothing loud, nothing fast" is the same stylised quip we spent the
+    coaching work killing. The BAD examples are what carry that, so they are pinned by name —
+    a rule with no counter-example is a rule the model reads past."""
+    p = build_generation_prompt({"gender": "men", "taste_identity": "rugged"}, n=3)
+    assert "Nothing loud, nothing fast" in p
+    assert "clipped fragments" in p
+
+
+def test_the_prompt_asks_for_a_capital_letter():
+    p = build_generation_prompt({"gender": "men", "taste_identity": "rugged"}, n=3)
+    assert "Start with a capital letter" in p
 
 
 def test_the_prompt_is_still_a_pure_cache_key():
