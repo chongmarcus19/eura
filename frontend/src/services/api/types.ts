@@ -130,6 +130,22 @@ export interface ShopProduct {
   product_url: string;
 }
 
+/**
+ * A visual reference card — the piece Eura NAMED mid-coaching, not a shop pick.
+ *
+ * Deliberately a different type from `ShopProduct` rather than a partial of it: there is no
+ * price, no source and no source_type, and the omission is the contract (backend mirror:
+ * `REFERENCE_CARD_FIELDS` in services/mart/reference_card.py). The job is comprehension —
+ * "this is what I mean" — so the card shows a picture and a name and nothing that reads as a
+ * storefront.
+ */
+export interface ReferenceCard {
+  item_name: string;
+  image_url: string;
+  product_url: string;
+  brand: string;
+}
+
 /** The parsed `products` attachment payload — what the text door JSON-encodes into `data`. */
 export interface ShopProductsAttachment {
   query: string;
@@ -137,7 +153,7 @@ export interface ShopProductsAttachment {
 }
 
 export interface MessageAttachment {
-  type: "image" | "outfit" | "item" | "products";
+  type: "image" | "outfit" | "item" | "products" | "reference_card";
   data: string;
 }
 

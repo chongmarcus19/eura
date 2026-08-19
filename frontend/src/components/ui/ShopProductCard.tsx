@@ -75,7 +75,7 @@ export function isOpenableWebUrl(url: string): boolean {
  * than an un-opened link. The text bubble keeps the same rule — a chat turn can sit alongside a
  * live session, and the user should not have to know which surface they tapped.
  */
-export async function openProductUrl(product: ShopProduct): Promise<void> {
+export async function openProductUrl(product: { product_url: string }): Promise<void> {
   const url = product.product_url;
   if (!url || !isOpenableWebUrl(url)) return;
   try {

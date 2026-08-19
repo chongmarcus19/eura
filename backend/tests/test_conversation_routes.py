@@ -22,6 +22,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from services.mart.card_contract import SHOP_CARD_FIELDS
+from services.mart.reference_card import REFERENCE_CARD_FIELDS
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -283,6 +284,71 @@ class TestSendMessage:
         c, conv_model, ctrl, rl = client
         resp = c.post(f"/conversation/{_CONV_ID}/message", json={"content": "what goes with navy"})
         assert resp.status_code == 200
+        assert conv_model.add_message.call_args.kwargs["attachments"] is None
+
+    def test_send_message_attaches_a_reference_card(self, client):
+        """The lighter card: the piece she NAMED mid-coaching. Its own attachment type, so the
+        phone can render the lighter treatment rather than reading list length to guess."""
+        import json as _json
+
+        c, conv_model, ctrl, rl = client
+        ctrl.process_user_request = AsyncMock(
+            return_value={
+                "response": "A camp collar shirt would work here.",
+                "data": {
+                    "question": "what should i wear",
+                    "reference_card": {
+                        "item_name": "Camp Collar Shirt in Sea Salt",
+                        "image_url": "https://cdn/x.jpg",
+                        "product_url": "https://taylorstitch.com/x",
+                        "brand": "Taylor Stitch",
+                        # Not promised to the phone — must not ride along.
+                        "price": "$128",
+                    },
+                },
+            }
+        )
+        resp = c.post(f"/conversation/{_CONV_ID}/message", json={"content": "drinks tonight"})
+        assert resp.status_code == 200
+        attachments = conv_model.add_message.call_args.kwargs["attachments"]
+        assert [a["type"] for a in attachments] == ["reference_card"]
+        payload = _json.loads(attachments[0]["data"])
+        assert set(payload) == set(REFERENCE_CARD_FIELDS)
+        assert "price" not in payload
+
+    def test_a_shop_turn_attaches_picks_and_not_a_reference_card(self, client):
+        """One slot, one answer — the shop turn owns it. Mirrors the voice door."""
+        c, conv_model, ctrl, rl = client
+        ctrl.process_user_request = AsyncMock(
+            return_value={
+                "response": "Two I'd look at.",
+                "data": {
+                    "query": "field jacket",
+                    "products": [{"title": "Rugged Field Jacket", "brand": "Filson"}],
+                    "reference_card": {"item_name": "Shirt", "image_url": "https://cdn/x.jpg"},
+                },
+            }
+        )
+        resp = c.post(f"/conversation/{_CONV_ID}/message", json={"content": "find me a jacket"})
+        assert resp.status_code == 200
+        attachments = conv_model.add_message.call_args.kwargs["attachments"]
+        assert [a["type"] for a in attachments] == ["products"]
+
+    @pytest.mark.parametrize(
+        "card",
+        [{"oops": "a dict"}, "a shirt", [], {"item_name": "Shirt"}, {"image_url": "https://cdn/x.jpg"}],
+        ids=["wrong-keys", "string", "list", "no-image", "no-name"],
+    )
+    def test_an_unrenderable_reference_card_never_costs_the_turn(self, client, card):
+        """Same rule 7d026adc established for products: this route's except-all would trade the
+        user's whole coaching answer for a card that was never going to render."""
+        c, conv_model, ctrl, rl = client
+        ctrl.process_user_request = AsyncMock(
+            return_value={"response": "Try a knit.", "data": {"reference_card": card}}
+        )
+        resp = c.post(f"/conversation/{_CONV_ID}/message", json={"content": "what goes with navy"})
+        assert resp.status_code == 200
+        assert resp.json()["success"] is True
         assert conv_model.add_message.call_args.kwargs["attachments"] is None
 
     def test_send_message_conversation_not_found(self, client):

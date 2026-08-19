@@ -5,7 +5,13 @@ import { Image } from "expo-image";
 import { Sparkles } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";
 import { ShopProductCard, shopCardHeight } from "../ui/ShopProductCard";
-import type { Message, ShopProduct, ShopProductsAttachment } from "../../services/api/types";
+import { ReferenceCard } from "../ui/ReferenceCard";
+import type {
+  Message,
+  ShopProduct,
+  ShopProductsAttachment,
+  ReferenceCard as ReferenceCardData,
+} from "../../services/api/types";
 
 /**
  * The voice door caps the wire at 5 (backend `MAX_SHOP_CARDS`) and so does the text door. Enforced
@@ -75,6 +81,24 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress }: Mes
       return { outfitItems: items.filter((it: any) => it.item_id), outfitGroups: null };
     } catch {
       return { outfitItems: [], outfitGroups: null };
+    }
+  }, [isUser, message.attachments]);
+
+  // The reference card — the piece she NAMED in this reply. Parsed defensively for the same
+  // reason the picks below are: a malformed attachment must cost the card, never the message the
+  // user is reading.
+  const referenceCard = useMemo<ReferenceCardData | null>(() => {
+    if (isUser || !message.attachments) return null;
+    const attachment = message.attachments.find(
+      (a) => a.type === "reference_card" && typeof a.data === "string",
+    );
+    if (!attachment?.data) return null;
+    try {
+      const card = JSON.parse(attachment.data) as ReferenceCardData;
+      // An imageless or nameless card renders as an empty box — worse than nothing at all.
+      return card?.image_url && card?.item_name ? card : null;
+    } catch {
+      return null;
     }
   }, [isUser, message.attachments]);
 
@@ -302,6 +326,14 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress }: Mes
                 />
               ))}
             </ScrollView>
+          </View>
+        )}
+
+        {/* The piece she named, inline. One card, left-aligned, no scroller — a single reference
+            is not a row to browse, and giving it one would read as a short shop strip. */}
+        {referenceCard && (
+          <View style={{ marginTop: message.content ? 12 : 0 }}>
+            <ReferenceCard card={referenceCard} />
           </View>
         )}
       </View>

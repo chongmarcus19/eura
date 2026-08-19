@@ -604,6 +604,26 @@ class SelectionHandlersMixin:
         # If Eura proactively offered to shop a gap here, arm the pending-shop slot so a
         # follow-up "yeah" runs a real search instead of dead-ending in chat (Problem 6).
         self._maybe_arm_shop_offer(response)
+        # A visual reference for the piece she just named as the fix.
+        #
+        # `data` on this handler is a LIST (the improvements) and a card can only ride a DICT,
+        # since both doors read it as `data["reference_card"]`. So the shape switches — but only
+        # on the turns that actually card, and the improvements are preserved under their own
+        # key rather than dropped. CHECKED, not assumed: nothing reads this list. The two doors
+        # both guard with `isinstance(response_data, dict)` (conversation.py:457, hume.py:827),
+        # `_extract_outfit_payload` guards the same way, no test asserts the list, and the
+        # frontend `improvements: string[]` in bridge.service.ts belongs to the separate bridge
+        # outfit endpoint, not to this result.
+        # `getattr`, not a direct call: `_maybe_reference_card` is defined on ChatHandlersMixin
+        # and this is SelectionHandlersMixin — a CROSS-MIXIN reach, resolved only by
+        # MiraController composing both. An AttributeError here would escape into the handler
+        # and cost the user the whole answer over a decoration, which is exactly what a card is
+        # never allowed to do. (Caught by test_improvement_suggestions_call_site_arms_offer,
+        # whose fake controller composes one mixin and not the other.)
+        _resolve = getattr(self, "_maybe_reference_card", None)
+        _card = await _resolve(response, user_input) if _resolve else None
+        if _card:
+            return {"response": response, "data": {"improvements": improvements, "reference_card": _card}}
         return {"response": response, "data": improvements}
 
     async def _handle_complementary_search(self, params: dict, user_input: str, context: dict) -> dict:

@@ -48,6 +48,7 @@ import { BridgeItemComment } from "../components/BridgeItemComment";
 import { BridgeCollage } from "../components/BridgeCollage";
 import { OutfitCarousel } from "../components/live/OutfitCarousel";
 import { ShopProductStrip } from "../components/live/ShopProductStrip";
+import { ReferenceCard } from "../components/ui/ReferenceCard";
 
 interface Message {
   role: "user" | "mira";
@@ -184,6 +185,8 @@ export function LiveScreen() {
     setActiveOutfitIndex,
     isMultiOutfit,
     shopProducts,
+    referenceCard,
+    dismissReferenceCard,
     dismissShopProducts,
     sendInvocationFrame,
   } = useEuraSidecar(sidecarOptions);
@@ -286,6 +289,29 @@ export function LiveScreen() {
   // both are somehow up rather than the two stacking on top of each other.
   const displayedShopProducts =
     interactionMode === "voice" && !activeDisplayedOutfit && !isOutfitLoading ? shopProducts : null;
+
+  // The reference card shares that same bottom slot and loses to BOTH the outfit sheet and the
+  // shop strip — it is the lightest of the three and the only one that is decoration rather than
+  // the answer itself.
+  const displayedReferenceCard =
+    interactionMode === "voice" &&
+    !activeDisplayedOutfit &&
+    !isOutfitLoading &&
+    !displayedShopProducts
+      ? referenceCard
+      : null;
+
+  // A reference card belongs to the turn that produced it. The backend pushes one only on the
+  // turns that card, so without this a card from four turns ago sits on screen while she talks
+  // about something else — a picture of the wrong thing is worse than no picture. The user
+  // starting a new turn is the expiry signal; a fresh card for the new turn simply replaces it.
+  const lastClearedTranscript = useRef("");
+  useEffect(() => {
+    if (userTranscript && userTranscript !== lastClearedTranscript.current) {
+      lastClearedTranscript.current = userTranscript;
+      dismissReferenceCard();
+    }
+  }, [userTranscript, dismissReferenceCard]);
 
   // Build conversation from transcripts
   const conversation: Message[] = [];
@@ -1083,6 +1109,18 @@ export function LiveScreen() {
             {/* Shop picks from a shop turn — on screen while she names them. Renders nothing
                 when there are none, which is also what commerce-off looks like. */}
             <ShopProductStrip products={displayedShopProducts} onDismiss={dismissShopProducts} />
+
+            {/* The piece she just NAMED — one card, bottom-left, out of the orb's way. Renders
+                nothing when there is none, which is also what the flag being off looks like. */}
+            {displayedReferenceCard && (
+              <Animated.View
+                entering={SlideInDown.duration(400)}
+                exiting={SlideOutDown.duration(300)}
+                style={{ position: "absolute", bottom: 24, left: 20, zIndex: 25 }}
+              >
+                <ReferenceCard card={displayedReferenceCard} />
+              </Animated.View>
+            )}
 
             {/* Fit Preference Prompt Cards */}
             {interactionMode === "voice" &&

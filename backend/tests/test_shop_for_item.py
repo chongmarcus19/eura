@@ -19,6 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
+from unittest.mock import AsyncMock
 
 import services.mart.recommend as rec_mod
 import utils.config as cfg
@@ -1698,3 +1699,101 @@ def test_buying_the_cheaper_one_is_a_purchase_not_an_adjustment():
     r = _try_regex_fast_path("how do I buy the cheaper one", products_shown=True)
     assert r and r[0]["intent"] == "general_chat"
     assert r[0]["params"].get("product_purchase_intent") is True
+
+
+# ---------------------------------------------------------------------------
+# Reference cards must not change who arms a shop search.
+#
+# The visual-reference-card build calls `_extract_offered_garment` on every coaching reply, and
+# the spec that requested it asked to "loosen the extractor so it fires without an offer verb".
+# The extractor never had that requirement — `_OFFER_RE` only picks a cut point inside it — and
+# the requirement that DOES exist lives one level up, in `_maybe_arm_shop_offer`. Relaxing THAT
+# is the dangerous edit: `shop_pending_*` would arm on any garment Eura happened to name, so the
+# user's next bare "yeah" fires a live, paid product search he never asked for.
+#
+# These pin the boundary from both sides.
+# ---------------------------------------------------------------------------
+
+
+class _ArmProbe(ChatHandlersMixin):
+    """Just enough controller for `_maybe_arm_shop_offer` to write its flags."""
+
+    def __init__(self):
+        self.state = types.SimpleNamespace(shop_pending_item=None, shop_pending_offered=False)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "A camp collar shirt would work here.",
+        "Swap the sneakers for a loafer and it sharpens up.",
+        "Dinner calls for chinos or trousers with a knit.",
+    ],
+)
+def test_a_named_garment_without_an_offer_does_not_arm_a_shop_search(monkeypatch, reply):
+    """The card path reads these replies. The shop path must keep ignoring them."""
+    monkeypatch.setattr(chat_handlers, "EURA_SHOP_ENABLED", True, raising=False)
+    monkeypatch.setattr("utils.config.EURA_SHOP_ENABLED", True, raising=False)
+    probe = _ArmProbe()
+    assert _extract_offered_garment(reply), "precondition: the card path CAN read a garment here"
+    probe._maybe_arm_shop_offer(reply)
+    assert probe.state.shop_pending_item is None
+    assert probe.state.shop_pending_offered is False
+
+
+def test_an_actual_offer_still_arms(monkeypatch):
+    """The other side of the boundary — the guard above must not have disabled the feature."""
+    monkeypatch.setattr("utils.config.EURA_SHOP_ENABLED", True, raising=False)
+    probe = _ArmProbe()
+    probe._maybe_arm_shop_offer("Olive trousers would anchor that. Want me to find some?")
+    assert probe.state.shop_pending_item == "olive trousers"
+    assert probe.state.shop_pending_offered is True
+
+
+def test_the_extractor_itself_never_required_an_offer_verb():
+    """The finding that removed the spec's riskiest edit: with no `_OFFER_RE` match the cut
+    point becomes the end of the reply and the whole thing is scanned."""
+    reply = "A camp collar shirt would work here."
+    assert _OFFER_RE.search(reply) is None
+    assert _extract_offered_garment(reply) == "shirt"
+
+
+@pytest.mark.asyncio
+async def test_improvement_suggestions_returns_the_card_without_losing_the_improvements():
+    """`data` on this handler is a LIST, and a card can only ride a DICT — so the shape switches
+    on the turns that card. Pin BOTH halves: the card is reachable where both doors look for it
+    (`data["reference_card"]`), and the improvements are still there rather than dropped."""
+    from controller.handlers.selection_handlers import SelectionHandlersMixin
+
+    me = _fake_self()
+    me.state.last_rating = {"improvements": ["lean into olive trousers"]}
+    me._maybe_arm_shop_offer = lambda _r: None
+    me._maybe_reference_card = AsyncMock(return_value={"item_name": "Easy Chino", "image_url": "https://x/y.jpg"})
+
+    async def _narrate(base, user_input, meta):
+        return "Olive trousers would anchor that."
+
+    me._narrate_selection_coaching = _narrate
+    out = await SelectionHandlersMixin._handle_improvement_suggestions.__get__(me)({}, "what would you change", {})
+
+    assert out["data"]["reference_card"]["item_name"] == "Easy Chino"
+    assert out["data"]["improvements"] == ["lean into olive trousers"]
+
+
+@pytest.mark.asyncio
+async def test_improvement_suggestions_keeps_the_list_shape_when_nothing_cards():
+    """The far commoner path. A turn that does not card must be byte-identical to before this
+    feature existed — no dict wrapper, no empty `reference_card` key."""
+    from controller.handlers.selection_handlers import SelectionHandlersMixin
+
+    me = _fake_self()
+    me.state.last_rating = {"improvements": ["lean into olive trousers"]}
+    me._maybe_arm_shop_offer = lambda _r: None
+    me._maybe_reference_card = AsyncMock(return_value=None)
+
+    async def _narrate(base, user_input, meta):
+        return "Olive trousers would anchor that."
+
+    me._narrate_selection_coaching = _narrate
+    out = await SelectionHandlersMixin._handle_improvement_suggestions.__get__(me)({}, "what would you change", {})
+    assert out["data"] == ["lean into olive trousers"]

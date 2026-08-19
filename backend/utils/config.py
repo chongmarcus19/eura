@@ -558,3 +558,20 @@ EURA_CATALOG_ACCESSORIES_SERP = os.getenv("EURA_CATALOG_ACCESSORIES_SERP", "on")
     "yes",
     "on",
 )
+
+
+# =============================================================================
+# Visual reference cards (services/mart/reference_card.py)
+# =============================================================================
+# EURA_VISUAL_CARDS_ENABLED gates the lightweight reference card Eura shows when she
+# NAMES a piece mid-coaching ("a camp collar shirt would work here") — image + item
+# name only, no price, no shop CTA. Deliberately INDEPENDENT of EURA_SHOP_ENABLED:
+# this is a comprehension aid, not commerce, and the two should be able to ship and
+# roll back separately. DEFAULT OFF. Call-time read (mirrors EURA_SHOP_ENABLED) so a
+# flip takes effect on the next request rather than the next deploy.
+EURA_VISUAL_CARDS_ENABLED = os.getenv("EURA_VISUAL_CARDS_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)

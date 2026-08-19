@@ -673,7 +673,16 @@ def local_db():
 
 
 def _insert(
-    cur, run_ts, *, shopify_id, category="sweater", gender="men", colors=("navy",), price_cents=15000, available=True
+    cur,
+    run_ts,
+    *,
+    shopify_id,
+    category="sweater",
+    gender="men",
+    colors=("navy",),
+    price_cents=15000,
+    available=True,
+    title=None,
 ):
     cur.execute(
         "INSERT INTO local_products (shopify_id, store_url, brand, title, canonical_category, "
@@ -685,7 +694,7 @@ def _insert(
             shopify_id,
             _TEST_STORE,
             "Stüssy",
-            f"Navy Knit {shopify_id}",  # distinct titles → distinct products (not colorways) for dedup
+            title or f"Navy Knit {shopify_id}",  # distinct titles → distinct products for dedup
             category,
             list(colors),
             gender,
@@ -1282,3 +1291,74 @@ def test_below_floor_tags_render_as_not_used(monkeypatch):
     html = _short_line({"standalone_meta": {"shopify_local": _local_rollup([{"shopify_local": trace}])}})
     assert "tags {minimalist} @ 0.30 (below floor — not used)" in html
     assert "tier {none 1}" in html
+
+
+# ---------------------------------------------------------------------------
+# `title_tokens` — the subtype filter the reference-card path added.
+#
+# It lives in the SQL and not in the caller because `canonical_category` is a FAMILY: "camp
+# collar shirt" and "work shirt" are both `shirt`, and `ORDER BY shopify_id LIMIT 200` then hands
+# back an arbitrary slice. A caller cannot rescore rows the query already discarded.
+#
+# The no-op default is the part that protects the feed and looks paths, so it is asserted too.
+# ---------------------------------------------------------------------------
+
+
+def test_title_tokens_narrow_to_a_subtype(local_db):
+    from datetime import datetime, timezone
+
+    from services.shopify.query import query_local_products
+
+    now = datetime.now(timezone.utc)
+    with local_db.get_connection() as conn:
+        cur = conn.cursor()
+        _insert(cur, now, shopify_id=901, category="shirt", title="Work Shirt Indigo Selvedge")
+        _insert(cur, now, shopify_id=902, category="shirt", title="Blue Chambray Camp Collar Shirt")
+        _insert(cur, now, shopify_id=903, category="shirt", title="Oxford Button Down Shirt")
+
+    def ids(**kw):
+        return {
+            r["product_url"].rsplit("/", 1)[1]
+            for r in query_local_products(_spec(query="shirt", gender="men"), gender="men", limit=100000, **kw)
+            if _TEST_STORE.split("//")[1] in r["product_url"]
+        }
+
+    # Absent -> byte-identical to before this parameter existed. This is the contract the feed
+    # and looks paths rely on; if it breaks, they silently lose supply.
+    assert ids() == {"901", "902", "903"}
+    assert ids(title_tokens=None) == {"901", "902", "903"}
+    assert ids(title_tokens=[]) == {"901", "902", "903"}
+
+    # Present -> AND-ed across tokens, case-insensitive.
+    assert ids(title_tokens=["camp", "collar"]) == {"902"}
+    assert ids(title_tokens=["CAMP"]) == {"902"}
+    # A subtype the index does not stock returns nothing rather than the wrong garment — the
+    # caller is the one that decides to retry wider (services/mart/reference_card.py).
+    assert ids(title_tokens=["western"]) == set()
+    # Blank/whitespace tokens are ignored rather than matching everything.
+    assert ids(title_tokens=["  ", ""]) == {"901", "902", "903"}
+
+
+def test_title_tokens_cannot_smuggle_a_like_wildcard(local_db):
+    """Tokens originate in LLM prose. They reach a LIKE, so a stray `%` would match everything
+    and silently widen the filter to a no-op. `_WORD_RE` already restricts them to letters at the
+    call site; this pins the behaviour at the query boundary too."""
+    from datetime import datetime, timezone
+
+    from services.shopify.query import query_local_products
+
+    now = datetime.now(timezone.utc)
+    with local_db.get_connection() as conn:
+        _insert(conn.cursor(), now, shopify_id=904, category="shirt", title="Work Shirt")
+
+    def ours(tokens):
+        rows = query_local_products(_spec(query="shirt", gender="men"), gender="men", limit=100000, title_tokens=tokens)
+        return [r for r in rows if _TEST_STORE.split("//")[1] in r["product_url"]]
+
+    # Escaped, so both are matched LITERALLY and no seeded title contains either. Without the
+    # ESCAPE clause `%` matches every row — a filter meant to NARROW silently becomes a no-op,
+    # which is the invisible kind of wrong because it returns more rows rather than fewer.
+    assert ours(["%"]) == []
+    assert ours(["_"]) == []
+    # ...and escaping does not break an ordinary token.
+    assert len(ours(["Work"])) == 1

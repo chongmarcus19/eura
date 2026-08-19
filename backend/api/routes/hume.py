@@ -316,6 +316,7 @@ async def push_outfit(session: Session, outfit_data: dict) -> None:
 # call sites unchanged.
 from services.mart.card_contract import MAX_SHOP_CARDS as _MAX_SHOP_CARDS  # noqa: E402
 from services.mart.card_contract import SHOP_CARD_FIELDS as _SHOP_CARD_FIELDS  # noqa: E402
+from services.mart.reference_card import REFERENCE_CARD_FIELDS as _REFERENCE_CARD_FIELDS  # noqa: E402
 
 
 async def push_shop_products(session: Optional[Session], products: list) -> bool:
@@ -343,6 +344,27 @@ async def push_shop_products(session: Optional[Session], products: list) -> bool
     if not cards:
         return False
     return await session.send({"type": "shop_products", "products": cards})
+
+
+async def push_reference_card(session: Optional[Session], card: dict | None) -> bool:
+    """Push the ONE reference card for a coaching turn. Returns whether it left; never raises.
+
+    Same `Optional[Session]` posture as `push_shop_products` above and for the same reason —
+    "is there a phone attached?" is usually no, and taking the None here is what lets the
+    never-raises promise hold at every call site.
+
+    A DIFFERENT MESSAGE TYPE, not a one-item `shop_products`. The phone renders this as the
+    lighter treatment (image + name, no price, no CTA), and collapsing the two would make the
+    card surface depend on list length to decide what something means. Field set is whitelisted
+    from `REFERENCE_CARD_FIELDS`, so the engine's other business cannot leak onto the wire.
+    """
+    if session is None or not isinstance(card, dict):
+        return False
+    payload = {k: card.get(k) or "" for k in _REFERENCE_CARD_FIELDS}
+    # An imageless or nameless card is worse than none — the picture IS the card.
+    if not payload.get("image_url") or not payload.get("item_name"):
+        return False
+    return await session.send({"type": "reference_card", "card": payload})
 
 
 # ---------------------------------------------------------------------------
@@ -835,6 +857,25 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
             )
         except Exception as e:
             logger.warning(f"[{session_id}] Shop card push failed (non-fatal): {type(e).__name__}: {e}")
+
+    # The visual reference card — the piece she is about to NAME (not shop). Pushed on the same
+    # terms as the picks above: before the words stream, routed via live_for_user, and wrapped so
+    # nothing here can reach the stream below.
+    #
+    # `elif` on products, not a second independent branch: a shop turn already owns the card
+    # surface, and stacking a reference card under a strip of picks is two answers to one
+    # question. The handler-side gate declines these turns too (shop_pending_offered); this is
+    # the door-side half of the same rule, kept here so it holds even if a future handler forgets.
+    elif isinstance(result_data, dict) and result_data.get("reference_card"):
+        try:
+            _t0 = time.monotonic()
+            pushed = await push_reference_card(sessions.live_for_user(user_id), result_data["reference_card"])
+            logger.info(
+                f"[PIPELINE] stage=reference_card | session={session_id} | "
+                f"pushed={pushed} | push_ms={round((time.monotonic() - _t0) * 1000, 2)}"
+            )
+        except Exception as e:
+            logger.warning(f"[{session_id}] Reference card push failed (non-fatal): {type(e).__name__}: {e}")
 
     # One SSE frame per word, and NO sleep between them. There used to be an asyncio.sleep(0.02)
     # here. It arrived by copy-paste from the dev echo bot in 52970f8, where its comment read

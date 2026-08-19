@@ -44,6 +44,7 @@ def query_local_products(
     max_price: float | None = None,
     limit: int = _DEFAULT_LIMIT,
     trace: dict[str, Any] | None = None,
+    title_tokens: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Local candidates for `spec`, in SerpAPI dict shape. [] on no-match / any error.
 
@@ -88,6 +89,32 @@ def query_local_products(
     if color:
         where.append("colors && %s")
         params.append([color])
+
+    # `title_tokens` (reference cards): narrow to a SUBTYPE the coarse category cannot express.
+    # Optional and additive — absent, this function is byte-identical for every existing caller.
+    #
+    # It exists because `canonical_category` is a FAMILY. "camp collar shirt" and "work shirt"
+    # are both `shirt`, so the category predicate cannot tell them apart, and the row that came
+    # back was whichever shirt sorted first under `ORDER BY shopify_id LIMIT 200` — an arbitrary
+    # slice that provably never contained any of the 47 camp collar shirts the index holds. A
+    # caller doing the narrowing in Python cannot fix that: the rows it would score were already
+    # discarded by the SQL. So the filter has to be here, in the query.
+    #
+    # ILIKE with no supporting index is a sequential scan, which is the right trade at this table
+    # size (~10k rows, single-digit ms) and only on the paths that pass tokens. Callers are
+    # expected to retry WITHOUT tokens when this returns nothing — an over-specific subtype
+    # should degrade to the right family, not to silence.
+    for _tok in title_tokens or []:
+        if isinstance(_tok, str) and _tok.strip():
+            # ESCAPE the LIKE metacharacters. Parameterization stops SQL injection but says
+            # nothing about LIKE's own grammar: an unescaped `%` in a token makes the pattern
+            # match EVERYTHING, so a filter meant to narrow silently becomes a no-op — the
+            # failure mode you never see, because it returns more rows rather than fewer.
+            # Today's only caller derives tokens from a letters-only regex and cannot emit one,
+            # but this is a shared function and the next caller should not have to know that.
+            _esc = _tok.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            where.append("title ILIKE %s ESCAPE '\\'")
+            params.append(f"%{_esc}%")
 
     sql = (
         "SELECT shopify_id, brand, title, product_type, canonical_category, colors, "
