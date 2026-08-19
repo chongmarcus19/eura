@@ -62,6 +62,26 @@ No price field on `SubjectBlock`. Zero mentions of budget / price / afford anywh
 
 *Why it may be a bug and not a design choice:* it means "I'm wearing this to the interview I mentioned" gets no interview floor applied at verdict time. The harness works around it (state cost in the same turn as the photo), but the workaround is hiding the gap rather than measuring it.
 
+### F-021 · A clean `yes` on a photo turn hands off to the prod scorer, which can serve an error
+**Source:** board #772, first live review run · **Owner:** UNOWNED
+
+Observed live, `test_audit_jordan`, run `20260819T070805Z`. The persona sent a photo; the reasoner returned `disposition: "yes"` with a matching `verdict_frame_hash`. The user got: *"I'm having a temporary hiccup. Can you try that again in a moment?"*
+
+The chain, traced in code rather than guessed. `_fork_improvement_answer` passes `verdict_present` and `_verdict_matches_frame`, then hits its own guard: a clean `yes` carries no `fit_block.fixes`, so `handed` is empty and it returns None **by design** ("Fall through rather than invent a second wording"). `suggest_improvements` then finds a frame present and no prior rating, calls `_handle_outfit_rating`, and the prod scorer throws — `rating_handlers.py:1568` → `format_error_response("api_error")`.
+
+*So the reasoner worked, handed off deliberately, and the handoff target fell over.* This is a PROD path: a real user whose outfit reads `yes` and who asks what to change reaches the same branch.
+
+*NOT yet established:* the exception itself. Needs one repro with full logging — a transient OpenAI failure and a real scorer bug want opposite fixes, and nobody should act on this row before knowing which it is.
+
+### F-022 · The verdict never reaches the coaching prompt (`verdict_active` False on every turn)
+**Source:** board #772, first live review run · **Owner:** UNOWNED
+
+Same run, all six turns: `verdict_active: False`. On the photo turn `verdict_disposition` is `"yes"` and `verdict_frame_hash` is set, so the artifact is on state and the fork's own frame guard passed inside `_fork_improvement_answer` — but the prompt-assembly gate still reported the verdict section inactive.
+
+*Why it matters beyond one run:* `verdict_active` is the field that separates "the fork ran and coaching used it" from "the fork ran and coaching never saw it". If it is False whenever a verdict exists, every reasoned-coaching claim is unverified in the same way F-001 leaves memory unverified.
+
+*May not be a bug.* The docstring says False is correct BY DESIGN when the held read's frame differs from the live frame. Turns 3–6 carry turn 2's stale hash, so False is arguably right there — but turn 2 itself is not explained by that. Trace the gate before touching it.
+
 ### F-006 · Knowledge selector floor sits below the noise peak
 **Source:** standing debt · **Owner:** UNOWNED, gated on B1
 
@@ -98,6 +118,13 @@ On-body pool: 23 of 83 photos are women's (womens_smart 13, womens_casual 6, wom
 18,841 rows, 20 vouched brands, all three `SHOPIFY_*` flags off. Wahab found two of the three prod vars were misnamed (missing trailing D) and therefore never read by the code at all — naming fixed, flags still off.
 
 *Open question nobody has answered:* is this mirror meant to come back on, or is the Catalog MCP (`EURA_RETRIEVAL_ENGINE=hybrid`) the permanent path and this is dead weight? It has been sitting in an undecided state long enough that CC proposed building on it by mistake.
+
+### F-023 · One photo is scored twice on the improvements path
+**Source:** board #772, first live review run · **Status:** evidence for the token-reduction round
+
+On the F-021 path the photo is read by the reasoner (`run_ab` + `run_c`) AND again by the prod scorer inside `_handle_outfit_rating`. Measured on the live run: `perception` 1,583 in, **`verdict` 24,285 in**, `fit` 2,721 in — plus a second full vision call the token accounting above does not even see, because the prod scorer is not a `PhaseRun`.
+
+*This is CD's token-round hypothesis 2 ("are we paying for the same pixels more than once?") with a transcript behind it rather than a theory.* Hand it to that round rather than fixing here: the fix is a routing decision about which brain owns a clean `yes`, not a cost tweak.
 
 ### F-011 · Brand graph taste_directions mis-tagged
 **Source:** standing debt · **Owner:** UNOWNED, deferred
@@ -172,5 +199,14 @@ The outcome window expires silently after 3 turns. A suggestion the user ignored
 ---
 
 ## Recurring lesson worth not re-learning
+
+**A third door on the same failure, found 2026-08-19.** The pattern is not only fakes with wrong signatures. It is any belief about an interface that the test suite is structurally unable to falsify:
+
+1. *A fake with an imagined signature* (#767) — three mart failures.
+2. *A dark data source* (#770) — building on `local_products`, which prod does not read.
+3. *A dependency whose setup its own stub hides* (#612) — every Drive test stubs Drive, so nothing exercised the code that loads Drive's credentials; 284 tests passed and the first live run died on missing `GOOGLE_OAUTH_*`.
+4. *A fixture written to match the guess* (#613) — `token_totals` read `runs`; the field is `phase_runs`. The dry-run fake was authored to agree, so eleven tests confirmed a guess and the live run reported a confident `total=0`.
+
+The generalising fix in each case is to assert against the REAL thing — the live signature, the live config, the call ORDER, `dataclasses.fields` — never against a second artifact written by the same hand that made the assumption.
 
 CC named it itself in #767: **"I validated against interfaces I invented."** Three separate mart failures had the same root cause — a fake with an imagined signature, so every test passed. The fix that generalises is asserting the real signature against the fake's, not writing more tests against the fake. The #770 `local_products` correction is the same failure arriving through the design door rather than the test door.
