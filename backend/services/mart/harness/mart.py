@@ -4297,11 +4297,22 @@ class Mart:
         # specific labels out of "I love this", which is the conservative-extraction rule's whole
         # concern.
         hold = self.drop_sentiment == "positive"
-        # SPENT HERE, whichever way it pointed. The verdict was about the drop being replaced; once
-        # that drop is gone it has nothing left to say, and leaving it set would silently apply one
-        # "I love this" to every drop thereafter.
-        self.drop_sentiment = ""
         await self.regenerate(exclude=exclude, hold_shape=hold)
+        # SPENT AFTER THE REBUILD, NOT BEFORE — and the order is the whole mechanism, not a detail.
+        #
+        # Clearing first (my original) killed the negative lever outright: `regenerate` builds its
+        # profile from `effective_profile()`, which is where `drop_missed` is set FROM this field,
+        # so the generator was handed a cleared verdict every time and `_variety_directive` never
+        # fired. The positive lever survived only because `hold` is captured into a local above.
+        #
+        # My own test missed it by asserting on `effective_profile()` directly after the feedback
+        # turn rather than through `commit_drop` — the harness-vs-production gap this codebase has
+        # been bitten by repeatedly. `test_a_negative_actually_reaches_the_generator` now asserts on
+        # what the regen is HANDED.
+        #
+        # Left set if the rebuild raises, deliberately: the verdict is about a drop that is still
+        # on screen, so a failed rebuild should retry with it rather than swallow it.
+        self.drop_sentiment = ""
         turn = {
             "turn": self.turn,
             "kind": "drop",

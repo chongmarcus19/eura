@@ -442,3 +442,48 @@ def test_negative_excludes_the_item_and_does_not_save_it(route):
     ledger = db.writes[0]
     assert ledger["disliked_items"], "a card dislike is a terminal per-item exclude"
     assert not ledger["saved"]
+
+
+# --------------------------------------------------------------------------- #
+# 6. undo — the client contract                                                #
+#                                                                               #
+# The engine's undo is covered in test_mart_undo.py. What is only observable    #
+# HERE is the response shape the app drives its controls from.                  #
+# --------------------------------------------------------------------------- #
+
+
+def test_undo_reverses_a_like_and_says_which_way_it_went(route):
+    state = _stored_state()
+    db = _FakeDb(state)
+    mart_module = route(db)
+    pid = _first_pid(state)
+
+    _call(mart_module, signal="positive", product_id=pid)
+    db.state = db.writes[-1]  # the undo runs against the ledger the like just wrote
+
+    resp = _call(mart_module, signal="undo", product_id=pid)
+
+    assert resp["data"]["unresolved"] is False
+    assert resp["data"]["undid"] == "positive", "the client cannot tell a restored like from a lifted dislike otherwise"
+    assert resp["data"]["saved"] is False, "an undo must never re-assert the state it just removed"
+    assert resp["data"]["reply"] == "", "an undo is a toggle; Eura does not narrate a button press"
+    assert db.writes[-1]["saved"] == [], "the shelf is actually cleared"
+
+
+def test_undo_of_something_never_reacted_to_writes_nothing(route):
+    state = _stored_state()
+    db = _FakeDb(state)
+    mart_module = route(db)
+
+    resp = _call(mart_module, signal="undo", product_id=_first_pid(state))
+
+    assert resp["data"]["unresolved"] is True
+    assert db.writes == [], "nothing to undo must not write a ledger"
+
+
+def test_undo_is_an_accepted_signal_kind(route):
+    """`SIGNAL_KINDS` gates the route before the engine ever sees it — a kind the engine handles
+    but the route rejects fails with a 400 that looks like a client bug."""
+    from api.routes.mart import SIGNAL_KINDS
+
+    assert "undo" in SIGNAL_KINDS

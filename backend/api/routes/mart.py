@@ -361,7 +361,16 @@ async def post_signal(
                 ref = {"look_id": look_id}
 
             mart = mart_factory.build_mart(profile, state=locked)
-            captured["turn"] = asyncio.run(mart.apply_signal(signal, ref))
+            turn = asyncio.run(mart.apply_signal(signal, ref))
+            captured["turn"] = turn
+            # A RESOLVED REF THAT CHANGED NOTHING MUST NOT WRITE EITHER. The early return above
+            # already covers a ref that matched no card; `undo` is the first kind that can match a
+            # card and still legitimately do nothing — undoing a reaction the user never made. The
+            # engine says so with `unresolved`, and every path that sets it writes no state, so
+            # persisting here would burn a turn and append a history entry over an unchanged
+            # ledger. Same reasoning as the miss above: same answer, no turn burned.
+            if turn.get("unresolved"):
+                return None
             ledger = mart.snapshot()["ledger"]
             ledger["history"] = (ledger.get("history") or [])[-_HISTORY_CAP:]
             return ledger

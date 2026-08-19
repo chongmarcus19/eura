@@ -112,6 +112,28 @@ def test_a_negative_asks_the_generator_to_vary_the_mix():
     assert "THE LAST DROP MISSED" in _variety_directive(m.effective_profile())
 
 
+def test_a_negative_actually_reaches_the_generator():
+    """THE ONE THAT CAUGHT THE REAL BUG. The test above asserts on `effective_profile()` directly
+    after the feedback turn — which passed while the production path was dead, because
+    `commit_drop` cleared the verdict BEFORE calling `regenerate`, and `regenerate` builds its
+    profile from `effective_profile()`. The generator was handed a cleared verdict every time.
+
+    So this asserts on what the REBUILD IS HANDED, not on what the object holds beforehand. Same
+    harness-vs-production gap this codebase keeps finding."""
+    m = _mart()
+    _feedback(m, VAGUE_NEG)
+    seen = {}
+
+    async def _fake_regen(*, exclude=None, hold_shape=False):
+        seen["drop_missed"] = m.effective_profile().get("drop_missed")
+        return m.feed
+
+    m.regenerate = _fake_regen  # type: ignore[method-assign]
+    asyncio.run(m.commit_drop())
+    assert seen["drop_missed"] is True, "the generator must see the verdict during the rebuild"
+    assert m.drop_sentiment == "", "and it is spent once the rebuild is done"
+
+
 def test_a_positive_does_not_ask_for_variety():
     m = _mart()
     _feedback(m, VAGUE_POS)
@@ -184,3 +206,45 @@ def test_a_verdict_never_overrides_a_reply_that_reported_a_real_change():
 
 def test_bucket_five_survives_a_message_with_no_verdict():
     assert _feedback_reply([], [], {}, sentiment="") == "I can't handle a request like that just yet."
+
+
+# --------------------------------------------------------------------------- #
+# The blocker's CLASS, not just the blocker.                                    #
+#                                                                               #
+# `drop_sentiment` was cleared before `regenerate` read it through              #
+# `effective_profile`, so the generator was handed a cleared verdict and the    #
+# shake-up never fired. Every other channel projected the same way is exposed   #
+# to the same mistake, and none of them was asserted through a REBUILD — only   #
+# through `effective_profile()` called directly, which is what let the bug pass.#
+# --------------------------------------------------------------------------- #
+
+
+def _profile_seen_by_the_rebuild(m):
+    """What `regenerate` actually hands the generator, rather than what the object holds."""
+    seen = {}
+
+    async def _fake_regen(*, exclude=None, hold_shape=False):
+        seen["profile"] = m.effective_profile()
+        return m.feed
+
+    m.regenerate = _fake_regen  # type: ignore[method-assign]
+    asyncio.run(m.commit_drop())
+    return seen["profile"]
+
+
+def test_a_price_nudge_survives_to_the_rebuild():
+    """`price_steps` is written at feedback time and read at rebuild time, exactly like the
+    verdict was. It is not consumed, so it must still be there — pinned so a future "spend it on
+    the next drop" change cannot repeat the ordering bug in silence."""
+    m = _mart()
+    _feedback(m, json.dumps({"price_direction": [{"move": "cheaper", "category": ""}]}))
+    assert _profile_seen_by_the_rebuild(m).get("price_steps") == {"": 1}
+
+
+def test_a_live_occasion_survives_to_the_rebuild():
+    """Same shape. `_live_occasions` additionally reads `drops_shown`, which `regenerate` MUTATES
+    (`_record_drop`) — so this also pins that the record happens after the profile is built, not
+    before, which would shorten every occasion window by one drop."""
+    m = _mart()
+    _feedback(m, json.dumps({"occasions": [{"occasion": "wedding", "when": "September"}]}))
+    assert _profile_seen_by_the_rebuild(m).get("occasions") == [{"occasion": "wedding", "when": "September"}]
