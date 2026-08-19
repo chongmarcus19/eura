@@ -54,6 +54,17 @@ export async function getBookmarkIds(): Promise<string[]> {
 export type MartSignal = "positive" | "negative" | "interest";
 
 /**
+ * Take back a reaction on a card.
+ *
+ * We do NOT say which reaction to reverse — the server reverses whichever the item currently
+ * carries. Our view of that can be stale (another device, an older drop), and guessing wrong
+ * would ask it to undo something that never happened.
+ */
+export async function undoSignal(productId: string): Promise<MartSignalResponse> {
+  return http.post<MartSignalResponse>("/mart/signal", { product_id: productId, signal: "undo" });
+}
+
+/**
  * Record a taste signal on a card — the shaping loop's entry point.
  *
  * FIRE AND FORGET, DELIBERATELY. The route is dark behind a backend flag and answers 404 while
@@ -131,6 +142,7 @@ export const martService = {
   sendSignal,
   recordSignal,
   sendFeedback,
+  undoSignal,
   prefetchFeed,
   resetPrefetch,
 };

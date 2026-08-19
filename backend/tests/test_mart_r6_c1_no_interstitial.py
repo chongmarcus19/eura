@@ -62,7 +62,12 @@ def test_google_shopping_urls_are_interstitials(product):
     "product",
     [
         {"url": "https://thursdayboots.com/products/mens-premier-low-top-sneaker-tobacco"},
-        {"retailer_url": "https://us.sunspel.com/cart/45321383739550:1"},  # Catalog checkout
+        # A Catalog checkout permalink. NOT an interstitial — which is all this predicate asks.
+        # It is separately a BAD buy destination (it opens the cart), and that is now prevented
+        # at `catalog_mapper.to_feed_dict` and backstopped in `app_feed._buy_url`. Kept here so
+        # the two concerns stay visibly distinct: killing interstitials is not the same job as
+        # killing cart links, and neither predicate should grow into the other.
+        {"retailer_url": "https://us.sunspel.com/cart/45321383739550:1"},
         {"url": "https://notgoogle.com/x"},  # a host merely ENDING in the string is not a match
         {},
         {"url": ""},

@@ -108,7 +108,13 @@ def to_feed_dict(
     seller_url = str(seller.get("url") or "").strip()
     checkout_url = str(variant.get("checkout_url") or "").strip()
     # The variant's own url is the product page; the checkout url goes straight to cart.
-    product_url = str(variant.get("url") or "").strip() or seller_url
+    #
+    # KEPT AS ITS OWN LOCAL, and that is the whole fix. `product_url` below collapses the
+    # variant url into a fallback that ends at the seller HOMEPAGE, so once collapsed there is
+    # no way to ask "did this variant have a real product page?" — which is exactly the question
+    # `retailer_url` has to answer.
+    variant_url = str(variant.get("url") or "").strip()
+    product_url = variant_url or seller_url
     if not product_url and not checkout_url:
         return None
 
@@ -146,9 +152,24 @@ def to_feed_dict(
             # no-ops on this row — which is the entire SerpAPI call saving, since that pass
             # costs one call per surfaced item.
             "immersive_token": "",
-            # checkout_url IS the destination, so it is final at emit rather than resolved by
-            # a later enrichment call. 100% present across the coverage sweep.
-            "retailer_url": checkout_url or product_url,
+            # THE BUY DESTINATION, final at emit rather than resolved by a later enrichment
+            # call (there is no immersive token on this row to resolve with).
+            #
+            # THE VARIANT URL LEADS, and it took a user-visible bug to get here. This read
+            # `checkout_url or product_url`, and Shopify's `checkout_url` is a CART PERMALINK
+            # (`https://us.sunspel.com/cart/45672032862260:1?_gsid=...`) — it adds the variant to
+            # the cart and lands the user ON THE CART PAGE. `app_feed` maps the card's buy link
+            # from `retailer_url`, so every Catalog card in the drop opened a cart. The variant's
+            # own url is the product page with the variant PRE-SELECTED and carries the same
+            # `_gsid`, so it is strictly better on every axis.
+            #
+            # THREE TIERS, NOT A SWAP. `product_url` is already `variant_url or seller_url`, and
+            # `seller_url` is the brand HOMEPAGE — so the tempting one-line reorder
+            # (`product_url or checkout_url`) sends any row lacking a variant url to a homepage,
+            # which is WORSE than the cart it was fixing. checkout_url has to sit in the middle.
+            # `test_unparseable_title_still_maps` is exactly that row and asserts only that the
+            # row exists, so it would have passed the wrong version in silence.
+            "retailer_url": variant_url or checkout_url or product_url,
             "seller_domain": _public_host(seller_url) or _public_host(product_url),
             "need_category": need_category,
             # R5 Pass E (board id 74) — see `blank_product`. The gated/ungated discriminator

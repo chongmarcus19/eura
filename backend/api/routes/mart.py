@@ -124,7 +124,13 @@ async def get_feed(
             mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
             await mart.ensure_feed()
             logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop=True")
-            return {"success": True, "data": build_app_feed_response(mart.feed, closet_size=closet_size)}
+            # `reactions` rides the stored drop only — the building / failed branches have no Mart
+            # and therefore no reaction state to report. It is what lets the client's card lock
+            # survive a restart; without it every card re-opens for a second, double-counting tap.
+            return {
+                "success": True,
+                "data": build_app_feed_response(mart.feed, closet_size=closet_size, reactions=mart.reactions()),
+            }
 
         # A prior background build failed. Do not let an automatic four-second poll start the
         # whole build again. An explicit UI retry clears the latch and permits exactly one new
@@ -188,7 +194,10 @@ async def get_feed(
 # 3. SIGNALS ACCUMULATE, THEY DO NOT REGEN (CD #207 P0-B). `regen_now` is left at its default
 #    False, so state lands immediately and the rebuild waits for the drop. The engine's own default
 #    governs; this route asserts nothing about cadence.
-SIGNAL_KINDS = ("positive", "negative", "interest")
+# `undo` (board id 5(c)/20) reverses whichever explicit reaction the item currently carries —
+# the client sends the same `product_id` and does not say which, because the ledger already
+# knows and the client's view of it can be stale.
+SIGNAL_KINDS = ("positive", "negative", "interest", "undo")
 
 # `history` grows one entry per turn and is serialized into the ledger — in the harness it lives in
 # a process dict and dies with it, but here it is one JSONB column that only ever grows. Capped at
@@ -251,7 +260,12 @@ def _signal_response(turn: dict[str, Any] | None) -> dict[str, Any]:
         "reply": turn.get("reply") or "",
         "unresolved": unresolved,
         "ambiguous": bool(turn.get("ambiguous")),
+        # An undo is never a save, whichever reaction it reversed — the client drives its heart
+        # icon off this, and an undo that answered `saved: true` would restore the very state the
+        # user just asked to remove.
         "saved": turn.get("kind") == "positive" and not unresolved,
+        # Present-only: which reaction was reversed, so the client can clear the right control.
+        **({"undid": turn["undid"]} if turn.get("undid") else {}),
         "turn": turn.get("turn", 0),
     }
 
@@ -347,7 +361,16 @@ async def post_signal(
                 ref = {"look_id": look_id}
 
             mart = mart_factory.build_mart(profile, state=locked)
-            captured["turn"] = asyncio.run(mart.apply_signal(signal, ref))
+            turn = asyncio.run(mart.apply_signal(signal, ref))
+            captured["turn"] = turn
+            # A RESOLVED REF THAT CHANGED NOTHING MUST NOT WRITE EITHER. The early return above
+            # already covers a ref that matched no card; `undo` is the first kind that can match a
+            # card and still legitimately do nothing — undoing a reaction the user never made. The
+            # engine says so with `unresolved`, and every path that sets it writes no state, so
+            # persisting here would burn a turn and append a history entry over an unchanged
+            # ledger. Same reasoning as the miss above: same answer, no turn burned.
+            if turn.get("unresolved"):
+                return None
             ledger = mart.snapshot()["ledger"]
             ledger["history"] = (ledger.get("history") or [])[-_HISTORY_CAP:]
             return ledger
@@ -455,7 +478,12 @@ async def post_feedback(
         probe = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
 
         # --- the LLM half, outside the lock ---------------------------------
-        from services.mart.harness.mart import _default_completer, classify_feedback
+        from services.mart.harness.mart import (
+            _default_completer,
+            acknowledge,
+            classify_feedback,
+            feedback_is_unactionable,
+        )
 
         captured_raw: dict[str, str] = {}
 
@@ -464,7 +492,7 @@ async def post_feedback(
             captured_raw["raw"] = out
             return out
 
-        await classify_feedback(message, feed=probe.feed, completer=_capture)
+        parsed = await classify_feedback(message, feed=probe.feed, completer=_capture)
         if "raw" not in captured_raw:
             # The model was unreachable. `classify_feedback` would degrade to an empty Feedback (a
             # no-op turn), but recording a turn that changed nothing reads to the user like their
@@ -484,6 +512,27 @@ async def post_feedback(
         async def _replay(prompt: str) -> str:
             return captured_raw["raw"]
 
+        # Board id 20 — the acknowledgment, and it is made HERE for a structural reason rather
+        # than a stylistic one: `_mutate` below runs inside `apply_mart_state`'s row lock, whose
+        # contract forbids I/O, so a second model call cannot live in the engine. Both calls sit
+        # outside the lock, exactly as the classify call already did.
+        #
+        # ONLY WHEN NOTHING LANDED. `feedback_is_unactionable` is pure — it asks the graph and the
+        # router, never the ledger — which is what lets the decision be made out here and still
+        # agree with the reply the engine independently produces inside.
+        #
+        # A FAILURE COSTS NOTHING. `acknowledge` answers "" on an unreachable model, an empty
+        # response or an over-long one, and "" means the engine keeps its ratified copy. So the
+        # worst case of this whole feature is today's behaviour, one extra call later.
+        # A SENTIMENT PRE-EMPTS THE NUDGE, and skips its model call entirely. "not my style" is
+        # unactionable AND plainly negative: the engine will answer "Got it, I'll switch things
+        # up" and actually shake up the next drop, so nudging them to be more specific would be
+        # asking for something we no longer need — and would be the second of two replies
+        # competing for one turn.
+        ack = ""
+        if feedback_is_unactionable(parsed) and not parsed.sentiment:
+            ack = await acknowledge(message)
+
         profile = probe.profile
         captured: dict[str, Any] = {}
 
@@ -491,7 +540,7 @@ async def post_feedback(
             if not (isinstance(locked, dict) and locked.get("feed")):
                 return None
             mart = mart_factory.build_mart(profile, state=locked, feedback_completer=_replay)
-            captured["turn"] = asyncio.run(mart.apply_feedback(message, regen_now=False))
+            captured["turn"] = asyncio.run(mart.apply_feedback(message, regen_now=False, ack=ack))
             ledger = _capped_ledger(mart)
             captured["dirty"] = bool(ledger.get("dirty"))
             return ledger

@@ -101,6 +101,28 @@ export interface MartFeedResponse {
     origins?: Record<string, number>;
     thin?: boolean | null;
   };
+  /**
+   * Which cards this user has ALREADY reacted to, keyed by the same `product_id` each card
+   * carries (and the same one we post back to /mart/signal) — so this is a direct lookup, never
+   * a normalized match.
+   *
+   * It exists because our card lock used to live only in React state: an app restart re-opened
+   * every card, and a second tap wrote a SECOND weight into the taste ledger. The server is the
+   * only place that knows, so it tells us.
+   *
+   * A disliked LOOK is not reported — the engine records nothing that identifies the look on
+   * that path. Looks that were LIKED are, under their `look:<id>` id.
+   */
+  reactions?: Record<string, "positive" | "negative">;
+  /**
+   * One casual line from Eura about THIS drop — "grabbed you some fall layers and a couple
+   * boots, keeping it under $150". Written by need-gen in the same call that plans the needs,
+   * so it costs no extra model call.
+   *
+   * It is what makes the feedback box usable: the user cannot correct a drop whose reasoning
+   * they cannot see. Empty string (never absent) on a legacy drop — render nothing.
+   */
+  drop_summary?: string;
 }
 
 // ============================================
@@ -113,6 +135,8 @@ export interface MartSignalResponse {
   ambiguous: boolean;
   saved: boolean;
   turn: number;
+  /** Which reaction an `undo` reversed, so we clear the right control. Absent on other signals. */
+  undid?: "positive" | "negative";
 }
 
 export interface MartFeedbackResponse {

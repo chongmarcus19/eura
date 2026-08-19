@@ -23,6 +23,8 @@ so tests run offline with a fake — same pattern as brand_graph_research.py.
 
 from __future__ import annotations
 
+import contextlib
+import json
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -834,6 +836,28 @@ def _focus_directive(profile: dict[str, Any]) -> tuple[str, str]:
 _ADJACENCY_MAX_BRANDS = 6
 
 
+def _price_steps(profile: dict[str, Any], category: str) -> int:
+    """Accumulated price direction for one category — positive meaning cheaper.
+
+    PER-CATEGORY THEN GLOBAL, the same precedence `_user_ceiling` uses and for the same reason:
+    "these boots are too pricey" is a later, more specific thought than "too expensive", and the
+    ceiling architecture has resolved per-category since #66. They do not sum — a user who said
+    both gets the specific one for that category, not the two added together, because adding them
+    would make a general grumble compound silently inside every category he ever named."""
+    steps = profile.get("price_steps") or {}
+    if not isinstance(steps, dict):
+        return 0
+    for key in (str(category or "").strip().lower(), ""):
+        v = steps.get(key)
+        if v is None or isinstance(v, bool):
+            continue
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
 def _user_ceiling(profile: dict[str, Any], category: str) -> float | None:
     """The user's stated ceiling for one category — R5 Pass F (F2), Problem 21.
 
@@ -888,6 +912,80 @@ def _adjacency_directive(profile: dict[str, Any]) -> str:
     )
 
 
+# How many events to name at once. Past this the drop stops being a drop and becomes an errand
+# list, and the per-category cap means it could not serve them all anyway.
+_OCCASION_MAX = 2
+
+
+def _occasion_directive(profile: dict[str, Any]) -> str:
+    """The EVENT line — board id 5/18, the last of the measured bucket-five classes.
+
+    OBSERVED and quoted in `_feedback_reply`'s bucket-five comment: "I've got a wedding in
+    September, show me things for that" produced an empty toward, no mechanism existed to carry it,
+    the feed was unchanged in register, and the drop that followed contained a flannel plaid shirt,
+    a wax bucket hat and two blank crewnecks. Nothing was wrong with any step; there was no step.
+
+    ONE OR TWO SLOTS, NOT THE DROP. An occasion is a reason to propose something specific, not a
+    reason to abandon the rest of a curated feed — the user still wants his drop, with a wedding
+    answer in it. This says so explicitly, because a model handed an event will happily theme
+    everything around it.
+
+    NEVER A TASTE. The line names the event and asks for pieces for it; it does not say he LIKES
+    the event's register. CLAUDE.md's conservative-extraction rule is the whole reason this channel
+    exists separately from `toward` — a man buying one suit for one wedding has not become a suit
+    person, and the ledger must not learn that he has.
+
+    ABSENT-KEY, so a profile with no occasion produces a byte-identical prompt —
+    `build_generation_prompt` is documented AND tested as a cache key.
+    """
+    live = [o for o in (profile.get("occasions") or []) if isinstance(o, dict) and str(o.get("occasion") or "").strip()]
+    if not live:
+        return ""
+    named = "; ".join(
+        f"{str(o['occasion']).strip()}"
+        + (f" ({str(o.get('when')).strip()})" if str(o.get("when") or "").strip() else "")
+        for o in live[:_OCCASION_MAX]
+    )
+    return (
+        f"- HE HAS SOMETHING COMING UP: {named}. Use ONE or TWO of the slots below for pieces that "
+        f"would genuinely work for that, and leave the rest as his ordinary drop — he still wants "
+        f"the usual. Read the occasion for its FORMALITY and its SETTING (a wedding is not a job "
+        f"interview; a trip needs things that pack and layer), and stay inside his taste while you "
+        f"do it. This is an EVENT, not a preference: do not treat it as a lasting direction, and do "
+        f"not theme the whole drop around it.\n"
+    )
+
+
+def _variety_directive(profile: dict[str, Any]) -> str:
+    """The SHAKE-UP line — board id 23/26, the vague-negative lever.
+
+    Set when the user said the last drop was wrong and named nothing: "not my style", "meh",
+    "these just feel off". There is nothing in that to steer BY, so the only honest response is to
+    stop repeating the same reading of them.
+
+    NOT A TASTE SIGNAL, and it must never become one. It says the last attempt missed; it does not
+    say what would land, because the user did not. Anything more would be reverse-engineering
+    preferences out of a shrug — exactly what CD ruled out.
+
+    WHY THIS EXISTS AT ALL, given `commit_drop` already regenerates without holding the shape: a
+    free regen re-plans the same slots against the same taste line and reliably produces a
+    near-identical register. The no-repeat window changes the PRODUCTS; nothing was changing the
+    READING. This is the part that does.
+
+    ABSENT-KEY, so a profile with no verdict produces a byte-identical prompt — this function's
+    caller is documented AND tested as a cache key.
+    """
+    if not profile.get("drop_missed"):
+        return ""
+    return (
+        "- THE LAST DROP MISSED. He told us so and did NOT say why, so do not guess at a reason "
+        "and do not treat this as a taste direction. Vary the mix instead: reach for different "
+        "categories than the obvious ones for his lane, and vary the register within his taste "
+        "rather than proposing the same reading of it again. Stay inside what he likes; change "
+        "what you reach for inside it.\n"
+    )
+
+
 def build_generation_prompt(
     profile: dict[str, Any],
     *,
@@ -924,6 +1022,8 @@ def build_generation_prompt(
     season_line = _season_guidance(profile)
     focus_line, mix_lead = _focus_directive(profile)  # L1/L2: '' + original mix when not narrowing
     adjacency_line = _adjacency_directive(profile)
+    occasion_line = _occasion_directive(profile)
+    variety_line = _variety_directive(profile)
     # CD Pass B: at cold tier the closet is too thin to assert absence, so frame the diverse
     # spread as affinity (never "you're missing X"). Keeps the LLM-written rationale coherent
     # with the deterministic gap->affinity relabel in generate_needs. '' when warm -> the
@@ -953,6 +1053,8 @@ def build_generation_prompt(
         f"- AVOID (his dislikes — never surface these or anything close): {avoid_str}\n"
         f"- Already owns: {owns_str}\n"
         f"{adjacency_line}"
+        f"{occasion_line}"
+        f"{variety_line}"
         f"{focus_line}"
         f"{color_line}"
         f"{season_line}"
@@ -968,9 +1070,43 @@ def build_generation_prompt(
         f"garment + material/style, e.g. 'waxed cotton field jacket' not 'a jacket'). "
         f"{_GENDER_POSSESSIVE[gender]} items only. "
         f"Do NOT include price or budget — that's handled separately.\n\n"
-        f"Respond ONLY with a JSON array of {n} objects:\n"
-        f'[{{"category": "outerwear", "query": "waxed cotton field jacket", "intent": "vouched", '
-        f'"origin": "gap", "rationale": "one sentence in your voice on why him, why now"}}]\n'
+        # ALWAYS SECOND PERSON. Board id 14. `rationale` is USER-FACING copy — `app_feed`
+        # serializes it and the detail modal renders it — and it was flipping between addressing
+        # him and describing him, sometimes inside one drop: "your black leather sneakers handle
+        # the casual lane" next to "he already gravitates toward waxed cotton" and "belongs in his
+        # rotation". The prompt invited it by describing the user in third person throughout and
+        # then asking for a sentence "in your voice", so the model wrote ABOUT him about half the
+        # time — to a reader who IS him.
+        #
+        # Constrains the OUTPUT only. The prompt's own address ("You are Eura", "you know this
+        # about him") is left alone: "you" there means the model, and rewriting it would collide
+        # with the role framing for no gain.
+        f"VOICE — APPLIES TO EVERY `rationale` AND TO `drop_summary`:\n"
+        f"- ALWAYS address him directly as 'you' / 'your'. NEVER write 'he', 'him', or 'his' — he "
+        f'is the one reading this. "your APC denim", never "his APC denim".\n'
+        f"- Talk like a friend who knows his taste, not like a stylist presenting a curation. No "
+        f"performance, no 'curated', no 'aesthetic profile', no 'pieces that complement'.\n\n"
+        f"Also write ONE `drop_summary`: a single sentence, to him, about what you picked this "
+        f"time and roughly why. Specific enough that he could push back on it (\"actually I don't "
+        f'like earth tones", "my budget is lower") — so name the actual things and any budget you '
+        f"stuck to.\n"
+        f"WRITE LIKE A NORMAL PERSON TEXTING, NOT LIKE A BRAND. No stylised quips, no clipped "
+        f'fragments for effect, no "X, not Y" constructions, no em-dash flourishes for their own '
+        f"sake. If a phrase sounds like an ad line or a tagline, rewrite it plainer. Start with a "
+        f"capital letter and write it as a proper sentence. No greeting.\n"
+        f'GOOD: "Grabbed you some fall layers and a couple of boots, keeping it under $150."\n'
+        f'GOOD: "Mostly workwear this time, plus a jacket for that trip you mentioned."\n'
+        f'GOOD: "Stuck close to your usual this time, nothing too formal."\n'
+        f'BAD:  "Curated a selection aligned with your aesthetic profile."\n'
+        f'BAD:  "Nothing loud, nothing fast."  (a tagline, not a sentence)\n'
+        f'BAD:  "Quiet pieces. Considered shapes."  (clipped fragments for effect)\n'
+        f'BAD:  "waxed cotton field jacket, selvedge denim, shetland crew"  (a query dump)\n\n'
+        f"Respond ONLY with a JSON object:\n"
+        f'{{"drop_summary": "one casual line to him about this drop", "needs": [\n'
+        f'  {{"category": "outerwear", "query": "waxed cotton field jacket", "intent": "vouched", '
+        f'"origin": "gap", "rationale": "one sentence, to him, on why this and why now"}}\n'
+        f"]}}\n"
+        f"`needs` has exactly {n} objects. "
         f"category: one of {'/'.join(pool)} (denim jorts count as shorts). "
         f'intent: "vouched" (you recommend the kind of thing) or "open" '
         f"(a specific named product)."
@@ -1203,6 +1339,55 @@ def _record_adjacency_resolution(profile: dict[str, Any], trace: dict[str, Any] 
     }
 
 
+def _parse_needs_payload(raw: str) -> tuple[str, list[dict[str, Any]]]:
+    """Model text -> (drop_summary, need objects). Never raises.
+
+    TOLERATES BOTH SHAPES, and that is the whole design. The prompt now asks for
+    `{"drop_summary": ..., "needs": [...]}`, but a model that returns the older bare ARRAY must
+    still produce a full drop — it just produces one without a summary. THE SUMMARY MUST NEVER BE
+    ABLE TO COST THE DROP: the drop is the product and the summary is a sentence about it, so
+    every failure here degrades to `("", needs)` rather than to `("", [])`.
+
+    `parse_json_array` cannot be used for the object shape and must not be reached with it:
+    handed `{"drop_summary": ..., "needs": [...]}` it falls through to `[data]` and returns the
+    WRAPPER as a single need — a drop of one nonsense row that looks like a model failure. It is
+    still the salvage path for anything neither shape parses, where its regex recovers an array
+    out of surrounding prose.
+    """
+    text = raw.strip()
+    if text.startswith("```"):  # fenced — strip the fence before the shape test
+        text = re.sub(r"^```[a-z]*\n?|\n?```$", "", text).strip()
+    # A SENTINEL, NOT None. `json.loads("null")` returns None, which would be indistinguishable
+    # from "nothing parsed" — and the two want opposite handling: valid-but-useless returns empty,
+    # unparseable goes to the regex salvage. Conflating them sent "null" into `parse_json_array`,
+    # which iterates its parse result and raised TypeError.
+    unparsed = object()
+    data: Any = unparsed
+    with contextlib.suppress(json.JSONDecodeError, TypeError):
+        data = json.loads(text)
+    if isinstance(data, dict) and isinstance(data.get("needs"), list):
+        summary = str(data.get("drop_summary") or "").strip()
+        return summary, [d for d in data["needs"] if isinstance(d, dict)]
+    if isinstance(data, list):
+        return "", [d for d in data if isinstance(d, dict)]
+    if data is not unparsed:
+        # WELL-FORMED JSON OF THE WRONG SHAPE — `{}`, `null`, `{"needs": "not a list"}`. There is
+        # nothing here to salvage, and handing it on is worse than returning empty: `parse_json_array`
+        # answers a dict with `[data]` (the wrapper as a single nonsense need) and raises TypeError
+        # outright on `null`, because its own contract assumes text it had to dig an array out of.
+        return "", []
+    # Nothing parsed at all -> the regex salvage, which is what that helper is FOR: recovering an
+    # array from a model that wrapped it in prose.
+    return "", parse_json_array(raw)
+
+
+# A drop summary is one sentence. A model that ignores that and returns a paragraph is not worth
+# rendering at the top of the feed, and a truncated one reads worse than none — so an over-long
+# summary is DROPPED rather than cut. Generous enough that every GOOD example in the prompt (the
+# longest is 62 chars) clears it several times over.
+_DROP_SUMMARY_MAX = 240
+
+
 async def generate_needs(
     profile: dict[str, Any],
     *,
@@ -1229,7 +1414,19 @@ async def generate_needs(
     raw = await fn(
         build_generation_prompt(profile, n=n, knowledge_rules=knowledge_rules, hold_categories=hold_categories)
     )
-    objs = parse_json_array(raw)
+    drop_summary, objs = _parse_needs_payload(raw)
+    # PRESENT-ONLY on the trace, following `taste_resolution` / `adjacency_resolution`: a run that
+    # produced no usable summary writes nothing, so the blend dict — which IS `Mart.feed`, and is
+    # persisted whole into `users.mart_state` — stays byte-identical for every caller that never
+    # gets one (persona runs, eval fixtures, an older model returning a bare array).
+    # LENGTH FIRST, THEN THE TRACE. Written the other way round, a caller that passes no trace at
+    # all (the harness fixtures, and every test that only wants the needs) took the warning branch
+    # and logged a perfectly good 23-character summary as "dropped" for being too long. The two
+    # conditions are unrelated and reading them as one made the log lie about which happened.
+    if drop_summary and len(drop_summary) > _DROP_SUMMARY_MAX:
+        logger.warning("mart: drop_summary was %d chars (max %d) — dropped", len(drop_summary), _DROP_SUMMARY_MAX)
+    elif trace is not None and drop_summary:
+        trace["drop_summary"] = drop_summary
 
     g = graph if graph is not None else _safe_graph()
     gender = _gender_of(profile)
@@ -1281,6 +1478,23 @@ async def generate_needs(
             # The report has to be able to say a HUMAN set this, distinctly from the graph-derived
             # bands. `resolve_budget_ceiling_with_source` labels the rung it used, and none of its
             # rungs mean "the user said so" — `explicit` means a per-query budget on the spec.
+            nd.constraints["budget_ceiling_source"] = "user_stated"
+        # Board id 11/16 — the UNNUMBERED nudge ("too expensive"), applied last.
+        #
+        # AFTER the min() above, not before, so "too expensive" always actually tightens. Applied
+        # before it, a user who had already said "nothing over $80" would get no movement at all
+        # whenever the graph band was the looser of the two — which is the exact person most likely
+        # to say it again.
+        #
+        # RAISING NEVER CROSSES A STATED CEILING. "Show me nicer stuff" is a real request and may
+        # lift a graph band, but a number the user gave is their word and stays the hard cap; only
+        # another number may move it.
+        steps = _price_steps(profile, nd.category)
+        if cap and steps:
+            from services.mart.harness.mart import _stepped_ceiling
+
+            stepped = _stepped_ceiling(cap, steps)
+            cap = min(stepped, user_cap) if (steps < 0 and user_cap is not None) else stepped
             nd.constraints["budget_ceiling_source"] = "user_stated"
         if cap:
             nd.constraints["budget_max"] = int(cap)

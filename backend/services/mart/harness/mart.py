@@ -62,7 +62,8 @@ logger = logging.getLogger(__name__)
 
 Completer = Callable[[str], Awaitable[str]]
 
-SIGNALS = ("positive", "negative", "interest")
+# `undo` is a signal in the same sense the others are: it is something the user did to a card.
+SIGNALS = ("positive", "negative", "interest", "undo")
 
 # Conservative nudge: a broad `away` term (typed feedback "less streetwear") must be seen
 # this many times before it promotes from a soft "less X" lean to a hard avoid (CD #195:
@@ -258,6 +259,26 @@ class Feedback:
     # channel is purely extra. Empty when the magnitude classifier is off, and `apply_feedback`
     # then falls back to the soft tier for every term.
     weights: dict[str, float] = field(default_factory=dict)
+    # M1 (board id 5 decision (a), option B) — terms that POINTED at something in the drop
+    # ("this brand", "the first one") instead of naming a taste. `[{"term": ..., "kind": ...}]`.
+    #
+    # ITS OWN BUCKET, for the same reason `adjacent` has one: a reference is a QUESTION, not a
+    # preference. It must never reach `toward`/`away` — that is board #6 P1, where a raw card
+    # string became a taste direction the generator was asked to steer by — and it must not be
+    # silently deleted either, which is what produced the dead-end reply this closes.
+    references: list[dict[str, str]] = field(default_factory=list)
+    # Board id 11/16 — a price nudge with NO NUMBER ("too expensive"). Separate from `budget`,
+    # which is strictly numeric ceilings; see `_as_price_direction`.
+    price_direction: list[dict[str, str]] = field(default_factory=list)
+    # Board id 5 / 18 — a dated EVENT the drop should serve ("a wedding in September"). Its own
+    # bucket for the same reason as `adjacent` and `budget`: it is a CONSTRAINT on what to propose,
+    # not a taste. CLAUDE.md is explicit that Taste Ledger extraction never infers preference from
+    # an occasion request — a man buying a suit for one wedding has not become a suit person.
+    occasions: list[dict[str, str]] = field(default_factory=list)
+    # Board id 23/26 — how the message FELT, when it named nothing. "not my style", "meh", "these
+    # just feel off" are all clearly negative and carry no term at all; before this the classifier
+    # had no way to say so, because every other field needs something to point at.
+    sentiment: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -338,7 +359,8 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         f"{ctx}\n"
         "Return ONLY a JSON object. Every entry in `toward` and `away` is "
         '{"term": "...", "strength": "..."}:\n'
-        '{"toward": [], "away": [], "target_negative": [], "adjacent_to": [], "budget": []}\n\n'
+        '{"toward": [], "away": [], "target_negative": [], "adjacent_to": [], "budget": [], '
+        '"price_direction": [], "occasions": [], "sentiment": "positive"|"negative"|"neutral"}\n\n'
         "DECIDE IN THREE STEPS, IN THIS ORDER.\n\n"
         "STEP 0 — SEPARATE THE TARGET FROM THE REASON. Most feedback names a TARGET and gives a "
         "REASON for it. ONLY THE TARGET BECOMES A TERM. A reason never becomes a term of its own, "
@@ -389,8 +411,33 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         '    "keep shoes under 200" -> {"ceiling": 200, "category": "shoes"}\n'
         "  A ceiling is NOT a rejection. Do NOT also put the price phrase in `away` or "
         "`target_negative` — those hold taste, not numbers.\n"
-        '  Only emit this when the user states an actual NUMBER. "nothing too expensive" has no '
-        "number, so it is not a budget — leave it out entirely.\n\n"
+        "  Only emit this when the user states an actual NUMBER. No number -> `price_direction`.\n"
+        "- price_direction: the user says the prices are wrong but gives NO number. Entries are "
+        '{"move": "cheaper"|"pricier", "category": "<category or empty>"}.\n'
+        '    "too expensive" / "these are pricey" -> {"move": "cheaper", "category": ""}\n'
+        '    "these shoes are too expensive" -> {"move": "cheaper", "category": "shoes"}\n'
+        '    "show me nicer stuff" / "these look cheap" -> {"move": "pricier", "category": ""}\n'
+        "  A price complaint is NOT a taste rejection. Do NOT also put it in `away` — the user is "
+        "not rejecting the GARMENT, they are objecting to what it costs.\n"
+        "  If they gave a number, it is a `budget` ceiling and does NOT also go here.\n"
+        "- occasions: a specific EVENT or TRIP they need clothes for. Entries are "
+        '{"occasion": "<the event>", "when": "<their words for when, or empty>"}.\n'
+        '    "I have a wedding coming up" -> {"occasion": "wedding", "when": ""}\n'
+        '    "I\'ve got a wedding in September" -> {"occasion": "wedding", "when": "September"}\n'
+        '    "going to Italy next month" -> {"occasion": "trip to Italy", "when": "next month"}\n'
+        '    "need something for a job interview" -> {"occasion": "job interview", "when": ""}\n'
+        "  AN OCCASION IS NOT A TASTE. Do NOT also put it in `toward` — needing a suit for one "
+        "wedding does not mean he wants more suits in general. Emit the EVENT only, never the "
+        "garment he might need for it: that is our job, not his.\n"
+        '  A vague mood is not an occasion. "something for the weekend" is not an event.\n'
+        '- sentiment: how the message FEELS overall — "positive", "negative" or "neutral". '
+        "Judge the whole message, not the terms.\n"
+        '    "not my style" / "meh" / "these all feel off" -> "negative"\n'
+        '    "I love this" / "these are great" -> "positive"\n'
+        '    "nothing over $100" / "more streetwear" -> "neutral" (a direction, not a verdict)\n'
+        "  ALWAYS set this, even when every other field is empty — a message that names nothing "
+        "can still be plainly happy or plainly unhappy, and that is the whole point of the "
+        "field.\n\n"
         "STEP 2 — HOW HARD THEY SAID IT. Three values:\n"
         '- "soft": hedged, comparative or mild. "isn\'t really my thing", "not my favorite", '
         '"a bit too loud", "a little less", "maybe slightly fewer", "I\'m not sure about".\n'
@@ -452,6 +499,22 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         "'nothing over 100 dollars please' -> "
         'budget=[{"ceiling":100,"category":""}]   '
         "(a NUMBER, not a rejection — nothing goes in `away`)\n"
+        "'too expensive' -> "
+        'price_direction=[{"move":"cheaper","category":""}]   '
+        "(no number, so not a budget — and NOT a taste rejection either)\n"
+        "'these boots are way too pricey' -> "
+        'price_direction=[{"move":"cheaper","category":"boots"}]   '
+        "(nothing goes in `away` — they object to the price, not to boots)\n"
+        "'these all look kind of cheap, show me nicer' -> "
+        'price_direction=[{"move":"pricier","category":""}]\n'
+        "'I have a wedding coming up' -> "
+        'occasions=[{"occasion":"wedding","when":""}]   '
+        "(nothing in `toward` — he has not become a suit person)\n"
+        "'I've got a wedding in September, show me things for that' -> "
+        'occasions=[{"occasion":"wedding","when":"September"}]   '
+        "(`things` is filler, not a term)\n"
+        "'heading to Italy in the spring' -> "
+        'occasions=[{"occasion":"trip to Italy","when":"spring"}]\n'
         "'I'd spend more on boots than tees' -> "
         "budget=[]   (no number stated)\n\n"
         f'Message: "{message}"'
@@ -580,6 +643,167 @@ def _as_budget(v: Any) -> list[dict[str, Any]]:
             continue
         seen.add(category)
         out.append({"ceiling": ceiling, "category": category})
+    return out
+
+
+# HOW LONG AN OCCASION LIVES, COUNTED IN DROPS — not in days.
+#
+# THE RULING I OWE CD (board id 4 / 18). An occasion is the first thing this ledger has held that
+# genuinely EXPIRES: a September wedding is not a weak preference in October, it is over, and
+# `decay_score` is the wrong shape for it — decay fades a signal towards irrelevance, while an
+# event stops mattering on a date whether or not it faded.
+#
+# THE OBVIOUS ANSWER IS A DATE, AND I AM NOT TAKING IT. Read-time expiry against a wall clock makes
+# feed output a function of when it was executed, which is exactly what `_decay_disabled` exists to
+# suppress ("validation is 5-runs-averaged... unreproducible") and why board id 1 §9 rules a wall
+# clock out of this harness. Taking it would mean a SECOND env flag suppressing a SECOND clock, and
+# `adjacency_asks` and `budget_ceilings` already carry open persistence rulings — a third would be
+# worse than the problem.
+#
+# SO: THE DROP IS THE UNIT. It is the mart's own cadence, it is already persisted (`drops_shown`),
+# it needs no clock, and it is how the user actually experiences this — "you kept showing me
+# wedding stuff" is counted in drops, not in days. Four is the weekly-drop model's month.
+#
+# THE STATED DATE IS NOT DISCARDED, it is just not the expiry mechanism. "September" rides along as
+# TEXT on the occasion record and reaches the generation prompt, so the search is shaped by it
+# ("wedding in September" proposes differently from "wedding next week") while the LIFETIME stays
+# reproducible. What the date is FOR and what governs expiry are two questions, and conflating them
+# is what forced the wall clock in the first place.
+_OCCASION_WINDOW_DROPS = 4
+
+
+_SENTIMENTS: frozenset[str] = frozenset({"positive", "negative", "neutral"})
+
+
+def _as_sentiment(v: Any) -> str:
+    """Parse `sentiment` into "positive" / "negative" / "" (neutral or unreadable).
+
+    NEUTRAL AND UNREADABLE COLLAPSE TO THE SAME EMPTY STRING on purpose. Both mean "do nothing on
+    this axis", and keeping them apart would invite a caller to treat a model that omitted the
+    field as a deliberate neutral judgement, which it is not."""
+    out = str(v or "").strip().lower()
+    return out if out in _SENTIMENTS and out != "neutral" else ""
+
+
+def _as_occasions(v: Any) -> list[dict[str, str]]:
+    """Parse `occasions` into `[{"occasion": str, "when": str}]`.
+
+    `occasion` is required and `when` is optional — "I have a wedding coming up" is a complete,
+    actionable statement and must not be dropped for lacking a date. `when` is free TEXT, never
+    parsed into one: we do not need to know which September, only to say it back to the generator.
+    """
+    if not isinstance(v, list):
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for x in v:
+        raw = x.get("occasion") if isinstance(x, dict) else x
+        occasion = _clean_term(str(raw or ""))
+        if not occasion or _is_contentless(occasion):
+            continue
+        key = occasion.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        when = _clean_term(str(x.get("when") or "")) if isinstance(x, dict) else ""
+        out.append({"occasion": occasion, "when": when})
+    return out
+
+
+# ONE STEP OF "too expensive", as a multiplier on the resolved ceiling. 0.75 is a quarter off —
+# big enough that the next drop visibly moves, small enough that one comment does not relocate the
+# user to a different market. It COMPOUNDS, like every other repeated signal here: saying it twice
+# means it did not land hard enough the first time.
+_PRICE_STEP = 0.75
+# ...but not without end. Three steps is 0.42x, which is as far as a directionless nudge should be
+# able to move a band on its own — past that the user is describing a different budget and should
+# be asked for a number rather than guessed at.
+_PRICE_STEPS_MAX = 3
+# A floor so a compounded nudge cannot produce an unshoppable ceiling. Never allowed to RAISE a
+# cap (see `_stepped_ceiling`) — a floor that pushed a $10 band up would be inventing budget the
+# user never mentioned.
+_PRICE_FLOOR = 20.0
+
+
+def _stepped_ceiling(cap: float, steps: int) -> float:
+    """A resolved ceiling, moved by `steps` of price direction. Pure; `steps` 0 -> unchanged.
+
+    Positive steps mean CHEAPER (the "too expensive" direction), so the sign reads the way the
+    user's sentence does rather than the way the multiplier does."""
+    if not cap or not steps:
+        return cap
+    steps = max(-_PRICE_STEPS_MAX, min(_PRICE_STEPS_MAX, steps))
+    out = cap * (_PRICE_STEP**steps)
+    # The floor may lift the result, but never above where it started: on a band already under the
+    # floor, "cheaper" leaves it alone instead of raising it.
+    return max(out, min(_PRICE_FLOOR, cap))
+
+
+# A PRICE DIRECTION with no number — "too expensive", "these are pricey", "show me nicer stuff".
+# The complement of `_as_budget`, and the reason it is a separate channel: a ceiling is a NUMBER
+# the user can be held to, and this is a nudge with no number in it at all. Folding a directionless
+# entry into `budget` would break that field's whole contract ("a ceiling must be a positive
+# number") for every consumer that reads it.
+#
+# MEASURED across the 15-message sweep (board id 10): "too expensive" returned a completely empty
+# parse and wrote nothing, while "nothing over $80" worked perfectly. The prompt was explicitly
+# telling the model to discard it — "has no number, so it is not a budget — leave it out entirely".
+# Board id 11 pulled this forward ahead of occasion on the grounds that it is probably one of the
+# most common things anyone types into that box, and it is a parser addition rather than a
+# mechanism.
+# "cheaper" / "pricier", NOT "lower" / "higher", and NOT under a key called `direction`.
+#
+# `test_the_prompt_never_names_the_strength_tier_after_the_sign_axis` caught the first draft of
+# this, and it was right to. That pin exists because the strength tier was once called `direction`,
+# which collides with the toward/away SIGN axis — asked to label "a little less denim would be
+# good" with a strength called `direction`, the model put denim in TOWARD, stably, dialling UP the
+# thing the user asked to reduce. A sign inversion is the worst failure shape available here
+# because it produces a confident, well-formed parse that is exactly backwards.
+#
+# The mechanism does not transfer literally (this is a price axis, not the toward/away one), but
+# the pin is deliberately blunt and reintroducing the word into the same prompt is not worth
+# arguing with. `cheaper`/`pricier` is also plainly better vocabulary: "lower" is ambiguous
+# between lower PRICE and lower QUALITY, and "show me lower" is not a sentence anyone means one
+# way. The blunt test made the prompt clearer.
+_PRICE_MOVES: frozenset[str] = frozenset({"cheaper", "pricier"})
+# The spellings the first draft used, plus the obvious near-misses. Tolerated on the way IN only —
+# the prompt asks for one vocabulary and this absorbs a model that reaches for a synonym, exactly
+# as `_as_weighted` still maps the retired `direction` strength label rather than degrading it.
+_PRICE_MOVE_ALIASES: dict[str, str] = {
+    "lower": "cheaper",
+    "down": "cheaper",
+    "less": "cheaper",
+    "cheap": "cheaper",
+    "higher": "pricier",
+    "up": "pricier",
+    "more": "pricier",
+    "nicer": "pricier",
+    "pricey": "pricier",
+}
+
+
+def _as_price_direction(v: Any) -> list[dict[str, str]]:
+    """Parse `price_direction` into `[{"move": "cheaper"|"pricier", "category": str}]`.
+
+    Anything that is not a known move is DROPPED rather than guessed at. A misread move sends the
+    user's whole feed the wrong way on price, which is worse than hearing nothing — the same
+    reasoning `_as_weighted` uses for degrading an unknown strength to soft rather than to
+    `eliminate`."""
+    if not isinstance(v, list):
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for x in v:
+        raw = (x.get("move") or x.get("direction")) if isinstance(x, dict) else x
+        move = str(raw or "").strip().lower()
+        move = _PRICE_MOVE_ALIASES.get(move, move)
+        if move not in _PRICE_MOVES:
+            continue
+        category = str(x.get("category") or "").strip().lower() if isinstance(x, dict) else ""
+        if category in seen:
+            continue
+        seen.add(category)
+        out.append({"move": move, "category": category})
     return out
 
 
@@ -801,6 +1025,174 @@ def _is_contentless(term: str) -> bool:
     return all(t in _CONTENTLESS_LEAD or t in _WRAPPER_TAIL for t in tokens)
 
 
+# M1 (board id 5 decision (a), option B). THE POINTING WORDS — what separates a REFERENCE from
+# filler once `_is_contentless` has said the term carries no taste content of its own.
+#
+# The distinction this draws did not exist before, and its absence was a measured bug. MEASURED,
+# live gpt-4o-mini over 15 realistic messages: "stop showing me this brand" produced
+# `away: [{"term": "this brand", "strength": "eliminate"}]` — the classifier working perfectly,
+# catching the direction AND the strongest magnitude in the vocabulary — and `_drop_contentless`
+# then deleted it, because "this" is a determiner and "brand" is a filler noun. Zero writes, and
+# the user was told "I can't handle a request like that just yet."
+#
+# THE USER NAMED SOMETHING. They pointed at it instead of spelling it out, which is what a person
+# does in a box that sits directly under the thing they are looking at. Deleting the pointer and
+# deleting a genuine "show me things" are not the same act, and answering them the same way is
+# what made a working classifier look broken.
+_DEICTIC_POINTERS: frozenset[str] = frozenset({"this", "that", "these", "those", "it", "them"})
+
+# Ordinals reach the same place by a different road: "the first one" is NOT contentless (`first`
+# is in neither set), so it survived the guard and landed in bucket four — "I've noted the first
+# one, though that isn't something I can act on yet." Honest, and still a dead end for a message
+# that pointed at a specific card. Measured in the same sweep.
+_DEICTIC_ORDINALS: frozenset[str] = frozenset({"first", "second", "third", "last", "top", "bottom", "next", "previous"})
+
+
+def _is_reference(term: str) -> bool:
+    """True when `term` POINTS at something in the drop rather than naming a taste.
+
+    The test is deliberately narrow: every token must already be content-free (a determiner, a
+    filler noun, or an ordinal), AND at least one of them must be a pointer or an ordinal. Both
+    halves are load-bearing.
+
+    THE FIRST HALF is what keeps a real term safe. `_CONTENTLESS_LEAD`'s own docstring records
+    why: an earlier version of the emptiness test reused `rejection_lexicon._canon`, which strips
+    INTENSIFIERS, so "loud", "big" and "excessive" all canonicalised to '' — and a user rejecting
+    "loud" would have been deleted in silence. Requiring every token to be content-free means a
+    term carrying any real word ("this loud print") is never treated as a bare pointer.
+
+    THE SECOND HALF is what keeps filler filler. "show me things" and "show me something" must
+    still be dropped without comment — nothing was named, so there is nothing to ask about. Only
+    a term that actually points earns a question.
+
+        'this brand'    -> True         'things'    -> False (filler, still dropped)
+        'this vibe'     -> True         'something' -> False (filler, still dropped)
+        'the first one' -> True         'loud'      -> False (a real term, always kept)
+        'that stuff'    -> True         'this loud print' -> False (carries a real word)
+    """
+    from services.fashion.rejection_lexicon import _WRAPPER_TAIL, _norm
+
+    tokens = re.findall(r"[a-z0-9]+", _norm(term))
+    if not tokens:
+        return False
+    allowed = all(t in _CONTENTLESS_LEAD or t in _WRAPPER_TAIL or t in _DEICTIC_ORDINALS for t in tokens)
+    return allowed and any(t in _DEICTIC_POINTERS or t in _DEICTIC_ORDINALS for t in tokens)
+
+
+# What a reference was pointing AT, when the noun says so. Only used to pick which question to
+# ask — a wrong guess costs a slightly-off question, never a ledger write.
+_BRAND_REFERENT: frozenset[str] = frozenset({"brand", "brands", "label", "labels", "maker"})
+
+
+def _reference_kind(term: str) -> str:
+    """ "brand" when the reference names a brand ("this brand"), else "item"."""
+    from services.fashion.rejection_lexicon import _norm
+
+    tokens = re.findall(r"[a-z0-9]+", _norm(term))
+    return "brand" if any(t in _BRAND_REFERENT for t in tokens) else "item"
+
+
+def feedback_is_unactionable(fb: Feedback) -> bool:
+    """True when this parse will produce a dead-end reply — bucket four or bucket five.
+
+    PURE, AND THAT IS WHY IT EXISTS. In prod `apply_feedback` runs INSIDE `apply_mart_state`'s row
+    lock, where `apply_mart_state`'s contract forbids I/O — so the acknowledgment call has to be
+    made BEFORE the lock, next to the classify call that is already hoisted out. Which means
+    deciding "will this dead-end?" without the ledger.
+
+    It can be decided without one. Every structured channel is a fact about the PARSE, and whether
+    a taste term reaches a target is a question for the graph (`_score_targets`) and the router
+    (`route_toward_term`), neither of which reads user state. The ledger only affects HOW MUCH a
+    term moves, never whether it landed anywhere — so this agrees with the reply that
+    `_feedback_reply` will independently produce.
+    """
+    from services.mart.harness.need_generator import ROUTE_NONE, route_toward_term
+
+    if fb.budget or fb.adjacent or fb.occasions or fb.price_direction or fb.references or fb.target_negative:
+        return False
+    for term in list(fb.toward) + list(fb.away):
+        if _score_targets(term):
+            return False
+    return not any(route_toward_term(t)["kind"] != ROUTE_NONE for t in fb.toward)
+
+
+# DRAFT COPY — the MECHANISM is what board id 20 asked for; the wording is Marcus's and rides the
+# batched voice pass with the other draft items.
+#
+# THE WHOLE RISK IS THE OVER-CLAIM, and it is why this prompt spends more words forbidding things
+# than asking for them. Buckets four and five exist SPECIFICALLY to avoid telling the user we took
+# a direction we did not take — rulings A1 and C3 both closed exactly that — and handing a language
+# model the same turn with no constraint is the fastest way to reopen it. The deterministic reply
+# stays as the fallback for every failure, so the worst case is today's behaviour.
+_ACK_PROMPT = (
+    "A user typed this into the feedback box of a shopping feed:\n"
+    '"{message}"\n\n'
+    "We could not turn it into anything actionable. You are Eura, their stylist. Reply in ONE "
+    "short sentence.\n\n"
+    "THIS IS A NUDGE, NOT A QUESTION. The box is fire-and-forget — they cannot reply to you. Say "
+    "plainly that it did not land, then show them the KIND of thing that would.\n\n"
+    "HARD RULES:\n"
+    "- Do NOT ask a question. They have no way to answer it.\n"
+    "- Do NOT claim you will change, steer, adjust, or look for anything. You are not going to.\n"
+    "- Do NOT invent a preference they did not state.\n"
+    "- Do NOT apologise, and do not say you are limited or still learning.\n"
+    "- Talk like a normal person. No stylised quips, no clever fragments, no taglines. If it "
+    "sounds like a brand voice, rewrite it plainer.\n"
+    "- USE ONLY THESE EXAMPLES, WORD FOR WORD, and pick one or two: less formal / more earthy "
+    "tones / nothing over $100 / a brand you like. Do NOT invent your own examples.\n"
+    "- Do NOT use quotation marks of any kind in your reply.\n"
+    "- No greeting, no sign-off, no emoji.\n\n"
+    "GOOD: I could not quite get that — try something more specific, like less formal or nothing "
+    "over $100.\n"
+    "GOOD: That one is a bit vague for me. Try naming a style, a brand you like, or a budget.\n"
+    "BAD:  What part is not your style?          (a question they cannot answer)\n"
+    "BAD:  Got it, I will steer away from that.  (claims a change that did not happen)\n"
+    "BAD:  Noted. Nothing loud, nothing vague.   (a stylised quip, not a sentence)\n"
+    "BAD:  Try something like boho chic.         (an invented example, and off-register)\n"
+    "Reply with the sentence only."
+)
+
+# One sentence. Anything longer is the model explaining itself, which is the register this is
+# meant to replace — and a truncated reply reads worse than the deterministic one it displaces.
+_ACK_MAX_CHARS = 160
+
+
+async def acknowledge(message: str, *, completer: Completer | None = None) -> str:
+    """One Eura-voice sentence for a message nothing could be done with. "" on ANY failure.
+
+    Returning "" is not a degraded path, it is the DESIGNED one: the caller keeps the ratified
+    deterministic reply, so an unreachable model, an over-long answer or a refusal all land on
+    exactly today's behaviour rather than on an apology about an apology."""
+    fn = completer or _default_completer
+    try:
+        out = (await fn(_ACK_PROMPT.format(message=message[:400]))).strip()
+    except Exception as e:
+        logger.warning("mart: acknowledgment failed (%s); falling back to the deterministic reply", e)
+        return ""
+    out = out.strip().strip('"').strip()
+    # An UNBALANCED DOUBLE quote ships a visibly broken sentence — measured: `try specifying a
+    # style like "bohemian or a budget like "under $50.` The prompt forbids quotes; this is the
+    # backstop for a model that used them anyway, and dropping the reply is right because the
+    # deterministic copy underneath is never broken.
+    #
+    # ANY DOUBLE QUOTE, not an unbalanced one. Counting parity was my first cut and it does not
+    # catch the measured failure at all: that string carried TWO quotes, both used as openers, so
+    # it is even and passes. The prompt forbids quotation marks outright, so their presence is
+    # already evidence the model went off-script — and the deterministic copy underneath is never
+    # broken, which makes rejecting cheap.
+    #
+    # APOSTROPHES ARE NOT QUOTES. The parity version also counted them and threw away four of five
+    # perfectly good replies, because "didn't" and "isn't" carry exactly one. An apostrophe is a
+    # letter in English, not an opening delimiter waiting to be closed.
+    if '"' in out:
+        logger.info("mart: acknowledgment had an unbalanced quote; falling back")
+        return ""
+    if not out or len(out) > _ACK_MAX_CHARS:
+        logger.info("mart: acknowledgment unusable (%d chars); falling back", len(out))
+        return ""
+    return out
+
+
 async def classify_feedback(
     message: str, *, feed: dict[str, Any] | None = None, completer: Completer | None = None
 ) -> Feedback:
@@ -817,16 +1209,51 @@ async def classify_feedback(
         return Feedback(raw={"unparsed": str(obj)[:200]})
     adjacent = _as_adjacency(obj.get("adjacent_to"))
     budget = _as_budget(obj.get("budget"))
+    # M1 — SPLIT THE REFERENCES OUT FIRST, across every direction bucket, before the guards run.
+    # A reference is dropped from the term lists exactly as before (it must never reach the
+    # ledger), but it is now CARRIED rather than discarded, so the reply can ask which one.
+    references: list[dict[str, str]] = []
+    seen_refs: set[str] = set()
+    for bucket in ("toward", "away", "target_negative"):
+        for term in _as_list(obj.get(bucket)):
+            if _is_reference(term) and term.lower() not in seen_refs:
+                seen_refs.add(term.lower())
+                references.append({"term": term, "kind": _reference_kind(term), "direction": bucket})
+    if references:
+        logger.info(
+            "mart: %d unresolved reference(s) in the parse: %s", len(references), [r["term"] for r in references]
+        )
+
+    def _terms(bucket: str) -> list[str]:
+        return [t for t in _as_list(obj.get(bucket)) if not _is_reference(t)]
+
+    toward = _drop_adjacency_seeds(_drop_contentless(_terms("toward")), adjacent)
+    away = _drop_price_phrases(_drop_contentless(_terms("away")))
+    target_negative = _drop_price_phrases(_drop_contentless(_terms("target_negative")))
     return Feedback(
-        toward=_drop_adjacency_seeds(_drop_contentless(_as_list(obj.get("toward"))), adjacent),
-        away=_drop_price_phrases(_drop_contentless(_as_list(obj.get("away")))),
-        target_negative=_drop_price_phrases(_drop_contentless(_as_list(obj.get("target_negative")))),
+        toward=toward,
+        away=away,
+        target_negative=target_negative,
         adjacent=adjacent,
         budget=budget,
+        price_direction=_as_price_direction(obj.get("price_direction")),
+        occasions=_as_occasions(obj.get("occasions")),
+        sentiment=_as_sentiment(obj.get("sentiment")),
+        references=references,
         # Parsed unconditionally, not behind the flag. With the legacy prompt every entry is a bare
         # string, so this yields the soft tier for every term — which is exactly what the flag-off
         # path wants anyway, and it means the two paths differ ONLY in what the model was asked.
-        weights={**_as_weighted(obj.get("toward"), 1.0), **_as_weighted(obj.get("away"), -1.0)},
+        #
+        # FILTERED TO THE SURVIVORS (board id 5, riding with M1). This read the RAW obj, so a term
+        # the guards had just deleted still left its magnitude behind — measured: "stop showing me
+        # this brand" produced an empty `away` and `weights == {"this brand": -10.0}`. Harmless
+        # today only because every consumer looks a weight up BY a term in `toward`/`away`, which
+        # is a guarantee about the callers rather than about the data. One filter closes it.
+        weights={
+            k: v
+            for k, v in {**_as_weighted(obj.get("toward"), 1.0), **_as_weighted(obj.get("away"), -1.0)}.items()
+            if k in set(toward) | set(away) | set(target_negative)
+        },
         raw=obj,
     )
 
@@ -918,6 +1345,44 @@ def _routed_phrase(term: str, route: dict[str, Any] | None) -> str:
     return term
 
 
+# M1 — DRAFT COPY, PENDING VOICE SIGN-OFF, batched with the other three draft-copy items
+# (5B reasoning lines, 5C accessory/camera lines, `_ADJACENCY_PHRASING`) per board id 5 (d).
+# The MECHANISM is settled; the wording is Marcus's.
+#
+# The question names the drop's brands only when the reference was brand-shaped. For anything
+# else it points at the affordance that CAN carry a reference — the card itself — because the
+# feedback box has no card context and pretending otherwise is how "this brand" became a taste
+# term in the first place.
+# NOT A QUESTION — board id 23. The feedback box is FIRE AND FORGET: there is no reply path, so
+# asking "which one do you mean?" hands the user a question they cannot answer, which is worse
+# than the dead end it replaced. It has to be a REDIRECT: say what went wrong and point at the
+# control that CAN carry a reference.
+_REFERENCE_REDIRECT_BRAND = "I couldn't tell which brand you meant — try naming it, or tap the item directly."
+_REFERENCE_REDIRECT_ITEM = "I couldn't tell which one you meant — try tapping the item directly."
+# How many brands to offer before the question stops being a question. A drop carries 8-10 cards.
+_REFERENCE_BRAND_CAP = 4
+
+
+def _reference_question(references: list[dict[str, str]], feed_brands: list[str] | None) -> str:
+    """The clarifying question for a reference that could not be resolved — M1, option B.
+
+    ASKS RATHER THAN GUESSES. The alternative considered and rejected was resolving "this brand"
+    to whichever brand the drop shows most, which invents a target the user never named — the
+    board #6 P1 failure with an extra step of inference in front of it.
+
+    One question, however many references: two pointers in one message are one confusion, and
+    two questions in a row read as an interrogation."""
+    if not references:
+        return ""
+    # The drop's brands are no longer NAMED in the copy (that was the question form), but their
+    # presence still decides which redirect fits: with no brands in the drop, "try naming it" is
+    # advice about a feed the user cannot see.
+    names = [b for b in (feed_brands or []) if b][:_REFERENCE_BRAND_CAP]
+    if any(r.get("kind") == "brand" for r in references) and names:
+        return _REFERENCE_REDIRECT_BRAND
+    return _REFERENCE_REDIRECT_ITEM
+
+
 def _feedback_reply(
     toward: list[str],
     away: list[str],
@@ -926,6 +1391,11 @@ def _feedback_reply(
     adjacency: list[dict[str, Any]] | None = None,
     budget: list[dict[str, Any]] | None = None,
     routes: dict[str, dict[str, Any]] | None = None,
+    references: list[dict[str, str]] | None = None,
+    feed_brands: list[str] | None = None,
+    price_direction: list[dict[str, str]] | None = None,
+    occasions: list[dict[str, str]] | None = None,
+    sentiment: str = "",
 ) -> str:
     """The utility-voice acknowledgement for typed feedback.
 
@@ -1002,17 +1472,55 @@ def _feedback_reply(
             continue
         amount = f"${cap:,.0f}" if float(cap) == int(cap) else f"${cap:,.2f}"
         budget_bits.append(f"keeping {b.get('category') or 'everything'} under {amount}")
+    # The unnumbered nudge. It CANNOT say a number, and must not invent one — the resolved band it
+    # moves is per-category and is not known here, so a sentence quoting a figure would be quoting
+    # something the user never said and we cannot yet check. DRAFT COPY, on the bucket-four
+    # precedent, batched with the other pending items.
+    for d in price_direction or []:
+        what = d.get("category") or "things"
+        # "stepping things up a bit" was an AI quip (board id 23). Plain is better, and it also
+        # says what will actually happen — the ceiling goes UP, which is a price statement, not a
+        # vibe. The `cheaper` half was already plain and is unchanged.
+        budget_bits.append(
+            f"finding cheaper {what}" if d.get("move") == "cheaper" else f"finding more expensive {what}"
+        )
 
+    # The events. Their own sentence rather than a `bits` entry, because "Got it — leaning more
+    # into X and a wedding" reads as a taste. DRAFT COPY, on the bucket-four precedent.
+    #
+    # SAYS THE OCCASION BACK, INCLUDING THE DATE IF THEY GAVE ONE. That is the whole correction
+    # loop for this channel: "for the September wedding" is checkable, and a user who meant a
+    # different September, or a different wedding, can say so.
+    occasion_bits: list[str] = []
+    for o in occasions or []:
+        name = str(o.get("occasion") or "").strip()
+        if not name:
+            continue
+        when = str(o.get("when") or "").strip()
+        occasion_bits.append(f"the {name} {'' if not when else 'in ' + when}".strip())
+
+    # TOWARD LEADS (board id 23). Order inside this list is the order of the sentence, and the
+    # measured failure was a reading one: "more earthy tones, less preppy" produced "Got it —
+    # dialing back the preppy. Earthy tones noted as a colour to lean on." The away led because the
+    # colour was not in `bits` at all — it went to `tail`, which renders after the lead AND after
+    # the budget line, stranding the thing the user asked FOR in a trailing status report.
+    #
+    # A COLOUR IS A TOWARD. It belongs here, with the other towards, ahead of the aways.
     bits = []
+    if colors := _of(RES_COLOR, toward):
+        # KEEPS THE RATIFIED PHRASE, just in the leading position. My first cut said "leaning into
+        # navy", which reads as the RES_SCORE lane claim ("leaning more into X") and collapses a
+        # distinction `test_a_colour_is_neither_claimed_as_a_lane_nor_called_a_miss` exists to
+        # protect: a colour is neither a lane nor a miss, it is its own channel
+        # (`preferred_colors`, read by `_color_guidance`). The wording says so; the position is
+        # what board id 23 asked to change.
+        bits.append(f"noting {_join(colors)} as a colour to lean on")
     if firm_toward := _of(RES_SCORE, toward):
         bits.append(f"leaning more into {_join(firm_toward)}")
     if firm_away := _of(RES_SCORE, away):
         bits.append(f"dialing back the {_join(firm_away)}")
 
     tail = []
-    if colors := _of(RES_COLOR, toward):
-        name = _join(colors)
-        tail.append(f"{name[:1].upper()}{name[1:]} noted as a colour to lean on.")
     # BUCKET FIVE — THE ROUTED STEER (R5 Pass F, F0b). The mirror of the Pass B over-claim, and the
     # last population in this function that was being described wrongly.
     #
@@ -1127,12 +1635,37 @@ def _feedback_reply(
         # Distinct from bucket four, which is the honest MISS — a term the user named that reached
         # no channel. That has its own ratified copy above and the two are disjoint by construction:
         # bucket four requires a term, this branch requires none.
-        lead = "Got it." if (tail or adjacency_bits or budget_bits) else "I can't handle a request like that just yet."
+        # M1 — A REFERENCE IS NOT A ZERO-WRITE. Bucket five's copy exists to say that NOTHING was
+        # taken, and it is right whenever that is true. It stopped being true for a pointed
+        # message: the user named something, we simply could not tell which one, and the answer to
+        # "which one" is a question rather than an apology. Measured over 15 realistic messages,
+        # 3 of the 6 bucket-five cases were pointers.
+        # A VERDICT WITH NO TERMS IS STILL SOMETHING WE ACT ON, so it is not the zero-write case.
+        # Plain copy, per Wahab's pass — this says what will happen and nothing else. DRAFT.
+        if not (tail or adjacency_bits or budget_bits or occasion_bits) and sentiment:
+            return (
+                "Got it, I'll switch things up."
+                if sentiment == "negative"
+                else "Good to know — I'll keep this direction."
+            )
+        if not (tail or adjacency_bits or budget_bits or occasion_bits) and (
+            question := _reference_question(references or [], feed_brands)
+        ):
+            return question
+        lead = (
+            "Got it."
+            if (tail or adjacency_bits or budget_bits or occasion_bits)
+            else "I can't handle a request like that just yet."
+        )
     return " ".join(
         [
             lead,
             *([f"{_join(adjacency_bits)}."] if adjacency_bits else []),
             *([f"{_join(budget_bits)[:1].upper()}{_join(budget_bits)[1:]}."] if budget_bits else []),
+            # AFTER the budget line and BEFORE the hedges: an event is the most concrete thing in
+            # any of these sentences, and burying it under "though that's not something I can pin
+            # to a category yet" would read as though the wedding were the part we could not act on.
+            *([f"I'll pull some things together for {_join(occasion_bits)}."] if occasion_bits else []),
             *tail,
         ]
     )
@@ -1857,6 +2390,22 @@ class Mart:
         # the item-scoped case ("nothing over a hundred on jackets"); the time-bounded case has no
         # mechanism, is deliberately out of scope, and is logged here rather than built.
         self.budget_ceilings: dict[str, float] = {}
+        # Board id 11/16 — accumulated PRICE DIRECTION per category ("" = global). Signed step
+        # count, positive meaning cheaper. Its own bucket rather than a mutation of
+        # `budget_ceilings`, because a stated number and an unnumbered nudge are different kinds of
+        # claim: the number is the user's word and must stay exactly what they said, while this is
+        # a lever applied to whatever band the graph resolves.
+        self.price_steps: dict[str, int] = {}
+        # Board id 5/18 — live EVENTS, each stamped with the drop it was mentioned at so it can
+        # expire. `[{"occasion": str, "when": str, "drop": int}]`. See `_OCCASION_WINDOW_DROPS`.
+        self.occasions: list[dict[str, Any]] = []
+        # Board id 23/26 — a verdict on the LAST drop, spent on the NEXT one. "" | positive |
+        # negative.
+        #
+        # ONE-SHOT, CONSUMED BY `commit_drop`, which is what keeps it out of the expiry question
+        # that occasions needed a ruling for: it is not a standing preference, it is a reaction to
+        # one drop, and the drop it reacts to is over as soon as the next one is built.
+        self.drop_sentiment: str = ""
         # R3 Pass E — the CONTINUOUS score ledger, which is what the rerank actually reads.
         # `{target: {"score": float, "ts": iso8601}}`, keyed by resolved brand SLUG / graph taste
         # TAG (never a display string — see `_score_targets`). The integer buckets above are
@@ -1976,6 +2525,23 @@ class Mart:
         # from a blob is dropped rather than coerced — a ceiling that cannot be compared to a
         # price is not a ceiling, and admitting one would filter nothing while reporting a cap.
         self.budget_ceilings = _clean_ceilings(state.get("budget_ceilings"))
+        self.occasions = [
+            {
+                "occasion": str(o.get("occasion") or ""),
+                "when": str(o.get("when") or ""),
+                "drop": int(o.get("drop") or 0),
+            }
+            for o in (state.get("occasions") or [])
+            if isinstance(o, dict) and str(o.get("occasion") or "").strip()
+        ]
+        self.drop_sentiment = str(state.get("drop_sentiment") or "").strip().lower()
+        if self.drop_sentiment not in ("positive", "negative"):
+            self.drop_sentiment = ""
+        self.price_steps = {
+            str(k).strip().lower(): int(v)
+            for k, v in (state.get("price_steps") or {}).items()
+            if isinstance(v, (int, float)) and not isinstance(v, bool)
+        }
         # R3 Pass E — the continuous ledger. ABSENT on any blob written before this change, which
         # is the migration: derive it from the integer buckets at the gesture weight (±1 each,
         # which is exactly what those counts meant) rather than shipping a migration script for a
@@ -2054,6 +2620,66 @@ class Mart:
         t = _merge_spelling(bucket, t)
         bucket[t] = bucket.get(t, 0) + 1
         return t
+
+    def _unbump(self, bucket: dict[str, int], term: Any) -> str:
+        """The inverse of `_bump` — one count back off `toward` / `away` / `interest`.
+
+        ROUTES THROUGH THE SAME CLEAN + MERGE PATH, which is the only reason it can find the key
+        at all: `_bump` stores `_merge_spelling(_clean_term(term))`, so reversing on the raw term
+        would miss every entry whose stored spelling differs from the one handed in — a silent
+        no-op that leaves the count standing while the reply says it was undone.
+
+        Deletes the key at zero rather than storing 0, so an undone term and a never-mentioned one
+        serialize identically. A count that has already reached zero is left alone: this is an
+        undo, not a negation, and it must never push a term into a direction the user never
+        expressed."""
+        t = _clean_term(term)
+        if not t:
+            return ""
+        t = _merge_spelling(bucket, t)
+        if bucket.get(t, 0) <= 0:
+            return ""
+        bucket[t] -= 1
+        if bucket[t] <= 0:
+            del bucket[t]
+        return t
+
+    def _remove_saved(self, payload: dict[str, Any]) -> bool:
+        """Take one item off the saved shelf, keyed EXACTLY. Returns whether anything left.
+
+        DELIBERATELY NOT `remove_saved`, which matches substrings via `_match_key` because it
+        serves a human typing "take the boots off my list". An undo names one card and must remove
+        exactly that card — a forgiving match here would quietly delete a second saved item that
+        happened to share a word, and the user would never be told."""
+        k = _saved_key(payload)
+        if k == ("", ""):
+            return False
+        before = len(self.saved_collection)
+        self.saved_collection = [s for s in self.saved_collection if _saved_key(s) != k]
+        return len(self.saved_collection) < before
+
+    def _remove_disliked(self, payload: dict[str, Any]) -> bool:
+        """Lift an item's terminal exclusion. Returns whether one was actually lifted."""
+        k = _std_id(payload)
+        if not (k[0] and k[1]):
+            return False
+        row = [k[0], k[1]]
+        if row not in self.disliked_items:
+            return False
+        self.disliked_items = [x for x in self.disliked_items if list(x) != row]
+        # `disliked_keys` IS DELIBERATELY LEFT ALONE, and this is the one place undo is knowingly
+        # incomplete. That bucket holds the C5 (brand, garment) demote family, and it is SHARED:
+        # two disliked Filson jackets deposit one entry. Attributing an entry back to the item
+        # being undone is not possible from what is persisted — `disliked_items` rows are
+        # [title, source] and carry no brand, so there is no way to ask whether any OTHER dislike
+        # still implies this family.
+        #
+        # SO THE RESIDUE IS THE SAFE ERROR. Leaving it means that family stays softly demoted after
+        # an undo; removing it means silently lifting a demote a DIFFERENT dislike is still
+        # earning, which the user has no way to see. A soft demote is a ranking nudge and never an
+        # exclusion (Marcus, R1), so the item is fully shoppable again either way — which is what
+        # the undo actually promised.
+        return True
 
     def _score(
         self,
@@ -2273,6 +2899,17 @@ class Mart:
         # never be given. Absent-key, so a profile with no stated ceiling is byte-identical.
         if self.budget_ceilings:
             prof["budget_ceilings"] = dict(self.budget_ceilings)
+        if self.price_steps:
+            prof["price_steps"] = dict(self.price_steps)
+        # THE NEGATIVE LEVER. `commit_drop` already regenerates WITHOUT `hold_shape`, so the slots
+        # are free to re-plan on every weekly drop — "release the shape" would have been a no-op,
+        # and I had it backwards when I scoped this. What a vague negative actually needs is for
+        # the generator to be TOLD the last drop missed, so it varies the mix rather than
+        # re-planning the same seven slots against the same taste line.
+        if self.drop_sentiment == "negative":
+            prof["drop_missed"] = True
+        if live := self._live_occasions():
+            prof["occasions"] = [{"occasion": o["occasion"], "when": o["when"]} for o in live]
         prof["preferences"] = _dedup(prefs)
         prof["rejections"] = _dedup(rej)
         if color_prefs:
@@ -2555,6 +3192,15 @@ class Mart:
                 "adjacency_asks": [dict(a) for a in self.adjacency_asks],
                 # R5 Pass F (F2) — see `budget_ceilings` in __init__ for the open persistence ruling.
                 "budget_ceilings": dict(self.budget_ceilings),
+                # PRESENT-ONLY, following `cat_scores`: a user who never nudged price serializes a
+                # byte-identical ledger, which matters because this dict is persisted into
+                # `users.mart_state`.
+                **({"price_steps": dict(self.price_steps)} if self.price_steps else {}),
+                **({"drop_sentiment": self.drop_sentiment} if self.drop_sentiment else {}),
+                # PRESENT-ONLY, and EXPIRED ONES ARE NOT WRITTEN BACK. An event that has aged out
+                # is not history worth keeping — it is a standing instruction we have stopped
+                # following, and leaving it in the blob invites a future reader to honour it.
+                **({"occasions": [dict(o) for o in self._live_occasions()]} if self._live_occasions() else {}),
                 # R3 Pass E — the continuous ledger. Written alongside the integer buckets for one
                 # release; `load_state` derives them from toward/away when absent, so a blob
                 # written before this change hydrates without a migration script.
@@ -2591,6 +3237,56 @@ class Mart:
             if len(x) == 2 and x[0] and x[1]:
                 out.add((x[0], x[1]))
         return out
+
+    def reactions(self) -> dict[tuple[str, str], str]:
+        """Which cards the user has already reacted to — `{identity: "positive"|"negative"}`.
+
+        READ-ONLY, and derived rather than stored: the two terminal sets ARE the reaction state
+        (`saved_collection` is what a like leaves behind, `disliked_items` what a dislike does), so
+        a third set recording the same fact could only ever drift from them.
+
+        WHY IT LEAVES THE ENGINE AT ALL. The app's card lock lived in React state, so an app
+        restart re-opened every card and a second tap wrote a second weight. The client cannot fix
+        that from its own memory — only the server knows. `app_feed` re-keys this onto the wire
+        `product_id` and the client seeds its lock from it.
+
+        KEYED WITH `product_identity`, the one shared normalizer (R3 Pass C), because `app_feed`
+        computes the same key off the FEED ENTRY to join the two. `disliked_items` rows are already
+        stored in that keyspace (`_std_id` is `product_identity`); saved payloads are raw feed
+        entries, so they normalize the same way. Looks take `("look", look_id)` — a look reacts as
+        a unit (CD #200) and has no (title, source) of its own.
+
+        A DISLIKED LOOK IS NOT REPRESENTABLE HERE, and that is honest rather than overlooked: the
+        look arm of `apply_signal` writes to `away` and records nothing identifying the look, so
+        there is no membership to report. It would need a new persisted set, which belongs to undo
+        (Item 2), not to this. The client simply gets no prior state for that one case."""
+        out: dict[tuple[str, str], str] = {}
+        for saved in self.saved_collection:
+            if not isinstance(saved, dict):
+                continue
+            look_id = str(saved.get("look_id") or "").strip().lower()
+            key = ("look", look_id) if look_id else product_identity(saved)
+            if key[0] and key[1]:
+                out[key] = "positive"
+        # len==2 guard mirrors `_terminal_excludes` — a hydrated ledger is external input.
+        for item in self.disliked_items:
+            if len(item) == 2 and item[0] and item[1]:
+                out[(item[0], item[1])] = "negative"
+        return out
+
+    def _live_occasions(self) -> list[dict[str, Any]]:
+        """The occasions still worth serving — mentioned within the last `_OCCASION_WINDOW_DROPS`.
+
+        COUNTED IN DROPS, NOT DAYS, and `drops_shown` is the counter: it is already persisted,
+        already the mart's cadence unit, and needs no clock. See `_OCCASION_WINDOW_DROPS` for why a
+        date was rejected as the mechanism.
+
+        A ledger restored with no `drops_shown` (a legacy blob, a reset) reads every occasion as
+        current rather than as expired. That is the safe direction: serving a wedding one drop too
+        long is a mild irrelevance, while silently dropping one the user is counting on is the
+        failure they would actually notice."""
+        now = len(self.drops_shown)
+        return [o for o in self.occasions if now - int(o.get("drop") or 0) < _OCCASION_WINDOW_DROPS]
 
     def exclusion_set(self) -> set[tuple[str, str]]:
         """Standalone items to keep OUT of the next drop: TERMINAL (liked/disliked, forever) +
@@ -3015,7 +3711,7 @@ class Mart:
 
     # -- signal intake (the four signals, CD #200) --------------------------
 
-    async def apply_feedback(self, message: str, *, regen_now: bool = True) -> dict[str, Any]:
+    async def apply_feedback(self, message: str, *, regen_now: bool = True, ack: str = "") -> dict[str, Any]:
         """TYPED FEEDBACK (signal 1) — the only text input. Broad leans compound; a
         specific typed dislike is a hard avoid (matching the explicit-negative gesture)."""
         await self.ensure_feed()  # need the feed for brand context + a v0 for the delta
@@ -3160,13 +3856,74 @@ class Mart:
         # in the rejection bucket enforcing nothing).
         for b in fb.budget:
             self.budget_ceilings[b["category"]] = b["ceiling"]
+        # Board id 11/16 — the unnumbered price nudge. Same standing as the ceilings above: a
+        # constraint, not a taste, so it writes no score and moves no lane.
+        #
+        # ACCUMULATES AND IS CLAMPED AT WRITE TIME. Repeating yourself has to mean something — the
+        # user said it again because the last drop was still too dear — but a directionless nudge
+        # must not be able to walk a band to zero over a long session, so the stored value is
+        # bounded rather than the applied one. Storing an unbounded count and clamping only on read
+        # would make three "cheaper"s and thirty indistinguishable in the ledger while looking
+        # identical in the feed, which is the kind of state nobody can debug later.
+        for d in fb.price_direction:
+            step = 1 if d["move"] == "cheaper" else -1
+            nxt = self.price_steps.get(d["category"], 0) + step
+            nxt = max(-_PRICE_STEPS_MAX, min(_PRICE_STEPS_MAX, nxt))
+            if nxt:
+                self.price_steps[d["category"]] = nxt
+            else:
+                # Back to neutral — drop the key rather than storing 0, so an unnudged category and
+                # one nudged back to centre serialize the same way.
+                self.price_steps.pop(d["category"], None)
+        # Board id 5/18 — the events. Same standing as the ceilings and the price nudge: a
+        # constraint on what to propose, never a taste. CLAUDE.md is explicit that taste extraction
+        # must not infer preference from an occasion request, and this is the channel that makes
+        # obeying that possible — before it, "wedding" had nowhere to go but `toward`.
+        #
+        # STAMPED WITH THE CURRENT DROP COUNT, which is what lets it expire without a clock.
+        # Re-mentioning an occasion RE-STAMPS it rather than duplicating: saying "that wedding is
+        # coming up" again is the same event, freshly urgent, not a second wedding.
+        for occ in fb.occasions:
+            key = occ["occasion"].lower()
+            self.occasions = [o for o in self.occasions if str(o.get("occasion", "")).lower() != key]
+            self.occasions.append({"occasion": occ["occasion"], "when": occ["when"], "drop": len(self.drops_shown)})
+        # Board id 23/26 — the sentiment, recorded ONLY when the message named nothing.
+        #
+        # A message that DID name something is already being acted on through its own channel, and
+        # "less preppy" carries an obvious negative feeling that must not ALSO trigger a
+        # shake-up — the user gave a precise instruction, not a verdict on the whole drop.
+        # `feedback_is_unactionable` is the same predicate the acknowledgment uses, so the two
+        # cannot both claim the same turn.
+        if fb.sentiment and feedback_is_unactionable(fb):
+            self.drop_sentiment = fb.sentiment
         # The ledger is now written. Arm the guard HERE, before the rebuild, not after it — the
         # rebuild is the part that fails (it is the only part that calls out to Anthropic), and a
         # guard armed after it would miss the exact retry it exists to catch.
         self._last_feedback = message
         reply = _feedback_reply(
-            fb.toward, fb.away + fb.target_negative, resolution, adjacency=adjacency, budget=fb.budget
+            fb.toward,
+            fb.away + fb.target_negative,
+            resolution,
+            adjacency=adjacency,
+            budget=fb.budget,
+            references=fb.references,
+            feed_brands=_feed_brands(self.feed),
+            price_direction=fb.price_direction,
+            occasions=fb.occasions,
+            # Only when nothing was named — same condition as the ledger write above, so the reply
+            # can never promise a shake-up the state did not record.
+            sentiment=fb.sentiment if feedback_is_unactionable(fb) else "",
         )
+        # Board id 20 — the minimal acknowledgment, SUBSTITUTED not appended.
+        #
+        # `ack` is pre-computed by the caller because in prod this method runs inside the row lock,
+        # where I/O is forbidden; the route makes both model calls outside it. Empty on every
+        # failure path, and empty is the DESIGNED value: the ratified deterministic reply stands.
+        #
+        # ONLY OVER A DEAD END, checked against the same predicate the caller used, so a reply that
+        # actually reported a change can never be replaced by a question about nothing.
+        if ack and feedback_is_unactionable(fb):
+            reply = ack
         return await self._commit_turn(
             {"turn": self.turn, "kind": "feedback", "message": message, "reply": reply}, regen_now=regen_now
         )
@@ -3237,7 +3994,31 @@ class Mart:
             # makes more-like-it) AND the REMOVAL (the item goes to the saved shelf and, via
             # `_terminal_excludes` reading `saved_collection`, leaves the feed churn so it isn't
             # re-suggested). Removal without the boost would just quiet the feed — backwards.
-            for t in terms:
+            # BOARD id 5 P0 — A REPEAT GESTURE MUST NOT MOVE THE LEDGER TWICE.
+            #
+            # INSIDE THE ROW LOCK, and that is load-bearing: the route's `_mutate` builds this Mart
+            # from the freshly-locked blob and calls `apply_signal` inside the transaction, so this
+            # reads post-lock state. Moving the check outside that lock re-opens the double-write.
+            #
+            # The terminal sets were ALREADY idempotent — `_add_saved` and `_add_disliked` both
+            # test membership before appending, and `_add_disliked` returns True on a repeat
+            # specifically so the reply stays honest. What was NEVER guarded is the SCORE writes,
+            # which run before and around those calls.
+            #
+            # The client-side lock hid it: `MartScreen.reactionsByProductId` is plain `useState`,
+            # so an app restart re-opened every card and a second tap landed a second W_GESTURE /
+            # W_BRAND_DISLIKE. Against a three-tap suppression band that is a third of the way to
+            # suppressing a brand the user disliked exactly once.
+            #
+            # DELIBERATELY NOT BUILT ON `_last_feedback`. That window is session-local and never
+            # persisted, so in prod — where the Mart is rebuilt per request — it can never fire. A
+            # guard that looks right and is dead in production is the failure this whole thread
+            # keeps finding.
+            repeat = self._is_saved(payload)
+            # Emptied rather than wrapping twenty lines of commented scoring in an `if`, which
+            # would re-indent code this change has no business touching.
+            scored_terms = () if repeat else terms
+            for t in scored_terms:
                 self._bump(self.toward, t)
                 # R3 Pass E §7 — a card gesture writes BOTH: the score delta AND the item action.
                 # Gentle per tap (W_GESTURE), meaningful at 3, and it COMPOUNDS, which is the point:
@@ -3257,9 +4038,12 @@ class Mart:
             # roles at once, so crediting its lane to one category would be inventing a signal the
             # gesture did not carry. Writing once per gesture rather than once per term also keeps
             # a two-term look from depositing a double-weight category it never named.
-            if _kind == "item" and (_cat := payload.get("category")):
-                self._score(_cat, W_CATEGORY, category=True)
-            self._add_saved(payload)
+            if not repeat:
+                if _kind == "item" and (_cat := payload.get("category")):
+                    self._score(_cat, W_CATEGORY, category=True)
+                self._add_saved(payload)
+            # THE SAME REPLY EITHER WAY. The user tapped save and the item IS saved; saying
+            # anything else would report a failure where none happened.
             reply = f"Saved — more {ref_label} like this." if terms else "Saved."
             return await self._commit_turn(
                 {
@@ -3268,7 +4052,76 @@ class Mart:
                     "ref": ref_label,
                     "reply": reply,
                     "card": _signal_card(payload),
+                    # Present-only, following the ledger's serialization convention — a user who
+                    # never double-taps writes a byte-identical turn.
+                    **({"repeat": True} if repeat else {}),
                 },
+                regen_now=regen_now and not repeat,
+                dirties=not repeat,  # nothing changed, so nothing to rebuild
+            )
+        if signal_type == "undo":
+            # BOARD id 5 (c) / id 20 — TAKING A REACTION BACK.
+            #
+            # §1 of the score model says "no signal at any magnitude is irreversible"; until now
+            # that was true of everything a user could SAY and of nothing they could TAP. A like or
+            # a dislike was terminal in the literal sense — `_terminal_excludes` reads both shelves
+            # to bar the item from every future drop — so a mis-tap removed a product from the feed
+            # permanently with no way back.
+            #
+            # KEYED OFF THE TERMINAL SETS, NOT OFF THE FEED. `_resolve_card` already ran, but which
+            # reaction to reverse is a question about STORED STATE, not about the current drop:
+            # a liked item has left the feed by construction, so asking the feed what happened to
+            # it would answer "nothing" for every item this can legitimately undo.
+            was_saved, was_disliked = self._is_saved(payload), self._is_disliked(payload)
+            if not (was_saved or was_disliked):
+                return await self._commit_turn(
+                    {
+                        "turn": self.turn,
+                        "kind": "undo",
+                        "ref": ref_label,
+                        # Honest rather than cheerful: an undo of something that was never reacted
+                        # to changed nothing, and saying "undone" would be the same over-claim the
+                        # reply buckets exist to prevent.
+                        "reply": "There's nothing to undo on that one.",
+                        "unresolved": True,
+                    },
+                    regen_now=False,
+                    dirties=False,
+                )
+            if was_saved:
+                # The exact inverse of the positive arm, in reverse order. APPROXIMATE UNDER
+                # CLAMPING and that is CD's ruling (board id 11): `_score` floors negative
+                # accumulation monotonically, so a score that was clamped on the way down does not
+                # return to precisely where it started. Users cannot perceive the difference at the
+                # floor, and the exact version means rebuilding scores from an event log — a
+                # different and much larger project.
+                for t in terms:
+                    self._unbump(self.toward, t)
+                    self._score(t, -W_GESTURE, brand_only=_kind == "item")
+                if _kind == "item" and (_cat := payload.get("category")):
+                    self._score(_cat, -W_CATEGORY, category=True)
+                self._remove_saved(payload)
+            else:
+                for t in terms:
+                    self._score(t, W_BRAND_DISLIKE, brand_only=True)
+                self._remove_disliked(payload)
+            return await self._commit_turn(
+                {
+                    "turn": self.turn,
+                    "kind": "undo",
+                    "ref": ref_label,
+                    # NO REPLY, deliberately (board id 23). An undo is a UI TOGGLE — tap the thumb,
+                    # tap it again to clear it — and a toggle that answers back is Eura narrating a
+                    # button press. The ledger reversal is silent; the control flips and that is the
+                    # whole feedback. Empty rather than absent so `_signal_response` keeps its shape.
+                    "reply": "",
+                    "card": _signal_card(payload),
+                    # Which way it went, for the activity panel: "undo" alone cannot tell a
+                    # restored like from a lifted dislike, and they read very differently.
+                    "undid": "positive" if was_saved else "negative",
+                },
+                # DIRTIES, unlike the repeat guard. Something genuinely changed: the item is
+                # eligible for the feed again, which is most of what the user was asking for.
                 regen_now=regen_now,
             )
         if signal_type == "negative":
@@ -3307,7 +4160,19 @@ class Mart:
             # The integer `away` bucket is deliberately NOT written here: that bucket is the legacy
             # prompt channel, where a single tap would promote to a hard AVOID line at
             # PROMOTE_THRESHOLD=2.
-            if _kind == "item" and self._add_disliked(payload):
+            # The same repeat guard as the positive arm above — see that comment block for why
+            # this must stay inside the row lock and why `_last_feedback` is the wrong mechanism.
+            #
+            # ITEM ARM ONLY, because it is the only arm with a terminal set to key on. A LOOK
+            # dislike writes to `away` and records nothing that identifies the look, so there is
+            # no membership question to ask; making it idempotent would mean inventing a new
+            # persisted set, which is Item 2 (undo) territory, not this fix.
+            repeat = _kind == "item" and self._is_disliked(payload)
+            if repeat:
+                # Byte-identical to the first tap's reply: the item IS excluded, which is exactly
+                # what the user asked for and what `_add_disliked` already promises on a repeat.
+                reply = "Got it — I won't show that one again."
+            elif _kind == "item" and self._add_disliked(payload):
                 for t in terms:
                     # `brand_only`: the comment above says this writes "the BRAND SCORE", and until
                     # CD board id 28 it silently did not — an off-graph brand fell through to a lane.
@@ -3340,8 +4205,10 @@ class Mart:
                     "ref": ref_label,
                     "reply": reply,
                     "card": _signal_card(payload),
+                    **({"repeat": True} if repeat else {}),
                 },
-                regen_now=regen_now,
+                regen_now=regen_now and not repeat,
+                dirties=not repeat,  # nothing changed, so nothing to rebuild
             )
         # interest — passive, accumulate only, NO regen (CD #200: weakest signal). CD #207
         # P1-B: a tap signals the GARMENT CATEGORY (overcoat/outerwear), not the retailer —
@@ -3420,7 +4287,32 @@ class Mart:
         self._last_feedback = None  # the user has seen a new drop — repeating themselves is meant (item 3)
         self.turn += 1
         v0 = self.feed
-        await self.regenerate(exclude=exclude)
+        # THE POSITIVE LEVER (board id 26, ruling (iii)). A weekly drop normally re-plans its
+        # shape freely — `hold_shape` exists for a nudge-triggered regen inside one comment, and
+        # this path deliberately did not use it. A vague positive is the one case where holding is
+        # what the user asked for: they liked this drop and named nothing, so the honest reading is
+        # "more like that", and the SHAPE is the only thing "that" can mean without inventing terms.
+        #
+        # NOT option (ii): boosting the drop's brands would manufacture an endorsement of eight
+        # specific labels out of "I love this", which is the conservative-extraction rule's whole
+        # concern.
+        hold = self.drop_sentiment == "positive"
+        await self.regenerate(exclude=exclude, hold_shape=hold)
+        # SPENT AFTER THE REBUILD, NOT BEFORE — and the order is the whole mechanism, not a detail.
+        #
+        # Clearing first (my original) killed the negative lever outright: `regenerate` builds its
+        # profile from `effective_profile()`, which is where `drop_missed` is set FROM this field,
+        # so the generator was handed a cleared verdict every time and `_variety_directive` never
+        # fired. The positive lever survived only because `hold` is captured into a local above.
+        #
+        # My own test missed it by asserting on `effective_profile()` directly after the feedback
+        # turn rather than through `commit_drop` — the harness-vs-production gap this codebase has
+        # been bitten by repeatedly. `test_a_negative_actually_reaches_the_generator` now asserts on
+        # what the regen is HANDED.
+        #
+        # Left set if the rebuild raises, deliberately: the verdict is about a drop that is still
+        # on screen, so a failed rebuild should retry with it rather than swallow it.
+        self.drop_sentiment = ""
         turn = {
             "turn": self.turn,
             "kind": "drop",
@@ -3439,6 +4331,26 @@ class Mart:
         k = _saved_key(payload)
         if k != ("", "") and all(_saved_key(s) != k for s in self.saved_collection):
             self.saved_collection.append(payload)
+
+    def _is_saved(self, payload: dict[str, Any]) -> bool:
+        """Is this exact card already on the saved shelf? The read half of `_add_saved`.
+
+        KEYED WITH `_saved_key`, THE SAME FUNCTION THAT PUT IT THERE. `_std_id` is a DIFFERENT
+        normalizer (`product_identity`) and using it here would ask the question about one
+        keyspace and answer it from another — a miss that reads as "not saved yet" and lets the
+        double-write straight through. One set, one key; see `_is_disliked` for the other pair."""
+        k = _saved_key(payload)
+        return k != ("", "") and any(_saved_key(s) == k for s in self.saved_collection)
+
+    def _is_disliked(self, payload: dict[str, Any]) -> bool:
+        """Is this exact item already a terminal exclude? The read half of `_add_disliked`.
+
+        Keyed with `_std_id`, which is what `disliked_items` stores — the same one-set-one-key
+        rule as `_is_saved`, and deliberately NOT unified with it: they are two different
+        normalizers today, and collapsing them would be a third identity scheme, which is the
+        mis-target class board #6/#12 already cost us twice."""
+        k = _std_id(payload)
+        return bool(k[0] and k[1]) and [k[0], k[1]] in self.disliked_items
 
     def remove_saved(self, ref: Any) -> bool:
         """Manual remove / fulfilled (bought) / delisted — items leave the saved

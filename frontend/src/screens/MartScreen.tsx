@@ -203,6 +203,14 @@ export function MartScreen() {
       setFeedData(response);
       setItems(response.items);
       setLooks(response.looks ?? []);
+      // Rehydrate the card lock from SERVER truth, on every drop that lands.
+      //
+      // This state used to be local-only, which meant an app restart re-opened every card the
+      // user had already reacted to — and a second tap wrote a SECOND weight into the taste
+      // ledger. The backend now refuses the duplicate write, but without this the card still
+      // renders un-reacted, so the user sees a heart that does nothing. Server truth also
+      // survives a reinstall and follows the user across devices.
+      setReactionsByProductId(response.reactions ?? {});
       pageRef.current = 1;
       setHasMore(response.has_more);
       hasMoreRef.current = response.has_more;
@@ -415,25 +423,59 @@ export function MartScreen() {
 
   const handleReaction = useCallback(
     async (item: Pick<MartProduct, "product_id">, signal: "positive" | "negative") => {
-      if (reactingIds.has(item.product_id) || reactionsByProductId[item.product_id]) return;
+      if (reactingIds.has(item.product_id)) return;
+
+      // TAPPING THE SAME CONTROL AGAIN TAKES THE REACTION BACK.
+      //
+      // This used to be a hard no-op, which made a mis-tap permanent: a like or a dislike puts
+      // the item on a terminal shelf, so it left the feed for good with no way back. Tapping the
+      // OTHER control on an already-reacted card is still blocked — that is a mind-change, and
+      // it means undoing first, which we make them do explicitly rather than guessing at.
+      const existing = reactionsByProductId[item.product_id];
+      const isUndo = existing === signal;
+      if (existing && !isUndo) return;
 
       setFeedbackError(null);
       setReactingIds((previous) => new Set(previous).add(item.product_id));
       try {
-        const response = await martService.recordSignal(item.product_id, signal);
+        const response = isUndo
+          ? await martService.undoSignal(item.product_id)
+          : await martService.recordSignal(item.product_id, signal);
         if (response.unresolved) {
-          setFeedbackError("That item is no longer in this drop. Refresh to see the latest picks.");
+          setFeedbackError(
+            isUndo
+              ? "That reaction is no longer on record. Refresh to see the latest picks."
+              : "That item is no longer in this drop. Refresh to see the latest picks.",
+          );
           return;
         }
-        setReactionsByProductId((previous) => ({ ...previous, [item.product_id]: signal }));
-        setFeedbackReply(
-          response.reply ||
-            (signal === "positive"
-              ? "Got it — Eura will show you more in this direction."
-              : "Got it — Eura will steer away from this."),
-        );
+        setReactionsByProductId((previous) => {
+          const next = { ...previous };
+          if (isUndo) {
+            delete next[item.product_id];
+          } else {
+            next[item.product_id] = signal;
+          }
+          return next;
+        });
+        // AN UNDO SAYS NOTHING (board id 23). It is a toggle: the control flips back and that is
+        // the whole feedback. Rendering a bubble would have Eura narrating a button press, and
+        // the backend returns an empty reply for exactly this reason. Anything it did return, we
+        // would still ignore here.
+        if (!isUndo) {
+          setFeedbackReply(
+            response.reply ||
+              (signal === "positive"
+                ? "Got it — Eura will show you more in this direction."
+                : "Got it — Eura will steer away from this."),
+          );
+        }
       } catch {
-        setFeedbackError("Eura couldn't save that reaction. Please try again.");
+        setFeedbackError(
+          isUndo
+            ? "Eura couldn't undo that. Please try again."
+            : "Eura couldn't save that reaction. Please try again.",
+        );
       } finally {
         setReactingIds((previous) => {
           const next = new Set(previous);
@@ -768,11 +810,20 @@ export function MartScreen() {
           </View>
         )}
 
-        {/* Drop message — Eura's own line for this drop (converged feed) */}
-        {feedData?.message ? (
+        {/* Eura's line for this drop.
+         *
+         * `drop_summary` is what she actually says — "grabbed you some fall layers and a couple
+         * boots, keeping it under $150". It WINS over `message`, which is only a count ("Your
+         * drop — 2 looks and 8 pieces"), because showing both stacks a sentence on top of a
+         * restatement of the same drop. `message` stays as the fallback for a drop built before
+         * summaries existed, and for the building / build-failed states that have no drop yet.
+         *
+         * It sits directly above the feedback box on purpose: the summary is what gives the user
+         * something concrete to push back on, and the place to push back is the next element. */}
+        {feedData?.drop_summary || feedData?.message ? (
           <View style={{ backgroundColor: colors.secondary }} className="p-3 rounded-xl mb-4">
             <Text style={{ color: colors.mutedForeground }} className="text-sm text-center">
-              {feedData.message}
+              {feedData?.drop_summary || feedData?.message}
             </Text>
           </View>
         ) : null}

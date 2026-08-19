@@ -23,13 +23,84 @@ Design invariants the contract test enforces:
 from __future__ import annotations
 
 import hashlib
+import logging
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from services.mart.display_title import display_title
+from services.mart.harness.identity import product_identity
+
+logger = logging.getLogger(__name__)
 
 # The standalone origins the engine emits (gap/affinity/enhancement). Used as the non-null
 # fallback for `origin` when an entry omits it, so the field is always a stable key.
 _DEFAULT_ORIGIN = "affinity"
+
+# --------------------------------------------------------------------------------------------
+# The buy link — and the cart-URL backstop
+# --------------------------------------------------------------------------------------------
+
+# Path SEGMENTS that mean "this URL is a cart or a checkout, not a product page".
+#
+# SEGMENTS, NOT SUBSTRINGS, and the distinction is load-bearing: `/products/checkout-tote` and
+# `/products/go-cart` are legitimate product slugs that a naive `"/cart" in url` would condemn,
+# and condemning a good URL is the failure that actually reaches a user (they lose the card's
+# real destination for a made-up reason). Splitting on "/" makes the test exact.
+_CART_PATH_SEGMENTS: frozenset[str] = frozenset({"cart", "carts", "checkout", "checkouts"})
+
+# Shopify and most carts also expose an add-to-cart as a QUERY param on an otherwise ordinary
+# path, which the segment test cannot see.
+_CART_QUERY_KEYS: frozenset[str] = frozenset({"add-to-cart", "add_to_cart"})
+
+
+def _is_cart_url(url: Any) -> bool:
+    """True when `url` lands the user in a cart/checkout rather than on a product page.
+
+    THE ROW THIS EXISTS FOR: Shopify Catalog's `checkout_url` is a cart permalink
+    (`https://us.sunspel.com/cart/45672032862260:1?_gsid=...`) — it ADDS the variant to the cart
+    and opens the cart page. `catalog_mapper` now prefers the variant's product url, so this is
+    the belt-and-braces guard for anything that still slips through: a mapper regression, a
+    Shopify response shape change, or a row minted by some future retrieval engine.
+
+    Never raises. A URL it cannot parse is not a cart URL — the safe direction, because the
+    caller DOWNGRADES on a true and keeps the link on a false."""
+    if not isinstance(url, str) or not url.strip():
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # malformed input is not our problem to diagnose here
+        return False
+    if any(seg.lower() in _CART_PATH_SEGMENTS for seg in parts.path.split("/") if seg):
+        return True
+    return any(k.lower() in _CART_QUERY_KEYS for k in parse_qs(parts.query))
+
+
+def _buy_url(entry: dict[str, Any]) -> Any:
+    """The URL the card's buy button opens: `retailer_url or url`, with cart URLs demoted.
+
+    The ordinary answer is unchanged — the resolved retailer link wins over the Google Shopping
+    link (board #133), which is what every existing caller and test expects.
+
+    THE BACKSTOP NEVER DROPS THE ITEM, deliberately. A card pointing at a cart still beats no
+    card at all, and the blend's short-reason instrumentation attributes every missing slot to a
+    stage — a silent filter here would subtract from the drop with nothing able to say why. So
+    the only move available is to prefer the OTHER url when the chosen one is a cart and the
+    other one is not; when both are carts (or the other is empty) the chosen one still ships."""
+    retailer, url = entry.get("retailer_url"), entry.get("url")
+    # Spelled out rather than `other = url if chosen is retailer else retailer`: an identity
+    # test between two strings is true or false for reasons (interning) that have nothing to do
+    # with the question being asked.
+    chosen, other = (retailer, url) if retailer else (url, retailer)
+    if _is_cart_url(chosen) and other and not _is_cart_url(other):
+        logger.warning(
+            "mart: cart URL demoted on the buy link (title=%r source=%r cart=%r) — "
+            "the mapper should not be minting these; check catalog_mapper.to_feed_dict",
+            entry.get("title"),
+            entry.get("source"),
+            chosen,
+        )
+        return other
+    return chosen
 
 
 def _synth_product_id(title: Any, source: Any) -> str:
@@ -86,8 +157,9 @@ def serialize_item(entry: dict[str, Any]) -> dict[str, Any]:
         "price": entry.get("price"),
         "currency": entry.get("price_currency") or "USD",
         "image_url": entry.get("image_url"),
-        # resolved retailer link (board #133) wins over the Google Shopping link.
-        "product_url": entry.get("retailer_url") or entry.get("url"),
+        # resolved retailer link (board #133) wins over the Google Shopping link, with the
+        # cart-URL backstop applied — see `_buy_url`.
+        "product_url": _buy_url(entry),
         "source": entry.get("source"),
         "rating": entry.get("rating"),
         "reviews": entry.get("reviews"),
@@ -122,7 +194,9 @@ def serialize_look_item(it: dict[str, Any]) -> dict[str, Any]:
         "price": it.get("price"),
         "currency": it.get("price_currency") or "USD",
         "image_url": it.get("image_url"),
-        "product_url": it.get("retailer_url") or it.get("url"),
+        # Same buy link, same backstop as `serialize_item` — a look's pieces are bought the
+        # same way its standalone cousins are, and a cart URL is no better inside a look.
+        "product_url": _buy_url(it),
         "source": it.get("source"),
         # role context (what this piece IS in the look)
         "slot": it.get("slot"),
@@ -170,6 +244,14 @@ def _default_message(n_looks: int, n_items: int) -> str:
     return "No picks right now — check back soon."
 
 
+def _reaction_key(entry: dict[str, Any]) -> tuple[str, str]:
+    """The key `Mart.reactions()` filed this entry under. Must agree with that method exactly —
+    a mismatch here is a silent miss (every card reads as un-reacted), not an error."""
+    if entry.get("type") == "look":
+        return ("look", str(entry.get("look_id") or "").strip().lower())
+    return product_identity(entry)
+
+
 def build_app_feed_response(
     blend: dict[str, Any] | None,
     *,
@@ -177,6 +259,7 @@ def build_app_feed_response(
     message: str | None = None,
     building: bool = False,
     build_failed: bool = False,
+    reactions: dict[tuple[str, str], str] | None = None,
 ) -> dict[str, Any]:
     """Turn a harness ``build_blended_feed`` result into the ``data`` payload for
     ``GET /mart/feed`` — a superset of ``MartFeedResponse`` (``mart.types.ts``).
@@ -191,6 +274,19 @@ def build_app_feed_response(
     feed = blend.get("feed") or []
     items = [serialize_item(e) for e in feed if e.get("type") != "look"]
     looks = [serialize_look(e) for e in feed if e.get("type") == "look"]
+
+    # THE WIRE CONTRACT, stated once so it cannot be got wrong: the key here is the SAME
+    # `product_id` string the card carries (and the same one the client already posts back to
+    # /mart/signal), so the client does a plain string lookup and never normalizes anything.
+    # The identity -> product_id conversion happens HERE, server-side, deliberately: the ledger
+    # speaks `product_identity` and the wire speaks `product_id`, and those two keyspaces must
+    # not be collapsed — `_product_id_of` is what MINTED the id the client is holding.
+    reaction_map: dict[str, str] = {}
+    for entry in feed:
+        kind = (reactions or {}).get(_reaction_key(entry))
+        if kind:
+            is_look = entry.get("type") == "look"
+            reaction_map[_look_product_id(entry) if is_look else _product_id_of(entry)] = kind
 
     if building:
         message = message or "Eura is putting your drop together…"
@@ -216,6 +312,19 @@ def build_app_feed_response(
         "gap_count": len(items),
         # --- NEW additive fields (1d renders looks; feed_meta is drop provenance) ---
         "looks": looks,
+        # ONE LINE, IN EURA'S VOICE, ABOUT THIS DROP (board id 14). Written by need-gen in the
+        # same call that planned the needs, so it costs nothing extra, and it is what makes the
+        # feedback box usable: the user cannot correct a drop they cannot see the reasoning for.
+        #
+        # "" rather than absent when a drop has none — a legacy stored drop, a persona run, or a
+        # generation that returned the older bare array. The client renders nothing on empty and
+        # never has to tell "no summary" apart from "field missing".
+        "drop_summary": str(blend.get("drop_summary") or ""),
+        # Which cards this user has already reacted to, so the client's card lock survives a
+        # restart instead of re-opening every card for a second, double-counting tap. Always
+        # present (empty on a drop with no reactions) — a client must never have to tell "no
+        # reactions" apart from "field missing".
+        "reactions": reaction_map,
         "feed_meta": {
             "size": blend.get("size"),
             "ratio": blend.get("ratio"),
