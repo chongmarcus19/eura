@@ -20,6 +20,7 @@ from services.mart.garment_vocab import (
     COLOR_WORDS,
     GARMENT_NOUNS,
     MATERIAL_MODIFIERS,
+    OWNERSHIP_CUES,
     first_garment_noun,
     has_garment_noun,
     normalize_gender,
@@ -555,7 +556,9 @@ _OFFER_RE = re.compile(
 
 # A garment right after one of these is something the user already OWNS ("your navy knit"),
 # not the gap piece being offered — used to prefer the recommended item when a reply names both.
-_OWNERSHIP_CUES = frozenset({"your", "my", "you", "own", "owns", "owned", "have", "got", "wearing", "rocking"})
+# Definition moved to services/mart/garment_vocab so the reference-card extractor can share it
+# (services/ must not import controller/); aliased here so every call site is unchanged.
+_OWNERSHIP_CUES = OWNERSHIP_CUES
 
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z\-']*")
 
@@ -1077,10 +1080,10 @@ Top colors: {color_summary}.
             self._maybe_arm_shop_offer(response_text)
             # A visual reference for the piece she just named. Fire-and-forget in the sense
             # CLAUDE.md means it: None on any failure, and the answer stands either way.
-            _card = await self._maybe_reference_card(response_text, user_input)
+            _cards = await self._maybe_reference_cards(response_text, user_input)
             _data: dict = {"question": user_input}
-            if _card:
-                _data["reference_card"] = _card
+            if _cards:
+                _data["reference_cards"] = _cards
             return {"response": response_text, "data": _data}
 
         except Exception as e:
@@ -1341,10 +1344,10 @@ Top colors: {color_summary}.
 
         # Celebrity breakdowns name specific pieces ("to get that look, a cropped bomber"),
         # and this handler is not reached by the fashion_question hook above.
-        _card = await self._maybe_reference_card(response_text, user_input)
+        _cards = await self._maybe_reference_cards(response_text, user_input)
         _data: dict = {"research": research}
-        if _card:
-            _data["reference_card"] = _card
+        if _cards:
+            _data["reference_cards"] = _cards
         return {"response": response_text, "data": _data}
 
     async def _handle_weather_check(self, params: dict, user_input: str, context: dict) -> dict:
@@ -1604,7 +1607,13 @@ Top colors: {color_summary}.
             level = research.get("dress_code_level", "smart casual")
             response_text = f"{venue} reads {level}. What do you already have that could anchor this?"
 
-        return {"response": response_text, "data": {"research": research}}
+        # Prod log 18:11:58 — "A dive bar" answered with jeans, cargos, tee, flannel, sneakers and
+        # boots, and carded none of them because this handler had no hook.
+        _cards = await self._maybe_reference_cards(response_text, user_input)
+        _data: dict = {"research": research}
+        if _cards:
+            _data["reference_cards"] = _cards
+        return {"response": response_text, "data": _data}
 
     def _maybe_arm_shop_offer(self, response_text: str) -> None:
         """If a coaching reply ends in a proactive shop offer ("...want me to find some?"),
@@ -1631,43 +1640,41 @@ Top colors: {color_summary}.
         state.shop_pending_item = phrase
         state.shop_pending_offered = True
 
-    async def _maybe_reference_card(self, response_text: str, user_input: str) -> dict | None:
-        """A visual reference card for the piece Eura just NAMED, or None. Never raises.
+    async def _maybe_reference_cards(self, response_text: str, user_input: str) -> list[dict]:
+        """Visual reference cards for the pieces Eura just NAMED, head-to-toe. Never raises.
 
         Called at the return of the coaching handlers that recommend a specific garment. The
         card is image + item name only — comprehension, not commerce (services/mart/
         reference_card.py owns the gate and the contract).
 
-        DELIBERATELY REUSES `_extract_offered_garment` UNCHANGED, and deliberately does NOT go
-        through `_maybe_arm_shop_offer`. The extractor never required an offer verb — it uses
-        `_OFFER_RE` only to pick a cut point — so this needs no loosening of it. The offer-verb
-        requirement lives in `_maybe_arm_shop_offer` and MUST stay there: relaxing it would arm
-        `shop_pending_*` on any garment mention, so a later bare "yeah" would fire a paid search
-        the user never asked for. Cards and shop offers are separate decisions on purpose.
+        Deliberately does NOT go through `_maybe_arm_shop_offer`, and does not touch it. That
+        function's offer-verb requirement is what stops `shop_pending_*` arming on any garment
+        Eura happens to name — relax it and the user's next bare "yeah" fires a paid search he
+        never asked for. Cards and shop offers are separate decisions on purpose.
 
-        Returns None on every failure path. A card must never cost the answer.
+        Extraction is `reference_card.extract_garments`, not `_extract_offered_garment`: that one
+        returns a single noun because it arms a single search, and an outfit reply names three or
+        four pieces.
+
+        Returns [] on every failure path. A card must never cost the answer.
         """
         try:
-            from services.mart.reference_card import recent_user_text, resolve_reference_card
+            from services.mart.reference_card import recent_user_text, resolve_reference_cards
 
             state = getattr(self, "state", None)
             if state is not None and getattr(state, "shop_pending_offered", False):
-                return None  # a shop turn owns the card surface this turn — never compete
-            phrase = _extract_offered_garment(response_text)
-            if not phrase:
-                return None
+                return []  # a shop turn owns the card surface this turn — never compete
             # Read the gender already in memory; never trigger a tier-1 load for a card.
             kf = (getattr(self, "_tier1_memory", None) or {}).get("known_facts") or {}
             gender = normalize_gender(kf.get("clothing_gender")) or "men"
-            return await resolve_reference_card(
-                phrase,
+            return await resolve_reference_cards(
                 response_text,
                 recent_user_text(user_input, getattr(state, "conversation_history", None)),
                 gender=gender,
             )
         except Exception as e:
-            logger.warning(f"reference card skipped (non-fatal): {e}")
-            return None
+            logger.warning(f"reference cards skipped (non-fatal): {e}")
+            return []
 
     async def _handle_shop_for_item(self, params: dict, user_input: str, context: dict) -> dict:
         """Handle: 'find me a navy field jacket', 'where can I get chelsea boots under

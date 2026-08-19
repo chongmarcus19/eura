@@ -103,11 +103,11 @@ interface UseEuraSidecarReturn {
   shopProducts: ShopProduct[] | null;
   dismissShopProducts: () => void;
 
-  // The one visual reference card for the current coaching turn — the piece she NAMED, not a
-  // shop pick. Singular by design: she makes one recommendation per turn worth a picture, and a
-  // second card would turn a comprehension aid into a list to choose from.
-  referenceCard: ReferenceCard | null;
-  dismissReferenceCard: () => void;
+  // The coaching turn's reference cards — the pieces she NAMED, not shop picks. A list because
+  // an outfit reply names three or four, and ORDERED head-to-toe with alternatives for one slot
+  // adjacent ("jeans" next to "chinos"). Render in the order received; do not re-sort.
+  referenceCards: ReferenceCard[] | null;
+  dismissReferenceCards: () => void;
 
   // Visualization
   visualizationResult: { success: boolean; image?: string; error?: string } | null;
@@ -190,7 +190,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
 
   // Shop products — the picks from the shop turn Eura is narrating right now.
   const [shopProducts, setShopProducts] = useState<ShopProduct[] | null>(null);
-  const [referenceCard, setReferenceCard] = useState<ReferenceCard | null>(null);
+  const [referenceCards, setReferenceCards] = useState<ReferenceCard[] | null>(null);
 
   // Visualization
   const [visualizationResult, setVisualizationResult] = useState<{
@@ -356,14 +356,18 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
         }
 
         case "reference_card": {
-          // One atomic message carrying one card — same shape as shop_products and for the same
-          // reason: it either arrives complete or not at all, so there is no partial state here
-          // that could leave a half-drawn frame.
-          const card: ReferenceCard | null = msg.card ?? null;
-          console.log("[Sidecar] Reference card:", card?.item_name);
+          // One atomic message carrying the whole strip — same shape as shop_products and for
+          // the same reason: it arrives complete or not at all, so there is no partial state
+          // that could leave the strip half-drawn.
+          //
+          // ORDER IS MEANINGFUL and set by the backend: head-to-toe, with alternatives for one
+          // slot adjacent ("jeans" beside "chinos"). Render as received — do not re-sort.
+          const cards: ReferenceCard[] = Array.isArray(msg.cards) ? msg.cards : [];
           // An imageless card renders as an empty box, which is worse than nothing. The backend
-          // does not send one, but don't trust that from the other side of a socket.
-          setReferenceCard(card && card.image_url && card.item_name ? card : null);
+          // filters these out, but don't trust that from the other side of a socket.
+          const usable = cards.filter((c) => c && c.image_url && c.item_name);
+          console.log("[Sidecar] Reference cards:", usable.length);
+          setReferenceCards(usable.length > 0 ? usable : null);
           break;
         }
 
@@ -483,7 +487,7 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     // The picks belong to the conversation that produced them. Without this they outlive it —
     // hang up, start a new session, and last session's jackets are still sitting on the screen.
     setShopProducts(null);
-    setReferenceCard(null);
+    setReferenceCards(null);
   }, [settleInvocation]);
 
   const dismissOutfit = useCallback(() => {
@@ -501,8 +505,8 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     setShopProducts(null);
   }, []);
 
-  const dismissReferenceCard = useCallback(() => {
-    setReferenceCard(null);
+  const dismissReferenceCards = useCallback(() => {
+    setReferenceCards(null);
   }, []);
 
   // Frontend → backend commands
@@ -600,8 +604,8 @@ export function useEuraSidecar(options: UseEuraSidecarOptions = {}): UseEuraSide
     isMultiOutfit: (outfitGroups?.length ?? 0) > 1,
     shopProducts,
     dismissShopProducts,
-    referenceCard,
-    dismissReferenceCard,
+    referenceCards,
+    dismissReferenceCards,
     visualizationResult,
     sendMicMuted,
     sendVisualizeOutfit,

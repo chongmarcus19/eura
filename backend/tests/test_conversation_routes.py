@@ -286,7 +286,7 @@ class TestSendMessage:
         assert resp.status_code == 200
         assert conv_model.add_message.call_args.kwargs["attachments"] is None
 
-    def test_send_message_attaches_a_reference_card(self, client):
+    def test_send_message_attaches_reference_cards(self, client):
         """The lighter card: the piece she NAMED mid-coaching. Its own attachment type, so the
         phone can render the lighter treatment rather than reading list length to guess."""
         import json as _json
@@ -297,14 +297,22 @@ class TestSendMessage:
                 "response": "A camp collar shirt would work here.",
                 "data": {
                     "question": "what should i wear",
-                    "reference_card": {
-                        "item_name": "Camp Collar Shirt in Sea Salt",
-                        "image_url": "https://cdn/x.jpg",
-                        "product_url": "https://taylorstitch.com/x",
-                        "brand": "Taylor Stitch",
-                        # Not promised to the phone — must not ride along.
-                        "price": "$128",
-                    },
+                    "reference_cards": [
+                        {
+                            "item_name": "Camp Collar Shirt in Sea Salt",
+                            "image_url": "https://cdn/x.jpg",
+                            "product_url": "https://taylorstitch.com/x",
+                            "brand": "Taylor Stitch",
+                            # Not promised to the phone — must not ride along.
+                            "price": "$128",
+                        },
+                        {
+                            "item_name": "Easy Chino",
+                            "image_url": "https://cdn/y.jpg",
+                            "product_url": "https://stanray.com/y",
+                            "brand": "Stan Ray",
+                        },
+                    ],
                 },
             }
         )
@@ -313,8 +321,10 @@ class TestSendMessage:
         attachments = conv_model.add_message.call_args.kwargs["attachments"]
         assert [a["type"] for a in attachments] == ["reference_card"]
         payload = _json.loads(attachments[0]["data"])
-        assert set(payload) == set(REFERENCE_CARD_FIELDS)
-        assert "price" not in payload
+        # A LIST, in the order the backend chose — head-to-toe, alternatives adjacent.
+        assert [c["item_name"] for c in payload["cards"]] == ["Camp Collar Shirt in Sea Salt", "Easy Chino"]
+        assert set(payload["cards"][0]) == set(REFERENCE_CARD_FIELDS)
+        assert "price" not in payload["cards"][0]
 
     def test_a_shop_turn_attaches_picks_and_not_a_reference_card(self, client):
         """One slot, one answer — the shop turn owns it. Mirrors the voice door."""
@@ -325,7 +335,7 @@ class TestSendMessage:
                 "data": {
                     "query": "field jacket",
                     "products": [{"title": "Rugged Field Jacket", "brand": "Filson"}],
-                    "reference_card": {"item_name": "Shirt", "image_url": "https://cdn/x.jpg"},
+                    "reference_cards": [{"item_name": "Shirt", "image_url": "https://cdn/x.jpg"}],
                 },
             }
         )
@@ -336,15 +346,22 @@ class TestSendMessage:
 
     @pytest.mark.parametrize(
         "card",
-        [{"oops": "a dict"}, "a shirt", [], {"item_name": "Shirt"}, {"image_url": "https://cdn/x.jpg"}],
-        ids=["wrong-keys", "string", "list", "no-image", "no-name"],
+        [
+            {"oops": "a dict"},
+            "a shirt",
+            [],
+            [{"item_name": "Shirt"}],
+            [{"image_url": "https://cdn/x.jpg"}],
+            ["a shirt"],
+        ],
+        ids=["dict-not-list", "string", "empty-list", "no-image", "no-name", "list-of-strings"],
     )
     def test_an_unrenderable_reference_card_never_costs_the_turn(self, client, card):
         """Same rule 7d026adc established for products: this route's except-all would trade the
         user's whole coaching answer for a card that was never going to render."""
         c, conv_model, ctrl, rl = client
         ctrl.process_user_request = AsyncMock(
-            return_value={"response": "Try a knit.", "data": {"reference_card": card}}
+            return_value={"response": "Try a knit.", "data": {"reference_cards": card}}
         )
         resp = c.post(f"/conversation/{_CONV_ID}/message", json={"content": "what goes with navy"})
         assert resp.status_code == 200

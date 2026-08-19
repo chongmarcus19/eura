@@ -18,7 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from api.routes import hume
-from api.routes.hume import Session, push_reference_card
+from api.routes.hume import Session, push_reference_cards
 
 CARD = {
     "item_name": "Camp Collar Shirt in Sea Salt",
@@ -82,11 +82,11 @@ def _messages(ws, kind):
 @pytest.mark.asyncio
 async def test_a_coaching_turn_with_a_card_pushes_it(wired):
     set_result, ws, _ = wired
-    set_result({"response": "A camp collar shirt would work here.", "data": {"reference_card": CARD}})
+    set_result({"response": "A camp collar shirt would work here.", "data": {"reference_cards": [CARD]}})
     await _drain(hume.generate_live_response([{"role": "user", "content": "drinks tonight"}], "sidecar-ref"))
     sent = _messages(ws, "reference_card")
     assert len(sent) == 1
-    assert sent[0]["card"] == CARD
+    assert sent[0]["cards"] == [CARD]
 
 
 @pytest.mark.asyncio
@@ -102,7 +102,7 @@ async def test_the_card_is_on_screen_before_she_starts_naming_it(wired):
 
     FakeWebSocket.send_json = _record
     try:
-        set_result({"response": "A camp collar shirt works.", "data": {"reference_card": CARD}})
+        set_result({"response": "A camp collar shirt works.", "data": {"reference_cards": [CARD]}})
         chunks = await _drain(hume.generate_live_response([{"role": "user", "content": "drinks"}], "sidecar-ref"))
     finally:
         FakeWebSocket.send_json = original
@@ -123,7 +123,7 @@ async def test_a_shop_turn_pushes_picks_and_not_a_reference_card(wired):
             "response": "Two I'd look at.",
             "data": {
                 "products": [{"title": "Chore Jacket", "brand": "Corridor", "image_url": "x"}],
-                "reference_card": CARD,
+                "reference_cards": [CARD],
             },
         }
     )
@@ -140,7 +140,7 @@ async def test_a_shop_turn_pushes_picks_and_not_a_reference_card(wired):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "data",
-    [None, {}, {"reference_card": None}, {"reference_card": []}, {"reference_card": "a shirt"}],
+    [None, {}, {"reference_cards": None}, {"reference_cards": []}, {"reference_cards": "a shirt"}],
     ids=["none", "empty", "null-card", "list", "bare-string"],
 )
 async def test_no_card_means_no_message(wired, data):
@@ -157,8 +157,8 @@ async def test_no_card_means_no_message(wired, data):
 async def test_the_payload_is_whitelisted_not_passed_through():
     ws = FakeWebSocket()
     session = Session(session_id="s", websocket=ws, user_id="u")
-    assert await push_reference_card(session, {**CARD, "price": "$128", "immersive_token": "tok"})
-    payload = ws.sent[0]["card"]
+    assert await push_reference_cards(session, [{**CARD, "price": "$128", "immersive_token": "tok"}])
+    payload = ws.sent[0]["cards"][0]
     assert set(payload) == set(CARD)
     assert "price" not in payload and "immersive_token" not in payload
 
@@ -167,9 +167,9 @@ async def test_the_payload_is_whitelisted_not_passed_through():
 async def test_missing_fields_become_empty_strings_not_nulls():
     ws = FakeWebSocket()
     session = Session(session_id="s", websocket=ws, user_id="u")
-    assert await push_reference_card(session, {"item_name": "Shirt", "image_url": "https://x/y.jpg"})
-    assert ws.sent[0]["card"]["brand"] == ""
-    assert ws.sent[0]["card"]["product_url"] == ""
+    assert await push_reference_cards(session, [{"item_name": "Shirt", "image_url": "https://x/y.jpg"}])
+    assert ws.sent[0]["cards"][0]["brand"] == ""
+    assert ws.sent[0]["cards"][0]["product_url"] == ""
 
 
 @pytest.mark.asyncio
@@ -182,26 +182,26 @@ async def test_an_unrenderable_card_sends_nothing(card):
     """The picture IS the card, and a nameless one reads as an empty box."""
     ws = FakeWebSocket()
     session = Session(session_id="s", websocket=ws, user_id="u")
-    assert await push_reference_card(session, card) is False
+    assert await push_reference_cards(session, [card] if card is not None else card) is False
     assert ws.sent == []
 
 
 @pytest.mark.asyncio
 async def test_no_phone_attached_is_a_normal_answer_not_a_crash():
-    assert await push_reference_card(None, CARD) is False
+    assert await push_reference_cards(None, [CARD]) is False
 
 
 @pytest.mark.asyncio
 async def test_a_socketless_session_reports_the_push_did_not_land():
     """Honour Session.send's return — a bare True would badge a message that never left."""
-    assert await push_reference_card(Session(session_id="s", user_id="u"), CARD) is False
+    assert await push_reference_cards(Session(session_id="s", user_id="u"), [CARD]) is False
 
 
 @pytest.mark.asyncio
 async def test_the_card_rides_its_own_message_type_not_shop_products():
     """Collapsing the two would make the card surface read list length to decide meaning."""
     ws = FakeWebSocket()
-    await push_reference_card(Session(session_id="s", websocket=ws, user_id="u"), CARD)
+    await push_reference_cards(Session(session_id="s", websocket=ws, user_id="u"), [CARD])
     assert ws.sent[0]["type"] == "reference_card"
     assert "products" not in ws.sent[0]
     json.dumps(ws.sent[0])  # must survive the wire

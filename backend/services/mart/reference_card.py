@@ -109,10 +109,114 @@ _RECAP_RE = re.compile(
 
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z\-']*")
 
+
+# WHERE A GARMENT SITS ON THE BODY, used to order the strip head-to-toe.
+#
+# The names are the EXISTING `layer_position` vocabulary from services/clothing_taxonomy.py
+# (under/base/mid/outer/bottom/full/feet/accent) rather than a second ordering scheme invented
+# here — that module documents them innermost-to-outermost and the closet stores them per item.
+# One addition: `head`, because taxonomy files caps and beanies under `accent` with belts, and a
+# strip read top-to-bottom has to put a beanie first and a belt last.
+#
+# `derive_layer_position` is NOT reused: it maps the CLOSET taxonomy's (category, subcategory),
+# and what arrives here is a `canonical_garment` key ("chino", "overshirt", "loafer"). Different
+# vocabulary, same target names.
+SLOT_ORDER: tuple[str, ...] = ("head", "outer", "mid", "base", "under", "full", "bottom", "feet", "accent")
+
+_SLOT_OF: dict[str, str] = {
+    # head
+    "cap": "head",
+    "hat": "head",
+    "beanie": "head",
+    # outer
+    "jacket": "outer",
+    "coat": "outer",
+    "blazer": "outer",
+    "bomber": "outer",
+    "parka": "outer",
+    "overshirt": "outer",
+    "vest": "outer",
+    "windbreaker": "outer",
+    "anorak": "outer",
+    # mid — layered over the base
+    "sweater": "mid",
+    "hoodie": "mid",
+    "cardigan": "mid",
+    "knit": "mid",
+    "sweatshirt": "mid",
+    "fleece": "mid",
+    "flannel": "mid",
+    # base — the primary visible top
+    "tee": "base",
+    "shirt": "base",
+    "polo": "base",
+    "henley": "base",
+    "oxford": "base",
+    "blouse": "base",
+    "turtleneck": "base",
+    # under
+    "tank": "under",
+    "undershirt": "under",
+    # full
+    "dress": "full",
+    "jumpsuit": "full",
+    "romper": "full",
+    "suit": "full",
+    # bottom
+    "jeans": "bottom",
+    "chino": "bottom",
+    "trousers": "bottom",
+    "pant": "bottom",
+    "pants": "bottom",
+    "shorts": "bottom",
+    "skirt": "bottom",
+    "sweatpant": "bottom",
+    "cargo": "bottom",
+    "joggers": "bottom",
+    # feet
+    "shoe": "feet",
+    "sneaker": "feet",
+    "boot": "feet",
+    "loafer": "feet",
+    "sandal": "feet",
+    "derby": "feet",
+    "oxfords": "feet",
+    "chukka": "feet",
+    # accent
+    "belt": "accent",
+    "watch": "accent",
+    "scarf": "accent",
+    "bag": "accent",
+    "tie": "accent",
+    "sunglasses": "accent",
+    "glove": "accent",
+    "sock": "accent",
+    "jewelry": "accent",
+}
+
+# Unknown categories sort just before accessories: they are real garments we have no slot for,
+# and burying them after belts would read as an afterthought.
+_SLOT_FALLBACK = "full"
+
 # Sentence split that KEEPS the terminator, so the interrogative test can read it. Em-dash is
 # deliberately not a boundary — "One thing to finish it — you wearing a watch tonight?" is one
 # question, and splitting on the dash would hand the test a terminator-less first half.
 _SENTENCE_RE = re.compile(r"[^.!?]+[.!?]?")
+
+
+# Words that turn a garment noun into something that is not a garment. Measured in prod on a
+# men's wedding thread: "do you know the dress code?" extracts `dress`, and twice it was only the
+# interrogative gate that stopped a man being shown a dress. Phrase the same turn as a statement
+# and nothing else catches it.
+# In GARMENT_NOUNS, but never a specific piece. She says "and something on top" in almost every
+# outfit reply, and "top"/"bottom" are positions there, not garments — carding one shows a random
+# shirt for a word that named nothing. (Corpus check: `top` was already the worst-performing
+# phrase of the fires.)
+_TOO_GENERIC: frozenset[str] = frozenset({"top", "tops", "bottom", "bottoms", "piece", "pieces", "layer", "layers"})
+
+_NOT_A_GARMENT_BEFORE: dict[str, frozenset[str]] = {
+    "dress": frozenset({"code", "codes"}),
+}
 
 
 class Outcome:
@@ -222,6 +326,13 @@ _SWAP_RE = re.compile(
 # possessives and the verbs she recommends with — everything that is not part of the garment's
 # name. Kept small on purpose: anything not here is treated as a modifier, which is the right
 # default ("camp", "collar", "heavyweight", "cropped" will never all be enumerable).
+# Punctuation that ends a modifier run. Sentence terminators are not enough: measured in prod,
+# "Casual works — dark jeans" produced `works dark jeans` and "here's a direction: dark trousers"
+# produced `direction dark trousers`, because an em-dash and a colon are not `.!?` and the words
+# before them are not stop-words. Both polluted the title match with a word she never used as a
+# modifier. Commas and semicolons are here for the same reason.
+_MODIFIER_BOUNDARY = ".!?:;," + "\u2014\u2013"  # + em dash, en dash
+
 _MODIFIER_STOP = frozenset(
     {
         "a",
@@ -350,7 +461,7 @@ def refine_phrase(phrase: str, response_text: str) -> str:
     mods: list[str] = []
     j = idx - 1
     while j >= 0 and len(mods) < 2 and toks[j].lower() not in _MODIFIER_STOP:
-        if any(ch in ".!?" for ch in text[spans[j].end() : spans[j + 1].start()]):
+        if any(ch in _MODIFIER_BOUNDARY for ch in text[spans[j].end() : spans[j + 1].start()]):
             break
         mods.insert(0, toks[j].lower())
         j -= 1
@@ -381,6 +492,119 @@ def _best_row(rows: list[dict], phrase: str) -> dict | None:
     )
 
 
+def extract_garments(response_text: str) -> list[str]:
+    """EVERY piece she named, in the order she named them, each with its own modifiers.
+
+    `_extract_offered_garment` returns ONE noun by design — it exists to arm a single shop
+    search. That is the wrong shape here and prod showed why: she answers an outfit ask with
+    three or four pieces ("grey or black fitted tee, dark jeans or chinos, and a light jacket")
+    and a single card for a four-piece outfit reads as broken rather than minimal. So this is a
+    full scan rather than a call into that function.
+
+    Shares the rules that were already right: rightmost head of a compound-noun run
+    ("dark knit polo" -> polo), adjacent modifiers bounded by punctuation and stop-words, skip
+    anything possessive-cued (`OWNERSHIP_CUES` — "your navy knit" is his), and skip a garment
+    noun that is not one in context (`_NOT_A_GARMENT_BEFORE` — "dress code").
+
+    Deduped by HEAD NOUN, keeping the first mention: "a tee, and the tee tucked in" is one piece.
+    Alternatives are NOT deduped — "jeans or chinos" is two, deliberately (they are two options
+    for one slot, and the caller groups them).
+    """
+    from services.mart.garment_vocab import COLOR_WORDS, GARMENT_NOUNS, OWNERSHIP_CUES
+
+    text = _norm(response_text or "")
+    spans = list(_WORD_RE.finditer(text))
+    toks = [m.group() for m in spans]
+
+    def _is_garment(i: int) -> bool:
+        w = toks[i].lower()
+        return w in GARMENT_NOUNS or (w.endswith("s") and w[:-1] in GARMENT_NOUNS)
+
+    def _crossed(a: int, b: int) -> bool:
+        """True when punctuation separates two adjacent tokens."""
+        return any(ch in _MODIFIER_BOUNDARY for ch in text[spans[a].end() : spans[b].start()])
+
+    # SWAP DIRECTION, per garment. "Swap the sneakers for a loafer" names two pieces and only one
+    # is a recommendation — the other is what he is already wearing, and no possessive marks it.
+    # Collect the token spans between each swap verb and its preposition; a garment whose head
+    # falls inside one is the piece being replaced, and is dropped rather than carded back at him.
+    replaced: set[int] = set()
+    for m in _SWAP_RE.finditer(text):
+        lo = len(_WORD_RE.findall(text[: m.start()]))
+        hi = len(_WORD_RE.findall(text[: m.end()]))
+        replaced.update(range(lo, hi))
+
+    out: list[str] = []
+    seen: set[str] = set()
+    i = 0
+    while i < len(toks):
+        if not _is_garment(i):
+            i += 1
+            continue
+        # Rightmost head of a compound run: "knit polo" -> polo.
+        head = i
+        while head + 1 < len(toks) and _is_garment(head + 1) and not _crossed(head, head + 1):
+            head += 1
+        low = toks[head].lower()
+
+        # `.rstrip("s")` would turn "dress" into "dres" and match nothing — strip ONE trailing s.
+        singular = low[:-1] if low.endswith("s") else low
+        blocked = _NOT_A_GARMENT_BEFORE.get(low, frozenset()) | _NOT_A_GARMENT_BEFORE.get(singular, frozenset())
+        if head + 1 < len(toks) and toks[head + 1].lower() in blocked:
+            i = head + 1
+            continue
+
+        # Owned? Look back past colour words for a possessive, exactly as the shop path does.
+        j = head - 1
+        while j >= 0 and toks[j].lower() in COLOR_WORDS:
+            j -= 1
+        if j >= 0 and toks[j].lower() in OWNERSHIP_CUES:
+            i = head + 1
+            continue
+
+        if head in replaced:
+            i = head + 1
+            continue
+
+        if low in _TOO_GENERIC:
+            i = head + 1
+            continue
+
+        if low in seen:
+            i = head + 1
+            continue
+        seen.add(low)
+
+        mods: list[str] = []
+        k = head - 1
+        while k >= 0 and len(mods) < 2 and toks[k].lower() not in _MODIFIER_STOP:
+            if _crossed(k, k + 1):
+                break
+            mods.insert(0, toks[k].lower())
+            k -= 1
+        out.append(" ".join([*mods, low]))
+        i = head + 1
+    return out
+
+
+def slot_of(phrase: str) -> str:
+    """Where `phrase` sits on the body — see `SLOT_ORDER`."""
+    from services.mart.garment_vocab import canonical_garment
+
+    noun = _head_noun(phrase)
+    return _SLOT_OF.get(canonical_garment(phrase) or "", _SLOT_OF.get(noun, _SLOT_FALLBACK))
+
+
+def order_by_slot(items: list[dict]) -> list[dict]:
+    """Head-to-toe, with every alternative for one slot kept adjacent.
+
+    Sorting is STABLE on the slot index alone, so within a slot the pieces stay in the order she
+    said them — "jeans or chinos" arrives as jeans then chinos, sitting next to each other, and a
+    full outfit reads cap, jacket, tee, jeans, boots, belt down the strip.
+    """
+    return sorted(items, key=lambda it: SLOT_ORDER.index(it["_slot"]) if it["_slot"] in SLOT_ORDER else len(SLOT_ORDER))
+
+
 def _spec_for(phrase: str) -> Any:
     """A ProductSpec carrying just enough for `query_local_products` to match.
 
@@ -409,80 +633,124 @@ def _log(outcome: str, phrase: str, extra: str = "") -> None:
     logger.info("[REFCARD] outcome=%s phrase=%r%s", outcome, (phrase or "")[:60], extra)
 
 
-async def resolve_reference_card(
-    phrase: str,
+MAX_REFERENCE_CARDS = 6
+"""Ceiling on one turn's strip.
+
+Six because a full outfit is three or four slots and she routinely offers an alternative in one
+of them ("jeans or chinos") — five would cut a real outfit short. The cap is applied by WHOLE
+SLOT, never mid-slot: showing "jeans" without the "chinos" she offered beside it turns a choice
+into an instruction, which is worse than one fewer card.
+"""
+
+
+async def resolve_reference_cards(
     response_text: str,
     user_text: str,
     *,
     gender: str = "men",
-) -> dict | None:
-    """A reference card for `phrase`, or None. Never raises.
+) -> list[dict]:
+    """Cards for every piece she named, ordered head-to-toe. [] when nothing qualifies.
 
-    `phrase` comes from `_extract_offered_garment` (which already guarantees a GARMENT_NOUNS
-    hit and already skips ownership-cued nouns like "your navy knit"); `user_text` is
-    `recent_user_text(...)`; `gender` is the account lane.
-
-    Every return path logs its outcome — see the module docstring. The caller treats a None as
-    "no card" and nothing else: a card must never cost the answer.
+    Never raises. Each garment is gated on its own — a reply can card the trousers and decline
+    the tee he already owns — and the surviving cards are ordered by `SLOT_ORDER` so tops sit
+    together, bottoms sit together, and the strip reads down the body.
     """
     import utils.config as cfg
 
     if not getattr(cfg, "EURA_VISUAL_CARDS_ENABLED", False):
-        _log(Outcome.FLAG_OFF, phrase)
-        return None
-    if not phrase:
-        _log(Outcome.NO_GARMENT, phrase)
-        return None
-    # REFINE FIRST, then gate. The gate must judge the garment we are actually going to show,
-    # and refinement CAN change which noun that is — `_SWAP_RE` is the whole point of it.
-    # Gating on the pre-refinement noun let "Swap the sneakers for a loafer" pass novelty on
-    # "sneakers" and then card a loafer the user had just said he owns, and symmetrically it
-    # rejected legitimate cards when the replaced piece was the one he had named.
-    phrase = refine_phrase(phrase, response_text)
-    # Order matters only for the telemetry, not the result: interrogative before recap before
-    # novelty, cheapest and most specific first, so the counter names the REAL reason rather
-    # than whichever gate happened to run first.
-    if _is_interrogative(response_text, phrase):
-        _log(Outcome.INTERROGATIVE, phrase)
-        return None
-    if _is_recap(response_text, phrase):
-        _log(Outcome.RECAP, phrase)
-        return None
-    if not _is_novel(phrase, user_text):
-        _log(Outcome.NOT_NOVEL, phrase)
-        return None
+        _log(Outcome.FLAG_OFF, "")
+        return []
+
+    garments = extract_garments(response_text)
+    if not garments:
+        # Logged, not silent: this is almost certainly the most common outcome (she coaches
+        # without naming a piece) and it was invisible in v1, which made the hit rate unknowable.
+        _log(Outcome.NO_GARMENT, "")
+        return []
+
+    # Gate first — every check here is pure text and costs nothing, so a reply that survives none
+    # of them never touches the database.
+    survivors: list[str] = []
+    for phrase in garments:
+        if _is_interrogative(response_text, phrase):
+            _log(Outcome.INTERROGATIVE, phrase)
+        elif _is_recap(response_text, phrase):
+            _log(Outcome.RECAP, phrase)
+        elif not _is_novel(phrase, user_text):
+            _log(Outcome.NOT_NOVEL, phrase)
+        else:
+            survivors.append(phrase)
+    if not survivors:
+        return []
+
+    # Gathered because the lookups are independent — but MEASURED, this currently buys nothing:
+    # `ClosetDatabase`'s shared pool serialises concurrent access end to end (1/2/4/8 concurrent
+    # `SELECT 1` measure 331/648/1759/4013ms — exactly linear). So a strip of N cards costs N
+    # queries of wall-clock, not one, and that is a property of the shared DB layer rather than
+    # of this module. It is affordable at prod query times (~15-40ms co-located, against ~335ms
+    # from a dev laptop where nearly all of it is RTT) and it is what `MAX_REFERENCE_CARDS`
+    # bounds. Left as `gather` because it is the correct shape and costs nothing — if the pool
+    # ever stops serialising, this becomes parallel for free.
+    import asyncio
+
+    results = await asyncio.gather(*(_lookup(p, gender) for p in survivors), return_exceptions=True)
+
+    picked: list[dict] = []
+    for phrase, card in zip(survivors, results, strict=False):
+        if isinstance(card, BaseException):
+            logger.warning("[REFCARD] lookup raised for %r (no card): %s", phrase, card)
+            continue
+        if card is not None:
+            card["_slot"] = slot_of(phrase)
+            picked.append(card)
+
+    if not picked:
+        return []
+
+    ordered = order_by_slot(picked)
+
+    # Cap by whole slot — see MAX_REFERENCE_CARDS.
+    out: list[dict] = []
+    for slot in SLOT_ORDER:
+        group = [c for c in ordered if c["_slot"] == slot]
+        if not group:
+            continue
+        if len(out) + len(group) > MAX_REFERENCE_CARDS:
+            break
+        out.extend(group)
+    for c in out:
+        c.pop("_slot", None)
+    _log(Outcome.CARDED, ", ".join(c["item_name"][:24] for c in out), extra=f" cards={len(out)}")
+    return out
+
+
+async def _lookup(phrase: str, gender: str) -> dict | None:
+    """One garment -> one card, or None. Every failure path is a None, never a raise."""
+    phrase = refine_phrase(phrase, phrase)  # normalise spacing/casing; text-level work is done
 
     try:
         import asyncio
 
         from services.shopify.query import query_local_products
 
-        # query_local_products is a blocking pooled-connection read. Off the event loop, so a
-        # slow pool checkout on the coaching path can never stall the turn it decorates.
         def _query(tokens: list[str] | None) -> list[dict]:
             return query_local_products(
                 _spec_for(phrase),
                 gender=gender,
                 max_price=None,  # no price is shown, so nothing to keep honest against a budget
-                # Wider than the one row we show: `_best_row` picks on title match rather than on
-                # order, so a bigger pool is what gives it something to choose between.
                 limit=40,
                 title_tokens=tokens,
             )
 
         # TWO PASSES, narrow then wide. The first asks for the SUBTYPE she named ("camp collar"),
         # which the category predicate alone cannot express; the second drops it. An over-specific
-        # subtype must degrade to the right family rather than to silence — she said "camp collar
-        # shirt" and a plain shirt still illustrates most of what she meant, where no card at all
-        # illustrates none of it. The second query only runs when the first finds nothing.
+        # subtype must degrade to the right family rather than to silence.
         modifiers = [t for t in _WORD_RE.findall(phrase)][:-1]
         rows = await asyncio.to_thread(_query, modifiers or None)
         if not rows and modifiers:
             rows = await asyncio.to_thread(_query, None)
     except Exception as e:
-        # The query is already fail-safe ([] on any error); this is the belt for its braces,
-        # covering the import and the spec build too.
-        logger.warning("[REFCARD] lookup failed (no card): %s", e)
+        logger.warning("[REFCARD] lookup failed for %r (no card): %s", phrase, e)
         return None
 
     if not rows:
@@ -491,23 +759,16 @@ async def resolve_reference_card(
 
     row = _best_row(rows, phrase)
     if row is None:
-        # Rows existed but none had an image. A card with no picture is worse than no card —
-        # the picture IS the card. Counted separately from index_miss because the fix is
-        # different (a sync/normalization gap, not a supply gap).
         _log(Outcome.NO_IMAGE, phrase, extra=f" rows={len(rows)}")
         return None
 
     card = {
-        # The merchant title, not the extracted phrase: "Camp Collar Shirt in Sea Salt" tells
-        # the user what he is looking at. `row_to_feed_dict` has already run `display_title`'s
-        # sibling cleanup at normalization time.
         "item_name": str(row.get("title") or "").strip(),
         "image_url": str(row.get("image_url") or "").strip(),
         "product_url": str(row.get("product_url") or "").strip(),
         "brand": str(row.get("brand") or "").strip(),
     }
-    if not card["item_name"]:
-        _log(Outcome.NO_IMAGE, phrase, extra=" reason=titleless")
+    if not card["item_name"] or not card["image_url"]:
+        _log(Outcome.NO_IMAGE, phrase, extra=" reason=unrenderable")
         return None
-    _log(Outcome.CARDED, phrase, extra=f" brand={card['brand']!r}")
     return card

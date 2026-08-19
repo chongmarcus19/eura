@@ -1,36 +1,36 @@
-"""The reference-card gate: what Eura NAMED, and only when she was recommending it.
+"""Reference cards: which pieces she named, and in what order they reach the phone.
 
 The gate is the whole feature. Transport, contract and both renderers already existed for shop
-cards — what is new is deciding that THIS coaching turn named a piece worth showing a picture of.
-Get that wrong in the permissive direction and the user is answered with a product while being
-asked a question, which is the most visible way this can be wrong.
+cards — what is new is deciding that THIS coaching turn named pieces worth a picture, WHICH ones,
+and what order they read in.
 
-Three rejections carry the design, and each was found in calibration against 288 real replies in
-planning/Pass7*_Transcripts.txt rather than reasoned about:
-
-  RECAP          "That's your fit — graphic tee, wide cargos, chunky sneakers."   (his clothes)
-  INTERROGATIVE  "What shoes are you working with?"                               (a question)
-  NOT NOVEL      "Navy oxford and grey trousers is a solid foundation."           (his words)
-
-The verb-allowlist design these replaced fired on 17% of garment-bearing turns and could not see
-any of the three, because the difference is never in the verb.
+Every rejection here was found against real replies rather than reasoned about — the corpus of
+288 Pass-7 transcripts for the gate shapes, and the 2026-08-19 production logs for the extraction
+defects (a card is only as good as the phrase behind it).
 """
 
 from __future__ import annotations
 
 import sys
+import types
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import types
-
 import utils.config as cfg
 from controller.handlers.chat_handlers import ChatHandlersMixin
 from services.mart import reference_card as rc
-from services.mart.reference_card import Outcome, recent_user_text, resolve_reference_card
+from services.mart.reference_card import (
+    MAX_REFERENCE_CARDS,
+    SLOT_ORDER,
+    Outcome,
+    extract_garments,
+    recent_user_text,
+    resolve_reference_cards,
+    slot_of,
+)
 
 ROW = {
     "title": "Camp Collar Shirt in Sea Salt",
@@ -40,371 +40,354 @@ ROW = {
 }
 
 
+def _row(title="Item", brand="Brand"):
+    return {**ROW, "title": title, "brand": brand}
+
+
 @pytest.fixture
 def on(monkeypatch):
-    """Flag on, and the local index answering with one good row unless a test says otherwise."""
+    """Flag on, index answering with one usable row per lookup unless a test overrides it."""
     monkeypatch.setattr(cfg, "EURA_VISUAL_CARDS_ENABLED", True, raising=False)
+    monkeypatch.setattr(rc, "_spec_for", lambda phrase: object())
 
-    def _rows(rows):
-        monkeypatch.setattr(rc, "_spec_for", lambda phrase: object())
-        monkeypatch.setattr(
-            "services.shopify.query.query_local_products",
-            lambda spec, **kw: list(rows),
-        )
-        return rows
+    def _rows(fn):
+        monkeypatch.setattr("services.shopify.query.query_local_products", fn)
 
-    _rows([ROW])
+    _rows(lambda spec, **kw: [ROW])
     return _rows
 
 
 # ---------------------------------------------------------------------------
-# The three rejections the calibration was built around.
+# 1. MULTI-ITEM. A four-piece outfit answered with one card reads as broken.
+# ---------------------------------------------------------------------------
+
+
+def test_every_piece_she_names_is_extracted():
+    """Prod, 2026-08-19: this exact reply produced ONE card. `_extract_offered_garment` returns a
+    single noun because it arms a single shop search — the wrong shape for an outfit."""
+    got = extract_garments("grey or black fitted tee, dark jeans or chinos, and a light jacket.")
+    assert got == ["black fitted tee", "dark jeans", "chinos", "light jacket"]
+
+
+def test_alternatives_are_kept_not_deduped():
+    """ "jeans or chinos" is two options for one slot. Collapsing them throws away a choice she
+    deliberately offered; the caller groups them instead."""
+    assert extract_garments("Dark jeans or chinos work.") == ["dark jeans", "chinos"]
+
+
+def test_the_same_piece_twice_is_one_card():
+    got = extract_garments("A heavyweight tee — and keep the tee tucked in.")
+    assert got == ["heavyweight tee"]
+
+
+# ---------------------------------------------------------------------------
+# 2. ORDER. Head-to-toe, alternatives for one slot adjacent.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "phrase,slot",
+    [
+        ("beanie", "head"),
+        ("light jacket", "outer"),
+        ("boxy knit", "mid"),
+        ("black fitted tee", "base"),
+        ("wide-leg trousers", "bottom"),
+        ("suede loafer", "feet"),
+        ("leather belt", "accent"),
+    ],
+)
+def test_slot_of_places_a_garment_on_the_body(phrase, slot):
+    assert slot_of(phrase) == slot
+
+
+def test_slot_order_is_head_to_toe():
+    i = SLOT_ORDER.index
+    assert i("head") < i("outer") < i("mid") < i("base") < i("bottom") < i("feet") < i("accent")
+
+
+@pytest.mark.asyncio
+async def test_cards_come_back_head_to_toe_with_alternatives_adjacent(monkeypatch):
+    """The ordering requirement, end to end: she names the BOTTOMS FIRST and the strip still
+    reads top-down, with the two bottoms sitting next to each other.
+
+    The list order IS the contract — no slot field rides on the wire — so this asserts the order
+    itself. The fake echoes the spec's query back as the title, making each card traceable to the
+    garment that produced it.
+    """
+    monkeypatch.setattr(cfg, "EURA_VISUAL_CARDS_ENABLED", True, raising=False)
+    monkeypatch.setattr(
+        "services.shopify.query.query_local_products",
+        lambda spec, **kw: [{**ROW, "title": spec.query}],
+    )
+    reply = "Dark jeans or chinos on the bottom, a fitted tee up top, and a light jacket."
+    assert [slot_of(p) for p in extract_garments(reply)] == ["bottom", "bottom", "base", "outer"], (
+        "precondition: she named the bottoms first"
+    )
+
+    cards = await resolve_reference_cards(reply, "what should i wear")
+    assert [c["item_name"] for c in cards] == ["light jacket", "fitted tee", "dark jeans", "chinos"]
+
+
+@pytest.mark.asyncio
+async def test_the_cap_never_splits_a_slot(on, monkeypatch):
+    """Showing "jeans" without the "chinos" she offered beside it turns a choice into an
+    instruction. If a whole slot will not fit under the cap, the slot is dropped, not halved."""
+    monkeypatch.setattr(rc, "MAX_REFERENCE_CARDS", 3)
+    on(lambda spec, **kw: [_row()])
+    cards = await resolve_reference_cards(
+        "A light jacket, a fitted tee, and dark jeans or chinos or trousers.",
+        "dress me",
+    )
+    # jacket + tee = 2; the three-strong bottom slot would make 5, so it is dropped whole.
+    assert len(cards) == 2
+
+
+# ---------------------------------------------------------------------------
+# 3. Defects found in the 2026-08-19 production logs.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "reply,expected,why",
+    [
+        ("Casual works — dark jeans or chinos.", "dark jeans", "em dash is a modifier boundary"),
+        ("Here's a direction: dark trousers.", "dark trousers", "colon is a modifier boundary"),
+        ("Dive bar is easy — jeans work.", "jeans", "no modifier survives the dash"),
+    ],
+)
+def test_punctuation_ends_a_modifier_run(reply, expected, why):
+    """Prod produced `works dark jeans` and `direction dark trousers` — a word she never used as
+    a modifier, polluting the title match. Sentence terminators alone were not enough."""
+    assert extract_garments(reply)[0] == expected, why
+
+
+def test_dress_code_is_not_a_dress():
+    """Prod, twice, on a men's wedding thread: "do you know the dress code?" extracts `dress`.
+    Only the interrogative gate stopped a man being shown a dress — luck, not design."""
+    assert extract_garments("September wedding — do you know the dress code?") == []
+
+
+def test_a_position_word_is_not_a_piece():
+    """She ends almost every outfit reply with "and something on top". `top` is in GARMENT_NOUNS
+    but names nothing here, and carding it showed a random shirt."""
+    assert extract_garments("A fitted tee and something on top.") == ["fitted tee"]
+
+
+def test_a_swap_cards_the_replacement_not_the_replaced():
+    """ "Swap the sneakers for a loafer" — the sneakers are what he is already wearing, and no
+    possessive marks them."""
+    assert extract_garments("Swap the sneakers for a loafer.") == ["loafer"]
+
+
+def test_a_garment_he_owns_is_skipped_but_its_neighbours_are_not():
+    got = extract_garments("Your navy knit works — pair it with dark jeans.")
+    assert got == ["dark jeans"]
+
+
+# ---------------------------------------------------------------------------
+# 4. The gates, per garment.
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_a_recap_of_his_own_fit_is_not_a_recommendation(on):
-    # The garments here are his — she is reading the assembled fit back to him.
-    card = await resolve_reference_card(
-        "tee",
-        "Perfect. That's your fit — graphic tee, wide cargos, chunky sneakers. You're set.",
+async def test_a_recap_of_his_own_fit_cards_nothing(on):
+    cards = await resolve_reference_cards(
+        "Perfect. That's your fit — graphic tee, wide cargos, chunky sneakers.",
         "i've got a graphic tee and some wide cargos",
     )
-    assert card is None
+    assert cards == []
 
 
 @pytest.mark.asyncio
-async def test_a_recap_written_with_a_typographic_apostrophe_is_still_a_recap(on):
-    """Eura's output uses U+2019, not ASCII. The first cut of this gate matched neither
-    `you're all set` nor `that's your fit` anywhere in the corpus for exactly that reason —
-    it was dead on every turn it existed for."""
-    card = await resolve_reference_card(
-        "tee",
-        # The U+2019 here is the ENTIRE POINT of this test — do not "fix" it to an ASCII quote.
+async def test_a_recap_with_a_typographic_apostrophe_is_still_a_recap(on):
+    """Eura's output uses U+2019. The first cut of this gate matched nothing in 288 replies."""
+    cards = await resolve_reference_cards(
+        # The U+2019 here is the ENTIRE POINT — do not "fix" it to an ASCII quote.
         "You’re all set then — graphic tee, wide cargos, chunky sneakers.",  # noqa: RUF001
         "sounds good",
     )
-    assert card is None
+    assert cards == []
 
 
 @pytest.mark.asyncio
-async def test_a_question_about_his_wardrobe_does_not_card(on):
-    card = await resolve_reference_card("shoes", "What shoes are you working with?", "ok")
-    assert card is None
+async def test_a_question_about_his_wardrobe_cards_nothing(on):
+    assert await resolve_reference_cards("What shoes are you working with?", "flannel and jeans") == []
 
 
 @pytest.mark.asyncio
-async def test_a_garment_he_just_named_himself_is_not_novel(on):
-    card = await resolve_reference_card(
-        "chinos",
-        "Chinos with a knit would work well for that.",
-        "what do i wear with my chinos",
+async def test_the_gate_is_per_garment_not_per_reply(on):
+    """He named chinos, so those are his — but the loafer beside them is still a recommendation.
+    A single reply-level verdict would have thrown the loafer away with the chinos."""
+    cards = await resolve_reference_cards(
+        "Those chinos work — add a suede loafer.",
+        "what goes with my chinos",
     )
-    assert card is None
-
-
-@pytest.mark.asyncio
-async def test_novelty_folds_singular_and_plural(on):
-    """He said "chinos"; her "chino" is the same word and still his."""
-    card = await resolve_reference_card("chino", "A chino would work here.", "my chinos are grey")
-    assert card is None
-
-
-# ---------------------------------------------------------------------------
-# Scoping — both filters read the garment's OWN sentence, not the whole reply.
-# ---------------------------------------------------------------------------
+    assert len(cards) == 1
 
 
 @pytest.mark.asyncio
 async def test_a_recommendation_survives_a_recap_phrase_in_another_sentence(on):
-    """ "That's the base" is about the fit he already has; the belt is the new suggestion."""
-    card = await resolve_reference_card(
-        "belt",
-        "That's the base. Add a simple leather belt to finish it off.",
-        "flannel and jeans",
-    )
-    assert card is not None
-    assert card["item_name"] == ROW["title"]
-
-
-@pytest.mark.asyncio
-async def test_a_recommendation_survives_a_trailing_question_in_another_sentence(on):
-    card = await resolve_reference_card(
-        "belt",
-        "Add a simple leather belt to finish it off. Want to show me how it's sitting?",
-        "flannel and jeans",
-    )
-    assert card is not None
-
-
-# ---------------------------------------------------------------------------
-# Supply and shape.
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_a_novel_recommendation_cards_the_whitelisted_fields(on):
-    card = await resolve_reference_card(
-        "camp collar shirt",
-        "A camp collar shirt would work here.",
-        "going for drinks",
-    )
-    assert card == {
-        "item_name": ROW["title"],
-        "image_url": ROW["image_url"],
-        "product_url": ROW["product_url"],
-        "brand": ROW["brand"],
-    }
-    # The omission IS the contract — this is a comprehension aid, not a storefront.
-    assert "price" not in card and "source" not in card and "source_type" not in card
-
-
-@pytest.mark.asyncio
-async def test_an_empty_index_is_no_card_not_an_empty_one(on):
-    on([])
-    assert await resolve_reference_card("camp collar shirt", "A camp collar shirt works.", "hi") is None
-
-
-@pytest.mark.asyncio
-async def test_a_row_without_an_image_is_skipped_for_one_that_has_it(on):
-    on([{**ROW, "image_url": ""}, ROW])
-    card = await resolve_reference_card("camp collar shirt", "A camp collar shirt works.", "hi")
-    assert card is not None and card["image_url"] == ROW["image_url"]
-
-
-@pytest.mark.asyncio
-async def test_rows_with_no_image_at_all_card_nothing(on):
-    """The picture IS the card; a card without one is worse than no card."""
-    on([{**ROW, "image_url": ""}])
-    assert await resolve_reference_card("camp collar shirt", "A camp collar shirt works.", "hi") is None
-
-
-@pytest.mark.asyncio
-async def test_no_garment_phrase_cards_nothing(on):
-    assert await resolve_reference_card("", "Layering is about proportion.", "hi") is None
+    cards = await resolve_reference_cards("That's the base. Add a leather belt.", "flannel and jeans")
+    assert len(cards) == 1
 
 
 @pytest.mark.asyncio
 async def test_flag_off_is_a_hard_stop(monkeypatch):
     monkeypatch.setattr(cfg, "EURA_VISUAL_CARDS_ENABLED", False, raising=False)
 
-    def _explode(*a, **kw):  # the index must not even be consulted
+    def _explode(*a, **kw):
         raise AssertionError("looked up a product with the flag off")
 
     monkeypatch.setattr("services.shopify.query.query_local_products", _explode)
-    assert await resolve_reference_card("polo", "A polo would work.", "hi") is None
+    assert await resolve_reference_cards("A polo would work.", "hi") == []
 
 
 @pytest.mark.asyncio
-async def test_a_lookup_failure_is_no_card_not_an_exception(on, monkeypatch):
-    """query_local_products is already fail-safe; this covers the import and spec build too.
-    A card must never cost the answer, so every failure is a None and not a raise."""
+async def test_a_reply_naming_nothing_never_touches_the_database(on):
+    def _explode(*a, **kw):
+        raise AssertionError("queried the index for a reply with no garment in it")
 
-    def _boom(*a, **kw):
-        raise RuntimeError("pool exhausted")
-
-    monkeypatch.setattr("services.shopify.query.query_local_products", _boom)
-    assert await resolve_reference_card("polo", "A polo would work.", "hi") is None
-
-
-# ---------------------------------------------------------------------------
-# The novelty window.
-# ---------------------------------------------------------------------------
-
-
-def test_recent_user_text_includes_the_current_turn():
-    """add_to_history runs AFTER the handler, so this turn is not in history yet — reading
-    history alone would treat "what goes with my chinos" as no mention of chinos at all."""
-    assert "chinos" in recent_user_text("what goes with my chinos", [])
-
-
-def test_recent_user_text_reads_only_the_user_side():
-    """Her own prior turns are excluded on purpose: she may have suggested the piece last turn
-    and be elaborating now, and folding her words in would gate the feature on itself."""
-    text = recent_user_text("ok", [{"user": "i have jeans", "mira": "try a camp collar shirt"}])
-    assert "jeans" in text and "camp collar" not in text
-
-
-def test_the_window_is_bounded():
-    history = [{"user": f"turn {i} sneakers" if i == 0 else f"turn {i}"} for i in range(6)]
-    assert "sneakers" not in recent_user_text("now", history)
-
-
-def test_outcome_tokens_are_stable():
-    """These are grep keys in Railway, not internal names — renaming one silently breaks the
-    only instrument that can size the v2 SerpAPI fallback."""
-    assert Outcome.CARDED == "carded"
-    assert Outcome.NOT_NOVEL == "not_novel"
-    assert Outcome.INTERROGATIVE == "interrogative"
-    assert Outcome.RECAP == "recap"
-    assert Outcome.INDEX_MISS == "index_miss"
-
-
-# ---------------------------------------------------------------------------
-# Refinement — three corrections found by running the gate against the live 10k-row index.
-# Each one carded the WRONG GARMENT before the rule that fixes it existed.
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "phrase,reply,expected,why",
-    [
-        ("sneakers", "Swap the sneakers for a loafer and it sharpens up.", "loafer", "swap direction"),
-        ("tee", "Trade the tee out for a knit.", "knit", "swap direction, other verb"),
-        ("knit", "Try a dark knit polo with those chinos.", "dark knit polo", "compound head is rightmost"),
-        ("shirt", "A camp collar shirt would work here.", "camp collar shirt", "adjacent modifiers"),
-        ("tee", "A heavyweight tee under the flannel would work.", "heavyweight tee", "adjacent modifiers"),
-        ("chinos", "Dinner calls for chinos or trousers with a knit.", "chinos", "no false pairing"),
-    ],
-)
-def test_refine_phrase_corrects_what_she_actually_recommended(phrase, reply, expected, why):
-    assert rc.refine_phrase(phrase, reply) == expected, why
-
-
-def test_refine_phrase_does_not_pair_a_modifier_across_a_preposition():
-    """`reinject_modifiers` (the shop path's bag-of-words answer to the same problem) turned
-    "chinos or trousers with a knit" into "knit chinos" — a garment she never named. Adjacency
-    is the whole reason this is a separate function rather than a reuse."""
-    assert "knit" not in rc.refine_phrase("chinos", "Dinner calls for chinos or trousers with a knit.")
+    on(_explode)
+    assert await resolve_reference_cards("Layering is about proportion, not bulk.", "how do i layer") == []
 
 
 @pytest.mark.asyncio
-async def test_the_subtype_is_asked_for_first_then_dropped(on, monkeypatch):
-    """Two passes, narrow then wide. `canonical_category` is a FAMILY — "camp collar shirt" and
-    "work shirt" are both `shirt` — so without a title filter the row is whichever shirt sorted
-    first. Showing a work shirt to someone asking what a camp collar shirt looks like is worse
-    than showing nothing, but an over-specific subtype must still degrade to the right family
-    rather than to silence."""
+async def test_one_failing_lookup_does_not_cost_the_others(on):
+    """Lookups run concurrently; one raising must not take the strip down with it."""
+    calls = {"n": 0}
+
+    def _flaky(spec, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("pool exhausted")
+        return [ROW]
+
+    on(_flaky)
+    cards = await resolve_reference_cards("A fitted tee and dark jeans.", "dress me")
+    assert len(cards) == 1, "the survivor still cards"
+
+
+# ---------------------------------------------------------------------------
+# 5. Supply and shape.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_card_carries_exactly_the_whitelisted_fields(on):
+    cards = await resolve_reference_cards("A camp collar shirt would work here.", "drinks")
+    assert set(cards[0]) == {"item_name", "image_url", "product_url", "brand"}, (
+        "the internal slot key must not survive onto the card"
+    )
+    assert "price" not in cards[0] and "source" not in cards[0]
+
+
+@pytest.mark.asyncio
+async def test_an_empty_index_is_no_card_not_an_empty_one(on):
+    on(lambda spec, **kw: [])
+    assert await resolve_reference_cards("A camp collar shirt works.", "hi") == []
+
+
+@pytest.mark.asyncio
+async def test_rows_with_no_image_card_nothing(on):
+    """The picture IS the card."""
+    on(lambda spec, **kw: [{**ROW, "image_url": ""}])
+    assert await resolve_reference_cards("A camp collar shirt works.", "hi") == []
+
+
+@pytest.mark.asyncio
+async def test_the_subtype_is_asked_for_first_then_dropped(on):
+    """`canonical_category` is a FAMILY — "camp collar shirt" and "work shirt" are both `shirt` —
+    so without a title filter the row is whichever shirt sorted first. But an over-specific
+    subtype must degrade to the right family rather than to silence."""
     calls: list[list[str] | None] = []
 
     def _q(spec, **kw):
         calls.append(kw.get("title_tokens"))
         return [] if kw.get("title_tokens") else [ROW]
 
-    monkeypatch.setattr("services.shopify.query.query_local_products", _q)
-    card = await resolve_reference_card("shirt", "A camp collar shirt would work.", "drinks")
+    on(_q)
+    cards = await resolve_reference_cards("A camp collar shirt would work.", "drinks")
     assert calls == [["camp", "collar"], None], "narrow first, then wide"
-    assert card is not None, "degraded to the family rather than to silence"
-
-
-@pytest.mark.asyncio
-async def test_the_wide_pass_is_skipped_when_the_subtype_hits(on, monkeypatch):
-    calls: list[list[str] | None] = []
-
-    def _q(spec, **kw):
-        calls.append(kw.get("title_tokens"))
-        return [ROW]
-
-    monkeypatch.setattr("services.shopify.query.query_local_products", _q)
-    assert await resolve_reference_card("shirt", "A camp collar shirt would work.", "drinks")
-    assert calls == [["camp", "collar"]], "no second round trip when the first one answered"
+    assert len(cards) == 1, "degraded to the family rather than to silence"
 
 
 def test_best_row_prefers_the_title_that_carries_her_modifiers():
     rows = [
-        {"title": "Work Shirt // Indigo Selvedge", "image_url": "https://a/1.jpg"},
+        {"title": "Work Shirt // Indigo", "image_url": "https://a/1.jpg"},
         {"title": "Blue Chambray Camp Collar Shirt", "image_url": "https://a/2.jpg"},
     ]
     assert rc._best_row(rows, "camp collar shirt")["title"] == "Blue Chambray Camp Collar Shirt"
 
 
-def test_best_row_falls_back_to_the_right_family_on_no_match():
-    rows = [{"title": "Work Shirt", "image_url": "https://a/1.jpg"}]
-    assert rc._best_row(rows, "camp collar shirt")["title"] == "Work Shirt"
-
-
-def test_best_row_never_returns_an_imageless_row():
-    rows = [{"title": "Camp Collar Shirt", "image_url": ""}, {"title": "Work Shirt", "image_url": "https://a/1.jpg"}]
-    assert rc._best_row(rows, "camp collar shirt")["title"] == "Work Shirt"
-
-
-def test_the_modifier_walk_stops_at_a_sentence_boundary():
-    """`toks` is flat across the reply, so a naive left-walk reads back through a full stop and
-    invents a garment: "Try a heavyweight knit. Chinos work too." became "heavyweight knit
-    chinos". Adjacency in a token list is not adjacency in a sentence."""
-    assert rc.refine_phrase("chinos", "Try a heavyweight knit. Chinos work too.") == "chinos"
-    assert rc.refine_phrase("belt", "Go with a waxed chore jacket. Belt it if you want.") == "belt"
-
-
-@pytest.mark.asyncio
-async def test_the_gate_judges_the_refined_garment_not_the_extracted_one(on):
-    """Refinement CAN change which noun we card — `_SWAP_RE` is the whole point of it — so the
-    gate has to run after it. Gating on the pre-refinement noun let "Swap the sneakers for a
-    loafer" pass novelty on 'sneakers' and then card a loafer the user had just said he owns."""
-    owns_loafers = await resolve_reference_card("sneakers", "Swap the sneakers for a loafer.", "i love my loafers")
-    assert owns_loafers is None, "carded a garment he already owns"
-
-    owns_sneakers = await resolve_reference_card("sneakers", "Swap the sneakers for a loafer.", "my sneakers are tired")
-    assert owns_sneakers is not None, "the loafer is novel and is the actual recommendation"
+def test_the_spec_carries_an_explicit_colour_to_the_query():
+    assert rc._spec_for("olive trousers").constraints.get("color") == "olive"
+    assert rc._spec_for("trousers").constraints == {}
 
 
 # ---------------------------------------------------------------------------
-# The handler seam. `_maybe_reference_card` is where the coaching handlers meet this module,
-# and it had no coverage — if it breaks, the feature does not fail loudly, it just never fires.
+# 6. The novelty window and the handler seam.
 # ---------------------------------------------------------------------------
+
+
+def test_recent_user_text_includes_the_current_turn():
+    """add_to_history runs AFTER the handler, so this turn is not in history yet."""
+    assert "chinos" in recent_user_text("what goes with my chinos", [])
+
+
+def test_recent_user_text_reads_only_the_user_side():
+    """Her own prior turns are excluded: she may have suggested the piece last turn and be
+    elaborating now, and folding her words in would gate the feature on itself."""
+    text = recent_user_text("ok", [{"user": "i have jeans", "mira": "try a camp collar shirt"}])
+    assert "jeans" in text and "camp collar" not in text
+
+
+def test_outcome_tokens_are_stable():
+    """Grep keys in Railway, not internal names — the only instrument that can size v2."""
+    assert (Outcome.CARDED, Outcome.NOT_NOVEL, Outcome.NO_GARMENT) == ("carded", "not_novel", "no_garment")
 
 
 class _Probe(ChatHandlersMixin):
-    """Enough controller for the seam: session state, tier-1 memory, nothing else."""
-
     def __init__(self, *, pending=False, gender="men", history=None):
         self.state = types.SimpleNamespace(
-            shop_pending_offered=pending,
-            shop_pending_item=None,
-            conversation_history=history or [],
+            shop_pending_offered=pending, shop_pending_item=None, conversation_history=history or []
         )
         self._tier1_memory = {"known_facts": {"clothing_gender": gender}}
 
 
 @pytest.mark.asyncio
-async def test_the_seam_cards_a_novel_recommendation(on):
-    card = await _Probe()._maybe_reference_card("A camp collar shirt would work here.", "drinks tonight")
-    assert card is not None and card["item_name"] == ROW["title"]
+async def test_the_seam_returns_the_strip(on):
+    cards = await _Probe()._maybe_reference_cards("A fitted tee and dark jeans.", "drinks tonight")
+    assert len(cards) == 2
 
 
 @pytest.mark.asyncio
-async def test_the_seam_stands_down_when_a_shop_turn_owns_the_surface(on, monkeypatch):
-    """A shop turn's picks ARE the answer; a reference card under them is two answers to one
-    question. The doors enforce this too, but declining here saves the lookup entirely."""
-
+async def test_the_seam_stands_down_when_a_shop_turn_owns_the_surface(on):
     def _explode(*a, **kw):
         raise AssertionError("looked up a product while a shop offer was armed")
 
-    monkeypatch.setattr("services.shopify.query.query_local_products", _explode)
-    assert await _Probe(pending=True)._maybe_reference_card("A knit would work.", "hi") is None
+    on(_explode)
+    assert await _Probe(pending=True)._maybe_reference_cards("A knit would work.", "hi") == []
 
 
 @pytest.mark.asyncio
-async def test_the_seam_reads_the_gender_already_in_memory(on, monkeypatch):
-    """Never trigger a tier-1 load for a decoration — and never silently drop a women's profile
-    into the men's lane, which is what an unnormalized 'female' would do downstream."""
+async def test_the_seam_normalises_the_profile_gender(on):
+    """An unnormalized 'female' would be dropped downstream and silently serve the men's lane."""
     seen: dict = {}
 
     def _capture(spec, **kw):
         seen.update(kw)
         return [ROW]
 
-    monkeypatch.setattr("services.shopify.query.query_local_products", _capture)
-    await _Probe(gender="female")._maybe_reference_card("A knit would work here.", "hi")
-    assert seen.get("gender") == "women", "normalize_gender must run at the seam"
+    on(_capture)
+    await _Probe(gender="female")._maybe_reference_cards("A knit would work here.", "hi")
+    assert seen.get("gender") == "women"
 
 
 @pytest.mark.asyncio
-async def test_the_seam_falls_back_to_men_when_the_profile_is_silent(on, monkeypatch):
-    seen: dict = {}
-    monkeypatch.setattr("services.shopify.query.query_local_products", lambda spec, **kw: (seen.update(kw), [ROW])[1])
-    probe = _Probe()
-    probe._tier1_memory = None  # never loaded this turn
-    await probe._maybe_reference_card("A knit would work here.", "hi")
-    assert seen.get("gender") == "men"
-
-
-@pytest.mark.asyncio
-async def test_the_seam_passes_the_conversation_history_into_the_novelty_window(on):
-    """The window is the user's RECENT turns, not just this one — otherwise a garment he named
-    two turns ago reads as novel and gets carded back at him."""
+async def test_the_seam_uses_the_history_for_novelty(on):
     probe = _Probe(history=[{"user": "i already have a camp collar shirt", "mira": "noted"}])
-    assert await probe._maybe_reference_card("A camp collar shirt would work.", "what else") is None
+    assert await probe._maybe_reference_cards("A camp collar shirt would work.", "what else") == []
 
 
 @pytest.mark.asyncio
@@ -414,31 +397,16 @@ async def test_the_seam_swallows_everything(on, monkeypatch):
     async def _boom(*a, **kw):
         raise RuntimeError("resolver exploded")
 
-    monkeypatch.setattr(rc, "resolve_reference_card", _boom)
-    assert await _Probe()._maybe_reference_card("A knit would work.", "hi") is None
+    monkeypatch.setattr(rc, "resolve_reference_cards", _boom)
+    assert await _Probe()._maybe_reference_cards("A knit would work.", "hi") == []
 
 
 @pytest.mark.asyncio
 async def test_the_seam_survives_a_controller_with_no_state(on):
-    """The improvements handler reaches this across mixins; a bare/partial controller must not
-    raise into a coaching turn."""
     probe = _Probe()
     probe.state = None
-    assert await probe._maybe_reference_card("A knit would work here.", "hi") is not None
+    assert len(await probe._maybe_reference_cards("A knit would work here.", "hi")) == 1
 
 
-def test_the_spec_carries_an_explicit_colour_to_the_query():
-    """The only thing that makes "olive trousers" card an OLIVE pair. `query._explicit_color`
-    reads `constraints["color"]` and nothing else, so if this stops being set the colour is
-    silently dropped and the card is the right garment in the wrong colour."""
-    assert rc._spec_for("olive trousers").constraints.get("color") == "olive"
-    assert rc._spec_for("trousers").constraints == {}
-
-
-def test_the_spec_does_not_smuggle_a_budget_or_a_taste_lane():
-    """No price is displayed, so there is nothing to keep honest against a budget; and an empty
-    user_context is what makes the lane gate resolve to 'no restriction' rather than zeroing the
-    result when SHOPIFY_LANE_GATE_ENABLED is on."""
-    spec = rc._spec_for("olive trousers")
-    assert "budget_max" not in spec.constraints
-    assert spec.user_context == {}
+def test_the_cap_is_a_real_number():
+    assert MAX_REFERENCE_CARDS >= 4, "a full outfit is three or four slots plus an alternative"

@@ -122,6 +122,16 @@ GARMENT_NOUNS: frozenset[str] = frozenset(
     }
 )
 
+# A garment right after one of these is something the user already OWNS ("your navy knit"),
+# not a piece being recommended. Lives HERE rather than in the handler that first needed it
+# because two callers now share it: `_extract_offered_garment` (shop offers) and the reference
+# -card extractor (services/mart/reference_card.py). services/ must not import controller/, and
+# a second copy would be a second thing to keep in step.
+OWNERSHIP_CUES: frozenset[str] = frozenset(
+    {"your", "my", "you", "own", "owns", "owned", "have", "got", "wearing", "rocking"}
+)
+
+
 # Common apparel colors — used only to keep distinct colorways from collapsing in
 # dedup. Not exhaustive; a miss just means two colorways might group (acceptable).
 COLOR_WORDS: tuple[str, ...] = (

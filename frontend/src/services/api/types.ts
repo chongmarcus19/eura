@@ -139,6 +139,10 @@ export interface ShopProduct {
  * "this is what I mean" — so the card shows a picture and a name and nothing that reads as a
  * storefront.
  */
+export interface ReferenceCardsAttachment {
+  cards: ReferenceCard[];
+}
+
 export interface ReferenceCard {
   item_name: string;
   image_url: string;

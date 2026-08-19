@@ -1759,7 +1759,7 @@ def test_the_extractor_itself_never_required_an_offer_verb():
 
 
 @pytest.mark.asyncio
-async def test_improvement_suggestions_returns_the_card_without_losing_the_improvements():
+async def test_improvement_suggestions_returns_the_cards_without_losing_the_improvements():
     """`data` on this handler is a LIST, and a card can only ride a DICT — so the shape switches
     on the turns that card. Pin BOTH halves: the card is reachable where both doors look for it
     (`data["reference_card"]`), and the improvements are still there rather than dropped."""
@@ -1768,7 +1768,7 @@ async def test_improvement_suggestions_returns_the_card_without_losing_the_impro
     me = _fake_self()
     me.state.last_rating = {"improvements": ["lean into olive trousers"]}
     me._maybe_arm_shop_offer = lambda _r: None
-    me._maybe_reference_card = AsyncMock(return_value={"item_name": "Easy Chino", "image_url": "https://x/y.jpg"})
+    me._maybe_reference_cards = AsyncMock(return_value=[{"item_name": "Easy Chino", "image_url": "https://x/y.jpg"}])
 
     async def _narrate(base, user_input, meta):
         return "Olive trousers would anchor that."
@@ -1776,7 +1776,7 @@ async def test_improvement_suggestions_returns_the_card_without_losing_the_impro
     me._narrate_selection_coaching = _narrate
     out = await SelectionHandlersMixin._handle_improvement_suggestions.__get__(me)({}, "what would you change", {})
 
-    assert out["data"]["reference_card"]["item_name"] == "Easy Chino"
+    assert [c["item_name"] for c in out["data"]["reference_cards"]] == ["Easy Chino"]
     assert out["data"]["improvements"] == ["lean into olive trousers"]
 
 
@@ -1789,7 +1789,7 @@ async def test_improvement_suggestions_keeps_the_list_shape_when_nothing_cards()
     me = _fake_self()
     me.state.last_rating = {"improvements": ["lean into olive trousers"]}
     me._maybe_arm_shop_offer = lambda _r: None
-    me._maybe_reference_card = AsyncMock(return_value=None)
+    me._maybe_reference_cards = AsyncMock(return_value=[])
 
     async def _narrate(base, user_input, meta):
         return "Olive trousers would anchor that."

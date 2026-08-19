@@ -620,10 +620,10 @@ class SelectionHandlersMixin:
         # and cost the user the whole answer over a decoration, which is exactly what a card is
         # never allowed to do. (Caught by test_improvement_suggestions_call_site_arms_offer,
         # whose fake controller composes one mixin and not the other.)
-        _resolve = getattr(self, "_maybe_reference_card", None)
-        _card = await _resolve(response, user_input) if _resolve else None
-        if _card:
-            return {"response": response, "data": {"improvements": improvements, "reference_card": _card}}
+        _resolve = getattr(self, "_maybe_reference_cards", None)
+        _cards = await _resolve(response, user_input) if _resolve else []
+        if _cards:
+            return {"response": response, "data": {"improvements": improvements, "reference_cards": _cards}}
         return {"response": response, "data": improvements}
 
     async def _handle_complementary_search(self, params: dict, user_input: str, context: dict) -> dict:

@@ -24,7 +24,7 @@ from controller.ambient_context import refresh_ambient_if_stale
 from controller.camera_transport import receive_invocation_frame
 from controller.mira_controller import MiraController
 from services.mart.card_contract import MAX_SHOP_CARDS, SHOP_CARD_FIELDS
-from services.mart.reference_card import REFERENCE_CARD_FIELDS
+from services.mart.reference_card import MAX_REFERENCE_CARDS, REFERENCE_CARD_FIELDS
 from services.storage.closet_db import ClosetDatabase
 
 logger = logging.getLogger(__name__)
@@ -576,13 +576,17 @@ async def send_message(
         #
         # `elif`-equivalent via the `not products` term: a shop turn owns the card surface, so
         # the two can never both attach. Mirrors the voice door (hume.py).
-        reference_card = response_data.get("reference_card") if isinstance(response_data, dict) else None
-        if isinstance(reference_card, dict) and not outfit_payload and not products:
-            ref = {k: (reference_card.get(k) or "") for k in REFERENCE_CARD_FIELDS}
-            # Imageless or nameless renders as an empty card, which is worse than none.
-            if ref.get("image_url") and ref.get("item_name"):
-                attachments = (attachments or []) + [{"type": "reference_card", "data": json.dumps(ref)}]
-                logger.info(f"[TextMode] reference card attached | brand={ref.get('brand')!r}")
+        reference_cards = response_data.get("reference_cards") if isinstance(response_data, dict) else None
+        if isinstance(reference_cards, list) and reference_cards and not outfit_payload and not products:
+            refs = [
+                {k: (c.get(k) or "") for k in REFERENCE_CARD_FIELDS}
+                for c in reference_cards[:MAX_REFERENCE_CARDS]
+                # Imageless or nameless renders as an empty card, which is worse than none.
+                if isinstance(c, dict) and (c.get("image_url") or "").strip() and (c.get("item_name") or "").strip()
+            ]
+            if refs:
+                attachments = (attachments or []) + [{"type": "reference_card", "data": json.dumps({"cards": refs})}]
+                logger.info(f"[TextMode] reference cards attached | cards={len(refs)}")
 
         # Handle fit preference prompt — surface options as tappable suggestions
         if (

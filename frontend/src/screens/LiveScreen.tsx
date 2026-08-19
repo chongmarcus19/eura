@@ -185,8 +185,8 @@ export function LiveScreen() {
     setActiveOutfitIndex,
     isMultiOutfit,
     shopProducts,
-    referenceCard,
-    dismissReferenceCard,
+    referenceCards,
+    dismissReferenceCards,
     dismissShopProducts,
     sendInvocationFrame,
   } = useEuraSidecar(sidecarOptions);
@@ -293,15 +293,15 @@ export function LiveScreen() {
   // The reference card shares that same bottom slot and loses to BOTH the outfit sheet and the
   // shop strip — it is the lightest of the three and the only one that is decoration rather than
   // the answer itself.
-  const displayedReferenceCard =
+  const displayedReferenceCards =
     interactionMode === "voice" &&
     !activeDisplayedOutfit &&
     !isOutfitLoading &&
     !displayedShopProducts
-      ? referenceCard
+      ? referenceCards
       : null;
 
-  // A reference card belongs to the turn that produced it. The backend pushes one only on the
+  // Reference cards belong to the turn that produced them. The backend pushes them only on the
   // turns that card, so without this a card from four turns ago sits on screen while she talks
   // about something else — a picture of the wrong thing is worse than no picture. The user
   // starting a new turn is the expiry signal; a fresh card for the new turn simply replaces it.
@@ -309,9 +309,9 @@ export function LiveScreen() {
   useEffect(() => {
     if (userTranscript && userTranscript !== lastClearedTranscript.current) {
       lastClearedTranscript.current = userTranscript;
-      dismissReferenceCard();
+      dismissReferenceCards();
     }
-  }, [userTranscript, dismissReferenceCard]);
+  }, [userTranscript, dismissReferenceCards]);
 
   // Build conversation from transcripts
   const conversation: Message[] = [];
@@ -1110,15 +1110,27 @@ export function LiveScreen() {
                 when there are none, which is also what commerce-off looks like. */}
             <ShopProductStrip products={displayedShopProducts} onDismiss={dismissShopProducts} />
 
-            {/* The piece she just NAMED — one card, bottom-left, out of the orb's way. Renders
-                nothing when there is none, which is also what the flag being off looks like. */}
-            {displayedReferenceCard && (
+            {/* The pieces she just NAMED — a light strip along the bottom, out of the orb's way.
+                Renders nothing when there are none, which is also what the flag off looks like. */}
+            {displayedReferenceCards && displayedReferenceCards.length > 0 && (
               <Animated.View
                 entering={SlideInDown.duration(400)}
                 exiting={SlideOutDown.duration(300)}
-                style={{ position: "absolute", bottom: 24, left: 20, zIndex: 25 }}
+                style={{ position: "absolute", bottom: 24, left: 0, right: 0, zIndex: 25 }}
               >
-                <ReferenceCard card={displayedReferenceCard} />
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: 20, gap: 10 }}
+                >
+                  {displayedReferenceCards.map((card, index) => (
+                    // Backend order is head-to-toe with alternatives adjacent — render as given.
+                    <ReferenceCard
+                      key={`${card.product_url || card.item_name}-${index}`}
+                      card={card}
+                    />
+                  ))}
+                </ScrollView>
               </Animated.View>
             )}
 

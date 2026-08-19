@@ -11,6 +11,7 @@ import type {
   ShopProduct,
   ShopProductsAttachment,
   ReferenceCard as ReferenceCardData,
+  ReferenceCardsAttachment,
 } from "../../services/api/types";
 
 /**
@@ -87,18 +88,19 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress }: Mes
   // The reference card — the piece she NAMED in this reply. Parsed defensively for the same
   // reason the picks below are: a malformed attachment must cost the card, never the message the
   // user is reading.
-  const referenceCard = useMemo<ReferenceCardData | null>(() => {
-    if (isUser || !message.attachments) return null;
+  const referenceCards = useMemo<ReferenceCardData[]>(() => {
+    if (isUser || !message.attachments) return [];
     const attachment = message.attachments.find(
       (a) => a.type === "reference_card" && typeof a.data === "string",
     );
-    if (!attachment?.data) return null;
+    if (!attachment?.data) return [];
     try {
-      const card = JSON.parse(attachment.data) as ReferenceCardData;
+      const payload = JSON.parse(attachment.data) as ReferenceCardsAttachment;
+      if (!Array.isArray(payload?.cards)) return [];
       // An imageless or nameless card renders as an empty box — worse than nothing at all.
-      return card?.image_url && card?.item_name ? card : null;
+      return payload.cards.filter((c) => c && c.image_url && c.item_name);
     } catch {
-      return null;
+      return [];
     }
   }, [isUser, message.attachments]);
 
@@ -329,11 +331,19 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress }: Mes
           </View>
         )}
 
-        {/* The piece she named, inline. One card, left-aligned, no scroller — a single reference
-            is not a row to browse, and giving it one would read as a short shop strip. */}
-        {referenceCard && (
+        {/* The pieces she named, inline. Backend order is head-to-toe with alternatives for one
+            slot adjacent — render as received, never re-sorted. */}
+        {referenceCards.length > 0 && (
           <View style={{ marginTop: message.content ? 12 : 0 }}>
-            <ReferenceCard card={referenceCard} />
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 10, paddingRight: 4 }}
+            >
+              {referenceCards.map((card, index) => (
+                <ReferenceCard key={`${card.product_url || card.item_name}-${index}`} card={card} />
+              ))}
+            </ScrollView>
           </View>
         )}
       </View>
