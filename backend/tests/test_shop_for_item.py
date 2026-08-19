@@ -1615,3 +1615,47 @@ def test_named_brand_steer_only_fills_an_empty_brand_list(monkeypatch):
     wrapped(q := "sporty and rich items", None, 10)
     wrapped(q, ["taylor_stitch"], 10)
     assert seen == [["sporty_and_rich"], ["taylor_stitch"]]
+
+
+# --- scenario matrix findings ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        # The auxiliary has to come off too, or the verb rides into the query. Found by running
+        # the matrix, not by reading the regex.
+        ("what does carhartt wip have", "carhartt wip"),
+        ("what's bape got", "bape"),
+        ("show me what aime leon dore has", "aime leon dore"),
+        # ("what is uniqlo doing") deliberately NOT handled — "what is X doing these days" is a
+        # question about the brand, not a request for its product, and the two are not separable
+        # by pattern.
+    ],
+)
+def test_browse_wrapper_strips_the_auxiliary_too(text, expected):
+    assert _clean_shop_query(text) == expected
+
+
+def test_named_brand_overrides_the_category_steer():
+    """ "find me some ALD shirts" came back five Taylor Stitch shirts: the open-web pull was thin,
+    the engine fell back to the CATEGORY steer for `shirts`, and that steer knows nothing about
+    the brand the user said. A named brand is intent, not a guess — it wins, and a thin on-brand
+    pool no longer triggers the fallback at all."""
+    import services.mart.recommend as rc
+
+    named = rc._named_shop_brands("ald shirts")
+    assert named == ["aime_leon_dore"]
+
+    seen = []
+
+    def inner(q, brands, max_results, start=0, **kw):
+        seen.append(brands)
+        return []
+
+    def wrapped(q, brands, max_results, start=0, **kw):
+        return inner(q, named, max_results, start, **kw)
+
+    # Even when the gate has already chosen brands for the category, the named brand stands.
+    wrapped("ald shirts", ["taylor_stitch", "todd_snyder"], 10)
+    assert seen == [["aime_leon_dore"]]

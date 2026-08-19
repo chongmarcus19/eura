@@ -63,7 +63,11 @@ _SHOP_FILLER_HEAD = re.compile(
 # "show me what Sporty and Rich has" / "what's Skims got" — browse phrasing, where the brand IS
 # the query. Unwrapped here so the engine gets the name and not the sentence around it.
 _SHOP_BROWSE_WRAPPER = re.compile(
-    r"^what(?:'?s)?\s+(.+?)\s+(?:has|have|got|carries|sells|is\s+doing|dropped)\b\s*$",
+    # The auxiliary is its own optional group: "what DOES carhartt wip have" left "does carhartt
+    # wip" as the query when the wrapper only knew the "what X has" shape (found by running the
+    # scenario matrix — the search still worked, it just carried a verb into the query).
+    r"^what(?:'?s|'?ve)?\s+(?:does|do|did|is|are|has|have)?\s*"
+    r"(.+?)\s+(?:has|have|got|carries|sells|stocks|is\s+doing|dropped)\b\s*$",
     re.IGNORECASE,
 )
 # Words that carry no search signal on their own. A query made of NOTHING but these is the real

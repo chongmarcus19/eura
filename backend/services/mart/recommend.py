@@ -616,7 +616,12 @@ async def recommend_products(
         _inner_fn = _search_fn
 
         def _brand_steered(q, brands, max_results, start=0, **kw):
-            return _inner_fn(q, brands if brands else _named, max_results, start, **kw)
+            # OVERRIDES the gate's list rather than only filling an empty one, and the scenario
+            # matrix is why: "find me some ALD shirts" came back five Taylor Stitch shirts. The
+            # open-web call was thin, the engine fell back to the CATEGORY steer for `shirts`, and
+            # that steer knows nothing about the brand the user said out loud. The category gate
+            # is a guess about taste; a named brand is a statement of intent, and intent wins.
+            return _inner_fn(q, _named, max_results, start, **kw)
 
         # The retriever asks the CLOSURE what kwargs it accepts, so the markers have to survive
         # the wrap or `need_category` / `gender` / `widening` silently stop being forwarded.
@@ -664,7 +669,14 @@ async def recommend_products(
         allow = _allowlist(spec)
         _open_raw = len(open_products)
         _vouched = len(_filter_to_allowlist(primary, allow)) if allow else 0
-        if len(primary) < _cfg.EURA_SHOP_OPENWEB_MIN:
+        # A NAMED BRAND CHANGES WHAT "TOO THIN" MEANS. The min exists so a near-empty open-web
+        # pull falls back to the brand-steered call rather than narrating one pick — sound when
+        # the query is a garment. When the user named a brand, the fallback re-steers on CATEGORY
+        # and answers with other brands entirely: three ALD shirts became five Taylor Stitch
+        # shirts, which is a different question answered confidently. Three on-brand picks beat
+        # five off-brand ones, so with a named brand only an EMPTY pull falls back.
+        _too_thin = (not primary) if _named else (len(primary) < _cfg.EURA_SHOP_OPENWEB_MIN)
+        if _too_thin:
             products = await _steered()
             _shop_path = "fallback"
         else:
