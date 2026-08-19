@@ -1,2 +1,4 @@
 pyyaml>=6.0
 httpx>=0.24
+# image_turn.py downscales the persona's copy of a photo before base64ing it.
+pillow>=10.0
