@@ -111,8 +111,33 @@ export interface ConversationContext {
   };
 }
 
+/**
+ * One product pick, as the backend sends it. The wire contract is
+ * `backend/services/mart/card_contract.py` (SHOP_CARD_FIELDS) and BOTH doors send exactly this:
+ * the sidecar pushes it as a `shop_products` message on a voice turn, and the text door attaches
+ * it to the assistant message as a `products` attachment. Defined here rather than in
+ * `useEuraSidecar` because it is no longer the sidecar's private shape — that hook re-exports it
+ * for its existing importers.
+ */
+export interface ShopProduct {
+  title: string;
+  brand: string;
+  price: string;
+  source: string;
+  /** "resale" for secondhand (Grailed, StockX, …); "" otherwise. */
+  source_type: string;
+  image_url: string;
+  product_url: string;
+}
+
+/** The parsed `products` attachment payload — what the text door JSON-encodes into `data`. */
+export interface ShopProductsAttachment {
+  query: string;
+  products: ShopProduct[];
+}
+
 export interface MessageAttachment {
-  type: "image" | "outfit" | "item";
+  type: "image" | "outfit" | "item" | "products";
   data: string;
 }
 
