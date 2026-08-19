@@ -546,7 +546,12 @@ async def send_message(
         # tap-through lands (the outfit attachment has the same shape of problem, but an outfit
         # is the user's own composition rather than someone else's live inventory).
         products = response_data.get("products") if isinstance(response_data, dict) else None
-        if products and not outfit_payload:
+        # `isinstance(products, list)` and not merely truthiness — the same guard
+        # push_shop_products takes on the voice side, and for a sharper reason here: a non-list
+        # (a dict, say) raises on the slice below, the route's broad except turns that into a 502,
+        # and the user loses the whole coaching answer over a card. Cards are fire-and-forget on
+        # every other surface; the text door must not be the one place a card can cost the turn.
+        if isinstance(products, list) and products and not outfit_payload:
             cards = [
                 {k: (p.get(k) or "") for k in SHOP_CARD_FIELDS}
                 for p in products[:MAX_SHOP_CARDS]

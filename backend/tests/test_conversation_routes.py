@@ -265,6 +265,19 @@ class TestSendMessage:
         assert len(payload["products"]) == 1  # the empty row is dropped
         assert set(payload["products"][0]) == set(SHOP_CARD_FIELDS)  # whitelist, not passthrough
 
+    def test_send_message_malformed_products_does_not_cost_the_turn(self, client):
+        """A card must never cost the answer. `data["products"]` is a list everywhere the shop
+        handler builds it, but this route's except-all turns any surprise here into a 502 — so a
+        non-list would trade the user's whole coaching reply for a card that was never going to
+        render. Voice takes the same guard in push_shop_products."""
+        c, conv_model, ctrl, rl = client
+        ctrl.process_user_request = AsyncMock(
+            return_value={"response": "Try a navy blazer.", "data": {"products": {"oops": "a dict"}}}
+        )
+        resp = c.post(f"/conversation/{_CONV_ID}/message", json={"content": "find me a blazer"})
+        assert resp.status_code == 200
+        assert conv_model.add_message.call_args.kwargs["attachments"] is None
+
     def test_send_message_without_products_attaches_nothing(self, client):
         # A coaching turn must stay exactly as it was — no empty container, no attachment key.
         c, conv_model, ctrl, rl = client
