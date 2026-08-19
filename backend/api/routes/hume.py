@@ -311,13 +311,11 @@ async def push_outfit(session: Session, outfit_data: dict) -> None:
 
 
 # The card payload — exactly the fields a product card renders, whitelisted rather than passed
-# through. The engine's dicts also carry its own business (`category`, and whatever it grows next);
-# the phone should not start depending on fields nobody promised it.
-_SHOP_CARD_FIELDS = ("title", "brand", "price", "source", "source_type", "image_url", "product_url")
-
-# The engine returns top_n=5 and Eura narrates 2-3 of them. Cap the wire at the engine's own top_n
-# so a shop turn can never become a scroll.
-_MAX_SHOP_CARDS = 5
+# through. Board id 5 P3: the definition moved to services/mart/card_contract.py when the TEXT door
+# started sending the same card. Two transports, one contract; the aliases below keep this file's
+# call sites unchanged.
+from services.mart.card_contract import MAX_SHOP_CARDS as _MAX_SHOP_CARDS  # noqa: E402
+from services.mart.card_contract import SHOP_CARD_FIELDS as _SHOP_CARD_FIELDS  # noqa: E402
 
 
 async def push_shop_products(session: Optional[Session], products: list) -> bool:

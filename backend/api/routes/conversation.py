@@ -23,6 +23,7 @@ from api.schemas import ApiResponse, SendMessageRequest, StartConversationReques
 from controller.ambient_context import refresh_ambient_if_stale
 from controller.camera_transport import receive_invocation_frame
 from controller.mira_controller import MiraController
+from services.mart.card_contract import MAX_SHOP_CARDS, SHOP_CARD_FIELDS
 from services.storage.closet_db import ClosetDatabase
 
 logger = logging.getLogger(__name__)
@@ -527,6 +528,40 @@ async def send_message(
                 shortened = re.sub(r"\.{2,}", ".", shortened).strip()
                 if len(shortened) > 10:
                     response_text = shortened
+
+        # A shop turn's picks (board id 5 P3). The voice door has pushed these to the phone over
+        # the sidecar since the card surface landed; the text door has been dropping them on the
+        # floor — `response_data` arrives carrying {"products", "query", "budget_max"}, gets
+        # logged, and nothing ever reads the products key. So a user typing "find me a navy
+        # blazer" got the narration with no cards, having paid for a live search either way.
+        #
+        # Same contract as the sidecar, deliberately: SHOP_CARD_FIELDS is the whitelist both
+        # doors send, so the phone can render one card component for both. Ships ahead of the
+        # renderer — MessageBubble ignores attachment types it doesn't know, so this is inert
+        # until the frontend branch lands and gives it a real payload to build against.
+        #
+        # TODO: product attachments go stale. Prices and availability move within hours and this
+        # payload is PERSISTED on the message, so scrolling back through history will show old
+        # prices and possibly dead links. Acceptable for TestFlight; revisit when card
+        # tap-through lands (the outfit attachment has the same shape of problem, but an outfit
+        # is the user's own composition rather than someone else's live inventory).
+        products = response_data.get("products") if isinstance(response_data, dict) else None
+        if products and not outfit_payload:
+            cards = [
+                {k: (p.get(k) or "") for k in SHOP_CARD_FIELDS}
+                for p in products[:MAX_SHOP_CARDS]
+                # Titleless/brandless rows would render as an empty card, which is worse than one
+                # fewer — the same rule push_shop_products applies on the voice side.
+                if isinstance(p, dict) and (p.get("title") or p.get("brand"))
+            ]
+            if cards:
+                attachments = (attachments or []) + [
+                    {
+                        "type": "products",
+                        "data": json.dumps({"query": response_data.get("query") or "", "products": cards}),
+                    }
+                ]
+                logger.info(f"[TextMode] shop cards attached | products={len(cards)}")
 
         # Handle fit preference prompt — surface options as tappable suggestions
         if (
