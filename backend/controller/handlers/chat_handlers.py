@@ -1654,6 +1654,8 @@ Top colors: {color_summary}.
         # one must not inherit True. Set True only at the empty determination sites below
         # (sync `not products` branch) and in the async path (_narrate_pending_shop).
         self.state.shop_search_empty = False
+        # Board id 8 P5 — we are searching, so nothing is awaiting an answer any more.
+        self.state.shop_awaiting_item = False
         # Board Problem 7 — FIRE-TIME clear of the shown-products stash. The moment a new
         # search starts, the previous picks are stale: purchase intent ("how do I buy it")
         # must not route against them, and the async-bridge turn must read products_shown=False
@@ -1715,6 +1717,10 @@ Top colors: {color_summary}.
                 user_input[:120],
                 query,
             )
+            # Board id 8 P5 — arm the answer. She is about to ask a question, and the reply is
+            # usually a bare noun phrase ("Just tops") that the classifier reads as coaching. One
+            # turn of memory turns a dead end into a conversation.
+            self.state.shop_awaiting_item = True
             return {
                 "response": "What are you hunting for? Name the piece and I'll pull some options.",
                 "data": None,

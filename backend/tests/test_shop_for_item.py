@@ -733,6 +733,79 @@ def test_regex_does_not_overmatch_shop(text, not_intent):
     assert got != not_intent
 
 
+# --- board id 8 P5: routing the language people actually use ----------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Browse phrasing — the brand IS the request. All of these reached the LLM before and
+        # came back general_chat / fashion_question, so a real shop request never saw the handler.
+        "Show me what Aime Leon Dore has",
+        "what's skims got",
+        "what does bape have",
+        "tell me what uniqlo carries",
+    ],
+)
+def test_regex_routes_brand_browse_to_shop(text):
+    r = _try_regex_fast_path(text)
+    assert r and r[0]["intent"] == "shop_for_item"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # The possessive guard: their own wardrobe is not a storefront.
+        "what's my closet got",
+        "what do you have on you",
+        # "what do you have in chinos" is HER inventory grammatically; the LLM still routes it.
+        "what do you have in chinos",
+    ],
+)
+def test_regex_browse_does_not_capture_possessives(text):
+    r = _try_regex_fast_path(text)
+    assert not r or r[0]["intent"] != "shop_for_item"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Just tops",
+        "tops",
+        # A conjunction inside an ANSWER is part of the thing named, not a second intent — the
+        # multi-intent bail is skipped for exactly this case.
+        "the sporty and rich stuff",
+        "tops and jeans",
+    ],
+)
+def test_answer_to_her_question_routes_to_shop(text):
+    """She asked "what are you hunting for?" — the reply is the answer. Without this the LLM
+    labels a bare noun phrase suggest_improvements and she asks the same question again."""
+    r = _try_regex_fast_path(text, shop_awaiting_item=True)
+    assert r and r[0]["intent"] == "shop_for_item"
+    assert r[0]["params"]["item"] == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "rate my outfit",  # an explicit intent still wins
+        "what about the weather?",  # a question back is not an answer
+        "never mind",  # declining is not an answer
+        "nah forget it",
+    ],
+)
+def test_awaiting_flag_does_not_hijack_everything(text):
+    r = _try_regex_fast_path(text, shop_awaiting_item=True)
+    assert not r or r[0]["intent"] != "shop_for_item"
+
+
+def test_awaiting_flag_off_changes_nothing():
+    # The intercept is gated entirely on the flag: same input, no flag, no shop routing.
+    assert _try_regex_fast_path("tops") is None
+    assert _try_regex_fast_path("the sporty and rich stuff") is None
+
+
 # --- board #25 Fix A / #34: profile budget enforced on a budget-LESS query ----------
 
 

@@ -86,6 +86,16 @@ class SessionState:
     Gates the one-turn TTL across the async narration gap — the pending item is only fired or
     dropped on the first user turn AFTER the offer is actually spoken. Session-only."""
 
+    shop_awaiting_item: bool = False
+    """She just asked "what are you hunting for?" and is waiting for the answer (board id 8 P5).
+
+    Set at the shop handler's deflect, consumed on the NEXT classification (one-turn TTL, cleared
+    where the snapshot is built). It exists because the answer to that question is usually a bare
+    noun phrase — "Just tops", "the Sporty and Rich stuff" — which the LLM classifier reads as
+    coaching (`suggest_improvements`) rather than as the reply to the question she just asked. The
+    deflect was a dead end without it: she asks what they're hunting for, they tell her, and the
+    answer routes somewhere else. Session-only."""
+
     last_shop_products: list[dict] = field(default_factory=list)
     """Compact stash (title/brand/source/price/product_url) of the picks narrated on the most
     recent NON-EMPTY shop turn (board Problem 7 — purchase facilitation). Two jobs: (1) gates the
@@ -661,6 +671,9 @@ class SessionState:
         # Clear any pending second-item offer (board Problem 5) so a fresh session starts clean
         self.shop_pending_item = None
         self.shop_pending_offered = False
+        # Clear the awaiting-answer flag (board id 8 P5) so a new session can't read a stale
+        # utterance as the answer to a question asked before it expired.
+        self.shop_awaiting_item = False
         # Clear the shown-products stash (board Problem 7) so a fresh session can't route a
         # purchase-intent utterance against stale picks or read them back.
         self.last_shop_products = []

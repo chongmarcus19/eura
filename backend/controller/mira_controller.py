@@ -944,6 +944,18 @@ class MiraController(
                             iss_snapshot = {}
                         iss_snapshot["products_shown"] = True
 
+                    # Board id 8 P5 (answering the question she just asked): the shop handler
+                    # deflected last turn with "what are you hunting for?", so a short reply is
+                    # the ANSWER — not a coaching turn, which is what the LLM makes of a bare
+                    # "Just tops". CONSUMED HERE, not by the handler: one turn is the whole life
+                    # of this flag, and reading it without clearing it would let a stale question
+                    # capture an unrelated utterance three turns later.
+                    if getattr(self.state, "shop_awaiting_item", False):
+                        if iss_snapshot is None:
+                            iss_snapshot = {}
+                        iss_snapshot["shop_awaiting_item"] = True
+                        self.state.shop_awaiting_item = False
+
                     intents = await classify_intents(
                         user_input=user_input,
                         conversation_history=self.state.conversation_history,

@@ -113,6 +113,12 @@ _BRIDGE_FOLLOWUP_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Board id 8 P5 — the browse pattern below asks a brand what it has. These openers mean the user
+# is asking about their OWN things (or about Eura), never about a storefront, so they must never
+# reach it: "what's my closet got", "what do you have on you".
+_NOT_OWN_WARDROBE = r"(?!my |your |our |their |the |this |that |it |you |u |we |i )"
+
+
 # Each intent has: patterns (list of compiled regex), flow_aware (bool).
 # flow_aware=True: fires even during active flows (unambiguous iteration phrases)
 # flow_aware=False: only fires when current_flow is idle/None (original behavior)
@@ -215,6 +221,26 @@ _REGEX_INTENTS = {
             ),
             re.compile(r"^where can i (?:get|buy|find|shop for)\b", re.I),
             re.compile(r"^i'?m looking (?:for|to buy|to cop)\b", re.I),
+            # Board id 8 P5 — BROWSE phrasing, where the brand is the whole request: "show me
+            # what Aime Leon Dore has", "what's Skims got", "tell me what Uniqlo carries". All of
+            # these reached the LLM and came back general_chat / fashion_question, so a real shop
+            # request never saw the shop handler. The trailing verb is what makes it a request for
+            # their PRODUCT rather than a question about the brand.
+            #
+            # TWO EXPLICIT BRANCHES, and neither may be collapsed into an optional group. Written
+            # as `what(?:'?s| does| do)?\s+`, the group matches EMPTY and backtracks straight past
+            # the pronoun guard — which is how "what do you have on you", a question about HER,
+            # read as a storefront. The branches are disjoint (the second excludes the auxiliaries
+            # the first consumes), so there is nothing to backtrack into.
+            re.compile(
+                r"^(?:show me |tell me )?what"
+                r"(?:"
+                r"(?:'?s|'?ve| does| do| did| is| are)\s+" + _NOT_OWN_WARDROBE + r"|"
+                r"\s+" + _NOT_OWN_WARDROBE + r"(?!do |does |did |is |are |have |has |can )"
+                r")"
+                r".+?\s+(?:has|have|got|carries|sells|stocks|dropped|is dropping)\b",
+                re.I,
+            ),
             # Explicit search verbs — require a garment noun to fire. Desire verbs
             # (recommend/suggest/i need/i want/i'd like/get) were removed (board #31):
             # implicit interest must reach a coaching turn that offers to search, not
@@ -346,6 +372,31 @@ _CONFIRM_BLOCKERS = frozenset(
 )
 
 
+# Board id 8 P5 — a reply that is plausibly the ANSWER to "what are you hunting for?".
+# Deliberately shaped as "what an answer looks like" rather than "what a garment looks like":
+# the whole point of this change is that Eura stops requiring the user's words to appear in a
+# list we maintain. What disqualifies a reply is that it is doing something else — asking a
+# question back, changing the subject at length, or declining.
+_ANSWER_MAX_WORDS = 8
+_ANSWER_DECLINES = re.compile(
+    r"^(?:no|nope|nah|never ?mind|forget it|stop|cancel|not now|later|hold on|wait)\b", re.IGNORECASE
+)
+
+
+def _is_shop_answer(text: str) -> bool:
+    """Could `text` be the answer to the question she just asked?"""
+    clean = (text or "").strip()
+    if not clean or "?" in clean:
+        return False
+    if _ANSWER_DECLINES.match(clean):
+        return False
+    words = clean.split()
+    if len(words) > _ANSWER_MAX_WORDS:
+        return False
+    # An interrogative opener is a new question, not an answer — "what about the weather".
+    return not re.match(r"^(?:what|where|when|why|who|how|is|are|do|does|did|can|could|should)\b", clean, re.IGNORECASE)
+
+
 def _is_bare_confirm(text: str) -> bool:
     """True for a short, unambiguous affirmative (<=5 words) — the green-light for a pending
     shop offer. Exact confirmation tokens, confirm idioms ("go for it"), or an affirmative
@@ -413,6 +464,7 @@ def _try_regex_fast_path(
     shop_pending: bool = False,
     shop_offer_pending: bool = False,
     products_shown: bool = False,
+    shop_awaiting_item: bool = False,
 ) -> list[dict] | None:
     """Match clearly-expressed intents via regex, skipping the LLM call.
 
@@ -454,9 +506,18 @@ def _try_regex_fast_path(
     if products_shown and _is_purchase_facilitation(text):
         return [{"intent": "general_chat", "params": {"product_purchase_intent": True}, "priority": 1}]
 
-    # Bail out on likely multi-intent inputs — let the LLM decompose them
+    # Bail out on likely multi-intent inputs — let the LLM decompose them.
+    #
+    # Board id 8 P5: NOT while she is waiting for the answer to "what are you hunting for?".
+    # A conjunction in an answer is usually part of the thing being named ("the Sporty and Rich
+    # stuff", "tops and jeans"), not a second intent — and handing it to the LLM is what routed
+    # these to coaching in the first place. The answer intercept at the bottom of this function
+    # is narrow enough to carry the case: it takes only short, non-interrogative replies, and
+    # every explicit pattern below still gets first refusal.
     lower = text.lower()
-    if any(sig in lower for sig in (" and ", " also ", " then ", " plus ", " & ", ", and ", ", then ")):
+    if not (shop_awaiting_item and _is_shop_answer(text)) and any(
+        sig in lower for sig in (" and ", " also ", " then ", " plus ", " & ", ", and ", ", then ")
+    ):
         return None
 
     is_active_flow = current_flow and current_flow != "idle"
@@ -478,6 +539,24 @@ def _try_regex_fast_path(
                         "requires_4o": intent not in MINI_ONLY_INTENTS,
                     }
                 ]
+
+    # Board id 8 P5 (answering the question she just asked). LAST, after every explicit pattern
+    # above has had its chance — "rate my outfit" is still a rating even when a shop question is
+    # open. Only when nothing else matched does a short, non-interrogative utterance get read as
+    # the answer to "what are you hunting for?", because that answer is usually a bare noun phrase
+    # ("Just tops", "the Sporty and Rich stuff") that the LLM labels suggest_improvements — and
+    # then she asks what they're hunting for a second time. One-turn TTL: the flag is consumed
+    # where the snapshot is built, so it cannot hijack a later turn.
+    if shop_awaiting_item and _is_shop_answer(text):
+        return [
+            {
+                "intent": "shop_for_item",
+                "params": {"item": text},
+                "priority": 1,
+                "requires_research": True,
+                "requires_4o": True,
+            }
+        ]
 
     return None
 
@@ -580,6 +659,11 @@ async def classify_intents(
     # Board Problem 7: products were narrated on a prior turn (stash still armed), so a purchase-
     # intent utterance should route to general_chat instead of firing a new search.
     products_shown = bool(in_session_state.get("products_shown")) if isinstance(in_session_state, dict) else False
+    # Board id 8 P5: she asked what they're hunting for on the previous turn, so a short reply is
+    # the answer to that question rather than a fresh coaching turn.
+    shop_awaiting_item = (
+        bool(in_session_state.get("shop_awaiting_item")) if isinstance(in_session_state, dict) else False
+    )
     regex_result = _try_regex_fast_path(
         user_input,
         current_flow,
@@ -588,6 +672,7 @@ async def classify_intents(
         shop_pending=shop_pending,
         shop_offer_pending=shop_offer_pending,
         products_shown=products_shown,
+        shop_awaiting_item=shop_awaiting_item,
     )
     if regex_result is not None:
         # 2026-05-26: [PIPELINE] Stage 3 — method=regex_fast_path (no LLM call).
