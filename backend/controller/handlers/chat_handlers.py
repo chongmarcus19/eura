@@ -8,6 +8,7 @@ import random
 import re
 import time
 
+from controller.coaching_keywords import ADJ_BUDGET_RE, ADJ_GENERAL_RE, ADJ_VIBE_RE
 from controller.intent_classifier import _is_bare_confirm, classify_chat_type
 from controller.response_formatter import (
     format_general_chat_response,
@@ -480,20 +481,12 @@ def _cap_query_words(query: str) -> str:
 
 
 # Board R3 P2 — adjustment cues that MODIFY the prior shop query instead of starting fresh.
-# Budget cue: reuse the prior type (any stated number already rode into shop_budget_max upstream).
-_ADJ_BUDGET_RE = re.compile(
-    r"\b(?:cheap(?:er)?|less\s+expensive|more\s+affordable|budget|under|below|lower|max)\b", re.IGNORECASE
-)
-# General re-search: "show me more", "other options", "what else", "anything different".
-_ADJ_GENERAL_RE = re.compile(r"\b(?:more|other|another|others|else|different|similar|options?)\b", re.IGNORECASE)
-# Vibe cue: an explicit descriptor to append. A curated list (NOT a blanket \w+er, which would
-# swallow budget words like "cheaper"/"lower") plus the common comparatives.
-_ADJ_VIBE_RE = re.compile(
-    r"\b(?:dress(?:y|ier)|casual|formal|relaxed|structured|rugged|slim(?:mer)?|oversized|"
-    r"baggy|baggier|boxy|cropped|warmer|lighter|heavier|darker|longer|shorter|looser|"
-    r"tighter|sleeker|sharper)\b",
-    re.IGNORECASE,
-)
+# Board id 8: the definitions moved to controller/coaching_keywords.py when the intent classifier
+# started needing them too — it has to ROUTE an adjustment here before this function can apply
+# one, and it cannot import this module (handlers import the classifier, not the reverse).
+_ADJ_BUDGET_RE = ADJ_BUDGET_RE
+_ADJ_GENERAL_RE = ADJ_GENERAL_RE
+_ADJ_VIBE_RE = ADJ_VIBE_RE
 
 
 def _maybe_adjust_prior_query(utterance: str, prior: str | None) -> str | None:

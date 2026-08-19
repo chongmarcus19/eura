@@ -1659,3 +1659,42 @@ def test_named_brand_overrides_the_category_steer():
     # Even when the gate has already chosen brands for the category, the named brand stands.
     wrapped("ald shirts", ["taylor_stitch", "todd_snyder"], 10)
     assert seen == [["aime_leon_dore"]]
+
+
+# --- board id 8: adjusting the picks she just showed -------------------------------
+
+
+@pytest.mark.parametrize(
+    "text,expected_query",
+    [
+        # The prod turn: "More fitted" right after five tops classified as suggest_improvements,
+        # rerouted to fashion_question on no_frame, and never searched. The handler has had the
+        # rebuild since board R3 P2 — nothing routed a turn to it.
+        ("More fitted", "skims tops fitted"),
+        ("in olive", "olive skims tops"),
+        ("cheaper", "skims tops"),
+        ("show me more", "skims tops"),
+    ],
+)
+def test_adjustment_routes_to_shop_and_rebuilds_the_query(text, expected_query):
+    from controller.handlers.chat_handlers import _maybe_adjust_prior_query
+
+    routed = _try_regex_fast_path(text, products_shown=True)
+    assert routed and routed[0]["intent"] == "shop_for_item"
+    # Routing is only half of it — the handler has to be able to DO something with the turn.
+    assert _maybe_adjust_prior_query(text, "skims tops") == expected_query
+
+
+@pytest.mark.parametrize("text", ["More fitted", "cheaper", "in olive", "show me more"])
+def test_adjustment_needs_products_on_screen(text):
+    """Gated on products_shown: "something more relaxed" with nothing on screen is a coaching
+    turn, not a re-search."""
+    assert _try_regex_fast_path(text) is None
+
+
+def test_buying_the_cheaper_one_is_a_purchase_not_an_adjustment():
+    """ "how do I buy the cheaper one" carries a budget cue AND purchase intent. The purchase
+    intercept sits first on purpose."""
+    r = _try_regex_fast_path("how do I buy the cheaper one", products_shown=True)
+    assert r and r[0]["intent"] == "general_chat"
+    assert r[0]["params"].get("product_purchase_intent") is True

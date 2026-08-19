@@ -15,6 +15,7 @@ from pathlib import Path
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
+from controller.coaching_keywords import is_shop_adjustment
 from services.llm import OpenAIClient
 from services.observability import turn_record
 from utils.prompt_guard import sanitize_for_prompt
@@ -505,6 +506,27 @@ def _try_regex_fast_path(
     # bare "how do I buy a good jacket" with nothing shown stays a normal shop request.
     if products_shown and _is_purchase_facilitation(text):
         return [{"intent": "general_chat", "params": {"product_purchase_intent": True}, "priority": 1}]
+
+    # Board id 8 — ADJUSTING the picks she just showed ("more fitted", "cheaper", "in olive",
+    # "any others?"). The shop handler has had `_maybe_adjust_prior_query` for this since board
+    # R3 P2 — it rebuilds the query from `last_shop_query` so an adjustment re-searches the same
+    # garment type instead of re-extracting from a context-less utterance — but nothing routed a
+    # turn to it. Prod: "More fitted" right after five tops classified as suggest_improvements,
+    # rerouted to fashion_question on `no_frame`, and she answered from memory without searching.
+    #
+    # AFTER the purchase intercept above, deliberately: "how do I buy the cheaper one" carries a
+    # budget cue AND purchase intent, and it is a purchase. Gated on products_shown, so a bare
+    # "something more relaxed" with nothing on screen is still a coaching turn.
+    if products_shown and is_shop_adjustment(text):
+        return [
+            {
+                "intent": "shop_for_item",
+                "params": {},
+                "priority": 1,
+                "requires_research": True,
+                "requires_4o": True,
+            }
+        ]
 
     # Bail out on likely multi-intent inputs — let the LLM decompose them.
     #

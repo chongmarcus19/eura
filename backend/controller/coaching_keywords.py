@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import re
 
+from services.mart.garment_vocab import COLOR_MODIFIERS
+
 # Accessory mentions — if EITHER speaker has raised one, the beat is "covered"
 # and we don't nag. ("watch" can collide with the verb "watch out"; that only
 # suppresses an accessory ask, never forces a wrong one, so acceptable for v0.)
@@ -588,3 +590,47 @@ def is_anaphoric_followup(text: str) -> bool:
     if not text or len(text.split()) > 12:
         return False
     return bool(_ANAPHORIC_FOLLOWUP_RE.match(text))
+
+
+# --- shop-adjustment cues (board id 8) -------------------------------------------------
+#
+# "cheaper", "in olive", "something more structured", "show me more" — an utterance that
+# MODIFIES the last shop turn rather than naming a new garment. Defined here rather than in
+# `chat_handlers` because BOTH ends of that decision need them and the dependency only runs one
+# way: the handler rebuilds the query from these cues, and the intent classifier has to route the
+# turn to that handler in the first place. It cannot import the handler (handlers import the
+# classifier), and two copies of this vocabulary would drift into a turn that routes to the shop
+# path and then finds nothing to adjust.
+
+# Budget cue: reuse the prior garment type (any stated number already rode into shop_budget_max).
+ADJ_BUDGET_RE = re.compile(
+    r"\b(?:cheap(?:er)?|less\s+expensive|more\s+affordable|budget|under|below|lower|max)\b", re.IGNORECASE
+)
+# General re-search: "show me more", "other options", "what else", "anything different".
+ADJ_GENERAL_RE = re.compile(r"\b(?:more|other|another|others|else|different|similar|options?)\b", re.IGNORECASE)
+# Vibe cue: an explicit descriptor to append. A curated list (NOT a blanket \w+er, which would
+# swallow budget words like "cheaper"/"lower") plus the common comparatives.
+ADJ_VIBE_RE = re.compile(
+    r"\b(?:dress(?:y|ier)|casual|formal|relaxed|structured|rugged|slim(?:mer)?|oversized|"
+    r"baggy|baggier|boxy|cropped|warmer|lighter|heavier|darker|longer|shorter|looser|"
+    r"tighter|sleeker|sharper|fitted)\b",
+    re.IGNORECASE,
+)
+
+
+def is_shop_adjustment(text: str) -> bool:
+    """Does `text` adjust the last shop turn rather than start a new one?
+
+    Deliberately cue-only and caller-gated: it is meaningless without "products were just
+    shown", and every caller checks that first.
+
+    The four cues match what `_maybe_adjust_prior_query` can actually DO with the turn — budget,
+    vibe, general re-search, and a bare colour ("in olive", "any in navy"). A cue this returns
+    True for but that builder cannot use would route a turn to the shop handler and leave it with
+    nothing to adjust, so the two lists are kept in step deliberately.
+    """
+    if not text:
+        return False
+    if ADJ_BUDGET_RE.search(text) or ADJ_GENERAL_RE.search(text) or ADJ_VIBE_RE.search(text):
+        return True
+    return any(tok in COLOR_MODIFIERS for tok in re.findall(r"[a-z][a-z\-]*", text.lower()))
