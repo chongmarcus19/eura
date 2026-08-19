@@ -8,6 +8,10 @@ TIER1_FIXES.md
 PRE_LAUNCH_AUDIT.md
 PRE_TESTFLIGHT_STATUS.md
 docs/EURA_*.md
+# EXCEPT the open-findings ledger (board #771). It is deliberately tracked: planning/ is
+# ignored and the board is local-only, so a findings file that lived in either would never
+# reach Marcus on another machine — which is the exact problem the ledger exists to fix.
+!docs/EURA_OPEN_FINDINGS.md
 docs/ingestion_brainstorm_*.md
 
 # Testing images

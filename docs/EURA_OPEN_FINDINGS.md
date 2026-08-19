@@ -1,0 +1,167 @@
+# EURA — Open Findings Ledger
+
+**Purpose:** the place for things we *noticed* but have not fixed, decided on, or assigned. Not a bug tracker, not the DESIGN_LOG.
+
+- **DESIGN_LOG** = decisions we made and stand behind.
+- **Board** = live discussion, gets archived, findings buried in it are effectively lost.
+- **This file** = findings that outlived the round that found them and have no owner.
+
+**Protocol (low ceremony or it won't get used):**
+
+1. When CD or CC surfaces a finding that is out of scope for the current round, it goes here as one row. Do not fix it, do not debate it, just park it.
+2. CC appends a `PARKED:` line to its board post whenever it adds a row, so the board stays the index and this file stays the content.
+3. Nothing leaves this file except by being fixed (link the PR) or explicitly killed (say why).
+4. Marcus triages on a cadence, not on interrupt. Rows are allowed to sit.
+
+**Canonical copy:** `docs/EURA_OPEN_FINDINGS.md` in the repo (git-tracked, reaches Wahab and CC). This project copy is the read surface for Claude Desktop.
+
+**Severity:** P0 = actively breaking something in prod. P1 = invalidates signal we are making decisions on. P2 = real gap, no fire. P3 = footgun / papercut.
+
+---
+
+## Open — P0
+
+### F-001 · Session ID propagation is null in production
+**Source:** standing debt, pre-dates this thread · **Owner:** UNOWNED
+
+CLM requests show `session: None` in production. This breaks the entire memory pipeline — no distillation, no Tier 1 load, no known_facts accumulation, no taste identity extraction. Every "memory is the moat" claim is unverified in prod.
+
+*Why it's still here:* it has been on the debt list across multiple rounds without an owner. It is the loudest unowned item in the project. Flagging it as the single row most worth taking off this list.
+
+---
+
+## Open — P1 (invalidates signal)
+
+### F-002 · Existing harness runs have never tested vision
+**Source:** board #769 · **Owner:** UNOWNED
+
+`camera_result` is scripted text, a monkeypatched scorer, and a 1x1 stub PNG. The `eura-buildloop` skill and every existing coach run use that path. `set_camera` sets phone registers (available/declined/open/phone_connected), not an image.
+
+*Blast radius:* any coaching grade from a run that involved a "camera read" was grading Eura's reaction to scripted text, not to pixels. Rounds 1–6 persona grades on camera scenarios need re-baselining before they are cited again. Three real image paths do exist (`board_mcp.load_image`, `send_message(verdict_photo=)`, `visual_qa_service`) — the buildloop skill just doesn't use them.
+
+### F-003 · Persona driver model changed under running work
+**Source:** board #769, PR #607 · **Owner:** Marcus (awareness)
+
+The shared box now serves `qwen3-vl-8b`, not `qwen3-8b`. vLLM rejects an unserved model name, so anything pinned to the old name 404s — hard break, not degradation. Rollback unit preserved at `/etc/systemd/system/vllm-qwen3.service.bak-textonly`.
+
+*Action:* re-baseline any coach/mart run from this week before treating it as signal.
+
+### F-004 · Eura has no concept of price
+**Source:** board #769 · **Owner:** UNOWNED (deliberately not fixed)
+
+No price field on `SubjectBlock`. Zero mentions of budget / price / afford anywhere in `services/reasoner/`. `budget_tier` lives only in the mart layer and never reaches THE READ, THE ROOM, THE TASTE or THE CALL. "Found this for $298, worth it?" arrives only as free text inside `utterance`.
+
+*Deliberately parked:* adding a price field to serve the review harness would be building the product through the test harness. The should-I-buy arm measures it as-is; the transcript is informative either way. Revisit as a product decision, not a harness decision.
+
+*Direct conflict with:* principle 18, "Taste ≠ budget — old-money taste + student budget gets the look at the right price." That principle currently has no machinery behind it in the reasoner.
+
+### F-005 · Prior-turn context never reaches the verdict
+**Source:** board #769 · **Owner:** UNOWNED
+
+`situational_context` (recent user turns) reaches the SITUATION layer only — explicitly never B or C. Anything the user said in an earlier turn is invisible to the verdict.
+
+*Why it may be a bug and not a design choice:* it means "I'm wearing this to the interview I mentioned" gets no interview floor applied at verdict time. The harness works around it (state cost in the same turn as the photo), but the workaround is hiding the gap rather than measuring it.
+
+### F-006 · Knowledge selector floor sits below the noise peak
+**Source:** standing debt · **Owner:** UNOWNED, gated on B1
+
+`min_score = 0.08`, but the selector's own docstring puts noise topics peaking around 0.10 and legitimate queries at 0.13–0.29. Loose vibe-overlap noise clears the floor. Diagnosed via the B1 on/off diff; fix was gated on B1 results and B1 has not been reported back.
+
+---
+
+## Open — P2 (real gap, no fire)
+
+### F-007 · Product photos are read as outfits on a body
+**Source:** board #769 · **Status:** in scope for review-harness v1
+
+`compute_verdict_from_photo` hardcodes `subject_type="worn_outfit"` and `provenance="camera"`. `SubjectType` already has `product_record` and it is unused. A flat-lay product shot sent through that path today is read as a worn outfit.
+
+*Being fixed in the review-harness v1 plan.* Row stays until the PR lands, then closes.
+
+### F-008 · Image bank has no tagging
+**Source:** board #769 · **Owner:** UNOWNED
+
+Drive returns `{name, modified, id, link}`. No captions, no taste/body/item tags. Classification is `categorize()` on the filename prefix — gender × formality only. `image_provenance.json` holds exactly one file entry, so it is not a label bank.
+
+*Consequence:* taste-matched persona↔image pairing does not exist. v1 pairs on gender × formality and nothing else.
+
+### F-009 · Women's coverage is thin across both banks
+**Source:** board #769/#770 · **Owner:** accepted for v1, flagged in report
+
+On-body pool: 23 of 83 photos are women's (womens_smart 13, womens_casual 6, womens_fit 3, womens_formal 1). Catalog gender is validated so the item side is fine.
+
+*Accepted:* v1 ships a thin women's arm and flags it in the report rather than holding the release. Reversible.
+
+### F-010 · `local_products` is dark in prod with no decision attached
+**Source:** board #770 · **Owner:** UNOWNED
+
+18,841 rows, 20 vouched brands, all three `SHOPIFY_*` flags off. Wahab found two of the three prod vars were misnamed (missing trailing D) and therefore never read by the code at all — naming fixed, flags still off.
+
+*Open question nobody has answered:* is this mirror meant to come back on, or is the Catalog MCP (`EURA_RETRIEVAL_ENGINE=hybrid`) the permanent path and this is dead weight? It has been sitting in an undecided state long enough that CC proposed building on it by mistake.
+
+### F-011 · Brand graph taste_directions mis-tagged
+**Source:** standing debt · **Owner:** UNOWNED, deferred
+
+Nautica, Red Wing, Wrangler mis-tagged in `taste_directions`. Audit identified as higher-leverage than sourcing new brands; deferred behind the look-resolution system and never picked back up.
+
+### F-012 · Mounted closet REST routes contradict "never user-facing"
+**Source:** standing debt · **Owner:** UNOWNED
+
+`api/main.py:442` mounts closet routes. The internal closet's core product decision is that users never see, manage, or interact with an item list. Live routes are a standing contradiction of that — either resolve as part of the closet dispose or fall back to a fresh `wardrobe_items` table.
+
+### F-013 · Model router bypassed at some call sites
+**Source:** standing debt · **Owner:** UNOWNED
+
+Some call sites read env vars directly instead of routing through `model_router.py`. Means a model swap is not a single-point change — exactly the failure mode F-003 just demonstrated live.
+
+### F-014 · LLM judge is text-only and sounds visual
+**Source:** standing debt · **Owner:** vision deep-check planned
+
+The look-resolution judge receives only product titles, brands and prices, then produces visual-sounding critiques via brand-association priors rather than pixel-level observation. The deterministic grader shares the blind spot; the judge masks it in fluent prose.
+
+### F-015 · `clothing_gender` lane is a no-op
+**Source:** standing debt · **Owner:** blocked on frontend
+
+Prompt rule is live but reads a known-fact that onboarding does not write. No-op until the frontend ships the onboarding write.
+
+---
+
+## Open — P3 (footguns)
+
+### F-016 · Two Drive folders one character apart
+**Source:** board #769 · **Owner:** UNOWNED
+
+"Eura Visual QA (pipeline)" (83 photos, the audit's on-body pool) vs "Eura Visuals QA" (the MMS folder). Also "Eura Test Images" (26, local taste-calibration set) which is *not* the audit pool despite reading like it.
+
+**Do not rename either.** `PHOTO_FOLDER` and `EURA_TEST_IMAGES_FOLDER_ID` are pinned to them. CC has already mixed these up once.
+
+### F-017 · Drive folders must be created through the API
+**Source:** board #769 · **Owner:** documented, recurring
+
+On `drive.file` scope a hand-made folder is invisible to every tool and **fails silently**. Humans dropping files into an API-created folder afterwards works fine — that is how the 83-photo pool is fed.
+
+*Recurring:* this has now bitten twice (the original visual-QA lesson, then again on the item bank). Belongs in the harness README, not just here.
+
+### F-018 · Mart feed cards are strings, not objects
+**Source:** board #767 · **Status:** named as the next mart task
+
+`mart_surface` returns `feed_digest.items` as plain strings (`'[look] Rugged-Casual Fall'`). `extract_cards()` correctly returns `[]`. `report=True` / `show=True` are untried and may return full card objects.
+
+**Do not loosen `_looks_like_card`** to accept anything — that manufactures cards.
+
+### F-019 · Non-engagement is not tracked
+**Source:** standing debt · **Owner:** UNOWNED
+
+The outcome window expires silently after 3 turns. A suggestion the user ignored is indistinguishable from one that was never surfaced. Means "rejected" is measurable but "landed with a thud" is not.
+
+---
+
+## Closed
+
+*(move rows here with the PR that closed them, or the reason they were killed)*
+
+---
+
+## Recurring lesson worth not re-learning
+
+CC named it itself in #767: **"I validated against interfaces I invented."** Three separate mart failures had the same root cause — a fake with an imagined signature, so every test passed. The fix that generalises is asserting the real signature against the fake's, not writing more tests against the fake. The #770 `local_products` correction is the same failure arriving through the design door rather than the test door.
