@@ -264,6 +264,7 @@ _NOUN_TO_CATEGORY: dict[str, str] = {
     "tshirt": "tees",
     "jeans": "denim",
     "trousers": "trousers",
+    "slacks": "trousers",  # board id 5 P1 — added with the noun, so slacks never search categoryless
     "pant": "trousers",
     "chinos": "chinos",
     "shorts": "shorts",

@@ -224,7 +224,7 @@ _REGEX_INTENTS = {
             re.compile(
                 r"^(?:find|show me options for|pull up (?:a|an|some|the|new|those|a few))\b.*\b"
                 r"(jackets?|coats?|shirts?|tees?|t-?shirts?|sweaters?|sweatshirts?|hoodies?|"
-                r"crewnecks?|knits?|jeans|pants|trousers|chinos|shorts|boots?|shoes|sneakers|"
+                r"crewnecks?|knits?|jeans|pants|trousers|slacks|chinos|shorts|boots?|shoes|sneakers|"
                 r"trainers|loafers|sandals|belts?|watch(?:es)?|bags?|scarf|scarves|hats?|caps?|"
                 r"beanies?|blazers?|suits?|overshirts?|cardigans?|polos?|henleys?|vests?|"
                 r"parkas?|trench(?:es)?|chelseas?|derbies?|oxfords?)\b",
