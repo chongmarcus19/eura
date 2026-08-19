@@ -26,6 +26,28 @@ import type { ReferenceCard as ReferenceCardData } from "../../services/api/type
 
 export const REFERENCE_CARD_WIDTH = 120;
 
+/**
+ * Rendered height of a card at `width`.
+ *
+ * EXPORTED FOR THE SAME REASON `shopCardHeight` is, and to fix the same bug it fixes. A
+ * horizontal ScrollView has no intrinsic cross-axis size, so inside a parent whose height is
+ * unbounded — a FlatList row, which is what a chat bubble is — it claims all the space there is
+ * and the bubble runs past the bottom of the screen, burying every message after it. Shipped
+ * exactly that way: an outfit reply produced an endless bubble.
+ *
+ * The image well is SQUARE here (the shop card's is 1.25x), and there is no price row — this
+ * card is image, name, brand and nothing else, which is the whole point of it being a separate
+ * component. So the number cannot be borrowed from `shopCardHeight`; it has to come from here.
+ *
+ * Text block: title (up to two 12pt lines + 6 margin) and brand (10pt + 1 margin).
+ */
+export function referenceCardHeight(width: number = REFERENCE_CARD_WIDTH): number {
+  const imageWell = width; // square
+  const titleLines = 6 + 2 * 17;
+  const brandLine = 1 + 14;
+  return imageWell + titleLines + brandLine;
+}
+
 export interface ReferenceCardProps {
   card: ReferenceCardData;
   /** Card width in points. The image well is square — this is a reference, not a lookbook. */

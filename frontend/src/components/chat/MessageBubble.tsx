@@ -5,7 +5,7 @@ import { Image } from "expo-image";
 import { Sparkles } from "lucide-react-native";
 import { useTheme } from "../../theme/ThemeContext";
 import { ShopProductCard, shopCardHeight } from "../ui/ShopProductCard";
-import { ReferenceCard } from "../ui/ReferenceCard";
+import { ReferenceCard, REFERENCE_CARD_WIDTH, referenceCardHeight } from "../ui/ReferenceCard";
 import type {
   Message,
   ShopProduct,
@@ -24,6 +24,7 @@ const MAX_SHOP_CARDS = 5;
 const CHAT_CARD_WIDTH = 116;
 /** Fixed height for the strip — see the note at its ScrollView, and `shopCardHeight`. */
 const CHAT_CARD_HEIGHT = shopCardHeight(CHAT_CARD_WIDTH);
+const REFERENCE_CARD_HEIGHT = referenceCardHeight(REFERENCE_CARD_WIDTH);
 
 interface OutfitItemData {
   item_id: string;
@@ -334,11 +335,20 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress }: Mes
         {/* The pieces she named, inline. Backend order is head-to-toe with alternatives for one
             slot adjacent — render as received, never re-sorted. */}
         {referenceCards.length > 0 && (
-          <View style={{ marginTop: message.content ? 12 : 0 }}>
+          // Definite height on THIS VIEW, not on the ScrollView — the same fix, and the same
+          // NativeWind caveat, as the shop strip above. Without it an outfit reply produced a
+          // bubble that ran off the bottom of the screen and buried every message after it.
+          <View
+            style={{
+              marginTop: message.content ? 12 : 0,
+              height: REFERENCE_CARD_HEIGHT,
+              overflow: "hidden",
+            }}
+          >
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 10, paddingRight: 4 }}
+              contentContainerStyle={{ gap: 10, paddingRight: 4, alignItems: "flex-start" }}
             >
               {referenceCards.map((card, index) => (
                 <ReferenceCard key={`${card.product_url || card.item_name}-${index}`} card={card} />
