@@ -180,50 +180,8 @@ def test_drop_summary_reaches_the_app_response():
 
 
 def test_drop_summary_is_always_present_as_a_string():
-    """An empty/building response has no cards from which to describe a drop."""
+    """A legacy stored drop has no summary. The client renders nothing on empty and never has to
+    tell "no summary" apart from "field missing"."""
     assert build_app_feed_response({"feed": []})["drop_summary"] == ""
     assert build_app_feed_response(None)["drop_summary"] == ""
     assert build_app_feed_response({"feed": [], "drop_summary": None})["drop_summary"] == ""
-
-
-def test_legacy_drop_gets_a_summary_without_being_rebuilt():
-    legacy = {
-        "feed": [
-            {"type": "look", "name": "Southern Cosmic"},
-            {"type": "look", "name": "Washed Indigo"},
-            {"type": "item", "category": "outerwear"},
-            {"type": "item", "category": "boots"},
-        ]
-    }
-
-    data = build_app_feed_response(legacy)
-
-    assert data["drop_summary"] == (
-        "I built this drop around Southern Cosmic and Washed Indigo, then added outerwear and boots to round it out."
-    )
-    assert data["message"] == "Your drop — 2 looks and 2 pieces."
-
-
-def test_generated_summary_wins_over_the_legacy_fallback():
-    data = build_app_feed_response(
-        {
-            "drop_summary": SUMMARY,
-            "feed": [{"type": "look", "name": "This must not replace Eura's line"}],
-        }
-    )
-
-    assert data["drop_summary"] == SUMMARY
-
-
-def test_legacy_item_only_drop_is_described_by_category():
-    data = build_app_feed_response(
-        {
-            "feed": [
-                {"type": "item", "category": "denim"},
-                {"type": "item", "category": "denim"},
-                {"type": "item", "category": "sneakers"},
-            ]
-        }
-    )
-
-    assert data["drop_summary"] == "I pulled denim and sneakers to round out your rotation."
