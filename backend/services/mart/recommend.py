@@ -437,6 +437,31 @@ def _in_brand_graph(p: Any) -> bool:
         return False
 
 
+# The one apparel colour with two accepted spellings. Everything else in COLOR_WORDS is spelled
+# one way, so a general synonym table would be four entries of nothing.
+_COLOUR_ALIASES: dict[str, tuple[str, ...]] = {"grey": ("grey", "gray"), "gray": ("grey", "gray")}
+
+
+def _colour_first(products: list[Any], query: str) -> list[Any]:
+    """Stable-partition `products` so titles matching the colour the user NAMED lead.
+
+    Not a filter — the rest keep their order behind the matches, so a colour nothing matches
+    leaves the list exactly as it was. See the call site for why this runs after the taste
+    reorder rather than before it.
+    """
+    colour = detected_color(query or "")
+    if not colour:
+        return products
+    wanted = _COLOUR_ALIASES.get(colour, (colour,))
+    pattern = re.compile(r"\b(?:" + "|".join(re.escape(c) for c in wanted) + r")\b", re.IGNORECASE)
+    matched = [p for p in products if pattern.search(getattr(p, "title", "") or "")]
+    if not matched or len(matched) == len(products):
+        return products
+    rest = [p for p in products if not pattern.search(getattr(p, "title", "") or "")]
+    logger.info("[SHOP] colour_first colour=%r matched=%d of %d", colour, len(matched), len(products))
+    return matched + rest
+
+
 def _partition_by_graph(products: list[Any]) -> list[Any]:
     """Stable binary partition: curated graph brands first, everything else after,
     search order preserved WITHIN each group. Not weighted scoring (the gate already
@@ -751,6 +776,19 @@ async def recommend_products(
     # taste score, while taste order is preserved WITHIN the recognized group. A stable
     # partition, never a drop, so it can't empty the result before the slice.
     products = _demote_low_credibility(products)
+    # A STATED COLOUR OUTRANKS TASTE. Runs last, after the taste reorder and the credibility
+    # demote, because it is the only ordering signal here the user said out loud.
+    #
+    # Prod, two turns: "Find me red pants" -> "None of these are actually red", and "blue
+    # trousers" -> khaki. Shopify was not the problem — it returned four red pants in the first
+    # seven rows. `_apply_taste_sourcing` then ranked on the taste anchor ("rugged workwear"),
+    # which knows nothing about the word the user typed, and pushed the red pair off the top;
+    # the slice finished the job. Taste is an inference about what they like. A colour in the
+    # query is a fact about what they asked for, and inference does not outrank fact.
+    #
+    # A STABLE PARTITION, NEVER A FILTER: the off-colour items keep their relative order behind
+    # the matches, so a query whose colour nothing matches returns exactly what it returns today.
+    products = _colour_first(products, query)
     cards = [_card(p) for p in products[: max(1, top_n)]]
     # Observability (board commerce R2 P1): measure the primary/fallback split and how many
     # on-brand items the open web actually returns, so EURA_SHOP_OPENWEB_NUM can be tuned.

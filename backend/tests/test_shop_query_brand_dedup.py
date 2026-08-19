@@ -373,6 +373,43 @@ def test_r4_nouns_that_stopped_being_deflected_also_infer_a_category():
         assert rc.infer_spec_category(q) == "knitwear", q
 
 
+class _T:
+    """Minimal stand-in for an engine Product — `_colour_first` reads the title and nothing else."""
+
+    def __init__(self, title):
+        self.title = title
+
+
+def test_a_stated_colour_leads_the_results():
+    """Prod: "Find me red pants" -> "None of these are actually red", "blue trousers" -> khaki.
+    Shopify returned red pants; `_apply_taste_sourcing` then ranked on the taste anchor, which
+    knows nothing about the word the user typed, and the slice finished the job. Taste is an
+    inference about what they like; a colour in the query is a fact about what they asked for."""
+    out = rc._colour_first(
+        [_T("Khaki Chino"), _T("Peter Millar Pants Red Size 34"), _T("Linen Pant"), _T("32 Red Cotton Pants")],
+        "red pants",
+    )
+    assert [t.title for t in out][:2] == ["Peter Millar Pants Red Size 34", "32 Red Cotton Pants"]
+    # Stable: the non-matches keep their relative order behind the matches.
+    assert [t.title for t in out][2:] == ["Khaki Chino", "Linen Pant"]
+
+
+def test_colour_promotion_is_never_a_filter():
+    items = [_T("Khaki Chino"), _T("Olive Pant")]
+    # Nothing matches -> untouched, so a colour no product carries cannot empty the result.
+    assert rc._colour_first(items, "red pants") == items
+    # No colour in the query -> untouched.
+    assert rc._colour_first(items, "pants") == items
+    # Everything matches -> untouched (no work to do, and no reordering to justify).
+    both = [_T("Red Chino"), _T("Red Pant")]
+    assert rc._colour_first(both, "red pants") == both
+
+
+def test_grey_and_gray_are_the_same_colour():
+    out = rc._colour_first([_T("Navy Pant"), _T("Gray Flannel Trouser")], "grey trousers")
+    assert out[0].title == "Gray Flannel Trouser"
+
+
 def test_a_generic_shoe_query_carries_no_category():
     """Prod, three turns in a row: "Find me some Kobe shoes", "Can you find me some Nike shoes",
     "Find me some on shoes" — every one inferred `boots`, which sends Shopify the taxonomy node
