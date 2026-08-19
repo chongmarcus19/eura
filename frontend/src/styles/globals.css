@@ -2,20 +2,20 @@
 
 :root {
   --font-size: 16px;
-  /* Southern Cosmic: aged paper, evergreen, plum, and Southern gold. */
+  /* Southern Cosmic: parchment tan, evergreen, plum, and Southern gold. */
   --charcoal: #171612;
   --slate-gray: #2e2b22;
   --soft-stone: #d8c9a8;
-  --off-white: #f1e4c8;
+  --off-white: #e8e0cb;
   --evergreen: #1e563c;
   --cosmic-plum: #4b345b;
   --southern-gold: #d09a24;
 
-  --background: #f1e4c8;
+  --background: #e8e0cb;
   --foreground: #1e1a18;
-  --card: #f1e4c8;
+  --card: #e8e0cb;
   --card-foreground: #1e1a18;
-  --popover: #f1e4c8;
+  --popover: #e8e0cb;
   --popover-foreground: #1e1a18;
   --primary: #1e563c;
   --primary-foreground: #ffffff;
@@ -40,9 +40,9 @@
   --chart-2: #4b345b;
   --chart-3: #d09a24;
   --chart-4: #1e1a18;
-  --chart-5: #f1e4c8;
+  --chart-5: #e8e0cb;
   --radius: 1rem;
-  --sidebar: #f1e4c8;
+  --sidebar: #e8e0cb;
   --sidebar-foreground: #1e1a18;
   --sidebar-primary: #1e563c;
   --sidebar-primary-foreground: #ffffff;

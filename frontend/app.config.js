@@ -15,7 +15,7 @@ export default {
     splash: {
       image: "./assets/splash-icon.png",
       resizeMode: "contain",
-      backgroundColor: "#F1E4C8",
+      backgroundColor: "#E8E0CB",
     },
     scheme: "mira",
     ios: {
@@ -54,7 +54,7 @@ export default {
     android: {
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
-        backgroundColor: "#F1E4C8",
+        backgroundColor: "#E8E0CB",
       },
       package: "com.mira.app",
       edgeToEdgeEnabled: true,

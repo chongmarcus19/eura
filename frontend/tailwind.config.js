@@ -12,7 +12,7 @@ module.exports = {
         charcoal: "#171612",
         "slate-gray": "#2E2B22",
         "soft-stone": "#D8C9A8",
-        "off-white": "#F1E4C8",
+        "off-white": "#E8E0CB",
         evergreen: "#1E563C",
         "southern-gold": "#D09A24",
         "cosmic-plum": "#4B345B",

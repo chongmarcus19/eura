@@ -1,11 +1,11 @@
 // Eura "Southern Cosmic" palette — an exploratory theme built around evergreen,
-// cosmic plum, Southern gold, and aged paper.
+// cosmic plum, Southern gold, and a parchment-tan surface.
 export const colors = {
   // Base palette
   charcoal: "#171612",
   slateGray: "#2E2B22",
   softStone: "#D8C9A8",
-  offWhite: "#F1E4C8",
+  offWhite: "#E8E0CB",
   evergreen: "#1E563C",
   southernGold: "#D09A24",
   cosmicPlum: "#4B345B",
@@ -13,11 +13,11 @@ export const colors = {
 
   // Light theme
   light: {
-    background: "#F1E4C8",
+    background: "#E8E0CB",
     foreground: "#1E1A18",
-    card: "#F1E4C8",
+    card: "#E8E0CB",
     cardForeground: "#1E1A18",
-    popover: "#F1E4C8",
+    popover: "#E8E0CB",
     popoverForeground: "#1E1A18",
     primary: "#1E563C",
     primaryForeground: "#FFFFFF",
