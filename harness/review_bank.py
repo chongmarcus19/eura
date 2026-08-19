@@ -23,9 +23,10 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-__all__ = ["Photo", "PhotoBank", "AUDIT_POOL"]
+__all__ = ["Photo", "PhotoBank", "AUDIT_POOL", "ensure_backend_env"]
 
 #: The on-body pool. NOT "Eura Test Images" (26, the local taste-calibration set) and NOT
 #: "Eura Visuals QA" (the MMS folder) — three folders whose names invite exactly this mistake,
@@ -78,12 +79,7 @@ class PhotoBank:
     def from_drive(cls, folder: str = AUDIT_POOL) -> PhotoBank:
         """Read the live folder. Kept separate from __init__ so the selection logic stays
         testable with no credentials and no network."""
-        import sys
-        from pathlib import Path
-
-        backend = Path(__file__).resolve().parents[1] / "backend"
-        if str(backend) not in sys.path:
-            sys.path.insert(0, str(backend))
+        ensure_backend_env()
         from board_mcp.drive_images import list_images
 
         return cls(list_images(folder), folder=folder)
@@ -148,3 +144,29 @@ def _categorize(filename: str) -> str:
         return categorize(filename)
     except Exception:
         return "uncategorized"
+
+
+def ensure_backend_env() -> None:
+    """Put backend/ on the path AND load backend/.env.
+
+    THE .env HALF IS THE ONE THAT BITES. Every other Drive caller in this repo reaches Drive
+    through an MCP server, and those servers load backend/.env themselves at startup — so the
+    credentials appear to "just be there" right up until something imports board_mcp.drive_images
+    directly, which is what this module does. The first live run died here with
+    `missing Drive credentials: GOOGLE_OAUTH_*` after every offline test passed, because a test
+    that stubs Drive can never exercise the thing that loads its credentials.
+
+    Idempotent, and never overrides a variable already set: a run on a box that exports these in
+    the real environment must not have them replaced by whatever is in a checked-out .env.
+    """
+    import sys
+
+    backend = Path(__file__).resolve().parents[1] / "backend"
+    if str(backend) not in sys.path:
+        sys.path.insert(0, str(backend))
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(backend / ".env", override=False)
+    except Exception:  # noqa: BLE001 — a missing dotenv is not a reason to fail the run
+        pass

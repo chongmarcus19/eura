@@ -269,11 +269,9 @@ def _photo_bytes(photo: Photo, folder: str) -> bytes:
     caches it, so handing her bytes too would move a megabyte through the MCP for no gain. Both
     sides end up reading the same cached file.
     """
-    import sys
+    from .review_bank import ensure_backend_env
 
-    backend = Path(__file__).resolve().parents[1] / "backend"
-    if str(backend) not in sys.path:
-        sys.path.insert(0, str(backend))
+    ensure_backend_env()
     from board_mcp.pipeline_inspect import load_image
 
     return load_image(photo.name, folder)
