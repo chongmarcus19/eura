@@ -515,8 +515,13 @@ async def post_feedback(
         # A FAILURE COSTS NOTHING. `acknowledge` answers "" on an unreachable model, an empty
         # response or an over-long one, and "" means the engine keeps its ratified copy. So the
         # worst case of this whole feature is today's behaviour, one extra call later.
+        # A SENTIMENT PRE-EMPTS THE NUDGE, and skips its model call entirely. "not my style" is
+        # unactionable AND plainly negative: the engine will answer "Got it, I'll switch things
+        # up" and actually shake up the next drop, so nudging them to be more specific would be
+        # asking for something we no longer need — and would be the second of two replies
+        # competing for one turn.
         ack = ""
-        if feedback_is_unactionable(parsed):
+        if feedback_is_unactionable(parsed) and not parsed.sentiment:
             ack = await acknowledge(message)
 
         profile = probe.profile

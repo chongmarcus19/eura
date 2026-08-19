@@ -275,6 +275,10 @@ class Feedback:
     # not a taste. CLAUDE.md is explicit that Taste Ledger extraction never infers preference from
     # an occasion request — a man buying a suit for one wedding has not become a suit person.
     occasions: list[dict[str, str]] = field(default_factory=list)
+    # Board id 23/26 — how the message FELT, when it named nothing. "not my style", "meh", "these
+    # just feel off" are all clearly negative and carry no term at all; before this the classifier
+    # had no way to say so, because every other field needs something to point at.
+    sentiment: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -356,7 +360,7 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         "Return ONLY a JSON object. Every entry in `toward` and `away` is "
         '{"term": "...", "strength": "..."}:\n'
         '{"toward": [], "away": [], "target_negative": [], "adjacent_to": [], "budget": [], '
-        '"price_direction": [], "occasions": []}\n\n'
+        '"price_direction": [], "occasions": [], "sentiment": "positive"|"negative"|"neutral"}\n\n'
         "DECIDE IN THREE STEPS, IN THIS ORDER.\n\n"
         "STEP 0 — SEPARATE THE TARGET FROM THE REASON. Most feedback names a TARGET and gives a "
         "REASON for it. ONLY THE TARGET BECOMES A TERM. A reason never becomes a term of its own, "
@@ -425,7 +429,15 @@ def _build_magnitude_prompt(message: str, *, feed_brands: list[str] | None = Non
         "  AN OCCASION IS NOT A TASTE. Do NOT also put it in `toward` — needing a suit for one "
         "wedding does not mean he wants more suits in general. Emit the EVENT only, never the "
         "garment he might need for it: that is our job, not his.\n"
-        '  A vague mood is not an occasion. "something for the weekend" is not an event.\n\n'
+        '  A vague mood is not an occasion. "something for the weekend" is not an event.\n'
+        '- sentiment: how the message FEELS overall — "positive", "negative" or "neutral". '
+        "Judge the whole message, not the terms.\n"
+        '    "not my style" / "meh" / "these all feel off" -> "negative"\n'
+        '    "I love this" / "these are great" -> "positive"\n'
+        '    "nothing over $100" / "more streetwear" -> "neutral" (a direction, not a verdict)\n'
+        "  ALWAYS set this, even when every other field is empty — a message that names nothing "
+        "can still be plainly happy or plainly unhappy, and that is the whole point of the "
+        "field.\n\n"
         "STEP 2 — HOW HARD THEY SAID IT. Three values:\n"
         '- "soft": hedged, comparative or mild. "isn\'t really my thing", "not my favorite", '
         '"a bit too loud", "a little less", "maybe slightly fewer", "I\'m not sure about".\n'
@@ -658,6 +670,19 @@ def _as_budget(v: Any) -> list[dict[str, Any]]:
 # reproducible. What the date is FOR and what governs expiry are two questions, and conflating them
 # is what forced the wall clock in the first place.
 _OCCASION_WINDOW_DROPS = 4
+
+
+_SENTIMENTS: frozenset[str] = frozenset({"positive", "negative", "neutral"})
+
+
+def _as_sentiment(v: Any) -> str:
+    """Parse `sentiment` into "positive" / "negative" / "" (neutral or unreadable).
+
+    NEUTRAL AND UNREADABLE COLLAPSE TO THE SAME EMPTY STRING on purpose. Both mean "do nothing on
+    this axis", and keeping them apart would invite a caller to treat a model that omitted the
+    field as a deliberate neutral judgement, which it is not."""
+    out = str(v or "").strip().lower()
+    return out if out in _SENTIMENTS and out != "neutral" else ""
 
 
 def _as_occasions(v: Any) -> list[dict[str, str]]:
@@ -1213,6 +1238,7 @@ async def classify_feedback(
         budget=budget,
         price_direction=_as_price_direction(obj.get("price_direction")),
         occasions=_as_occasions(obj.get("occasions")),
+        sentiment=_as_sentiment(obj.get("sentiment")),
         references=references,
         # Parsed unconditionally, not behind the flag. With the legacy prompt every entry is a bare
         # string, so this yields the soft tier for every term — which is exactly what the flag-off
@@ -1369,6 +1395,7 @@ def _feedback_reply(
     feed_brands: list[str] | None = None,
     price_direction: list[dict[str, str]] | None = None,
     occasions: list[dict[str, str]] | None = None,
+    sentiment: str = "",
 ) -> str:
     """The utility-voice acknowledgement for typed feedback.
 
@@ -1613,6 +1640,14 @@ def _feedback_reply(
         # message: the user named something, we simply could not tell which one, and the answer to
         # "which one" is a question rather than an apology. Measured over 15 realistic messages,
         # 3 of the 6 bucket-five cases were pointers.
+        # A VERDICT WITH NO TERMS IS STILL SOMETHING WE ACT ON, so it is not the zero-write case.
+        # Plain copy, per Wahab's pass — this says what will happen and nothing else. DRAFT.
+        if not (tail or adjacency_bits or budget_bits or occasion_bits) and sentiment:
+            return (
+                "Got it, I'll switch things up."
+                if sentiment == "negative"
+                else "Good to know — I'll keep this direction."
+            )
         if not (tail or adjacency_bits or budget_bits or occasion_bits) and (
             question := _reference_question(references or [], feed_brands)
         ):
@@ -2364,6 +2399,13 @@ class Mart:
         # Board id 5/18 — live EVENTS, each stamped with the drop it was mentioned at so it can
         # expire. `[{"occasion": str, "when": str, "drop": int}]`. See `_OCCASION_WINDOW_DROPS`.
         self.occasions: list[dict[str, Any]] = []
+        # Board id 23/26 — a verdict on the LAST drop, spent on the NEXT one. "" | positive |
+        # negative.
+        #
+        # ONE-SHOT, CONSUMED BY `commit_drop`, which is what keeps it out of the expiry question
+        # that occasions needed a ruling for: it is not a standing preference, it is a reaction to
+        # one drop, and the drop it reacts to is over as soon as the next one is built.
+        self.drop_sentiment: str = ""
         # R3 Pass E — the CONTINUOUS score ledger, which is what the rerank actually reads.
         # `{target: {"score": float, "ts": iso8601}}`, keyed by resolved brand SLUG / graph taste
         # TAG (never a display string — see `_score_targets`). The integer buckets above are
@@ -2492,6 +2534,9 @@ class Mart:
             for o in (state.get("occasions") or [])
             if isinstance(o, dict) and str(o.get("occasion") or "").strip()
         ]
+        self.drop_sentiment = str(state.get("drop_sentiment") or "").strip().lower()
+        if self.drop_sentiment not in ("positive", "negative"):
+            self.drop_sentiment = ""
         self.price_steps = {
             str(k).strip().lower(): int(v)
             for k, v in (state.get("price_steps") or {}).items()
@@ -2856,6 +2901,13 @@ class Mart:
             prof["budget_ceilings"] = dict(self.budget_ceilings)
         if self.price_steps:
             prof["price_steps"] = dict(self.price_steps)
+        # THE NEGATIVE LEVER. `commit_drop` already regenerates WITHOUT `hold_shape`, so the slots
+        # are free to re-plan on every weekly drop — "release the shape" would have been a no-op,
+        # and I had it backwards when I scoped this. What a vague negative actually needs is for
+        # the generator to be TOLD the last drop missed, so it varies the mix rather than
+        # re-planning the same seven slots against the same taste line.
+        if self.drop_sentiment == "negative":
+            prof["drop_missed"] = True
         if live := self._live_occasions():
             prof["occasions"] = [{"occasion": o["occasion"], "when": o["when"]} for o in live]
         prof["preferences"] = _dedup(prefs)
@@ -3144,6 +3196,7 @@ class Mart:
                 # byte-identical ledger, which matters because this dict is persisted into
                 # `users.mart_state`.
                 **({"price_steps": dict(self.price_steps)} if self.price_steps else {}),
+                **({"drop_sentiment": self.drop_sentiment} if self.drop_sentiment else {}),
                 # PRESENT-ONLY, and EXPIRED ONES ARE NOT WRITTEN BACK. An event that has aged out
                 # is not history worth keeping — it is a standing instruction we have stopped
                 # following, and leaving it in the blob invites a future reader to honour it.
@@ -3834,6 +3887,15 @@ class Mart:
             key = occ["occasion"].lower()
             self.occasions = [o for o in self.occasions if str(o.get("occasion", "")).lower() != key]
             self.occasions.append({"occasion": occ["occasion"], "when": occ["when"], "drop": len(self.drops_shown)})
+        # Board id 23/26 — the sentiment, recorded ONLY when the message named nothing.
+        #
+        # A message that DID name something is already being acted on through its own channel, and
+        # "less preppy" carries an obvious negative feeling that must not ALSO trigger a
+        # shake-up — the user gave a precise instruction, not a verdict on the whole drop.
+        # `feedback_is_unactionable` is the same predicate the acknowledgment uses, so the two
+        # cannot both claim the same turn.
+        if fb.sentiment and feedback_is_unactionable(fb):
+            self.drop_sentiment = fb.sentiment
         # The ledger is now written. Arm the guard HERE, before the rebuild, not after it — the
         # rebuild is the part that fails (it is the only part that calls out to Anthropic), and a
         # guard armed after it would miss the exact retry it exists to catch.
@@ -3848,6 +3910,9 @@ class Mart:
             feed_brands=_feed_brands(self.feed),
             price_direction=fb.price_direction,
             occasions=fb.occasions,
+            # Only when nothing was named — same condition as the ledger write above, so the reply
+            # can never promise a shake-up the state did not record.
+            sentiment=fb.sentiment if feedback_is_unactionable(fb) else "",
         )
         # Board id 20 — the minimal acknowledgment, SUBSTITUTED not appended.
         #
@@ -4222,7 +4287,21 @@ class Mart:
         self._last_feedback = None  # the user has seen a new drop — repeating themselves is meant (item 3)
         self.turn += 1
         v0 = self.feed
-        await self.regenerate(exclude=exclude)
+        # THE POSITIVE LEVER (board id 26, ruling (iii)). A weekly drop normally re-plans its
+        # shape freely — `hold_shape` exists for a nudge-triggered regen inside one comment, and
+        # this path deliberately did not use it. A vague positive is the one case where holding is
+        # what the user asked for: they liked this drop and named nothing, so the honest reading is
+        # "more like that", and the SHAPE is the only thing "that" can mean without inventing terms.
+        #
+        # NOT option (ii): boosting the drop's brands would manufacture an endorsement of eight
+        # specific labels out of "I love this", which is the conservative-extraction rule's whole
+        # concern.
+        hold = self.drop_sentiment == "positive"
+        # SPENT HERE, whichever way it pointed. The verdict was about the drop being replaced; once
+        # that drop is gone it has nothing left to say, and leaving it set would silently apply one
+        # "I love this" to every drop thereafter.
+        self.drop_sentiment = ""
+        await self.regenerate(exclude=exclude, hold_shape=hold)
         turn = {
             "turn": self.turn,
             "kind": "drop",

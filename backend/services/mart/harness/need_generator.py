@@ -956,6 +956,36 @@ def _occasion_directive(profile: dict[str, Any]) -> str:
     )
 
 
+def _variety_directive(profile: dict[str, Any]) -> str:
+    """The SHAKE-UP line — board id 23/26, the vague-negative lever.
+
+    Set when the user said the last drop was wrong and named nothing: "not my style", "meh",
+    "these just feel off". There is nothing in that to steer BY, so the only honest response is to
+    stop repeating the same reading of them.
+
+    NOT A TASTE SIGNAL, and it must never become one. It says the last attempt missed; it does not
+    say what would land, because the user did not. Anything more would be reverse-engineering
+    preferences out of a shrug — exactly what CD ruled out.
+
+    WHY THIS EXISTS AT ALL, given `commit_drop` already regenerates without holding the shape: a
+    free regen re-plans the same slots against the same taste line and reliably produces a
+    near-identical register. The no-repeat window changes the PRODUCTS; nothing was changing the
+    READING. This is the part that does.
+
+    ABSENT-KEY, so a profile with no verdict produces a byte-identical prompt — this function's
+    caller is documented AND tested as a cache key.
+    """
+    if not profile.get("drop_missed"):
+        return ""
+    return (
+        "- THE LAST DROP MISSED. He told us so and did NOT say why, so do not guess at a reason "
+        "and do not treat this as a taste direction. Vary the mix instead: reach for different "
+        "categories than the obvious ones for his lane, and vary the register within his taste "
+        "rather than proposing the same reading of it again. Stay inside what he likes; change "
+        "what you reach for inside it.\n"
+    )
+
+
 def build_generation_prompt(
     profile: dict[str, Any],
     *,
@@ -993,6 +1023,7 @@ def build_generation_prompt(
     focus_line, mix_lead = _focus_directive(profile)  # L1/L2: '' + original mix when not narrowing
     adjacency_line = _adjacency_directive(profile)
     occasion_line = _occasion_directive(profile)
+    variety_line = _variety_directive(profile)
     # CD Pass B: at cold tier the closet is too thin to assert absence, so frame the diverse
     # spread as affinity (never "you're missing X"). Keeps the LLM-written rationale coherent
     # with the deterministic gap->affinity relabel in generate_needs. '' when warm -> the
@@ -1023,6 +1054,7 @@ def build_generation_prompt(
         f"- Already owns: {owns_str}\n"
         f"{adjacency_line}"
         f"{occasion_line}"
+        f"{variety_line}"
         f"{focus_line}"
         f"{color_line}"
         f"{season_line}"
