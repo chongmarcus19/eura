@@ -29,7 +29,6 @@ import {
   ThumbsDown,
   Send,
   Check,
-  RotateCcw,
   Sparkles,
   Info,
 } from "lucide-react-native";
@@ -1078,18 +1077,6 @@ export function MartScreen() {
               <Text style={{ color: colors.destructive }} className="text-sm flex-1">
                 {feedbackError}
               </Text>
-              <TouchableOpacity
-                onPress={handleFeedbackSubmit}
-                disabled={isSubmittingFeedback}
-                accessibilityRole="button"
-                accessibilityLabel="Retry sending feedback"
-                className="flex-row items-center gap-1 px-2 py-1"
-              >
-                <RotateCcw size={14} color={colors.destructive} />
-                <Text style={{ color: colors.destructive }} className="text-sm font-semibold">
-                  Retry
-                </Text>
-              </TouchableOpacity>
             </Animated.View>
           ) : null}
         </Animated.View>
