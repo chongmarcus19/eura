@@ -51,6 +51,12 @@ def _stamp() -> str:
 def token_totals(run: ReviewRun) -> dict[str, Any]:
     """Sum the reasoner's OWN per-phase counts off the verdict artifacts.
 
+    The key is `phase_runs`. The first version of this function read `runs`, which is what I
+    ASSUMED the serialised name was — and because the dry-run fake was written to match my
+    assumption rather than the schema, every offline test agreed with me and the first live run
+    reported a confident `total=0`. Same shape as #767: validated against an interface I invented.
+    A fake I author cannot falsify my belief about a structure I did not read.
+
     NO NEW INSTRUMENT. `PhaseRun` already carries phase / model / latency_ms / tokens_in /
     tokens_out / reasoning_tokens for every stage, and the artifact is now kept per turn — so the
     cost graph comes free with the reasoning we were already capturing. Building a second meter
@@ -63,7 +69,7 @@ def token_totals(run: ReviewRun) -> dict[str, Any]:
     by_phase: dict[str, dict[str, int]] = {}
     tin = tout = think = 0
     for turn in run.verdict_turns:
-        for pr in (turn.verdict or {}).get("runs", []) or []:
+        for pr in (turn.verdict or {}).get("phase_runs", []) or []:
             if not isinstance(pr, dict):
                 continue
             phase = str(pr.get("phase") or "unknown")
@@ -152,7 +158,7 @@ class _DryEura:
         if kwargs.get("verdict_photo"):
             out["verdict"] = {
                 "derived": {"disposition": "almost"},
-                "runs": [
+                "phase_runs": [
                     {"phase": "perception", "model": "dry", "tokens_in": 1000, "tokens_out": 200},
                     {"phase": "verdict", "model": "dry", "tokens_in": 3000, "tokens_out": 400,
                      "reasoning_tokens": 100},
