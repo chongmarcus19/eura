@@ -529,7 +529,10 @@ export function MartScreen() {
     setFeedbackError(null);
     try {
       const response = await martService.sendFeedback(message);
-      if (response.unresolved) {
+      // `unresolved` only means no turn was recorded. An unactionable message still records a
+      // conversational turn, but leaves `dirty` false because it changed nothing in the Mart.
+      // Success is therefore "the nudge landed", not merely "the server produced a reply".
+      if (response.unresolved || !response.dirty) {
         const errorMessage =
           response.reply || "Eura couldn't apply that request. Please try again.";
         setFeedbackStatus("error");
