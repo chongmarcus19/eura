@@ -29,6 +29,7 @@ from controller.handlers.chat_handlers import (
     _OFFER_RE,
     _clean_shop_query,
     _extract_offered_garment,
+    _is_searchable,
     _parse_shop_budget,
 )
 from controller.handlers.selection_handlers import SelectionHandlersMixin
@@ -122,6 +123,67 @@ def test_clean_shop_query(text, expected):
 )
 def test_clean_shop_query_does_not_overstrip(text, expected):
     assert _clean_shop_query(text) == expected
+
+
+# --- board id 8 P5: the gate is a floor, not a vocabulary -------------------------
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        # The four prod deflections. Every one of these is a query the engine answers well —
+        # measured: "sporty and rich" returns Sporty & Rich product, "skims tops" returns SKIMS
+        # product, and SKIMS is not even in the brand graph.
+        ("Sporty and Rich items", "sporty and rich items"),
+        ("skims tops", "skims tops"),
+        ("Just tops", "tops"),
+        # Bare openers strip with or without a verb behind them — the old lead-in regex only ate
+        # "just" as a prefix TO a verb, so a one-word answer kept the word that introduced it.
+        ("ok so yeah, tops", "tops"),
+        ("just find me some tops", "tops"),
+        # Browse phrasing: the brand IS the query.
+        ("Show me what Aime Leon Dore has", "aime leon dore"),
+        ("what's skims got", "skims"),
+    ],
+)
+def test_clean_shop_query_handles_conversational_shapes(text, expected):
+    assert _clean_shop_query(text) == expected
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "tops",
+        "sporty and rich items",
+        "skims tops",
+        "aime leon dore",
+        "navy blazer",
+        "black boots",
+    ],
+)
+def test_is_searchable_accepts_anything_with_content(query):
+    """No garment noun required, and no brand-graph entry required. The old gate gave a hard no to
+    the first four of these; the engine gives a good answer to all six."""
+    assert _is_searchable(query) is True
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        "some",
+        "stuff",
+        "thing nice",
+        # The truncation case board R4 P1 built the original guard for: a sentence cut off
+        # mid-ask leaves only the ask behind, and it must never reach the engine as "mens ...".
+        "whole outfit. can you find me",
+        "can you find me",
+        # She coaches pieces; assembling a whole outfit is a redirect, not a search.
+        "whole outfit",
+    ],
+)
+def test_is_searchable_rejects_filler_and_truncation(query):
+    assert _is_searchable(query) is False
 
 
 # --- board R3 P5: modifier reconciliation (reinject_modifiers) -------------------

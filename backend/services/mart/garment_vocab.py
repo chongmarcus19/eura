@@ -91,6 +91,16 @@ GARMENT_NOUNS: frozenset[str] = frozenset(
         # slacks -> slack and orphan the `_NOUN_TO_CATEGORY["slacks"]` key — the exact silent
         # bypass `chino` caused (board id 5 P4). The singular is handled by `_GARMENT_SINGULAR`.
         "slacks",
+        # Board id 8 P5. "tops" is one of the commonest words a user reaches for and the set had
+        # no entry for it, which is how "Just tops" and "skims tops" got deflected. NOT added to
+        # `_NOUN_TO_CATEGORY`: there is no `tops` cell in the brand graph or NEED_TAXONOMY, and the
+        # nearest mapped cell (`shirts`, aa-1-13-7) would quietly narrow a deliberately broad word
+        # to button-ups — losing the tees and knits the user meant. Unmapped keeps the search open,
+        # which is measurably fine (the open web answers "skims tops" with real SKIMS tops).
+        # It earns its place here for the OTHER two readers of this set: `split_shop_requests`
+        # ("a top and some jeans" is two requests) and `canonical_garment` (the per-garment cap).
+        "top",
+        "tops",
         # BGX board 113/118 (A2). The women's lane had no word for its two defining silhouettes,
         # and the absence was load-bearing in three separate places:
         #   * the per-garment cap — "Floral Midi Dress" keyed '' and fell back to `cat:dresses`

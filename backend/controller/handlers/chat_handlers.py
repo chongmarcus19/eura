@@ -51,6 +51,116 @@ _SHOP_LEAD_INS = re.compile(
 # slacks" strips to "pair of slacks". Anchored so it only ever eats the head of the query — a
 # mid-sentence "for a pair of events" is none of its business.
 _SHOP_QUANTIFIER_HEAD = re.compile(r"^(?:pair of|couple of|couple|few)\s+", re.IGNORECASE)
+# Bare conversational openers, stripped WITHOUT requiring a verb behind them. `_SHOP_LEAD_INS`
+# only eats these as a prefix to a verb, so "just find me some slacks" cleaned to "slacks" while
+# "Just tops" cleaned to "just tops" and searched for the adverb. A one-word answer to "what are
+# you hunting for?" is the most natural thing a user says, and it must not arrive at the engine
+# wearing the word that introduced it. Repeatable: "ok so yeah, tops".
+_SHOP_FILLER_HEAD = re.compile(
+    r"^(?:(?:just|so|ok|okay|well|actually|maybe|yeah|yea|yep|hey|please|um+|uh+|erm)\b[\s,]*)+",
+    re.IGNORECASE,
+)
+# "show me what Sporty and Rich has" / "what's Skims got" — browse phrasing, where the brand IS
+# the query. Unwrapped here so the engine gets the name and not the sentence around it.
+_SHOP_BROWSE_WRAPPER = re.compile(
+    r"^what(?:'?s)?\s+(.+?)\s+(?:has|have|got|carries|sells|is\s+doing|dropped)\b\s*$",
+    re.IGNORECASE,
+)
+# Words that carry no search signal on their own. A query made of NOTHING but these is the real
+# deflect case — see `_is_searchable`. Three classes, and the last two matter as much as the first:
+#   * filler and vague asks — "some stuff", "something nice"
+#   * DANGLING ASK VERBS — what a VAD-truncated sentence leaves behind ("...can you find me").
+#     This is the case board R4 P1 built the original guard for, and it is the one thing the old
+#     garment-noun test caught that a bare emptiness test would not.
+#   * WHOLE-OUTFIT words — she coaches pieces, she does not assemble outfits (Phase 0), so "a
+#     whole outfit" is a request to redirect, never a query to run.
+_EMPTY_QUERY_TOKENS = frozenset(
+    {
+        # filler / vague
+        "a",
+        "an",
+        "the",
+        "some",
+        "any",
+        "more",
+        "me",
+        "my",
+        "mine",
+        "you",
+        "your",
+        "for",
+        "of",
+        "and",
+        "or",
+        "to",
+        "with",
+        "in",
+        "on",
+        "it",
+        "that",
+        "this",
+        "them",
+        "please",
+        "thanks",
+        "something",
+        "anything",
+        "everything",
+        "stuff",
+        "thing",
+        "things",
+        "item",
+        "items",
+        "piece",
+        "pieces",
+        "nice",
+        "good",
+        "cool",
+        "great",
+        "new",
+        "whatever",
+        "idk",
+        "dunno",
+        "else",
+        "other",
+        "another",
+        "one",
+        "ones",
+        "kind",
+        "sort",
+        "type",
+        "like",
+        "really",
+        # dangling ask (truncation)
+        "can",
+        "could",
+        "would",
+        "will",
+        "i",
+        "we",
+        "find",
+        "get",
+        "got",
+        "show",
+        "want",
+        "need",
+        "looking",
+        "buy",
+        "shop",
+        "search",
+        "pull",
+        "recommend",
+        "suggest",
+        "help",
+        # whole-outfit, not a piece
+        "whole",
+        "outfit",
+        "outfits",
+        "look",
+        "looks",
+        "wardrobe",
+        "closet",
+    }
+)
 # Emphasis the user leans on when they're tired of asking ("just find me the damn bag"). Carries
 # no search signal and reads as a product word to the engine.
 _SHOP_INTENSIFIERS = re.compile(r"\b(?:damn|goddamn|freaking|frickin'?|bloody)\b", re.IGNORECASE)
@@ -307,6 +417,14 @@ def _clean_shop_query(text: str) -> str:
     stripped = _SHOP_BUDGET.sub("", text.lower())
     stripped = _SHOP_PRICE_PLAIN.sub("", stripped)
     stripped = _SHOP_LEAD_INS.sub("", stripped.strip())
+    # Board id 8 P5 — bare openers, stripped whether or not a verb followed them. Run AFTER the
+    # lead-in pass so "just find me some tops" and "just tops" converge on the same query.
+    stripped = _SHOP_FILLER_HEAD.sub("", stripped)
+    # "what aimé léon dore has" -> "aimé léon dore". Runs after the lead-in pass, which is what
+    # exposes the wrapper ("show me what X has" loses its "show me" first).
+    _browse = _SHOP_BROWSE_WRAPPER.match(stripped)
+    if _browse:
+        stripped = _browse.group(1).strip()
     # Board id 5 P1 — run AFTER the lead-in strip: the quantifier is only exposed once the
     # determiner in front of it ("a pair of") has been eaten.
     stripped = _SHOP_QUANTIFIER_HEAD.sub("", stripped)
@@ -327,6 +445,27 @@ def _clean_shop_query(text: str) -> str:
     # a pure lead-in ("find me") strips to "" and the handler's empty-query deflect
     # fires BEFORE any search — so empty is safe and never becomes a bare "mens" query.
     return candidate or stripped
+
+
+def _is_searchable(query: str) -> bool:
+    """Is there anything here worth sending to the engine?
+
+    Board id 8 P5. This REPLACES the `has_garment_noun` gate, which asked the wrong question. That
+    gate required a word from a hand-maintained list of ~70 garments, so it deflected "some Sporty
+    and Rich items", "skims tops" and "just tops" — every one of which the engine answers well
+    (measured: brand-only queries return the brand's own product, and SKIMS is not even in the
+    brand graph). A vocabulary can only ever reject language it has not met yet, and users keep
+    inventing it. The classifier already read the sentence; this is a floor under it, not a second
+    opinion.
+
+    The floor is what the original guard was actually for (board R4 P1): a VAD-truncated utterance
+    ("I need a whole outfit. Can you find me…") must not reach the engine as a bare "mens …"
+    query. That case leaves NOTHING but filler behind, which is exactly what this tests. Genuinely
+    contentless asks are already filtered upstream — "find me some stuff" classifies as `unclear`
+    and never reaches this handler at all.
+    """
+    tokens = [t for t in re.findall(r"[a-z0-9][a-z0-9'\-]*", (query or "").lower())]
+    return any(t not in _EMPTY_QUERY_TOKENS for t in tokens)
 
 
 def _cap_query_words(query: str) -> str:
@@ -1559,19 +1698,20 @@ Top colors: {color_summary}.
                 # dropped, then re-cap (the helper can't import the controller-side cap).
                 base = _clean_shop_query(raw_query or user_input)
                 query = _cap_query_words(reinject_modifiers(base, user_input))
-        # Board R4 P1: deflect a NOUN-LESS query, not just an empty one. A VAD-truncated or
-        # vague ask ("I need a whole outfit. Can you find me…") leaves _clean_shop_query with
-        # non-empty but noun-less text ("whole outfit. can you find me") that would otherwise
-        # reach SerpAPI as a raw "mens ..." query. No nameable piece -> ask, don't search.
-        if not query or not has_garment_noun(query):
-            # Board id 5 P1 — this return was SILENT. A garment word missing from GARMENT_NOUNS
-            # looks identical in prod to a user who genuinely said nothing nameable: she answers
-            # "what are you hunting for?" to someone who just told her, and finding out which word
-            # was missing took a code trace. One line makes it a grep. The guard itself stays —
-            # it exists so a VAD-truncated utterance can't reach the engine as a bare "mens …"
-            # query (board R4 P1) — but a vocabulary gap should never again be invisible.
+        # Board id 8 P5: the gate is a FLOOR, not a vocabulary. It was `has_garment_noun(query)`
+        # — a hand-maintained word list — and it deflected four real prod requests whose queries
+        # the engine answers well: "some Sporty and Rich items", "skims tops", "just tops". The
+        # engine needs no garment noun and no brand-graph entry to search (measured: SKIMS returns
+        # SKIMS product and is not in the graph). What the original guard was for (board R4 P1) is
+        # a VAD-truncated utterance arriving as a bare "mens …" query — and that case leaves
+        # nothing but filler, which is what `_is_searchable` tests. See its docstring.
+        if not _is_searchable(query):
+            # Board id 5 P1 — this return was SILENT, and the log is what proved the gate itself
+            # was the bug: four deflections in one prod session, every one of them a request a
+            # user would call perfectly clear. Keep it. The reason changed, so the message does
+            # too — nothing here is about garment nouns any more.
             logger.info(
-                "shop_for_item: deflected (no garment noun) — utterance=%r extracted=%r",
+                "shop_for_item: deflected (nothing searchable) — utterance=%r extracted=%r",
                 user_input[:120],
                 query,
             )
