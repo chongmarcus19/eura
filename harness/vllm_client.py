@@ -1,4 +1,4 @@
-"""vLLM (Qwen 3 8B AWQ) client for generating persona turns.
+"""vLLM (Qwen3-VL 8B) client for generating persona turns.
 
 Talks to the localhost-only OpenAI-compatible endpoint stood up in Phase 3.
 
@@ -15,7 +15,12 @@ from pathlib import Path
 import httpx
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8001/v1"
-DEFAULT_MODEL = "qwen3-8b"
+# MUST match `--served-model-name` in the box's vllm-qwen3.service unit: vLLM rejects
+# a request whose `model` field names something it is not serving, so a mismatch here
+# is a 404 on every turn rather than a degraded run. Changed with the vision swap
+# (2026-08-19) from the text-only "qwen3-8b" to Qwen3-VL, which is what makes a persona
+# able to SEE the photo it is sending rather than being told about it.
+DEFAULT_MODEL = "qwen3-vl-8b"
 API_KEY_FILE = Path.home() / ".vllm_api_key"
 
 

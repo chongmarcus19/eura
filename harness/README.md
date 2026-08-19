@@ -1,10 +1,10 @@
 # Eura Harness
 
-Automated test harness for Eura's coaching pipeline. A local persona model (Qwen 3 8B on EC2) plays a user, sends messages through the `eura-profile-injection` MCP to the real Eura backend, and captures full transcripts + structured diagnostics.
+Automated test harness for Eura's coaching pipeline. A local persona model (Qwen3-VL 8B on EC2) plays a user, sends messages through the `eura-profile-injection` MCP to the real Eura backend, and captures full transcripts + structured diagnostics.
 
 ## What it does
 
-- **Multi-turn scenarios**: reads persona + scenario YAML, spawns `eura-profile-injection` MCP, uses vLLM (Qwen 3 8B AWQ) as the persona, sends N turns through Eura, captures everything.
+- **Multi-turn scenarios**: reads persona + scenario YAML, spawns `eura-profile-injection` MCP, uses vLLM (Qwen3-VL 8B, 4-bit) as the persona, sends N turns through Eura, captures everything.
 - **Auto-uploads to Drive**: transcripts + JSON go to `eura-harness/transcripts/` in the shared Eura Google Drive.
 - **Triggerable from Claude Desktop**: local stdio MCP wraps SSH + boto3, so both devs can trigger runs from their laptops.
 - **Spin-up-on-demand EC2**: auto-starts on run trigger, auto-shuts down after 15 min idle.
@@ -22,7 +22,7 @@ Dev's laptop (Windows or Mac):
 
 EC2 (i-0123456789abcdef0, spin-up-on-demand):
   systemd:
-    - vllm-qwen3 (Qwen 3 8B AWQ, port 8001, localhost)
+    - vllm-qwen3 (Qwen3-VL 8B, compressed-tensors W4A16, port 8001, localhost)
   On trigger:
     - git pull main
     - python -m harness.orchestrator scenarios/<name>.yaml
@@ -37,7 +37,7 @@ EC2 (i-0123456789abcdef0, spin-up-on-demand):
 
 - `orchestrator.py` — main entry: reads YAML, spawns MCP, runs scenario, writes artifacts, uploads to Drive
 - `mcp_client.py` — wraps `eura-profile-injection` MCP (checks for `"error"` key on every call — MCP returns errors as dict fields, not protocol errors)
-- `vllm_client.py` — wraps Qwen 3 8B (thinking mode disabled per-request)
+- `vllm_client.py` — wraps Qwen3-VL 8B (thinking mode disabled per-request)
 - `persona_prompt.py` — builds persona system prompt from YAML
 - `scenario.py` — loads + validates persona + scenario YAML
 - `transcript.py` — writes transcript.md (human) + raw_turns.json (structured)
@@ -114,7 +114,7 @@ in code rather than left as advice.
 
 ## Model routing
 
-- Persona turns: Qwen 3 8B AWQ (vLLM localhost:8001)
+- Persona turns: Qwen3-VL 8B (vLLM localhost:8001)
 - Coaching turns: whatever `eura-profile-injection` uses (currently `claude-sonnet-4-6` via Anthropic API)
 
 ## Related tooling (not in this folder)
