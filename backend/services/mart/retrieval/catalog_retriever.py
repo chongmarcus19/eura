@@ -19,6 +19,7 @@ import logging
 from collections import Counter
 from typing import Any
 
+from services.mart.first_party import needs_open_web, rank_first_party_first
 from services.mart.retrieval.base import ENGINE_CATALOG
 from services.mart.retrieval.catalog_client import CatalogClient, CatalogError
 from services.mart.retrieval.catalog_mapper import map_products
@@ -249,6 +250,29 @@ class CatalogRetriever:
             self.stats[decision.reason] += 1
             tier2 = self._tier2(query, max_results, need_category, gender=gender)
             if tier2:
+                # BRANCH A2 — tier 2 answered, but did it answer about the BRAND THEY NAMED?
+                #
+                # Tier 2's own justification on this branch is that there is "no brand constraint
+                # to lose". That holds for a generated need ("trousers") and fails for a named one
+                # ("uniqlo pants"): Shopify Catalog is a catalog of Shopify MERCHANTS, so a brand
+                # that is not one comes back as other people's storefronts reselling it. Measured
+                # live: uniqlo 12 rows / 7 sellers / 0 first-party, nike 12/8/0, zara 12/8/0 —
+                # against taylor stitch 12/1/12.
+                #
+                # The thinness check below cannot catch this: an ungated Shopify search is never
+                # thin, so the need fails CONFIDENTLY and never reaches the open web.
+                #
+                # The tier-2 rows are KEPT and returned alongside. Uniqlo pants from a third party
+                # beat no Uniqlo pants; the open-web call is a supplement, not a replacement, and
+                # `rank_first_party_first` puts the brand's own storefront on top when there is one.
+                if self.fallback_enabled and needs_open_web(query, tier2):
+                    self.stats["branch_a_no_first_party"] += 1
+                    serp = self._serp(
+                        query, brands, max_results, start, max_price, need_category, "no_first_party", count=False
+                    )
+                    if serp:
+                        self.stats["branch_a_first_party_backfilled"] += 1
+                        return rank_first_party_first(serp + tier2, query)[:max_results]
                 self.stats["tier2_served_branch_a"] += 1
                 return tier2
             logger.info("retrieval_route engine=serpapi branch=A reason=%s need=%r", decision.reason, need_category)

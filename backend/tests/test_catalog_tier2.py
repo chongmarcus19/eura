@@ -394,3 +394,51 @@ def test_widening_costs_are_still_counted_as_spend(tier2_on):
     r, _client, _serp = _retriever([], [_row("Trouser A")])
     r.search("mens pleated wool trousers", None, 10, 0, need_category="trousers", widening=True)
     assert r.stats_summary()["catalog_api_calls"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Branch A2 — tier 2 answered, but not about the brand they NAMED.
+# ---------------------------------------------------------------------------
+
+
+def test_a_named_brand_with_only_resellers_supplements_from_the_open_web(tier2_on):
+    """Prod: "Can you find me some Uniqlo pants" returned Uniqlo pants from seven unrelated
+    storefronts. Tier 2's justification on Branch A is that there is "no brand constraint to
+    lose" — true for a generated need, false when the user named one. And the thinness check
+    cannot catch it: ungated Shopify is never thin."""
+    resellers = [{**_row(f"Uniqlo Pant {i}"), "seller_domain": f"reseller-{i}.myshopify.com"} for i in range(4)]
+    r, client, serp = _retriever([], resellers)
+    out = r.search("uniqlo pants", ["no_gid_brand"], 10, 0, need_category="trousers")
+
+    assert serp.calls == 1, "the open web is consulted exactly once"
+    assert len(out) > len(resellers), "the open-web rows are ADDED"
+    assert r.stats["branch_a_no_first_party"] == 1
+
+
+def test_the_resellers_are_kept_not_replaced(tier2_on):
+    """Uniqlo pants from a third party beat no Uniqlo pants — the open web supplements."""
+    resellers = [{**_row(f"Uniqlo Pant {i}"), "seller_domain": f"reseller-{i}.myshopify.com"} for i in range(4)]
+    r, client, serp = _retriever([], resellers)
+    out = r.search("uniqlo pants", ["no_gid_brand"], 10, 0, need_category="trousers")
+    titles = {row.get("title") for row in out}
+    assert all(f"Uniqlo Pant {i}" in titles for i in range(4)), "every reseller row survives"
+
+
+def test_a_brand_shopify_actually_carries_spends_no_serpapi_call(tier2_on):
+    """The volume guarantee. Cutting SerpAPI calls is why the mart moved to Shopify, so a brand
+    Shopify serves first-party must never buy one."""
+    # `trousers` because it is taxonomy-MAPPED — an unmapped category skips tier 2 entirely and
+    # would test the wrong branch.
+    first_party = [_row(f"Taylor Stitch Trouser {i}", shop="taylor-stitch") for i in range(4)]
+    r, client, serp = _retriever([], first_party)
+    out = r.search("taylor stitch trousers", ["no_gid_brand"], 10, 0, need_category="trousers")
+    assert serp.calls == 0
+    assert len(out) == 4
+
+
+def test_an_unnamed_need_is_unchanged(tier2_on):
+    """Most needs name no brand. They must behave exactly as they did before Branch A2."""
+    rows = [_row(f"Pleated Wool Trouser {c}") for c in "ABCD"]
+    r, client, serp = _retriever([], rows)
+    out = r.search("mens pleated wool trousers", ["no_gid_brand"], 10, 0, need_category="trousers")
+    assert serp.calls == 0 and len(out) == 4
