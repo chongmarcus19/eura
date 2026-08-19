@@ -1763,6 +1763,19 @@ Top colors: {color_summary}.
         # `ctx.get("modality") == "text"` gate would never fire on the narration turn
         # without this. Scoped to the narrator (the only path that renders products).
         coaching_ctx["modality"] = self.modality
+        # Board id 5 P2 — THE PRODUCTS FOR THIS TURN ARE IN HAND. On the same-turn peek path the
+        # pending slot is deliberately not consumed until narration RETURNS (so a narration
+        # failure leaves the results intact for the next turn), which means the raw state read in
+        # _build_coaching_context reports shop_search_pending=True while we are standing here
+        # holding the picks. That injects `commerce_search_pending` — "you have found nothing so
+        # far this turn, do NOT narrate products" — into the very prompt asking her to narrate
+        # them, and she follows it: five bags on screen and "before I narrow it down, what's the
+        # bag for?" out loud. The section's own worked example is that exact sentence.
+        #
+        # Scoped to the narrator, like the modality line above. The next-turn path
+        # (_narrate_pending_shop) already clears the slot before calling us, and the sync path
+        # never fires one, so this only corrects the one path that could lie.
+        coaching_ctx["shop_search_pending"] = False
         system_msg = get_system_prompt(
             "general_chat",
             self.modality,

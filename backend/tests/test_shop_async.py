@@ -880,3 +880,53 @@ async def test_offer_confirm_survives_classify_then_remap_then_ttl_chain():
     # (3) one-turn TTL — confirm is exempt, so the pending item survives to the handler
     pending_cleared = bool(iss.get("shop_pending_offered") and not _is_offer_confirm)
     assert pending_cleared is False
+
+
+# --- board id 5 P2: the narrator must not report its own search as still pending -------
+
+
+async def test_narrator_does_not_inject_the_search_pending_section(monkeypatch):
+    """The peek path holds the pending slot open until narration RETURNS (so a narration
+    failure leaves the results intact for the next turn). That made `_build_coaching_context`
+    report shop_search_pending=True on the very turn the products were in hand, which injected
+    `commerce_search_pending` — "you have found nothing so far this turn, do NOT narrate
+    products" — into the prompt asking her to narrate them. Prod: five bags found, and she
+    asked what the bag was for.
+
+    Asserts through the REAL prompt assembly, not just the flag: the pending section must be
+    absent from the system prompt the narrator sends, while ordinary commerce narration stays.
+    """
+    import prompts.eura_coaching_system as ecs
+
+    monkeypatch.setattr(ecs, "_shop_enabled", lambda: True)
+
+    s = types.SimpleNamespace()
+    s.modality = "voice"
+    s.state = types.SimpleNamespace(
+        shop_pending_item=None,
+        shop_pending_offered=False,
+        last_shop_products=[],
+        conversation_history=[],
+    )
+    s._get_taste_context_block = lambda: ""
+
+    async def _ctx(user_input):
+        # What the real builder returns while the slot is still armed — the bug's input.
+        return {"shop_search_pending": True}
+
+    s._build_coaching_context = _ctx
+
+    seen = {}
+
+    async def _llm(prompt, max_tokens, temperature, system_message, bypass_response_ceiling=False):
+        seen["system"] = system_message
+        return {"response": "The Filson is the one."}
+
+    s.persona_llm = types.SimpleNamespace(analyze_with_text_async=_llm)
+
+    products = [{"title": "Rugged Field Jacket", "brand": "Filson", "price": "$250", "source": "filson.com"}]
+    out = await ChatHandlersMixin._narrate_shop_products(s, "field jacket", 300.0, products, "find me a field jacket")
+
+    assert out["response"] == "The Filson is the one."
+    assert "SEARCH STILL RUNNING" not in seen["system"]
+    assert "SHOPPING — WHEN COMMERCE IS ACTIVE" in seen["system"]
