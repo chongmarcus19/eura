@@ -291,7 +291,7 @@ export function LiveScreen() {
   const conversation: Message[] = [];
   if (userTranscript) conversation.push({ role: "user", text: userTranscript });
 
-  const VoiceWaveIcon = ({ color = "#F7F6F3" }: { color?: string }) => (
+  const VoiceWaveIcon = ({ color = colors.foreground }: { color?: string }) => (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2 }}>
       <View
         style={{ width: 3, height: 8, borderRadius: 2, backgroundColor: color, opacity: 0.8 }}
@@ -593,7 +593,9 @@ export function LiveScreen() {
                       paddingVertical: 8,
                       borderRadius: 18,
                       backgroundColor:
-                        interactionMode === "voice" ? "rgba(162, 167, 242, 0.3)" : "transparent",
+                        interactionMode === "voice"
+                          ? withAlpha(colors.primary, 0.3)
+                          : "transparent",
                     }}
                     accessibilityRole="tab"
                     accessibilityLabel="Voice mode"
@@ -608,7 +610,7 @@ export function LiveScreen() {
                       paddingVertical: 8,
                       borderRadius: 18,
                       backgroundColor:
-                        interactionMode === "text" ? "rgba(162, 167, 242, 0.3)" : "transparent",
+                        interactionMode === "text" ? withAlpha(colors.primary, 0.3) : "transparent",
                     }}
                     accessibilityRole="tab"
                     accessibilityLabel="Text mode"
@@ -921,7 +923,7 @@ export function LiveScreen() {
                 )}
                 {connectionStatus === "connecting" && (
                   <View className="items-center mb-4">
-                    <HangerLoader size={20} color="#A2A7F2" />
+                    <HangerLoader size={20} color={colors.primary} />
                     <Text style={{ color: colors.mutedForeground, marginTop: 8 }}>
                       Connecting to Eura...
                     </Text>
@@ -963,7 +965,7 @@ export function LiveScreen() {
                       className="flex-row items-center gap-2 px-4 py-2 rounded-full"
                       style={{ backgroundColor: withAlpha(colors.primary, 0.25) }}
                     >
-                      <HangerLoader size={20} color="#A2A7F2" />
+                      <HangerLoader size={20} color={colors.primary} />
                       <Text style={{ color: colors.foreground, fontSize: 14 }}>
                         Eura's looking...
                       </Text>

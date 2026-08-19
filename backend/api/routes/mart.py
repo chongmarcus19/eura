@@ -471,7 +471,13 @@ async def post_feedback(
         if not (isinstance(state, dict) and state.get("feed")):
             return {
                 "success": True,
-                "data": {"reply": "No drop to shape yet.", "unresolved": True, "turn": 0, "dirty": False},
+                "data": {
+                    "reply": "No drop to shape yet.",
+                    "unresolved": True,
+                    "accepted": False,
+                    "turn": 0,
+                    "dirty": False,
+                },
                 "error": None,
             }
 
@@ -503,11 +509,18 @@ async def post_feedback(
                 "data": {
                     "reply": "I couldn't read that just now — try again?",
                     "unresolved": True,
+                    "accepted": False,
                     "turn": 0,
                     "dirty": False,
                 },
                 "error": None,
             }
+
+        # A recorded turn is not necessarily an accepted direction. Dead-end text still gets an
+        # honest conversational reply and a history row, while generic positive/negative sentiment
+        # intentionally reshapes the next drop. Expose that distinction directly so clients never
+        # have to infer acceptance from `dirty` or from Eura's prose.
+        accepted = not feedback_is_unactionable(parsed) or bool(parsed.sentiment)
 
         async def _replay(prompt: str) -> str:
             return captured_raw["raw"]
@@ -556,6 +569,7 @@ async def post_feedback(
                 # answering `unresolved: False` over an empty reply.
                 "reply": turn.get("reply") or ("" if turn else "No drop to shape yet."),
                 "unresolved": not turn,
+                "accepted": bool(turn) and accepted,
                 "turn": turn.get("turn", 0),
                 # The engine's OWN staleness flag, read off the ledger that was persisted — not
                 # inferred from the turn. It is what tells the client a drop is worth offering.

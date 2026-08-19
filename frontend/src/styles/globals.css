@@ -2,87 +2,95 @@
 
 :root {
   --font-size: 16px;
-  /* New neutral color palette */
-  --charcoal: #0D0D0F;
-  --slate-gray: #1C1C20;
-  --soft-stone: #E6E5E1;
-  --off-white: #F7F6F3;
-  --periwinkle: #A2A7F2;
-  
-  --background: #F7F6F3;
-  --foreground: #0D0D0F;
-  --card: #F7F6F3;
-  --card-foreground: #0D0D0F;
-  --popover: #F7F6F3;
-  --popover-foreground: #0D0D0F;
-  --primary: #A2A7F2;
-  --primary-foreground: #F7F6F3;
-  --secondary: #E6E5E1;
-  --secondary-foreground: #0D0D0F;
-  --muted: #E6E5E1;
-  --muted-foreground: #1C1C20;
-  --accent: #A2A7F2;
-  --accent-foreground: #F7F6F3;
-  --destructive: #d4183d;
-  --destructive-foreground: #F7F6F3;
-  --border: rgba(28, 28, 32, 0.1);
+  /* Southern Cosmic: parchment tan, evergreen, plum, and Southern gold. */
+  --charcoal: #171612;
+  --slate-gray: #2e2b22;
+  --soft-stone: #d8c9a8;
+  --off-white: #e8e0cb;
+  --evergreen: #1e563c;
+  --cosmic-plum: #4b345b;
+  --southern-gold: #d09a24;
+
+  --background: #e8e0cb;
+  --foreground: #1e1a18;
+  --card: #e8e0cb;
+  --card-foreground: #1e1a18;
+  --popover: #e8e0cb;
+  --popover-foreground: #1e1a18;
+  --primary: #1e563c;
+  --primary-foreground: #ffffff;
+  --secondary: #d8c9a8;
+  --secondary-foreground: #1e1a18;
+  --muted: #e4d8c0;
+  --muted-foreground: #62594c;
+  --accent: #4b345b;
+  --accent-foreground: #ffffff;
+  --cosmic-plum-foreground: #ffffff;
+  --southern-gold-foreground: #1a1305;
+  --destructive: #c73a32;
+  --destructive-foreground: #ffffff;
+  --border: rgba(30, 26, 24, 0.14);
   --input: transparent;
-  --input-background: #E6E5E1;
-  --switch-background: #E6E5E1;
+  --input-background: #d8c9a8;
+  --switch-background: #d8c9a8;
   --font-weight-medium: 500;
   --font-weight-normal: 400;
-  --ring: #A2A7F2;
-  --chart-1: #A2A7F2;
-  --chart-2: #1C1C20;
-  --chart-3: #E6E5E1;
-  --chart-4: #0D0D0F;
-  --chart-5: #F7F6F3;
+  --ring: #d09a24;
+  --chart-1: #1e563c;
+  --chart-2: #4b345b;
+  --chart-3: #d09a24;
+  --chart-4: #1e1a18;
+  --chart-5: #e8e0cb;
   --radius: 1rem;
-  --sidebar: #F7F6F3;
-  --sidebar-foreground: #0D0D0F;
-  --sidebar-primary: #A2A7F2;
-  --sidebar-primary-foreground: #F7F6F3;
-  --sidebar-accent: #E6E5E1;
-  --sidebar-accent-foreground: #0D0D0F;
-  --sidebar-border: rgba(28, 28, 32, 0.1);
-  --sidebar-ring: #A2A7F2;
+  --sidebar: #e8e0cb;
+  --sidebar-foreground: #1e1a18;
+  --sidebar-primary: #1e563c;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #d8c9a8;
+  --sidebar-accent-foreground: #1e1a18;
+  --sidebar-border: rgba(30, 26, 24, 0.14);
+  --sidebar-ring: #d09a24;
 }
 
 .dark {
-  --background: #0D0D0F;
-  --foreground: #F7F6F3;
-  --card: #1C1C20;
-  --card-foreground: #F7F6F3;
-  --popover: #1C1C20;
-  --popover-foreground: #F7F6F3;
-  --primary: #A2A7F2;
-  --primary-foreground: #0D0D0F;
-  --secondary: #1C1C20;
-  --secondary-foreground: #F7F6F3;
-  --muted: #1C1C20;
-  --muted-foreground: #E6E5E1;
-  --accent: #A2A7F2;
-  --accent-foreground: #0D0D0F;
-  --destructive: #d4183d;
-  --destructive-foreground: #F7F6F3;
-  --border: rgba(230, 229, 225, 0.1);
-  --input: rgba(230, 229, 225, 0.1);
-  --ring: #A2A7F2;
+  --background: #171612;
+  --foreground: #f1e4c8;
+  --card: #29261e;
+  --card-foreground: #f1e4c8;
+  --popover: #29261e;
+  --popover-foreground: #f1e4c8;
+  --primary: #77ac87;
+  --primary-foreground: #102419;
+  --secondary: #2e2b22;
+  --secondary-foreground: #f1e4c8;
+  --muted: #2e2b22;
+  --muted-foreground: #d9cdb4;
+  --accent: #d09a24;
+  --accent-foreground: #1a1305;
+  --cosmic-plum: #a884b8;
+  --cosmic-plum-foreground: #211727;
+  --southern-gold: #d09a24;
+  --southern-gold-foreground: #1a1305;
+  --destructive: #e07064;
+  --destructive-foreground: #30100d;
+  --border: rgba(241, 228, 200, 0.14);
+  --input: rgba(241, 228, 200, 0.1);
+  --ring: #d09a24;
   --font-weight-medium: 500;
   --font-weight-normal: 400;
-  --chart-1: #A2A7F2;
-  --chart-2: #E6E5E1;
-  --chart-3: #1C1C20;
-  --chart-4: #F7F6F3;
-  --chart-5: #0D0D0F;
-  --sidebar: #0D0D0F;
-  --sidebar-foreground: #F7F6F3;
-  --sidebar-primary: #A2A7F2;
-  --sidebar-primary-foreground: #0D0D0F;
-  --sidebar-accent: #1C1C20;
-  --sidebar-accent-foreground: #F7F6F3;
-  --sidebar-border: rgba(230, 229, 225, 0.1);
-  --sidebar-ring: #A2A7F2;
+  --chart-1: #77ac87;
+  --chart-2: #d09a24;
+  --chart-3: #4b345b;
+  --chart-4: #f1e4c8;
+  --chart-5: #171612;
+  --sidebar: #171612;
+  --sidebar-foreground: #f1e4c8;
+  --sidebar-primary: #77ac87;
+  --sidebar-primary-foreground: #102419;
+  --sidebar-accent: #2e2b22;
+  --sidebar-accent-foreground: #f1e4c8;
+  --sidebar-border: rgba(241, 228, 200, 0.14);
+  --sidebar-ring: #d09a24;
 }
 
 @theme inline {
@@ -100,6 +108,10 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-cosmic-plum: var(--cosmic-plum);
+  --color-cosmic-plum-foreground: var(--cosmic-plum-foreground);
+  --color-southern-gold: var(--southern-gold);
+  --color-southern-gold-foreground: var(--southern-gold-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
@@ -140,7 +152,7 @@
  * Base typography. This is not applied to elements which have an ancestor with a Tailwind text class.
  */
 @layer base {
-  :where(:not(:has([class*=' text-']), :not(:has([class^='text-'])))) {
+  :where(:not(:has([class*=" text-"]), :not(:has([class^="text-"])))) {
     h1 {
       font-size: var(--text-2xl);
       font-weight: var(--font-weight-medium);

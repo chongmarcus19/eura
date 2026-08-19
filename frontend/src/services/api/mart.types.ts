@@ -142,6 +142,8 @@ export interface MartSignalResponse {
 export interface MartFeedbackResponse {
   reply: string;
   unresolved: boolean;
+  /** True only when the message produced a direction or sentiment the Mart can apply. */
+  accepted: boolean;
   turn: number;
   /** The next scheduled feed refresh can fold this feedback into the drop. */
   dirty: boolean;

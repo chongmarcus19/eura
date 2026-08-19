@@ -10,7 +10,7 @@ import Animated, {
   Easing,
 } from "react-native-reanimated";
 import { LinearGradient } from "expo-linear-gradient";
-import { colors } from "../theme/colors";
+import { useTheme } from "../theme/ThemeContext";
 
 interface MiraOrbProps {
   state?: "idle" | "listening" | "thinking";
@@ -20,6 +20,7 @@ interface MiraOrbProps {
 }
 
 export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }: MiraOrbProps) {
+  const { colors } = useTheme();
   const pulseScale = useSharedValue(1);
   const pulseOpacity = useSharedValue(0.8);
   const rotation = useSharedValue(0);
@@ -173,7 +174,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
           pressStyle,
         ]}
       >
-        {/* Outer glow ring - periwinkle */}
+        {/* Outer glow ring — evergreen anchors the assistant's active state. */}
         <Animated.View
           style={[
             {
@@ -181,7 +182,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
               width: orbSize,
               height: orbSize,
               borderRadius: orbSize / 2,
-              backgroundColor: colors.periwinkle,
+              backgroundColor: colors.primary,
             },
             outerGlowStyle,
           ]}
@@ -197,13 +198,13 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
               top: 4,
               left: 4,
               borderRadius: (orbSize - 8) / 2,
-              backgroundColor: colors.periwinkle,
+              backgroundColor: colors.primary,
             },
             middleRingStyle,
           ]}
         />
 
-        {/* Core orb - solid periwinkle */}
+        {/* Core orb — a subtle evergreen-to-plum gradient gives Eura a more editorial presence. */}
         <Animated.View
           style={[
             {
@@ -213,7 +214,6 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
               top: 8,
               left: 8,
               borderRadius: (orbSize - 16) / 2,
-              backgroundColor: colors.periwinkle,
               shadowColor: "#000",
               shadowOffset: { width: 0, height: 4 },
               shadowOpacity: 0.3,
@@ -222,7 +222,14 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
             },
             coreOrbStyle,
           ]}
-        />
+        >
+          <LinearGradient
+            colors={[colors.primary, colors.cosmicPlum]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={{ width: "100%", height: "100%", borderRadius: (orbSize - 16) / 2 }}
+          />
+        </Animated.View>
 
         {/* Inner highlight - soft glow */}
         <View
@@ -247,7 +254,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
                 height: orbSize,
                 borderRadius: orbSize / 2,
                 borderWidth: 2,
-                borderColor: colors.periwinkle,
+                borderColor: colors.southernGold,
               },
               rippleStyle,
             ]}

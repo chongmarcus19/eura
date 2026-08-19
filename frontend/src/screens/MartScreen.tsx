@@ -11,6 +11,7 @@ import {
   AppState,
   ScrollView,
   TextInput,
+  AccessibilityInfo,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
@@ -27,12 +28,15 @@ import {
   ThumbsUp,
   ThumbsDown,
   Send,
+  Check,
   Sparkles,
   Info,
 } from "lucide-react-native";
 import Animated, {
   Easing,
   FadeIn,
+  FadeInDown,
+  FadeOut,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -49,6 +53,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { martService } from "../services/api/mart.service";
 import { MartProduct, MartFeedResponse, MartFilters, MartLook } from "../services/api/mart.types";
 import { trackEvent, startAnalytics, stopAnalytics } from "../services/api/mart-analytics.service";
+import { withAlpha } from "../utils/withAlpha";
 
 // `MartImage` moved to components/ui/ProductImage as `ProductImage` — the Live screen's shop
 // cards need the same proxy-with-fallback behavior, and the cooldown breaker should be one
@@ -140,6 +145,8 @@ export function MartScreen() {
   const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
   const [feedbackReply, setFeedbackReply] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [feedbackStatus, setFeedbackStatus] = useState<"idle" | "success" | "error">("idle");
+  const feedbackReceiptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [reactingIds, setReactingIds] = useState<Set<string>>(new Set());
   const [reactionsByProductId, setReactionsByProductId] = useState<
     Record<string, "positive" | "negative">
@@ -162,6 +169,26 @@ export function MartScreen() {
     shadowOpacity: 0.32 + feedbackGlow.value * 0.4,
     shadowRadius: 10 + feedbackGlow.value * 11,
   }));
+
+  const feedbackShake = useSharedValue(0);
+  const feedbackSuccessPulse = useSharedValue(0);
+  const feedbackInteractionStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: feedbackShake.value },
+      { scale: 1 + feedbackSuccessPulse.value * 0.015 },
+    ],
+  }));
+  const feedbackSuccessGlowStyle = useAnimatedStyle(() => ({
+    opacity: feedbackSuccessPulse.value,
+    transform: [{ scale: 1 + feedbackSuccessPulse.value * 0.02 }],
+  }));
+
+  useEffect(
+    () => () => {
+      if (feedbackReceiptTimerRef.current) clearTimeout(feedbackReceiptTimerRef.current);
+    },
+    [],
+  );
 
   // Track when feed was last fetched to detect staleness
   const lastFetchTime = useRef<number>(0);
@@ -491,22 +518,79 @@ export function MartScreen() {
     const message = feedbackText.trim();
     if (!message || isSubmittingFeedback) return;
 
+    if (feedbackReceiptTimerRef.current) {
+      clearTimeout(feedbackReceiptTimerRef.current);
+      feedbackReceiptTimerRef.current = null;
+    }
     setIsSubmittingFeedback(true);
+    setFeedbackStatus("idle");
+    setFeedbackReply(null);
     setFeedbackError(null);
     try {
       const response = await martService.sendFeedback(message);
-      if (response.unresolved) {
-        setFeedbackError(response.reply || "Open a drop before shaping it.");
+      // A dead-end message can still produce a conversational turn and can inherit an already-dirty
+      // ledger. `accepted` is the server's explicit answer to whether this request actually landed.
+      if (response.unresolved || !response.accepted) {
+        const errorMessage =
+          response.reply || "Eura couldn't apply that request. Please try again.";
+        setFeedbackStatus("error");
+        setFeedbackError(errorMessage);
+        feedbackShake.value = withSequence(
+          withTiming(-8, { duration: 55 }),
+          withTiming(8, { duration: 55 }),
+          withTiming(-6, { duration: 55 }),
+          withTiming(6, { duration: 55 }),
+          withTiming(0, { duration: 70 }),
+        );
+        AccessibilityInfo.announceForAccessibility(errorMessage);
         return;
       }
+      const successMessage = response.reply || "Got it — Eura has noted that direction.";
       setFeedbackText("");
-      setFeedbackReply(response.reply || "Got it — Eura has noted that direction.");
+      setFeedbackStatus("success");
+      setFeedbackReply(successMessage);
+      feedbackSuccessPulse.value = withSequence(
+        withTiming(1, { duration: 220, easing: Easing.out(Easing.quad) }),
+        withTiming(0, { duration: 520, easing: Easing.inOut(Easing.quad) }),
+      );
+      AccessibilityInfo.announceForAccessibility(successMessage);
+      feedbackReceiptTimerRef.current = setTimeout(() => {
+        setFeedbackStatus("idle");
+        setFeedbackReply(null);
+        feedbackReceiptTimerRef.current = null;
+      }, 5000);
     } catch {
-      setFeedbackError("Eura couldn't save that feedback. Please try again.");
+      const errorMessage = "That didn't reach Eura. Please try again.";
+      setFeedbackStatus("error");
+      setFeedbackError(errorMessage);
+      feedbackShake.value = withSequence(
+        withTiming(-8, { duration: 55 }),
+        withTiming(8, { duration: 55 }),
+        withTiming(-6, { duration: 55 }),
+        withTiming(6, { duration: 55 }),
+        withTiming(0, { duration: 70 }),
+      );
+      AccessibilityInfo.announceForAccessibility(errorMessage);
     } finally {
       setIsSubmittingFeedback(false);
     }
-  }, [feedbackText, isSubmittingFeedback]);
+  }, [feedbackText, feedbackShake, feedbackSuccessPulse, isSubmittingFeedback]);
+
+  const handleFeedbackTextChange = useCallback(
+    (text: string) => {
+      setFeedbackText(text);
+      if (feedbackStatus !== "idle") {
+        if (feedbackReceiptTimerRef.current) {
+          clearTimeout(feedbackReceiptTimerRef.current);
+          feedbackReceiptTimerRef.current = null;
+        }
+        setFeedbackStatus("idle");
+        setFeedbackReply(null);
+        setFeedbackError(null);
+      }
+    },
+    [feedbackStatus],
+  );
 
   const handleFeedScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const isPulling = event.nativeEvent.contentOffset.y < -8;
@@ -601,12 +685,12 @@ export function MartScreen() {
                       e.stopPropagation?.();
                       handleReaction(item, signal);
                     }}
-                    disabled={isReacting || !!reaction}
+                    disabled={isReacting || (!!reaction && !selected)}
                     className="w-8 h-8 rounded-full items-center justify-center"
                     style={{
                       backgroundColor: selected
                         ? isPositive
-                          ? colors.primary
+                          ? colors.cosmicPlum
                           : colors.destructive
                         : colors.secondary,
                       borderWidth: selected ? 0 : 1,
@@ -615,17 +699,24 @@ export function MartScreen() {
                     hitSlop={8}
                     accessibilityRole="button"
                     accessibilityLabel={
-                      isPositive ? `More like ${item.title}` : `Mark ${item.title} not for me`
+                      selected
+                        ? `Undo reaction to ${item.title}`
+                        : isPositive
+                          ? `More like ${item.title}`
+                          : `Mark ${item.title} not for me`
                     }
-                    accessibilityState={{ disabled: isReacting || !!reaction, selected }}
+                    accessibilityState={{
+                      disabled: isReacting || (!!reaction && !selected),
+                      selected,
+                    }}
                   >
                     {isReacting ? (
                       <HangerLoader size={15} color={colors.foreground} />
                     ) : isPositive ? (
                       <ThumbsUp
                         size={15}
-                        color={selected ? colors.primaryForeground : colors.foreground}
-                        fill={selected ? colors.primaryForeground : "transparent"}
+                        color={selected ? colors.cosmicPlumForeground : colors.foreground}
+                        fill={selected ? colors.cosmicPlumForeground : "transparent"}
                       />
                     ) : (
                       <ThumbsDown
@@ -641,8 +732,12 @@ export function MartScreen() {
 
             {/* Single badge — outfit unlock or gap label */}
             <View className="mt-2 flex-row items-center gap-1">
-              <Target size={12} color={colors.primary} />
-              <Text style={{ color: colors.primary }} className="text-xs flex-1" numberOfLines={1}>
+              <Target size={12} color={colors.southernGold} />
+              <Text
+                style={{ color: colors.southernGold }}
+                className="text-xs flex-1"
+                numberOfLines={1}
+              >
                 {getBadgeText(item)}
               </Text>
             </View>
@@ -838,15 +933,18 @@ export function MartScreen() {
               </Text>
             </View>
           </View>
-          <View
-            style={{
-              borderWidth: 1,
-              borderColor: colors.border,
-              borderRadius: 16,
-              paddingLeft: 12,
-              paddingRight: 6,
-              paddingVertical: 5,
-            }}
+          <Animated.View
+            style={[
+              feedbackInteractionStyle,
+              {
+                borderWidth: 1,
+                borderColor: feedbackStatus === "error" ? colors.destructive : colors.border,
+                borderRadius: 16,
+                paddingLeft: 12,
+                paddingRight: 6,
+                paddingVertical: 5,
+              },
+            ]}
             className="relative flex-row items-center gap-2"
           >
             <Animated.View
@@ -856,9 +954,9 @@ export function MartScreen() {
                 {
                   backgroundColor: colors.background,
                   borderWidth: 2,
-                  borderColor: colors.primary,
+                  borderColor: feedbackStatus === "error" ? colors.destructive : colors.primary,
                   borderRadius: 18,
-                  shadowColor: colors.primary,
+                  shadowColor: feedbackStatus === "error" ? colors.destructive : colors.primary,
                   shadowOffset: { width: 0, height: 0 },
                   elevation: 10,
                   position: "absolute",
@@ -869,9 +967,30 @@ export function MartScreen() {
                 },
               ]}
             />
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                feedbackSuccessGlowStyle,
+                {
+                  borderWidth: 3,
+                  borderColor: colors.southernGold,
+                  borderRadius: 18,
+                  shadowColor: colors.southernGold,
+                  shadowOffset: { width: 0, height: 0 },
+                  shadowOpacity: 0.7,
+                  shadowRadius: 12,
+                  elevation: 12,
+                  position: "absolute",
+                  top: -3,
+                  right: -3,
+                  bottom: -3,
+                  left: -3,
+                },
+              ]}
+            />
             <TextInput
               value={feedbackText}
-              onChangeText={setFeedbackText}
+              onChangeText={handleFeedbackTextChange}
               onFocus={() => setIsFeedbackFocused(true)}
               onBlur={() => setIsFeedbackFocused(false)}
               placeholder="Tell Eura anything…"
@@ -894,7 +1013,11 @@ export function MartScreen() {
               disabled={!feedbackText.trim() || isSubmittingFeedback}
               style={{
                 backgroundColor:
-                  feedbackText.trim() && !isSubmittingFeedback ? colors.foreground : colors.muted,
+                  feedbackStatus === "success"
+                    ? colors.southernGold
+                    : feedbackText.trim() && !isSubmittingFeedback
+                      ? colors.foreground
+                      : colors.muted,
               }}
               className="w-9 h-9 rounded-full items-center justify-center"
               accessibilityRole="button"
@@ -903,6 +1026,8 @@ export function MartScreen() {
             >
               {isSubmittingFeedback ? (
                 <HangerLoader size={16} color={colors.background} />
+              ) : feedbackStatus === "success" ? (
+                <Check size={18} color={colors.southernGoldForeground} strokeWidth={3} />
               ) : (
                 <Send
                   size={16}
@@ -910,16 +1035,49 @@ export function MartScreen() {
                 />
               )}
             </TouchableOpacity>
-          </View>
-          {feedbackReply ? (
-            <Text style={{ color: colors.mutedForeground }} className="text-xs mt-2">
-              {feedbackReply}
-            </Text>
+          </Animated.View>
+          {feedbackStatus === "success" && feedbackReply ? (
+            <Animated.View
+              entering={FadeInDown.duration(280)}
+              exiting={FadeOut.duration(180)}
+              accessibilityRole="alert"
+              accessibilityLiveRegion="polite"
+              style={{
+                backgroundColor: withAlpha(colors.primary, 0.12),
+                borderColor: withAlpha(colors.primary, 0.32),
+                borderWidth: 1,
+              }}
+              className="mt-3 rounded-xl px-3 py-2.5 flex-row items-center gap-2"
+            >
+              <View
+                style={{ backgroundColor: colors.southernGold }}
+                className="w-6 h-6 rounded-full items-center justify-center"
+              >
+                <Check size={15} color={colors.southernGoldForeground} strokeWidth={3} />
+              </View>
+              <Text style={{ color: colors.foreground }} className="text-sm font-medium flex-1">
+                {feedbackReply}
+              </Text>
+              <Sparkles size={16} color={colors.southernGold} />
+            </Animated.View>
           ) : null}
-          {feedbackError ? (
-            <Text style={{ color: colors.destructive }} className="text-xs mt-3">
-              {feedbackError}
-            </Text>
+          {feedbackStatus === "error" && feedbackError ? (
+            <Animated.View
+              entering={FadeInDown.duration(220)}
+              accessibilityRole="alert"
+              accessibilityLiveRegion="assertive"
+              style={{
+                backgroundColor: withAlpha(colors.destructive, 0.1),
+                borderColor: withAlpha(colors.destructive, 0.32),
+                borderWidth: 1,
+              }}
+              className="mt-3 rounded-xl px-3 py-2.5 flex-row items-center gap-2"
+            >
+              <AlertCircle size={17} color={colors.destructive} />
+              <Text style={{ color: colors.destructive }} className="text-sm flex-1">
+                {feedbackError}
+              </Text>
+            </Animated.View>
           ) : null}
         </Animated.View>
 
@@ -949,8 +1107,12 @@ export function MartScreen() {
       isSubmittingFeedback,
       feedbackReply,
       feedbackError,
+      feedbackStatus,
       handleFeedbackSubmit,
+      handleFeedbackTextChange,
       feedbackGlowStyle,
+      feedbackInteractionStyle,
+      feedbackSuccessGlowStyle,
       isPullingToRefresh,
       isRefreshing,
     ],
@@ -1000,7 +1162,10 @@ export function MartScreen() {
                   fetchSavedItems();
                 }}
                 className="pb-2"
-                style={{ borderBottomWidth: showSaved ? 2 : 0, borderBottomColor: colors.primary }}
+                style={{
+                  borderBottomWidth: showSaved ? 2 : 0,
+                  borderBottomColor: colors.cosmicPlum,
+                }}
                 accessibilityRole="tab"
                 accessibilityLabel={`Saved${bookmarkedIds.size > 0 ? `, ${bookmarkedIds.size} items` : ""}`}
                 accessibilityState={{ selected: showSaved }}
@@ -1127,6 +1292,9 @@ export function MartScreen() {
           )}
 
         {/* Product Grid — FlatList with infinite scroll */}
+        {/* `renderHeader()` is intentionally passed as an element. The callback depends on
+            feedbackText, and passing its changing function identity as the component type would
+            remount the TextInput on every keystroke and drop focus. */}
         {!isLoading &&
           !isBuilding &&
           !(showSaved && isSavedLoading) &&
@@ -1140,7 +1308,7 @@ export function MartScreen() {
               columnWrapperStyle={{ justifyContent: "space-between" }}
               contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 0 }}
               showsVerticalScrollIndicator={false}
-              ListHeaderComponent={showSaved ? null : renderHeader}
+              ListHeaderComponent={showSaved ? null : renderHeader()}
               ListFooterComponent={renderFooter}
               onEndReached={showSaved ? undefined : loadNextPage}
               onEndReachedThreshold={0.5}
@@ -1360,7 +1528,7 @@ export function MartScreen() {
                           <Pressable
                             key={signal}
                             onPress={() => handleReaction(selectedItem, signal)}
-                            disabled={isReacting || !!reaction}
+                            disabled={isReacting || (!!reaction && !selected)}
                             className="flex-1 h-11 rounded-xl flex-row items-center justify-center gap-2"
                             style={{
                               backgroundColor: selected
@@ -1373,9 +1541,16 @@ export function MartScreen() {
                             }}
                             accessibilityRole="button"
                             accessibilityLabel={
-                              isPositive ? "Show me more like this" : "Mark this item not for me"
+                              selected
+                                ? "Undo this reaction"
+                                : isPositive
+                                  ? "Show me more like this"
+                                  : "Mark this item not for me"
                             }
-                            accessibilityState={{ disabled: isReacting || !!reaction, selected }}
+                            accessibilityState={{
+                              disabled: isReacting || (!!reaction && !selected),
+                              selected,
+                            }}
                           >
                             {isReacting ? (
                               <HangerLoader size={16} color={colors.foreground} />

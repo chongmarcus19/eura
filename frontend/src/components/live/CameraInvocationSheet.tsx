@@ -22,6 +22,8 @@ import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { MiraOrb } from "../MiraOrb";
 import { HangerLoader } from "../ui/HangerLoader";
 import type { AgentState } from "../../hooks/useHumeEVI";
+import { useTheme } from "../../theme/ThemeContext";
+import { withAlpha } from "../../utils/withAlpha";
 
 /**
  * The photo travels to Eura over the sidecar WebSocket, so its size is latency the user feels while
@@ -50,6 +52,7 @@ export function CameraInvocationSheet({
   isAudioEnabled,
   onToggleAudio,
 }: CameraInvocationSheetProps) {
+  const { colors } = useTheme();
   const cameraRef = useRef<CameraView>(null);
   const [isFrontCamera, setIsFrontCamera] = useState(true);
   const [photo, setPhoto] = useState<{ uri: string; base64: string } | null>(null);
@@ -108,7 +111,7 @@ export function CameraInvocationSheet({
     <Animated.View
       entering={FadeIn.duration(220)}
       exiting={FadeOut.duration(180)}
-      style={[StyleSheet.absoluteFillObject, { backgroundColor: "#0D0D0F", zIndex: 60 }]}
+      style={[StyleSheet.absoluteFillObject, { backgroundColor: colors.background, zIndex: 60 }]}
     >
       {photo ? (
         <Image source={{ uri: photo.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
@@ -138,7 +141,7 @@ export function CameraInvocationSheet({
               width: 44,
               height: 44,
               borderRadius: 22,
-              backgroundColor: "rgba(13, 13, 15, 0.5)",
+              backgroundColor: withAlpha(colors.background, 0.58),
               alignItems: "center",
               justifyContent: "center",
               opacity: isSending ? 0.4 : 1,
@@ -147,7 +150,7 @@ export function CameraInvocationSheet({
             accessibilityLabel="Close camera"
             accessibilityHint="Eura stops seeing the camera"
           >
-            <X color="#F7F6F3" size={22} />
+            <X color={colors.foreground} size={22} />
           </TouchableOpacity>
 
           <View
@@ -158,11 +161,13 @@ export function CameraInvocationSheet({
               paddingHorizontal: 14,
               paddingVertical: 8,
               borderRadius: 20,
-              backgroundColor: "rgba(13, 13, 15, 0.5)",
+              backgroundColor: withAlpha(colors.background, 0.58),
             }}
           >
-            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: "#A2A7F2" }} />
-            <Text style={{ color: "#F7F6F3", fontSize: 13, fontWeight: "500" }}>
+            <View
+              style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary }}
+            />
+            <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "500" }}>
               {photo ? "Not sent yet" : "Camera on"}
             </Text>
           </View>
@@ -173,7 +178,9 @@ export function CameraInvocationSheet({
               width: 44,
               height: 44,
               borderRadius: 22,
-              backgroundColor: isAudioEnabled ? "rgba(13, 13, 15, 0.5)" : "rgba(239, 68, 68, 0.3)",
+              backgroundColor: isAudioEnabled
+                ? withAlpha(colors.background, 0.58)
+                : withAlpha(colors.destructive, 0.3),
               alignItems: "center",
               justifyContent: "center",
             }}
@@ -181,9 +188,9 @@ export function CameraInvocationSheet({
             accessibilityLabel={isAudioEnabled ? "Mute microphone" : "Unmute microphone"}
           >
             {isAudioEnabled ? (
-              <Mic color="#F7F6F3" size={20} />
+              <Mic color={colors.foreground} size={20} />
             ) : (
-              <MicOff color="#EF4444" size={20} />
+              <MicOff color={colors.destructive} size={20} />
             )}
           </TouchableOpacity>
         </View>
@@ -198,10 +205,10 @@ export function CameraInvocationSheet({
                 paddingHorizontal: 16,
                 paddingVertical: 10,
                 borderRadius: 18,
-                backgroundColor: "rgba(162, 167, 242, 0.9)",
+                backgroundColor: withAlpha(colors.primary, 0.9),
               }}
             >
-              <Text style={{ color: "#0D0D0F", fontSize: 14, fontWeight: "600" }}>
+              <Text style={{ color: colors.primaryForeground, fontSize: 14, fontWeight: "600" }}>
                 Eura wants to see — take a photo
               </Text>
             </View>
@@ -215,10 +222,10 @@ export function CameraInvocationSheet({
                 paddingHorizontal: 16,
                 paddingVertical: 10,
                 borderRadius: 18,
-                backgroundColor: "rgba(239, 68, 68, 0.9)",
+                backgroundColor: withAlpha(colors.destructive, 0.9),
               }}
             >
-              <Text style={{ color: "#F7F6F3", fontSize: 13 }}>{error}</Text>
+              <Text style={{ color: colors.destructiveForeground, fontSize: 13 }}>{error}</Text>
             </View>
           </Animated.View>
         )}
@@ -241,13 +248,15 @@ export function CameraInvocationSheet({
                   paddingHorizontal: 24,
                   paddingVertical: 16,
                   borderRadius: 28,
-                  backgroundColor: "rgba(13, 13, 15, 0.6)",
+                  backgroundColor: withAlpha(colors.background, 0.68),
                   opacity: isSending ? 0.4 : 1,
                 }}
                 accessibilityRole="button"
                 accessibilityLabel="Retake photo"
               >
-                <Text style={{ color: "#F7F6F3", fontSize: 15, fontWeight: "600" }}>Retake</Text>
+                <Text style={{ color: colors.foreground, fontSize: 15, fontWeight: "600" }}>
+                  Retake
+                </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -261,7 +270,7 @@ export function CameraInvocationSheet({
                   gap: 8,
                   paddingVertical: 16,
                   borderRadius: 28,
-                  backgroundColor: "#A2A7F2",
+                  backgroundColor: colors.primary,
                 }}
                 accessibilityRole="button"
                 accessibilityLabel="Show Eura this photo"
@@ -269,13 +278,17 @@ export function CameraInvocationSheet({
               >
                 {isSending ? (
                   <>
-                    <HangerLoader size={20} color="#0D0D0F" />
-                    <Text style={{ color: "#0D0D0F", fontSize: 16, fontWeight: "600" }}>
+                    <HangerLoader size={20} color={colors.primaryForeground} />
+                    <Text
+                      style={{ color: colors.primaryForeground, fontSize: 16, fontWeight: "600" }}
+                    >
                       Showing Eura...
                     </Text>
                   </>
                 ) : (
-                  <Text style={{ color: "#0D0D0F", fontSize: 16, fontWeight: "600" }}>
+                  <Text
+                    style={{ color: colors.primaryForeground, fontSize: 16, fontWeight: "600" }}
+                  >
                     Show Eura
                   </Text>
                 )}
@@ -291,7 +304,7 @@ export function CameraInvocationSheet({
                   width: 76,
                   height: 76,
                   borderRadius: 38,
-                  backgroundColor: "#F7F6F3",
+                  backgroundColor: colors.background,
                   alignItems: "center",
                   justifyContent: "center",
                   borderWidth: 3,
@@ -306,9 +319,9 @@ export function CameraInvocationSheet({
                     width: 62,
                     height: 62,
                     borderRadius: 31,
-                    backgroundColor: "#F7F6F3",
+                    backgroundColor: colors.background,
                     borderWidth: 2,
-                    borderColor: "rgba(13, 13, 15, 0.15)",
+                    borderColor: withAlpha(colors.foreground, 0.15),
                   }}
                 />
               </TouchableOpacity>
@@ -319,14 +332,14 @@ export function CameraInvocationSheet({
                     width: 48,
                     height: 48,
                     borderRadius: 24,
-                    backgroundColor: "rgba(13, 13, 15, 0.5)",
+                    backgroundColor: withAlpha(colors.background, 0.58),
                     alignItems: "center",
                     justifyContent: "center",
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Flip camera"
                 >
-                  <SwitchCamera color="#F7F6F3" size={22} />
+                  <SwitchCamera color={colors.foreground} size={22} />
                 </TouchableOpacity>
               </View>
             </View>

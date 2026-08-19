@@ -252,6 +252,52 @@ def _reaction_key(entry: dict[str, Any]) -> tuple[str, str]:
     return product_identity(entry)
 
 
+def _legacy_drop_summary(feed: list[dict[str, Any]]) -> str:
+    """Give pre-summary stored drops a useful header without rebuilding them.
+
+    Drops are intentionally stable and persisted whole, so anything created before
+    ``drop_summary`` shipped has no model-written line to return.  Rebuilding on GET would change
+    the user's Mart, spend a full generation pass, and violate that stability contract.  The
+    stored cards do contain enough display metadata for a modest one-sentence description,
+    though.  This is only a compatibility fallback; a need-gen summary always wins.
+    """
+
+    def _unique(values: list[Any], *, limit: int) -> list[str]:
+        out: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            label = " ".join(str(value or "").split()).strip()
+            key = label.casefold()
+            if not label or key in seen:
+                continue
+            seen.add(key)
+            out.append(label)
+            if len(out) == limit:
+                break
+        return out
+
+    def _join(labels: list[str]) -> str:
+        if len(labels) < 2:
+            return labels[0] if labels else ""
+        if len(labels) == 2:
+            return f"{labels[0]} and {labels[1]}"
+        return f"{', '.join(labels[:-1])}, and {labels[-1]}"
+
+    looks = _unique([entry.get("name") for entry in feed if entry.get("type") == "look"], limit=2)
+    categories = _unique(
+        [entry.get("category") for entry in feed if entry.get("type") != "look"],
+        limit=3,
+    )
+
+    if looks and categories:
+        return f"I built this drop around {_join(looks)}, then added {_join(categories)} to round it out."
+    if looks:
+        return f"I built this drop around {_join(looks)}."
+    if categories:
+        return f"I pulled {_join(categories)} to round out your rotation."
+    return ""
+
+
 def build_app_feed_response(
     blend: dict[str, Any] | None,
     *,
@@ -316,10 +362,10 @@ def build_app_feed_response(
         # same call that planned the needs, so it costs nothing extra, and it is what makes the
         # feedback box usable: the user cannot correct a drop they cannot see the reasoning for.
         #
-        # "" rather than absent when a drop has none — a legacy stored drop, a persona run, or a
-        # generation that returned the older bare array. The client renders nothing on empty and
-        # never has to tell "no summary" apart from "field missing".
-        "drop_summary": str(blend.get("drop_summary") or ""),
+        # A model-written line wins. A persisted drop from before summaries existed gets a small,
+        # deterministic description from the cards it already contains, avoiding both a costly
+        # rebuild and the old "2 looks and 2 pieces" header. Empty/building responses stay empty.
+        "drop_summary": str(blend.get("drop_summary") or _legacy_drop_summary(feed)),
         # Which cards this user has already reacted to, so the client's card lock survives a
         # restart instead of re-opening every card for a second, double-counting tap. Always
         # present (empty on a drop with no reactions) — a client must never have to tell "no
