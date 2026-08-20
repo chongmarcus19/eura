@@ -23,6 +23,10 @@ type SequenceItem = { bundled: EuraAudioAsset } | { text: string };
 export function useBridgeTTS() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const playerRef = useRef<any>(null);
+  // expo-audio resolves its native module at import time, so a build without the
+  // pod throws on every require. Latch the failure: retrying it per clip turns one
+  // missing module into a redbox per beat.
+  const audioUnavailableRef = useRef(false);
   const subscriptionRef = useRef<any>(null);
   // Resolver for the currently-awaited playback Promise.
   const finishResolverRef = useRef<(() => void) | null>(null);
@@ -31,8 +35,21 @@ export function useBridgeTTS() {
 
   const getPlayer = useCallback(async () => {
     if (playerRef.current) return playerRef.current;
+    if (audioUnavailableRef.current) return null;
 
-    const { AudioPlayer, AudioModule } = require("expo-audio");
+    let AudioPlayer: any;
+    let AudioModule: any;
+    try {
+      ({ AudioPlayer, AudioModule } = require("expo-audio"));
+    } catch (err) {
+      audioUnavailableRef.current = true;
+      console.warn(
+        "[BridgeTTS] expo-audio native module unavailable — Eura will be silent. " +
+          "Run `npx expo prebuild --clean && npx expo run:ios` to install the pod.",
+        err,
+      );
+      return null;
+    }
 
     AudioModule.setAudioMode({
       playsInSilentMode: true,
@@ -61,8 +78,9 @@ export function useBridgeTTS() {
   // If another play is triggered or stop() is called, the Promise resolves
   // early (the sequence will be aborted by the token check).
   const playAndWait = useCallback(
-    async (source: any, token: number) => {
+    async (source: any, token: number): Promise<boolean> => {
       const player = await getPlayer();
+      if (!player) return false;
       // If a previous play is pending resolution, resolve it now (we're moving on).
       const prevResolve = finishResolverRef.current;
       finishResolverRef.current = null;
@@ -72,7 +90,7 @@ export function useBridgeTTS() {
       player.replace(source);
       setIsSpeaking(true);
 
-      return new Promise<void>((resolve) => {
+      await new Promise<void>((resolve) => {
         if (token !== runTokenRef.current) {
           resolve();
           return;
@@ -80,6 +98,7 @@ export function useBridgeTTS() {
         finishResolverRef.current = resolve;
         player.play();
       });
+      return true;
     },
     [getPlayer],
   );
@@ -101,14 +120,16 @@ export function useBridgeTTS() {
     [playAndWait],
   );
 
+  /** Resolves true if audio actually played, false if it could not. */
   const playBundled = useCallback(
-    async (asset: EuraAudioAsset) => {
+    async (asset: EuraAudioAsset): Promise<boolean> => {
       const token = ++runTokenRef.current;
       try {
-        await playAndWait(asset, token);
+        return await playAndWait(asset, token);
       } catch (error) {
         console.warn("[BridgeTTS] playBundled failed:", error);
         setIsSpeaking(false);
+        return false;
       }
     },
     [playAndWait],
