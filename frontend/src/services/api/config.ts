@@ -54,5 +54,9 @@ export const STORAGE_KEYS = {
 // onboarding on a device silently consumed it for everyone after them.
 export const ONBOARDING_KEYS = {
   COMPLETED: "hasCompletedOnboarding",
+  // Set when auth hands off to the beats, cleared when they finish. This is what
+  // makes them run — NOT the nav param, which has to survive a replace() into a
+  // nested tab navigator and evidently does not.
+  BEATS_PENDING: "onboardingBeatsPending",
   BEATS_COMPLETED: "onboardingBeatsCompleted",
 } as const;

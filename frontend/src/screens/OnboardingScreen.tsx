@@ -17,6 +17,8 @@ import { useAuth } from "../contexts/AuthContext";
 import { authService } from "../services/api/auth.service";
 import { onboardingService } from "../services/api/onboarding.service";
 import { useTheme } from "../theme/ThemeContext";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { ONBOARDING_KEYS } from "../services/api/config";
 
 type OnboardingNavigationProp = NativeStackNavigationProp<RootStackParamList, "Onboarding">;
 
@@ -73,12 +75,18 @@ export function OnboardingScreen() {
    * it (with retry) alongside the chips.
    */
   const enterBeats = async () => {
+    // Storage, not the nav param, is what LiveScreen gates on. The param is kept
+    // as a fast path but is no longer load-bearing: params handed to a nested tab
+    // navigator through replace() were not reaching LiveScreen's useRoute(), so
+    // new users sailed past Beats 2-5 onto a bare Live screen.
+    await AsyncStorage.setItem(ONBOARDING_KEYS.BEATS_PENDING, "true");
     await setHasCompletedOnboarding(true);
     navigation.replace("Main", { screen: "Live", params: { onboardingBeats: true } });
   };
 
   /** Returning user who already finished: straight to Live, no beats. */
   const skipToLive = async () => {
+    await AsyncStorage.removeItem(ONBOARDING_KEYS.BEATS_PENDING);
     await setHasCompletedOnboarding(true);
     navigation.replace("Main", { screen: "Live" });
   };

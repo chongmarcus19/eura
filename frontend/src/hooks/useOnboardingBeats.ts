@@ -92,7 +92,8 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     setBeat(6);
     setCompleted(true);
     try {
-      await AsyncStorage.setItem(BEATS_COMPLETED_KEY, "true");
+      await AsyncStorage.multiSet([[BEATS_COMPLETED_KEY, "true"]]);
+      await AsyncStorage.removeItem(ONBOARDING_KEYS.BEATS_PENDING);
     } catch (err) {
       // A lost flag means the beats replay once on next launch — annoying, not broken.
       console.warn("[onboarding] could not persist beats-completed flag", err);
