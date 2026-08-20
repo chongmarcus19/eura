@@ -3,7 +3,28 @@ import ExpoModulesCore
 import Foundation
 import Hume
 
-public class AudioModule: Module {
+// NAME COLLISION — do not rename back to `AudioModule`.
+//
+// expo-audio also ships `public class AudioModule` (node_modules/expo-audio/ios/AudioModule.swift).
+// expo-modules-autolinking generates ios/Pods/Target Support Files/Pods-Mira/ExpoModulesProvider.swift,
+// which imports BOTH pods and then registers the bare, unqualified name:
+//
+//     internal import Audio
+//     internal import ExpoAudio
+//     ...
+//     (module: AudioModule.self, name: nil),   // <- ours
+//     (module: AudioModule.self, name: nil),   // <- meant to be expo-audio's
+//
+// Swift resolves both of those to ONE class. Ours won, so `Name("Audio")` registered twice and
+// expo-audio's `Name("ExpoAudio")` never registered at all — `require("expo-audio")` threw
+// "Cannot find native module 'ExpoAudio'" and every onboarding beat fell to silence. The pod was
+// installed and linked the whole time (1121 ExpoAudio symbols in the built dylib), which is why
+// `expo prebuild --clean` never fixed it.
+//
+// The JS side resolves this module by its `Name("Audio")` via requireNativeModule('Audio')
+// (modules/audio/src/AudioModule.ts), NOT by the Swift class name — so the class is free to be
+// renamed and nothing in JS changes.
+public class EuraAudioModule: Module {
     private let audioHub = AudioHub.shared
     private var audioHubIsPrepared = false
     private var _soundPlayer: SoundPlayer?
