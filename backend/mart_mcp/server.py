@@ -2367,6 +2367,60 @@ def _session_key(persona_id: str, profile: dict[str, Any] | None, tier: str, set
     return f"{persona_id}:{tier}:{set_id}"
 
 
+def _card_row(entry: dict[str, Any]) -> dict[str, Any]:
+    """One feed entry as STRUCTURED data — the machine-readable twin of `feed_digest`.
+
+    `feed_digest` is display strings truncated to 48 chars. That is right for a human
+    reading a turn and useless to anything that has to GRADE the drop: the mart harness
+    was handed `[item] ALD / New Balance 475` and could not say what it cost, who made it
+    or where to buy it, so every turn scored zero readable cards (F-018). The products
+    were never missing — they live on the Mart object, which sits in THIS process while
+    the harness sits on the far end of a stdio pipe and cannot reach them.
+
+    `extract_cards` looks for a `cards` key FIRST, so emitting the rows here closes the
+    seam with no change on the harness side and no loosening of its card test.
+
+    Deliberately a SLIM projection rather than the raw entry: the report path embeds
+    images as data URIs, and returning those on every call would inflate a response whose
+    caller wanted a title and a price. Same fields `scripts/validate_catalog_hybrid.py`
+    already reads off the live feed.
+    """
+    # Lazy, matching every other `services.mart.harness` import in this module — the
+    # package is heavy and module-level import would pay for it on every server start.
+    from services.mart.harness.feed_blend import ITEM_ENTRY, LOOK_ENTRY
+
+    product = entry.get("product") or entry
+    row: dict[str, Any] = {
+        "type": entry.get("type"),
+        "title": _display_title(product.get("title") or product.get("name")),
+    }
+    # SPARSE, not null-filled, and that is load-bearing rather than tidiness. The harness's
+    # `_looks_like_card` tests KEY PRESENCE for the commerce fields (`"brand" in row`), not
+    # truthiness — so emitting `"brand": None` on a look would make an outfit read as a
+    # purchasable product carrying no price, no brand and no url, which is precisely the
+    # false card F-018 exists to prevent. An absent key is an honest "we do not have this".
+    for key, value in (
+        ("brand", product.get("brand")),
+        ("price", product.get("price")),
+        ("url", product.get("retailer_url") or product.get("url") or product.get("product_url")),
+        ("image_url", product.get("image_url")),
+        ("engine", product.get("engine")),
+        ("seller_domain", product.get("seller_domain")),
+        ("origin", entry.get("origin") if entry.get("origin") is not None else product.get("origin")),
+    ):
+        if value is not None and value != "":
+            row[key] = value
+    if entry.get("type") == LOOK_ENTRY:
+        # A look is an outfit, not a purchasable thing: no price, no brand, no url, so it
+        # does NOT pass the harness's card test — which is correct, and is why that test
+        # must not be loosened to accept it. Its ITEMS are real products and WERE on
+        # screen, so they are carried nested and grading gets to see them.
+        row["look_id"] = entry.get("look_id")
+        row["item_count"] = entry.get("item_count")
+        row["items"] = [_card_row({"type": ITEM_ENTRY, **it}) for it in (entry.get("items") or [])]
+    return row
+
+
 def _turn_view(mart: Any, turn: dict[str, Any] | None) -> dict[str, Any]:
     """A signal turn as a compact, text-forward response (CD #200 = utility voice).
     Carries Eura's reply, what changed, the saved collection, and — on a regen — the
@@ -2402,6 +2456,9 @@ def _turn_view(mart: Any, turn: dict[str, Any] | None) -> dict[str, Any]:
             for e in (feed.get("feed") or [])
         ],
     }
+    # The same feed, unabbreviated. `feed_digest` stays exactly as it was — this is
+    # additive, so nothing reading the strings today changes.
+    out["cards"] = [_card_row(e) for e in (feed.get("feed") or [])]
     return out
 
 

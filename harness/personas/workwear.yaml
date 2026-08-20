@@ -1,0 +1,49 @@
+id: workwear
+
+# --- maps to set_profile args ---------------------------------------------
+taste_identity:
+  practical: workwear
+  aspirational: utilitarian and rugged
+  emotional: no fuss
+  synthesized_anchor: "workwear, utilitarian, rugged"
+  user_phrasing:
+    - "it needs to hold up"
+    - "just tell me what works"
+
+known_facts:
+  identity:
+    age: 34
+    gender: male
+    location: denver
+    occupation: general contractor
+    body_notes: [stocky build, shorter legs]
+  preferences:
+    - durable
+    - functional
+  life_context:
+    - office is casual, site work most days
+  rejections:
+    - fussy
+    - tight
+
+colors:
+  analysis:
+    season: warm_autumn
+    undertone: warm
+    best_colors: [brown, khaki, forest, ecru]
+  gravitates_toward: [brown, tan, faded indigo]
+
+# Heard-track wardrobe (WARM variant).
+# GAP PRESERVED: owns NO dress shoes — the roster's named substitution gap. He
+# is building around the carpenter pants.
+owns:
+  - carpenter pants
+  - brown flannel shirt
+  - white tee
+  - brown work boots
+  - chore jacket
+
+character_notes:
+  turn_length: short
+  register: casual
+  pushback_tendency: high    # roster: "rushed, resistant to fuss"
