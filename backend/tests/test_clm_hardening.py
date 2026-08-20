@@ -29,7 +29,8 @@ from api.routes import hume
 def _request(auth_header: str | None = None, clm_key: str | None = None) -> SimpleNamespace:
     headers = {"Authorization": auth_header} if auth_header else {}
     query = {"clm_key": clm_key} if clm_key is not None else {}
-    return SimpleNamespace(headers=headers, query_params=query)
+    # url is read only by the [CLM-AUTH] instrumentation line.
+    return SimpleNamespace(headers=headers, query_params=query, url=SimpleNamespace(path="/chat/completions"))
 
 
 # --- fail closed in production --------------------------------------------
@@ -168,6 +169,36 @@ def test_a_missing_key_in_production_is_not_rescued_by_the_param(monkeypatch):
 
     with pytest.raises(HTTPException) as e:
         hume.verify_clm_auth(_request(clm_key=""))
+    assert e.value.status_code == 503
+
+
+def test_the_key_is_accepted_from_the_body_model_field(monkeypatch):
+    """Hume's Identifier field is the last channel it might forward — it lands in an
+    OpenAI-shaped payload as `model`. Header, querystring and path prefix are all
+    ruled out by measurement (see verify_clm_auth)."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "the-real-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    hume.verify_clm_auth(_request(), body={"model": "the-real-key"})  # does not raise
+
+
+@pytest.mark.parametrize("bad", [{}, {"model": ""}, {"model": "wrong"}, {"model": 7}, {"model": None}])
+def test_a_bad_body_model_is_refused(monkeypatch, bad):
+    """Including non-string `model` — an OpenAI-shaped payload is attacker-shaped too."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "the-real-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    with pytest.raises(HTTPException) as e:
+        hume.verify_clm_auth(_request(), body=bad)
+    assert e.value.status_code == 401
+
+
+def test_a_missing_key_in_production_is_not_rescued_by_the_body(monkeypatch):
+    monkeypatch.setattr(hume, "CLM_API_KEY", "")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    with pytest.raises(HTTPException) as e:
+        hume.verify_clm_auth(_request(), body={"model": "anything"})
     assert e.value.status_code == 503
 
 
