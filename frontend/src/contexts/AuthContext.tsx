@@ -56,7 +56,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    * when the beats flag shipped wired into none of the reset sites below.
    */
   const clearOnboardingState = useCallback(async () => {
-    await AsyncStorage.multiRemove([ONBOARDING_KEYS.COMPLETED, ONBOARDING_KEYS.BEATS_COMPLETED]);
+    await AsyncStorage.multiRemove([
+      ONBOARDING_KEYS.COMPLETED,
+      ONBOARDING_KEYS.BEATS_PENDING,
+      ONBOARDING_KEYS.BEATS_COMPLETED,
+    ]);
     setHasCompletedOnboardingState(false);
   }, []);
 

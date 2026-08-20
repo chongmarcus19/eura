@@ -37,7 +37,8 @@ import { MessageInput } from "../components/chat/MessageInput";
 import { TypingIndicator } from "../components/chat/TypingIndicator";
 import type { Message as ChatMessage } from "../services/api/types";
 import type { LiveScreenParams } from "../types/navigation";
-import { useOnboardingBeats, BEATS_COMPLETED_KEY } from "../hooks/useOnboardingBeats";
+import { useOnboardingBeats } from "../hooks/useOnboardingBeats";
+import { ONBOARDING_KEYS } from "../services/api/config";
 import { OnboardingBeats } from "../components/onboarding/OnboardingBeats";
 import { OutfitCarousel } from "../components/live/OutfitCarousel";
 import { ShopProductStrip } from "../components/live/ShopProductStrip";
@@ -136,13 +137,28 @@ export function LiveScreen() {
   // the user past them forever.
   const [beatsEligible, setBeatsEligible] = useState(!!liveParams.onboardingBeats);
   useEffect(() => {
-    if (!liveParams.onboardingBeats) return;
     (async () => {
       try {
-        const played = await AsyncStorage.getItem(BEATS_COMPLETED_KEY);
-        if (played === "true") setBeatsEligible(false);
+        const [pending, played] = await AsyncStorage.multiGet([
+          ONBOARDING_KEYS.BEATS_PENDING,
+          ONBOARDING_KEYS.BEATS_COMPLETED,
+        ]);
+        const isPending = pending[1] === "true";
+        const hasPlayed = played[1] === "true";
+        // The nav param is a fast path, not the gate: params handed to a nested
+        // tab navigator via replace() were not arriving here, which sent every
+        // new user straight past the beats onto a bare Live screen.
+        const eligible = (isPending || !!liveParams.onboardingBeats) && !hasPlayed;
+        setBeatsEligible(eligible);
+        if (__DEV__) {
+          console.log(
+            `[beats] eligible=${eligible} (pending=${isPending} played=${hasPlayed} navParam=${!!liveParams.onboardingBeats})`,
+          );
+        }
       } catch {
-        // Storage unreadable — play them. A second viewing beats a missed first one.
+        // Storage unreadable — fall back to the param. A second viewing of the
+        // beats beats a missed first one.
+        setBeatsEligible(!!liveParams.onboardingBeats);
       }
     })();
   }, [liveParams.onboardingBeats]);
