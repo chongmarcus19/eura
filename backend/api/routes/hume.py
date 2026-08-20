@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -66,7 +67,7 @@ def _is_production() -> bool:
 
 
 def verify_clm_auth(request: Request) -> None:
-    """Verify Bearer token from Hume matches our CLM_API_KEY.
+    """Verify the caller presented our CLM_API_KEY, by header OR query param.
 
     Fails CLOSED in production. The old behaviour was to skip the check entirely
     when CLM_API_KEY was unset, which is fine on a laptop and is a wide-open
@@ -74,17 +75,38 @@ def verify_clm_auth(request: Request) -> None:
     pipeline into something anyone who found the URL could drive, on our token
     budget. A missing key in production is a deployment fault, so it reads as one
     instead of quietly serving.
+
+    WHY A QUERY PARAM IS ACCEPTED. Hume EVI's Custom Language Model config exposes
+    exactly three fields — Model URL, Identifier, Temperature. There is no request
+    header field, so Hume CANNOT send `Authorization: Bearer`. Header-only auth is
+    therefore unsatisfiable on the one caller this endpoint exists for: turning the
+    key on in Railway took prod from 503 to 401 and Eura stayed mute either way.
+    The URL is the only channel we control, and the route already carries
+    `token`, `custom_session_id` and `location` the same way.
+
+    The cost is real and worth naming: a key in a URL can be captured by proxy and
+    access logs in a way a header is not. It is a shared service credential, not a
+    user secret, and it is rotatable — set Railway's CLM_API_KEY and Hume's Model
+    URL together. Prefer the header whenever a caller can send one; this is the
+    fallback for the caller that cannot.
     """
     if not CLM_API_KEY:
         if _is_production():
             logger.error("CLM_API_KEY is not set in production — refusing CLM traffic")
             raise HTTPException(status_code=503, detail="CLM auth is not configured")
         return  # No auth configured — dev only
+
     auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing Bearer token")
-    token = auth_header.removeprefix("Bearer ").strip()
-    if token != CLM_API_KEY:
+    if auth_header.startswith("Bearer "):
+        presented = auth_header.removeprefix("Bearer ").strip()
+    else:
+        presented = (request.query_params.get("clm_key") or "").strip()
+    if not presented:
+        raise HTTPException(status_code=401, detail="Missing CLM credential")
+
+    # compare_digest, not `!=` — the comparison is against a shared secret and an
+    # early-exit compare leaks its prefix a byte at a time to anyone who can time us.
+    if not secrets.compare_digest(presented, CLM_API_KEY):
         raise HTTPException(status_code=401, detail="Invalid CLM token")
 
 
