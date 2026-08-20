@@ -1,28 +1,30 @@
 /**
  * onboardingClips — chips[] → clip selection for Beats 3 and 5.
  *
- * Two pure functions, no side effects, no I/O:
- *   laneClusterFor(chips)     → the Beat 3 reaction clip's lane
+ * One pure function, no side effects, no I/O:
  *   readbackClipKeyFor(chips) → the Beat 5 readback clip's key
  *
- * Both are ORDER-INDEPENDENT. Tapping "minimalist" then "streetwear" must give
- * the same readback as "streetwear" then "minimalist" — a user who reorders two
- * taps and hears a different Eura has caught us assembling her from a lookup.
+ * It is ORDER-INDEPENDENT. Tapping "minimalist" then "streetwear" must give the
+ * same readback as "streetwear" then "minimalist" — a user who reorders two taps
+ * and hears a different Eura has caught us assembling her from a lookup.
+ *
+ * Beat 3 no longer needs a lane: it plays ONE reaction clip regardless of
+ * selection (board #779), so laneClusterFor was removed. Lanes survive only as
+ * the internal fallback below, for a chip set that matches no explicit rule.
  *
  * Expansion is by DATA, not logic: adding a readback is one clip + one row in
  * READBACK_RULES. Nothing below needs a new branch. We ship 6 rules + a generic
  * against the spec's suggested 8-12, and grow from TestFlight evidence rather
  * than pre-recording a tail we cannot yet justify.
  *
- * VOCABULARY NOTE (decision D1 pending): these are the chip ids StyleStep
- * already ships, which are also what land in style_dna.aesthetic_references and
- * are read by mart + coaching. The design spec proposes a different set (clean /
- * minimal / workwear / relaxed). Until D1 resolves we match on the ids that
- * actually exist in stored user data — changing them without a migration map
- * orphans every value already written.
+ * VOCABULARY (decision D1, CLOSED at board #779): the chip ids StyleStep ships
+ * are kept as-is — minimalist, classic, streetwear, bohemian, preppy, edgy,
+ * athleisure, rugged, smart-casual. They are what land in
+ * style_dna.aesthetic_references and what mart + coaching already read, so the
+ * spec's alternative set was dropped rather than orphan every stored value.
  */
 
-export type LaneCluster = "clean" | "rugged" | "streetwear" | "classic" | "mixed";
+type LaneCluster = "clean" | "rugged" | "streetwear" | "classic" | "mixed";
 
 /** Chip id → lane. A chip absent from this map contributes only to "mixed". */
 const CHIP_LANES: Record<string, LaneCluster> = {
@@ -89,15 +91,6 @@ function dominantLane(chips: string[]): LaneCluster {
     }
   }
   return tied ? "mixed" : best;
-}
-
-/**
- * Beat 3 reaction lane. A genuinely mixed set gets the "mixed" clip
- * ("Interesting mix — I'll figure you out"), which is a real reaction, not a
- * failure state.
- */
-export function laneClusterFor(chips: string[] | undefined | null): LaneCluster {
-  return dominantLane(normalize(chips));
 }
 
 /**

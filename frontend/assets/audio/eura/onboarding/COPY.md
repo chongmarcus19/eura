@@ -1,66 +1,80 @@
-# Onboarding clip copy — DRAFT, pending sign-off (decision D2)
+# Onboarding clip copy — SIGNED OFF (D2 closed, board #779)
+
+Recording artifact. Wahab renders from this.
 
 Voice: Hume Octave, `5add9038-28df-40a6-900c-2f736d008ab3` — the same voice as
 live EVI. That is what makes the Beat 5 → Beat 6 seam invisible; do not render
 these with a different voice config.
 
-Render 3–5 takes per line and pick for energy. Filenames are snake_case, matching
-the `season_openers/` convention already in this tree. Register each in
-`src/assets/euraAudio.ts` as it lands — a `require()` to a missing file is a
-bundler error, so a clip cannot be referenced before it exists.
+Render 3–5 takes per line and pick for energy. Filenames are snake_case. Register
+each in `src/assets/euraAudio.ts` as it lands — a `require()` to a missing file is
+a bundler error, so a clip cannot be referenced before it exists.
 
-**15 clips total.** The beat machine runs without them (missing clip → 1.2s
-dwell), so these are purely additive.
+**11 clips total.** The beat machine already runs without them (missing clip →
+1.2s dwell), so these are purely additive.
+
+| # | File | Beat |
+|---|---|---|
+| 1 | `intro.mp3` | 2 |
+| 1 | `reaction.mp3` | 3 |
+| 1 | `pinterest_ask.mp3` | 4 |
+| 7 | `readbacks/*.mp3` | 5 |
+| 1 | `session_opener.mp3` | 6 |
 
 ## Standing constraints
 
-- **No capability tour** (board #775.5). Eura never lists what she can do. She
-  demonstrates by doing. If capabilities surface at all it is through UI
-  affordance, not her explaining herself.
-- **No "I'm an AI" disclosure** in these clips. Credibility is established by the
-  first real answer in Beat 6, not by claims here.
+- **No capability tour** (#775.5). Eura never lists what she can do — she
+  demonstrates by doing. If capabilities surface it is through UI affordance, not
+  her explaining herself. Note this governs the intro clip *and* any line added
+  later.
+- **No "I'm an AI" disclosure.** Credibility comes from the first real answer in
+  Beat 6, not from claims here.
 - Warm syntax, competent framing. "I'm your stylist" — not "I help with fashion",
   not "I'm a style assistant".
+- Natural, not AI-coded. If a line reads like a product describing itself, it's
+  wrong.
 
-## Beat 2 — intro (1 clip)
+## Beat 2 — intro
 
 | File | Line |
 |---|---|
 | `intro.mp3` | "Hey — I'm Eura. I'm your stylist. Before we get into it, let me see what you're drawn to." |
 
-This is the first impression. It needs to sound like a person showed up, not like
-an app loaded.
+The first impression. It needs to sound like a person showed up, not like an app
+loaded.
 
-## Beat 3 — lane reactions (5 clips)
-
-Fired on confirm, selected by `laneClusterFor()` in `src/utils/onboardingClips.ts`.
+## Beat 3 — reaction
 
 | File | Line |
 |---|---|
-| `reactions/clean.mp3` | "Okay, I like where this is going." |
-| `reactions/rugged.mp3` | "Good taste — let's build on that." |
-| `reactions/streetwear.mp3` | "Oh we're going there — let's go." |
-| `reactions/classic.mp3` | "Clean classics — I can work with that all day." |
-| `reactions/mixed.mp3` | "I like the range — gives me a lot to work with." |
+| `reaction.mp3` | "Okay, I can work with that." |
 
-**`mixed` is the PRIMARY, not the fallback** (board #775.1). Users pick up to 3
-chips and they cross lanes, so `mixed` will be the most common cluster by some
-distance. Record it as the most engaging of the five. The old "Interesting mix —
-I'll figure you out" reads as a shrug; the replacement reads as appetite.
+**One clip, not five** (#779). The five lane-specific reactions were dropped: with
+up to 3 chips across 9 options, selections cross lanes constantly, so the
+lane-matched version was firing its catch-all variant most of the time anyway.
+One warm line that works regardless of selection is both truer and simpler.
 
-## Beat 4 — Pinterest ask (1 clip)
+Short, confident, moves forward. This clip is what makes Beat 3 feel like a
+conversation instead of a form — it should not sound like an acknowledgement
+receipt.
+
+## Beat 4 — Pinterest ask
 
 | File | Line |
 |---|---|
-| `pinterest_ask.mp3` | "If you connect Pinterest I can see what you're actually drawn to — not just what you say." |
+| `pinterest_ask.mp3` | "Got Pinterest? Connect it — helps me get you faster." |
 
-No location ask. It was cut on review (board #775.2) — location permission ships
-when weather coaching ships.
+Rewritten (#779); the previous line ("If you connect Pinterest I can see what
+you're actually drawn to — not just what you say") was stiff.
 
-## Beat 5 — readbacks (7 clips)
+No location ask — cut at #775.2. Location permission ships when weather coaching
+ships.
 
-Keyed by `readbackClipKeyFor()`. Keys are exhaustive: all 92 chip combinations
-resolve into exactly these seven.
+## Beat 5 — readbacks
+
+Keyed by `readbackClipKeyFor()` in `src/utils/onboardingClips.ts`. **Exhaustive,
+not a sample:** all 92 chip combinations resolve into exactly these seven, so
+there is no long tail to record later.
 
 | File | Line |
 |---|---|
@@ -72,25 +86,33 @@ resolve into exactly these seven.
 | `readbacks/rugged_workwear.mp3` | "Rugged and workwear — you like things that feel real. I'm into it." |
 | `readbacks/none.mp3` | "Alright, I'll figure you out as we go. Let's get into it." |
 
-The readback is the aha moment — the proof she was listening, before the user has
-said a word. A wrong readback here costs more than a vague one, which is why the
-resolver prefers `none` over a confident bad match.
+The readback is the aha moment — proof she was listening, before the user has said
+a word. A wrong readback costs more than a vague one, which is why the resolver
+prefers `none` over a confident bad match.
 
-## Beat 6 — session opener (1 clip)
+## Beat 6 — session opener
 
 | File | Line |
 |---|---|
-| `session_opener.mp3` | "So what's on your mind — got something to wear to, or just want to get into it?" |
+| `session_opener.mp3` | "So — want to put an outfit together, find something new, or just pick my brain?" |
 
-Revised on review (board #775.3). The earlier "What's the situation — got
-something coming up?" assumed the user arrives with a task. Plenty don't, and the
-old phrasing left them with nothing to say. "Or just want to get into it" gives
-them permission to arrive empty-handed and lets Eura drive from there.
+Final (#779), superseding both the original spec line and the #775 revision.
+
+Three paths, each landing on a surface with real payoff: outfit building (returns
+directions with images), commerce (returns product cards), and fashion questions
+(demonstrates the knowledge layer). The original assumed the user arrives with a
+task; this version gives an empty-handed user three concrete things to say.
 
 This is the last pre-recorded line. Everything after it is live.
 
-## Deferred (not clips)
+## Deferred
 
 Suggestion chips below the mic for cold users — "I have a date this week", "Rate
-what I'm wearing", "Help me find something". Tracked as follow-up (board #775.4),
-not in this flow.
+what I'm wearing", "Help me find something" (#775.4). Not in this flow.
+
+## Chip vocabulary (D1, closed)
+
+Unchanged: `minimalist`, `classic`, `streetwear`, `bohemian`, `preppy`, `edgy`,
+`athleisure`, `rugged`, `smart-casual`. These are what already land in
+`style_dna.aesthetic_references` and what mart + coaching read, so nothing is
+orphaned and the readback resolver needs no migration map.

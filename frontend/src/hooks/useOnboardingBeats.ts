@@ -22,7 +22,7 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useBridgeTTS } from "./useBridgeTTS";
 import { EURA_AUDIO } from "../assets/euraAudio";
-import { laneClusterFor, readbackClipKeyFor, type LaneCluster } from "../utils/onboardingClips";
+import { readbackClipKeyFor } from "../utils/onboardingClips";
 import { persistWithRetry } from "../utils/persistWithRetry";
 import * as onboardingService from "../services/api/onboarding.service";
 import * as authService from "../services/api/auth.service";
@@ -178,12 +178,11 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
    * and it must never wait on the network.
    */
   const confirmLane = useCallback(() => {
-    const lane: LaneCluster = laneClusterFor(chips);
     const pickedGender = gender;
     const pickedChips = [...chips];
 
     void (async () => {
-      await playOrDwell(EURA_AUDIO.onboarding.reactionFor(lane));
+      await playOrDwell(EURA_AUDIO.onboarding.reaction());
       if (!cancelledRef.current) setBeat(4);
     })();
 
