@@ -597,6 +597,17 @@ _HUME_GREETING_PATTERNS = (
 )
 
 
+def _client_owns_opener(query_params) -> bool:
+    """Is the phone already speaking an opener of its own on this connect?
+
+    Affirmative-only on purpose. `first_session=0` is the phone saying NO, and
+    truthiness on a query-param string reads every non-empty value as yes — which
+    would silence a greeting the user was supposed to hear, on a path where the
+    only symptom is a session that opens with nothing.
+    """
+    return (query_params.get("first_session") or "").strip().lower() in {"1", "true"}
+
+
 def _is_hume_greeting_instruction(text: str) -> bool:
     """Is this Hume's own chat-start instruction, rather than something a human said?"""
     normalized = text.lower().strip().lstrip("\"'")
@@ -718,6 +729,7 @@ async def generate_live_response(
     custom_session_id: str | None,
     location: str | None = None,
     token: str | None = None,
+    client_owns_opener: bool = False,
 ):
     """Route through MiraController — real Eura coaching.
 
@@ -730,6 +742,11 @@ async def generate_live_response(
     used to resolve weather/season ambient context for the coaching rules.
     token is the user's JWT from the CLM query params (or None — the shipping
     app doesn't send one yet); see _resolve_turn_user_id.
+
+    client_owns_opener says the phone is already speaking an opener of its own
+    (the onboarding beats' session_opener.mp3) and we must not talk over it. It is
+    a client-asserted HINT, not a fact — it decides only whether we voice the
+    greeting turn, never anything that gates data.
     """
     # Latency clock. Starts the moment Hume hands us the turn and is read at three points below:
     # the controller returning, the first chunk hitting the wire, and [DONE]. The span up to the
@@ -754,6 +771,26 @@ async def generate_live_response(
     # "Speak your greeting to the user" on chat start — skip the full
     # classification pipeline (~1.5s) and return a greeting directly.
     if _is_hume_greeting_instruction(user_text):
+        # The phone is mid-onboarding and about to play its own opener. Say nothing —
+        # an empty stream is the whole point, and it is protocol-shaped: make_chunk("")
+        # emits `delta: {}`, which is already how every response on this path
+        # terminates. Since PR #628 the client also drops our audio during the beats,
+        # so a greeting spoken here would be inaudible rather than a collision — but
+        # inaudible still costs a turn, and "the client will mute us" is a guarantee
+        # living in the wrong process.
+        if client_owns_opener:
+            _t_first_chunk = time.monotonic()
+            yield make_chunk("", finish_reason="stop")
+            yield "data: [DONE]\n\n"
+            _log_turn_latency(
+                session_id=custom_session_id,
+                path="greeting_suppressed",
+                t_start=_t_start,
+                t_controller=None,
+                t_first_chunk=_t_first_chunk,
+                words=0,
+            )
+            return
         greeting = "Hey! What are we working on today?"
         words = greeting.split(" ")
         _t_first_chunk = time.monotonic()
@@ -1055,6 +1092,17 @@ async def chat_completions(request: Request):
     # are (#354). Authoritative identity for the turn (SEC-1); absent on the shipping
     # app today, so every downstream consumer must tolerate None. Never logged.
     token = request.query_params.get("token")
+    # The onboarding beats own the audio channel until their overlay unmounts, and the
+    # last thing they play is session_opener.mp3 — a real opener, in Eura's voice, with
+    # words of its own. Hume still fires its greeting instruction on that connect
+    # (the beats pre-connect at Beat 5), so without this the user gets two openers.
+    # useHumeEVI appends first_session=1 on exactly that connect, off BEATS_PENDING.
+    #
+    # A HINT, NOT A FACT: client-asserted, and a reinstall resets the flag. It decides
+    # nothing but whether we speak this one turn. The backend stays the authority on
+    # whether it is genuinely someone's first session (see is_first_session on the
+    # coaching context, which counts distilled sessions).
+    client_owns_opener = _client_owns_opener(request.query_params)
 
     # 2026-05-26: Log the RAW pre-fallback query param, clearly labeled. The
     # resolved session_id is logged separately in generate_live_response.
@@ -1071,7 +1119,13 @@ async def chat_completions(request: Request):
     if CLM_MODE == "echo":
         generator = generate_echo_response(messages, custom_session_id)
     else:
-        generator = generate_live_response(messages, custom_session_id, location=location, token=token)
+        generator = generate_live_response(
+            messages,
+            custom_session_id,
+            location=location,
+            token=token,
+            client_owns_opener=client_owns_opener,
+        )
     return StreamingResponse(generator, media_type="text/event-stream")
 
 
