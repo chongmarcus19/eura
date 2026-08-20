@@ -657,6 +657,8 @@ class TestBuildCoachingContext:
             "taste_ledger",
             "taste_identity",
             "consultation_active",
+            "is_first_session",
+            "session_count",
             "escalation_offered",
             "escalation_declined",
             "current_state",
@@ -664,6 +666,34 @@ class TestBuildCoachingContext:
         ]
         for key in required_keys:
             assert key in ctx, f"Missing key: {key}"
+
+    @pytest.mark.asyncio
+    async def test_is_first_session_defaults_to_returning(self):
+        """This builder is reached by test doubles that never ran a turn, and on a
+        real turn process_user_request resolves the memo before anything reads it.
+        Absent evidence she treats the user as returning — over-claiming would put a
+        returning user back through the guided first-session flow."""
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-id")
+            ctrl.init_fsm()
+            ctrl._user_profile_cache = {}
+            ctrl._tier1_memory = {}
+
+            ctx = await ctrl._build_coaching_context("hello")
+            assert ctx["is_first_session"] is False
+            assert ctx["session_count"] is None
+
+            ctrl._first_session = True
+            ctrl._distilled_session_count = 0
+            ctx = await ctrl._build_coaching_context("hello")
+            assert ctx["is_first_session"] is True
+            assert ctx["session_count"] == 0
 
     @pytest.mark.asyncio
     async def test_transcript_passed_through(self):

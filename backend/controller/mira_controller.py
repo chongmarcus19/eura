@@ -332,6 +332,17 @@ class MiraController(
 
         # Tier 1 memory cache (populated in Phase 3)
         self._tier1_memory: dict | None = None
+        # Is this the user's first EVER session? Resolved once per session by
+        # _resolve_first_session and read by _build_coaching_context every turn after.
+        # None = not resolved yet (never on a real turn — process_user_request resolves
+        # before anything reads it — but the test doubles reach the context builder
+        # directly, so the read defaults rather than raises).
+        self._first_session: bool | None = None
+        # Distilled-session count, cached alongside it. None means "returning user,
+        # never counted" — the Tier 1 short-circuit answers is-first-session without
+        # a COUNT, and inventing a number there would be worse than admitting we
+        # don't have one.
+        self._distilled_session_count: int | None = None
         # Tier 2 recalls — populated per-turn when the user references a past
         # session. Reset every turn. Empty list means no recall this turn.
         self._tier2_recalls: list = []
@@ -807,6 +818,11 @@ class MiraController(
         # non-duplicate turns only; a retransmitted "hi" must not claim the
         # capture slot ahead of the user's real three-word reply.
         self._capture_consultation_response_if_pending(user_input)
+        # Resolve first BECAUSE the gate below early-returns once it has fired: on turn
+        # 2 onward it never reaches the probe, so leaving the memo to the gate would
+        # leave the coaching prompt blind for every turn after the first — the exact
+        # gap this is here to close. Memoized, so this is one DB read per session.
+        await self._resolve_first_session()
         await self._maybe_offer_consultation()
 
         # Check for session timeout (15 min inactivity)
@@ -1447,6 +1463,51 @@ class MiraController(
             # turn — the opener gate is a one-shot.
             ins["_consultation_active_this_turn"] = False
 
+    async def _resolve_first_session(self) -> bool:
+        """Is this the user's first EVER session? Resolved once, cached for the session.
+
+        This is the probe the consultation gate below has always run; it is lifted out
+        here because the ANSWER outlives the gate. The gate is one-shot — it fires on a
+        single turn and is done — while "this is session one" is true for every turn of
+        that session, and the coaching prompt needs it for all of them. Before this,
+        Eura knew it was someone's first session for exactly one turn and then forgot.
+
+        Same ladder as the gate, same costs. Tier 1 memory is already loaded on session
+        start, and for any returning user it answers with a non-null taste_identity and
+        zero DB calls. Identity is only ever written after a session has been distilled,
+        so a non-null identity means at least one session exists — the short-circuit is
+        sound, and it is why session_count stays None on that path rather than guessing.
+
+        Errors resolve to False and are not retried. Over-claiming a first session is
+        the costlier mistake: it would put a returning user back through the guided
+        first-session flow, which reads as Eura having forgotten them.
+        """
+        if self._first_session is not None:
+            return self._first_session
+
+        tier1 = self._tier1_memory or {}
+        if tier1.get("taste_identity") is not None:
+            self._first_session = False
+            return False
+
+        # Tier 1 either says identity is None OR isn't loaded yet. A None from Tier 1
+        # is authoritative (the loader returns None explicitly). If tier1 is empty
+        # (loader hasn't run), fall through to DB so this still resolves on the very
+        # first turn of a very-cold start.
+        try:
+            if not tier1:
+                identity = await asyncio.to_thread(self.db.get_taste_identity, self.user_id)
+                if identity is not None:
+                    self._first_session = False
+                    return False
+            count = await asyncio.to_thread(self.db.count_distilled_sessions, self.user_id)
+            self._distilled_session_count = count
+            self._first_session = count == 0
+        except Exception as e:
+            logger.warning(f"First-session probe failed (non-fatal, assuming returning user): {e}")
+            self._first_session = False
+        return self._first_session
+
     async def _maybe_offer_consultation(self) -> None:
         """Phase A §2.6 — fire the first-session consultation gate at most
         once per session. Sets `_consultation_active_this_turn=True` so the
@@ -1458,10 +1519,9 @@ class MiraController(
           - distilled_sessions count == 0 (true first session)
           - consultation_offered NOT already set this session (one-shot)
 
-        Hot-path cost: reads Tier 1 memory first (already loaded on session
-        start), only falls back to DB when Tier 1 is indeterminate (not yet
-        loaded AND identity unknown). For any returning user Tier 1 tells us
-        identity is non-null and we short-circuit with zero DB calls.
+        The first two are _resolve_first_session's job — this reads its cached
+        answer rather than re-running the probe, so the gate and the prompt's
+        is_first_session flag can never disagree about whose session this is.
 
         Fire-and-forget on DB errors — a failed gate costs nothing because
         behavioral synthesis at session end is the primary extraction path.
@@ -1472,28 +1532,12 @@ class MiraController(
         if not isinstance(ins, dict) or ins.get("consultation_offered"):
             return
 
-        # Prefer Tier 1 memory (loaded once per session) over DB.
-        tier1 = self._tier1_memory or {}
-        if tier1.get("taste_identity") is not None:
-            return  # Returning user with identity — no gate.
+        if not await self._resolve_first_session():
+            return
 
-        # Tier 1 either says identity is None OR isn't loaded yet. A None
-        # from Tier 1 is authoritative (the loader returns None explicitly).
-        # If tier1 is empty (loader hasn't run), we fall through to DB so
-        # the gate still works on the very first turn of a very-cold start.
-        try:
-            if not tier1:
-                identity = await asyncio.to_thread(self.db.get_taste_identity, self.user_id)
-                if identity is not None:
-                    return
-            distilled_count = await asyncio.to_thread(self.db.count_distilled_sessions, self.user_id)
-            if distilled_count > 0:
-                return
-            ins["consultation_offered"] = True
-            ins["_consultation_active_this_turn"] = True
-            logger.info(f"First-session consultation gate fired for {self.user_id[:8]}")
-        except Exception as e:
-            logger.warning(f"Consultation gate check failed (non-fatal): {e}")
+        ins["consultation_offered"] = True
+        ins["_consultation_active_this_turn"] = True
+        logger.info(f"First-session consultation gate fired for {self.user_id[:8]}")
 
     async def _dispatch_taste_identity_after_distill(self, user_id: str, consultation_response: str | None) -> None:
         """Taste identity: FORMATION (sessions 1-3) or cadence REVIEW (every 5th
@@ -2087,6 +2131,16 @@ class MiraController(
             # build_coaching_prompt, which gates the TASTE IDENTITY block on
             # confidence >= 0.5. None = never extracted (consultation gate reads).
             "taste_identity": (self._tier1_memory or {}).get("taste_identity"),
+            # Is this the user's first EVER session? True for every turn of it, unlike
+            # consultation_active below which is true for exactly one. getattr because
+            # several tests drive this builder with SimpleNamespace doubles that never
+            # ran process_user_request, and a first session is the claim that should
+            # have to be earned — absent evidence, she treats them as returning.
+            "is_first_session": bool(getattr(self, "_first_session", False)),
+            # Distilled sessions behind this one. None = returning user, never counted
+            # (the Tier 1 short-circuit answers without a COUNT). Informational: the
+            # prompt gates on is_first_session, not on this.
+            "session_count": getattr(self, "_distilled_session_count", None),
             # Phase A §2.6 — consultation opener flag. True ONLY on the turn
             # where the gate fired (so Eura raises the opener once and the
             # opener section is absent on all other turns).

@@ -253,27 +253,60 @@ class TestTasteMovementLine:
 # ---------------------------------------------------------------------------
 
 
-class TestConsultationOpener:
-    def test_inactive_no_opener(self):
+class TestFirstSessionBlock:
+    """The block Eura gets on a user's first ever session (#788).
+
+    It replaced a one-turn consultation opener. The behaviour that block had —
+    natural questions, never a quiz — is still required of it; what changed is that
+    it is now present for the WHOLE session, because the guided flow it drives spans
+    several turns and the old gate went dark after one.
+    """
+
+    def _prompt(self, **ctx):
         from prompts.eura_coaching_system import build_coaching_prompt
 
-        p = build_coaching_prompt({})
-        assert "FIRST-SESSION CONSULTATION" not in p
+        return build_coaching_prompt(ctx)
 
-    def test_active_raises_opener(self):
-        # Product-review v3: the opener is a conversational 2-3 questions
-        # block, not a "three-word quiz". The phrase "three words" must NOT
-        # appear anywhere in the consultation instruction.
-        from prompts.eura_coaching_system import build_coaching_prompt
+    def test_absent_for_a_returning_user(self):
+        assert "FIRST SESSION" not in self._prompt()
+        assert "FIRST SESSION" not in self._prompt(is_first_session=False)
 
-        p = build_coaching_prompt({"consultation_active": True})
-        assert "FIRST-SESSION CONSULTATION" in p
-        # At least one of the natural questions must be present.
-        assert "feel really good" in p or "walk in" in p or "step it up" in p or "admire" in p
-        # Quiz phrasing banned.
+    def test_present_for_every_turn_of_a_first_session(self):
+        """The point of the rewrite. A returning-shaped context with a late-session
+        turn count still gets the block, because is_first_session is about the
+        SESSION, not about where in it we are."""
+        assert "FIRST SESSION" in self._prompt(is_first_session=True)
+        assert "FIRST SESSION" in self._prompt(is_first_session=True, session_turn_count=9)
+
+    def test_the_consultation_gate_still_raises_it(self):
+        """Belt-and-braces path: the gate firing implies a zero session count, so it
+        can only ever agree with is_first_session — but if the probe came back
+        indeterminate, the gate is still allowed to bring the block in."""
+        assert "FIRST SESSION" in self._prompt(consultation_active=True)
+
+    def test_natural_questions_survive_not_a_quiz(self):
+        """Carried over from the block this replaced. Asking someone to describe
+        their style in three adjectives is a form, and a form is what every other
+        app in this space opens with."""
+        p = self._prompt(is_first_session=True)
+        assert "feel really good" in p or "walk in" in p or "style you'd steal" in p
         assert "three words" not in p
         assert "three-word" not in p
         assert "three adjectives" not in p
+
+    def test_the_recorded_opener_is_quoted_verbatim(self):
+        """The user heard session_opener.mp3, but it was a recording — it is in no
+        transcript the model can see. If this quote drifts from the clip, she
+        re-asks a question the user already answered."""
+        p = self._prompt(is_first_session=True)
+        assert "What do you usually throw on most days?" in p
+        assert "I can help you put outfits together" in p
+
+    def test_it_does_not_relax_the_density_cap(self):
+        """A block about asking questions is exactly where a word budget goes to
+        die. #788 is explicit that 30 words still applies on session one."""
+        p = self._prompt(is_first_session=True)
+        assert "30 words" in p
 
 
 # ---------------------------------------------------------------------------
@@ -1026,6 +1059,90 @@ class TestExtractTasteIdentity:
 # ---------------------------------------------------------------------------
 # Controller consultation gate + capture (flagged as untested in review)
 # ---------------------------------------------------------------------------
+
+
+class TestFirstSessionResolution:
+    """_resolve_first_session: the probe the consultation gate always ran, lifted out
+    because the answer outlives the gate.
+
+    The gate fires on one turn and is finished. "This is session one" is true for the
+    whole session, and the coaching prompt needs it on every turn of it — Eura knowing
+    it was someone's first session for exactly one turn is the bug this closes.
+    """
+
+    def _make_controller(self, taste_identity=None, tier1_loaded=True):
+        with (
+            patch("controller.mira_controller.ClosetDatabase"),
+            patch("controller.mira_controller.OpenAIClient"),
+            patch("controller.mira_controller.UserMemoryModel"),
+        ):
+            from controller.mira_controller import MiraController
+
+            ctrl = MiraController(user_id="test-user-id-deadbeef")
+            ctrl.init_fsm()
+            ctrl._user_profile_cache = {}
+            ctrl._tier1_memory = {"taste_identity": taste_identity} if tier1_loaded else {}
+            return ctrl
+
+    @pytest.mark.asyncio
+    async def test_zero_distilled_sessions_is_a_first_session(self):
+        ctrl = self._make_controller(taste_identity=None)
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=0)
+        assert await ctrl._resolve_first_session() is True
+        assert ctrl._distilled_session_count == 0
+
+    @pytest.mark.asyncio
+    async def test_a_returning_user_costs_no_db_call(self):
+        """Tier 1 is already loaded at session start, and identity is only ever
+        written after a session has been distilled — so a non-null identity settles
+        the question without a COUNT."""
+        ctrl = self._make_controller(taste_identity={"practical": "x", "confidence": 0.8})
+        ctrl.db.get_taste_identity = MagicMock()
+        ctrl.db.count_distilled_sessions = MagicMock()
+        assert await ctrl._resolve_first_session() is False
+        ctrl.db.get_taste_identity.assert_not_called()
+        ctrl.db.count_distilled_sessions.assert_not_called()
+        assert ctrl._distilled_session_count is None, "no count was taken — do not invent one"
+
+    @pytest.mark.asyncio
+    async def test_it_resolves_once_per_session(self):
+        """Read every turn, so an unmemoized probe would be a DB round-trip per turn
+        on a remote database."""
+        ctrl = self._make_controller(taste_identity=None)
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=0)
+        for _ in range(4):
+            await ctrl._resolve_first_session()
+        assert ctrl.db.count_distilled_sessions.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_a_failed_probe_assumes_returning(self):
+        """Over-claiming is the costlier error: it puts a returning user back through
+        the guided first-session flow, which reads as Eura having forgotten them."""
+        ctrl = self._make_controller(taste_identity=None)
+        ctrl.db.count_distilled_sessions = MagicMock(side_effect=RuntimeError("db down"))
+        assert await ctrl._resolve_first_session() is False
+
+    @pytest.mark.asyncio
+    async def test_a_cold_tier1_still_resolves_from_db(self):
+        """Very first turn of a very cold start — the loader hasn't run yet, so an
+        empty Tier 1 must fall through rather than read as 'no identity'."""
+        ctrl = self._make_controller(tier1_loaded=False)
+        ctrl.db.get_taste_identity = MagicMock(return_value=None)
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=0)
+        assert await ctrl._resolve_first_session() is True
+        ctrl.db.get_taste_identity.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_the_gate_and_the_flag_cannot_disagree(self):
+        """They read the same cached answer. Two independent probes could land on
+        opposite sides of a session boundary and have Eura raise a first-session
+        opener inside a prompt that says she has known this person for months."""
+        ctrl = self._make_controller(taste_identity=None)
+        ctrl.db.count_distilled_sessions = MagicMock(return_value=0)
+        await ctrl._maybe_offer_consultation()
+        assert ctrl.fsm.in_session_state["consultation_offered"] is True
+        assert ctrl._first_session is True
+        assert ctrl.db.count_distilled_sessions.call_count == 1
 
 
 class TestConsultationGateAndCapture:
