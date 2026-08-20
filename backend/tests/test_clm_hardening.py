@@ -28,7 +28,8 @@ from api.routes import hume
 
 def _request(auth_header: str | None = None) -> SimpleNamespace:
     headers = {"Authorization": auth_header} if auth_header else {}
-    return SimpleNamespace(headers=headers)
+    # query_params/url are read only by the [CLM-AUTH] instrumentation line.
+    return SimpleNamespace(headers=headers, query_params={}, url=SimpleNamespace(path="/chat/completions"))
 
 
 # --- fail closed in production --------------------------------------------
@@ -81,6 +82,61 @@ def test_the_right_key_passes(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "production")
 
     hume.verify_clm_auth(_request("Bearer the-real-key"))  # does not raise
+
+
+# --- how Hume actually authenticates ---------------------------------------
+
+
+def test_humes_real_shape_its_key_in_the_header_ours_in_model(monkeypatch):
+    """THE regression test. Hume calls us with the OpenAI SDK, so it always sends
+    `Authorization: Bearer <its own key>` AND forwards its Identifier field as the
+    payload's `model` — which is where our key is. An if/elif chain read the header,
+    failed against Hume's key, and never looked at `model`. That ordering bug alone
+    kept Eura mute; the credential was arriving the whole time."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "our-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    hume.verify_clm_auth(_request("Bearer humes-own-key"), body={"messages": [], "model": "our-key"})  # does not raise
+
+
+def test_a_non_matching_header_alone_is_still_refused(monkeypatch):
+    """Any-of-N widens which channel may carry the key, never which key is accepted."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "our-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    with pytest.raises(HTTPException) as e:
+        hume.verify_clm_auth(_request("Bearer humes-own-key"), body={"model": "also-wrong"})
+    assert e.value.status_code == 401
+
+
+def test_the_key_is_accepted_from_the_body_model_field(monkeypatch):
+    """Hume's Identifier field is the last channel it might forward — it lands in an
+    OpenAI-shaped payload as `model`. Header, querystring and path prefix are all
+    ruled out by measurement (see verify_clm_auth)."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "the-real-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    hume.verify_clm_auth(_request(), body={"model": "the-real-key"})  # does not raise
+
+
+@pytest.mark.parametrize("bad", [{}, {"model": ""}, {"model": "wrong"}, {"model": 7}, {"model": None}])
+def test_a_bad_body_model_is_refused(monkeypatch, bad):
+    """Including non-string `model` — an OpenAI-shaped payload is attacker-shaped too."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "the-real-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    with pytest.raises(HTTPException) as e:
+        hume.verify_clm_auth(_request(), body=bad)
+    assert e.value.status_code == 401
+
+
+def test_a_missing_key_in_production_is_not_rescued_by_the_body(monkeypatch):
+    monkeypatch.setattr(hume, "CLM_API_KEY", "")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    with pytest.raises(HTTPException) as e:
+        hume.verify_clm_auth(_request(), body={"model": "anything"})
+    assert e.value.status_code == 503
 
 
 # --- the voice path has a fuse --------------------------------------------

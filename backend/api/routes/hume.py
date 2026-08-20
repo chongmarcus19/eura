@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -65,8 +66,8 @@ def _is_production() -> bool:
     return os.getenv("ENVIRONMENT", "").lower() == "production"
 
 
-def verify_clm_auth(request: Request) -> None:
-    """Verify Bearer token from Hume matches our CLM_API_KEY.
+def verify_clm_auth(request: Request, body: dict | None = None) -> None:
+    """Verify the caller presented our CLM_API_KEY, from the Bearer header or the body `model`.
 
     Fails CLOSED in production. The old behaviour was to skip the check entirely
     when CLM_API_KEY was unset, which is fine on a laptop and is a wide-open
@@ -74,18 +75,84 @@ def verify_clm_auth(request: Request) -> None:
     pipeline into something anyone who found the URL could drive, on our token
     budget. A missing key in production is a deployment fault, so it reads as one
     instead of quietly serving.
+
+    HOW HUME ACTUALLY AUTHENTICATES — measured on prod, after three wrong guesses:
+
+    Hume calls us with the OpenAI Python SDK (the `x-stainless-*` headers give it
+    away), so it ALWAYS sends `Authorization: Bearer <Hume's own key>` — a key we
+    do not know and cannot match. Separately, its config's Identifier field is
+    forwarded as the payload's `model`, and THAT is where our key arrives. Both are
+    present on every turn:
+
+        [CLM-AUTH] channel=header matched=False auth_header=yes
+                   model_present=True model_len=64
+
+    Hence ANY channel may carry it, not first-match-wins: an if/elif chain read the
+    header, failed against Hume's key, and never looked at `model`. That single
+    ordering bug is what kept Eura mute, not a missing channel.
+
+    Deployment: Railway CLM_API_KEY and Hume's **Identifier** field hold the same
+    value; the Model URL is plain `https://api.eura.style/chat/completions`.
+
+    Two channels were tried and are deliberately NOT here. A `?clm_key=` query param
+    is refused by Hume at save time AND is attacker-reachable (the app appends params
+    to Hume's socket URL and Hume forwards them, which is how `token` and `lat`/`lon`
+    arrive). A `/clm/<key>/` path prefix is accepted and displayed by Hume, then
+    dropped — it calls the origin. Neither is reinstated: an auth channel nothing
+    uses is surface, not flexibility.
+
+    The key still travels in a request body and so is captured by logs in a way it
+    would not be in a header we controlled. It is a rotatable shared service
+    credential, not a user secret.
     """
     if not CLM_API_KEY:
         if _is_production():
             logger.error("CLM_API_KEY is not set in production — refusing CLM traffic")
             raise HTTPException(status_code=503, detail="CLM auth is not configured")
         return  # No auth configured — dev only
+
+    # ANY channel may carry it — NOT first-match-wins. Hume calls us with the OpenAI
+    # Python SDK (the x-stainless-* headers give it away), which ALWAYS attaches
+    # `Authorization: Bearer <Hume's own key>`. An if/elif chain therefore read that
+    # header, failed the match, and never looked at `model` — where our key actually
+    # was. Measured on prod: `channel=header matched=False auth_header=yes
+    # model_present=True model_len=64`. The credential was arriving the whole time.
     auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing Bearer token")
-    token = auth_header.removeprefix("Bearer ").strip()
-    if token != CLM_API_KEY:
+    body_model = ""
+    if isinstance(body, dict):
+        raw_model = body.get("model")
+        body_model = raw_model.strip() if isinstance(raw_model, str) else ""
+
+    candidates: list[tuple[str, str]] = []
+    if auth_header.startswith("Bearer "):
+        candidates.append(("header", auth_header.removeprefix("Bearer ").strip()))
+    if body_model:
+        candidates.append(("body.model", body_model))
+
+    # Every candidate is compared, and compared the same way — compare_digest, not
+    # `!=`, because an early-exit compare against a shared secret leaks its prefix a
+    # byte at a time to anyone who can time us. Accepting any-of-N widens which
+    # channel may carry the key; it does not widen which key is accepted.
+    matched_channel = None
+    for name, value in candidates:
+        if value and secrets.compare_digest(value, CLM_API_KEY):
+            matched_channel = name
+            break
+
+    logger.info(
+        f"[CLM-AUTH] path={request.url.path} matched={matched_channel or 'none'} "
+        f"offered={[n for n, _ in candidates]} "
+        f"auth_header={'yes' if auth_header else 'no'} "
+        f"model_present={bool(body_model)} model_len={len(body_model)} "
+        f"query_keys={sorted(request.query_params.keys())} "
+        f"header_names={sorted(request.headers.keys())}"
+    )
+
+    if not candidates:
+        raise HTTPException(status_code=401, detail="Missing CLM credential")
+    if not matched_channel:
         raise HTTPException(status_code=401, detail="Invalid CLM token")
+    return
 
 
 # ---------------------------------------------------------------------------
@@ -1079,8 +1146,14 @@ async def chat_completions(request: Request):
     Routes through MiraController (live coaching) or echo-bot based on
     the CLM_MODE env var. Default is "live".
     """
-    verify_clm_auth(request)
-    body = await request.json()
+    # Parsed BEFORE auth because one candidate credential (Hume's Identifier, which
+    # arrives as `model`) lives in the body. Malformed JSON from an unauthenticated
+    # caller is answered 401, not 400 — an unauthenticated caller learns nothing.
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    verify_clm_auth(request, body=body if isinstance(body, dict) else None)
     if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
         raise HTTPException(status_code=400, detail="Invalid CLM payload: expected {messages: [...]}")
     messages = body.get("messages", [])
