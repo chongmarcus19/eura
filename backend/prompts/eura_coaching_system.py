@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 #                  never_does
 # CONDITIONAL:     voice_mode (camera off), escalation (coaching_* FSM),
 #                  proactive_context (chat/smalltalk handlers),
-#                  consultation_opener, taste_identity
+#                  first_session, taste_identity
 # ---------------------------------------------------------------------------
 
 _PROMPT_SECTIONS = {
@@ -1312,7 +1312,7 @@ _CONDITIONAL_SECTIONS = {
     "first_session": lambda ctx: bool(ctx.get("is_first_session")) or bool(ctx.get("consultation_active")),
     # Reasoned-turn override (board #3). LAST on purpose: insertion order is recency, and this
     # section's whole job is to override two CORE sections. Any conditional position clears those;
-    # only last position clears every other conditional too. Ordering against consultation_opener
+    # only last position clears every other conditional too. Ordering against first_session
     # is moot — that gates on a first-session opener turn, which cannot coincide with a
     # photo-bearing rating turn. Nothing above it moves.
     "verdict_active": lambda ctx: is_read_delivery(ctx),
