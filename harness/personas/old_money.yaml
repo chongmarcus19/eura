@@ -1,0 +1,53 @@
+id: old_money
+
+# --- maps to set_profile args ---------------------------------------------
+# NAMED axis keys — see streetwear.yaml for why a `labels:` list is invisible
+# to mart_profile.
+taste_identity:
+  practical: clean and tailored
+  aspirational: old-money ease
+  emotional: quietly put together
+  synthesized_anchor: "clean old-money, tailored, neutral palette"
+  user_phrasing:
+    - "smart but not stiff"
+    - "i don't want to look overdressed"
+
+known_facts:
+  identity:
+    age: 29
+    gender: male
+    location: boston
+    occupation: private equity analyst
+    body_notes: [average height, athletic build]
+  preferences:
+    - neutral tones
+    - clean lines
+  life_context:
+    - dating again after a long relationship
+  rejections:
+    - logos
+    - streetwear
+
+colors:
+  analysis:
+    season: soft_summer
+    undertone: cool
+    best_colors: [navy, stone, soft white, muted olive]
+  gravitates_toward: [cream, navy, tan, white]
+
+# Heard-track wardrobe (WARM variant).
+# NO ENGINEERED GAP: the buildloop roster names no "NO" list for this persona,
+# unlike the other three. If he is meant to exercise substitution, the gap has
+# to be chosen deliberately rather than invented here.
+owns:
+  - cream chinos
+  - white oxford shirt
+  - navy polo
+  - brown leather loafers
+  - white sneakers
+  - navy overshirt
+
+character_notes:
+  turn_length: medium
+  register: neutral
+  pushback_tendency: low     # roster: "slightly anxious about overdressing"

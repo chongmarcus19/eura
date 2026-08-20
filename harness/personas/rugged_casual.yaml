@@ -1,0 +1,51 @@
+id: rugged_casual
+
+# --- maps to set_profile args ---------------------------------------------
+taste_identity:
+  practical: rugged-casual menswear
+  aspirational: considered, not fussy
+  emotional: comfortable in his own clothes
+  synthesized_anchor: "rugged-casual menswear, muted earthy tones, considered not fussy"
+  user_phrasing:
+    - "nothing flashy"
+    - "i want it to look like i didn't think about it too hard"
+
+known_facts:
+  identity:
+    age: 31
+    gender: male
+    location: portland
+    occupation: furniture maker
+    body_notes: [broad shoulders, average height]
+  preferences:
+    - earthy muted tones
+    - hard-wearing fabrics
+  life_context:
+    - dinner out with friends most weeks
+  rejections:
+    - flashy pieces          # roster wrote "nothing flashy"; normalised to a noun
+    - loud logos
+
+colors:
+  analysis:
+    season: warm_autumn
+    undertone: warm
+    best_colors: [olive, rust, tobacco, cream]
+  gravitates_toward: [burgundy, olive, brown, oatmeal]
+
+# Heard-track wardrobe (WARM variant).
+# GAP PRESERVED: owns NO knit/sweater, and no henley, boots or blazer. The
+# missing knit is the roster's named substitution gap. He wants to build the
+# outfit around the burgundy pants.
+owns:
+  - burgundy pants
+  - black tee
+  - white tee
+  - white sneakers
+  - grey hoodie
+  - denim jacket
+
+character_notes:
+  turn_length: medium
+  register: casual
+  pushback_tendency: medium  # roster: "a little unsure"
