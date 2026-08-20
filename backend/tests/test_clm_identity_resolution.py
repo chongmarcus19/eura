@@ -262,8 +262,12 @@ def test_chat_completions_extracts_token_from_query_params(monkeypatch):
     pull `token` off the query params and hand it to generate_live_response."""
     captured = {}
 
-    def fake_generator(messages, custom_session_id, location=None, token=None):
-        captured.update(custom_session_id=custom_session_id, token=token)
+    def fake_generator(messages, custom_session_id, location=None, token=None, client_owns_opener=False):
+        captured.update(
+            custom_session_id=custom_session_id,
+            token=token,
+            client_owns_opener=client_owns_opener,
+        )
 
         async def _gen():
             yield "data: [DONE]\n\n"
@@ -276,12 +280,15 @@ def test_chat_completions_extracts_token_from_query_params(monkeypatch):
 
     tok = _token_for(USER_A)
     resp = _sidecar_client().post(
-        f"/chat/completions?custom_session_id=chat-1&token={tok}",
+        f"/chat/completions?custom_session_id=chat-1&token={tok}&first_session=1",
         json={"messages": [{"role": "user", "content": "hey"}]},
     )
 
     assert resp.status_code == 200
-    assert captured == {"custom_session_id": "chat-1", "token": tok}
+    # first_session rides the same query string as token and lat/lon, so this is also
+    # the one place the beats' "I own the opener" hint is proven to survive the trip
+    # from the socket URL into the generator.
+    assert captured == {"custom_session_id": "chat-1", "token": tok, "client_owns_opener": True}
 
 
 # ---------------------------------------------------------------------------
