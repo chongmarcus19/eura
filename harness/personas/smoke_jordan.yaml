@@ -2,8 +2,17 @@ id: smoke_jordan
 
 # --- maps to set_profile args ---------------------------------------------
 
+# D2: these were a `labels:` LIST, which mart_profile does not read — it looks up
+# the axis keys BY NAME and so silently fell back to synthesized_anchor, meaning the
+# three labels contributed nothing to any mart run. Now named keys carrying real
+# prose: the need generator reads taste_identity as a SENTENCE, so "practical" (a
+# bare axis name, never a taste value) would have been a weaker prompt than the
+# anchor it replaced. CONTROL-PERSONA RESET POINT — mart runs before and after this
+# commit are not comparable; note it in the round log.
 taste_identity:
-  labels: [practical, elevated, understated]
+  practical: clean
+  aspirational: elevated
+  emotional: intentional without trying
   synthesized_anchor: "want to look intentional without trying"
   user_phrasing:
     - "clean but not stiff"
