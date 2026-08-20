@@ -26,9 +26,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from api.routes import hume
 
 
-def _request(auth_header: str | None = None) -> SimpleNamespace:
+def _request(auth_header: str | None = None, clm_key: str | None = None) -> SimpleNamespace:
     headers = {"Authorization": auth_header} if auth_header else {}
-    return SimpleNamespace(headers=headers)
+    query = {"clm_key": clm_key} if clm_key is not None else {}
+    return SimpleNamespace(headers=headers, query_params=query)
 
 
 # --- fail closed in production --------------------------------------------
@@ -81,6 +82,93 @@ def test_the_right_key_passes(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "production")
 
     hume.verify_clm_auth(_request("Bearer the-real-key"))  # does not raise
+
+
+# --- the URL, because Hume cannot send a header ----------------------------
+
+
+def test_the_key_is_accepted_from_the_path(monkeypatch):
+    """The deployed shape. Hume EVI's CLM config has three fields — Model URL,
+    Identifier, Temperature — so no header is possible, AND it validates that the
+    URL ends with /chat/completions, so no querystring is possible either. The
+    prefix is the only part left: /clm/<key>/chat/completions."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "the-real-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    hume.verify_clm_auth(_request(), path_key="the-real-key")  # does not raise
+
+
+@pytest.mark.parametrize("bad", ["", "wrong-key", "the-real-key-with-a-tail"])
+def test_a_wrong_path_key_is_refused(monkeypatch, bad):
+    monkeypatch.setattr(hume, "CLM_API_KEY", "the-real-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    with pytest.raises(HTTPException) as e:
+        hume.verify_clm_auth(_request(), path_key=bad)
+    assert e.value.status_code == 401
+
+
+def test_a_path_key_cannot_be_overridden_by_a_query_param(monkeypatch):
+    """The phone appends query params to Hume's socket URL and Hume forwards them,
+    so query params are attacker-reachable in a way the path is not. A caller must
+    not be able to present a good param alongside a bad path and get in."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "the-real-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    with pytest.raises(HTTPException) as e:
+        hume.verify_clm_auth(_request(clm_key="the-real-key"), path_key="wrong")
+    assert e.value.status_code == 401
+
+
+def test_the_key_is_accepted_from_the_query_param(monkeypatch):
+    """Kept for a server-side caller that can hold a secret. Not the deployed shape —
+    anything the app sends ships in the app bundle and is not a secret."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "the-real-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    hume.verify_clm_auth(_request(clm_key="the-real-key"))  # does not raise
+
+
+@pytest.mark.parametrize("bad", ["", "wrong-key", "the-real-key-with-a-tail"])
+def test_a_wrong_query_param_is_still_refused(monkeypatch, bad):
+    """The param widens the channel, not the door."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "the-real-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    with pytest.raises(HTTPException) as e:
+        hume.verify_clm_auth(_request(clm_key=bad))
+    assert e.value.status_code == 401
+
+
+def test_a_valid_header_still_wins_when_both_are_present(monkeypatch):
+    """The header stays the preferred channel for any caller that can send one."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "the-real-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    hume.verify_clm_auth(_request("Bearer the-real-key", clm_key="nonsense"))
+
+
+def test_a_missing_key_in_production_is_not_rescued_by_the_path(monkeypatch):
+    """503 means "this deployment is misconfigured". If an unset CLM_API_KEY could be
+    satisfied by whatever the caller put in the path, the endpoint would be open to
+    anyone who guessed the URL shape — the exact hole #625 set out to close."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    with pytest.raises(HTTPException) as e:
+        hume.verify_clm_auth(_request(), path_key="anything-at-all")
+    assert e.value.status_code == 503
+
+
+def test_a_missing_key_in_production_is_not_rescued_by_the_param(monkeypatch):
+    """503 means "this deployment is misconfigured" and must not be satisfiable by
+    the caller — otherwise anyone can pick the key by supplying an empty one."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    with pytest.raises(HTTPException) as e:
+        hume.verify_clm_auth(_request(clm_key=""))
+    assert e.value.status_code == 503
 
 
 # --- the voice path has a fuse --------------------------------------------
