@@ -10,10 +10,8 @@ import {
   KeyboardAvoidingView,
   Platform,
   Keyboard,
-  useWindowDimensions,
   Linking,
 } from "react-native";
-import { Image } from "expo-image";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { HangerLoader } from "../components/ui/HangerLoader";
 import { Camera } from "expo-camera";
@@ -21,18 +19,17 @@ import { Mic, MicOff, RotateCcw, MessageCircle, Camera as CameraIcon } from "luc
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from "react-native-reanimated";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useRoute } from "@react-navigation/native";
-import { format } from "date-fns";
-import { FeatureFlags } from "../config/featureFlags";
 import * as ImagePicker from "expo-image-picker";
 import { MiraOrb } from "../components/MiraOrb";
 import { useTheme } from "../theme/ThemeContext";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useHumeEVI } from "../hooks/useHumeEVI";
-import { useEuraSidecar, type OutfitGroup, type CameraFeedback } from "../hooks/useEuraSidecar";
+import { useEuraSidecar, type CameraFeedback } from "../hooks/useEuraSidecar";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { trackOutfitDismissed, trackOutfitRegenerated } from "../services/api/tracking.service";
 import { CameraInvocationSheet } from "../components/live/CameraInvocationSheet";
+import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 import { withAlpha } from "../utils/withAlpha";
 import { useConversation } from "../hooks/useConversation";
 import { MessageBubble } from "../components/chat/MessageBubble";
@@ -59,7 +56,6 @@ const SHOW_EURA_PROMPT = "Here — take a look at this.";
 
 export function LiveScreen() {
   const { colors, colorScheme } = useTheme();
-  const { width: screenWidth } = useWindowDimensions();
   const sidebarContext = useSidebar();
   const { setActiveScreen } = sidebarContext;
   const [showGreeting, setShowGreeting] = useState(false);
@@ -67,7 +63,6 @@ export function LiveScreen() {
   // Onboarding beats: extract nav params
   const route = useRoute();
   const liveParams = (route.params as LiveScreenParams | undefined) ?? {};
-
   // Interaction mode: voice (camera + Hume EVI) or text (chat)
   const [interactionMode, setInteractionMode] = useState<"voice" | "text">("voice");
 
@@ -577,6 +572,8 @@ export function LiveScreen() {
               backgroundColor: colors.background,
             }}
           >
+            {interactionMode === "voice" && <ConstellationBackdrop variant="live" />}
+
             {/* Mode Toggle — Voice / Text + Auto lightning (top right) */}
             {!areBeatsActive && (
               <View
@@ -671,6 +668,7 @@ export function LiveScreen() {
             {/* ===== TEXT MODE UI ===== */}
             {interactionMode === "text" && (
               <View style={{ flex: 1, backgroundColor: colors.background }}>
+                <ConstellationBackdrop variant="textChat" />
                 <View style={{ height: 62, backgroundColor: colors.background }} />
                 {conversationError && (
                   <TouchableOpacity
@@ -689,7 +687,7 @@ export function LiveScreen() {
                   </TouchableOpacity>
                 )}
                 <KeyboardAvoidingView
-                  style={{ flex: 1, backgroundColor: colors.background }}
+                  style={{ flex: 1 }}
                   behavior={Platform.OS === "ios" ? "padding" : "height"}
                   keyboardVerticalOffset={Platform.OS === "ios" ? 10 : 0}
                 >

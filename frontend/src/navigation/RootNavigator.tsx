@@ -28,7 +28,6 @@ import {
   ProfileScreen,
   OnboardingScreen,
   TasteProfileScreen,
-  ColorPaletteScreen,
 } from "../screens";
 
 const Tab = createMaterialTopTabNavigator<MainTabParamList>();
@@ -251,8 +250,8 @@ function MainNavigator() {
             headerShown: false,
             tabBarAccessibilityLabel: route.name === "Live" ? "Eura" : route.name,
             swipeEnabled: true,
-            // Tab presses should be immediate; the pager keeps its interactive animation for swipes.
-            animationEnabled: false,
+            // Match a tab press to the pager's native horizontal swipe transition.
+            animationEnabled: true,
             lazy: true,
           })}
         >
@@ -319,7 +318,6 @@ export function RootNavigator() {
       <Stack.Screen name="Onboarding" component={OnboardingScreen} />
       <Stack.Screen name="Main" component={MainNavigator} />
       <Stack.Screen name="TasteProfile" component={TasteProfileScreen} />
-      <Stack.Screen name="ColorPalette" component={ColorPaletteScreen} />
     </Stack.Navigator>
   );
 }

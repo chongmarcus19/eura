@@ -4,7 +4,6 @@ export type RootStackParamList = {
   Main: NavigatorScreenParams<MainTabParamList>;
   Onboarding: undefined;
   TasteProfile: { autoConnect?: boolean } | undefined;
-  ColorPalette: undefined;
 };
 
 /**

@@ -137,6 +137,14 @@ export async function logout(): Promise<void> {
 }
 
 /**
+ * Permanently delete the current user's account and clear the local session.
+ */
+export async function deleteAccount(): Promise<void> {
+  await http.delete("/user/account");
+  await clearTokens();
+}
+
+/**
  * Get current user's profile
  */
 export async function getProfile(): Promise<User> {
@@ -304,6 +312,7 @@ export const authService = {
   signInWithGoogle,
   signInWithApple,
   logout,
+  deleteAccount,
   getProfile,
   updateProfile,
   updateStyleProfile,

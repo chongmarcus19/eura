@@ -47,6 +47,7 @@ import * as WebBrowser from "expo-web-browser";
 
 import { Dialog } from "../components/ui/Dialog";
 import { HangerLoader } from "../components/ui/HangerLoader";
+import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 import { ProductImage } from "../components/ui/ProductImage";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useTheme } from "../theme/ThemeContext";
@@ -1123,9 +1124,16 @@ export function MartScreen() {
       <SafeAreaView edges={["top", "left", "right"]} className="flex-1">
         {/* Header */}
         <View
-          style={{ borderBottomWidth: 1, borderBottomColor: colors.border }}
+          style={{
+            borderBottomWidth: 1,
+            borderBottomColor: colors.border,
+            position: "relative",
+            overflow: "hidden",
+          }}
           className="px-4 py-3"
         >
+          <ConstellationBackdrop variant="martHeader" />
+
           <View className="flex-row items-center justify-between">
             <View className="w-10" />
             <Text

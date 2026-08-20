@@ -30,6 +30,7 @@ interface AuthContextType {
   signInWithGoogle: (idToken: string) => Promise<SocialAuthResponse>;
   signInWithApple: (identityToken: string, fullName?: string | null) => Promise<SocialAuthResponse>;
   logout: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   updateProfile: (data: Partial<User>) => Promise<void>;
   updateStyleProfile: (styleProfile: StyleProfile) => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -212,6 +213,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const deleteAccount = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      await authService.deleteAccount();
+      await AsyncStorage.removeItem("hasCompletedOnboarding");
+      setHasCompletedOnboardingState(false);
+      resetPrefetch();
+      setUser(null);
+    } catch (err: any) {
+      const message = err.message || "Account deletion failed";
+      setError(message);
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
   const updateProfile = useCallback(async (data: Partial<User>) => {
     setError(null);
 
@@ -267,6 +287,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     signInWithGoogle,
     signInWithApple,
     logout,
+    deleteAccount,
     updateProfile,
     updateStyleProfile,
     refreshUser,
