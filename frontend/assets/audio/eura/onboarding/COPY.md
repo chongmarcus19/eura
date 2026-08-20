@@ -10,16 +10,25 @@ Render 3–5 takes per line and pick for energy. Filenames are snake_case. Regis
 each in `src/assets/euraAudio.ts` as it lands — a `require()` to a missing file is
 a bundler error, so a clip cannot be referenced before it exists.
 
-**11 clips total.** The beat machine already runs without them (missing clip →
-1.2s dwell), so these are purely additive.
+**11 clips total — RENDERED** (board #781), 868 KB, registered in
+`src/assets/euraAudio.ts`. Measured durations below.
 
-| # | File | Beat |
-|---|---|---|
-| 1 | `intro.mp3` | 2 |
-| 1 | `reaction.mp3` | 3 |
-| 1 | `pinterest_ask.mp3` | 4 |
-| 7 | `readbacks/*.mp3` | 5 |
-| 1 | `session_opener.mp3` | 6 |
+A single user hears **26.0s** of Eura across the flow: intro 10.3s + reaction
+2.0s + Pinterest ask 3.6s + one readback (3.7–5.4s) + opener 5.5s.
+
+⚠️ **The intro is 10.3s against the spec's ~8s Beat 2 budget.** Every other clip
+is inside its beat's budget. That overage plus the 5.5s opener puts time-to-first-
+live-exchange at roughly 45.8s against the ≤45s success criterion — i.e. it misses
+by about a second, entirely on this one line. Trimming the intro is the cheapest
+fix; see "Beat 2" below.
+
+| # | File | Beat | Rendered |
+|---|---|---|---|
+| 1 | `intro.mp3` | 2 | 10.3s |
+| 1 | `reaction.mp3` | 3 | 2.0s |
+| 1 | `pinterest_ask.mp3` | 4 | 3.6s |
+| 7 | `readbacks/*.mp3` | 5 | 3.7–5.4s |
+| 1 | `session_opener.mp3` | 6 | 5.5s |
 
 ## Standing constraints
 
@@ -42,6 +51,12 @@ a bundler error, so a clip cannot be referenced before it exists.
 
 The first impression. It needs to sound like a person showed up, not like an app
 loaded.
+
+**Rendered at 10.3s against a ~8s budget** — the only clip over. It is also the
+one clip where length is least forgivable: nothing has happened yet and the user
+cannot act. If we want the ≤45s criterion, cut this line, e.g. "Hey — I'm Eura,
+your stylist. Let me see what you're drawn to." Re-render and re-measure before
+assuming a rewrite lands under budget.
 
 ## Beat 3 — reaction
 

@@ -19,29 +19,34 @@
 export type EuraAudioAsset = number;
 
 // ---------------------------------------------------------------------------
-// Onboarding — Beats 2-5 (see docs: EURA_ONBOARDING_DESIGN_SPEC.md)
+// Onboarding — Beats 2-6. Copy is signed off in
+// assets/audio/eura/onboarding/COPY.md; render with
+// `backend/scripts/pre_render_bridge_audio.py`.
 //
-// NOT YET RECORDED. The clips are blocked on copy sign-off (decision D2); the
-// beat machine is built to run without them, falling back to a fixed dwell so
-// the flow is complete and testable today and audio is a purely additive drop-in.
-//
-// To land them: render the MP3s into assets/audio/eura/onboarding/, then move
-// each filename out of MISSING and into a real require() below. Because RN needs
-// literal require paths, a clip that isn't on disk cannot be referenced at all —
-// a require() to a missing file is a bundler error, not a runtime null.
-//
-// Expected filenames (snake_case, matching the season_openers/ convention):
-//   intro.mp3  reaction.mp3  pinterest_ask.mp3  session_opener.mp3
-//   readbacks/{clean_minimal,clean_streetwear,classic_smart,
-//              streetwear_relaxed,rugged_street,rugged_workwear,none}.mp3
+// The lookups below still return null for an unknown key rather than throwing.
+// The beat machine treats null as "no audio for this beat" and dwells instead,
+// so a future key added to the resolver without a matching clip costs a pause,
+// never a crash — and never a skipped beat.
 // ---------------------------------------------------------------------------
 
-// Populate as clips land, e.g.:
-//   const ONBOARDING_SINGLES: Record<string, EuraAudioAsset> = {
-//     intro: require("../../assets/audio/eura/onboarding/intro.mp3"),
-//   };
-const ONBOARDING_READBACKS: Record<string, EuraAudioAsset> = {};
-const ONBOARDING_SINGLES: Record<string, EuraAudioAsset> = {};
+const ONBOARDING_SINGLES: Record<string, EuraAudioAsset> = {
+  intro: require("../../assets/audio/eura/onboarding/intro.mp3"),
+  reaction: require("../../assets/audio/eura/onboarding/reaction.mp3"),
+  pinterestAsk: require("../../assets/audio/eura/onboarding/pinterest_ask.mp3"),
+  sessionOpener: require("../../assets/audio/eura/onboarding/session_opener.mp3"),
+};
+
+// Keys MUST match readbackClipKeyFor()'s return values in utils/onboardingClips.
+// All 92 chip combinations resolve into exactly these seven.
+const ONBOARDING_READBACKS: Record<string, EuraAudioAsset> = {
+  clean_minimal: require("../../assets/audio/eura/onboarding/readbacks/clean_minimal.mp3"),
+  clean_streetwear: require("../../assets/audio/eura/onboarding/readbacks/clean_streetwear.mp3"),
+  classic_smart: require("../../assets/audio/eura/onboarding/readbacks/classic_smart.mp3"),
+  streetwear_relaxed: require("../../assets/audio/eura/onboarding/readbacks/streetwear_relaxed.mp3"),
+  rugged_street: require("../../assets/audio/eura/onboarding/readbacks/rugged_street.mp3"),
+  rugged_workwear: require("../../assets/audio/eura/onboarding/readbacks/rugged_workwear.mp3"),
+  none: require("../../assets/audio/eura/onboarding/readbacks/none.mp3"),
+};
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -49,9 +54,6 @@ const ONBOARDING_SINGLES: Record<string, EuraAudioAsset> = {};
 
 export const EURA_AUDIO = {
   onboarding: {
-    // Each returns null until the clip is recorded and required in above.
-    // Callers MUST treat null as "no audio for this beat" and fall back to a
-    // dwell — never as an error, and never by skipping the beat.
     intro: (): EuraAudioAsset | null => ONBOARDING_SINGLES.intro ?? null,
     pinterestAsk: (): EuraAudioAsset | null => ONBOARDING_SINGLES.pinterestAsk ?? null,
     sessionOpener: (): EuraAudioAsset | null => ONBOARDING_SINGLES.sessionOpener ?? null,
