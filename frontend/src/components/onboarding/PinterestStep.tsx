@@ -1,5 +1,5 @@
 import { AppText as Text } from "../ui/AppText";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { View, TouchableOpacity } from "react-native";
 import { Image } from "expo-image";
 import { ScrollView } from "react-native";
@@ -19,6 +19,16 @@ type SubStep = "connect" | "boards";
 const MAX_BOARDS = 5;
 
 export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
+  // NOTE: there is no general-purpose analytics sink in the app — the only
+  // trackEvent() is mart-scoped (product_id required, posts to
+  // /mart/events/batch). A real sink needs a backend endpoint, which is out of
+  // scope here, so this is a structured, greppable log for now. Skip rate must
+  // be readable before TestFlight ships; see follow-up.
+  const handleSkip = useCallback(() => {
+    console.log(JSON.stringify({ event: "onboarding_pinterest_skipped", beat: 4 }));
+    onSkip();
+  }, [onSkip]);
+
   const { colors } = useTheme();
   const [subStep, setSubStep] = useState<SubStep>("connect");
   const [isConnecting, setIsConnecting] = useState(false);
@@ -94,10 +104,12 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
       }
     }, 2000);
 
-    // Safety timeout: 2 minutes
+    // Safety timeout: 2 minutes. Say something — dropping silently out of the
+    // spinner reads as a hang, and this sits inside a ~40 second onboarding.
     connectionTimeoutRef.current = setTimeout(() => {
       if (connectionPollRef.current) clearInterval(connectionPollRef.current);
       setIsConnecting(false);
+      setError("That took too long. Try again, or skip — you can connect later.");
     }, 120000);
   };
 
@@ -204,18 +216,28 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
             </View>
           )}
 
+          {/* Peer-weight with Connect, not a buried tail link. Skipping costs no
+              data — the flow past here is identical — so offering it quietly
+              would be dishonest about a genuinely free choice. */}
+          <TouchableOpacity
+            onPress={handleSkip}
+            className="w-full rounded-full h-12 items-center justify-center mb-3"
+            style={{ borderWidth: 1, borderColor: colors.border }}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Skip connecting Pinterest"
+          >
+            <Text style={{ color: colors.foreground }} className="font-semibold text-base">
+              Skip for now
+            </Text>
+          </TouchableOpacity>
+
           <Text
             style={{ color: colors.mutedForeground, opacity: 0.5 }}
             className="text-sm text-center mb-4"
           >
             You can always connect later in your Profile
           </Text>
-
-          <TouchableOpacity onPress={onSkip}>
-            <Text style={{ color: colors.mutedForeground, opacity: 0.6 }} className="text-center">
-              Skip for now
-            </Text>
-          </TouchableOpacity>
         </Animated.View>
       </ScrollView>
     );
@@ -251,7 +273,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
               >
                 No boards found on your Pinterest account.
               </Text>
-              <TouchableOpacity onPress={onSkip}>
+              <TouchableOpacity onPress={handleSkip}>
                 <Text style={{ color: colors.primary }} className="font-medium">
                   Skip this step
                 </Text>
@@ -352,7 +374,7 @@ export function PinterestStep({ onComplete, onSkip }: PinterestStepProps) {
                 </Text>
               </TouchableOpacity>
 
-              <TouchableOpacity onPress={onSkip}>
+              <TouchableOpacity onPress={handleSkip}>
                 <Text
                   style={{ color: colors.mutedForeground, opacity: 0.6 }}
                   className="text-center mb-4"

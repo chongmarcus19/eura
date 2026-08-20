@@ -18,63 +18,41 @@ If the Eura voice changes, all files in this tree must be regenerated.
 
 ```
 eura/
-├── bridge/              # Post-onboarding bridge monologue
-│   ├── welcome_intro.mp3
-│   ├── handoff.mp3
-│   ├── season_openers/  # 12 season variants
-│   │   ├── warm_autumn.mp3
-│   │   ├── cool_winter.mp3
-│   │   └── ... (etc)
-│   └── aesthetics/      # ~9 aesthetic variants
-│       ├── minimalist.mp3
-│       ├── streetwear.mp3
-│       └── ... (etc)
+├── onboarding/          # Beats 2-6. COPY.md is the recording artifact.
+│   ├── COPY.md          # Signed-off lines + filenames — render from this
+│   ├── intro.mp3        # Beat 2
+│   ├── reaction.mp3     # Beat 3
+│   ├── pinterest_ask.mp3 # Beat 4
+│   ├── readbacks/       # Beat 5 — 7 variants, exhaustive
+│   └── session_opener.mp3 # Beat 6, the last pre-recorded line
 ├── fillers/             # "thinking" / "let me see" — played during LLM latency
 ├── acks/                # "got it" / "nice" / "love it" — fast intent responses
 └── transitions/         # "one sec" / "alright" — between-turn connective tissue
 ```
 
-## Pre-render script (future)
+The `bridge/` tree (24 clips) was deleted along with `usePostOnboardingBridge`,
+its only consumer. `fillers/`, `acks/` and `transitions/` are scaffolded and
+still empty.
 
-A one-time Python script at `backend/scripts/pre_render_audio.py` will:
-1. Loop through every template variant defined below
-2. Call Hume Octave TTS for each (voice ID above)
-3. Write MP3s to this directory
-4. Run this before builds or manually when the script content changes
+## Pre-render script
 
-**Not yet implemented.** This directory is scaffolded but empty.
+`backend/scripts/pre_render_bridge_audio.py` — Hume Octave, voice ID above.
+Clip text lives in module-level dicts in that script (`STANDALONE_LINES`, keyed
+by `(subdir, name)`); it takes no text arguments, only `--force`. Adding the
+onboarding clips is a data-only addition to that dict.
 
-## Script content (what to pre-render)
+`backend/scripts/pre_render_onboarding_audio.py` is a *different* script, for the
+server-side voice-onboarding prompts in `backend/assets/onboarding_audio/` — not
+these.
 
-### `bridge/`
-Lines from `frontend/src/hooks/usePostOnboardingBridge.ts`:
+## Script content
 
-- `welcome_intro.mp3` — reserved for first-open welcome (not yet in code)
-- `handoff.mp3` — `HANDOFF_LINE_NO_MOCK` (coaching-first flow)
-- `season_openers/<season>.mp3` — one per season from `seasonOpeners` map
-  (12 variants: Warm Autumn, Cool Winter, Warm Spring, Cool Summer, Deep Autumn,
-  Deep Winter, Light Spring, Light Summer, Soft Autumn, Soft Summer,
-  Bright Spring, Bright Winter)
-- `aesthetics/<aesthetic>.mp3` — one per aesthetic from `aestheticLines` map
-  (minimalist, streetwear, classic, bohemian, edgy, preppy, athleisure, rugged,
-  smart-casual)
+### `onboarding/`
 
-### `fillers/`
-To be defined. Target phrases: "thinking...", "let me see...", "ok so...", "hmm".
+See [`onboarding/COPY.md`](onboarding/COPY.md) — the signed-off lines, their
+filenames, and the standing constraints on any new line. That file is the single
+source; do not duplicate copy here.
 
-### `acks/`
-To be defined. Target phrases: "got it", "nice", "love it", "perfect".
+### `fillers/`, `acks/`, `transitions/`
 
-### `transitions/`
-To be defined. Target phrases: "one sec", "alright".
-
-## Runtime usage
-
-`frontend/src/hooks/useBridgeTTS.ts` (future) will check for bundled asset
-first, fall back to the backend `/bridge/tts` proxy endpoint only for
-truly dynamic lines (the per-user color insight). Everything else plays
-from this directory instantly.
-
-The intent classifier (`backend/controller/intent_classifier.py`) will also
-be able to route simple acks/fillers to bundled playback, bypassing LLM+TTS
-generation for those turns.
+Not yet specified.

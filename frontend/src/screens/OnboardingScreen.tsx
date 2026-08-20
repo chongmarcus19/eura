@@ -1,10 +1,10 @@
 import { AppText as Text } from "../components/ui/AppText";
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { View, TouchableOpacity, Alert, Platform } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import Animated, { FadeInRight, FadeOutLeft, FadeIn } from "react-native-reanimated";
+import Animated, { FadeIn } from "react-native-reanimated";
 import { ChevronLeft } from "lucide-react-native";
 import { GoogleSignin } from "@react-native-google-signin/google-signin";
 import * as AppleAuthentication from "expo-apple-authentication";
@@ -16,21 +16,20 @@ import { RootStackParamList } from "../types/navigation";
 import { useAuth } from "../contexts/AuthContext";
 import { authService } from "../services/api/auth.service";
 import { onboardingService } from "../services/api/onboarding.service";
-import { ColorPaletteStep } from "../components/onboarding/ColorPaletteStep";
-import { StyleStep } from "../components/onboarding/StyleStep";
-import { PinterestStep } from "../components/onboarding/PinterestStep";
-import type { ColorAnalysisResponse } from "../services/api/types";
 import { useTheme } from "../theme/ThemeContext";
-import { setPreGeneratedOutfit, generateBridgeOutfit } from "../services/api/bridge.service";
 
 type OnboardingNavigationProp = NativeStackNavigationProp<RootStackParamList, "Onboarding">;
 
 /**
- * 3-step onboarding flow:
- *   Step 0: Welcome / Auth (login or register)
- *   Step 1: Color Palette (selfie-based analysis via GPT-4o Vision)
- *   Step 2: Style (gender presentation + aesthetic picks)
- *   Step 3: Pinterest Connection (OAuth-based style profile bootstrapping)
+ * Beat 1 — sign in. The only moment in onboarding where Eura doesn't exist yet.
+ *
+ * This used to be a 4-step wizard (auth -> selfie palette -> style -> Pinterest).
+ * Beats 2-5 now run as an overlay on LiveScreen, so everything past auth left
+ * this file. The selfie/palette step is deferred to a post-session-1 deepener —
+ * ColorPaletteStep still exists and is still used by ColorPaletteScreen.
+ *
+ * Auth is first because Eura has no anonymous mode: memory, taste identity and
+ * the closet all write against a stable user_id from turn one.
  */
 export function OnboardingScreen() {
   const navigation = useNavigation<OnboardingNavigationProp>();
@@ -45,57 +44,43 @@ export function OnboardingScreen() {
   } = useAuth();
   const { colors } = useTheme();
 
+  // RootNavigator lands an authenticated-but-unfinished user here. The wizard
+  // used to catch that by seeding currentStep to 1; with the steps gone there is
+  // nothing on this screen for them, so hand straight over to the beats.
+  useEffect(() => {
+    if (isAuthenticated) {
+      void enterBeats();
+    }
+    // Mount-only: the auth handlers below already navigate on their own.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Auth state
   const [authMode, setAuthMode] = useState<"welcome" | "login" | "register">("welcome");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [authName, setAuthName] = useState("");
 
-  // Onboarding step: 0 = welcome/auth, 1 = color palette, 2 = style, 3 = pinterest
-  // If already authenticated (e.g. debug mode), skip straight to step 1
-  const [currentStep, setCurrentStep] = useState(() => (isAuthenticated ? 1 : 0));
-  const totalOnboardingSteps = 3; // Steps 1, 2, and 3
-
-  // Bridge: store color palette from analysis for pre-generation + nav params
-  const [colorPaletteResult, setColorPaletteResult] = useState<ColorAnalysisResponse | null>(null);
-
-  // Style screen selections
-  const [selectedGender, setSelectedGender] = useState<string | null>(null);
-  const [selectedAesthetics, setSelectedAesthetics] = useState<string[]>([]);
-
-  const finishOnboarding = async () => {
-    // Navigate immediately — don't block UX on network
+  /**
+   * Hand off to Beats 2-5, which run on the Live screen.
+   *
+   * hasCompletedOnboarding flips here rather than at the end of the beats
+   * because it gates navigation, and the beats need to be ON Live to run. The
+   * beats guard their own replay with a separate storage flag, so a cold kill
+   * mid-beat resumes instead of skipping them forever.
+   *
+   * Gender is no longer written here — it's collected in Beat 3, which persists
+   * it (with retry) alongside the chips.
+   */
+  const enterBeats = async () => {
     await setHasCompletedOnboarding(true);
+    navigation.replace("Main", { screen: "Live", params: { onboardingBeats: true } });
+  };
 
-    // Pass bridge params (all serializable — no Promises).
-    // Pre-generated outfit Promise lives in module-level cache (bridge.service.ts).
-    const bridgeParams: Record<string, any> = { fromOnboarding: true };
-    if (colorPaletteResult?.season) {
-      bridgeParams.colorPalette = {
-        season: colorPaletteResult.season,
-        undertone: colorPaletteResult.undertone,
-        best_colors: colorPaletteResult.best_colors || [],
-        avoid_colors: colorPaletteResult.avoid_colors || [],
-        depth: colorPaletteResult.depth,
-        chroma: colorPaletteResult.chroma,
-      };
-    }
-    if (selectedGender) bridgeParams.gender = selectedGender;
-    if (selectedAesthetics.length > 0) bridgeParams.aestheticPicks = selectedAesthetics;
-    navigation.replace("Main", { screen: "Live", params: bridgeParams });
-
-    // Sync server in background with retry (best-effort)
-    (async () => {
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          await onboardingService.completeOnboarding(selectedGender);
-          return;
-        } catch (err) {
-          if (attempt < 3) await new Promise((r) => setTimeout(r, 1000 * attempt));
-        }
-      }
-      console.warn("Onboarding server sync failed after 3 attempts — will retry on next launch");
-    })();
+  /** Returning user who already finished: straight to Live, no beats. */
+  const skipToLive = async () => {
+    await setHasCompletedOnboarding(true);
+    navigation.replace("Main", { screen: "Live" });
   };
 
   // Forgot password with in-flight guard
@@ -128,14 +113,14 @@ export function OnboardingScreen() {
       try {
         const status = await onboardingService.getOnboardingStatus();
         if (status.onboarding_completed) {
-          await setHasCompletedOnboarding(true);
-          navigation.replace("Main", { screen: "Live" });
+          await skipToLive();
           return;
         }
       } catch {
-        // If status check fails, show onboarding anyway
+        // If status check fails, run the beats anyway — a second viewing is
+        // cheaper than a user who never meets her.
       }
-      setCurrentStep(1); // Proceed to color palette step
+      await enterBeats();
     } catch (err: any) {
       Alert.alert("Login Failed", err.message || "Invalid credentials");
     }
@@ -148,7 +133,7 @@ export function OnboardingScreen() {
     }
     try {
       await register({ email: authEmail, password: authPassword, name: authName });
-      setCurrentStep(1); // New users always enter onboarding
+      await enterBeats(); // New users always meet her
     } catch (err: any) {
       Alert.alert("Registration Failed", err.message || "Could not create account");
     }
@@ -158,21 +143,20 @@ export function OnboardingScreen() {
 
   const handleSocialAuthSuccess = async (isNewUser: boolean) => {
     if (isNewUser) {
-      setCurrentStep(1); // New users always enter onboarding
-    } else {
-      // Returning user — check onboarding status
-      try {
-        const status = await onboardingService.getOnboardingStatus();
-        if (status.onboarding_completed) {
-          await setHasCompletedOnboarding(true);
-          navigation.replace("Main", { screen: "Live" });
-          return;
-        }
-      } catch {
-        // If status check fails, show onboarding anyway
-      }
-      setCurrentStep(1);
+      await enterBeats();
+      return;
     }
+    // Returning user — check onboarding status
+    try {
+      const status = await onboardingService.getOnboardingStatus();
+      if (status.onboarding_completed) {
+        await skipToLive();
+        return;
+      }
+    } catch {
+      // If status check fails, run the beats anyway.
+    }
+    await enterBeats();
   };
 
   const handleGoogleSignIn = async () => {
@@ -215,51 +199,6 @@ export function OnboardingScreen() {
       if (err.code === "ERR_REQUEST_CANCELED") return;
       Alert.alert("Apple Sign-In Failed", err.message || "Something went wrong");
     }
-  };
-
-  // --- Onboarding step handlers ---
-
-  const handleColorPaletteComplete = (result: ColorAnalysisResponse) => {
-    setColorPaletteResult(result);
-    setCurrentStep(2); // Proceed to style screen
-  };
-
-  const handleColorPaletteManual = () => {
-    setCurrentStep(2); // Proceed to style screen even without palette
-  };
-
-  const handleStyleComplete = (gender: string, aestheticPicks: string[]) => {
-    setSelectedGender(gender);
-    setSelectedAesthetics(aestheticPicks);
-
-    // Bridge outfit pre-generation — only if mock outfit flag is enabled.
-    // Deprecated: coaching-first product skips the first_outfit phase entirely.
-    // Flag mirrors usePostOnboardingBridge.MOCK_OUTFIT_ENABLED.
-    const mockOutfitEnabled = process.env.EXPO_PUBLIC_BRIDGE_MOCK_OUTFIT_ENABLED === "true";
-    const palette = colorPaletteResult;
-    if (mockOutfitEnabled && palette?.season && palette?.best_colors) {
-      setPreGeneratedOutfit(
-        generateBridgeOutfit({
-          color_palette: {
-            season: palette.season,
-            undertone: palette.undertone || "",
-            best_colors: palette.best_colors || [],
-            avoid_colors: palette.avoid_colors || [],
-            depth: palette.depth,
-            chroma: palette.chroma,
-          },
-          gender,
-          aesthetic_picks: aestheticPicks,
-          occasion: "casual",
-        }),
-      );
-    }
-
-    setCurrentStep(3); // Proceed to Pinterest
-  };
-
-  const handlePinterestComplete = async () => {
-    await finishOnboarding();
   };
 
   // --- Render auth screens ---
@@ -464,13 +403,14 @@ export function OnboardingScreen() {
     );
   }
 
-  // --- Render onboarding steps ---
+  // --- Render ---
 
-  const renderStep = () => {
-    switch (currentStep) {
-      case 0:
-        // Welcome screen
-        return (
+  return (
+    <View className="flex-1" style={{ backgroundColor: colors.background }}>
+      {/* No progress bar, deliberately. A completion indicator frames onboarding
+          as a gate before the product rather than as the product itself. */}
+      <SafeAreaView className="flex-1">
+        <Animated.View entering={FadeIn.duration(300)} className="flex-1">
           <View className="flex-1 items-center justify-center px-6">
             <Animated.View entering={FadeIn.duration(800)} className="items-center mb-8">
               <MiraOrb size="lg" state="idle" />
@@ -480,16 +420,13 @@ export function OnboardingScreen() {
               className="font-display text-4xl text-center mb-3"
               accessibilityRole="header"
             >
-              Welcome to Eura
-            </Text>
-            <Text style={{ color: colors.foreground }} className="text-lg text-center mb-2">
-              Your AI fashion stylist
+              Eura
             </Text>
             <Text
               style={{ color: colors.mutedForeground, opacity: 0.7 }}
               className="text-base text-center max-w-sm mb-8"
             >
-              Let's get to know you so I can help you look and feel amazing every day.
+              Eura remembers you — sign in so she can.
             </Text>
 
             <View className="w-full gap-3">
@@ -560,59 +497,6 @@ export function OnboardingScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        );
-
-      case 1:
-        // Step 1: Color Palette
-        return (
-          <ColorPaletteStep
-            onComplete={handleColorPaletteComplete}
-            onManualSelect={handleColorPaletteManual}
-          />
-        );
-
-      case 2:
-        // Step 2: Style (gender + aesthetic picks)
-        return <StyleStep onComplete={handleStyleComplete} onBack={() => setCurrentStep(1)} />;
-
-      case 3:
-        // Step 3: Pinterest
-        return <PinterestStep onComplete={handlePinterestComplete} onSkip={finishOnboarding} />;
-
-      default:
-        return null;
-    }
-  };
-
-  return (
-    <View className="flex-1" style={{ backgroundColor: colors.background }}>
-      {/* Progress Bar — only show during onboarding steps (1, 2, 3) */}
-      {currentStep > 0 && (
-        <View
-          className="flex-row h-1"
-          style={{ backgroundColor: colors.secondary }}
-          accessibilityRole="progressbar"
-          accessibilityLabel={`Step ${currentStep} of ${totalOnboardingSteps}`}
-          accessibilityValue={{ min: 0, max: totalOnboardingSteps, now: currentStep }}
-        >
-          {Array.from({ length: totalOnboardingSteps }).map((_, i) => (
-            <View
-              key={i}
-              className="flex-1 h-full"
-              style={{ backgroundColor: i < currentStep ? colors.primary : colors.secondary }}
-            />
-          ))}
-        </View>
-      )}
-
-      <SafeAreaView className="flex-1">
-        <Animated.View
-          key={currentStep}
-          entering={FadeInRight.duration(300)}
-          exiting={FadeOutLeft.duration(300)}
-          className="flex-1"
-        >
-          {renderStep()}
         </Animated.View>
       </SafeAreaView>
     </View>

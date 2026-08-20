@@ -39,13 +39,9 @@ import { MessageBubble } from "../components/chat/MessageBubble";
 import { MessageInput } from "../components/chat/MessageInput";
 import { TypingIndicator } from "../components/chat/TypingIndicator";
 import type { Message as ChatMessage } from "../services/api/types";
-import type { BridgeParams } from "../types/navigation";
-import { usePostOnboardingBridge } from "../hooks/usePostOnboardingBridge";
-import { BridgeStyleRead } from "../components/BridgeStyleRead";
-import { BridgeOutfitCard } from "../components/BridgeOutfitCard";
-import { BridgeHandoff } from "../components/BridgeHandoff";
-import { BridgeItemComment } from "../components/BridgeItemComment";
-import { BridgeCollage } from "../components/BridgeCollage";
+import type { LiveScreenParams } from "../types/navigation";
+import { useOnboardingBeats, BEATS_COMPLETED_KEY } from "../hooks/useOnboardingBeats";
+import { OnboardingBeats } from "../components/onboarding/OnboardingBeats";
 import { OutfitCarousel } from "../components/live/OutfitCarousel";
 import { ShopProductStrip } from "../components/live/ShopProductStrip";
 import { ReferenceCard } from "../components/ui/ReferenceCard";
@@ -68,9 +64,9 @@ export function LiveScreen() {
   const { setActiveScreen } = sidebarContext;
   const [showGreeting, setShowGreeting] = useState(false);
 
-  // Bridge: extract nav params
+  // Onboarding beats: extract nav params
   const route = useRoute();
-  const bridgeParams = (route.params as BridgeParams | undefined) ?? {};
+  const liveParams = (route.params as LiveScreenParams | undefined) ?? {};
 
   // Interaction mode: voice (camera + Hume EVI) or text (chat)
   const [interactionMode, setInteractionMode] = useState<"voice" | "text">("voice");
@@ -98,19 +94,6 @@ export function LiveScreen() {
       chatListRef.current?.scrollToEnd({ animated });
     });
   }, []);
-
-  // Post-onboarding bridge
-  const bridge = usePostOnboardingBridge({
-    fromOnboarding: bridgeParams.fromOnboarding,
-    colorPalette: bridgeParams.colorPalette,
-    gender: bridgeParams.gender,
-    aestheticPicks: bridgeParams.aestheticPicks,
-  });
-
-  const isBridgeActive = !["inactive", "complete", "dormant", "loading", "adding"].includes(
-    bridge.phase,
-  );
-  const isBridgeInProgress = !["inactive", "complete"].includes(bridge.phase);
 
   // Camera invocation state. `invitedByEura` matters for the SILENT no: if SHE asked and the user
   // closes the camera without showing her, that's a decline she needs to hear about. A user who
@@ -142,6 +125,39 @@ export function LiveScreen() {
     sendUserInput,
     chatId,
   } = useHumeEVI();
+
+  // Onboarding Beats 2-5. Mounted HERE, above the overlay, because Beat 5
+  // pre-connects Hume and useHumeEVI drops its socket on unmount — a hook in the
+  // onboarding stack would throw the handshake away on the way to this screen.
+  //
+  // Seeded OPTIMISTICALLY from the nav param and only revoked if storage says the
+  // beats already played. Seeding false and waiting for the read would render the
+  // bare Live screen for a frame before the overlay slams over it — a flash of
+  // the app's interior on the one screen where the whole point is that a person
+  // showed up, not that an app loaded.
+  //
+  // The storage check exists because the auth screen flips hasCompletedOnboarding
+  // before the beats have played, so a cold kill mid-Beat-3 would otherwise strand
+  // the user past them forever.
+  const [beatsEligible, setBeatsEligible] = useState(!!liveParams.onboardingBeats);
+  useEffect(() => {
+    if (!liveParams.onboardingBeats) return;
+    (async () => {
+      try {
+        const played = await AsyncStorage.getItem(BEATS_COMPLETED_KEY);
+        if (played === "true") setBeatsEligible(false);
+      } catch {
+        // Storage unreadable — play them. A second viewing beats a missed first one.
+      }
+    })();
+  }, [liveParams.onboardingBeats]);
+
+  const beats = useOnboardingBeats({
+    active: beatsEligible,
+    setMicPaused,
+    connectVoice,
+  });
+  const areBeatsActive = beatsEligible && !beats.isDone;
 
   // Eura asked to look. Ask for the camera at THIS moment if we've never asked — she's just given
   // the user a reason, which beats a cold permission prompt at launch. If it's denied, tell her so
@@ -350,7 +366,7 @@ export function LiveScreen() {
   // --- Effects ---
   useEffect(() => {
     setActiveScreen("Live");
-    if (!bridgeParams.fromOnboarding) {
+    if (!liveParams.onboardingBeats) {
       (async () => {
         try {
           const hasSeenGreeting = await AsyncStorage.getItem("hasSeenMiraGreeting");
@@ -378,8 +394,12 @@ export function LiveScreen() {
   // answer. The user's own mute is honoured underneath this (see setMicPaused).
   const isEuraOnScreen = sidebarContext.activeScreen === "Live" && interactionMode === "voice";
   useEffect(() => {
-    setMicPaused(!isEuraOnScreen);
-  }, [isEuraOnScreen, setMicPaused]);
+    // The beats hold the mic down through Beats 4-5 while Eura's pre-recorded
+    // clips play. Eura IS on screen then, so without this clause the effect
+    // would immediately undo that suppression and the mic would listen to her
+    // own voice — with AEC treating it as far-end speech.
+    setMicPaused(!isEuraOnScreen || areBeatsActive);
+  }, [isEuraOnScreen, areBeatsActive, setMicPaused]);
 
   // Eura goes blind whenever the user leaves the Live screen, switches to text, or drops the voice
   // session — the camera must never outlive the invocation that opened it.
@@ -558,7 +578,7 @@ export function LiveScreen() {
             }}
           >
             {/* Mode Toggle — Voice / Text + Auto lightning (top right) */}
-            {!isBridgeActive && (
+            {!areBeatsActive && (
               <View
                 style={{
                   position: "absolute",
@@ -715,81 +735,27 @@ export function LiveScreen() {
             )}
 
             {/* ===== VOICE MODE UI ===== */}
-            {/* Post-Onboarding Bridge UI */}
-            {isBridgeActive && (
-              <Animated.View
-                entering={FadeIn.duration(400)}
-                className="absolute inset-0 z-50"
-                style={{ backgroundColor: colors.background }}
-              >
-                <SafeAreaView className="flex-1">
-                  {bridge.phase === "style_read" && bridge.styleRead && (
-                    <BridgeStyleRead text={bridge.styleRead} />
-                  )}
-                  {(bridge.phase === "first_outfit" || bridge.phase === "iterating") &&
-                    bridge.currentOutfit && (
-                      <View className="flex-1 justify-center">
-                        {bridge.showCollage ? (
-                          <View className="flex-1 justify-center">
-                            <BridgeCollage
-                              itemIds={bridge.currentOutfit.items.map((i) => i.id)}
-                              gender={bridgeParams.gender || "menswear"}
-                            />
-                            <Animated.View
-                              entering={FadeIn.delay(1500).duration(400)}
-                              className="items-center mt-4"
-                            >
-                              <TouchableOpacity
-                                onPress={bridge.dismissCollage}
-                                className="rounded-full px-8 py-3"
-                                style={{ backgroundColor: colors.primary }}
-                                accessibilityRole="button"
-                                accessibilityLabel="Continue"
-                              >
-                                <Text
-                                  className="text-base font-semibold"
-                                  style={{ color: colors.primaryForeground }}
-                                >
-                                  Continue
-                                </Text>
-                              </TouchableOpacity>
-                            </Animated.View>
-                          </View>
-                        ) : (
-                          <BridgeOutfitCard
-                            items={bridge.currentOutfit.items}
-                            euraComment={bridge.euraComment}
-                            swappingItemId={bridge.swappingItemId}
-                            isRegenerating={bridge.isRegenerating}
-                            currentOccasion={bridge.currentOccasion}
-                            interactionCount={bridge.interactionCount}
-                            onSwapItem={bridge.handleSwapItem}
-                            onChangeScenario={bridge.handleChangeScenario}
-                            onCommitLook={bridge.handleCommitLook}
-                          />
-                        )}
-                      </View>
-                    )}
-                  {bridge.phase === "handoff" && (
-                    <BridgeHandoff onAddClothes={bridge.enterAddMode} onSkip={bridge.skipToLater} />
-                  )}
-                  <View className="items-center pb-6 pt-2">
-                    <MiraOrb state={bridge.isTTSSpeaking ? "listening" : "idle"} size="sm" />
-                  </View>
-                </SafeAreaView>
-              </Animated.View>
-            )}
-
-            {/* Bridge toast */}
-            {bridge.phase === "adding" && bridge.latestItemComment && (
-              <BridgeItemComment comment={bridge.latestItemComment} />
+            {/* Onboarding Beats 2-5 — full-bleed above everything. Unmounts
+                itself when the readback finishes, leaving the user on a Live
+                screen whose socket is already connected. */}
+            {areBeatsActive && (
+              <OnboardingBeats
+                beat={beats.beat}
+                isSpeaking={beats.isSpeaking}
+                gender={beats.gender}
+                chips={beats.chips}
+                onSelectGender={beats.selectGender}
+                onToggleChip={beats.toggleChip}
+                onConfirmLane={beats.confirmLane}
+                onLeavePinterest={beats.leavePinterest}
+              />
             )}
 
             {/* Greeting Overlay */}
             {interactionMode === "voice" &&
               showGreeting &&
-              !isBridgeInProgress &&
-              !bridgeParams.fromOnboarding && (
+              !areBeatsActive &&
+              !liveParams.onboardingBeats && (
                 <Animated.View
                   entering={FadeIn}
                   exiting={FadeOut}
