@@ -1120,9 +1120,29 @@ async def chat_completions(request: Request):
     if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
         raise HTTPException(status_code=400, detail="Invalid CLM payload: expected {messages: [...]}")
     messages = body.get("messages", [])
-    custom_session_id = request.query_params.get("custom_session_id")
+
+    # custom_session_id arrives in the BODY, not the query string. Hume owns this field —
+    # the app sends it up on chat_metadata (#625) and Hume forwards it into the CLM payload.
+    # Reading only the query param meant it was ALWAYS None on a real Hume turn: the measured
+    # request carried `query_keys=[]`, so _resolve_turn_user_id never got the one key the
+    # sidecar registers under, fell through to the guarded borrow, and every voice turn ran as
+    # the shared `test-user` fallback — no closet, no taste identity, memory writes merged.
+    # That is precisely the failure #625 set out to prevent, and it was inert in prod because
+    # the id was being read from the wrong place.
+    #
+    # Query param still wins when present: it is how the sandbox and local repro drive this
+    # endpoint, and a caller that states the session explicitly should not be second-guessed.
+    body_session_id = body.get("custom_session_id")
+    body_session_id = body_session_id.strip() if isinstance(body_session_id, str) else None
+    query_session_id = request.query_params.get("custom_session_id")
+    custom_session_id = query_session_id or body_session_id or None
+    session_id_source = "query" if query_session_id else ("body" if body_session_id else "absent")
+
     # Frontend (useEuraLocation) appends lat / lon on the CLM URL. Parsed once here,
     # threaded into the ambient-context resolve. Absent/malformed -> None (weather no-op).
+    # NB unverified whether Hume forwards these at all — the one measured turn had no query
+    # params, but the app had no location fix to send either, so that is not evidence. If
+    # weather is dead on voice, this is the first place to look.
     location = parse_location(request.query_params)
     # The user's own JWT, appended to the CLM URL by the phone the same way lat/lon
     # are (#354). Authoritative identity for the turn (SEC-1); absent on the shipping
@@ -1135,7 +1155,7 @@ async def chat_completions(request: Request):
     # the propagated session was None when it was just the unset query param.
     logger.info(
         f"CLM request [{CLM_MODE}] — raw custom_session_id={custom_session_id} "
-        f"(pre-fallback), messages: {len(messages)}"
+        f"(pre-fallback, source={session_id_source}), messages: {len(messages)}"
     )
     if messages:
         last = messages[-1]
