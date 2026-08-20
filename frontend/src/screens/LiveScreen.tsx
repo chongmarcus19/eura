@@ -114,6 +114,7 @@ export function LiveScreen() {
     isAudioEnabled,
     toggleAudio,
     setMicPaused,
+    setAudioOutputSuppressed,
     isMicPermissionDenied,
     isSessionActive,
     connect: connectVoice,
@@ -411,6 +412,14 @@ export function LiveScreen() {
     // own voice — with AEC treating it as far-end speech.
     setMicPaused(!isEuraOnScreen || areBeatsActive);
   }, [isEuraOnScreen, areBeatsActive, setMicPaused]);
+
+  // The beats own the speaker for exactly as long as their overlay is up. Hume
+  // fires its greeting the moment the socket opens at Beat 5, so without this the
+  // backend greeting talks over session_opener.mp3. Releasing it flushes anything
+  // Hume queued meanwhile, so the greeting cannot surface late on top of Beat 6.
+  useEffect(() => {
+    setAudioOutputSuppressed(areBeatsActive);
+  }, [areBeatsActive, setAudioOutputSuppressed]);
 
   // Eura goes blind whenever the user leaves the Live screen, switches to text, or drops the voice
   // session — the camera must never outlive the invocation that opened it.
