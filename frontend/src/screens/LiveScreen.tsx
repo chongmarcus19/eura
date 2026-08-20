@@ -126,23 +126,28 @@ export function LiveScreen() {
     chatId,
   } = useHumeEVI();
 
-  // Onboarding Beats 2-5. Mounted HERE, above the overlay, because Beat 4
+  // Onboarding Beats 2-5. Mounted HERE, above the overlay, because Beat 5
   // pre-connects Hume and useHumeEVI drops its socket on unmount — a hook in the
   // onboarding stack would throw the handshake away on the way to this screen.
   //
-  // `beatsEligible` starts false and is confirmed against storage: the auth
-  // screen flips hasCompletedOnboarding before the beats have actually played,
-  // so a cold kill mid-Beat-3 would otherwise strand the user past them forever.
-  const [beatsEligible, setBeatsEligible] = useState(false);
+  // Seeded OPTIMISTICALLY from the nav param and only revoked if storage says the
+  // beats already played. Seeding false and waiting for the read would render the
+  // bare Live screen for a frame before the overlay slams over it — a flash of
+  // the app's interior on the one screen where the whole point is that a person
+  // showed up, not that an app loaded.
+  //
+  // The storage check exists because the auth screen flips hasCompletedOnboarding
+  // before the beats have played, so a cold kill mid-Beat-3 would otherwise strand
+  // the user past them forever.
+  const [beatsEligible, setBeatsEligible] = useState(!!liveParams.onboardingBeats);
   useEffect(() => {
     if (!liveParams.onboardingBeats) return;
     (async () => {
       try {
         const played = await AsyncStorage.getItem(BEATS_COMPLETED_KEY);
-        if (played !== "true") setBeatsEligible(true);
+        if (played === "true") setBeatsEligible(false);
       } catch {
         // Storage unreadable — play them. A second viewing beats a missed first one.
-        setBeatsEligible(true);
       }
     })();
   }, [liveParams.onboardingBeats]);

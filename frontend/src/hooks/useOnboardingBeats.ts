@@ -6,7 +6,7 @@
  * are sequenced on resolved promises, and it dismisses itself by transitioning
  * to "done". What changed is the content, not the pattern.
  *
- * WHY IT LIVES INSIDE LiveScreen: Beat 4 pre-connects Hume so the handshake is
+ * WHY IT LIVES INSIDE LiveScreen: Beat 5 pre-connects Hume so the handshake is
  * done before the user speaks in Beat 6. useHumeEVI closes its socket on
  * unmount, so a hook mounted in the onboarding stack would throw that handshake
  * away on navigation. Mounting once, here, is the only arrangement where the
@@ -33,16 +33,16 @@ export type Beat = 2 | 3 | 4 | 5 | 6;
 export const BEATS_COMPLETED_KEY = "onboardingBeatsCompleted";
 
 /**
- * Dwell used when a beat's clip isn't bundled yet. The clips are blocked on copy
- * sign-off (D2); the flow must still be complete and testable without them, so a
- * missing clip costs a pause, never a skipped beat.
+ * Dwell used when a beat has no clip. All 11 clips are rendered and registered,
+ * so nothing hits this today — it exists so that a key added to the resolver
+ * without a matching MP3 costs a pause rather than a crash or a skipped beat.
  */
 const SILENT_DWELL_MS = 1200;
 
 interface Params {
   /** True only for a first run — LiveScreen derives this from the nav param + storage. */
   active: boolean;
-  /** From useHumeEVI. Called before connect so the mic never comes up hot. */
+  /** From useHumeEVI. Called before connect (Beat 5) so the mic never comes up hot. */
   setMicPaused: (paused: boolean) => void;
   /** From useHumeEVI. */
   connectVoice: () => Promise<void>;
@@ -64,6 +64,10 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   // must not restart it.
   const enteredRef = useRef<Set<Beat>>(new Set());
   const cancelledRef = useRef(false);
+  // Beat 3 advances only when its reaction clip ENDS (~2s), so Continue stays
+  // live and re-tappable that whole time. Without this, a double-tap fires the
+  // persist writes twice and restarts the clip under itself.
+  const laneConfirmedRef = useRef(false);
 
   /** Play a clip if we have it, otherwise dwell. Resolves when the beat may advance. */
   const playOrDwell = useCallback(
@@ -78,7 +82,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   );
 
   const finish = useCallback(async () => {
-    // The mic has been suppressed since Beat 4; Beat 6 is where she starts listening.
+    // The mic has been suppressed since Beat 5; Beat 6 is where she starts listening.
     setMicPaused(false);
     setBeat(6);
     setCompleted(true);
@@ -173,11 +177,14 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   }, []);
 
   /**
-   * Confirm the lane. Fires the reaction clip IMMEDIATELY and persists behind it
+   * Confirm the Beat 3 picks. Fires the reaction clip IMMEDIATELY and persists behind it
    * — the clip is what makes this feel like a conversation rather than a form,
    * and it must never wait on the network.
    */
   const confirmLane = useCallback(() => {
+    if (laneConfirmedRef.current) return;
+    laneConfirmedRef.current = true;
+
     const pickedGender = gender;
     const pickedChips = [...chips];
 
