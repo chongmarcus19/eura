@@ -631,7 +631,77 @@ def _log_turn_latency(
         record.note(path=path, words=words, timings=timings)
 
 
-async def generate_live_response(messages: list[dict], custom_session_id: str | None, location: str | None = None):
+def _resolve_turn_user_id(token: str | None, custom_session_id: str | None) -> str:
+    """Which user does this CLM turn belong to? (audit SEC-1)
+
+    The answer is load-bearing far beyond the reply: heard-item extraction and
+    session distillation run on every turn and WRITE under this user_id, so a
+    wrong resolution is silent cross-user data corruption, not just a wrong
+    answer. Resolution order:
+
+      1. JWT on the CLM query params — authoritative. Same validation as the
+         sidecar door below (decode_token: signature + expiry), same claim
+         order (sub, then user_id). An invalid/expired/claimless token falls
+         through to the session match rather than failing the turn — voice
+         degrades gracefully, and the shipping app sends no token yet.
+      2. The sidecar session matching Hume's custom_session_id.
+      3. Borrow — ONLY when exactly one distinct user has a live sidecar
+         (see the comment at the borrow). Ambiguity never guesses.
+      4. Dev fallback.
+    """
+    if token:
+        try:
+            from api.auth import decode_token
+
+            payload = decode_token(token)
+            token_user = payload.get("sub") or payload.get("user_id")
+            if token_user:
+                return token_user
+            logger.warning("[SEC1] CLM token valid but carries no user claim — falling through to session match")
+        except Exception as e:
+            # Never log the token itself. HTTPException from decode_token lands here too.
+            logger.warning(f"[SEC1] CLM token rejected ({type(e).__name__}) — falling through to session match")
+
+    if custom_session_id:
+        matching = sessions.get(custom_session_id)
+        if matching and matching.user_id:
+            return matching.user_id
+
+    # Borrow, guarded. Hume mints a fresh chatId on reconnect before the sidecar
+    # re-registers, so an unresolved turn mid-session is routine — with ONE user
+    # live, attributing it to them is the reconnect healing the token-less
+    # shipping app depends on. Guarded on distinct USERS, not session count: a
+    # reconnect overlap is briefly two sessions for the same user, and that is
+    # exactly the moment this path exists for. With 2+ distinct users there is
+    # no safe guess — the old any-session borrow here was audit SEC-1: user A's
+    # turn processed (and WROTE memory/wardrobe) as user B. Refuse instead.
+    # DELETE this whole borrow once the app ships the token on the CLM URL.
+    live_users = {s.user_id for s in sessions._sessions.values() if s.is_connected and s.user_id}
+    if len(live_users) == 1:
+        borrowed = next(iter(live_users))
+        logger.warning(
+            f"[SEC1] CLM turn unresolved (custom_session_id={custom_session_id}) — "
+            f"borrowing the only live sidecar user {borrowed}"
+        )
+        return borrowed
+    if len(live_users) > 1:
+        logger.error(
+            f"[SEC1] CLM turn unresolved (custom_session_id={custom_session_id}) and "
+            f"{len(live_users)} distinct users have live sidecars — refusing to borrow, "
+            f"falling to dev fallback"
+        )
+
+    fallback = os.getenv("DEV_USER_ID") or "test-user"
+    logger.warning(f"No authenticated user_id — using fallback '{fallback}'")
+    return fallback
+
+
+async def generate_live_response(
+    messages: list[dict],
+    custom_session_id: str | None,
+    location: str | None = None,
+    token: str | None = None,
+):
     """Route through MiraController — real Eura coaching.
 
     Hume's CLM protocol: the entire SSE stream becomes ONE TTS utterance.
@@ -641,6 +711,8 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
 
     location is a "lat,lon" string parsed from the CLM query params (or None),
     used to resolve weather/season ambient context for the coaching rules.
+    token is the user's JWT from the CLM query params (or None — the shipping
+    app doesn't send one yet); see _resolve_turn_user_id.
     """
     # Latency clock. Starts the moment Hume hands us the turn and is read at three points below:
     # the controller returning, the first chunk hitting the wire, and [DONE]. The span up to the
@@ -684,21 +756,9 @@ async def generate_live_response(messages: list[dict], custom_session_id: str | 
         )
         return
 
-    # Resolve user_id first — prefer the sidecar session matching Hume's
-    # custom_session_id; else borrow from any connected sidecar session.
-    user_id: Optional[str] = None
-    if custom_session_id:
-        matching = sessions.get(custom_session_id)
-        if matching and matching.user_id:
-            user_id = matching.user_id
-    if not user_id:
-        for s in sessions._sessions.values():
-            if s.is_connected and s.user_id:
-                user_id = s.user_id
-                break
-    if not user_id:
-        user_id = os.getenv("DEV_USER_ID") or "test-user"
-        logger.warning(f"No authenticated user_id — using fallback '{user_id}'")
+    # Resolve user_id first — token, then sidecar session match, then borrow.
+    # See _resolve_turn_user_id for the order and why it matters (SEC-1).
+    user_id = _resolve_turn_user_id(token, custom_session_id)
 
     # Resolve session_id. Reuse the cached controller's session_id when we
     # have one so memory writes (raw_session_logs, closet_items heard rows,
@@ -946,6 +1006,10 @@ async def chat_completions(request: Request):
     # Frontend (useEuraLocation) appends lat / lon on the CLM URL. Parsed once here,
     # threaded into the ambient-context resolve. Absent/malformed -> None (weather no-op).
     location = parse_location(request.query_params)
+    # The user's own JWT, appended to the CLM URL by the phone the same way lat/lon
+    # are (#354). Authoritative identity for the turn (SEC-1); absent on the shipping
+    # app today, so every downstream consumer must tolerate None. Never logged.
+    token = request.query_params.get("token")
 
     # 2026-05-26: Log the RAW pre-fallback query param, clearly labeled. The
     # resolved session_id is logged separately in generate_live_response.
@@ -962,7 +1026,7 @@ async def chat_completions(request: Request):
     if CLM_MODE == "echo":
         generator = generate_echo_response(messages, custom_session_id)
     else:
-        generator = generate_live_response(messages, custom_session_id, location=location)
+        generator = generate_live_response(messages, custom_session_id, location=location, token=token)
     return StreamingResponse(generator, media_type="text/event-stream")
 
 
@@ -977,16 +1041,29 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     session = sessions.get_or_create(session_id)
     session.websocket = websocket
 
-    # Resolve user_id from JWT token query param.
+    # Resolve user_id from JWT token query param. A valid token OVERRIDES any
+    # user_id already on the session: an unresolved CLM turn can race ahead of
+    # this handshake and pre-stamp the chatId session with a guessed/fallback
+    # identity (see _resolve_turn_user_id) — the token is proof of who this
+    # socket belongs to, the stamp is not. Without the override, a pre-stamped
+    # session would pin every later session-matched turn to the wrong user.
     token = websocket.query_params.get("token")
-    if token and not session.user_id:
+    if token:
         try:
             from api.auth import decode_token
 
             payload = decode_token(token)
-            session.user_id = payload.get("sub") or payload.get("user_id")
+            token_user = payload.get("sub") or payload.get("user_id")
+            if token_user:
+                if session.user_id and session.user_id != token_user:
+                    logger.warning(
+                        f"[SEC1] [{session_id}] sidecar token overrides pre-stamped user "
+                        f"{session.user_id} -> {token_user}"
+                    )
+                session.user_id = token_user
             logger.info(f"[{session_id}] Authenticated user: {session.user_id}")
         except Exception as e:
+            # Invalid/expired token: keep whatever identity the session already has.
             logger.warning(f"[{session_id}] Token decode failed: {type(e).__name__}: {e}")
 
     logger.info(f"[{session_id}] Sidecar WebSocket connected (user={session.user_id})")
