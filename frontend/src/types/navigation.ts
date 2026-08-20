@@ -7,22 +7,19 @@ export type RootStackParamList = {
   ColorPalette: undefined;
 };
 
-export interface BridgeParams {
-  fromOnboarding?: boolean;
-  colorPalette?: {
-    season: string;
-    undertone: string;
-    best_colors: string[];
-    avoid_colors: string[];
-    depth?: string;
-    chroma?: string;
-  };
-  gender?: string;
-  aestheticPicks?: string[];
+/**
+ * Params LiveScreen accepts. `onboardingBeats` is set once, by the auth screen,
+ * to run Beats 2-5 as an overlay on first launch.
+ *
+ * colorPalette is gone: the selfie/palette step is deferred to a post-session-1
+ * deepener, and usePostOnboardingBridge — its only consumer — was removed.
+ */
+export interface LiveScreenParams {
+  onboardingBeats?: boolean;
 }
 
 export type MainTabParamList = {
-  Live: BridgeParams | undefined;
+  Live: LiveScreenParams | undefined;
   Mart: undefined;
   Profile: undefined;
 };

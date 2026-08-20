@@ -1,0 +1,226 @@
+/**
+ * useOnboardingBeats — the Beat 2-5 state machine.
+ *
+ * Replaces usePostOnboardingBridge. Same shape as the flow it supersedes: a nav
+ * param mounts it, an enum drives an overlay rendered inside LiveScreen, clips
+ * are sequenced on resolved promises, and it dismisses itself by transitioning
+ * to "done". What changed is the content, not the pattern.
+ *
+ * WHY IT LIVES INSIDE LiveScreen: Beat 4 pre-connects Hume so the handshake is
+ * done before the user speaks in Beat 6. useHumeEVI closes its socket on
+ * unmount, so a hook mounted in the onboarding stack would throw that handshake
+ * away on navigation. Mounting once, here, is the only arrangement where the
+ * pre-connection survives.
+ *
+ * WHY expo-audio AND NOT modules/audio: the native module is a raw-PCM sink
+ * (int16/48k/mono, no decoder, no file input) and emits no playback-finished
+ * event — the very signal every transition below depends on. useBridgeTTS is
+ * the incumbent MP3 player and already has didJustFinish.
+ */
+
+import { useState, useCallback, useEffect, useRef } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useBridgeTTS } from "./useBridgeTTS";
+import { useEuraLocation } from "./useEuraLocation";
+import { EURA_AUDIO } from "../assets/euraAudio";
+import { laneClusterFor, readbackClipKeyFor, type LaneCluster } from "../utils/onboardingClips";
+import { persistWithRetry } from "../utils/persistWithRetry";
+import * as onboardingService from "../services/api/onboarding.service";
+import * as authService from "../services/api/auth.service";
+
+export type Beat = 2 | 3 | 4 | 5 | 6;
+
+/** Set once the beats have actually played, separately from hasCompletedOnboarding. */
+export const BEATS_COMPLETED_KEY = "onboardingBeatsCompleted";
+
+/**
+ * Dwell used when a beat's clip isn't bundled yet. The clips are blocked on copy
+ * sign-off (D2); the flow must still be complete and testable without them, so a
+ * missing clip costs a pause, never a skipped beat.
+ */
+const SILENT_DWELL_MS = 1200;
+
+interface Params {
+  /** True only for a first run — LiveScreen derives this from the nav param + storage. */
+  active: boolean;
+  /** From useHumeEVI. Called before connect so the mic never comes up hot. */
+  setMicPaused: (paused: boolean) => void;
+  /** From useHumeEVI. */
+  connectVoice: () => Promise<void>;
+}
+
+export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Params) {
+  const [beat, setBeat] = useState<Beat>(2);
+  // `completed` is the beats finishing; `isDone` folds in "never started". These
+  // must stay separate — `active` arrives false and flips true only after the
+  // storage check resolves, so seeding isDone from it would latch done forever.
+  const [completed, setCompleted] = useState(false);
+  const isDone = !active || completed;
+  const [gender, setGender] = useState<string | null>(null);
+  const [chips, setChips] = useState<string[]>([]);
+
+  const { playBundled, isSpeaking, stop } = useBridgeTTS();
+  const { requestAndFetch } = useEuraLocation();
+
+  // One-shot guards. Effects below are keyed on `beat`, and a re-render mid-clip
+  // must not restart it.
+  const enteredRef = useRef<Set<Beat>>(new Set());
+  const cancelledRef = useRef(false);
+
+  /** Play a clip if we have it, otherwise dwell. Resolves when the beat may advance. */
+  const playOrDwell = useCallback(
+    async (asset: number | null) => {
+      if (asset == null) {
+        await new Promise((r) => setTimeout(r, SILENT_DWELL_MS));
+        return;
+      }
+      await playBundled(asset);
+    },
+    [playBundled],
+  );
+
+  const finish = useCallback(async () => {
+    // The mic has been suppressed since Beat 4; Beat 6 is where she starts listening.
+    setMicPaused(false);
+    setBeat(6);
+    setCompleted(true);
+    try {
+      await AsyncStorage.setItem(BEATS_COMPLETED_KEY, "true");
+    } catch (err) {
+      // A lost flag means the beats replay once on next launch — annoying, not broken.
+      console.warn("[onboarding] could not persist beats-completed flag", err);
+    }
+  }, [setMicPaused]);
+
+  // --- Beat 2: intro. Plays on mount, advances to the chips on its own. ---
+  useEffect(() => {
+    if (!active || isDone || beat !== 2 || enteredRef.current.has(2)) return;
+    enteredRef.current.add(2);
+    (async () => {
+      await playOrDwell(EURA_AUDIO.onboarding.intro());
+      if (!cancelledRef.current) setBeat(3);
+    })();
+  }, [active, isDone, beat, playOrDwell]);
+
+  // --- Beat 4: location ask + the Pinterest line. ---
+  useEffect(() => {
+    if (!active || isDone || beat !== 4 || enteredRef.current.has(4)) return;
+    enteredRef.current.add(4);
+
+    // Relocated from the bridge, which was the app's ONLY location prompt.
+    // Fire-and-forget: useHumeEVI reads the cached fix when it builds the WS URL,
+    // and a user who declines still gets the whole coaching product.
+    requestAndFetch().catch(() => {});
+
+    (async () => {
+      await playOrDwell(EURA_AUDIO.onboarding.pinterestAsk());
+    })();
+  }, [active, isDone, beat, requestAndFetch, playOrDwell]);
+
+  // --- Beat 5: pre-connect Hume, then readback, then the session opener. ---
+  //
+  // The connect happens HERE and not on entering Beat 4, which is where the
+  // design spec suggested it (it allows "Beat 4 or 5"). Beat 4 is Pinterest, and
+  // Pinterest OAuth opens the system browser — the app backgrounds, and
+  // useHumeEVI's AppState handler disconnects a live session on background. So
+  // connecting at Beat 4 would tear itself down for every user who actually
+  // connects, which is precisely the group we most want to keep.
+  //
+  // The readback plus the session opener covers the handshake either way, and
+  // this also keeps the mic-permission prompt off the Pinterest screen.
+  useEffect(() => {
+    if (!active || isDone || beat !== 5 || enteredRef.current.has(5)) return;
+    enteredRef.current.add(5);
+
+    // ORDER IS LOAD-BEARING. ws.onopen calls startRecording(), which opens a
+    // fresh UNMUTED mic, and only then re-derives from the refs applyMicState()
+    // reads. Pausing first means the mic is muted the instant it exists.
+    // Reversed, there is a live window where it hears Eura's own clips.
+    setMicPaused(true);
+    connectVoice().catch((err) => {
+      // A failed pre-connect costs 2-3s at Beat 6, not the onboarding.
+      console.warn("[onboarding] Hume pre-connect failed; Beat 6 will connect on demand", err);
+    });
+
+    (async () => {
+      await playOrDwell(EURA_AUDIO.onboarding.readbackFor(readbackClipKeyFor(chips)));
+      if (cancelledRef.current) return;
+      await playOrDwell(EURA_AUDIO.onboarding.sessionOpener());
+      if (cancelledRef.current) return;
+      await finish();
+    })();
+  }, [active, isDone, beat, chips, setMicPaused, connectVoice, playOrDwell, finish]);
+
+  useEffect(() => {
+    return () => {
+      cancelledRef.current = true;
+      stop();
+    };
+  }, [stop]);
+
+  // --- Beat 3 actions ---
+
+  const toggleChip = useCallback((id: string) => {
+    setChips((prev) => {
+      if (prev.includes(id)) return prev.filter((c) => c !== id);
+      if (prev.length >= 3) return prev; // Max 3, per spec.
+      return [...prev, id];
+    });
+  }, []);
+
+  const selectGender = useCallback((id: string) => {
+    setGender(id);
+    setChips([]); // Chip vocabulary is gender-scoped; stale picks would be invalid.
+  }, []);
+
+  /**
+   * Confirm the lane. Fires the reaction clip IMMEDIATELY and persists behind it
+   * — the clip is what makes this feel like a conversation rather than a form,
+   * and it must never wait on the network.
+   */
+  const confirmLane = useCallback(() => {
+    const lane: LaneCluster = laneClusterFor(chips);
+    const pickedGender = gender;
+    const pickedChips = [...chips];
+
+    void (async () => {
+      await playOrDwell(EURA_AUDIO.onboarding.reactionFor(lane));
+      if (!cancelledRef.current) setBeat(4);
+    })();
+
+    // Both writes get retry. Chips are not lower-value than gender: dropped, they
+    // exist only as this session's nav params and session 2 has nothing to recall.
+    if (pickedGender) {
+      void persistWithRetry("gender", () => onboardingService.completeOnboarding(pickedGender));
+    }
+    if (pickedChips.length > 0) {
+      void persistWithRetry("aesthetic chips", () =>
+        // No users.aesthetic_chips column exists. preferredStyles normalizes to
+        // style_dna.style_preferences.aesthetic_references, which mart and
+        // coaching already read. The colour arrays are required by the request
+        // model and sent empty deliberately — the backend deep-merges, so this
+        // cannot clobber Pinterest or coaching taste.
+        authService.updateStyleProfile({
+          preferredStyles: pickedChips,
+          favoriteColors: [],
+          avoidColors: [],
+        }),
+      );
+    }
+  }, [chips, gender, playOrDwell]);
+
+  // --- Beat 4 actions (both land on Beat 5; skipping costs no data) ---
+  const leavePinterest = useCallback(() => setBeat(5), []);
+
+  return {
+    beat,
+    isDone,
+    isSpeaking,
+    gender,
+    chips,
+    selectGender,
+    toggleChip,
+    confirmLane,
+    leavePinterest,
+  };
+}

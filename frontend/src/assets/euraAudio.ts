@@ -50,6 +50,33 @@ const AESTHETIC_LINES: Record<string, EuraAudioAsset> = {
 };
 
 // ---------------------------------------------------------------------------
+// Onboarding — Beats 2-5 (see docs: EURA_ONBOARDING_DESIGN_SPEC.md)
+//
+// NOT YET RECORDED. The clips are blocked on copy sign-off (decision D2); the
+// beat machine is built to run without them, falling back to a fixed dwell so
+// the flow is complete and testable today and audio is a purely additive drop-in.
+//
+// To land them: render the MP3s into assets/audio/eura/onboarding/, then move
+// each filename out of MISSING and into a real require() below. Because RN needs
+// literal require paths, a clip that isn't on disk cannot be referenced at all —
+// a require() to a missing file is a bundler error, not a runtime null.
+//
+// Expected filenames (snake_case, matching the season_openers/ convention):
+//   intro.mp3  pinterest_ask.mp3  location_ask.mp3  session_opener.mp3
+//   reactions/{clean,rugged,streetwear,classic,mixed}.mp3
+//   readbacks/{clean_minimal,clean_streetwear,classic_smart,
+//              streetwear_relaxed,rugged_street,rugged_workwear,none}.mp3
+// ---------------------------------------------------------------------------
+
+// Populate as clips land, e.g.:
+//   const ONBOARDING_REACTIONS: Record<string, EuraAudioAsset> = {
+//     clean: require("../../assets/audio/eura/onboarding/reactions/clean.mp3"),
+//   };
+const ONBOARDING_REACTIONS: Record<string, EuraAudioAsset> = {};
+const ONBOARDING_READBACKS: Record<string, EuraAudioAsset> = {};
+const ONBOARDING_SINGLES: Record<string, EuraAudioAsset> = {};
+
+// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
@@ -62,6 +89,19 @@ export const EURA_AUDIO = {
       season ? (SEASON_OPENERS[season] ?? null) : null,
     aestheticLineFor: (aesthetic: string | undefined | null): EuraAudioAsset | null =>
       aesthetic ? (AESTHETIC_LINES[aesthetic] ?? null) : null,
+  },
+  onboarding: {
+    // Each returns null until the clip is recorded and required in above.
+    // Callers MUST treat null as "no audio for this beat" and fall back to a
+    // dwell — never as an error, and never by skipping the beat.
+    intro: (): EuraAudioAsset | null => ONBOARDING_SINGLES.intro ?? null,
+    pinterestAsk: (): EuraAudioAsset | null => ONBOARDING_SINGLES.pinterestAsk ?? null,
+    locationAsk: (): EuraAudioAsset | null => ONBOARDING_SINGLES.locationAsk ?? null,
+    sessionOpener: (): EuraAudioAsset | null => ONBOARDING_SINGLES.sessionOpener ?? null,
+    reactionFor: (lane: string | undefined | null): EuraAudioAsset | null =>
+      lane ? (ONBOARDING_REACTIONS[lane] ?? null) : null,
+    readbackFor: (key: string | undefined | null): EuraAudioAsset | null =>
+      key ? (ONBOARDING_READBACKS[key] ?? null) : null,
   },
   // Future categories — populate as pre-rendered audio is added:
   // fillers: { ... },

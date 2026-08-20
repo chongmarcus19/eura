@@ -1,14 +1,23 @@
 import { AppText as Text } from "../ui/AppText";
 /**
- * StyleStep — Gender presentation + aesthetic picks during onboarding.
- * Step 2 of 3 (after Color Palette, before Pinterest).
+ * StyleStep — Beat 3 of onboarding: gender presentation + aesthetic picks.
  *
- * Collects:
- *   - Gender/presentation: womenswear / menswear / both-fluid
- *   - 1-3 aesthetic picks from ~8 options per gender category
+ * Now CONTROLLED by useOnboardingBeats, which owns the selections because it
+ * also needs them to choose the Beat 3 reaction clip and the Beat 5 readback.
+ * The option data below is unchanged from the wizard this replaced.
+ *
+ * Two behaviour changes from the wizard version:
+ *   - 0 chips is allowed. The spec permits skipping entirely (Eura falls back to
+ *     mid-register coaching and a generic readback).
+ *   - Picks render as a chip row rather than a 2-col description grid — the beat
+ *     is ~15s and reading eight descriptions does not fit in it.
+ *
+ * Gender ids are deliberately unchanged: set_onboarding_gender writes them
+ * verbatim to users.gender_preference AND normalizes to known_facts
+ * .clothing_gender. New ids would break knowledge routing.
  */
 
-import React, { useState, useMemo } from "react";
+import React, { useMemo } from "react";
 import { View, TouchableOpacity, ScrollView } from "react-native";
 import Animated, { FadeIn, FadeInUp } from "react-native-reanimated";
 import { useTheme } from "../../theme/ThemeContext";
@@ -103,31 +112,32 @@ const GENDER_OPTIONS: GenderOption[] = [
 ];
 
 interface StyleStepProps {
-  onComplete: (gender: string, aestheticPicks: string[]) => void;
-  onBack?: () => void;
+  gender: string | null;
+  chips: string[];
+  onSelectGender: (id: string) => void;
+  onToggleChip: (id: string) => void;
+  onConfirm: () => void;
 }
 
-export function StyleStep({ onComplete, onBack }: StyleStepProps) {
+export function StyleStep({
+  gender,
+  chips,
+  onSelectGender,
+  onToggleChip,
+  onConfirm,
+}: StyleStepProps) {
   const { colors } = useTheme();
-  const [selectedGender, setSelectedGender] = useState<string | null>(null);
-  const [selectedAesthetics, setSelectedAesthetics] = useState<string[]>([]);
 
   const aestheticOptions = useMemo(() => {
-    if (selectedGender === "womenswear") return AESTHETICS_WOMEN;
-    if (selectedGender === "menswear") return AESTHETICS_MEN;
-    if (selectedGender === "both-fluid") return AESTHETICS_FLUID;
+    if (gender === "womenswear") return AESTHETICS_WOMEN;
+    if (gender === "menswear") return AESTHETICS_MEN;
+    if (gender === "both-fluid") return AESTHETICS_FLUID;
     return [];
-  }, [selectedGender]);
+  }, [gender]);
 
-  const toggleAesthetic = (id: string) => {
-    setSelectedAesthetics((prev) => {
-      if (prev.includes(id)) return prev.filter((a) => a !== id);
-      if (prev.length >= 3) return prev; // Max 3
-      return [...prev, id];
-    });
-  };
-
-  const canContinue = selectedGender && selectedAesthetics.length >= 1;
+  // Gender is the only requirement — it routes menswear/womenswear knowledge
+  // from session 1. Chips are optional by design.
+  const canContinue = !!gender;
 
   return (
     <View className="flex-1">
@@ -136,31 +146,26 @@ export function StyleStep({ onComplete, onBack }: StyleStepProps) {
         contentContainerStyle={{ paddingTop: 32, paddingBottom: 24 }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Header */}
         <Animated.View entering={FadeIn.duration(500)}>
           <Text className="font-display text-3xl mb-2" style={{ color: colors.foreground }}>
-            Your style direction
+            Pick your lane
           </Text>
           <Text className="text-base mb-8" style={{ color: colors.mutedForeground, opacity: 0.8 }}>
-            Help me understand how you like to dress. I'll use this to curate your first outfit.
+            Tap what you&apos;re drawn to. Up to three — or none, and I&apos;ll figure it out.
           </Text>
         </Animated.View>
 
-        {/* Gender Selection */}
         <Animated.View entering={FadeInUp.duration(400).delay(100)}>
           <Text className="text-lg font-semibold mb-3" style={{ color: colors.foreground }}>
             I want to be styled in...
           </Text>
           <View className="gap-2 mb-8">
             {GENDER_OPTIONS.map((option) => {
-              const isSelected = selectedGender === option.id;
+              const isSelected = gender === option.id;
               return (
                 <TouchableOpacity
                   key={option.id}
-                  onPress={() => {
-                    setSelectedGender(option.id);
-                    setSelectedAesthetics([]); // Reset aesthetics on gender change
-                  }}
+                  onPress={() => onSelectGender(option.id)}
                   className="rounded-xl px-4 py-3.5"
                   style={{
                     backgroundColor: isSelected ? colors.primary + "18" : colors.secondary,
@@ -168,6 +173,8 @@ export function StyleStep({ onComplete, onBack }: StyleStepProps) {
                     borderColor: isSelected ? colors.primary : colors.border,
                   }}
                   activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
                 >
                   <Text
                     className="text-base font-medium"
@@ -187,43 +194,39 @@ export function StyleStep({ onComplete, onBack }: StyleStepProps) {
           </View>
         </Animated.View>
 
-        {/* Aesthetic Picks */}
-        {selectedGender && (
+        {gender && (
           <Animated.View entering={FadeInUp.duration(400)}>
             <Text className="text-lg font-semibold mb-1" style={{ color: colors.foreground }}>
               My style leans toward...
             </Text>
             <Text className="text-sm mb-4" style={{ color: colors.mutedForeground, opacity: 0.7 }}>
-              Pick up to 3
+              Up to 3 — optional
             </Text>
             <View className="flex-row flex-wrap gap-2">
               {aestheticOptions.map((option) => {
-                const isSelected = selectedAesthetics.includes(option.id);
+                const isSelected = chips.includes(option.id);
+                const atLimit = !isSelected && chips.length >= 3;
                 return (
                   <TouchableOpacity
                     key={option.id}
-                    onPress={() => toggleAesthetic(option.id)}
-                    className="rounded-xl px-4 py-3"
+                    onPress={() => onToggleChip(option.id)}
+                    disabled={atLimit}
+                    className="rounded-full px-4 py-2.5"
                     style={{
                       backgroundColor: isSelected ? colors.primary + "18" : colors.secondary,
                       borderWidth: isSelected ? 1.5 : 1,
                       borderColor: isSelected ? colors.primary : colors.border,
-                      width: "48%",
+                      opacity: atLimit ? 0.4 : 1,
                     }}
                     activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected, disabled: atLimit }}
                   >
                     <Text
                       className="text-sm font-semibold"
                       style={{ color: isSelected ? colors.primary : colors.foreground }}
                     >
                       {option.label}
-                    </Text>
-                    <Text
-                      className="text-xs mt-0.5"
-                      style={{ color: colors.mutedForeground, opacity: 0.7 }}
-                      numberOfLines={2}
-                    >
-                      {option.description}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -233,40 +236,27 @@ export function StyleStep({ onComplete, onBack }: StyleStepProps) {
         )}
       </ScrollView>
 
-      {/* Bottom CTA */}
       <View className="px-6 pb-4 pt-3" style={{ borderTopWidth: 1, borderTopColor: colors.border }}>
-        <View className="flex-row gap-3">
-          {onBack && (
-            <TouchableOpacity
-              onPress={onBack}
-              className="w-12 h-12 items-center justify-center rounded-full"
-              style={{ borderWidth: 2, borderColor: colors.border }}
-            >
-              <Text style={{ color: colors.foreground, fontSize: 20 }}>‹</Text>
-            </TouchableOpacity>
-          )}
-          <TouchableOpacity
-            onPress={() => {
-              if (canContinue) {
-                onComplete(selectedGender!, selectedAesthetics);
-              }
-            }}
-            disabled={!canContinue}
-            className="flex-1 rounded-full h-12 items-center justify-center"
-            style={{
-              backgroundColor: canContinue ? colors.primary : colors.secondary,
-              opacity: canContinue ? 1 : 0.5,
-            }}
-            activeOpacity={0.8}
+        <TouchableOpacity
+          onPress={() => {
+            if (canContinue) onConfirm();
+          }}
+          disabled={!canContinue}
+          className="w-full rounded-full h-12 items-center justify-center"
+          style={{
+            backgroundColor: canContinue ? colors.primary : colors.secondary,
+            opacity: canContinue ? 1 : 0.5,
+          }}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+        >
+          <Text
+            className="font-semibold text-base"
+            style={{ color: canContinue ? colors.primaryForeground : colors.mutedForeground }}
           >
-            <Text
-              className="font-semibold text-base"
-              style={{ color: canContinue ? colors.primaryForeground : colors.mutedForeground }}
-            >
-              Continue
-            </Text>
-          </TouchableOpacity>
-        </View>
+            Continue
+          </Text>
+        </TouchableOpacity>
       </View>
     </View>
   );
