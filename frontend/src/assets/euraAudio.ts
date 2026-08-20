@@ -14,6 +14,8 @@
  * add them here after generating the MP3s.
  */
 
+import { ALL_READBACK_KEYS } from "../utils/onboardingClips";
+
 // Returns the module ID of an expo-audio-compatible asset ref.
 // Typed as `number` because RN's require() returns opaque asset handles.
 export type EuraAudioAsset = number;
@@ -68,3 +70,36 @@ export const EURA_AUDIO = {
   // acks: { ... },
   // transitions: { ... },
 };
+
+// ---------------------------------------------------------------------------
+// Dev-time parity guard.
+//
+// readbackClipKeyFor() and the ONBOARDING_READBACKS map are coupled by string
+// key alone, and nothing enforces the pairing: a key with no clip resolves to
+// null, and null is a 1.2s dwell rather than an error. So a typo — or a new
+// readback rule added without rendering its MP3 — ships as a SILENT PAUSE at the
+// single most load-bearing moment in onboarding, and no test, type, or lint rule
+// would catch it.
+//
+// This project has no frontend test runner, so the check lives here instead and
+// runs on every dev launch. Stripped from release builds.
+// ---------------------------------------------------------------------------
+if (__DEV__) {
+  const missing = ALL_READBACK_KEYS.filter((key) => !(key in ONBOARDING_READBACKS));
+  if (missing.length > 0) {
+    console.error(
+      `[euraAudio] readback clips missing for: ${missing.join(", ")}. ` +
+        `Those chip combinations will play silence at Beat 5. ` +
+        `Render them (backend/scripts/pre_render_bridge_audio.py) and register them above.`,
+    );
+  }
+  const orphans = Object.keys(ONBOARDING_READBACKS).filter(
+    (key) => !ALL_READBACK_KEYS.includes(key),
+  );
+  if (orphans.length > 0) {
+    console.warn(
+      `[euraAudio] readback clips bundled but unreachable: ${orphans.join(", ")}. ` +
+        `No chip combination resolves to them — dead weight in the bundle.`,
+    );
+  }
+}
