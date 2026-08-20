@@ -26,11 +26,16 @@ import { readbackClipKeyFor } from "../utils/onboardingClips";
 import { persistWithRetry } from "../utils/persistWithRetry";
 import * as onboardingService from "../services/api/onboarding.service";
 import * as authService from "../services/api/auth.service";
+import { ONBOARDING_KEYS } from "../services/api/config";
 
 export type Beat = 2 | 3 | 4 | 5 | 6;
 
-/** Set once the beats have actually played, separately from hasCompletedOnboarding. */
-export const BEATS_COMPLETED_KEY = "onboardingBeatsCompleted";
+/**
+ * Set once the beats have actually played, separately from hasCompletedOnboarding.
+ * Cleared by AuthContext whenever the account on this device changes — it is
+ * device-scoped, not user-scoped, so nothing else stops it leaking between users.
+ */
+export const BEATS_COMPLETED_KEY = ONBOARDING_KEYS.BEATS_COMPLETED;
 
 /**
  * Dwell used when a beat has no clip. All 11 clips are rendered and registered,
