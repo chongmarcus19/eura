@@ -464,7 +464,7 @@ def test_three_drops_produce_ONE_run_document_named_for_the_persona(tmp_path, mo
     assert (o1["run_weeks"], o2["run_weeks"], o3["run_weeks"]) == (1, 1, 2)
     path = Path(o3["report_path"])
     assert path.name.startswith("feed_report_run_dev_")  # findable by WHO, not just when
-    body = path.read_text()
+    body = path.read_text(encoding="utf-8")
     for w in (1, 2):
         assert f"week {w}" in body
     assert "week 3" not in body  # the gesture did not manufacture a week
@@ -570,7 +570,7 @@ def test_a_gesture_after_a_drop_does_not_erase_that_weeks_change_rate(tmp_path, 
     after_drop, after_gesture, out = asyncio.run(go())
     assert after_drop is not None
     assert after_gesture == after_drop  # preserved, not blanked
-    assert "change_rate" in Path(out["report_path"]).read_text()
+    assert "change_rate" in Path(out["report_path"]).read_text(encoding="utf-8")
 
 
 def test_the_run_document_is_written_from_week_one_not_only_at_the_end(tmp_path, monkeypatch):
@@ -583,7 +583,7 @@ def test_the_run_document_is_written_from_week_one_not_only_at_the_end(tmp_path,
     server._MART_RUNS.pop(server._session_key("theo", None, "cold", "eura_mart_looks"), None)
     out = asyncio.run(server.mart_surface(regen=True, persona_id="theo", report=True))
     assert Path(out["report_path"]).exists() and out["run_weeks"] == 1
-    assert "week 1" in Path(out["report_path"]).read_text()
+    assert "week 1" in Path(out["report_path"]).read_text(encoding="utf-8")
     assert mart is not None
 
 
@@ -602,7 +602,7 @@ def test_each_week_carries_its_own_signals_with_their_cards(tmp_path, monkeypatc
         return out, ref
 
     out, ref = asyncio.run(go())
-    body = Path(out["report_path"]).read_text()
+    body = Path(out["report_path"]).read_text(encoding="utf-8")
     assert "signal-card" in body  # the card is rendered, not just the brand label
     assert ref in body
 
@@ -769,7 +769,7 @@ def test_a_run_report_is_one_document_named_for_the_persona(tmp_path, monkeypatc
     weeks = [{"week": w, "change_rate": 1.5, "profile": {"taste_identity": "t"}, "items": []} for w in range(1, 11)]
     path = Path(server.write_run_report(weeks, "richard", run_id="RUN1"))
     assert path.name == "feed_report_run_richard_RUN1.html"  # findable by WHO, not only when
-    body = path.read_text()
+    body = path.read_text(encoding="utf-8")
     for w in range(1, 11):
         assert f"week {w}" in body  # all ten weeks in ONE scrollable document
     assert body.count("change_rate 1.5") == 10
@@ -1547,7 +1547,7 @@ def test_two_restarts_render_two_seams_at_their_own_weeks(tmp_path, monkeypatch)
         {"after_week": 1, "before_state": {"toward": {"a": 1}}, "after_state": {}},
         {"after_week": 3, "before_state": {"toward": {"b": 2}}, "after_state": {}},
     ]
-    html = Path(server.write_run_report(weeks, "richard", run_id="T2", seams=seams)).read_text()
+    html = Path(server.write_run_report(weeks, "richard", run_id="T2", seams=seams)).read_text(encoding="utf-8")
     assert html.count("STATE RESET") == 2
     assert html.index("W1 Coat") < html.index("STATE RESET") < html.index("W2 Coat")
 

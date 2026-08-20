@@ -145,11 +145,18 @@ def test_tool_unknown_persona_returns_roster():
     assert "error" in out and "personas" in out
 
 
-def test_tool_replay_without_fixture_returns_note():
+def test_tool_replay_without_fixture_returns_note(tmp_path, monkeypatch):
+    """Hermetic on purpose. Emptying the in-process fixture is not enough: the replay path
+    calls `_load_sim_fixture()` first, which hydrates from `evals/sim_fixtures/sim_fixture.json`
+    when it exists — deliberately, so a restart does not force a re-record. That file is
+    UNTRACKED, so this test used to pass in CI (fresh clone, no file) and fail on any machine
+    that had ever recorded one. It was testing the developer's history, not the guard.
+    """
     import mart_mcp.server as server
 
     server._SIM_FIXTURE = {"search": {}, "need": {}, "feedback": {}}  # ensure empty
     server._SIM_SESSIONS.clear()  # no stale session that would skip the fixture check
+    monkeypatch.setattr(server, "_SIM_FIXTURE_PATH", tmp_path / "no_such_fixture.json")
     out = asyncio.run(server.mart_sim(persona_id="dev", live=False, reset=True))
     assert "note" in out  # tells the user to record a fixture live first
 

@@ -190,7 +190,22 @@ def test_verdict_prompt_holds_its_contract_without_the_handrail(perception):
     kimi probes, read_handrail_bakeoff's control arm) pass one, and that path must keep working.
     """
     _system, user = build_verdict_prompt(_subject(), perception, "")
-    assert "occasion_floor" in user and "whats_carrying_it" in user  # contract intact
+    assert "whats_carrying_it" in user  # contract intact
+
+    # P4/V3 (EURA_READ_OCCASION_BLIND, default ON) took occasion_floor OUT of THE READ
+    # and gave the floor to THE ROOM. This used to assert it unconditionally, which made
+    # the test fail on the shipped default. Asserted per flag state instead, so it now
+    # guards the thing that actually matters: the blind READ must not be handed the
+    # occasion back by accident.
+    from services.reasoner.config import EURA_READ_OCCASION_BLIND
+
+    if EURA_READ_OCCASION_BLIND:
+        assert "occasion_floor" not in user, (
+            "THE READ is occasion-blind by default (P4/V3) — an occasion_floor instruction "
+            "here hands back the signal V3 moved to THE ROOM"
+        )
+    else:
+        assert "occasion_floor" in user
     if perception is None:
         assert "the photo is your only source" in user.lower()
         assert "(none named)" not in user

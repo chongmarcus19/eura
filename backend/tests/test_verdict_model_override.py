@@ -341,7 +341,17 @@ def test_recognition_no_longer_hands_the_model_a_ready_made_answer():
     )
     assert "this is different for you and it is working" not in user, "the example string must be gone"
     assert "FABRICATION" in user, "copying an example must be named as fabrication"
-    assert "BOTH are departures" in user, "adjacent counts as a departure, not just off_lane"
+    # T3 (EURA_RECOGNITION_ALWAYS, default ON) swapped in a second wording of the same
+    # rule, so pinning the OFF variant's literal failed on the shipped default. What is
+    # worth guarding is the RULE — `adjacent` must count as a departure alongside
+    # `off_lane` — so assert that in whichever variant is live.
+    from services.reasoner.config import EURA_RECOGNITION_ALWAYS
+
+    assert "adjacent" in user and "off_lane" in user, "both alignment values must be named"
+    if EURA_RECOGNITION_ALWAYS:
+        assert "Both count" in user, "the ON variant must still say adjacent counts"
+    else:
+        assert "BOTH are departures" in user, "adjacent counts as a departure, not just off_lane"
     # The version must MOVE when the prompt changes — that is its whole job — so this pins the
     # family and the fact that it was bumped past what the prompt looked like before #551, not a
     # literal. A literal fails on exactly the event the field exists to record; it did, on P5.
