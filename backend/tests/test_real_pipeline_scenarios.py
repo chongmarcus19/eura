@@ -1404,7 +1404,7 @@ class TestE2E_MemoryAcrossConversation:
                 {"type": "preference", "content": "Hates yellow, never suggest it"},
                 {
                     "type": "event",
-                    "content": f"Sister's wedding on {wedding.strftime('%B %-d')}",
+                    "content": f"Sister's wedding on {wedding.strftime('%B')} {wedding.day}",
                     "metadata": {"event_date": wedding.isoformat()},
                 },
                 {"type": "fact", "content": "Works in tech, casual dress code"},

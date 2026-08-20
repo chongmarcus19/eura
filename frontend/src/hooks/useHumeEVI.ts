@@ -158,6 +158,28 @@ export function useHumeEVI(): UseHumeEVIReturn {
         setChatId(message.chat_id ?? null);
         setChatGroupId(message.chat_group_id ?? null);
         console.log(`[HumeEVI] Chat started: ${message.chat_id}`);
+        // Tell Hume the id it should forward to our CLM, and make it the SAME id the
+        // sidecar registers under (LiveScreen calls connectSidecar(chatId)).
+        //
+        // Without this the CLM turn arrives with no custom_session_id and no token, so
+        // the backend cannot tell whose turn it is: _resolve_turn_user_id falls through
+        // to borrowing the only live sidecar user, and with 2+ users live it refuses to
+        // guess (correctly — that borrow was audit SEC-1) and drops everyone onto the
+        // shared dev fallback. One tester is fine; a room full of testers all become
+        // "test-user", losing their closet, taste identity and memory writes.
+        //
+        // Sent here rather than in the initial session_settings because chat_id is
+        // Hume's to assign and does not exist until this message. If Hume ever declines
+        // a mid-session custom_session_id, this is inert and we are back to today's
+        // behaviour — it cannot make identity resolution worse than not sending it.
+        if (message.chat_id && wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(
+            JSON.stringify({
+              type: "session_settings",
+              custom_session_id: message.chat_id,
+            }),
+          );
+        }
         break;
 
       case "audio_output":

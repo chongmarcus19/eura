@@ -59,10 +59,27 @@ CLM_MODE = os.getenv("CLM_MODE", "live").lower()
 AMBIENT_BUDGET_SEC = float(os.getenv("AMBIENT_BUDGET_SEC", "1.5"))
 
 
+def _is_production() -> bool:
+    """Read at call time, not import time — tests and Railway set this differently,
+    and an import-time snapshot would freeze whichever won the race."""
+    return os.getenv("ENVIRONMENT", "").lower() == "production"
+
+
 def verify_clm_auth(request: Request) -> None:
-    """Verify Bearer token from Hume matches our CLM_API_KEY."""
+    """Verify Bearer token from Hume matches our CLM_API_KEY.
+
+    Fails CLOSED in production. The old behaviour was to skip the check entirely
+    when CLM_API_KEY was unset, which is fine on a laptop and is a wide-open
+    endpoint on Railway: a missing or misspelled env var turned Eura's coaching
+    pipeline into something anyone who found the URL could drive, on our token
+    budget. A missing key in production is a deployment fault, so it reads as one
+    instead of quietly serving.
+    """
     if not CLM_API_KEY:
-        return  # No auth configured — skip (dev only)
+        if _is_production():
+            logger.error("CLM_API_KEY is not set in production — refusing CLM traffic")
+            raise HTTPException(status_code=503, detail="CLM auth is not configured")
+        return  # No auth configured — dev only
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing Bearer token")
@@ -759,6 +776,34 @@ async def generate_live_response(
     # Resolve user_id first — token, then sidecar session match, then borrow.
     # See _resolve_turn_user_id for the order and why it matters (SEC-1).
     user_id = _resolve_turn_user_id(token, custom_session_id)
+
+    # The voice path was the ONLY route family with no limiter — auth, bridge_tts,
+    # color_analysis, conversation and onboarding all have one. Every turn here is a
+    # full pipeline run (a measured 3-photo batch was 210k tokens, one verdict call
+    # 13k), the caller is Hume rather than the phone, so an IP-based limit would
+    # lump every user into one bucket, and nothing else stands between a client
+    # stuck in a retry loop and the token bill.
+    #
+    # 30/min is deliberately far above conversation: a person speaks maybe 10-20
+    # turns a minute, so this catches runaway loops without ever touching a real
+    # conversation. It is a fuse, not a quota.
+    #
+    # IN-MEMORY ON PURPOSE. `is_rate_limited` tries PostgreSQL first and only falls
+    # back to memory on failure — a blocking DB round-trip, inside an async
+    # generator, on the path with a first-token budget. It stalls the event loop for
+    # every concurrent turn, not just this one, and tests/test_turn_record.py caught
+    # exactly that (a turn went from <0.3s to 1.05s). A fuse does not need to be
+    # shared across workers: a retry loop hammers ONE process and is stopped there.
+    # Called rather than adding a memory_only flag to api/auth.py, which is a
+    # do-not-modify-without-asking file.
+    from api.auth import rate_limiter  # lazy, like every other api.auth use here
+
+    is_limited, _, _ = rate_limiter._mem_check(f"clm_turn:{user_id}", limit=30, window_seconds=60)
+    if is_limited:
+        logger.warning(f"[RATE] CLM turn limit hit for user={user_id} — refusing this turn")
+        yield make_chunk("Give me a moment to catch up.", finish_reason="stop")
+        yield "data: [DONE]\n\n"
+        return
 
     # Resolve session_id. Reuse the cached controller's session_id when we
     # have one so memory writes (raw_session_logs, closet_items heard rows,

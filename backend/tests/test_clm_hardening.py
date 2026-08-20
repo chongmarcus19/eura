@@ -1,0 +1,167 @@
+"""Two things that were safe only because there was one user and one deployment.
+
+Both are pre-TestFlight hardening on the CLM endpoint:
+
+  * `verify_clm_auth` skipped the check entirely when CLM_API_KEY was unset. On a
+    laptop that is convenience; on Railway a missing or misspelled env var left
+    Eura's coaching pipeline open to anyone who found the URL, on our token bill.
+  * The voice path had no rate limit at all — the only route family without one —
+    while every turn on it is a full pipeline run.
+
+Offline: no controller, no DB, no network. The rate-limit test drives the real
+generator with the identity and controller seams stubbed.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from api.routes import hume
+
+
+def _request(auth_header: str | None = None) -> SimpleNamespace:
+    headers = {"Authorization": auth_header} if auth_header else {}
+    return SimpleNamespace(headers=headers)
+
+
+# --- fail closed in production --------------------------------------------
+
+
+def test_a_missing_key_in_production_refuses_traffic(monkeypatch):
+    """A deployment fault should read as one. Serving anyway is how an unauthenticated
+    endpoint stays unnoticed until someone else finds it."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    with pytest.raises(HTTPException) as e:
+        hume.verify_clm_auth(_request())
+    assert e.value.status_code == 503
+
+
+def test_a_missing_key_outside_production_still_skips(monkeypatch):
+    """Local dev runs without a CLM key on purpose — this must not become a
+    laptop-configuration chore."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+
+    hume.verify_clm_auth(_request())  # does not raise
+
+
+def test_the_environment_is_read_per_call_not_at_import(monkeypatch):
+    """An import-time snapshot would freeze whichever of tests/Railway set the var
+    first, and the production branch would silently never run."""
+    monkeypatch.setattr(hume, "CLM_API_KEY", "")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    hume.verify_clm_auth(_request())
+
+    monkeypatch.setenv("ENVIRONMENT", "PRODUCTION")  # case-insensitive too
+    with pytest.raises(HTTPException):
+        hume.verify_clm_auth(_request())
+
+
+@pytest.mark.parametrize("header", [None, "Basic abc", "Bearer wrong-key"])
+def test_a_configured_key_still_rejects_bad_auth_in_any_environment(monkeypatch, header):
+    monkeypatch.setattr(hume, "CLM_API_KEY", "the-real-key")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+
+    with pytest.raises(HTTPException) as e:
+        hume.verify_clm_auth(_request(header))
+    assert e.value.status_code == 401
+
+
+def test_the_right_key_passes(monkeypatch):
+    monkeypatch.setattr(hume, "CLM_API_KEY", "the-real-key")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+
+    hume.verify_clm_auth(_request("Bearer the-real-key"))  # does not raise
+
+
+# --- the voice path has a fuse --------------------------------------------
+
+
+class _Limiter:
+    """Records the key it was asked about and answers however the test wants."""
+
+    def __init__(self, limited: bool):
+        self.limited = limited
+        self.calls: list[tuple] = []
+
+    def is_rate_limited(self, key, limit, window_seconds):
+        """The DB-backed entry point. Calling it from the voice path is the regression
+        this raises on: it blocks on PostgreSQL inside an async generator, stalling the
+        event loop for every concurrent turn (a turn went 0.3s -> 1.05s when it landed)."""
+        raise AssertionError("the CLM path must use the in-memory check — is_rate_limited blocks on the DB")
+
+    def _mem_check(self, key, limit, window_seconds):
+        """The voice path calls the in-memory check directly — a DB round-trip on an
+        async generator stalls the event loop (tests/test_turn_record.py)."""
+        self.calls.append((key, limit, window_seconds))
+        return (self.limited, 0, 0)
+
+
+async def _drain(gen) -> str:
+    return "".join([chunk async for chunk in gen])
+
+
+@pytest.fixture
+def limiter(monkeypatch):
+    """Swap the limiter on api.auth — hume imports it lazily at the call site."""
+    import api.auth as auth
+
+    def _install(limited: bool) -> _Limiter:
+        fake = _Limiter(limited)
+        monkeypatch.setattr(auth, "rate_limiter", fake)
+        return fake
+
+    return _install
+
+
+@pytest.fixture(autouse=True)
+def stub_identity(monkeypatch):
+    monkeypatch.setattr(hume, "_resolve_turn_user_id", lambda token, sid: "user-under-test")
+
+
+@pytest.mark.asyncio
+async def test_a_limited_turn_never_reaches_the_controller(monkeypatch, limiter):
+    """The point of the fuse is the spend, so the assertion is that the pipeline
+    never ran — not merely that the wording changed."""
+    fake = limiter(limited=True)
+    called = []
+    monkeypatch.setattr(hume, "_controllers", {})
+    # The real name, checked against the module rather than guessed — a stub on a
+    # function that does not exist would make this assertion pass vacuously.
+    assert hasattr(hume, "_get_or_create_controller")
+    monkeypatch.setattr(hume, "_get_or_create_controller", lambda *a, **k: called.append(a) or SimpleNamespace())
+
+    out = await _drain(hume.generate_live_response([{"role": "user", "content": "how does this look?"}], "sess-1"))
+
+    assert not called, "a rate-limited turn still built a controller"
+    assert "data: [DONE]" in out, "the SSE stream must still terminate or Hume hangs"
+    assert fake.calls[0][0] == "clm_turn:user-under-test", "the fuse must key on the USER"
+
+
+@pytest.mark.asyncio
+async def test_the_limit_is_a_fuse_not_a_quota(limiter):
+    """30/min sits far above conversation — a person speaks 10-20 turns a minute.
+    Tightening this into a real quota would cut off live users mid-sentence."""
+    fake = limiter(limited=True)
+    await _drain(hume.generate_live_response([{"role": "user", "content": "hi"}], "sess-1"))
+
+    _key, limit, window = fake.calls[0]
+    assert limit >= 30 and window <= 60
+
+
+@pytest.mark.asyncio
+async def test_an_empty_turn_short_circuits_before_the_limiter(limiter):
+    """ "I didn't catch that" costs nothing and should not burn a turn from the
+    user's budget — the early return has to stay ahead of the fuse."""
+    fake = limiter(limited=False)
+    await _drain(hume.generate_live_response([{"role": "user", "content": ""}], "sess-1"))
+    assert not fake.calls

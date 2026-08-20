@@ -103,18 +103,37 @@ def test_the_band_edges_are_where_config_says_they_are():
     assert not weather_is_adverse(f"{WEATHER_ADVERSE_ABOVE_F}F")
 
 
-def test_no_structured_weather_signal_was_added():
-    """#626'S OTHER HALF. CD ruled against giving weather its own field in the artifact, and this
-    change deliberately does not add one — the cap still cannot tell a weather `off` from an
-    occasion `off`, it only stops claiming to on turns where temperature cannot be the reason.
-    Separating the two verdicts remains a different ruling and a founder decision.
+def test_weather_is_a_named_field_and_only_these_two():
+    """#626 ITEM 2 WAS SUPERSEDED BY V6 (PR #567) — READ BOTH BEFORE CHANGING THIS.
 
-    Pinned structurally, because the tempting next step is exactly the forbidden one."""
+    CD's #626 ruling was "do not build weather its own structured signal", and this
+    test used to pin that. V6 then added `thermal` and `precipitation` to
+    SituationBlock deliberately, arguing from Marcus's own ordering (weather first,
+    occasion second, garment third) and from the evidence that precipitation reached
+    the spoken line in 0 of 40 audit cells including a 41F funeral in the rain — a
+    thing that goes first has to be a field you can read. The schema comment carries
+    the full reasoning.
+
+    The guard is kept rather than deleted, re-pointed at the CURRENT contract: weather
+    is exactly TWO named fields with closed value sets. What #626 was really protecting
+    against was weather sprawling through the artifact, and that risk is unchanged — a
+    third weather field, or a free-text one, is a design change and should fail here.
+
+    NOT RATIFIED ON THE BOARD. The code changed the ruling; this only stops the test
+    from asserting a design that no longer exists.
+    """
     from dataclasses import fields
 
     names = {f.name for f in fields(SituationBlock)}
-    assert not any("weather" in n or "thermal" in n for n in names), (
-        f"a weather field appeared on SituationBlock ({names}) — that is #626's ruling, not a refactor"
+    weather_fields = {n for n in names if n in {"thermal", "precipitation"}}
+    assert weather_fields == {"thermal", "precipitation"}, (
+        f"V6's two weather fields are the contract; got {sorted(weather_fields)}"
+    )
+
+    stray = {n for n in names if ("weather" in n or "thermal" in n) and n != "thermal"}
+    assert not stray, (
+        f"a THIRD weather field appeared on SituationBlock ({sorted(stray)}) — #626's "
+        "concern was sprawl, and that half of the ruling still stands"
     )
 
 

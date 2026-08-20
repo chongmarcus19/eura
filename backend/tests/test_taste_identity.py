@@ -1424,7 +1424,7 @@ class TestSchemaSmoke:
         # taste_identity JSONB. No live DB — we just verify the text.
         from pathlib import Path
 
-        migration = (Path(__file__).parent.parent / "migrations" / "032_taste_identity.sql").read_text()
+        migration = (Path(__file__).parent.parent / "migrations" / "032_taste_identity.sql").read_text(encoding="utf-8")
         assert "ALTER TABLE users" in migration
         assert "taste_identity" in migration
         assert "JSONB" in migration
@@ -1437,7 +1437,7 @@ class TestSchemaSmoke:
     def test_migration_032_registered_in_main(self):
         from pathlib import Path
 
-        main_py = (Path(__file__).parent.parent / "api" / "main.py").read_text()
+        main_py = (Path(__file__).parent.parent / "api" / "main.py").read_text(encoding="utf-8")
         assert '"032_taste_identity.sql"' in main_py, "migration must be registered in api/main.py migration_files list"
 
     def test_migration_052_syntax_is_parseable(self):
@@ -1446,7 +1446,7 @@ class TestSchemaSmoke:
 
         migration = (
             Path(__file__).parent.parent / "migrations" / "052_add_users_last_identity_review_at.sql"
-        ).read_text()
+        ).read_text(encoding="utf-8")
         assert "ALTER TABLE users" in migration
         assert "last_identity_review_at" in migration
         assert "ADD COLUMN IF NOT EXISTS" in migration, (
@@ -1458,7 +1458,7 @@ class TestSchemaSmoke:
         # if a migration file is not listed in api/main.py's migration_files.
         from pathlib import Path
 
-        main_py = (Path(__file__).parent.parent / "api" / "main.py").read_text()
+        main_py = (Path(__file__).parent.parent / "api" / "main.py").read_text(encoding="utf-8")
         assert '"052_add_users_last_identity_review_at.sql"' in main_py, (
             "migration must be registered in api/main.py migration_files list"
         )
@@ -1532,7 +1532,7 @@ class TestSchemaSmoke:
         # out.
         from pathlib import Path
 
-        prompt_src = (Path(__file__).parent.parent / "prompts" / "eura_coaching_system.py").read_text()
+        prompt_src = (Path(__file__).parent.parent / "prompts" / "eura_coaching_system.py").read_text(encoding="utf-8")
         # Quiz framing — the consultation is conversational, not a word count.
         assert "three words" not in prompt_src
         assert "three-word" not in prompt_src
@@ -1552,8 +1552,8 @@ class TestSchemaSmoke:
         # Pull the column list from migrations 029 (distilled_sessions) and
         # 031 (which ADDs preference_facts/life_facts/what_worked).
         migrations_dir = Path(__file__).parent.parent / "migrations"
-        distilled_sql = (migrations_dir / "029_distilled_sessions.sql").read_text()
-        enriched_sql = (migrations_dir / "031_enriched_memory.sql").read_text()
+        distilled_sql = (migrations_dir / "029_distilled_sessions.sql").read_text(encoding="utf-8")
+        enriched_sql = (migrations_dir / "031_enriched_memory.sql").read_text(encoding="utf-8")
 
         # Columns referenced by _fetch_recent_distilled_for_identity:
         assert "occasion" in distilled_sql
@@ -1728,7 +1728,7 @@ class TestDuplicateTurnVsConsultation:
         """
         from pathlib import Path
 
-        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text()
+        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text(encoding="utf-8")
         # Find the positions of the two markers. Both must exist; dup-check
         # index must come before capture-call index.
         dup_idx = src.find("is_duplicate_request(user_input, window_seconds=5)")
