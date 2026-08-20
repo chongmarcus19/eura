@@ -76,21 +76,31 @@ MAX_CONCURRENCY = 4
 # (relative_dir, filename_without_ext): text
 LINES: dict[tuple[str, str], str] = {
     # Beat 2 — the first impression. Must sound like a person showed up.
+    # Trimmed from the original (10.3s against an ~8s budget — the only clip over,
+    # and the one where length is least forgivable since nothing has happened yet
+    # and the user cannot act). The trim pays for the longer Beat 6 opener below.
     (
         "",
         "intro",
-    ): "Hey — I'm Eura. I'm your stylist. Before we get into it, let me see what you're drawn to.",
+    ): "Hey — I'm Eura, your stylist. Let me see what you're drawn to.",
     # Beat 3 — one reaction for every selection. Chips cross lanes constantly, so
     # a lane-matched set was firing its catch-all most of the time anyway.
     ("", "reaction"): "Okay, I can work with that.",
     # Beat 4 — the Pinterest ask. No location ask: that ships with weather coaching.
     ("", "pinterest_ask"): "Got Pinterest? Connect it — helps me get you faster.",
-    # Beat 6 — the last pre-recorded line. Three concrete things to say, so a
-    # user who arrived without a task is not left with nothing to answer.
+    # Beat 6 — the last pre-recorded line. A one-sentence capability frame spent
+    # immediately on the first guided question. The line it replaced offered a
+    # three-way fork; Eura leads, she does not hand the user a menu. The frame is a
+    # deliberate, scoped exception to COPY.md's "no capability tour" constraint
+    # (#775.5) — it is the ONLY place capabilities are named, and the coaching prompt
+    # is instructed never to repeat or elaborate on it.
     (
         "",
         "session_opener",
-    ): "So — want to put an outfit together, find something new, or just pick my brain?",
+    ): (
+        "I can help you put outfits together, find new pieces, or answer pretty much "
+        "anything about style. What do you usually throw on most days?"
+    ),
     # Beat 5 — readbacks. Exhaustive: all 92 chip combinations resolve into these
     # seven. Filenames match readbackClipKeyFor()'s return values exactly.
     (
@@ -140,16 +150,31 @@ async def render_one(text: str, out_path: Path, force: bool, sem: asyncio.Semaph
     return True
 
 
-async def main(force: bool = False) -> int:
+async def main(force: bool = False, only: list[str] | None = None) -> int:
     sem = asyncio.Semaphore(MAX_CONCURRENCY)
     logger.info(f"Output: {AUDIO_ROOT}")
     if force:
         logger.info("--force: existing files will be overwritten")
 
+    # --only exists because re-rendering ONE line otherwise means --force, which
+    # re-rolls all eleven takes — and COPY.md's process is to render several takes
+    # per line and pick for energy, so a blanket re-roll silently replaces takes
+    # that were already chosen. Names are the filename stems ("intro",
+    # "clean_minimal"), not paths.
+    selected = LINES
+    if only:
+        wanted = set(only)
+        unknown = wanted - {k[1] for k in LINES}
+        if unknown:
+            logger.error(f"Unknown clip name(s): {', '.join(sorted(unknown))}")
+            return 1
+        selected = {k: v for k, v in LINES.items() if k[1] in wanted}
+        logger.info(f"--only: {', '.join(sorted(wanted))}")
+
     tasks = []
 
-    logger.info(f"Queuing {len(LINES)} onboarding clips...")
-    for (subdir, name), text in LINES.items():
+    logger.info(f"Queuing {len(selected)} onboarding clips...")
+    for (subdir, name), text in selected.items():
         out = AUDIO_ROOT / subdir / f"{name}.mp3" if subdir else AUDIO_ROOT / f"{name}.mp3"
         tasks.append(render_one(text, out, force, sem))
 
@@ -175,5 +200,11 @@ async def main(force: bool = False) -> int:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Pre-render onboarding beat audio with Hume Octave")
     parser.add_argument("--force", action="store_true", help="Overwrite existing MP3s")
+    parser.add_argument(
+        "--only",
+        nargs="+",
+        metavar="NAME",
+        help="Render only these clips, by filename stem (e.g. --only intro session_opener)",
+    )
     args = parser.parse_args()
-    sys.exit(asyncio.run(main(force=args.force)))
+    sys.exit(asyncio.run(main(force=args.force, only=args.only)))
