@@ -62,7 +62,7 @@ const AESTHETIC_LINES: Record<string, EuraAudioAsset> = {
 // a require() to a missing file is a bundler error, not a runtime null.
 //
 // Expected filenames (snake_case, matching the season_openers/ convention):
-//   intro.mp3  pinterest_ask.mp3  location_ask.mp3  session_opener.mp3
+//   intro.mp3  pinterest_ask.mp3  session_opener.mp3
 //   reactions/{clean,rugged,streetwear,classic,mixed}.mp3
 //   readbacks/{clean_minimal,clean_streetwear,classic_smart,
 //              streetwear_relaxed,rugged_street,rugged_workwear,none}.mp3
@@ -96,7 +96,6 @@ export const EURA_AUDIO = {
     // dwell — never as an error, and never by skipping the beat.
     intro: (): EuraAudioAsset | null => ONBOARDING_SINGLES.intro ?? null,
     pinterestAsk: (): EuraAudioAsset | null => ONBOARDING_SINGLES.pinterestAsk ?? null,
-    locationAsk: (): EuraAudioAsset | null => ONBOARDING_SINGLES.locationAsk ?? null,
     sessionOpener: (): EuraAudioAsset | null => ONBOARDING_SINGLES.sessionOpener ?? null,
     reactionFor: (lane: string | undefined | null): EuraAudioAsset | null =>
       lane ? (ONBOARDING_REACTIONS[lane] ?? null) : null,

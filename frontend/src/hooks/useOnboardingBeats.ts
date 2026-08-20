@@ -21,7 +21,6 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useBridgeTTS } from "./useBridgeTTS";
-import { useEuraLocation } from "./useEuraLocation";
 import { EURA_AUDIO } from "../assets/euraAudio";
 import { laneClusterFor, readbackClipKeyFor, type LaneCluster } from "../utils/onboardingClips";
 import { persistWithRetry } from "../utils/persistWithRetry";
@@ -60,7 +59,6 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   const [chips, setChips] = useState<string[]>([]);
 
   const { playBundled, isSpeaking, stop } = useBridgeTTS();
-  const { requestAndFetch } = useEuraLocation();
 
   // One-shot guards. Effects below are keyed on `beat`, and a re-render mid-clip
   // must not restart it.
@@ -102,20 +100,21 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     })();
   }, [active, isDone, beat, playOrDwell]);
 
-  // --- Beat 4: location ask + the Pinterest line. ---
+  // --- Beat 4: the Pinterest line. ---
+  //
+  // NO LOCATION PROMPT HERE. An earlier pass relocated the bridge's
+  // useEuraLocation.requestAndFetch() into this beat, since deleting the bridge
+  // had removed the app's only location ask. That was cut on review (board #775):
+  // location permission ships when weather coaching ships, not before. Until
+  // then useHumeEVI simply builds its WS URL without &lat=&lon=, which
+  // readCachedLocation() already handles by returning null.
   useEffect(() => {
     if (!active || isDone || beat !== 4 || enteredRef.current.has(4)) return;
     enteredRef.current.add(4);
-
-    // Relocated from the bridge, which was the app's ONLY location prompt.
-    // Fire-and-forget: useHumeEVI reads the cached fix when it builds the WS URL,
-    // and a user who declines still gets the whole coaching product.
-    requestAndFetch().catch(() => {});
-
     (async () => {
       await playOrDwell(EURA_AUDIO.onboarding.pinterestAsk());
     })();
-  }, [active, isDone, beat, requestAndFetch, playOrDwell]);
+  }, [active, isDone, beat, playOrDwell]);
 
   // --- Beat 5: pre-connect Hume, then readback, then the session opener. ---
   //
