@@ -17,6 +17,8 @@ import NativeAudio, { type AudioEventPayload } from "../../modules/audio";
 import { ensureValidToken } from "../services/api/auth.service";
 import { API_BASE_URL } from "../services/api/config";
 import { readCachedLocation } from "./useEuraLocation";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { ONBOARDING_KEYS } from "../services/api/config";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 export type AgentState = "idle" | "listening" | "thinking" | "speaking";
@@ -56,6 +58,8 @@ interface UseHumeEVIReturn {
    * own mute: whichever of the two says "off" wins.
    */
   setMicPaused: (paused: boolean) => void;
+  /** Drop Hume's audio while something else owns the channel (the onboarding beats). */
+  setAudioOutputSuppressed: (suppressed: boolean) => void;
 
   /**
    * The microphone is denied at the OS level, so there is no session to be had until the user
@@ -103,6 +107,12 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const [chatId, setChatId] = useState<string | null>(null);
   const [chatGroupId, setChatGroupId] = useState<string | null>(null);
   const [isMicPermissionDenied, setIsMicPermissionDenied] = useState(false);
+  // The onboarding beats own the audio channel until their overlay unmounts. Hume
+  // fires its greeting instruction the moment the socket opens, so without this the
+  // backend greeting talks over session_opener.mp3 — two openers, different words,
+  // same job. A ref, not state: ws.onmessage closes over this and would otherwise
+  // read the value captured when the socket opened.
+  const audioSuppressedRef = useRef(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const isConnectingRef = useRef(false);
@@ -174,6 +184,11 @@ export function useHumeEVI(): UseHumeEVIReturn {
             `[LATENCY] stage=turn | ttfa_ms=${ttfa} | to_text_ms=${think ?? "?"} | ` +
               `text_to_audio_ms=${speak ?? "?"}`,
           );
+        }
+        if (audioSuppressedRef.current) {
+          // Drop the chunk rather than queue it — enqueued audio would play the
+          // instant suppression lifts, which is precisely the collision.
+          break;
         }
         if (message.data) await NativeAudio.enqueueAudio(message.data);
         break;
@@ -258,6 +273,21 @@ export function useHumeEVI(): UseHumeEVIReturn {
       const loc = await readCachedLocation();
       if (loc) {
         wsUrl += `&lat=${loc.latitude.toFixed(4)}&lon=${loc.longitude.toFixed(4)}`;
+      }
+      // Same channel as lat/lon: Hume forwards socket query params to the CLM.
+      // BEATS_PENDING is set by the auth handoff and cleared when Beat 5 ends, so
+      // it is true for exactly the connect that happens mid-onboarding.
+      //
+      // This is a HINT, not a fact — it is client-asserted and a reinstall resets
+      // it. The backend still owns the authoritative answer (it can count sessions
+      // once user_id is resolved); this only lets the greeting fast path, which
+      // returns before user_id exists, avoid the generic line.
+      try {
+        if ((await AsyncStorage.getItem(ONBOARDING_KEYS.BEATS_PENDING)) === "true") {
+          wsUrl += "&first_session=1";
+        }
+      } catch {
+        // Storage unreadable — the backend falls back to its own check.
       }
       const ws = new WebSocket(wsUrl);
 
@@ -428,6 +458,19 @@ export function useHumeEVI(): UseHumeEVIReturn {
     applyMicState();
   }, [isAudioEnabled, applyMicState]);
 
+  /**
+   * Hand the audio channel to (or back from) the onboarding beats.
+   *
+   * Lifting suppression also flushes whatever Hume queued while it was on, so a
+   * greeting spoken into the void does not surface late, on top of Beat 6.
+   */
+  const setAudioOutputSuppressed = useCallback((suppressed: boolean) => {
+    audioSuppressedRef.current = suppressed;
+    if (!suppressed) {
+      NativeAudio.stopPlayback().catch(() => {});
+    }
+  }, []);
+
   const setMicPaused = useCallback(
     (paused: boolean) => {
       if (micPausedRef.current === paused) return;
@@ -521,6 +564,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
     isAudioEnabled,
     toggleAudio,
     setMicPaused,
+    setAudioOutputSuppressed,
     isMicPermissionDenied,
     isSessionActive,
     connect,
