@@ -41,6 +41,15 @@ _file_handler = RotatingFileHandler(_log_file, maxBytes=50 * 1024 * 1024, backup
 _file_handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
 logging.getLogger().addHandler(_file_handler)
 
+# Strip credentials out of log records before anything writes them. The sidecar carries the
+# user's JWT as a query param, and uvicorn's access log writes the request line verbatim —
+# so every connect wrote a live token into Railway's logs and into the file handler above.
+# Installed here to cover this module's handlers, and AGAIN at startup because uvicorn
+# configures its own loggers after this import. See api/log_redaction.py.
+from api.log_redaction import install as _install_log_redaction
+
+_install_log_redaction()
+
 # Initialize Sentry (after logging so we can see the confirmation)
 import sentry_sdk
 
@@ -94,6 +103,8 @@ async def lifespan(app: FastAPI):
     Handles startup and shutdown events.
     """
     # Startup
+    # Again: uvicorn's access logger did not exist at import time.
+    _install_log_redaction()
     logger.info("Starting Mira Backend API...")
 
     # Validate critical config before anything else
