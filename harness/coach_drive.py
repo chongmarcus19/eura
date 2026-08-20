@@ -38,6 +38,7 @@ from pathlib import Path
 from .coach_loop import EuraMCP, SandboxMCP, run_coach_loop
 from .coach_scorecard import score_coach_run
 from .persona_driver import PersonaDriver
+from .publish import publish_run, run_dir_name
 from .scenario import ScenarioError, load_persona
 from .vllm_client import VLLMClient
 
@@ -138,13 +139,18 @@ class _DryEura:
 
 async def drive(persona_ref: str, turns: int, cold: bool, server: str, dry_run: bool,
                 out_dir: Path, seeds: list[str] | None, occasion: str, in_play: str,
-                user_id: str, backend: Path | None, scripted_persona: bool = False) -> int:
+                user_id: str, backend: Path | None, scripted_persona: bool = False,
+                run_id: str = "") -> int:
     persona = load_persona(persona_ref)
     scenario = {k: v for k, v in (("occasion", occasion), ("in_play", in_play)) if v}
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     mode = "cold" if cold else "warm"
-    run_dir = out_dir / f"{stamp}_coach_{persona.id}_{mode}"
+    # A remote trigger passes the run_id it already handed the caller, so the run
+    # dir, the Drive folder and the handle are all one name — otherwise the log
+    # (published under the handle) and the artifacts (published under a stamp)
+    # land in two different Drive folders for one run.
+    run_dir = out_dir / run_dir_name(run_id, f"{stamp}_coach_{persona.id}_{mode}")
     run_dir.mkdir(parents=True, exist_ok=True)
 
     # One flag drives both sides: what Eura is seeded with, and what the persona
@@ -162,46 +168,61 @@ async def drive(persona_ref: str, turns: int, cold: bool, server: str, dry_run: 
         closet_known=not cold,
     )
 
-    if dry_run:
-        mcp = _DryEura()
-    else:
-        mcp = SERVERS[server](backend_dir=backend) if backend else SERVERS[server]()
-        await mcp.spawn()
-
-    if not user_id:
-        prefix = getattr(mcp, "USER_PREFIX", "test_")
-        user_id = f"{prefix}coach_{persona.id}"
-
+    run = None
+    # The publish lives in a `finally` because the runs worth reading include the
+    # ones that DIED: an MCP that will not spawn, a model that drops halfway. Those
+    # used to leave their only record on a box that powers itself off 15 minutes
+    # later, and `publish_run` skips Drive entirely when nothing was written, so a
+    # dead run costs an index line rather than an empty folder.
+    #
+    # A dry run's artifacts are canned, so publishing them would put fiction in the
+    # same Drive folder as real runs. --scripted-persona DOES publish: only the
+    # user's words are canned there, Eura's half is a real metered call.
     try:
-        run = await run_coach_loop(
-            persona, driver, mcp, user_id,
-            turns=turns, seeds=seeds or DEFAULT_SEEDS, scenario=scenario, cold=cold,
-            out_path=run_dir / "run.json",
-        )
+        if dry_run:
+            mcp = _DryEura()
+        else:
+            mcp = SERVERS[server](backend_dir=backend) if backend else SERVERS[server]()
+            await mcp.spawn()
+
+        if not user_id:
+            prefix = getattr(mcp, "USER_PREFIX", "test_")
+            user_id = f"{prefix}coach_{persona.id}"
+
+        try:
+            run = await run_coach_loop(
+                persona, driver, mcp, user_id,
+                turns=turns, seeds=seeds or DEFAULT_SEEDS, scenario=scenario, cold=cold,
+                out_path=run_dir / "run.json",
+            )
+        finally:
+            close = getattr(mcp, "close", None)
+            if close is not None:
+                await close()
+
+        (run_dir / "transcript.md").write_text(run.transcript(), encoding="utf-8")
+        card = score_coach_run(run, owns=persona.owns)
+        (run_dir / "scorecard.json").write_text(
+            json.dumps(card.to_dict(), indent=2, default=str), encoding="utf-8")
+
+        print()
+        for t in run.turns:
+            got = f"{len(t.eura)} chars" if t.eura else "NO REPLY"
+            print(f"  turn {t.n}: {got}" + (f"  [{t.error}]" if t.error else ""))
+        print()
+        print(card.render())
+        print()
+        print(f"artifacts: {run_dir}")
+        if run.errors:
+            print(f"\n{len(run.errors)} error(s):")
+            for e in run.errors[:10]:
+                print(f"  - {e}")
+            return 1
+        return 0
     finally:
-        close = getattr(mcp, "close", None)
-        if close is not None:
-            await close()
-
-    (run_dir / "transcript.md").write_text(run.transcript(), encoding="utf-8")
-    card = score_coach_run(run, owns=persona.owns)
-    (run_dir / "scorecard.json").write_text(
-        json.dumps(card.to_dict(), indent=2, default=str), encoding="utf-8")
-
-    print()
-    for t in run.turns:
-        got = f"{len(t.eura)} chars" if t.eura else "NO REPLY"
-        print(f"  turn {t.n}: {got}" + (f"  [{t.error}]" if t.error else ""))
-    print()
-    print(card.render())
-    print()
-    print(f"artifacts: {run_dir}")
-    if run.errors:
-        print(f"\n{len(run.errors)} error(s):")
-        for e in run.errors[:10]:
-            print(f"  - {e}")
-        return 1
-    return 0
+        if not dry_run:
+            publish_run(run_dir, f"coach_{persona.id}_{mode}", kind="coach",
+                        extra={"turns": len(run.turns) if run else 0, "server": server})
 
 
 def main() -> int:
@@ -224,6 +245,8 @@ def main() -> int:
     ap.add_argument("--backend", type=Path, default=None,
                     help="backend dir holding the MCP servers (default: ~/eura-repo/backend)")
     ap.add_argument("--out", type=Path, default=RUNS, help=f"artifact dir (default {RUNS})")
+    ap.add_argument("--run-id", dest="run_id", default="",
+                    help="name the run dir (and so the Drive folder) after a caller's run id")
     ap.add_argument("--dry-run", action="store_true",
                     help="no vLLM, no MCP — exercises the wiring and the scorecard only")
     ap.add_argument("--scripted-persona", action="store_true",
@@ -235,7 +258,7 @@ def main() -> int:
         return asyncio.run(drive(args.persona, args.turns, args.cold, args.server,
                                  args.dry_run, args.out, args.seeds, args.occasion,
                                  args.in_play, args.user_id, args.backend,
-                                 args.scripted_persona))
+                                 args.scripted_persona, args.run_id))
     except ScenarioError as e:
         print(f"persona: {e}", file=sys.stderr)
         return 2

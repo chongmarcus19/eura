@@ -5,7 +5,7 @@ Automated test harness for Eura's coaching pipeline. A local persona model (Qwen
 ## What it does
 
 - **Multi-turn scenarios**: reads persona + scenario YAML, spawns `eura-profile-injection` MCP, uses vLLM (Qwen3-VL 8B, 4-bit) as the persona, sends N turns through Eura, captures everything.
-- **Auto-uploads to Drive**: transcripts + JSON go to `eura-harness/transcripts/` in the shared Eura Google Drive.
+- **Every run kind uploads to Drive**: scenario, coach, mart, review and onboarding runs all land in `eura-harness/transcripts/<run>/` in the shared Eura Google Drive, published at the END of the run (`publish.py`) — before the box can idle out. The box wipes `/tmp` when it powers off and `list_runs` reads Drive, so an artifact that was never uploaded costs a reboot to read.
 - **Triggerable from Claude Desktop**: local stdio MCP wraps SSH + boto3, so both devs can trigger runs from their laptops.
 - **Spin-up-on-demand EC2**: auto-starts on run trigger, auto-shuts down after 15 min idle.
 
@@ -26,7 +26,7 @@ EC2 (i-0123456789abcdef0, spin-up-on-demand):
   On trigger:
     - git pull main
     - python -m harness.orchestrator scenarios/<name>.yaml
-    - upload transcript + JSON to Drive
+    - python -m harness.publish → upload that kind's artifacts to Drive
     - append to runs.jsonl index
   Auto-shutdown:
     - harness/auto_shutdown.py runs every 5 min via cron
@@ -41,6 +41,7 @@ EC2 (i-0123456789abcdef0, spin-up-on-demand):
 - `persona_prompt.py` — builds persona system prompt from YAML
 - `scenario.py` — loads + validates persona + scenario YAML
 - `transcript.py` — writes transcript.md (human) + raw_turns.json (structured)
+- `publish.py` — the last step of every run: uploads that kind's artifacts to Drive and appends the run index. Called from a `finally`, so a run that DIED still publishes what it managed to write. `--log` publishes a detached run's log into the same folder (chained onto the coach, mart and onboarding triggers — onboarding writes no run dir at all, so its log is the whole record)
 - `drive_uploader/` — Google Drive upload using existing Eura OAuth (drive.file scope)
 - `remote_mcp/` — local stdio MCP for Claude Desktop
 - `auto_shutdown.py` — idle watchdog cron script

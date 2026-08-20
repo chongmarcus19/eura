@@ -28,6 +28,22 @@ LOCAL_INDEX = Path.home() / "eura-repo" / "harness" / "runs" / "runs.jsonl"
 
 UPLOAD_FILES = ("transcript.md", "raw_turns.json", "persona_system_prompt.txt")
 
+# The default set above is the SCENARIO set, and it is only right for scenarios:
+# a coach run's verdict lives in scorecard.json, a mart run writes no transcript
+# at all. Uploading this list against those dirs is not a partial upload, it is a
+# silent one — the folder appears in `list_runs` holding nothing you wanted. The
+# per-kind sets live in `harness.publish`, which passes them as `filenames`.
+
+# Drive shows a file by the type it was uploaded as, and everything used to go up
+# as JSON or markdown — which rendered .txt and .log as source text.
+_MIME = {
+    ".json": "application/json",
+    ".md": "text/markdown",
+    ".html": "text/html",
+    ".log": "text/plain",
+    ".txt": "text/plain",
+}
+
 # Kept as module-level names because the smoke test and the local MCP import them
 # from here; the implementations live in auth.py so both machines share one copy.
 _load_credentials = load_credentials
@@ -53,11 +69,16 @@ def upload_run(
     run_dir: Path,
     scenario_id: str,
     parent_folder_id: str | None = None,
+    filenames: tuple[str, ...] | None = None,
 ) -> UploadResult:
     """Upload a run's artifacts into eura-harness/transcripts/<run_dir name>/.
 
     Raises DriveNotConfigured if credentials are missing (caller should treat that
     as 'skip', not 'fail'), or DriveUploadError on a real API failure.
+
+    `filenames` overrides which artifacts are uploaded; the default is the
+    scenario set. Missing files are skipped rather than failing the upload — a
+    run that errored halfway still has whatever it managed to write.
 
     The `eura-harness/` folder is resolved — and created through the API on first
     use — by `ensure_harness_folder`. Nothing here expects a folder id to have been
@@ -76,11 +97,11 @@ def upload_run(
         run_folder_id = find_or_create_child(svc, run_dir.name, transcripts_id)
 
         uploaded: list[str] = []
-        for fname in UPLOAD_FILES:
+        for fname in (filenames or UPLOAD_FILES):
             f = run_dir / fname
             if not f.exists():
                 continue
-            mime = "application/json" if f.suffix == ".json" else "text/markdown"
+            mime = _MIME.get(f.suffix, "text/plain")
             media = MediaFileUpload(str(f), mimetype=mime, resumable=False)
             svc.files().create(
                 body={"name": fname, "parents": [run_folder_id]},

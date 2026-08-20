@@ -45,35 +45,12 @@ def _mark_active() -> None:
 def _publish_to_drive(run_dir: Path, scenario_id: str) -> tuple[str | None, str | None]:
     """Upload artifacts and append the run index.
 
-    Returns (drive_url, note). Never raises: the artifacts are already on disk,
-    and losing a completed run to a Drive outage would be the worse failure.
+    The body moved to `harness.publish` when the loop drivers needed the same
+    step — a scenario is no longer the only run kind that has to reach Drive.
     """
-    from .drive_uploader import DriveNotConfigured, DriveUploadError, append_run_index, upload_run
+    from .publish import publish_run
 
-    drive_url: str | None = None
-    note: str | None = None
-    try:
-        result = upload_run(run_dir=run_dir, scenario_id=scenario_id)
-        drive_url = result.folder_url
-        _log(f"uploaded to Drive : {drive_url} ({', '.join(result.uploaded)})")
-    except DriveNotConfigured as e:
-        note = f"drive skipped: {e}"
-        _log(f"drive upload      : SKIPPED — {e}")
-    except DriveUploadError as e:
-        note = f"drive failed: {e}"
-        _log(f"drive upload      : FAILED — {e}")
-        _log(f"                    artifacts remain on disk at {run_dir}")
-    except Exception as e:  # noqa: BLE001
-        note = f"drive error: {type(e).__name__}: {e}"
-        _log(f"drive upload      : ERROR — {note}")
-
-    try:
-        idx = append_run_index(run_dir, scenario_id, drive_url, extra={"note": note} if note else None)
-        _log(f"run index         : {idx}")
-    except Exception as e:  # noqa: BLE001
-        _log(f"run index         : FAILED — {e}")
-
-    return drive_url, note
+    return publish_run(run_dir, scenario_id, kind="scenario", log=_log)
 
 
 async def run_scenario(scenario_path: Path, keep_user: bool = False) -> Path:

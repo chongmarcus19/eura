@@ -58,6 +58,12 @@ def captured(monkeypatch) -> list[str]:
     return sent
 
 
+def _payload(remote_cmd: str) -> str:
+    """The script handed to `bash -lc` — for commands that are more than one call."""
+    tokens = shlex.split(remote_cmd)
+    return tokens[tokens.index("-lc") + 1]
+
+
 def _argv(remote_cmd: str) -> list[str]:
     """The argv the box will actually receive.
 
@@ -134,6 +140,38 @@ def test_a_mart_run_drives_the_mart_and_carries_its_tier(cfg, captured):
     assert argv[argv.index("--turns") + 1] == "3"
     assert argv[argv.index("--tier") + 1] == "warm"
     assert handle["kind"] == "mart"
+
+
+def test_an_onboarding_batch_uploads_its_log_before_the_box_can_idle_out(cfg, captured):
+    """Onboarding is the one runner that writes no run dir — what it prints IS the
+    result, and that lives in /tmp on a box whose own shutdown clears /tmp. So the
+    batch ends by publishing its log, and `;` rather than `&&` chains it: a run
+    that FAILED is the log you most want to read.
+    """
+    handle = ssh_runner.trigger_onboarding(cfg, "1.2.3.4", persona="smoke_jordan", runs=2)
+    payload = _payload(captured[0])
+
+    assert "done; " in payload, "an && chain would drop the log of a failed batch"
+    assert "-m harness.publish" in payload
+    assert f"--run-id {handle['run_id']}" in payload,         "the Drive folder is named for the handle, or get_transcript(run_id) cannot find it"
+    assert "--kind onboarding" in payload
+    assert payload.index("scripts.onboarding_drive") < payload.index("harness.publish")
+
+
+@pytest.mark.parametrize("trigger,kind", [("trigger_coach", "coach"), ("trigger_mart", "mart")])
+def test_a_run_and_its_log_land_in_one_drive_folder(cfg, captured, trigger, kind):
+    """The driver publishes its artifacts and the chained step publishes the log.
+    Both are told the SAME run id, so one run is one folder — and that folder is
+    named for the handle the caller is holding, so get_transcript(run_id) finds it.
+    """
+    handle = getattr(ssh_runner, trigger)(cfg, "1.2.3.4")
+    payload = _payload(captured[0])
+    argv = _argv(captured[0])
+
+    assert argv[argv.index("--run-id") + 1] == handle["run_id"]
+    assert f"--run-id {handle['run_id']} --kind {kind}" in payload
+    assert " ; " in payload, "an && chain would drop the log of a run that failed"
+    assert payload.index(f"harness.{kind}_drive") < payload.index("harness.publish")
 
 
 def test_a_trigger_that_does_not_confirm_raises(cfg, monkeypatch):

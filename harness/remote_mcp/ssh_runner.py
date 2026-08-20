@@ -262,11 +262,20 @@ def trigger_onboarding(
 
     # One process per run, sequential: they share the vLLM server and a single
     # 8B model on one box does not get faster by being asked twice at once.
+    # The publish step is chained with `;`, NOT `&&`: a run that failed is the one
+    # whose log you most want to read, and it is the only artifact onboarding
+    # produces — the driver writes no run dir, it prints. Without this the whole
+    # result lives in /tmp on a box that wipes /tmp when it powers itself off 15
+    # minutes later. `cd` back to the repo root because the driver runs from
+    # backend/, where the harness package is not importable.
     drive = (
         f"for i in $(seq 1 {int(runs)}); do "
         f"{cfg.remote_venv}/bin/python -m scripts.onboarding_drive --offline "
         f"--answers qwen --persona {shlex.quote(persona)} >> {shlex.quote(log_path)} 2>&1; "
-        f"done"
+        f"done; "
+        f"cd {cfg.remote_repo} && {cfg.remote_venv}/bin/python -m harness.publish "
+        f"--log {shlex.quote(log_path)} --run-id {shlex.quote(run_id)} --kind onboarding "
+        f">> {shlex.quote(log_path)} 2>&1"
     )
     remote = (
         f"{keep_up_cmd}"
@@ -293,7 +302,9 @@ def trigger_onboarding(
         "status": "started",
         "note": (
             "Detached. Each run prints what Eura learned and a scorecard against the "
-            f"persona file; tail_run_log('{log_path}') to read them."
+            f"persona file; tail_run_log('{log_path}') to read them while the box is up. "
+            f"The log is uploaded to Drive when the batch ends — after that, "
+            f"get_transcript('{run_id}', 'run.log') reads it with the box stopped."
         ),
     }
 
@@ -468,12 +479,19 @@ def trigger_coach(cfg: Config, host: str, persona: str = "smoke_jordan", turns: 
     log_path = f"/tmp/run_{run_id}.log"
     keep_up_cmd = "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
 
+    # --run-id makes the run dir, the Drive folder and this handle one name, so the
+    # log published below lands in the SAME folder as the transcript and scorecard
+    # rather than a second one. The publish is chained with `;` so a run that died
+    # — the one whose log you actually want — still uploads it; the driver's own
+    # publish only covers the artifacts it managed to write.
     drive = (
         f"{cfg.remote_venv}/bin/python -m harness.coach_drive "
         f"--persona {shlex.quote(persona)} --turns {int(turns)} "
-        f"--server {shlex.quote(server)}"
+        f"--server {shlex.quote(server)} --run-id {shlex.quote(run_id)}"
         + (" --cold" if cold else "")
         + (f" --occasion {shlex.quote(occasion)}" if occasion else "")
+        + f" ; {cfg.remote_venv}/bin/python -m harness.publish "
+          f"--log {shlex.quote(log_path)} --run-id {shlex.quote(run_id)} --kind coach"
     )
     remote = (
         f"{keep_up_cmd}"
@@ -500,7 +518,9 @@ def trigger_coach(cfg: Config, host: str, persona: str = "smoke_jordan", turns: 
         "status": "started",
         "note": (
             "Detached. Every turn is a real coaching call — that is the meter. "
-            f"tail_run_log('{log_path}') for the scorecard and the transcript."
+            f"tail_run_log('{log_path}') for the scorecard and the transcript while the box is up; "
+            "the transcript, scorecard and run.json are uploaded to Drive at the end, so list_runs() "
+            "and get_transcript() reach them once it stops."
         ),
     }
 
@@ -517,9 +537,14 @@ def trigger_mart(cfg: Config, host: str, persona: str = "smoke_jordan", turns: i
     log_path = f"/tmp/run_{run_id}.log"
     keep_up_cmd = "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
 
+    # Same shape as trigger_coach: one folder per run, and the log goes up even if
+    # the driver died before it could publish anything.
     drive = (
         f"{cfg.remote_venv}/bin/python -m harness.mart_drive "
-        f"--persona {shlex.quote(persona)} --turns {int(turns)} --tier {shlex.quote(tier)}"
+        f"--persona {shlex.quote(persona)} --turns {int(turns)} --tier {shlex.quote(tier)} "
+        f"--run-id {shlex.quote(run_id)}"
+        + f" ; {cfg.remote_venv}/bin/python -m harness.publish "
+          f"--log {shlex.quote(log_path)} --run-id {shlex.quote(run_id)} --kind mart"
     )
     remote = (
         f"{keep_up_cmd}"
@@ -545,6 +570,8 @@ def trigger_mart(cfg: Config, host: str, persona: str = "smoke_jordan", turns: i
         "status": "started",
         "note": (
             "Detached. Every turn is a real drop (product search, and the taste judge "
-            f"when it runs). tail_run_log('{log_path}') for the scorecard."
+            f"when it runs). tail_run_log('{log_path}') for the scorecard while the box is up; "
+            "the scorecard and run.json are uploaded to Drive at the end, so list_runs() and "
+            "get_transcript() reach them once it stops."
         ),
     }

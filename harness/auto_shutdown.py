@@ -49,6 +49,7 @@ BUSY_PATTERNS = (
     r"-m harness\.coach_drive",
     r"-m harness\.mart_drive",
     r"-m scripts\.onboarding_drive",
+    r"-m harness\.publish",
     r"-m eura_mcp\.server",
 )
 

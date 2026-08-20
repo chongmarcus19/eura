@@ -36,6 +36,7 @@ from pathlib import Path
 from .mart_loop import MartMCP, run_mart_loop
 from .mart_scorecard import score_mart_run
 from .persona_driver import PersonaDriver
+from .publish import publish_run, run_dir_name
 from .scenario import ScenarioError, load_persona
 from .vllm_client import VLLMClient
 
@@ -73,48 +74,58 @@ class _ScriptedVLLM:
 
 
 async def drive(persona_ref: str, turns: int, tier: str, dry_run: bool,
-                out_dir: Path, seeds: list[str] | None) -> int:
+                out_dir: Path, seeds: list[str] | None, run_id: str = "") -> int:
     persona = load_persona(persona_ref)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    run_dir = out_dir / f"{stamp}_mart_{persona.id}"
+    # A remote trigger passes the run_id it already handed the caller, so the run
+    # dir, the Drive folder and the handle are all one name — see coach_drive.
+    run_dir = out_dir / run_dir_name(run_id, f"{stamp}_mart_{persona.id}")
     run_dir.mkdir(parents=True, exist_ok=True)
 
     driver = PersonaDriver(persona, client=_ScriptedVLLM() if dry_run else VLLMClient())
 
-    if dry_run:
-        mcp = _DryMart()
-    else:
-        mcp = MartMCP()
-        await mcp.spawn()
-
+    run = None
+    # In a `finally` because a run that DIED — a mart MCP that will not spawn, a
+    # search that throws — is one whose record used to go down with the box.
     try:
-        run = await run_mart_loop(
-            persona, driver, mcp, turns=turns, tier=tier, seeds=seeds,
-            out_path=run_dir / "run.json",
-        )
+        if dry_run:
+            mcp = _DryMart()
+        else:
+            mcp = MartMCP()
+            await mcp.spawn()
+
+        try:
+            run = await run_mart_loop(
+                persona, driver, mcp, turns=turns, tier=tier, seeds=seeds,
+                out_path=run_dir / "run.json",
+            )
+        finally:
+            close = getattr(mcp, "close", None)
+            if close is not None:
+                await close()
+
+        card = score_mart_run(run)
+        (run_dir / "scorecard.json").write_text(
+            json.dumps(card.to_dict(), indent=2, default=str), encoding="utf-8")
+
+        print()
+        for t in run.turns:
+            got = t.reaction.get("signal") or ("typed" if t.reaction.get("feedback") else "-")
+            print(f"  turn {t.n}: {len(t.cards)} cards, reaction={got}"
+                  + (f"  [{t.error}]" if t.error else ""))
+        print()
+        print(card.render())
+        print()
+        print(f"artifacts: {run_dir}")
+        if run.errors:
+            print(f"\n{len(run.errors)} error(s):")
+            for e in run.errors[:10]:
+                print(f"  - {e}")
+        return 0
     finally:
-        close = getattr(mcp, "close", None)
-        if close is not None:
-            await close()
-
-    card = score_mart_run(run)
-    (run_dir / "scorecard.json").write_text(
-        json.dumps(card.to_dict(), indent=2, default=str), encoding="utf-8")
-
-    print()
-    for t in run.turns:
-        got = t.reaction.get("signal") or ("typed" if t.reaction.get("feedback") else "-")
-        print(f"  turn {t.n}: {len(t.cards)} cards, reaction={got}"
-              + (f"  [{t.error}]" if t.error else ""))
-    print()
-    print(card.render())
-    print()
-    print(f"artifacts: {run_dir}")
-    if run.errors:
-        print(f"\n{len(run.errors)} error(s):")
-        for e in run.errors[:10]:
-            print(f"  - {e}")
-    return 0
+        if not dry_run:
+            publish_run(run_dir, f"mart_{persona.id}_{tier}", kind="mart",
+                        extra={"turns": len(run.turns) if run else 0, "tier": tier})
 
 
 class _DryMart:
@@ -146,13 +157,15 @@ def main() -> int:
     ap.add_argument("--seed", action="append", dest="seeds", default=None,
                     help="direction for a turn; repeatable, cycled across turns")
     ap.add_argument("--out", type=Path, default=RUNS, help=f"artifact dir (default {RUNS})")
+    ap.add_argument("--run-id", dest="run_id", default="",
+                    help="name the run dir (and so the Drive folder) after a caller's run id")
     ap.add_argument("--dry-run", action="store_true",
                     help="no vLLM, no MCP — exercises the wiring and the scorecard only")
     args = ap.parse_args()
 
     try:
         return asyncio.run(drive(args.persona, args.turns, args.tier,
-                                 args.dry_run, args.out, args.seeds))
+                                 args.dry_run, args.out, args.seeds, args.run_id))
     except ScenarioError as e:
         print(f"persona: {e}", file=sys.stderr)
         return 2

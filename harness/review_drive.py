@@ -23,6 +23,7 @@ from typing import Any
 
 from .coach_loop import EuraMCP
 from .persona_driver import PersonaDriver
+from .publish import publish_run
 from .review_bank import AUDIT_POOL, Photo, PhotoBank
 from .review_loop import ReviewRun, run_review_loop
 from .scenario import Persona
@@ -204,50 +205,60 @@ async def review_once(
     run_dir = out_dir or (RUNS / f"{_stamp()}_review_{persona.id}_{'cold' if cold else 'warm'}")
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    bank = _DryBank() if dry_run else PhotoBank.from_drive(folder)
-    # Keyed on persona AND folder: the same persona drawing from two pools should not be pinned
-    # to whichever photo happened to sort into the same slot in both.
-    photo = bank.pick(gender, key=f"{persona_id}|{folder}")
-
-    driver = PersonaDriver(
-        persona,
-        client=_ScriptedVLLM() if dry_run else VLLMClient(),
-        scenario={},
-        closet_known=not cold,
-    )
-
-    mcp: Any = _DryEura() if dry_run else EuraMCP()
-    if not dry_run:
-        await mcp.spawn()
-
+    photo = None
+    # The publish is in a `finally`: a review that died mid-run is exactly the one
+    # worth reading, and its artifacts used to sit on a box that powers itself off.
+    # A dry run's photo and turns are canned, so publishing them would put fiction
+    # in the same Drive folder as real runs.
     try:
-        run = await run_review_loop(
-            persona, driver, mcp, f"test_review_{persona.id}", photo,
-            turns=turns, photo_turn=photo_turn, photo_folder=folder,
-            seeds=DEFAULT_SEEDS, cold=cold, out_path=run_dir / "run.json",
-            # A dry run must still WALK the photo turn, or it proves the shape of a run that is
-            # not the one that will execute. These bytes are a valid 1x1 PNG so the downscale and
-            # base64 path are genuinely exercised, not short-circuited.
-            photo_bytes_fn=(lambda ph, fo: _DRY_PNG) if dry_run else None,
+        bank = _DryBank() if dry_run else PhotoBank.from_drive(folder)
+        # Keyed on persona AND folder: the same persona drawing from two pools should not be pinned
+        # to whichever photo happened to sort into the same slot in both.
+        photo = bank.pick(gender, key=f"{persona_id}|{folder}")
+
+        driver = PersonaDriver(
+            persona,
+            client=_ScriptedVLLM() if dry_run else VLLMClient(),
+            scenario={},
+            closet_known=not cold,
         )
+
+        mcp: Any = _DryEura() if dry_run else EuraMCP()
+        if not dry_run:
+            await mcp.spawn()
+
+        try:
+            run = await run_review_loop(
+                persona, driver, mcp, f"test_review_{persona.id}", photo,
+                turns=turns, photo_turn=photo_turn, photo_folder=folder,
+                seeds=DEFAULT_SEEDS, cold=cold, out_path=run_dir / "run.json",
+                # A dry run must still WALK the photo turn, or it proves the shape of a run that is
+                # not the one that will execute. These bytes are a valid 1x1 PNG so the downscale and
+                # base64 path are genuinely exercised, not short-circuited.
+                photo_bytes_fn=(lambda ph, fo: _DRY_PNG) if dry_run else None,
+            )
+        finally:
+            close = getattr(mcp, "close", None)
+            if close is not None:
+                await close()
+
+        (run_dir / "transcript.md").write_text(run.transcript(), encoding="utf-8")
+        totals = token_totals(run)
+        (run_dir / "tokens.json").write_text(json.dumps(totals, indent=2), encoding="utf-8")
+
+        print()
+        print(render_summary(run, totals))
+        print()
+        for n in run.notes:
+            print(f"  note: {n}")
+        for e in run.errors:
+            print(f"  ERROR: {e}")
+        print(f"\nartifacts: {run_dir}")
+        return run
     finally:
-        close = getattr(mcp, "close", None)
-        if close is not None:
-            await close()
-
-    (run_dir / "transcript.md").write_text(run.transcript(), encoding="utf-8")
-    totals = token_totals(run)
-    (run_dir / "tokens.json").write_text(json.dumps(totals, indent=2), encoding="utf-8")
-
-    print()
-    print(render_summary(run, totals))
-    print()
-    for n in run.notes:
-        print(f"  note: {n}")
-    for e in run.errors:
-        print(f"  ERROR: {e}")
-    print(f"\nartifacts: {run_dir}")
-    return run
+        if not dry_run:
+            publish_run(run_dir, f"review_{persona.id}_{'cold' if cold else 'warm'}", kind="review",
+                        extra={"turns": turns, "photo": photo.name if photo else None})
 
 
 def main() -> None:
