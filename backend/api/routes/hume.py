@@ -66,8 +66,8 @@ def _is_production() -> bool:
     return os.getenv("ENVIRONMENT", "").lower() == "production"
 
 
-def verify_clm_auth(request: Request, path_key: str | None = None, body: dict | None = None) -> None:
-    """Verify the caller presented our CLM_API_KEY, by header, body `model`, path OR query param.
+def verify_clm_auth(request: Request, body: dict | None = None) -> None:
+    """Verify the caller presented our CLM_API_KEY, from the Bearer header or the body `model`.
 
     Fails CLOSED in production. The old behaviour was to skip the check entirely
     when CLM_API_KEY was unset, which is fine on a laptop and is a wide-open
@@ -76,34 +76,34 @@ def verify_clm_auth(request: Request, path_key: str | None = None, body: dict | 
     budget. A missing key in production is a deployment fault, so it reads as one
     instead of quietly serving.
 
-    WHICH CHANNELS HUME CAN ACTUALLY USE — measured, not assumed:
+    HOW HUME ACTUALLY AUTHENTICATES — measured on prod, after three wrong guesses:
 
-    * NOT a header. Hume EVI's CLM config exposes three fields — Model URL,
-      Identifier, Temperature. Turning CLM_API_KEY on in Railway took prod from
-      503 to 401 and Eura stayed mute.
-    * NOT a querystring. Hume refuses to SAVE a Model URL carrying one; it
-      validates that the URL ends with `/chat/completions`.
-    * NOT a path prefix either, which is the surprise. Hume ACCEPTS and displays
-      `https://api.eura.style/clm/<key>/chat/completions`, then calls the ORIGIN
-      plus `/chat/completions` and drops the prefix. Proven by elimination on
-      prod: `/clm/<key>` 404s, `/clm/<key>/chat/completions` 200s, and bare
-      `/chat/completions` 401s — and Hume reported E0701
-      (invalid_language_model_api_key, its mapping of a 401), which only the bare
-      path returns.
+    Hume calls us with the OpenAI Python SDK (the `x-stainless-*` headers give it
+    away), so it ALWAYS sends `Authorization: Bearer <Hume's own key>` — a key we
+    do not know and cannot match. Separately, its config's Identifier field is
+    forwarded as the payload's `model`, and THAT is where our key arrives. Both are
+    present on every turn:
 
-    So `model` from the body is the remaining candidate: Hume's Identifier field
-    is the one value it forwards into an OpenAI-shaped payload. It is accepted here
-    and the [CLM-AUTH] line below records what actually arrived, so the next move is
-    based on evidence rather than another guess.
+        [CLM-AUTH] channel=header matched=False auth_header=yes
+                   model_present=True model_len=64
 
-    NOT a query param from the phone, whatever we learn — `token` and `lat`/`lon`
-    reach us that way because the app appends them to Hume's socket URL and Hume
-    forwards them, which makes them attacker-reachable, and anything the app holds
-    ships in the app bundle and is not a secret.
+    Hence ANY channel may carry it, not first-match-wins: an if/elif chain read the
+    header, failed against Hume's key, and never looked at `model`. That single
+    ordering bug is what kept Eura mute, not a missing channel.
 
-    A credential in a URL or a body field is captured by logs in a way a header is
-    not. It is a rotatable shared service credential, not a user secret. Prefer the
-    header whenever a caller can send one.
+    Deployment: Railway CLM_API_KEY and Hume's **Identifier** field hold the same
+    value; the Model URL is plain `https://api.eura.style/chat/completions`.
+
+    Two channels were tried and are deliberately NOT here. A `?clm_key=` query param
+    is refused by Hume at save time AND is attacker-reachable (the app appends params
+    to Hume's socket URL and Hume forwards them, which is how `token` and `lat`/`lon`
+    arrive). A `/clm/<key>/` path prefix is accepted and displayed by Hume, then
+    dropped — it calls the origin. Neither is reinstated: an auth channel nothing
+    uses is surface, not flexibility.
+
+    The key still travels in a request body and so is captured by logs in a way it
+    would not be in a header we controlled. It is a rotatable shared service
+    credential, not a user secret.
     """
     if not CLM_API_KEY:
         if _is_production():
@@ -111,42 +111,48 @@ def verify_clm_auth(request: Request, path_key: str | None = None, body: dict | 
             raise HTTPException(status_code=503, detail="CLM auth is not configured")
         return  # No auth configured — dev only
 
+    # ANY channel may carry it — NOT first-match-wins. Hume calls us with the OpenAI
+    # Python SDK (the x-stainless-* headers give it away), which ALWAYS attaches
+    # `Authorization: Bearer <Hume's own key>`. An if/elif chain therefore read that
+    # header, failed the match, and never looked at `model` — where our key actually
+    # was. Measured on prod: `channel=header matched=False auth_header=yes
+    # model_present=True model_len=64`. The credential was arriving the whole time.
     auth_header = request.headers.get("Authorization", "")
     body_model = ""
     if isinstance(body, dict):
         raw_model = body.get("model")
         body_model = raw_model.strip() if isinstance(raw_model, str) else ""
 
-    channel = "none"
+    candidates: list[tuple[str, str]] = []
     if auth_header.startswith("Bearer "):
-        presented, channel = auth_header.removeprefix("Bearer ").strip(), "header"
-    elif path_key:
-        presented, channel = path_key.strip(), "path"
-    elif body_model:
-        presented, channel = body_model, "body.model"
-    else:
-        presented, channel = (request.query_params.get("clm_key") or "").strip(), "query"
+        candidates.append(("header", auth_header.removeprefix("Bearer ").strip()))
+    if body_model:
+        candidates.append(("body.model", body_model))
 
-    # INSTRUMENTATION — presence only, never values. We have now been wrong three
-    # times about which channel Hume uses; this records what actually arrives so the
-    # next decision is evidence. Header NAMES (not values) show whether Hume sends
-    # any auth-bearing header at all under a name we did not think to read.
-    matched = bool(presented) and secrets.compare_digest(presented, CLM_API_KEY)
+    # Every candidate is compared, and compared the same way — compare_digest, not
+    # `!=`, because an early-exit compare against a shared secret leaks its prefix a
+    # byte at a time to anyone who can time us. Accepting any-of-N widens which
+    # channel may carry the key; it does not widen which key is accepted.
+    matched_channel = None
+    for name, value in candidates:
+        if value and secrets.compare_digest(value, CLM_API_KEY):
+            matched_channel = name
+            break
+
     logger.info(
-        f"[CLM-AUTH] path={request.url.path} channel={channel} matched={matched} "
+        f"[CLM-AUTH] path={request.url.path} matched={matched_channel or 'none'} "
+        f"offered={[n for n, _ in candidates]} "
         f"auth_header={'yes' if auth_header else 'no'} "
         f"model_present={bool(body_model)} model_len={len(body_model)} "
         f"query_keys={sorted(request.query_params.keys())} "
         f"header_names={sorted(request.headers.keys())}"
     )
 
-    if not presented:
+    if not candidates:
         raise HTTPException(status_code=401, detail="Missing CLM credential")
-
-    # compare_digest, not `!=` — the comparison is against a shared secret and an
-    # early-exit compare leaks its prefix a byte at a time to anyone who can time us.
-    if not matched:
+    if not matched_channel:
         raise HTTPException(status_code=401, detail="Invalid CLM token")
+    return
 
 
 # ---------------------------------------------------------------------------
@@ -1096,25 +1102,8 @@ async def generate_live_response(
     persist_in_background(_record)
 
 
-@router.post("/clm/{clm_key}/chat/completions")
-async def chat_completions_keyed(clm_key: str, request: Request):
-    """The deployed CLM endpoint — same handler, key carried in the path.
-
-    Hume validates that the Model URL ends with `/chat/completions`, so the key
-    cannot ride a querystring. It rides the prefix instead. See verify_clm_auth.
-    """
-    return await _serve_clm(request, path_key=clm_key)
-
-
 @router.post("/chat/completions")
 async def chat_completions(request: Request):
-    """Unkeyed path — for a caller that can send an Authorization header, and for
-    local dev where CLM_API_KEY is unset. In production without a credential this
-    raises rather than serving; see verify_clm_auth."""
-    return await _serve_clm(request, path_key=None)
-
-
-async def _serve_clm(request: Request, path_key: str | None = None):
     """Hume CLM endpoint — receives conversation, returns SSE stream.
 
     Routes through MiraController (live coaching) or echo-bot based on
@@ -1127,7 +1116,7 @@ async def _serve_clm(request: Request, path_key: str | None = None):
         body = await request.json()
     except Exception:
         body = None
-    verify_clm_auth(request, path_key=path_key, body=body if isinstance(body, dict) else None)
+    verify_clm_auth(request, body=body if isinstance(body, dict) else None)
     if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
         raise HTTPException(status_code=400, detail="Invalid CLM payload: expected {messages: [...]}")
     messages = body.get("messages", [])
