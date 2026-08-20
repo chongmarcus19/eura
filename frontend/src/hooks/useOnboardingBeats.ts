@@ -74,14 +74,20 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   // persist writes twice and restarts the clip under itself.
   const laneConfirmedRef = useRef(false);
 
-  /** Play a clip if we have it, otherwise dwell. Resolves when the beat may advance. */
+  /**
+   * Play a clip if we have it, otherwise dwell. Resolves when the beat may advance.
+   *
+   * Dwells on FAILED playback too, not just a missing clip. A build without the
+   * expo-audio pod returns immediately from every play, and without this the six
+   * beats blow past in one frame — the user sees the flow flicker and land on Live
+   * rather than a silent-but-correctly-paced onboarding.
+   */
   const playOrDwell = useCallback(
     async (asset: number | null) => {
-      if (asset == null) {
+      const played = asset == null ? false : await playBundled(asset);
+      if (!played) {
         await new Promise((r) => setTimeout(r, SILENT_DWELL_MS));
-        return;
       }
-      await playBundled(asset);
     },
     [playBundled],
   );
