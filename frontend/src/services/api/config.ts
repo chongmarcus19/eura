@@ -43,3 +43,16 @@ export const STORAGE_KEYS = {
   REFRESH_TOKEN: "mira_refresh_token",
   USER: "mira_user",
 } as const;
+
+// Device-scoped onboarding flags. BOTH must be cleared together whenever an
+// account changes on this device — see AuthContext.clearOnboardingState.
+//
+// They are listed here rather than next to their consumers because the failure
+// mode is a flag that gets added without being wired into every reset site, and
+// that is exactly how the beats stopped firing for new users: BEATS_COMPLETED
+// was written on completion and cleared nowhere, so the first person to finish
+// onboarding on a device silently consumed it for everyone after them.
+export const ONBOARDING_KEYS = {
+  COMPLETED: "hasCompletedOnboarding",
+  BEATS_COMPLETED: "onboardingBeatsCompleted",
+} as const;

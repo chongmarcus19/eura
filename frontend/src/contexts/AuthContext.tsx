@@ -7,6 +7,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { authService } from "../services/api/auth.service";
 import { resetPrefetch } from "../services/api/mart.service";
+import { ONBOARDING_KEYS } from "../services/api/config";
 import {
   User,
   LoginRequest,
@@ -45,9 +46,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [hasCompletedOnboarding, setHasCompletedOnboardingState] = useState(false);
 
+  /**
+   * Wipe every device-scoped onboarding flag.
+   *
+   * There are two, and they must always move together. hasCompletedOnboarding
+   * gates navigation; onboardingBeatsCompleted stops the beats replaying. Both
+   * are device-scoped, so a stale one from a previous account on this device
+   * silently robs the next user of onboarding — which is precisely what happened
+   * when the beats flag shipped wired into none of the reset sites below.
+   */
+  const clearOnboardingState = useCallback(async () => {
+    await AsyncStorage.multiRemove([ONBOARDING_KEYS.COMPLETED, ONBOARDING_KEYS.BEATS_COMPLETED]);
+    setHasCompletedOnboardingState(false);
+  }, []);
+
   const setHasCompletedOnboarding = useCallback(async (value: boolean) => {
     setHasCompletedOnboardingState(value);
-    await AsyncStorage.setItem("hasCompletedOnboarding", JSON.stringify(value));
+    await AsyncStorage.setItem(ONBOARDING_KEYS.COMPLETED, JSON.stringify(value));
   }, []);
 
   // Initialize auth state on mount
@@ -64,13 +79,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Check server-side onboarding status if authenticated
         if (currentUser) {
           if (DEBUG_ALWAYS_SHOW_ONBOARDING) {
-            // Debug mode: always show onboarding
-            setHasCompletedOnboardingState(false);
-            await AsyncStorage.setItem("hasCompletedOnboarding", "false");
+            // Debug mode: always show onboarding. Must clear the BEATS flag too —
+            // clearing only hasCompletedOnboarding lands you on the auth screen and
+            // then skips Beats 2-5, which makes the escape hatch useless for the
+            // one thing anyone flips it to test.
+            await clearOnboardingState();
           } else {
             try {
               const { onboardingService } = await import("../services/api/onboarding.service");
-              const localOnboarding = await AsyncStorage.getItem("hasCompletedOnboarding");
+              const localOnboarding = await AsyncStorage.getItem(ONBOARDING_KEYS.COMPLETED);
               const localCompleted = localOnboarding === "true";
               const serverStatus = await onboardingService.getOnboardingStatus();
 
@@ -81,13 +98,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               } else if (mounted) {
                 setHasCompletedOnboardingState(serverStatus.onboarding_completed);
                 await AsyncStorage.setItem(
-                  "hasCompletedOnboarding",
+                  ONBOARDING_KEYS.COMPLETED,
                   JSON.stringify(serverStatus.onboarding_completed),
                 );
               }
             } catch {
               // Fall back to local storage if server check fails
-              const onboardingStatus = await AsyncStorage.getItem("hasCompletedOnboarding");
+              const onboardingStatus = await AsyncStorage.getItem(ONBOARDING_KEYS.COMPLETED);
               if (mounted && onboardingStatus) {
                 setHasCompletedOnboardingState(JSON.parse(onboardingStatus));
               }
@@ -95,7 +112,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         } else {
           // Not authenticated — load from local storage
-          const onboardingStatus = await AsyncStorage.getItem("hasCompletedOnboarding");
+          const onboardingStatus = await AsyncStorage.getItem(ONBOARDING_KEYS.COMPLETED);
           if (mounted && onboardingStatus) {
             setHasCompletedOnboardingState(JSON.parse(onboardingStatus));
           }
@@ -138,10 +155,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     try {
       const response = await authService.register(data);
-      // New account — always reset onboarding flag so stale AsyncStorage
+      // New account — always reset onboarding flags so stale AsyncStorage
       // from a previous account on this device doesn't skip onboarding.
-      await AsyncStorage.removeItem("hasCompletedOnboarding");
-      setHasCompletedOnboardingState(false);
+      await clearOnboardingState();
       setUser(response.user);
     } catch (err: any) {
       const message = err.message || "Registration failed";
@@ -159,8 +175,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const response = await authService.signInWithGoogle(idToken);
       if (response.isNewUser) {
-        await AsyncStorage.removeItem("hasCompletedOnboarding");
-        setHasCompletedOnboardingState(false);
+        await clearOnboardingState();
       }
       setUser(response.user);
       return response;
@@ -181,8 +196,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const response = await authService.signInWithApple(identityToken, fullName);
         if (response.isNewUser) {
-          await AsyncStorage.removeItem("hasCompletedOnboarding");
-          setHasCompletedOnboardingState(false);
+          await clearOnboardingState();
         }
         setUser(response.user);
         return response;
@@ -202,8 +216,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     try {
       await authService.logout();
-      await AsyncStorage.removeItem("hasCompletedOnboarding");
-      setHasCompletedOnboardingState(false);
+      await clearOnboardingState();
       resetPrefetch();
       setUser(null);
     } catch (err: any) {
@@ -219,8 +232,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     try {
       await authService.deleteAccount();
-      await AsyncStorage.removeItem("hasCompletedOnboarding");
-      setHasCompletedOnboardingState(false);
+      await clearOnboardingState();
       resetPrefetch();
       setUser(null);
     } catch (err: any) {
