@@ -66,8 +66,8 @@ def _is_production() -> bool:
     return os.getenv("ENVIRONMENT", "").lower() == "production"
 
 
-def verify_clm_auth(request: Request) -> None:
-    """Verify the caller presented our CLM_API_KEY, by header OR query param.
+def verify_clm_auth(request: Request, path_key: str | None = None) -> None:
+    """Verify the caller presented our CLM_API_KEY, by path segment, header OR query param.
 
     Fails CLOSED in production. The old behaviour was to skip the check entirely
     when CLM_API_KEY was unset, which is fine on a laptop and is a wide-open
@@ -76,19 +76,28 @@ def verify_clm_auth(request: Request) -> None:
     budget. A missing key in production is a deployment fault, so it reads as one
     instead of quietly serving.
 
-    WHY A QUERY PARAM IS ACCEPTED. Hume EVI's Custom Language Model config exposes
-    exactly three fields — Model URL, Identifier, Temperature. There is no request
-    header field, so Hume CANNOT send `Authorization: Bearer`. Header-only auth is
-    therefore unsatisfiable on the one caller this endpoint exists for: turning the
-    key on in Railway took prod from 503 to 401 and Eura stayed mute either way.
-    The URL is the only channel we control, and the route already carries
-    `token`, `custom_session_id` and `location` the same way.
+    WHY THE PATH IS THE REAL CHANNEL. Hume EVI's Custom Language Model config
+    exposes exactly three fields — Model URL, Identifier, Temperature. There is no
+    request header field, so Hume CANNOT send `Authorization: Bearer`, and
+    header-only auth is unsatisfiable on the one caller this endpoint exists for:
+    turning the key on in Railway took prod from 503 to 401 and Eura stayed mute
+    either way. Hume also VALIDATES the Model URL — it must end with
+    `/chat/completions`, so a `?key=` querystring is refused at save time.
+    Everything BEFORE that suffix is ours, hence:
 
-    The cost is real and worth naming: a key in a URL can be captured by proxy and
-    access logs in a way a header is not. It is a shared service credential, not a
-    user secret, and it is rotatable — set Railway's CLM_API_KEY and Hume's Model
-    URL together. Prefer the header whenever a caller can send one; this is the
-    fallback for the caller that cannot.
+        https://api.eura.style/clm/<key>/chat/completions
+
+    NOT a query param from the phone, even though `token` and `lat`/`lon` arrive
+    that way (the app appends them to Hume's socket URL and Hume forwards them).
+    Anything the app sends ships inside the app bundle, which makes it not a secret.
+    The path key lives only in Railway and the Hume config. The query param stays
+    accepted for a server-side caller that can hold a secret; it is not the
+    documented deployment.
+
+    The cost is real and worth naming: a key in a URL is captured by proxy and
+    access logs in a way a header is not. It is a rotatable shared service
+    credential, not a user secret — rotate Railway's CLM_API_KEY and Hume's Model
+    URL together. Prefer the header whenever a caller can send one.
     """
     if not CLM_API_KEY:
         if _is_production():
@@ -99,6 +108,8 @@ def verify_clm_auth(request: Request) -> None:
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
         presented = auth_header.removeprefix("Bearer ").strip()
+    elif path_key:
+        presented = path_key.strip()
     else:
         presented = (request.query_params.get("clm_key") or "").strip()
     if not presented:
@@ -1057,14 +1068,31 @@ async def generate_live_response(
     persist_in_background(_record)
 
 
+@router.post("/clm/{clm_key}/chat/completions")
+async def chat_completions_keyed(clm_key: str, request: Request):
+    """The deployed CLM endpoint — same handler, key carried in the path.
+
+    Hume validates that the Model URL ends with `/chat/completions`, so the key
+    cannot ride a querystring. It rides the prefix instead. See verify_clm_auth.
+    """
+    return await _serve_clm(request, path_key=clm_key)
+
+
 @router.post("/chat/completions")
 async def chat_completions(request: Request):
+    """Unkeyed path — for a caller that can send an Authorization header, and for
+    local dev where CLM_API_KEY is unset. In production without a credential this
+    raises rather than serving; see verify_clm_auth."""
+    return await _serve_clm(request, path_key=None)
+
+
+async def _serve_clm(request: Request, path_key: str | None = None):
     """Hume CLM endpoint — receives conversation, returns SSE stream.
 
     Routes through MiraController (live coaching) or echo-bot based on
     the CLM_MODE env var. Default is "live".
     """
-    verify_clm_auth(request)
+    verify_clm_auth(request, path_key=path_key)
     body = await request.json()
     if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
         raise HTTPException(status_code=400, detail="Invalid CLM payload: expected {messages: [...]}")
