@@ -1919,3 +1919,122 @@ def test_regenerate_hands_the_look_half_the_terminal_excludes_only():
     assert seen["exclude"] >= terminal, "the standalone half still gets terminal + window"
     assert seen["exclude"] - terminal, "and the window is genuinely wider — or this pins nothing"
     assert "soft_demote_brands" in seen and seen.get("demote_keys") is not None
+
+
+# --------------------------------------------------------------------------- #
+# F-018 — the digest is for people, `cards` is for machines
+# --------------------------------------------------------------------------- #
+
+
+class _FakeMart:
+    """Minimal stand-in for a live Mart: one look with two items, two standalones,
+    and one entry carrying no commerce data at all."""
+
+    feed = {
+        "ratio": "1:2",
+        "size": 3,
+        "looks_included": 1,
+        "standalone_included": 2,
+        "feed": [
+            {
+                "type": "look",
+                "look_id": "L1",
+                "name": "Rugged-Casual  Fall",
+                "item_count": 2,
+                "items": [
+                    {
+                        "title": "Filson Mackinaw Cruiser",
+                        "brand": "Filson",
+                        "price": "$350",
+                        "retailer_url": "https://filson.example/x",
+                    },
+                    {"title": "Levi's 501", "brand": "Levi's", "price": "$98", "url": "https://levi.example/y"},
+                ],
+            },
+            {
+                "type": "item",
+                "title": "ALD  /  New   Balance    475",
+                "brand": "New Balance",
+                "price": "$140",
+                "product_url": "https://nb.example/475",
+                "engine": "openweb",
+            },
+            {
+                "type": "item",
+                "title": "Drake's Games Blazer",
+                "brand": "Drake's",
+                "price": "$795",
+                "retailer_url": "https://drakes.example/b",
+            },
+            {"type": "item", "title": "Unpriced Mystery Thing"},
+        ],
+    }
+    saved_collection: list = []
+
+    def state_view(self):
+        return {}
+
+
+def test_turn_view_emits_structured_cards_beside_the_digest():
+    """F-018. `feed_digest.items` is display strings truncated to 48 chars, so anything
+    GRADING a drop got `[item] ALD / New Balance 475` and could not name the price, the
+    brand or the retailer. `cards` carries the same feed unabbreviated. Additive: the
+    digest is asserted unchanged here so the human-facing surface cannot regress."""
+    from mart_mcp.server import _turn_view
+
+    view = _turn_view(_FakeMart(), None)
+
+    assert view["feed_digest"]["items"][0] == "[look] Rugged-Casual Fall"
+    assert view["feed_digest"]["items"][1] == "[item] ALD / New Balance 475"
+
+    cards = view["cards"]
+    assert [c["type"] for c in cards] == ["look", "item", "item", "item"]
+    nb = cards[1]
+    assert nb["title"] == "ALD / New Balance 475"  # normalised, and NOT truncated
+    assert (nb["brand"], nb["price"], nb["url"]) == ("New Balance", "$140", "https://nb.example/475")
+
+
+def test_a_look_carries_no_commerce_keys_and_a_bare_entry_carries_none_either():
+    """The rows are SPARSE, and that is load-bearing rather than tidiness.
+
+    The harness's `_looks_like_card` tests key PRESENCE for the commerce fields
+    (`"brand" in row`), not truthiness. Emitting `"brand": None` on a look would make an
+    outfit read as a purchasable product with no price, no brand and no url — the exact
+    false card F-018 exists to prevent. A look's ITEMS are real products and were on
+    screen, so they ride along nested."""
+    from mart_mcp.server import _turn_view
+
+    cards = _turn_view(_FakeMart(), None)["cards"]
+    look, bare = cards[0], cards[3]
+
+    for key in ("brand", "price", "url", "image_url", "engine", "seller_domain"):
+        assert key not in look, f"look must not carry {key}"
+        assert key not in bare, f"an entry with no commerce data must not carry {key}"
+
+    assert look["look_id"] == "L1"
+    assert [i["title"] for i in look["items"]] == ["Filson Mackinaw Cruiser", "Levi's 501"]
+    assert look["items"][0]["url"] == "https://filson.example/x"
+
+
+def test_the_harness_reads_the_cards_the_digest_could_not_give_it():
+    """The seam this exists to close, asserted against the REAL harness predicate rather
+    than a local copy of it — a duplicated rule drifts and then agrees with itself.
+
+    `extract_cards` looks for a `cards` key first, so nothing on the harness side changed
+    and `_looks_like_card` was not loosened. Skipped when the harness deps are absent:
+    CI runs pytest from `backend/`, and `harness/` is not part of that install."""
+    import sys
+    from pathlib import Path
+
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    pytest.importorskip("mcp", reason="harness MCP client deps not installed")
+    from harness.mart_loop import extract_cards
+
+    from mart_mcp.server import _turn_view
+
+    cards = extract_cards(_turn_view(_FakeMart(), None))
+
+    assert [c["title"] for c in cards] == ["ALD / New Balance 475", "Drake's Games Blazer"]
+    assert all(c.get("price") and c.get("url") for c in cards)
