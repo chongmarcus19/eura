@@ -64,6 +64,58 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setHasCompletedOnboardingState(false);
   }, []);
 
+  /**
+   * Reconcile onboarding state with the server. The device flag is a CACHE; the
+   * server's users.onboarding_completed_at is the truth.
+   *
+   * WHY THIS IS CALLED AFTER EVERY LOGIN AND NOT ONLY AT MOUNT. Onboarding used to
+   * replay on every single login. logout() wipes the device flags on purpose — a
+   * stale flag from the previous account on this device would rob the next user of
+   * onboarding — but login() then set nothing but the user, so hasCompletedOnboarding
+   * stayed false and RootNavigator sent a returning user back through onboarding.
+   * The server knew all along; nobody asked it. Only a cold start repaired it,
+   * because this reconciliation lived inside initAuth and nowhere else.
+   *
+   * `shouldApply` lets initAuth keep its mounted-guard: an in-flight request that
+   * lands after unmount must not touch state.
+   */
+  const syncOnboardingFromServer = useCallback(
+    async (shouldApply: () => boolean = () => true) => {
+      if (DEBUG_ALWAYS_SHOW_ONBOARDING) {
+        await clearOnboardingState();
+        return;
+      }
+      try {
+        const { onboardingService } = await import("../services/api/onboarding.service");
+        const localOnboarding = await AsyncStorage.getItem(ONBOARDING_KEYS.COMPLETED);
+        const localCompleted = localOnboarding === "true";
+        const serverStatus = await onboardingService.getOnboardingStatus();
+
+        if (localCompleted && !serverStatus.onboarding_completed) {
+          // Local says done, server disagrees — trust local and re-sync the server.
+          // Losing onboarding you already sat through is worse than repeating a write.
+          if (shouldApply()) setHasCompletedOnboardingState(true);
+          onboardingService.completeOnboarding().catch(() => {});
+          return;
+        }
+        if (shouldApply()) {
+          setHasCompletedOnboardingState(serverStatus.onboarding_completed);
+          await AsyncStorage.setItem(
+            ONBOARDING_KEYS.COMPLETED,
+            JSON.stringify(serverStatus.onboarding_completed),
+          );
+        }
+      } catch {
+        // Server unreachable — fall back to whatever the device remembers.
+        const onboardingStatus = await AsyncStorage.getItem(ONBOARDING_KEYS.COMPLETED);
+        if (shouldApply() && onboardingStatus) {
+          setHasCompletedOnboardingState(JSON.parse(onboardingStatus));
+        }
+      }
+    },
+    [clearOnboardingState],
+  );
+
   const setHasCompletedOnboarding = useCallback(async (value: boolean) => {
     setHasCompletedOnboardingState(value);
     await AsyncStorage.setItem(ONBOARDING_KEYS.COMPLETED, JSON.stringify(value));
@@ -82,38 +134,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         // Check server-side onboarding status if authenticated
         if (currentUser) {
-          if (DEBUG_ALWAYS_SHOW_ONBOARDING) {
-            // Debug mode: always show onboarding. Must clear the BEATS flag too —
-            // clearing only hasCompletedOnboarding lands you on the auth screen and
-            // then skips Beats 2-5, which makes the escape hatch useless for the
-            // one thing anyone flips it to test.
-            await clearOnboardingState();
-          } else {
-            try {
-              const { onboardingService } = await import("../services/api/onboarding.service");
-              const localOnboarding = await AsyncStorage.getItem(ONBOARDING_KEYS.COMPLETED);
-              const localCompleted = localOnboarding === "true";
-              const serverStatus = await onboardingService.getOnboardingStatus();
-
-              if (localCompleted && !serverStatus.onboarding_completed) {
-                // Local says done but server disagrees — trust local, re-sync server
-                if (mounted) setHasCompletedOnboardingState(true);
-                onboardingService.completeOnboarding().catch(() => {});
-              } else if (mounted) {
-                setHasCompletedOnboardingState(serverStatus.onboarding_completed);
-                await AsyncStorage.setItem(
-                  ONBOARDING_KEYS.COMPLETED,
-                  JSON.stringify(serverStatus.onboarding_completed),
-                );
-              }
-            } catch {
-              // Fall back to local storage if server check fails
-              const onboardingStatus = await AsyncStorage.getItem(ONBOARDING_KEYS.COMPLETED);
-              if (mounted && onboardingStatus) {
-                setHasCompletedOnboardingState(JSON.parse(onboardingStatus));
-              }
-            }
-          }
+          await syncOnboardingFromServer(() => mounted);
         } else {
           // Not authenticated — load from local storage
           const onboardingStatus = await AsyncStorage.getItem(ONBOARDING_KEYS.COMPLETED);
@@ -137,60 +158,76 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const login = useCallback(async (data: LoginRequest) => {
-    setIsLoading(true);
-    setError(null);
+  const login = useCallback(
+    async (data: LoginRequest) => {
+      setIsLoading(true);
+      setError(null);
 
-    try {
-      const response = await authService.login(data);
-      setUser(response.user);
-    } catch (err: any) {
-      const message = err.message || "Login failed";
-      setError(message);
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  const register = useCallback(async (data: RegisterRequest) => {
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      const response = await authService.register(data);
-      // New account — always reset onboarding flags so stale AsyncStorage
-      // from a previous account on this device doesn't skip onboarding.
-      await clearOnboardingState();
-      setUser(response.user);
-    } catch (err: any) {
-      const message = err.message || "Registration failed";
-      setError(message);
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  const signInWithGoogle = useCallback(async (idToken: string): Promise<SocialAuthResponse> => {
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      const response = await authService.signInWithGoogle(idToken);
-      if (response.isNewUser) {
-        await clearOnboardingState();
+      try {
+        const response = await authService.login(data);
+        setUser(response.user);
+        // Ask the server whether THIS account has onboarded. Without this the flags
+        // logout() just wiped stay wiped, and a returning user is sent back through
+        // onboarding every single time.
+        await syncOnboardingFromServer();
+      } catch (err: any) {
+        const message = err.message || "Login failed";
+        setError(message);
+        throw err;
+      } finally {
+        setIsLoading(false);
       }
-      setUser(response.user);
-      return response;
-    } catch (err: any) {
-      const message = err.message || "Google sign-in failed";
-      setError(message);
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    },
+    [syncOnboardingFromServer],
+  );
+
+  const register = useCallback(
+    async (data: RegisterRequest) => {
+      setIsLoading(true);
+      setError(null);
+
+      try {
+        const response = await authService.register(data);
+        // New account — always reset onboarding flags so stale AsyncStorage
+        // from a previous account on this device doesn't skip onboarding.
+        await clearOnboardingState();
+        setUser(response.user);
+      } catch (err: any) {
+        const message = err.message || "Registration failed";
+        setError(message);
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [clearOnboardingState],
+  );
+
+  const signInWithGoogle = useCallback(
+    async (idToken: string): Promise<SocialAuthResponse> => {
+      setIsLoading(true);
+      setError(null);
+
+      try {
+        const response = await authService.signInWithGoogle(idToken);
+        if (response.isNewUser) {
+          await clearOnboardingState();
+        } else {
+          // Returning account — the device may have been wiped by a previous logout.
+          await syncOnboardingFromServer();
+        }
+        setUser(response.user);
+        return response;
+      } catch (err: any) {
+        const message = err.message || "Google sign-in failed";
+        setError(message);
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [clearOnboardingState, syncOnboardingFromServer],
+  );
 
   const signInWithApple = useCallback(
     async (identityToken: string, fullName?: string | null): Promise<SocialAuthResponse> => {
@@ -201,6 +238,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const response = await authService.signInWithApple(identityToken, fullName);
         if (response.isNewUser) {
           await clearOnboardingState();
+        } else {
+          await syncOnboardingFromServer();
         }
         setUser(response.user);
         return response;
@@ -212,7 +251,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setIsLoading(false);
       }
     },
-    [],
+    [clearOnboardingState, syncOnboardingFromServer],
   );
 
   const logout = useCallback(async () => {
