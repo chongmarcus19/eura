@@ -348,6 +348,16 @@ GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 APPLE_CLIENT_ID = os.getenv("APPLE_CLIENT_ID", "")
 
 
+def _claim_is_true(value: Any) -> bool:
+    """An OIDC boolean claim, which providers send as a bool OR the string "true".
+
+    Anything else — absent, "false", None, 0 — is NOT verified. Defaulting the other
+    way would make a missing claim indistinguishable from a verified one, which is
+    the whole failure this guards.
+    """
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")
+
+
 @router.post("/google", response_model=ApiResponse, status_code=status.HTTP_200_OK)
 async def google_auth(request: GoogleAuthRequest) -> dict[str, Any]:
     """
@@ -395,6 +405,7 @@ async def google_auth(request: GoogleAuthRequest) -> dict[str, Any]:
     google_sub = id_info["sub"]
     email = id_info.get("email")
     name = id_info.get("name")
+    email_verified = _claim_is_true(id_info.get("email_verified"))
 
     try:
         # 2. Upsert — match on google_id first, then fall back to email
@@ -402,8 +413,35 @@ async def google_auth(request: GoogleAuthRequest) -> dict[str, Any]:
         is_new_user = False
 
         if not user and email:
-            user = user_model.get_user_by_email(email)
-            if user:
+            existing = user_model.get_user_by_email(email)
+
+            # DO NOT LINK ON AN UNVERIFIED EMAIL. Matching google_id is proof of the
+            # Google account; matching an email is only proof of a CLAIM to that
+            # address. Google lets a Workspace admin create accounts with arbitrary
+            # unverified emails, so without this an attacker who controls any domain
+            # can mint `victim@gmail.com`-shaped claims and link straight into the
+            # victim's password account — taking the closet, taste identity and
+            # memory with it. Google's own guidance is to trust `email` for account
+            # linking only when `email_verified` is true.
+            #
+            # Refuse loudly rather than falling through to create: creation would
+            # collide on the UNIQUE email constraint and surface as a confusing
+            # "already exists", hiding a security decision behind a data error.
+            #
+            # NOT APPLIED TO APPLE, on purpose. Apple issues the address itself —
+            # either the real Apple ID email or a relay Apple generated — so you
+            # cannot assert someone else's email to Apple the way you can to Google.
+            # Gating it there would risk breaking a working link for no threat.
+            if existing and not email_verified:
+                logger.warning(f"Google auth refused: unverified email claims an existing account (sub={google_sub})")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="This Google account's email is not verified. Sign in with your password instead.",
+                    headers={"X-Error-Code": "AUTH_EMAIL_NOT_VERIFIED"},
+                )
+
+            if existing:
+                user = existing
                 # Link Google to existing email account
                 user_model.link_google_id(user["id"], google_sub)
                 user.pop("password_hash", None)
