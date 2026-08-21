@@ -59,4 +59,9 @@ export const ONBOARDING_KEYS = {
   // nested tab navigator and evidently does not.
   BEATS_PENDING: "onboardingBeatsPending",
   BEATS_COMPLETED: "onboardingBeatsCompleted",
+  // The first-run "Hi, I'm Eura" welcome card on LiveScreen. It predates the beats
+  // and was reading its own raw string, which is how it stayed outside every reset
+  // site — the same shape of bug as the beats flag before it moved in here.
+  // Onboarding IS meeting her, so the beats set this on the way out.
+  GREETING_SEEN: "hasSeenMiraGreeting",
 } as const;
