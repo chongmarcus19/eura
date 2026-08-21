@@ -70,6 +70,31 @@ MAX_CONCURRENCY = 4
 
 
 # -----------------------------------------------------------------------------
+# Delivery direction — HOW she says these, not who is saying them
+# -----------------------------------------------------------------------------
+
+# Octave takes acting instructions alongside a voice id: the timbre stays Eura and
+# only the performance moves. Round one shipped without this field entirely, so every
+# clip was read cold — the note back was "flat and unenthusiastic", which is what an
+# undirected read sounds like (board #797).
+#
+# Both halves earn their place. "Warm / lift / glad to be here" is the fix; "never
+# performed, salesy, or overly enthusiastic" is the guardrail, because the failure
+# mode on the far side of flat is an advert, and that is worse.
+#
+# NOTE: this applies to every line below, including clips rendered before it existed.
+# Re-running this script re-renders them WITH direction, so they will not sound like
+# the files they replace. That is intended — a flow where the intro is warm and the
+# readback is flat is worse than either — but it makes a re-render a deliberate act
+# rather than a refresh.
+DIRECTION = (
+    "Warm and genuinely glad to be here — a real person who is pleased to meet you. "
+    "Relaxed confidence, a little lift and brightness in the voice, easy forward momentum. "
+    "Never flat or recited, and never performed, salesy, or overly enthusiastic."
+)
+
+
+# -----------------------------------------------------------------------------
 # Onboarding beat lines — MUST match frontend/assets/audio/eura/onboarding/COPY.md
 # -----------------------------------------------------------------------------
 
@@ -143,7 +168,7 @@ async def render_one(text: str, out_path: Path, force: bool, sem: asyncio.Semaph
         return False
 
     async with sem:
-        audio = await synthesize_speech(text)
+        audio = await synthesize_speech(text, description=DIRECTION)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(audio)
     logger.info(f"  WROTE {out_path.relative_to(_project_root)} ({len(audio):,} bytes, {len(text)} chars)")
