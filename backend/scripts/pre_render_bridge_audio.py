@@ -100,32 +100,38 @@ DIRECTION = (
 
 # (relative_dir, filename_without_ext): text
 LINES: dict[tuple[str, str], str] = {
-    # Beat 2 — the first impression. Must sound like a person showed up.
-    # Trimmed from the original (10.3s against an ~8s budget — the only clip over,
-    # and the one where length is least forgivable since nothing has happened yet
-    # and the user cannot act). The trim pays for the longer Beat 6 opener below.
+    # Beat 2 — the first impression, and now the only place capabilities are ever
+    # named (board #799). She introduces herself and what she does in one breath,
+    # which is why the Beat 6 opener below is just a question.
+    #
+    # This costs about five and a half seconds and puts Beat 2 back near the ~8s
+    # budget it was trimmed under at #789. Measured and accepted deliberately: the
+    # frame has to live somewhere, and it reads as introduction here rather than as
+    # a menu at the moment she should be asking.
     (
         "",
         "intro",
-    ): "Hey — I'm Eura, your stylist. Let me see what you're drawn to.",
+    ): (
+        "Hey — I'm Eura, your stylist. I can help you put outfits together, find new "
+        "pieces, or answer pretty much anything about style. Let me see what you're drawn to."
+    ),
     # Beat 3 — one reaction for every selection. Chips cross lanes constantly, so
     # a lane-matched set was firing its catch-all most of the time anyway.
     ("", "reaction"): "Okay, I can work with that.",
     # Beat 4 — the Pinterest ask. No location ask: that ships with weather coaching.
     ("", "pinterest_ask"): "Got Pinterest? Connect it — helps me get you faster.",
-    # Beat 6 — the last pre-recorded line. A one-sentence capability frame spent
-    # immediately on the first guided question. The line it replaced offered a
-    # three-way fork; Eura leads, she does not hand the user a menu. The frame is a
-    # deliberate, scoped exception to COPY.md's "no capability tour" constraint
-    # (#775.5) — it is the ONLY place capabilities are named, and the coaching prompt
-    # is instructed never to repeat or elaborate on it.
+    # Beat 6 — the last pre-recorded line: a transition word and Q1 of the guided
+    # flow, nothing else. The readback already ends on a forward beat, so "So —" is
+    # the whole bridge this needs.
+    #
+    # COUPLED TO THE COACHING PROMPT. prompts/eura_coaching_system.py quotes this
+    # string verbatim as the thing the user has already heard; if the two drift she
+    # re-asks a question they just answered. A test compares them — see
+    # tests/test_taste_identity.py::test_the_recorded_clips_are_quoted_verbatim.
     (
         "",
         "session_opener",
-    ): (
-        "I can help you put outfits together, find new pieces, or answer pretty much "
-        "anything about style. What do you usually throw on most days?"
-    ),
+    ): "So — what do you usually throw on most days?",
     # Beat 5 — readbacks. Exhaustive: all 92 chip combinations resolve into these
     # seven. Filenames match readbackClipKeyFor()'s return values exactly.
     (

@@ -294,21 +294,23 @@ class TestFirstSessionBlock:
         assert "three-word" not in p
         assert "three adjectives" not in p
 
-    def test_the_recorded_opener_is_quoted_verbatim(self):
-        """The user heard session_opener.mp3, but it was a recording — it is in no
-        transcript the model can see, so the block quotes it. If the quote drifts
-        from the clip, she re-asks a question the user already answered, or repeats
-        a capability frame they just heard.
+    @pytest.mark.parametrize("clip", ["intro", "session_opener"])
+    def test_the_recorded_clips_are_quoted_verbatim(self, clip):
+        """The user heard both clips, but they were recordings — neither is in any
+        transcript the model can see, so the block quotes both. Drift costs a
+        different thing in each: the opener drifting makes her re-ask a question they
+        just answered; the intro drifting makes her re-say a capability frame they
+        heard a minute ago, which is the one thing #775.5 bans.
 
         Compared against the render script's own LINES rather than a second copy of
-        the string, so the clip text has exactly one source of truth. The readback
+        each string, so the clip text has exactly one source of truth. The readback
         keys already had this failure mode with no compile-time guard; this is the
         same trap one layer over, and it is cheaper to catch here than on a device."""
         from scripts.pre_render_bridge_audio import LINES
 
-        clip_text = LINES[("", "session_opener")]
+        clip_text = LINES[("", clip)]
         assert clip_text in self._prompt(is_first_session=True), (
-            "the first_session block no longer quotes session_opener.mp3 verbatim — "
+            f"the first_session block no longer quotes {clip}.mp3 verbatim — "
             "re-record and prompt edit must land in the same commit"
         )
 
