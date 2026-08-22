@@ -1602,16 +1602,29 @@ def test_widen_fires_within_the_cap_and_fills_from_a_different_need():
     assert "still_short" in w
 
 
-def test_widen_refuses_above_the_ceiling_and_spends_nothing():
-    """Short by 3+ -> ships short and says so. The ceiling is not a soft preference: no second
-    need-gen call is made, so a refused widening costs nothing at all."""
+def test_widen_clamps_above_the_ceiling_instead_of_refusing():
+    """Short by 3+ -> widen by `k_max` anyway. AMENDED: this used to assert the opposite.
+
+    The ceiling used to VETO — `shortfall > WIDEN_MAX_K` skipped widening entirely — which
+    inverted the mechanism: the further short a drop was, the less the system tried. On the prod
+    config every short drop sat at shortfall=5 and reported `ceiling_hit` having widened by
+    nothing, so the repair path was dark in exactly the population it exists for.
+
+    `k_max` bounds the COST of one widening pass, and a bound on cost is a clamp, not a veto. So
+    the pass runs, asks for `min(shortfall, k_max)` categories, and says it was bounded via
+    `capped_at`. Shipping short is still the honest terminal state — `still_short` reports it."""
     blend, completer = _widen_blend(9)
     w = _widening(blend)
-    assert w["ceiling_hit"] is True
+    assert "ceiling_hit" not in w, "the ceiling clamps; it no longer refuses"
     assert w["shortfall"] > WIDEN_MAX_K and w["k_max"] == WIDEN_MAX_K
-    assert len(completer.calls) == 1, "the ceiling must not spend a need-gen call"
-    assert "candidates" not in w and "admitted" not in w
-    assert blend["thin"] is True  # shipping short remains the terminal state
+    assert w["capped_at"] == WIDEN_MAX_K, "bounded to k_max, and it says so"
+    assert len(w["categories"]) <= WIDEN_MAX_K, "the clamp bounds the cost of the pass"
+    assert len(completer.calls) == 2, "the pass runs, so it spends exactly one extra need-gen call"
+    assert "candidates" in w, "the widening actually ran"
+    # A shortfall bigger than the ceiling cannot be closed in one pass — that is the point of the
+    # bound — so the drop still ships short and `still_short` is what carries that.
+    assert w["still_short"] > 0
+    assert blend["thin"] is True
 
 
 def test_widen_off_is_the_old_behaviour():
@@ -1665,11 +1678,13 @@ def test_the_widening_block_reaches_the_rendered_report():
     substring check below would pass against the wrong mechanism if these shared a name."""
     from mart_mcp.server import _short_line
 
-    blend, _ = _widen_blend(9)  # ceiling case — the cheapest shortfall to construct
-    assert _widening(blend)["ceiling_hit"] is True
+    blend, _ = _widen_blend(9)  # over-ceiling case — the cheapest shortfall to construct
+    assert _widening(blend)["capped_at"] == WIDEN_MAX_K
     line = _short_line(blend)
     assert "need_widening {" in line
-    assert "ceiling_hit True" in line
+    # AMENDED with the ceiling's veto->clamp change: `capped_at` is the key that now carries
+    # "this pass was bounded", where `ceiling_hit` used to carry "this pass did not run".
+    assert "capped_at" in line
     # A full feed emits nothing, so it must print nothing.
     full, _ = _widen_blend(1)
     assert "need_widening" not in _short_line(full)

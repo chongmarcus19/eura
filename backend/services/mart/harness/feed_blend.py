@@ -1292,89 +1292,99 @@ async def build_blended_feed(
     widening: dict[str, Any] = {}
     if widen and shortfall > 0:
         widening = {"shortfall": shortfall, "k_max": WIDEN_MAX_K}
-        if shortfall > WIDEN_MAX_K:
-            # THE CEILING. Reported, not silent — a drop that ships short because widening was
-            # REFUSED must be tellable apart from one that widened and still came up short.
-            widening["ceiling_hit"] = True
-            logger.info("widen_skipped_ceiling shortfall=%d k_max=%d", shortfall, WIDEN_MAX_K)
-        else:
-            categories = _widen_categories(blend, needs, shortfall)
-            widening["categories"] = categories
-            # Board 57 ruling 3: `saturated_garments`, not `saturated`. It reports GARMENT keys
-            # while `categories` beside it reports category nouns — two vocabularies on one line,
-            # and the bare name gave no hint which was which. The namespace is the point.
-            widening["saturated_garments"] = sorted(_saturated_garments(blend, 1))
-            widened_entries: list[dict[str, Any]] = []
-            if categories:
-                widened_needs = await generate_needs(
-                    profile,
-                    completer=need_completer,
-                    n=len(categories),
-                    knowledge_rules=knowledge_rules,
-                    # Reuse of EXISTING machinery, not a new prompt behaviour: hold_categories pins
-                    # the generator to a named shape, which is exactly "give me needs in these
-                    # categories". The inverse (an exclude) would have been a new parameter.
-                    hold_categories=tuple(categories),
-                )
-                widening["needs"] = [str(getattr(n, "category", "")) for n in widened_needs]
-                if widened_needs:
-                    widened_feed = await build_feed(
-                        widened_needs,
-                        config,
-                        search_fn=search_fn,
-                        with_taste=with_taste,
-                        judge_fn=None,  # the judge scores the DROP; a fill candidate is not a drop
-                        max_size=len(categories),
-                        resolve_links=False,  # resolved below, only if one is actually promoted
-                        exclude=exclude,
-                        exclude_variants=exclude_variants,
-                        soft_demote_brands=soft_demote_brands,
-                        demote_keys=demote_keys,
-                    )
-                    widened_entries, _ = _drop_unnamed([_item_entry(x) for x in widened_feed.get("feed", [])])
-                    for we in widened_entries:
-                        # Board 57 ruling 2: the marker `_backfill` counts refusals by, so a widened
-                        # candidate the garment cap turns away is countable apart from an ordinary
-                        # reserve. Stripped below alongside `immersive_token`, for that same reason —
-                        # a promoted reserve's shape must match a normal item's.
-                        we["_widened"] = True
-            widening["candidates"] = len(widened_entries)
-            if widened_entries:
-                before = blend["size"]
-                blend = assemble_blend(
-                    look_entries,
-                    item_entries,
-                    looks_count=looks_count,
-                    standalone_count=standalone_count,
-                    dedup=dedup,
+        # THE CEILING CLAMPS, IT DOES NOT REFUSE.
+        #
+        # It used to `break` out of widening entirely when `shortfall > WIDEN_MAX_K`, which
+        # inverted the mechanism: the further short a drop was, the less the system tried. Measured
+        # on the prod config with the look seeding the garment cap, EVERY short drop reported
+        # `ceiling_hit` at shortfall=5 and widened by nothing — the one repair path was dark in
+        # exactly the population it exists for.
+        #
+        # `k_max` was never a statement that a bigger hole is not worth filling. It bounds the COST
+        # of one widening pass (one need-gen call plus `k` searches), and a bound on cost is a
+        # clamp, not a veto. So ask for `min(shortfall, k_max)` categories and report the clamp:
+        # `capped_at` says the pass was bounded, and `still_short` below says what it did not reach.
+        want = min(shortfall, WIDEN_MAX_K)
+        if want < shortfall:
+            widening["capped_at"] = want
+            logger.info("widen_capped shortfall=%d k_max=%d asked=%d", shortfall, WIDEN_MAX_K, want)
+        categories = _widen_categories(blend, needs, want)
+        widening["categories"] = categories
+        # Board 57 ruling 3: `saturated_garments`, not `saturated`. It reports GARMENT keys
+        # while `categories` beside it reports category nouns — two vocabularies on one line,
+        # and the bare name gave no hint which was which. The namespace is the point.
+        widening["saturated_garments"] = sorted(_saturated_garments(blend, 1))
+        widened_entries: list[dict[str, Any]] = []
+        if categories:
+            widened_needs = await generate_needs(
+                profile,
+                completer=need_completer,
+                n=len(categories),
+                knowledge_rules=knowledge_rules,
+                # Reuse of EXISTING machinery, not a new prompt behaviour: hold_categories pins
+                # the generator to a named shape, which is exactly "give me needs in these
+                # categories". The inverse (an exclude) would have been a new parameter.
+                hold_categories=tuple(categories),
+            )
+            widening["needs"] = [str(getattr(n, "category", "")) for n in widened_needs]
+            if widened_needs:
+                widened_feed = await build_feed(
+                    widened_needs,
+                    config,
+                    search_fn=search_fn,
+                    with_taste=with_taste,
+                    judge_fn=None,  # the judge scores the DROP; a fill candidate is not a drop
+                    max_size=len(categories),
+                    resolve_links=False,  # resolved below, only if one is actually promoted
                     exclude=exclude,
                     exclude_variants=exclude_variants,
-                    tag_scores=scores.get("tag"),
-                    cold_tags=cold_tags,
-                    reserves=[*reserve_entries, *widened_entries],
-                    backfill=True,
-                    max_per_garment=1,
+                    soft_demote_brands=soft_demote_brands,
+                    demote_keys=demote_keys,
                 )
-                widening["admitted"] = blend["size"] - before
-                # Board 61 ruling 2. The missing half of `admitted 0`: WHICH DOOR turned the widened
-                # candidates away. POPPED out of `short_reasons` rather than copied, so a number
-                # appears exactly once and on the line that explains it.
-                #
-                # SUPERSEDES `garment_cap_refused` (board 57), which named one door because only one
-                # was instrumented. A fixed name for a variable answer would have to be read as
-                # "refused by the garment cap, or by something unnamed" — which is the reading that
-                # cost a trace on Richard's chino. Present even when EMPTY: `refused_by {}` beside
-                # `admitted 0` says the candidates were never judged at all (the pool filled first),
-                # which is a different finding from every door reporting zero.
-                sr = blend.get("short_reasons") or {}
-                widening["refused_by"] = {
-                    k[len("widened_") :]: sr.pop(k) for k in [k for k in sr if k.startswith("widened_")]
-                }
-            else:
-                widening["admitted"] = 0
-            # Still short AFTER widening is a legitimate terminal state, and a different one from
-            # the ceiling above. Both ship short; only one of them tried.
-            widening["still_short"] = int(blend.get("target_size", 0)) - int(blend.get("size", 0))
+                widened_entries, _ = _drop_unnamed([_item_entry(x) for x in widened_feed.get("feed", [])])
+                for we in widened_entries:
+                    # Board 57 ruling 2: the marker `_backfill` counts refusals by, so a widened
+                    # candidate the garment cap turns away is countable apart from an ordinary
+                    # reserve. Stripped below alongside `immersive_token`, for that same reason —
+                    # a promoted reserve's shape must match a normal item's.
+                    we["_widened"] = True
+        widening["candidates"] = len(widened_entries)
+        if widened_entries:
+            before = blend["size"]
+            blend = assemble_blend(
+                look_entries,
+                item_entries,
+                looks_count=looks_count,
+                standalone_count=standalone_count,
+                dedup=dedup,
+                exclude=exclude,
+                exclude_variants=exclude_variants,
+                tag_scores=scores.get("tag"),
+                cold_tags=cold_tags,
+                reserves=[*reserve_entries, *widened_entries],
+                backfill=True,
+                max_per_garment=1,
+            )
+            widening["admitted"] = blend["size"] - before
+            # Board 61 ruling 2. The missing half of `admitted 0`: WHICH DOOR turned the widened
+            # candidates away. POPPED out of `short_reasons` rather than copied, so a number
+            # appears exactly once and on the line that explains it.
+            #
+            # SUPERSEDES `garment_cap_refused` (board 57), which named one door because only one
+            # was instrumented. A fixed name for a variable answer would have to be read as
+            # "refused by the garment cap, or by something unnamed" — which is the reading that
+            # cost a trace on Richard's chino. Present even when EMPTY: `refused_by {}` beside
+            # `admitted 0` says the candidates were never judged at all (the pool filled first),
+            # which is a different finding from every door reporting zero.
+            sr = blend.get("short_reasons") or {}
+            widening["refused_by"] = {
+                k[len("widened_") :]: sr.pop(k) for k in [k for k in sr if k.startswith("widened_")]
+            }
+        else:
+            widening["admitted"] = 0
+        # Still short AFTER widening is a legitimate terminal state, and a different one from
+        # the ceiling above. Both ship short; only one of them tried.
+        widening["still_short"] = int(blend.get("target_size", 0)) - int(blend.get("size", 0))
 
     # A promoted reserve never went through build_feed's link pass (that runs on the assembled
     # items only, BEFORE the blend), so it would ship the raw Google intermediate URL. Resolve
