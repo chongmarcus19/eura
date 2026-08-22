@@ -778,6 +778,22 @@ def assemble_blend(
     # with a repeated id, from a hand-edited set file (look_id uniqueness is not enforced anywhere),
     # and from any caller building entries without one. A silent zero in the one mechanism this pass
     # exists to make trustworthy is exactly the class of defect it was opened to remove.
+    # THE COMPLETENESS GATE — a look whose REQUIRED roles did not all resolve does not ship.
+    #
+    # This replaces the spare candidate. Production used to resolve `looks_count + 1` and rank on
+    # `set_coherence`, a post-resolution grade, so a badly-resolved look could lose its slot to the
+    # runner-up. Selection is a pre-resolution ranking now and resolves exactly what it ships, so
+    # ordering can no longer protect anything: with two candidates for two slots, both ship
+    # whatever came back. `_look_taste_score`'s `min(taste, 0.0)` clamp for `complete is False` is
+    # a SINK, and a sink needs somewhere to sink to.
+    #
+    # So the check is explicit, deterministic, and reads the field the resolver already computes
+    # (`looks_resolver`: `complete = len(required_covered) == len(required)`). No grade, no model
+    # call. A look with a missing required piece is not an outfit, and an incomplete outfit is
+    # worse than one less card — the same M1 ship-short reasoning `_serve_nothing` applies one
+    # level up. `complete` absent (a direct caller building entries by hand) is NOT treated as
+    # incomplete: only an explicit False withholds, so every existing caller is unchanged.
+    look_entries = [le for le in look_entries if le.get("complete") is not False]
     scored = [(le, round(_look_taste_score(le, scores, cold), 4)) for le in look_entries]
     # ONE SUMMED KEY, not a lexicographic tuple. Taste and quality are now commensurable — a -3
     # tilts and can lose to a much better-resolved look, a -10 sinks regardless. The old tuple made
@@ -967,7 +983,14 @@ async def build_blended_feed(
     budget_tier: str = "accessible",
     config: str | Any = "brand_gate_filtered_sourced",  # CD #207 P0-A: standalone feed sources graph-first
     look_config: str | Any | None = None,
-    grade_looks: bool = True,
+    # DEFAULT OFF since the look/grid decoupling. `grade_look_set` costs one LLM call per candidate
+    # look per drop, and it graded the LEAST personalized surface in the feed. Its `set_coherence`
+    # was load-bearing for ORDERING, and ordering is no longer where look quality is decided:
+    # selection ranks on aesthetic fit before resolution, and the `complete` gate below withholds a
+    # look whose roles did not resolve. `_look_coherence` already falls back to `set_score` (mean
+    # role engine score), so ordering still works and costs nothing. The parameter stays so the
+    # harness reports can still ask for a grade.
+    grade_looks: bool = False,
     with_taste: bool = True,
     dedup: bool = True,
     # Board 42. Same opt-in shape as assemble_blend's `backfill`: production widens, and a

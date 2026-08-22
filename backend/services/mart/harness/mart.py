@@ -2306,7 +2306,7 @@ class Mart:
         budget_tier: str = "accessible",
         config: str = "brand_gate_filtered_sourced",  # CD #207 P0-A: mart feed sources graph-first
         with_taste: bool = True,
-        grade_looks: bool = True,
+        grade_looks: bool = False,  # see build_blended_feed — one LLM call per look, no longer load-bearing
         resolve_links: bool = False,
         no_repeat_window: int = NO_REPEAT_WINDOW,  # CD #229 D1: exclude last N drops, then resurface (0 = off)
         state: dict[str, Any] | None = None,  # hydrate from a prior snapshot (persistence seam)

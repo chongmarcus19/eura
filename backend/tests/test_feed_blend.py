@@ -750,21 +750,33 @@ def test_lane_contribution_is_max_magnitude_never_a_sum():
     assert out["look_buckets"]["rugged_casual_fall"] == -1.0  # not -2.0
 
 
-def test_a_broken_look_can_be_sunk_but_never_lifted():
-    """R3 Pass F (item 5), the quality floor. `set_coherence` is the mean of role coverage,
-    palette cohesion and budget fit, so coverage is only a THIRD of it — a look missing required
-    roles trails a complete one by far less than a lane match is worth. At looks_count=1 the
-    leading look IS the drop, and a half-empty look is a visibly broken artifact, not a mediocre
-    one. This is the Pass E monopoly shape, refused on the look surface."""
+def test_an_incomplete_look_is_withheld_rather_than_sunk():
+    """AMENDED — the floor this pinned got STRONGER, not weaker.
+
+    R3 Pass F (item 5) made an incomplete look un-liftable: `_look_taste_score` clamps
+    `complete is False` to `min(taste, 0.0)`, so a lane match could not raise it above a whole
+    look. That is a SINK, and a sink only works when there is somewhere to sink to. Production used
+    to resolve a spare candidate, so the broken look had a runner-up to lose its slot to; selection
+    now resolves exactly what it ships, and with two candidates for two slots a sunk look still
+    ships — just last.
+
+    So the check is explicit: a look whose required roles did not all resolve is withheld. A
+    half-empty look is a visibly broken artifact, and one fewer card beats one broken card — the
+    same M1 ship-short reasoning `_serve_nothing` applies to the whole strip."""
     broken = _look_entry("streetwear_everyday", 0.62, ["A1"], complete=False)
     whole = _look_entry("old_money_weekend", 0.80, ["B1", "B2"])
-    out = assemble_blend([broken, whole], [], looks_count=1, standalone_count=0, tag_scores={"streetwear": 10.0})
-    assert out["looks"][0]["look_id"] == "old_money_weekend", "lane match must not lift an incomplete look"
-    assert out["look_buckets"]["streetwear_everyday"] == 0.0
 
-    # ...but the same look is still SINKABLE — the floor is one-directional.
-    sunk = assemble_blend([broken, whole], [], looks_count=2, standalone_count=0, tag_scores={"streetwear": -10.0})
-    assert sunk["look_buckets"]["streetwear_everyday"] == -2.0
+    # Even at looks_count=2, with a +10 lane match on exactly the broken look, it does not ship.
+    out = assemble_blend([broken, whole], [], looks_count=2, standalone_count=0, tag_scores={"streetwear": 10.0})
+    assert [le["look_id"] for le in out["looks"]] == ["old_money_weekend"]
+    assert "streetwear_everyday" not in out["look_buckets"], "withheld before scoring, not scored and sunk"
+
+    # A look that never declares completeness (a direct caller building entries by hand) is NOT
+    # treated as incomplete — only an explicit False withholds.
+    unknown = _look_entry("minimalist_smart_casual", 0.5, ["C1"])
+    unknown.pop("complete", None)
+    kept = assemble_blend([unknown], [], looks_count=1, standalone_count=0)
+    assert [le["look_id"] for le in kept["looks"]] == ["minimalist_smart_casual"]
 
 
 def test_the_positive_contribution_is_capped():
