@@ -558,3 +558,24 @@ def test_look_product_id_stable_when_id_and_name_missing():
     assert a["product_id"].startswith("look:syn_")
     assert a["product_id"] != b["product_id"]
     assert a["product_id"] != "look:"
+
+
+def test_the_wire_carries_a_looks_quality_number_when_the_grader_is_off():
+    """`set_coherence` is populated from the GRADE, and the grader is off in production since the
+    look/grid decoupling — so reading it alone shipped a hard null on every drop while `set_score`,
+    the number that actually ordered the looks, sat unused one key away.
+
+    `feed_blend._look_coherence` has always fallen back that way for ordering; the wire now mirrors
+    it, so the field means the same thing on both sides. Nothing in `frontend/src` reads it, which
+    makes this correctness rather than a client fix — and exactly the kind of silent null that
+    survives precisely because no one is looking."""
+    from services.mart.app_feed import serialize_look
+
+    graded = serialize_look({"type": "look", "look_id": "a", "set_coherence": 0.88, "set_score": 0.8, "items": []})
+    assert graded["set_coherence"] == 0.88, "a real grade still wins"
+
+    ungraded = serialize_look({"type": "look", "look_id": "a", "set_coherence": None, "set_score": 0.8, "items": []})
+    assert ungraded["set_coherence"] == 0.8, "grader off -> the mean role score, not null"
+
+    neither = serialize_look({"type": "look", "look_id": "a", "items": []})
+    assert neither["set_coherence"] is None, "absent both -> honestly absent"

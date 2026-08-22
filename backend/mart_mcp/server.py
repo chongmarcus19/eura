@@ -406,7 +406,10 @@ def _blend_board(result: dict[str, Any]) -> list:
     head = (
         f"BLENDED FEED — {label} ({result.get('profile', {}).get('taste_identity', '')})\n"
         f"ratio {result.get('ratio')} (looks {result.get('looks_included')}/{result.get('looks_requested')} · "
-        f"items {result.get('standalone_included')}) | size {result.get('size')} thin={result.get('thin')} | "
+        f"items {result.get('standalone_included')}/{result.get('standalone_count')}) | "
+        f"size {result.get('size')} thin={result.get('thin')}"
+        + (f" looks_short={result.get('looks_short')}" if result.get("looks_short") else "")
+        + " | "
         f"origins {result.get('origins')}"
     )
     board: list = [head]
@@ -606,7 +609,7 @@ def _feed_report_html(results: list[dict[str, Any]]) -> str:
             )
             parts.append(
                 f"<details class='queries'><summary><b>Queries Eura fired — {r.get('serp_calls', len(qs))} "
-                f"SerpAPI calls</b></summary><ul>{q_items}</ul></details>"
+                f"search calls</b></summary><ul>{q_items}</ul></details>"
             )
         pns = r.get("per_need") or []
         if pns:
@@ -3296,7 +3299,9 @@ def view_report(name: str) -> list:
         )
         if per.get("queries"):
             head += (
-                f"\nQueries Eura fired ({per.get('serp_calls') or len(per['queries'])} SerpAPI calls):\n"
+                # "search calls", not "SerpAPI calls": under hybrid retrieval most of these are
+                # Shopify Catalog. The engine split is on the `catalog` line, not this one.
+                f"\nQueries Eura fired ({per.get('serp_calls') or len(per['queries'])} search calls):\n"
                 + "\n".join(f"  - {q}" for q in per["queries"])
             )
         if per.get("diag"):

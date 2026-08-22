@@ -228,7 +228,13 @@ def serialize_look(entry: dict[str, Any]) -> dict[str, Any]:
         "covered": entry.get("covered"),
         "complete": entry.get("complete"),
         "set_score": entry.get("set_score"),
-        "set_coherence": entry.get("set_coherence"),
+        # The look's QUALITY number, mirroring `feed_blend._look_coherence`: grader coherence when
+        # a grade is present, else the mean role score. The grader is off in production since the
+        # look/grid decoupling, so reading `set_coherence` alone would ship a hard null on every
+        # drop while the number that actually ordered the looks sat unused one key away.
+        "set_coherence": (
+            entry.get("set_coherence") if entry.get("set_coherence") is not None else entry.get("set_score")
+        ),
     }
 
 

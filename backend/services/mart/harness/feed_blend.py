@@ -447,8 +447,6 @@ def _backfill(
     max_per_garment: int,
     dedup: bool,
     enabled: bool,
-    seed_cat: dict[str, int] | None = None,
-    seed_garment: dict[str, int] | None = None,
     # Board 57 ruling 2. Out-param rather than a second return value, so the direct callers (the
     # tests, the sim) that read `took` keep working untouched. Filled in place; never read here.
     refusals: dict[str, int] | None = None,
@@ -499,12 +497,11 @@ def _backfill(
     _chosen_variants.discard(("", ""))
     _exclude_variants: set[tuple[str, str]] = exclude_variants or set()
     _in_look_variants: set[tuple[str, str]] = in_look_variants or set()
-    # R5 Pass C §22d: `per_brand` and `per_garment` arrive already carrying the look's items (the
-    # caller seeds them), but `per_cat` is rebuilt here from `chosen` — so it needs the same seed
-    # explicitly, or the backfill would re-admit a category the look had already filled while the
-    # main pass would not. Two halves of one cap disagreeing is worse than neither having it.
-    per_cat: dict[str, int] = dict(seed_cat or {})
-    per_garment: dict[str, int] = dict(seed_garment or {})
+    # Both rebuilt purely from `chosen`, matching the main pass exactly. They used to be SEEDED
+    # with the chosen look's items (R5 Pass C §22d) so the two halves of one cap agreed; now that
+    # the look seeds neither half, an empty start is what keeps them agreeing.
+    per_cat: dict[str, int] = {}
+    per_garment: dict[str, int] = {}
     for it in chosen:
         cat = it.get("category")
         if cat:
@@ -632,11 +629,13 @@ def _garment_key(entry: dict[str, Any]) -> str:
 
 
 def _saturated_garments(blend: dict[str, Any], max_per_garment: int) -> set[str]:
-    """Garment keys already at the cap across the WHOLE feed — looks included.
+    """Garment keys already at the cap across the STANDALONE mix. Looks are NOT counted.
 
-    Looks included because the cap counts them (R5 Pass C §22d): a garment the look already placed
-    is at the cap for standalone purposes, so a widened need in that garment would be rejected on
-    arrival and the extra retrieval spent for nothing."""
+    They used to be, and the reason was sound while it held: the cap counted them (R5 Pass C §22d),
+    so a garment the look had placed was at the cap for standalone purposes and a widened need in
+    it would be refused on arrival. The look no longer seeds the cap, so counting looks here would
+    steer widening away from categories that are not blocked — spending the pass on a second-choice
+    category while the obvious one sits free."""
     if not max_per_garment:
         return set()
     counts: dict[str, int] = {}
@@ -670,30 +669,18 @@ def _widen_categories(blend: dict[str, Any], needs: list[Any], k: int) -> list[s
 
     used = {str(getattr(n, "category", "") or "").strip().lower() for n in needs or []}
     used |= {str(it.get("category") or "").strip().lower() for it in blend.get("items") or []}
-    # Board 57 (Marcus, option A). The LOOK half counts too. `blend["items"]` is the standalone mix
-    # only, so a category the looks had already placed read as free: Richard's two looks both
-    # carried knitwear, the chooser asked for knitwear, and the garment cap refused it on arrival —
-    # `candidates 1, admitted 0`. Note this is a SEPARATE defect from the board 51 `_garment_key`
-    # fix; that one repaired `saturated_garments`, which this function never read.
+    # THE LOOK HALF NO LONGER COUNTS, reversing board 57 (Marcus, option A) for the same reason
+    # `_saturated_garments` stops counting it. Board 57 unioned the looks' categories in because the
+    # cap counted them, so a category the looks had placed would be refused on arrival — Richard's
+    # two looks both carried knitwear, the chooser asked for knitwear, `candidates 1, admitted 0`.
     #
-    # KNOWINGLY PARTIAL — a ruling, not an oversight (board 56 -> 57). The two sides speak different
-    # vocabularies: the chooser iterates `_CATEGORY_TERMS` (18 tokens), while a look role's category
-    # is validated at Look construction against `brand_graph_schema.CANONICAL_CATEGORIES` (23). Two
-    # deliberately-maintained lists owned by different subsystems, not one that drifted.
-    #   SHARED (12, what this union actually closes): accessories, boots, chinos, denim, knitwear,
-    #     outerwear, shirts, shorts, sneakers, sweatshirts, tees, trousers
-    #   LOOKS ONLY (11, invisible here): activewear, basics, blazers, dress_shoes, joggers,
-    #     leather_goods, loungewear, polos, sandals, suits, tailoring
-    #   CHOOSER ONLY (6, never on a look): belts, hats, jewelry, scarves, sweatpants, watches
-    # Several look-only tokens name the same GARMENT as a chooser token under a different spelling,
-    # so the class survives: a look carrying `joggers` still permits `sweatpants`, `blazers` still
-    # permits `outerwear` (whose terms include 'blazer'), `polos` still permits `shirts`. Those
-    # recur as a candidate the garment cap refuses — now visible as `garment_cap_refused` on the
-    # widening line rather than silent. The fix that closes the class is to compare both sides in
-    # GARMENT-KEY space (board 56 option C); it is on the backlog and deliberately not smuggled in.
-    used |= {
-        str(it.get("category") or "").strip().lower() for le in blend.get("looks") or [] for it in le.get("items") or []
-    }
+    # With the look seeding neither the category nor the garment cap, that refusal cannot happen,
+    # and keeping the union would cost the opposite mistake: widening would skip a genuinely free
+    # category because a look happened to carry it, and spend the pass on a worse one.
+    #
+    # This also retires the board 56 -> 57 vocabulary mismatch (chooser walks `_CATEGORY_TERMS`,
+    # look roles are validated against `brand_graph_schema.CANONICAL_CATEGORIES`) — the two lists
+    # no longer have to be compared at all on this path.
     # `accessories` is unmapped by design and watches/jewelry have no Catalog taxonomy — a widened
     # need in any of them cannot reach tier 1 or 2, so it is the least likely to fill the slot.
     unservable = {"accessories", "watches", "jewelry"}
@@ -791,6 +778,23 @@ def assemble_blend(
     # with a repeated id, from a hand-edited set file (look_id uniqueness is not enforced anywhere),
     # and from any caller building entries without one. A silent zero in the one mechanism this pass
     # exists to make trustworthy is exactly the class of defect it was opened to remove.
+    # THE COMPLETENESS GATE — a look whose REQUIRED roles did not all resolve does not ship.
+    #
+    # This replaces the spare candidate. Production used to resolve `looks_count + 1` and rank on
+    # `set_coherence`, a post-resolution grade, so a badly-resolved look could lose its slot to the
+    # runner-up. Selection is a pre-resolution ranking now and resolves exactly what it ships, so
+    # ordering can no longer protect anything: with two candidates for two slots, both ship
+    # whatever came back. `_look_taste_score`'s `min(taste, 0.0)` clamp for `complete is False` is
+    # a SINK, and a sink needs somewhere to sink to.
+    #
+    # So the check is explicit, deterministic, and reads the field the resolver already computes
+    # (`looks_resolver`: `complete = len(required_covered) == len(required)`). No grade, no model
+    # call. A look with a missing required piece is not an outfit, and an incomplete outfit is
+    # worse than one less card — the same M1 ship-short reasoning `_serve_nothing` applies one
+    # level up. `complete` absent (a direct caller building entries by hand) is NOT treated as
+    # incomplete: only an explicit False withholds, so every existing caller is unchanged.
+    _withheld_incomplete = sum(1 for le in look_entries if le.get("complete") is False)
+    look_entries = [le for le in look_entries if le.get("complete") is not False]
     scored = [(le, round(_look_taste_score(le, scores, cold), 4)) for le in look_entries]
     # ONE SUMMED KEY, not a lexicographic tuple. Taste and quality are now commensurable — a -3
     # tilts and can lose to a much better-resolved look, a -10 sinks regardless. The old tuple made
@@ -817,43 +821,46 @@ def assemble_blend(
     #
     # Derived here rather than taken as a flag so a direct caller cannot desynchronize the predicate
     # from the values it predicates on.
-    if looks and _serve_nothing(ranked, has_lane=bool(cold)):
+    _floor_fired = bool(looks) and _serve_nothing(ranked, has_lane=bool(cold))
+    if _floor_fired:
         looks = []
     # The REPORT view. Lossy when two entries share a look_id, which is acceptable here and is not
     # acceptable above: a duplicate id makes one report row ambiguous, but it made the SORT wrong.
     buckets = {str(le.get("look_id") or ""): s for le, s in scored}
 
-    # R5 PASS C §22d — THE CAPS NOW SEE WHAT THE LOOK ALREADY PLACED.
+    # THE LOOK SEEDS DEDUP, NOT THE FAMILY CAPS. This REVERSES R5 Pass C §22d.
     #
-    # `in_looks` has always crossed the look/standalone boundary, but it carries IDENTITY only: it
-    # stops the same product appearing twice and nothing else. `per_brand`, `per_garment` and
-    # `per_cat` were seeded empty, so a garment or brand the look had already used was invisible to
-    # the cap, and the cap is the only thing standing between the user and two of the same piece.
+    # §22d seeded `per_brand`, `per_garment` and `per_cat` with the chosen look's pieces, so a
+    # garment family the look had used was closed to the standalone mix. It was written to stop a
+    # measured duplicate (four arcs on disk: a Filson belt in the look and a belt in the grid; a
+    # look trainer and a grid sneaker; ALD in both halves). Its own comment predicted the cost —
+    # "THIS SHRINKS FEEDS" — and named a floor that had to be in place first. That floor was §22a,
+    # a per-need re-query floor inside the engine. There has never been a feed-SIZE floor.
     #
-    # Measured across four separate arcs on disk, not inferred:
-    #   run_94d61778 w2   look carries "Filson Leather Belt", standalone serves garment 'belt'
-    #   run_9e4ed595 w0   look carries a Timberland leather belt, standalone serves 'belt'
-    #   run_a37d372d w0-w3 look carries "FLEMING TRAINER", standalone serves 'sneaker', every drop
-    #   run_05d13e7d w0-w2 look carries ALD/New Balance 650R, standalone serves ALD/NB again
-    # That last one escapes the BRAND cap by the same hole, so this is not only a garment problem.
+    # What it actually cost, measured on the prod config (`max_per_garment=1`) with pool depth
+    # swept 1 -> 30 products per query:
+    #     with a look in the drop     3 of 7 items    short={brand_cap 1, garment_cap 3}
+    #     with no look in the drop    7 of 7 items    short={}
+    # Flat at 3 regardless of depth, and identical on a second drop with the whole first drop in the
+    # no-repeat window — so this was never retrieval and never the window. A look carrying five
+    # pieces closed four garment families and five brands, and NOTHING refilled the slots: a need's
+    # reserves share its garment, so the backfill refused them at its own admit gate (12
+    # `reserve_garment_cap` refusals against 3 lost slots, `backfilled={}` every run).
     #
-    # It is also P17's mechanism. CD's hypothesis was that the cap runs before the underfill
-    # backfill; disproved — `_backfill` re-checks `max_per_garment` per item at its own admit gate.
-    # The cap was never late. It was blind.
+    # One look card — a single tile in a horizontal strip BELOW the grid, not a grid card — cost
+    # four grid cards. The product ruling is that these are two surfaces with two jobs: the grid is
+    # the personalized surface the user shapes through feedback, the look strip is editorial and
+    # only has to fit the user's aesthetic or sit adjacent to it. They must not compete for slots.
     #
-    # THIS SHRINKS FEEDS, and that is why it ships with 22a-c rather than before them: it converts a
-    # currently-invisible duplicate into a visible `garment_cap` short. The floor has to be in place
-    # first or this reads as a regression.
+    # What CROSSES the boundary is dedup and only dedup: `in_looks` (exact product) and
+    # `in_look_variants` (colourway). Those catch the actual duplicate — the same jacket twice —
+    # and cost no slots in measurement. What no longer crosses is the FAMILY cap: a look may carry
+    # boots while the grid shows different boots. That is the accepted trade, and the fallback if it
+    # reads badly is a demote rather than a drop.
     in_looks: set[tuple[str, str]] = set()
     chosen: list[dict[str, Any]] = []
     per_brand: dict[str, int] = {}
     per_garment: dict[str, int] = {}
-    # Kept SEPARATE from the live counters above rather than derived back out of them: the main
-    # loop mutates those, and `_backfill` rebuilds its own `per_cat`/`per_garment` from `chosen`,
-    # so it needs the look contribution on its own to add back.
-    per_cat_looks: dict[str, int] = {}
-    per_garment_looks: dict[str, int] = {}
-    look_seeded: dict[str, int] = {"brand": 0, "garment": 0, "category": 0}
     # R6 C2: the variant twin of `in_looks`. A standalone piece that is a COLOURWAY of something
     # already inside a chosen look is the same duplicate the exact-key dedup exists to stop.
     in_look_variants: set[tuple[str, str]] = set()
@@ -863,21 +870,6 @@ def assemble_blend(
             vk = _variant_identity(it)
             if vk[0] and vk[1]:
                 in_look_variants.add(vk)
-            if brand := (it.get("brand") or "").strip().lower():
-                per_brand[brand] = per_brand.get(brand, 0) + 1
-                look_seeded["brand"] += 1
-            # The look's items are role dicts and carry no `garment` key — `_item_entry` stamps that
-            # on the STANDALONE side only. `_garment_key` is now the ONE place that boundary is
-            # crossed (board 51): this used to derive the key inline via canonical_garment, which was
-            # correct and which `_saturated_garments` then failed to match. Identical output — a look
-            # item has no stamp, so the helper falls through to exactly this derivation.
-            if gkey := _garment_key(it):
-                per_garment[gkey] = per_garment.get(gkey, 0) + 1
-                per_garment_looks[gkey] = per_garment_looks.get(gkey, 0) + 1
-                look_seeded["garment"] += 1
-            if cat := (it.get("category") or "").strip():
-                per_cat_looks[cat] = per_cat_looks.get(cat, 0) + 1
-                look_seeded["category"] += 1
     deferred: list[dict[str, Any]] = []  # brand-capped — reconsidered in the backfill below
     skip_looks = skip_exclude = skip_garment = 0
     # R6 C2: variant keys of what this drop has already taken — the same-drop half of the fix.
@@ -939,10 +931,6 @@ def assemble_blend(
         max_per_garment=max_per_garment,
         dedup=dedup,
         enabled=backfill,
-        # R5 Pass C §22d — the backfill rebuilds these two locally from `chosen`, so the look seed
-        # has to be handed to it explicitly or the two halves of one cap would disagree.
-        seed_cat=per_cat_looks,
-        seed_garment=per_garment_looks,
         refusals=reserve_refusals,
     )
 
@@ -971,15 +959,41 @@ def assemble_blend(
         "ratio": f"{len(looks)}:{len(chosen)}",
         "size": len(feed),
         "target_size": target,
-        "thin": len(feed) < target,  # short of the requested blend (coverage signal)
+        # `thin` IS ABOUT THE GRID. It used to be `len(feed) < target` over the summed blend, which
+        # made a withheld look strip — now a deliberate, correct outcome when nothing fits the
+        # user's aesthetic — indistinguishable from a grid that failed to fill. Two independent
+        # halves cannot share one coverage signal, and the grid is the half a shortfall is a defect
+        # in. `looks_short` carries the other half separately, so neither can mask the other.
+        "thin": len(chosen) < max(0, standalone_count),
+        "looks_short": max(0, looks_count) - len(looks),
+        # WHY the look half came up short, because the count alone cannot say. Three causes reach
+        # this number and they mean different things: the taste FLOOR withholding the strip is the
+        # mechanism working, a look resolving INCOMPLETE is a retrieval problem, and an empty
+        # candidate POOL is a data problem (no authored look for this gender/taste). Sparse, same
+        # contract as `short_reasons` — a cause that did not happen is not a cause.
+        **(
+            {
+                "looks_short_reasons": (
+                    {"floor": max(0, looks_count)}
+                    if _floor_fired
+                    else {
+                        k: v
+                        for k, v in (
+                            ("incomplete", _withheld_incomplete),
+                            (
+                                "pool_empty",
+                                max(0, max(0, looks_count) - len(look_entries) - _withheld_incomplete),
+                            ),
+                        )
+                        if v
+                    }
+                )
+            }
+            if (max(0, looks_count) - len(looks)) > 0
+            else {}
+        ),
         "short_reasons": short_reasons,  # CD Pass C: which stage cost the standalone mix a slot
         "backfilled": backfilled,  # CD Pass C: slots recovered ({} when backfill is off)
-        # R5 Pass C §22d, per Amendment 2's per-sub-change instrumentation. How much of the cap
-        # state came from the LOOK rather than from the standalone mix — the number that says
-        # whether a `garment_cap` short this drop is 22d working or the pool being thin. Sparse:
-        # absent when there are no looks, which is the same presence-is-the-signal contract the
-        # rest of this dict holds to.
-        **({"look_seeded": {k: v for k, v in look_seeded.items() if v}} if any(look_seeded.values()) else {}),
         # R3 Pass F (item 1): the taste bucket per CANDIDATE look (not just the chosen ones) — the
         # losers are the half of the decision the report never showed.
         "look_buckets": buckets,
@@ -1003,7 +1017,14 @@ async def build_blended_feed(
     budget_tier: str = "accessible",
     config: str | Any = "brand_gate_filtered_sourced",  # CD #207 P0-A: standalone feed sources graph-first
     look_config: str | Any | None = None,
-    grade_looks: bool = True,
+    # DEFAULT OFF since the look/grid decoupling. `grade_look_set` costs one LLM call per candidate
+    # look per drop, and it graded the LEAST personalized surface in the feed. Its `set_coherence`
+    # was load-bearing for ORDERING, and ordering is no longer where look quality is decided:
+    # selection ranks on aesthetic fit before resolution, and the `complete` gate below withholds a
+    # look whose roles did not resolve. `_look_coherence` already falls back to `set_score` (mean
+    # role engine score), so ordering still works and costs nothing. The parameter stays so the
+    # harness reports can still ask for a grade.
+    grade_looks: bool = False,
     with_taste: bool = True,
     dedup: bool = True,
     # Board 42. Same opt-in shape as assemble_blend's `backfill`: production widens, and a
@@ -1017,13 +1038,11 @@ async def build_blended_feed(
     soft_demote_brands: set[str] | None = None,  # CD #229 D4: prior drop's brands, soft-demoted in rotation
     # R3 Pass C (C5): (brand, garment) families a dislike implies — sunk in rotation, never excluded.
     demote_keys: set[tuple[str, str]] | None = None,
-    # R5 Pass D (31a). The TERMINAL subset of `exclude` — exact products a gesture rejected, which
-    # bypass the N-week window by design. It is a separate parameter rather than a filter over
-    # `exclude` because by the time the merged set arrives here the two are indistinguishable, and
-    # only this subset may reach the look half: `mart._std_shown_ids` excludes look entries from the
-    # neutral window outright, under the standing CD #229 D2 ruling that looks rotate on taste and
-    # their template may recur. Absent -> the look half sees no exclusions and is byte-identical.
-    terminal_exclude: set[tuple[str, str]] | None = None,
+    # `terminal_exclude` (R5 Pass D 31a) was REMOVED, not defaulted to None. It existed for exactly
+    # one purpose — carrying the gesture-rejected subset of `exclude` to the LOOK half, which must
+    # never see the neutral N-week window (CD #229 D2) — and the look half no longer takes per-card
+    # channels at all. Keeping it as an accepted-and-ignored parameter would be the silent no-op its
+    # own wiring test was written to catch.
     # injectable seams (offline tests / A-B) ----------------------------------
     search_fn: Any = None,
     need_completer: Any = None,
@@ -1101,9 +1120,21 @@ async def build_blended_feed(
         # off the profile here rather than from the `scores` local further down — that local is
         # computed after the looks have already been resolved, and a selector that reads its input
         # from a variable defined 120 lines later is a refactor away from silently reading {}.
+        # `limit=looks_count` — RESOLVE EXACTLY WHAT SHIPS. Production used to select
+        # MART_LOOK_CANDIDATES (3), fully resolve all three (a per-role SerpAPI sweep plus a judge
+        # call per role, ~5-15 searches each) and then trim to 2 at the blend. The spare existed
+        # because ranking read `set_coherence`, a POST-resolution quality score, so the third
+        # candidate was insurance against one resolving badly.
+        #
+        # Selection is now a pure pre-resolution ranking on aesthetic fit, so the spare buys
+        # nothing that ordering does not already decide — a third of the look half's retrieval cost
+        # for a candidate that was going to lose. Resolution quality is still guarded, downstream
+        # and deterministically: an incomplete look does not ship (see the `complete` gate at the
+        # blend). Tied to `looks_count` rather than a constant so the property is structural.
         looks = select_looks_for_taste(
             looks,
             taste_identity,
+            limit=max(0, looks_count),
             tags=profile.get("resolved_taste_tags"),
             trace=look_trace,
             tag_scores=(profile.get("mart_scores") or {}).get("tag"),
@@ -1134,16 +1165,24 @@ async def build_blended_feed(
             mart_scores=profile.get("mart_scores") or {},
             # R5 Pass F (4b) — the stated ceiling reaches the look half, same door.
             budget_ceilings=profile.get("budget_ceilings") or {},
-            # R5 Pass D (31a): and so does the NEGATIVE rotation channel, which is the last of the
-            # three that only reached the standalone half. `exclude` carries TERMINAL excludes only
-            # — the neutral no-repeat window is filtered out below, because looks are never windowed
-            # (CD #229 D2) — and `soft_demote_brands` is held out entirely as a separate decision.
-            exclude=terminal_exclude,
-            # R6 C2: `exclude_variants` is already terminal-only by construction (Mart passes
-            # `_terminal_variant_excludes()`), so unlike `exclude` above it needs no filtering
-            # before it reaches this half.
-            exclude_variants=exclude_variants,
-            demote_keys=demote_keys,
+            # THE PER-CARD CHANNELS STOP HERE. `exclude` (R5 Pass D 31a, terminal excludes),
+            # `exclude_variants` (R6 C2, their colourway twin) and `demote_keys` were threaded into
+            # the look half so it would honour the same gestures the grid does. Under the split
+            # those are GRID feedback: a thumbs-down is a judgment about a product card, and the
+            # look strip is editorial — it only has to fit the user's aesthetic or sit adjacent to
+            # it. A piece can also read differently inside a styled outfit than it does alone.
+            #
+            # What is KEPT above is every HARD signal: `mart_signals` carries stated rejections
+            # (`drop` / `drop_exact` -> the rejection block in `engine._apply_taste_sourcing`),
+            # `mart_scores` carries the brand elimination band, and `budget_ceilings` carries the
+            # stated price ceiling. Those are identity-level statements about the user and they
+            # apply everywhere; a per-card tap is not.
+            #
+            # ACCEPTED CONSEQUENCE, stated so it is a decision rather than an oversight: a product
+            # the user thumbed down on a previous drop is no longer barred from a look's roles. If
+            # that reads wrong in practice, the narrow restore is `exclude=` fed from
+            # `Mart._terminal_excludes()` — that method is still live for the standalone half — and
+            # it does not require the variant or demote channels back with it.
         )
         grade = None
         if grade_looks:
@@ -1292,89 +1331,99 @@ async def build_blended_feed(
     widening: dict[str, Any] = {}
     if widen and shortfall > 0:
         widening = {"shortfall": shortfall, "k_max": WIDEN_MAX_K}
-        if shortfall > WIDEN_MAX_K:
-            # THE CEILING. Reported, not silent — a drop that ships short because widening was
-            # REFUSED must be tellable apart from one that widened and still came up short.
-            widening["ceiling_hit"] = True
-            logger.info("widen_skipped_ceiling shortfall=%d k_max=%d", shortfall, WIDEN_MAX_K)
-        else:
-            categories = _widen_categories(blend, needs, shortfall)
-            widening["categories"] = categories
-            # Board 57 ruling 3: `saturated_garments`, not `saturated`. It reports GARMENT keys
-            # while `categories` beside it reports category nouns — two vocabularies on one line,
-            # and the bare name gave no hint which was which. The namespace is the point.
-            widening["saturated_garments"] = sorted(_saturated_garments(blend, 1))
-            widened_entries: list[dict[str, Any]] = []
-            if categories:
-                widened_needs = await generate_needs(
-                    profile,
-                    completer=need_completer,
-                    n=len(categories),
-                    knowledge_rules=knowledge_rules,
-                    # Reuse of EXISTING machinery, not a new prompt behaviour: hold_categories pins
-                    # the generator to a named shape, which is exactly "give me needs in these
-                    # categories". The inverse (an exclude) would have been a new parameter.
-                    hold_categories=tuple(categories),
-                )
-                widening["needs"] = [str(getattr(n, "category", "")) for n in widened_needs]
-                if widened_needs:
-                    widened_feed = await build_feed(
-                        widened_needs,
-                        config,
-                        search_fn=search_fn,
-                        with_taste=with_taste,
-                        judge_fn=None,  # the judge scores the DROP; a fill candidate is not a drop
-                        max_size=len(categories),
-                        resolve_links=False,  # resolved below, only if one is actually promoted
-                        exclude=exclude,
-                        exclude_variants=exclude_variants,
-                        soft_demote_brands=soft_demote_brands,
-                        demote_keys=demote_keys,
-                    )
-                    widened_entries, _ = _drop_unnamed([_item_entry(x) for x in widened_feed.get("feed", [])])
-                    for we in widened_entries:
-                        # Board 57 ruling 2: the marker `_backfill` counts refusals by, so a widened
-                        # candidate the garment cap turns away is countable apart from an ordinary
-                        # reserve. Stripped below alongside `immersive_token`, for that same reason —
-                        # a promoted reserve's shape must match a normal item's.
-                        we["_widened"] = True
-            widening["candidates"] = len(widened_entries)
-            if widened_entries:
-                before = blend["size"]
-                blend = assemble_blend(
-                    look_entries,
-                    item_entries,
-                    looks_count=looks_count,
-                    standalone_count=standalone_count,
-                    dedup=dedup,
+        # THE CEILING CLAMPS, IT DOES NOT REFUSE.
+        #
+        # It used to `break` out of widening entirely when `shortfall > WIDEN_MAX_K`, which
+        # inverted the mechanism: the further short a drop was, the less the system tried. Measured
+        # on the prod config with the look seeding the garment cap, EVERY short drop reported
+        # `ceiling_hit` at shortfall=5 and widened by nothing — the one repair path was dark in
+        # exactly the population it exists for.
+        #
+        # `k_max` was never a statement that a bigger hole is not worth filling. It bounds the COST
+        # of one widening pass (one need-gen call plus `k` searches), and a bound on cost is a
+        # clamp, not a veto. So ask for `min(shortfall, k_max)` categories and report the clamp:
+        # `capped_at` says the pass was bounded, and `still_short` below says what it did not reach.
+        want = min(shortfall, WIDEN_MAX_K)
+        if want < shortfall:
+            widening["capped_at"] = want
+            logger.info("widen_capped shortfall=%d k_max=%d asked=%d", shortfall, WIDEN_MAX_K, want)
+        categories = _widen_categories(blend, needs, want)
+        widening["categories"] = categories
+        # Board 57 ruling 3: `saturated_garments`, not `saturated`. It reports GARMENT keys
+        # while `categories` beside it reports category nouns — two vocabularies on one line,
+        # and the bare name gave no hint which was which. The namespace is the point.
+        widening["saturated_garments"] = sorted(_saturated_garments(blend, 1))
+        widened_entries: list[dict[str, Any]] = []
+        if categories:
+            widened_needs = await generate_needs(
+                profile,
+                completer=need_completer,
+                n=len(categories),
+                knowledge_rules=knowledge_rules,
+                # Reuse of EXISTING machinery, not a new prompt behaviour: hold_categories pins
+                # the generator to a named shape, which is exactly "give me needs in these
+                # categories". The inverse (an exclude) would have been a new parameter.
+                hold_categories=tuple(categories),
+            )
+            widening["needs"] = [str(getattr(n, "category", "")) for n in widened_needs]
+            if widened_needs:
+                widened_feed = await build_feed(
+                    widened_needs,
+                    config,
+                    search_fn=search_fn,
+                    with_taste=with_taste,
+                    judge_fn=None,  # the judge scores the DROP; a fill candidate is not a drop
+                    max_size=len(categories),
+                    resolve_links=False,  # resolved below, only if one is actually promoted
                     exclude=exclude,
                     exclude_variants=exclude_variants,
-                    tag_scores=scores.get("tag"),
-                    cold_tags=cold_tags,
-                    reserves=[*reserve_entries, *widened_entries],
-                    backfill=True,
-                    max_per_garment=1,
+                    soft_demote_brands=soft_demote_brands,
+                    demote_keys=demote_keys,
                 )
-                widening["admitted"] = blend["size"] - before
-                # Board 61 ruling 2. The missing half of `admitted 0`: WHICH DOOR turned the widened
-                # candidates away. POPPED out of `short_reasons` rather than copied, so a number
-                # appears exactly once and on the line that explains it.
-                #
-                # SUPERSEDES `garment_cap_refused` (board 57), which named one door because only one
-                # was instrumented. A fixed name for a variable answer would have to be read as
-                # "refused by the garment cap, or by something unnamed" — which is the reading that
-                # cost a trace on Richard's chino. Present even when EMPTY: `refused_by {}` beside
-                # `admitted 0` says the candidates were never judged at all (the pool filled first),
-                # which is a different finding from every door reporting zero.
-                sr = blend.get("short_reasons") or {}
-                widening["refused_by"] = {
-                    k[len("widened_") :]: sr.pop(k) for k in [k for k in sr if k.startswith("widened_")]
-                }
-            else:
-                widening["admitted"] = 0
-            # Still short AFTER widening is a legitimate terminal state, and a different one from
-            # the ceiling above. Both ship short; only one of them tried.
-            widening["still_short"] = int(blend.get("target_size", 0)) - int(blend.get("size", 0))
+                widened_entries, _ = _drop_unnamed([_item_entry(x) for x in widened_feed.get("feed", [])])
+                for we in widened_entries:
+                    # Board 57 ruling 2: the marker `_backfill` counts refusals by, so a widened
+                    # candidate the garment cap turns away is countable apart from an ordinary
+                    # reserve. Stripped below alongside `immersive_token`, for that same reason —
+                    # a promoted reserve's shape must match a normal item's.
+                    we["_widened"] = True
+        widening["candidates"] = len(widened_entries)
+        if widened_entries:
+            before = blend["size"]
+            blend = assemble_blend(
+                look_entries,
+                item_entries,
+                looks_count=looks_count,
+                standalone_count=standalone_count,
+                dedup=dedup,
+                exclude=exclude,
+                exclude_variants=exclude_variants,
+                tag_scores=scores.get("tag"),
+                cold_tags=cold_tags,
+                reserves=[*reserve_entries, *widened_entries],
+                backfill=True,
+                max_per_garment=1,
+            )
+            widening["admitted"] = blend["size"] - before
+            # Board 61 ruling 2. The missing half of `admitted 0`: WHICH DOOR turned the widened
+            # candidates away. POPPED out of `short_reasons` rather than copied, so a number
+            # appears exactly once and on the line that explains it.
+            #
+            # SUPERSEDES `garment_cap_refused` (board 57), which named one door because only one
+            # was instrumented. A fixed name for a variable answer would have to be read as
+            # "refused by the garment cap, or by something unnamed" — which is the reading that
+            # cost a trace on Richard's chino. Present even when EMPTY: `refused_by {}` beside
+            # `admitted 0` says the candidates were never judged at all (the pool filled first),
+            # which is a different finding from every door reporting zero.
+            sr = blend.get("short_reasons") or {}
+            widening["refused_by"] = {
+                k[len("widened_") :]: sr.pop(k) for k in [k for k in sr if k.startswith("widened_")]
+            }
+        else:
+            widening["admitted"] = 0
+        # Still short AFTER widening is a legitimate terminal state, and a different one from
+        # the ceiling above. Both ship short; only one of them tried.
+        widening["still_short"] = int(blend.get("target_size", 0)) - int(blend.get("size", 0))
 
     # A promoted reserve never went through build_feed's link pass (that runs on the assembled
     # items only, BEFORE the blend), so it would ship the raw Google intermediate URL. Resolve
@@ -1488,12 +1537,25 @@ async def build_blended_feed(
         **({"catalog": standalone["catalog"]} if standalone.get("catalog") else {}),
     }
     if blend["thin"]:
+        # Reports the GRID, because that is what `thin` now means. Logging the summed size against
+        # the summed target would fire this warning for a look strip the floor deliberately
+        # withheld, which is the conflation the split exists to remove.
         logger.warning(
-            "feed_short: size=%d target=%d reasons=%s backfilled=%s",
-            blend["size"],
-            blend["target_size"],
+            "feed_short: items=%d/%d reasons=%s backfilled=%s",
+            blend["standalone_included"],
+            blend["standalone_count"],
             blend["standalone_meta"]["short_reasons"] or "unattributed",
             blend["standalone_meta"]["backfilled"] or "none",
+        )
+    if blend.get("looks_short"):
+        # Not a warning. A withheld look strip is usually the floor working — nothing in the pool
+        # fit the user's aesthetic, or a look resolved incomplete — so it is reported at info and
+        # counted separately rather than folded into the grid's coverage signal.
+        logger.info(
+            "looks_short: %d of %d slots unfilled — %s",
+            blend["looks_short"],
+            blend["looks_count"],
+            blend.get("looks_short_reasons") or "unattributed",
         )
     # Per-need provenance the ITEM entries don't carry on their own — the SerpAPI queries Eura
     # actually fired + the brand-gate diagnostics (ceiling / selected brands), keyed by need

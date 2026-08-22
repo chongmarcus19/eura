@@ -204,11 +204,61 @@ def test_assemble_blend_ratio_sweep_endpoints():
     assert [e["type"] for e in no_items["feed"]] == [LOOK_ENTRY]
 
 
-def test_assemble_blend_thin_when_short_of_target():
+def test_thin_is_the_grid_and_looks_short_is_the_strip():
+    """RENAMED from test_assemble_blend_thin_when_short_of_target, because that is no longer what
+    `thin` measures and the old name would have kept passing while describing the wrong thing.
+
+    `thin` was `size < target_size` over the SUMMED blend. With the halves independent that
+    conflates two unrelated outcomes: a grid that failed to fill (a defect) and a look strip the
+    floor deliberately withheld (the mechanism working). `thin` is now the GRID alone and
+    `looks_short` carries the strip, so neither can mask the other."""
     blend = assemble_blend([_look_entry("a", 0.9, ["A1"])], [_item_entry("i1", 0.7)], looks_count=2, standalone_count=3)
-    assert blend["target_size"] == 5
+    assert blend["target_size"] == 5, "the summed target is still reported, it just stopped driving `thin`"
     assert blend["size"] == 2
-    assert blend["thin"] is True
+    assert blend["thin"] is True, "1 of 3 grid slots filled"
+    assert blend["looks_short"] == 1, "1 of 2 look slots unfilled, counted separately"
+
+
+def test_a_withheld_look_strip_does_not_make_the_grid_read_thin():
+    """The conflation the split exists to remove, and the reason it had to land with the floor:
+    turning `_serve_nothing` on would otherwise have made every correct withhold log a grid
+    warning. Full grid + no strip must read as `thin=False`."""
+    looks = [_look_entry("old_money_weekend", 0.9, ["B1"]), _look_entry("streetwear_everyday", 0.8, ["A1"])]
+    items = [_item_entry(f"i{i}", 0.9 - i / 100) for i in range(3)]
+    out = assemble_blend(looks, items, looks_count=2, standalone_count=3, cold_tags=["technical"], max_per_garment=0)
+    assert out["looks"] == []
+    assert out["thin"] is False, "the grid is full; the withheld strip is not the grid's problem"
+    assert out["looks_short"] == 2
+    assert out["looks_short_reasons"] == {"floor": 2}, "the floor is the cause, and it says so"
+
+
+def test_looks_short_names_an_incomplete_look_apart_from_an_empty_pool():
+    """A bare count cannot tell the mechanism working from a retrieval failure from a data gap.
+    Three causes reach `looks_short` and they need different fixes."""
+    whole = _look_entry("old_money_weekend", 0.9, ["B1"])
+    broken = _look_entry("streetwear_everyday", 0.8, ["A1"], complete=False)
+    items = [_item_entry("i0", 0.9)]
+
+    # One candidate resolved incomplete -> named as such, NOT as an empty pool.
+    inc = assemble_blend([whole, broken], items, looks_count=2, standalone_count=1, cold_tags=["classic"])
+    assert inc["looks_short"] == 1
+    assert inc["looks_short_reasons"] == {"incomplete": 1}
+
+    # Only one look authored for this user at all -> a data gap, named separately.
+    empty = assemble_blend([whole], items, looks_count=2, standalone_count=1, cold_tags=["classic"])
+    assert empty["looks_short"] == 1
+    assert empty["looks_short_reasons"] == {"pool_empty": 1}
+
+    # A full strip reports no reason at all — sparse, same contract as `short_reasons`.
+    full = assemble_blend(
+        [whole, _look_entry("minimalist_smart_casual", 0.7, ["C1"])],
+        items,
+        looks_count=2,
+        standalone_count=1,
+        cold_tags=["classic"],
+    )
+    assert full["looks_short"] == 0
+    assert "looks_short_reasons" not in full
 
 
 # --- orchestrator: end to end offline -------------------------------------------
@@ -319,9 +369,13 @@ def test_build_blended_feed_offline_end_to_end():
             need_completer=_fake_completer(_NEEDS_PAYLOAD),
         )
     )
-    # 2 of 3 candidate looks (ratio), each a container with its resolved roles.
+    # AMENDED: RESOLVE EXACTLY WHAT SHIPS. This used to hand 3 candidates to the resolver and trim
+    # to 2 at the blend, paying a full look resolution (a per-role SerpAPI sweep plus a judge call
+    # per role) for a candidate that was always going to lose. The spare existed because ranking
+    # read a POST-resolution quality score; selection is a pre-resolution ranking now, so
+    # `looks_available` is `looks_count`.
     assert blend["looks_included"] == 2
-    assert blend["looks_available"] == 3
+    assert blend["looks_available"] == 2
     assert all(e["type"] == LOOK_ENTRY for e in blend["looks"])
     assert all(e["item_count"] >= 1 for e in blend["looks"])
     assert blend["looks"][0]["grade"]["set_coherence"] is not None  # graded deterministically
@@ -369,15 +423,24 @@ _STREETWEAR_PROFILE = {
 }
 
 
-def test_build_blended_feed_filters_look_pool_to_taste(monkeypatch):
-    # CD Pass C (C1): a streetwear user must NOT lead with an old-money look. The pool is taste-
-    # filtered BEFORE resolve, so only the streetwear-lane look survives. looks_count is a CEILING:
-    # 1 surviving candidate -> a 1-look feed (not backfilled to 2 with an off-taste look).
-    #
-    # R4 Pass B: the flag is pinned OFF because this test's subject is the POOL FILTER and the
-    # ceiling, neither of which serve-nothing owns. B5's positive floor legitimately suppresses a
-    # 0.0-scoring look on a resolved-lane profile, which would turn `looks_included` into an
-    # assertion about a mechanism this test is not testing. `_serve_nothing` has its own pair above.
+def test_build_blended_feed_ranks_the_look_pool_to_taste(monkeypatch):
+    """AMENDED, and this was the single most direct pin against the change.
+
+    It asserted `looks_available == 1` and `looks_included == 1` — "ceiling, not padded back to 2"
+    — because selection FILTERED to the looks that matched. Measured on the four authored looks,
+    that is why a slot went unfilled: a rugged-casual profile scored 3 of 4 at exactly 0.0, the
+    membership rule cut them, and `looks_count=2` shipped one look. The slot was empty because
+    nothing was ELIGIBLE for it, not because nothing was good enough.
+
+    The ruling is that the look strip only has to fit the user's aesthetic or sit ADJACENT to it,
+    so both slots fill and the ON-LANE look LEADS — which is the claim this test was really written
+    to protect (CD Pass C C1: a streetwear user must not lead with an old-money look). That claim
+    is asserted here unchanged, and now it is a claim about ORDER rather than about membership.
+
+    The quality bar did not vanish, it moved: `_serve_nothing` withholds the whole strip when every
+    candidate scores <= 0.0. It stays pinned OFF here for the same reason it always was — this
+    test's subject is selection, and the floor has its own pair above.
+    """
     import utils.config as _config
 
     monkeypatch.setattr(_config, "EURA_MART_LOOK_SERVE_NOTHING", False, raising=False)
@@ -401,9 +464,12 @@ def test_build_blended_feed_filters_look_pool_to_taste(monkeypatch):
             need_completer=_fake_completer(_NEEDS_PAYLOAD),
         )
     )
-    assert blend["looks_available"] == 1  # only the streetwear look survived the taste filter
-    assert blend["looks_included"] == 1  # ceiling, not padded back to 2
+    assert blend["looks_available"] == 2, "exactly what ships is what resolves"
+    assert blend["looks_included"] == 2, "both slots fill; an adjacent look beats an empty slot"
     assert blend["feed"][0]["type"] == LOOK_ENTRY
+    # THE CLAIM THIS TEST EXISTS FOR, unchanged: the streetwear user LEADS with the streetwear look.
+    assert blend["looks"][0]["look_id"] == "lk_street"
+    assert blend["look_selection"]["candidates"][0] == "lk_street"
 
 
 def test_build_blended_feed_womens_persona_gets_no_looks():
@@ -734,21 +800,33 @@ def test_lane_contribution_is_max_magnitude_never_a_sum():
     assert out["look_buckets"]["rugged_casual_fall"] == -1.0  # not -2.0
 
 
-def test_a_broken_look_can_be_sunk_but_never_lifted():
-    """R3 Pass F (item 5), the quality floor. `set_coherence` is the mean of role coverage,
-    palette cohesion and budget fit, so coverage is only a THIRD of it — a look missing required
-    roles trails a complete one by far less than a lane match is worth. At looks_count=1 the
-    leading look IS the drop, and a half-empty look is a visibly broken artifact, not a mediocre
-    one. This is the Pass E monopoly shape, refused on the look surface."""
+def test_an_incomplete_look_is_withheld_rather_than_sunk():
+    """AMENDED — the floor this pinned got STRONGER, not weaker.
+
+    R3 Pass F (item 5) made an incomplete look un-liftable: `_look_taste_score` clamps
+    `complete is False` to `min(taste, 0.0)`, so a lane match could not raise it above a whole
+    look. That is a SINK, and a sink only works when there is somewhere to sink to. Production used
+    to resolve a spare candidate, so the broken look had a runner-up to lose its slot to; selection
+    now resolves exactly what it ships, and with two candidates for two slots a sunk look still
+    ships — just last.
+
+    So the check is explicit: a look whose required roles did not all resolve is withheld. A
+    half-empty look is a visibly broken artifact, and one fewer card beats one broken card — the
+    same M1 ship-short reasoning `_serve_nothing` applies to the whole strip."""
     broken = _look_entry("streetwear_everyday", 0.62, ["A1"], complete=False)
     whole = _look_entry("old_money_weekend", 0.80, ["B1", "B2"])
-    out = assemble_blend([broken, whole], [], looks_count=1, standalone_count=0, tag_scores={"streetwear": 10.0})
-    assert out["looks"][0]["look_id"] == "old_money_weekend", "lane match must not lift an incomplete look"
-    assert out["look_buckets"]["streetwear_everyday"] == 0.0
 
-    # ...but the same look is still SINKABLE — the floor is one-directional.
-    sunk = assemble_blend([broken, whole], [], looks_count=2, standalone_count=0, tag_scores={"streetwear": -10.0})
-    assert sunk["look_buckets"]["streetwear_everyday"] == -2.0
+    # Even at looks_count=2, with a +10 lane match on exactly the broken look, it does not ship.
+    out = assemble_blend([broken, whole], [], looks_count=2, standalone_count=0, tag_scores={"streetwear": 10.0})
+    assert [le["look_id"] for le in out["looks"]] == ["old_money_weekend"]
+    assert "streetwear_everyday" not in out["look_buckets"], "withheld before scoring, not scored and sunk"
+
+    # A look that never declares completeness (a direct caller building entries by hand) is NOT
+    # treated as incomplete — only an explicit False withholds.
+    unknown = _look_entry("minimalist_smart_casual", 0.5, ["C1"])
+    unknown.pop("complete", None)
+    kept = assemble_blend([unknown], [], looks_count=1, standalone_count=0)
+    assert [le["look_id"] for le in kept["looks"]] == ["minimalist_smart_casual"]
 
 
 def test_the_positive_contribution_is_capped():
@@ -798,11 +876,38 @@ def test_serve_nothing_honours_an_elimination_when_the_flag_is_on(monkeypatch):
     one_ok = assemble_blend(looks, [], looks_count=2, standalone_count=0, tag_scores={"streetwear": -10.0})
     assert [le["look_id"] for le in one_ok["looks"]] == ["old_money_weekend", "streetwear_everyday"]
 
-    # ...and with the flag OFF (the shipped default) the eliminated look still ships.
+    # ...and with the flag explicitly OFF the eliminated look still ships. The DEFAULT is now ON —
+    # see the floor test below for why — so this arm pins the override, not the default.
     monkeypatch.setattr(_config, "EURA_MART_LOOK_SERVE_NOTHING", False, raising=False)
     assert assemble_blend(
         looks, [], looks_count=2, standalone_count=0, tag_scores={"streetwear": -10.0, "classic": -10.0, "prep": -10.0}
-    )["looks"], "default OFF: nothing changes until Marcus signs off"
+    )["looks"], "the env override must still be able to turn the floor back off"
+
+
+def test_the_floor_withholds_the_strip_when_no_look_fits_and_the_grid_is_untouched():
+    """THE BAR THAT REPLACES THE MEMBERSHIP GATE, and the reason the floor's default flipped on.
+
+    Selection used to filter to looks that MATCHED, which meant an off-lane look could not be
+    served because it was never a candidate. Selection is a pool-wide ranking now — that is the fix
+    for a slot going unfilled because nothing was eligible for it — so with only four authored
+    looks a user outside all four lanes would be handed a wrong one every drop unless something
+    else stops it. `_serve_nothing` is that something: every candidate at or below 0.0 -> no strip.
+
+    The second half is what makes withholding cheap, and it is the whole point of decoupling the
+    halves: the GRID IS UNAFFECTED. Withholding a look now costs one editorial card, not a thin
+    drop, which was the stated reason this flag sat off pending sign-off."""
+    looks = [_look_entry("old_money_weekend", 0.9, ["B1"]), _look_entry("streetwear_everyday", 0.8, ["A1"])]
+    items = [_item_entry(f"i{i}", 0.9 - i / 100) for i in range(8)]
+
+    # A resolved lane (`cold_tags`) that no authored look carries: every candidate scores 0.0.
+    out = assemble_blend(looks, items, looks_count=2, standalone_count=8, cold_tags=["technical"], max_per_garment=0)
+    assert out["looks"] == [], "no look fits the lane -> no strip, rather than a wrong strip"
+    assert out["standalone_included"] == 8, "the grid fills regardless — the halves are independent"
+
+    # A lane ONE of them carries: the strip comes back, and the grid is identical either way.
+    fits = assemble_blend(looks, items, looks_count=2, standalone_count=8, cold_tags=["classic"], max_per_garment=0)
+    assert fits["looks"][0]["look_id"] == "old_money_weekend"
+    assert fits["standalone_included"] == 8
 
 
 def test_cold_start_ordering_is_user_dependent():
@@ -1602,16 +1707,29 @@ def test_widen_fires_within_the_cap_and_fills_from_a_different_need():
     assert "still_short" in w
 
 
-def test_widen_refuses_above_the_ceiling_and_spends_nothing():
-    """Short by 3+ -> ships short and says so. The ceiling is not a soft preference: no second
-    need-gen call is made, so a refused widening costs nothing at all."""
+def test_widen_clamps_above_the_ceiling_instead_of_refusing():
+    """Short by 3+ -> widen by `k_max` anyway. AMENDED: this used to assert the opposite.
+
+    The ceiling used to VETO — `shortfall > WIDEN_MAX_K` skipped widening entirely — which
+    inverted the mechanism: the further short a drop was, the less the system tried. On the prod
+    config every short drop sat at shortfall=5 and reported `ceiling_hit` having widened by
+    nothing, so the repair path was dark in exactly the population it exists for.
+
+    `k_max` bounds the COST of one widening pass, and a bound on cost is a clamp, not a veto. So
+    the pass runs, asks for `min(shortfall, k_max)` categories, and says it was bounded via
+    `capped_at`. Shipping short is still the honest terminal state — `still_short` reports it."""
     blend, completer = _widen_blend(9)
     w = _widening(blend)
-    assert w["ceiling_hit"] is True
+    assert "ceiling_hit" not in w, "the ceiling clamps; it no longer refuses"
     assert w["shortfall"] > WIDEN_MAX_K and w["k_max"] == WIDEN_MAX_K
-    assert len(completer.calls) == 1, "the ceiling must not spend a need-gen call"
-    assert "candidates" not in w and "admitted" not in w
-    assert blend["thin"] is True  # shipping short remains the terminal state
+    assert w["capped_at"] == WIDEN_MAX_K, "bounded to k_max, and it says so"
+    assert len(w["categories"]) <= WIDEN_MAX_K, "the clamp bounds the cost of the pass"
+    assert len(completer.calls) == 2, "the pass runs, so it spends exactly one extra need-gen call"
+    assert "candidates" in w, "the widening actually ran"
+    # A shortfall bigger than the ceiling cannot be closed in one pass — that is the point of the
+    # bound — so the drop still ships short and `still_short` is what carries that.
+    assert w["still_short"] > 0
+    assert blend["thin"] is True
 
 
 def test_widen_off_is_the_old_behaviour():
@@ -1665,11 +1783,13 @@ def test_the_widening_block_reaches_the_rendered_report():
     substring check below would pass against the wrong mechanism if these shared a name."""
     from mart_mcp.server import _short_line
 
-    blend, _ = _widen_blend(9)  # ceiling case — the cheapest shortfall to construct
-    assert _widening(blend)["ceiling_hit"] is True
+    blend, _ = _widen_blend(9)  # over-ceiling case — the cheapest shortfall to construct
+    assert _widening(blend)["capped_at"] == WIDEN_MAX_K
     line = _short_line(blend)
     assert "need_widening {" in line
-    assert "ceiling_hit True" in line
+    # AMENDED with the ceiling's veto->clamp change: `capped_at` is the key that now carries
+    # "this pass was bounded", where `ceiling_hit` used to carry "this pass did not run".
+    assert "capped_at" in line
     # A full feed emits nothing, so it must print nothing.
     full, _ = _widen_blend(1)
     assert "need_widening" not in _short_line(full)
@@ -1769,16 +1889,17 @@ def _tee_look_kw(completer):
     )
 
 
-def test_widen_skips_a_category_the_looks_already_placed():
-    """Board 57 ruling 1, pinned on the outcome. `used` was built from `blend["items"]`, which is
-    the STANDALONE mix only — look items live in `blend["looks"]` — so the chooser asked for a
-    category the looks had already covered and the garment cap refused what came back. That is
-    Richard's `candidates 1, admitted 0`, and it is a SEPARATE defect from the board 51
-    `_garment_key` fix: that one repaired `saturated_garments`, which this function never reads.
+def test_widen_may_ask_for_a_category_the_looks_placed():
+    """AMENDED — the reverse of board 57 ruling 1, for the reason that ruling rested on.
 
-    Revert the union in `_widen_categories` and this fails at the `categories` assertion — `tees`
-    reappears in the ask — and again at the size assertion, because the tee it retrieves is refused.
-    """
+    Board 57 unioned the looks' categories into `used` because the look SEEDED the garment cap, so
+    a widened need in a category the look had covered was refused on arrival (Richard's
+    `candidates 1, admitted 0`). The look no longer seeds any family cap, so that refusal cannot
+    happen — and keeping the union would cost the opposite mistake: the chooser would skip a
+    genuinely free category because a look happened to carry it, and spend the pass on a worse one.
+
+    The outcome assertions are unchanged and are the ones that matter: the widened candidate is
+    admitted and the feed grows."""
     completer = _hold_aware_completer()
     kw = _tee_look_kw(completer)
     blend = asyncio.run(build_blended_feed(_PROFILE, [_tee_look()], **kw))
@@ -1788,14 +1909,14 @@ def test_widen_skips_a_category_the_looks_already_placed():
     assert w, "the fixture must actually produce a shortfall, or this test proves nothing"
 
     look_cats = {(it.get("category") or "").strip().lower() for le in blend["looks"] for it in le.get("items", [])}
-    assert "tees" in look_cats, "fixture look must place a tee, or the union is not exercised"
-    assert not (set(w["categories"]) & look_cats), f"chooser asked for a category the looks placed: {w}"
+    assert "tees" in look_cats, "fixture look must place a tee, or the reversal is not exercised"
 
     # The outcome, which is the assertion that matters: the widened candidate is admitted and the
-    # feed is strictly larger than the same drop with widening off.
+    # feed is strictly larger than the same drop with widening off. A category the look carries is
+    # now allowed in the ask, and it is admitted rather than refused — which is the whole reversal.
     assert w["admitted"] >= 1, f"widening produced candidates but admitted none: {w}"
     assert blend["size"] > plain["size"], "widening must actually grow the feed"
-    assert w["refused_by"] == {}, "nothing should be refused once the chooser sees the looks"
+    assert w["refused_by"] == {}, "the look no longer refuses anything the widening brings back"
 
 
 def test_a_reserve_refused_by_the_garment_cap_is_counted():

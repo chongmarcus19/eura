@@ -1910,18 +1910,20 @@ def test_both_run_creation_paths_produce_the_same_document(tmp_path, monkeypatch
     assert _run("seeded", True) == _run("unseeded", False)
 
 
-def test_regenerate_hands_the_look_half_the_terminal_excludes_only():
-    """R5 Pass D (31a) — THE SEAM, which no other test crosses.
+def test_regenerate_keeps_the_gesture_on_the_grid_and_off_the_look_half():
+    """AMENDED. R5 Pass D (31a) added `terminal_exclude` so the LOOK half could honour a
+    gesture-rejected product without inheriting the neutral N-week window (looks are never
+    windowed — CD #229 D2). The look half no longer takes per-card channels at all, so the
+    parameter is REMOVED rather than passed and ignored — which is the silent no-op the original
+    version of this test was written to catch, and the reason it has to be amended rather than
+    deleted.
 
-    `Mart.regenerate` merges terminal excludes and the neutral N-week window into one `excl` set for
-    the standalone half. The look half may only receive the TERMINAL half: `_std_shown_ids` skips
-    look entries outright under CD #229 D2 (looks rotate on taste, their template may recur), so
-    windowing them would overturn a standing ruling. Once merged the two are indistinguishable,
-    which is why `terminal_exclude` is a separate parameter rather than a filter — and why a wiring
-    test is the only thing that can catch it being handed the wrong set.
+    What it pins now is the half that still matters: a thumbs-down is GRID feedback, so it must
+    still reach the standalone half, merged with the window. `Mart._terminal_excludes()` stays live
+    for exactly that.
 
     Captures the kwargs `build_blended_feed` is called with rather than asserting on the feed, so a
-    silent no-op (the parameter accepted and never populated) fails here."""
+    silent no-op fails here."""
     import services.mart.harness.feed_blend as fb
 
     seen: dict = {}
@@ -1946,8 +1948,8 @@ def test_regenerate_hands_the_look_half_the_terminal_excludes_only():
 
     item = asyncio.run(go())
     terminal = {(item["title"], item["source"])}
-    assert seen["terminal_exclude"] == terminal, "the look half gets the gesture-rejected product"
-    assert seen["exclude"] >= terminal, "the standalone half still gets terminal + window"
+    assert "terminal_exclude" not in seen, "the look half takes no per-card channel any more"
+    assert seen["exclude"] >= terminal, "the grid still gets terminal + window"
     assert seen["exclude"] - terminal, "and the window is genuinely wider — or this pins nothing"
     assert "soft_demote_brands" in seen and seen.get("demote_keys") is not None
 

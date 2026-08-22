@@ -357,6 +357,33 @@ def test_a_strong_away_escalates_to_a_drop_when_the_register_is_the_whole_pool(w
     assert ts["floor_fired"] is True
 
 
+def test_the_register_wipe_is_scoped_to_the_grid_and_spares_the_look_half(wired):
+    """The same pool, the same signal, two surfaces — and only the grid may be emptied by it.
+
+    The wipe fires when a SOFT-negative register matches EVERY candidate for a role. On the grid
+    that is correct: the need ships short rather than serving what the user leaned away from. On
+    the look half it empties a ROLE, which leaves the look incomplete, and an incomplete look no
+    longer ships at all — so an accumulated soft signal could delete a whole outfit. Wrong
+    severity for an editorial surface.
+
+    What is NOT spared is the hard band: a candidate driven to `_REGISTER_DROP_AT` is still cut on
+    both halves, which is what "hard signals still reach looks" means concretely."""
+    pool = [
+        _p("5.11 Tactical Defender-Flex Cargo Pant", "5.11 Tactical"),
+        _p("Ariat Rebar Tactical Work Pant", "Centre Boot Company"),
+    ]
+    spec = _spec(["rugged workwear"], MARCUS_PIVOT_TAGS)
+
+    grid: dict = {}
+    assert _apply_taste_sourcing(list(pool), spec, _graph(), counters=grid) == []
+    assert grid["taste_sourcing"]["register_pool_wipe"] is True
+
+    look: dict = {}
+    kept = _apply_taste_sourcing(list(pool), spec, _graph(), counters=look, register_wipe=False)
+    assert kept, "the look half keeps a role rather than losing the whole outfit to a soft lean"
+    assert look.get("taste_sourcing", {}).get("register_pool_wipe") is not True
+
+
 def test_accumulation_can_never_reach_the_drop_band(wired):
     """ACCUM_FLOOR caps accumulated dial-downs at -7, one full band short of -8. The register axis
     inherits that for free by reading the magnitude off the tags the term already deposited on,
@@ -798,10 +825,12 @@ def _item(title, brand, category, garment):
     }
 
 
-def test_a_belt_in_the_look_stops_a_second_belt_in_the_standalone_mix():
-    """P17's actual mechanism. Marcus wk2 shipped a Filson Leather Belt inside the look and a
-    second belt as a loose piece, and `garment_cap` never fired — not because it ran late, but
-    because it could not see the look."""
+def test_a_belt_in_the_look_no_longer_blocks_a_belt_in_the_standalone_mix():
+    """AMENDED — this asserted the opposite, and the opposite is what starved the grid.
+
+    §22d seeded the garment cap with the look's pieces so a Filson belt in the look barred a belt
+    in the grid. Measured on the prod config that cost four of seven grid slots for one look card,
+    with nothing able to refill them. The halves are now independent on FAMILY: both belts ship."""
     out = assemble_blend(
         [_look(("Filson Leather Belt", "Filson", "accessories"))],
         [
@@ -813,15 +842,32 @@ def test_a_belt_in_the_look_stops_a_second_belt_in_the_standalone_mix():
         max_per_garment=1,
     )
     titles = [e["title"] for e in out["feed"] if e["type"] == ITEM_ENTRY]
-    assert "Braided Leather Belt" not in titles
-    assert "Merino Crew" in titles
+    assert titles == ["Braided Leather Belt", "Merino Crew"], "the grid fills; the look costs it nothing"
+    assert not out["short_reasons"], "no slot was lost, so nothing to attribute"
+    assert "look_seeded" not in out, "the telemetry goes with the mechanism it measured"
+
+
+def test_the_garment_cap_still_binds_within_the_standalone_mix():
+    """The cap is decoupled from the LOOK, not switched off. Two belts in the grid is still one
+    belt too many — that half of §22d's intent is the half worth keeping."""
+    out = assemble_blend(
+        [],
+        [
+            _item("Braided Leather Belt", "Anderson's", "accessories", "belt"),
+            _item("Woven Leather Belt", "Filson", "accessories", "belt"),
+        ],
+        looks_count=0,
+        standalone_count=2,
+        max_per_garment=1,
+    )
+    titles = [e["title"] for e in out["feed"] if e["type"] == ITEM_ENTRY]
+    assert titles == ["Braided Leather Belt"]
     assert out["short_reasons"].get("garment_cap") == 1
-    assert out["look_seeded"]["garment"] == 1
 
 
-def test_the_brand_cap_sees_the_look_too():
-    """The ALD/New Balance case: the look and the standalone mix served the same brand on three
-    consecutive drops, escaping `max_per_brand` through the same hole."""
+def test_the_brand_cap_no_longer_sees_the_look():
+    """AMENDED, same reversal as the garment cap above. The look's five pieces used to consume
+    five brand slots; the grid is now capped only against itself."""
     out = assemble_blend(
         [_look(("ALD / New Balance 650R", "Aimé Leon Dore", "sneakers"))],
         [
@@ -833,14 +879,15 @@ def test_the_brand_cap_sees_the_look_too():
         max_per_brand=1,
     )
     brands = [e["brand"] for e in out["feed"] if e["type"] == ITEM_ENTRY]
-    assert brands == ["Sunspel"]
-    assert out["short_reasons"].get("brand_cap") == 1
-    assert out["look_seeded"]["brand"] == 1
+    assert brands == ["Aimé Leon Dore", "Sunspel"]
+    assert not out["short_reasons"]
 
 
-def test_the_backfill_honours_the_look_seed_too():
-    """The backfill rebuilds `per_cat`/`per_garment` from `chosen`, so the seed has to be handed to
-    it explicitly — two halves of one cap disagreeing is worse than neither having it."""
+def test_the_backfill_agrees_with_the_main_pass_about_the_look():
+    """The backfill rebuilds `per_cat`/`per_garment` from `chosen`. It used to be handed the look
+    seed explicitly so the two halves of one cap agreed; with neither half seeded, an empty start
+    is what keeps them agreeing. The reserve is admitted because the LOOK does not block it — the
+    brand cap is what decides, exactly as it does in the main pass."""
     out = assemble_blend(
         [_look(("Filson Leather Belt", "Filson", "accessories"))],
         [_item("Sunspel Belt A", "Sunspel", "accessories", "belt")],
@@ -849,10 +896,12 @@ def test_the_backfill_honours_the_look_seed_too():
         max_per_garment=1,
         max_per_brand=1,
         backfill=True,
-        reserves=[_item("Sunspel Belt B", "Sunspel", "accessories", "belt")],
+        reserves=[_item("Anderson Belt B", "Anderson's", "accessories", "belt")],
     )
     titles = [e["title"] for e in out["feed"] if e["type"] == ITEM_ENTRY]
-    assert "Sunspel Belt B" not in titles, "the backfill must not re-admit the look's garment"
+    assert "Sunspel Belt A" in titles, "the look's belt no longer bars the grid's belt"
+    # ...and the grid's OWN garment cap still refuses the second belt from the reserve pool.
+    assert "Anderson Belt B" not in titles
 
 
 def test_a_feed_with_no_looks_is_byte_identical():
@@ -867,7 +916,8 @@ def test_a_feed_with_no_looks_is_byte_identical():
 
 
 def test_a_different_garment_in_the_look_does_not_block():
-    """The seed must be a CAP, not a blanket exclusion — the look's jacket cannot bar a belt."""
+    """Held from §22d unchanged. It passed under the seed and passes without it — which is the
+    point: nothing the look carries bars a different garment, then or now."""
     out = assemble_blend(
         [_look(("Waxed Field Jacket", "Barbour", "outerwear"))],
         [_item("Braided Leather Belt", "Anderson's", "accessories", "belt")],

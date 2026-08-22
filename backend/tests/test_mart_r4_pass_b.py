@@ -835,10 +835,15 @@ def test_hold_categories_actually_reaches_the_generation_prompt_from_a_regen():
 
     from services.mart.harness.mart import Mart
 
-    seen: dict[str, str] = {}
+    # EVERY prompt, not just the last one. `_search` returns nothing here, so the drop ships empty
+    # and the need-widening pass now fires a SECOND generate_needs call (it used to be vetoed by
+    # the widening ceiling, which clamps rather than refuses since the veto->clamp change). A
+    # single-slot capture would silently assert against the widening prompt instead of the drop's
+    # own — the wiring this test exists to prove is the FIRST call.
+    prompts: list[str] = []
 
     async def _capture(prompt: str) -> str:
-        seen["prompt"] = prompt
+        prompts.append(prompt)
         return _json.dumps(
             [
                 {"category": c, "query": f"mens {c}", "intent": "vouched", "origin": "affinity", "rationale": "r"}
@@ -861,14 +866,14 @@ def test_hold_categories_actually_reaches_the_generation_prompt_from_a_regen():
     mart.feed = {"standalone_diag": {"per_need": [{"category": "shirts"}, {"category": "boots"}]}}
 
     asyncio.run(mart.regenerate(hold_shape=True))
-    assert "HOLD THE SHAPE" in seen["prompt"], "the nudge did not reach the generator"
-    assert "shirts, boots" in seen["prompt"]
+    assert "HOLD THE SHAPE" in prompts[0], "the nudge did not reach the generator"
+    assert "shirts, boots" in prompts[0]
 
     # ...and a weekly drop does NOT hold it, from the same object.
-    seen.clear()
+    prompts.clear()
     mart.feed = {"standalone_diag": {"per_need": [{"category": "shirts"}, {"category": "boots"}]}}
     asyncio.run(mart.regenerate())
-    assert "HOLD THE SHAPE" not in seen["prompt"], "shape must still evolve across drops"
+    assert "HOLD THE SHAPE" not in prompts[0], "shape must still evolve across drops"
 
 
 def test_retrieval_provenance_cannot_fail_a_drop_when_the_graph_is_unavailable():
