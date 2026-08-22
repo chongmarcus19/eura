@@ -3507,13 +3507,14 @@ class Mart:
             # CD Pass C (C5): (brand, garment) families the user rejected an item from — a SOFT
             # sink in rotation, never an exclusion (R1). Same channel shape as soft_demote_brands.
             demote_keys=self.demote_keys(),
-            # R5 Pass D (31a): the TERMINAL subset, so the look half can honour a gesture-rejected
-            # product without inheriting the neutral N-week window — looks are never windowed
-            # (CD #229 D2), and by the time `excl` is merged above the two are indistinguishable.
-            terminal_exclude=self._terminal_excludes(),
-            # R6 C2 — the VARIANT twin of the two exclusion channels above. Additive: `excl` and
-            # `terminal_exclude` are unchanged, and this set is consulted alongside them at the
-            # admit sites. It carries TERMINAL excludes only, never the neutral window.
+            # R6 C2 — the VARIANT twin of `excl`. Additive: `excl` is unchanged and this set is
+            # consulted alongside it at the admit sites. It carries TERMINAL excludes only, never
+            # the neutral window.
+            #
+            # `terminal_exclude=` used to sit here too, carrying the gesture-rejected subset to the
+            # LOOK half. That half no longer takes per-card channels, so the parameter is gone
+            # rather than passed and ignored. `_terminal_excludes()` is still live — it feeds `excl`
+            # for the standalone half above, which is where a thumbs-down belongs.
             exclude_variants=self._terminal_variant_excludes(),
             search_fn=self.search_fn,
             need_completer=self.need_completer,

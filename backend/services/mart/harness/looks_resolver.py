@@ -577,7 +577,16 @@ async def resolve_look(
         if _apply_signals and products:
             from services.mart.harness.engine import _apply_taste_sourcing, _safe_graph
 
-            products = _apply_taste_sourcing(products, spec, _safe_graph(), counters=res.setdefault("counters", {}))
+            products = _apply_taste_sourcing(
+                products,
+                spec,
+                _safe_graph(),
+                counters=res.setdefault("counters", {}),
+                # A soft register lean must not be able to empty a role and gut the outfit — see
+                # the `register_wipe` note in `_apply_taste_sourcing`. Stated rejections and the
+                # brand elimination band still apply here in full.
+                register_wipe=False,
+            )
         pool_trace["after_taste"] = len(products)
 
         # R5 Pass D (31a). THE ROTATION PASS, in the same pipeline position the standalone half

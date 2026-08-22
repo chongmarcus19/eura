@@ -357,6 +357,33 @@ def test_a_strong_away_escalates_to_a_drop_when_the_register_is_the_whole_pool(w
     assert ts["floor_fired"] is True
 
 
+def test_the_register_wipe_is_scoped_to_the_grid_and_spares_the_look_half(wired):
+    """The same pool, the same signal, two surfaces — and only the grid may be emptied by it.
+
+    The wipe fires when a SOFT-negative register matches EVERY candidate for a role. On the grid
+    that is correct: the need ships short rather than serving what the user leaned away from. On
+    the look half it empties a ROLE, which leaves the look incomplete, and an incomplete look no
+    longer ships at all — so an accumulated soft signal could delete a whole outfit. Wrong
+    severity for an editorial surface.
+
+    What is NOT spared is the hard band: a candidate driven to `_REGISTER_DROP_AT` is still cut on
+    both halves, which is what "hard signals still reach looks" means concretely."""
+    pool = [
+        _p("5.11 Tactical Defender-Flex Cargo Pant", "5.11 Tactical"),
+        _p("Ariat Rebar Tactical Work Pant", "Centre Boot Company"),
+    ]
+    spec = _spec(["rugged workwear"], MARCUS_PIVOT_TAGS)
+
+    grid: dict = {}
+    assert _apply_taste_sourcing(list(pool), spec, _graph(), counters=grid) == []
+    assert grid["taste_sourcing"]["register_pool_wipe"] is True
+
+    look: dict = {}
+    kept = _apply_taste_sourcing(list(pool), spec, _graph(), counters=look, register_wipe=False)
+    assert kept, "the look half keeps a role rather than losing the whole outfit to a soft lean"
+    assert look.get("taste_sourcing", {}).get("register_pool_wipe") is not True
+
+
 def test_accumulation_can_never_reach_the_drop_band(wired):
     """ACCUM_FLOOR caps accumulated dial-downs at -7, one full band short of -8. The register axis
     inherits that for free by reading the magnitude off the tags the term already deposited on,

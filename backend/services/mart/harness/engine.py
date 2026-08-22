@@ -1455,6 +1455,7 @@ def _apply_taste_sourcing(
     *,
     counters: dict[str, Any] | None = None,
     ceiling: float | None = None,
+    register_wipe: bool = True,
 ) -> list[Product]:
     """Reorder graph-first, then on-taste, then clean-retailer-first; drop explicit
     rejections. Stable otherwise (equal items keep their original order), so the underlying
@@ -1728,7 +1729,19 @@ def _apply_taste_sourcing(
         soft = {r for r, s in register_scores.items() if s <= -W_DIRECTION}
         matched_hard = [p for p in products if set(_hits_for(p)) & hard]
         matched_soft = [p for p in products if set(_hits_for(p)) & soft]
-        wipe = bool(soft) and len(matched_soft) == len(products)
+        # `register_wipe=False` (the LOOK half) keeps the HARD cut and refuses the POOL WIPE.
+        #
+        # The wipe fires when a SOFT-negative register matches every candidate for a role, and it
+        # empties that role — which leaves the look incomplete, and an incomplete look no longer
+        # ships at all. So on the look half an accumulated, fine-grained signal could delete a
+        # whole outfit. That is the wrong severity for the wrong surface: the look strip is
+        # editorial and only has to fit the user's aesthetic, and a soft register lean is not a
+        # statement that a styled outfit should vanish.
+        #
+        # The HARD cut (`_REGISTER_DROP_AT`) is untouched here — a candidate the user has driven
+        # to the drop band is still cut on both halves, and can still legitimately empty a role.
+        # Hard signals reach looks; accumulated soft ones steer the grid only.
+        wipe = register_wipe and bool(soft) and len(matched_soft) == len(products)
         cut = matched_soft if wipe else matched_hard
         if cut:
             cut_ids = {id(p) for p in cut}

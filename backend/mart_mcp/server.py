@@ -405,7 +405,10 @@ def _blend_board(result: dict[str, Any]) -> list:
     head = (
         f"BLENDED FEED — {label} ({result.get('profile', {}).get('taste_identity', '')})\n"
         f"ratio {result.get('ratio')} (looks {result.get('looks_included')}/{result.get('looks_requested')} · "
-        f"items {result.get('standalone_included')}) | size {result.get('size')} thin={result.get('thin')} | "
+        f"items {result.get('standalone_included')}/{result.get('standalone_count')}) | "
+        f"size {result.get('size')} thin={result.get('thin')}"
+        + (f" looks_short={result.get('looks_short')}" if result.get("looks_short") else "")
+        + " | "
         f"origins {result.get('origins')}"
     )
     board: list = [head]

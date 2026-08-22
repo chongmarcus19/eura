@@ -162,6 +162,7 @@ def render_feed_html(
         f"ratio {_e(feed.get('ratio'))} · {_e(feed.get('looks_included'))} looks + "
         f"{_e(feed.get('standalone_included'))} pieces · size {_e(feed.get('size'))}"
         + (" · <b>thin</b>" if feed.get("thin") else "")
+        + (f" · looks_short {_e(feed.get('looks_short'))}" if feed.get("looks_short") else "")
     )
     owns_line = f"<div class='owns'>owns: {_e(', '.join(owns))}</div>" if owns else ""
     vlabel = f" · <span class='meta'>{_e(variant)}</span>" if variant else ""

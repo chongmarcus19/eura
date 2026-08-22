@@ -957,7 +957,13 @@ def assemble_blend(
         "ratio": f"{len(looks)}:{len(chosen)}",
         "size": len(feed),
         "target_size": target,
-        "thin": len(feed) < target,  # short of the requested blend (coverage signal)
+        # `thin` IS ABOUT THE GRID. It used to be `len(feed) < target` over the summed blend, which
+        # made a withheld look strip — now a deliberate, correct outcome when nothing fits the
+        # user's aesthetic — indistinguishable from a grid that failed to fill. Two independent
+        # halves cannot share one coverage signal, and the grid is the half a shortfall is a defect
+        # in. `looks_short` carries the other half separately, so neither can mask the other.
+        "thin": len(chosen) < max(0, standalone_count),
+        "looks_short": max(0, looks_count) - len(looks),
         "short_reasons": short_reasons,  # CD Pass C: which stage cost the standalone mix a slot
         "backfilled": backfilled,  # CD Pass C: slots recovered ({} when backfill is off)
         # R3 Pass F (item 1): the taste bucket per CANDIDATE look (not just the chosen ones) — the
@@ -1004,13 +1010,11 @@ async def build_blended_feed(
     soft_demote_brands: set[str] | None = None,  # CD #229 D4: prior drop's brands, soft-demoted in rotation
     # R3 Pass C (C5): (brand, garment) families a dislike implies — sunk in rotation, never excluded.
     demote_keys: set[tuple[str, str]] | None = None,
-    # R5 Pass D (31a). The TERMINAL subset of `exclude` — exact products a gesture rejected, which
-    # bypass the N-week window by design. It is a separate parameter rather than a filter over
-    # `exclude` because by the time the merged set arrives here the two are indistinguishable, and
-    # only this subset may reach the look half: `mart._std_shown_ids` excludes look entries from the
-    # neutral window outright, under the standing CD #229 D2 ruling that looks rotate on taste and
-    # their template may recur. Absent -> the look half sees no exclusions and is byte-identical.
-    terminal_exclude: set[tuple[str, str]] | None = None,
+    # `terminal_exclude` (R5 Pass D 31a) was REMOVED, not defaulted to None. It existed for exactly
+    # one purpose — carrying the gesture-rejected subset of `exclude` to the LOOK half, which must
+    # never see the neutral N-week window (CD #229 D2) — and the look half no longer takes per-card
+    # channels at all. Keeping it as an accepted-and-ignored parameter would be the silent no-op its
+    # own wiring test was written to catch.
     # injectable seams (offline tests / A-B) ----------------------------------
     search_fn: Any = None,
     need_completer: Any = None,
@@ -1133,16 +1137,24 @@ async def build_blended_feed(
             mart_scores=profile.get("mart_scores") or {},
             # R5 Pass F (4b) — the stated ceiling reaches the look half, same door.
             budget_ceilings=profile.get("budget_ceilings") or {},
-            # R5 Pass D (31a): and so does the NEGATIVE rotation channel, which is the last of the
-            # three that only reached the standalone half. `exclude` carries TERMINAL excludes only
-            # — the neutral no-repeat window is filtered out below, because looks are never windowed
-            # (CD #229 D2) — and `soft_demote_brands` is held out entirely as a separate decision.
-            exclude=terminal_exclude,
-            # R6 C2: `exclude_variants` is already terminal-only by construction (Mart passes
-            # `_terminal_variant_excludes()`), so unlike `exclude` above it needs no filtering
-            # before it reaches this half.
-            exclude_variants=exclude_variants,
-            demote_keys=demote_keys,
+            # THE PER-CARD CHANNELS STOP HERE. `exclude` (R5 Pass D 31a, terminal excludes),
+            # `exclude_variants` (R6 C2, their colourway twin) and `demote_keys` were threaded into
+            # the look half so it would honour the same gestures the grid does. Under the split
+            # those are GRID feedback: a thumbs-down is a judgment about a product card, and the
+            # look strip is editorial — it only has to fit the user's aesthetic or sit adjacent to
+            # it. A piece can also read differently inside a styled outfit than it does alone.
+            #
+            # What is KEPT above is every HARD signal: `mart_signals` carries stated rejections
+            # (`drop` / `drop_exact` -> the rejection block in `engine._apply_taste_sourcing`),
+            # `mart_scores` carries the brand elimination band, and `budget_ceilings` carries the
+            # stated price ceiling. Those are identity-level statements about the user and they
+            # apply everywhere; a per-card tap is not.
+            #
+            # ACCEPTED CONSEQUENCE, stated so it is a decision rather than an oversight: a product
+            # the user thumbed down on a previous drop is no longer barred from a look's roles. If
+            # that reads wrong in practice, the narrow restore is `exclude=` fed from
+            # `Mart._terminal_excludes()` — that method is still live for the standalone half — and
+            # it does not require the variant or demote channels back with it.
         )
         grade = None
         if grade_looks:
@@ -1497,12 +1509,24 @@ async def build_blended_feed(
         **({"catalog": standalone["catalog"]} if standalone.get("catalog") else {}),
     }
     if blend["thin"]:
+        # Reports the GRID, because that is what `thin` now means. Logging the summed size against
+        # the summed target would fire this warning for a look strip the floor deliberately
+        # withheld, which is the conflation the split exists to remove.
         logger.warning(
-            "feed_short: size=%d target=%d reasons=%s backfilled=%s",
-            blend["size"],
-            blend["target_size"],
+            "feed_short: items=%d/%d reasons=%s backfilled=%s",
+            blend["standalone_included"],
+            blend["standalone_count"],
             blend["standalone_meta"]["short_reasons"] or "unattributed",
             blend["standalone_meta"]["backfilled"] or "none",
+        )
+    if blend.get("looks_short"):
+        # Not a warning. A withheld look strip is usually the floor working — nothing in the pool
+        # fit the user's aesthetic, or a look resolved incomplete — so it is reported at info and
+        # counted separately rather than folded into the grid's coverage signal.
+        logger.info(
+            "looks_short: %d of %d slots unfilled (floor / incomplete / empty pool)",
+            blend["looks_short"],
+            blend["looks_count"],
         )
     # Per-need provenance the ITEM entries don't carry on their own — the SerpAPI queries Eura
     # actually fired + the brand-gate diagnostics (ceiling / selected brands), keyed by need
