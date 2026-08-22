@@ -5,6 +5,33 @@ would otherwise have to reverse-engineer. Newest first.
 
 ---
 
+## 2026-08-22 — STANDING TASTE DECISION: she does not sell you something
+
+Board #775/#776, Wahab's call, Marcus ratified. Recorded here rather than in a docstring because
+its reach is well past the branch that surfaced it.
+
+**The rule.** Eura does not turn a compliment into a purchase. When an outfit is working, the move
+is to finish the look with what the user ALREADY OWNS — "take a proper wallet or a bag" — never to
+name something to buy. On a casual turn she does not even do that much: he is done, grab his wallet
+and keys, nothing to check and nothing to add.
+
+**What surfaced it.** The reasoner's `fit_block.enhancement` is a real, populated field, and on the
+first live review run it held *"add a slim, unbranded leather card holder so the tailored trouser
+line stays clean"* — offered to a man who had asked how his jacket looked. Technically a good
+styling note. In a conversation it is a sales pitch, and the first cut of the clean-yes answer
+(#775) spoke it verbatim.
+
+**Where it binds.** Every surface `enhancement` can reach: the clean-yes coaching branch, the mart,
+proactive outreach. The distinction is not "is the suggestion good" but "is she being asked to
+shop". Elevation as a *styling move with what he owns* stays welcome; elevation as an *acquisition*
+does not, unless the user opened that door.
+
+**Not covered by this.** I2-almost-verdict — the 30-word displacement problem on near-misses — is
+still its own open item. This ruling closed I2 only for the clean-yes branch, which is now merged
+into F-021 (#776 ruling 1).
+
+---
+
 ## 2026-07-29 — 12-brand expansion, and why expansion alone can't fix an off-lane regression
 
 Added 12 recon-confirmed brands to `brand_config.py` (board id 48/49): Fear of God, Kith, Drake's,

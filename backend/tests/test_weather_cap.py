@@ -119,8 +119,9 @@ def test_weather_is_a_named_field_and_only_these_two():
     against was weather sprawling through the artifact, and that risk is unchanged — a
     third weather field, or a free-text one, is a design change and should fail here.
 
-    NOT RATIFIED ON THE BOARD. The code changed the ruling; this only stops the test
-    from asserting a design that no longer exists.
+    RATIFIED 2026-08-22 (board #776 ruling 4): V6 is the standing ruling and #626 item 2 is
+    superseded. The board now agrees with the code, so this guard is the design of record
+    rather than a note about a disagreement.
     """
     from dataclasses import fields
 

@@ -192,6 +192,23 @@ The outcome window expires silently after 3 turns. A suggestion the user ignored
 
 ---
 
+### F-024 · A third wall-clock assertion that can measure the runner
+**Source:** full-suite run 2026-08-22 · **Owner:** UNOWNED
+
+`test_retrieval_concurrency.py::test_limiter_is_engaged_on_the_real_client_path` failed once in a
+full local suite and passed 5/5 immediately after in isolation, on identical code. It asserts
+`elapsed >= interval * (n - 1) * 0.9` across six threads with a 20ms interval — the same shape as
+the two flakes fixed in `e469fd29`, which that commit's own message describes as "a red CI that
+carries no information is one people stop reading."
+
+*Why it is a row and not a fix:* the run was captured with `| tail -5`, so the traceback was
+discarded and it is unknown WHICH assertion failed — the timing lower bound or the deterministic
+`client.max_inside == 1`. Those want opposite fixes. Reproduce with the traceback kept before
+changing anything; a test edited on a guess about its own failure is how a real limiter regression
+gets silenced.
+
+---
+
 ## Closed
 
 *(move rows here with the PR that closed them, or the reason they were killed)*

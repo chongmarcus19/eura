@@ -1338,7 +1338,17 @@ def verdict_present(coaching_context: dict | None) -> bool:
 # The read is voiced by the rating narrator and nowhere else, so a read-DELIVERY turn is a
 # rating-intent turn. Every other turn holding a verdict is a FOLLOW-UP: the handler hands her the
 # read in the user message (FOLLOW_UP_RULE), which is a different instruction from this section's.
-_READ_DELIVERY_INTENTS = frozenset({"rate_outfit", "analyze_outfit"})
+# suggest_improvements IS a photo-judging turn. The classifier's own prompt defines it as
+# "feedback on their OWN outfit from a photo", and mira_controller._RATING_FLOW_INTENTS has
+# always included it — so the controller ran the rating flow, paid for the read, and then this
+# set refused to deliver the verdict it produced. That was F-022: the live review run classified
+# all six turns suggest_improvements / check_compatibility / general_chat, so is_read_delivery
+# failed HERE, at the intent check, and never reached the frame comparison below.
+#
+# Widening this is safe because the widening is not what guards the section — the frame-hash
+# match is. general_chat stays out: the C1/C2 bug this function exists to fix was one photo
+# putting EVERY later turn on the reasoned prompt, and that is still refused.
+_READ_DELIVERY_INTENTS = frozenset({"rate_outfit", "analyze_outfit", "suggest_improvements"})
 
 
 def is_read_delivery(ctx: dict | None) -> bool:

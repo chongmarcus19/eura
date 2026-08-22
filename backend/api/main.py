@@ -110,6 +110,52 @@ from api.routes import (
 )
 
 
+# Config a production deploy needs, and what breaks without each one. Kept here
+# rather than scattered across the modules that read them, because the failure this
+# exists to catch is nobody being able to SEE the whole list at once.
+#
+# WHY THIS ONLY WARNS. On 2026-08-20 the CLM endpoint was made to fail closed
+# without CLM_API_KEY. That was right, and it took Eura's voice down for hours:
+# the key had never been set in Railway, so every turn 503'd. The lesson is not
+# "don't validate" — it is that a config rule written from the source and never
+# checked against the deployment breaks the deployment. So this REPORTS first.
+# Turn EURA_STRICT_ENV=1 on once the list has been reconciled with Railway, and
+# missing config becomes a failed deploy instead of a working deploy that cannot
+# serve — which is the failure mode worth having.
+_PRODUCTION_ENV: tuple[tuple[str, str], ...] = (
+    ("CLM_API_KEY", "the voice path refuses every turn (verify_clm_auth fails closed)"),
+    ("JWT_SECRET_KEY", "no auth at all — already fatal via validate_jwt_config"),
+    ("OPENAI_API_KEY", "camera scoring and the reasoner's terra layers"),
+    ("ANTHROPIC_API_KEY", "the coaching model (Sonnet) — she cannot answer"),
+)
+
+
+def _report_missing_env() -> None:
+    """Name the config this deploy is missing, once, at startup.
+
+    Never raises unless EURA_STRICT_ENV=1. A boot that half-works is worse than one
+    that fails, but a boot that fails on a list nobody has reconciled is worse still.
+    """
+    if os.getenv("ENVIRONMENT", "").lower() != "production":
+        return
+
+    missing = [(name, why) for name, why in _PRODUCTION_ENV if not os.getenv(name, "").strip()]
+    if not missing:
+        logger.info("[CONFIG] all %d production env vars present", len(_PRODUCTION_ENV))
+        return
+
+    for name, why in missing:
+        logger.error("[CONFIG] MISSING %s — %s", name, why)
+    logger.error(
+        "[CONFIG] %d of %d production env vars are missing. The server is starting anyway; "
+        "set EURA_STRICT_ENV=1 to make this a failed deploy instead.",
+        len(missing),
+        len(_PRODUCTION_ENV),
+    )
+    if os.getenv("EURA_STRICT_ENV", "") == "1":
+        raise RuntimeError(f"missing required production config: {', '.join(n for n, _ in missing)}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -125,6 +171,7 @@ async def lifespan(app: FastAPI):
     from api.auth import validate_jwt_config
 
     validate_jwt_config()
+    _report_missing_env()
 
     # Run database migrations if needed
     try:

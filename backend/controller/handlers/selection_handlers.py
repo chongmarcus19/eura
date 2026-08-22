@@ -23,6 +23,43 @@ from methods.retrieval import get_closet_items, get_item_by_id
 logger = logging.getLogger(__name__)
 
 
+# THE GROOMING CLOSE — five hand-written variants, one per session (#776 ruling 3).
+#
+# WHY A POOL AND NOT A STRING. The first cut shipped one fixed line, which meant every
+# important-occasion clean yes carried the same words forever. That is the C6 failure exactly:
+# the founders' complaint was never question DENSITY, it was hearing the same phrasing again and
+# again, and a short stock phrase is the easiest thing in the system to repeat.
+#
+# WHY NOT LET THE NARRATOR PHRASE IT. C6 tried that three times. A model handed an example copies
+# it — "How's it feeling on you?" closed 10 of 120 draws when the instruction merely contained it —
+# so a rephrasing narrator converges on one wording anyway, and drifts off the meaning while doing
+# it. Authored variants cannot drift. This is why the line below is appended AFTER narration.
+#
+# WHY PER SESSION AND NOT PER TURN. Two different closes inside one conversation reads as a glitch;
+# the same close in every conversation reads as a script. Keyed on session_id, so it is stable
+# where a person would notice a change and varied where they would notice repetition.
+_GROOMING_CLOSES: tuple[str, ...] = (
+    "Clothes are done. What's left is the shave and whatever you put on — that's the part people stand close enough to notice.",
+    "Nothing more on the outfit. Just turn up clean-shaven and smelling like you meant it.",
+    "The fit's handled. Sort the stubble and pick a scent you'd want to be remembered by.",
+    "That's the hard part over. All that's left is a fresh shave and something on your neck.",
+    "Outfit's right. Finish it at the mirror — tidy the edges, then something that lingers.",
+)
+
+
+def _grooming_line(state) -> str:
+    """One close per session, chosen without random so a session repeats itself identically.
+
+    Hashed rather than random.choice: a retry of the same turn must not swap her wording, and a
+    test must be able to assert WHICH line a session gets. Falls back to the first entry when
+    there is no session id — a missing id is not a reason to say nothing.
+    """
+    session_id = str(getattr(state, "session_id", "") or "")
+    if not session_id:
+        return _GROOMING_CLOSES[0]
+    return _GROOMING_CLOSES[sum(session_id.encode()) % len(_GROOMING_CLOSES)]
+
+
 class SelectionHandlersMixin:
     """Mixin providing selection/rejection/complementary handler methods for MiraController."""
 
@@ -60,11 +97,18 @@ class SelectionHandlersMixin:
             top = fixes[0] if fixes and isinstance(fixes[0], dict) else {}
             handed = (top.get("fix") or "").strip()
             block = render_advisor_block(verdict)
-            if not handed or not block:
-                # Nothing broken (a clean 'yes' with no fixes) is a REAL answer, but it is prod's
-                # branch below that phrases it, and prod's phrasing does not contradict a fork read
-                # that found nothing either. Fall through rather than invent a second wording.
+            if not block:
                 return None
+            if not handed:
+                # A clean 'yes' with no fixes, answered HERE (F-021).
+                #
+                # This used to fall through on the reasoning that "prod's branch below phrases
+                # it". Prod's branch only phrases it when the scorer RETURNS — and on the first
+                # live review run the scorer errored, so the best outcome in the product served
+                # "I'm having a temporary hiccup. Can you try that again in a moment?" to a man
+                # whose outfit was working. The fallthrough was betting on a path that can fail,
+                # to say something the fork already knows.
+                return await self._answer_a_clean_yes(user_input, verdict, block)
 
             logger.info("[REASONER_IMPROVEMENTS] answered from the fork's ranked fix")
             response = await self._narrate_selection_coaching(
@@ -76,6 +120,76 @@ class SelectionHandlersMixin:
         except Exception:
             logger.debug("fork improvement answer skipped", exc_info=True)
             return None
+
+    async def _answer_a_clean_yes(self, user_input: str, verdict: dict, block: str) -> dict | None:
+        """What she says when there is nothing to fix.
+
+        The one branch where a `yes` owed the user something and had nothing written for it, so
+        it reached either a generic "looks great as is" or (when the scorer failed) an error.
+
+        THE ELEVATION IS ALREADY IN THE ARTIFACT. On the very turn that produced the hiccup,
+        `fit_block.enhancement` held "add a slim, unbranded leather card holder so the tailored
+        trouser line stays clean" — computed, paid for, discarded. I2's elevation delivery and
+        F-021's hiccup are not two items that meet; they are the same FIELD. Speaking it here is
+        the whole of the elevation feature on this path.
+
+        THE AFFIRMATION IS SPECIFIC, never a bare "looks good". The recognition field's own
+        instruction is the rule this follows: do not write a line that would fit any outfit and
+        any person, because a generic affirmation is worse than silence — it sounds like
+        flattery. `whats_carrying_it` is B's single strongest element, so the praise names the
+        actual garment in front of her.
+
+        GROOMING AND SCENT ONLY IN A ROOM WITH A CODE. Wahab's direction: when it is an
+        important event the checks left are how you smell and whether you shaved; when it is
+        casual he does not need to hear any of that. The signal is a RESOLVED FLOOR rather than a
+        formality test of my own — board #593 ruled that floors belong to rooms with a code and
+        not to rooms with a convention, and phases.py drops every spec that does not fire, so a
+        creative room ends with no floor at all. A floor existing IS "somebody is judging you
+        against a standard". Inventing a second notion of formality beside that one is how the
+        two drift apart.
+
+        Returns None for anything that is not an approval — she must never affirm an outfit the
+        reasoner did not actually approve, and prod's phrasing stays untouched there.
+        """
+        # Imported here, not at module scope, like _fork_improvement_answer does — the
+        # reasoner prompt package is a heavy import and this module loads on every turn.
+        from prompts.reasoner_advisor import FOLLOW_UP_RULE
+
+        if (verdict.get("derived") or {}).get("disposition") != "yes":
+            return None
+
+        verdict_block = verdict.get("verdict_block") or {}
+        fit_block = verdict.get("fit_block") or {}
+
+        carrying = str(verdict_block.get("whats_carrying_it") or "").strip()
+        floor = verdict_block.get("occasion_floor") or {}
+        room_has_a_code = bool(isinstance(floor, dict) and floor.get("resolved"))
+
+        parts = [f"This works as it is — {carrying} is carrying it." if carrying else "This works as it is."]
+        if room_has_a_code:
+            # SHE FINISHES THE LOOK WITH WHAT HE OWNS. She does not pitch product (#776 ruling 1).
+            # The first cut of this spoke `enhancement` here, and the live artifact's was "add a
+            # slim, unbranded leather card holder" — a purchase, aimed at a man who asked how his
+            # jacket looked. The right move on a big occasion is the practical one he can act on
+            # while walking out the door.
+            parts.append("Take a proper wallet or a bag — something that finishes it.")
+            parts.append(_grooming_line(self.state))
+        else:
+            # A casual turn gets the practical send-off and nothing to buy (#776 ruling 2, now a
+            # standing taste decision — see DESIGN_LOG). No occasion floor means no room with a
+            # code, so there is nothing left to check and he is simply done.
+            parts.append("You're good — grab your wallet and keys.")
+
+        logger.info("[REASONER_IMPROVEMENTS] answered a clean yes | grooming=%s", room_has_a_code)
+        close = parts.pop() if room_has_a_code else ""
+        response = await self._narrate_selection_coaching(
+            " ".join(parts),
+            user_input,
+            {"kind": "clean_yes", "held_read": block, "rule": FOLLOW_UP_RULE},
+        )
+        # Appended, not narrated: an authored line handed to the narrator comes back rephrased,
+        # and C6 established that rephrasing both converges and drifts (#776 ruling 3).
+        return {"response": f"{response} {close}".strip() if close else response, "data": []}
 
     async def _narrate_selection_coaching(
         self,

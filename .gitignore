@@ -12,6 +12,9 @@ docs/EURA_*.md
 # ignored and the board is local-only, so a findings file that lived in either would never
 # reach Marcus on another machine — which is the exact problem the ledger exists to fix.
 !docs/EURA_OPEN_FINDINGS.md
+# Same reasoning for the I3 routing table: it exists to be ratified by Marcus in a
+# design session, on a different machine. A proposal only I can read is not a proposal.
+!docs/EURA_I3_ROUTING_TABLE.md
 docs/ingestion_brainstorm_*.md
 
 # Testing images
