@@ -358,6 +358,25 @@ def _claim_is_true(value: Any) -> bool:
     return value is True or (isinstance(value, str) and value.strip().lower() == "true")
 
 
+APPLE_PRIVATE_RELAY_DOMAIN = "privaterelay.appleid.com"
+
+
+def _is_apple_relay_email(email: str | None) -> bool:
+    """Did the user pick "Hide My Email" rather than "Share My Email"?
+
+    Apple offers that choice ONCE, on first authorization, and then remembers it forever.
+    Choosing Hide means Apple invents `random@privaterelay.appleid.com` and sends US that,
+    never the real address — so our email-based account linking finds nothing and creates a
+    SECOND account. The same person then has their closet and taste under one account and an
+    empty one under the relay, with no way to tell from inside the app why.
+
+    Board #142/#144 ruled the nudge (option b): detect it, tell them, do not block. Keying
+    Apple on the stable `sub` instead of email is the real fix and is a schema change —
+    deliberately not before TestFlight.
+    """
+    return bool(email) and email.strip().lower().endswith("@" + APPLE_PRIVATE_RELAY_DOMAIN)
+
+
 @router.post("/google", response_model=ApiResponse, status_code=status.HTTP_200_OK)
 async def google_auth(request: GoogleAuthRequest) -> dict[str, Any]:
     """
@@ -564,6 +583,7 @@ async def apple_auth(request: AppleAuthRequest) -> dict[str, Any]:
         # 2. Upsert
         user = user_model.get_user_by_apple_id(apple_sub)
         is_new_user = False
+        used_apple_relay = False
 
         if not user and email:
             user = user_model.get_user_by_email(email)
@@ -579,6 +599,13 @@ async def apple_auth(request: AppleAuthRequest) -> dict[str, Any]:
                 apple_id=apple_sub,
             )
             is_new_user = True
+            # A NEW account on a relay address is the ambiguous case: this is either a genuinely
+            # new user (fine — relay forwarding works, nothing is broken) or someone who already
+            # has an Eura account under their real address and just got a second, empty one. We
+            # cannot tell which from here, so we do not guess and we do not block. The client
+            # shows a one-time nudge; #144 ruled that a merge flow is not worth building for ~11
+            # users before TestFlight.
+            used_apple_relay = _is_apple_relay_email(email)
 
         if not user:
             raise HTTPException(
@@ -606,7 +633,10 @@ async def apple_auth(request: AppleAuthRequest) -> dict[str, Any]:
             detail="Service temporarily unavailable",
         )
 
-    logger.info(f"Apple auth {'new' if is_new_user else 'existing'} user: {user.get('email')}")
+    logger.info(
+        f"Apple auth {'new' if is_new_user else 'existing'} user: {user.get('email')}"
+        + (" [relay email — new account, nudge shown]" if used_apple_relay else "")
+    )
 
     return {
         "success": True,
@@ -615,5 +645,9 @@ async def apple_auth(request: AppleAuthRequest) -> dict[str, Any]:
             "accessToken": access_token,
             "refreshToken": refresh_token,
             "isNewUser": is_new_user,
+            # True ONLY when Apple's Hide My Email produced a brand-new account. Never on a
+            # returning apple_id and never when the address linked to an existing account —
+            # in both of those the user is already where they belong and a nudge would be noise.
+            "usedAppleRelay": used_apple_relay,
         },
     }
