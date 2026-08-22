@@ -1041,7 +1041,14 @@ async def build_feed(
         "mean_item_score": round(sum(scores) / len(scores), 4) if scores else None,
         "needs_total": len(needs),
         "needs_covered": sum(1 for r in per_need_rows if r["covered"]),
-        "serp_calls": serp_calls,  # SerpAPI search calls this feed cost (track over time)
+        # SEARCH calls, not SerpAPI calls — the name predates the retrieval router and is kept
+        # because it is persisted in `users.mart_state` and parsed out of report TEXT by
+        # `mart_mcp` (a rename is a data + parser change, not a rename). It counts every
+        # `search_fn(...)` invocation regardless of which engine backed it, so under
+        # EURA_RETRIEVAL_ENGINE=hybrid most of these are SHOPIFY CATALOG calls, not SerpAPI.
+        # For the actual engine split read `standalone_meta["catalog"]`
+        # (served_by_catalog_tier1 / tier2 / fallback_rate_pct).
+        "serp_calls": serp_calls,  # total search calls this feed cost (track over time)
         "link_calls": link_calls,  # board #133: extra Immersive API calls (retailer-link enrichment)
         # R3 Pass B (Step 17): what `link_calls=0` actually MEANS. `links_enabled` is the caller's
         # flag (the harness tool defaults it OFF for cost; prod passes True), `link_resolver` is
