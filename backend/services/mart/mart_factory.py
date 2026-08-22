@@ -20,7 +20,13 @@ from typing import Any
 MART_LOOK_SET = "eura_mart_looks"  # the app's curated look set
 MART_CONFIG = "brand_gate_filtered_sourced"  # CD #207 P0-A: graph-first sourced standalone engine
 MART_LOOKS_COUNT = 2  # CD #189 locked blend: 2 look containers ...
-MART_STANDALONE_COUNT = 7  # ... + ~7 standalone pieces = 8-10 cards
+# ... + 8 standalone pieces. A PRODUCT call, not a measured one: the grid renders two-up
+# (`MartScreen`, numColumns={2}) and an even count leaves no orphaned card in the last row.
+#
+# It is NOT the fix for the underfill — decoupling the look from the grid's family caps is, and it
+# took the measured grid from 3 of 7 to 7 of 7 on its own. This raises the ceiling that fill now
+# reaches. Kept as its own commit so a regression is attributable to one change or the other.
+MART_STANDALONE_COUNT = 8
 MART_BUDGET_TIER = "accessible"
 # Candidate looks handed to the engine. Every candidate is fully RESOLVED (a SerpAPI sweep per
 # role) before `assemble_blend` trims to `looks_count`, so this bounds the wasted resolve cost.
