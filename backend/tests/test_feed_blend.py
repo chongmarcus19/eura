@@ -1784,16 +1784,17 @@ def _tee_look_kw(completer):
     )
 
 
-def test_widen_skips_a_category_the_looks_already_placed():
-    """Board 57 ruling 1, pinned on the outcome. `used` was built from `blend["items"]`, which is
-    the STANDALONE mix only — look items live in `blend["looks"]` — so the chooser asked for a
-    category the looks had already covered and the garment cap refused what came back. That is
-    Richard's `candidates 1, admitted 0`, and it is a SEPARATE defect from the board 51
-    `_garment_key` fix: that one repaired `saturated_garments`, which this function never reads.
+def test_widen_may_ask_for_a_category_the_looks_placed():
+    """AMENDED — the reverse of board 57 ruling 1, for the reason that ruling rested on.
 
-    Revert the union in `_widen_categories` and this fails at the `categories` assertion — `tees`
-    reappears in the ask — and again at the size assertion, because the tee it retrieves is refused.
-    """
+    Board 57 unioned the looks' categories into `used` because the look SEEDED the garment cap, so
+    a widened need in a category the look had covered was refused on arrival (Richard's
+    `candidates 1, admitted 0`). The look no longer seeds any family cap, so that refusal cannot
+    happen — and keeping the union would cost the opposite mistake: the chooser would skip a
+    genuinely free category because a look happened to carry it, and spend the pass on a worse one.
+
+    The outcome assertions are unchanged and are the ones that matter: the widened candidate is
+    admitted and the feed grows."""
     completer = _hold_aware_completer()
     kw = _tee_look_kw(completer)
     blend = asyncio.run(build_blended_feed(_PROFILE, [_tee_look()], **kw))
@@ -1803,14 +1804,14 @@ def test_widen_skips_a_category_the_looks_already_placed():
     assert w, "the fixture must actually produce a shortfall, or this test proves nothing"
 
     look_cats = {(it.get("category") or "").strip().lower() for le in blend["looks"] for it in le.get("items", [])}
-    assert "tees" in look_cats, "fixture look must place a tee, or the union is not exercised"
-    assert not (set(w["categories"]) & look_cats), f"chooser asked for a category the looks placed: {w}"
+    assert "tees" in look_cats, "fixture look must place a tee, or the reversal is not exercised"
 
     # The outcome, which is the assertion that matters: the widened candidate is admitted and the
-    # feed is strictly larger than the same drop with widening off.
+    # feed is strictly larger than the same drop with widening off. A category the look carries is
+    # now allowed in the ask, and it is admitted rather than refused — which is the whole reversal.
     assert w["admitted"] >= 1, f"widening produced candidates but admitted none: {w}"
     assert blend["size"] > plain["size"], "widening must actually grow the feed"
-    assert w["refused_by"] == {}, "nothing should be refused once the chooser sees the looks"
+    assert w["refused_by"] == {}, "the look no longer refuses anything the widening brings back"
 
 
 def test_a_reserve_refused_by_the_garment_cap_is_counted():

@@ -447,8 +447,6 @@ def _backfill(
     max_per_garment: int,
     dedup: bool,
     enabled: bool,
-    seed_cat: dict[str, int] | None = None,
-    seed_garment: dict[str, int] | None = None,
     # Board 57 ruling 2. Out-param rather than a second return value, so the direct callers (the
     # tests, the sim) that read `took` keep working untouched. Filled in place; never read here.
     refusals: dict[str, int] | None = None,
@@ -499,12 +497,11 @@ def _backfill(
     _chosen_variants.discard(("", ""))
     _exclude_variants: set[tuple[str, str]] = exclude_variants or set()
     _in_look_variants: set[tuple[str, str]] = in_look_variants or set()
-    # R5 Pass C §22d: `per_brand` and `per_garment` arrive already carrying the look's items (the
-    # caller seeds them), but `per_cat` is rebuilt here from `chosen` — so it needs the same seed
-    # explicitly, or the backfill would re-admit a category the look had already filled while the
-    # main pass would not. Two halves of one cap disagreeing is worse than neither having it.
-    per_cat: dict[str, int] = dict(seed_cat or {})
-    per_garment: dict[str, int] = dict(seed_garment or {})
+    # Both rebuilt purely from `chosen`, matching the main pass exactly. They used to be SEEDED
+    # with the chosen look's items (R5 Pass C §22d) so the two halves of one cap agreed; now that
+    # the look seeds neither half, an empty start is what keeps them agreeing.
+    per_cat: dict[str, int] = {}
+    per_garment: dict[str, int] = {}
     for it in chosen:
         cat = it.get("category")
         if cat:
@@ -632,11 +629,13 @@ def _garment_key(entry: dict[str, Any]) -> str:
 
 
 def _saturated_garments(blend: dict[str, Any], max_per_garment: int) -> set[str]:
-    """Garment keys already at the cap across the WHOLE feed — looks included.
+    """Garment keys already at the cap across the STANDALONE mix. Looks are NOT counted.
 
-    Looks included because the cap counts them (R5 Pass C §22d): a garment the look already placed
-    is at the cap for standalone purposes, so a widened need in that garment would be rejected on
-    arrival and the extra retrieval spent for nothing."""
+    They used to be, and the reason was sound while it held: the cap counted them (R5 Pass C §22d),
+    so a garment the look had placed was at the cap for standalone purposes and a widened need in
+    it would be refused on arrival. The look no longer seeds the cap, so counting looks here would
+    steer widening away from categories that are not blocked — spending the pass on a second-choice
+    category while the obvious one sits free."""
     if not max_per_garment:
         return set()
     counts: dict[str, int] = {}
@@ -670,30 +669,18 @@ def _widen_categories(blend: dict[str, Any], needs: list[Any], k: int) -> list[s
 
     used = {str(getattr(n, "category", "") or "").strip().lower() for n in needs or []}
     used |= {str(it.get("category") or "").strip().lower() for it in blend.get("items") or []}
-    # Board 57 (Marcus, option A). The LOOK half counts too. `blend["items"]` is the standalone mix
-    # only, so a category the looks had already placed read as free: Richard's two looks both
-    # carried knitwear, the chooser asked for knitwear, and the garment cap refused it on arrival —
-    # `candidates 1, admitted 0`. Note this is a SEPARATE defect from the board 51 `_garment_key`
-    # fix; that one repaired `saturated_garments`, which this function never read.
+    # THE LOOK HALF NO LONGER COUNTS, reversing board 57 (Marcus, option A) for the same reason
+    # `_saturated_garments` stops counting it. Board 57 unioned the looks' categories in because the
+    # cap counted them, so a category the looks had placed would be refused on arrival — Richard's
+    # two looks both carried knitwear, the chooser asked for knitwear, `candidates 1, admitted 0`.
     #
-    # KNOWINGLY PARTIAL — a ruling, not an oversight (board 56 -> 57). The two sides speak different
-    # vocabularies: the chooser iterates `_CATEGORY_TERMS` (18 tokens), while a look role's category
-    # is validated at Look construction against `brand_graph_schema.CANONICAL_CATEGORIES` (23). Two
-    # deliberately-maintained lists owned by different subsystems, not one that drifted.
-    #   SHARED (12, what this union actually closes): accessories, boots, chinos, denim, knitwear,
-    #     outerwear, shirts, shorts, sneakers, sweatshirts, tees, trousers
-    #   LOOKS ONLY (11, invisible here): activewear, basics, blazers, dress_shoes, joggers,
-    #     leather_goods, loungewear, polos, sandals, suits, tailoring
-    #   CHOOSER ONLY (6, never on a look): belts, hats, jewelry, scarves, sweatpants, watches
-    # Several look-only tokens name the same GARMENT as a chooser token under a different spelling,
-    # so the class survives: a look carrying `joggers` still permits `sweatpants`, `blazers` still
-    # permits `outerwear` (whose terms include 'blazer'), `polos` still permits `shirts`. Those
-    # recur as a candidate the garment cap refuses — now visible as `garment_cap_refused` on the
-    # widening line rather than silent. The fix that closes the class is to compare both sides in
-    # GARMENT-KEY space (board 56 option C); it is on the backlog and deliberately not smuggled in.
-    used |= {
-        str(it.get("category") or "").strip().lower() for le in blend.get("looks") or [] for it in le.get("items") or []
-    }
+    # With the look seeding neither the category nor the garment cap, that refusal cannot happen,
+    # and keeping the union would cost the opposite mistake: widening would skip a genuinely free
+    # category because a look happened to carry it, and spend the pass on a worse one.
+    #
+    # This also retires the board 56 -> 57 vocabulary mismatch (chooser walks `_CATEGORY_TERMS`,
+    # look roles are validated against `brand_graph_schema.CANONICAL_CATEGORIES`) — the two lists
+    # no longer have to be compared at all on this path.
     # `accessories` is unmapped by design and watches/jewelry have no Catalog taxonomy — a widened
     # need in any of them cannot reach tier 1 or 2, so it is the least likely to fill the slot.
     unservable = {"accessories", "watches", "jewelry"}
@@ -823,37 +810,39 @@ def assemble_blend(
     # acceptable above: a duplicate id makes one report row ambiguous, but it made the SORT wrong.
     buckets = {str(le.get("look_id") or ""): s for le, s in scored}
 
-    # R5 PASS C §22d — THE CAPS NOW SEE WHAT THE LOOK ALREADY PLACED.
+    # THE LOOK SEEDS DEDUP, NOT THE FAMILY CAPS. This REVERSES R5 Pass C §22d.
     #
-    # `in_looks` has always crossed the look/standalone boundary, but it carries IDENTITY only: it
-    # stops the same product appearing twice and nothing else. `per_brand`, `per_garment` and
-    # `per_cat` were seeded empty, so a garment or brand the look had already used was invisible to
-    # the cap, and the cap is the only thing standing between the user and two of the same piece.
+    # §22d seeded `per_brand`, `per_garment` and `per_cat` with the chosen look's pieces, so a
+    # garment family the look had used was closed to the standalone mix. It was written to stop a
+    # measured duplicate (four arcs on disk: a Filson belt in the look and a belt in the grid; a
+    # look trainer and a grid sneaker; ALD in both halves). Its own comment predicted the cost —
+    # "THIS SHRINKS FEEDS" — and named a floor that had to be in place first. That floor was §22a,
+    # a per-need re-query floor inside the engine. There has never been a feed-SIZE floor.
     #
-    # Measured across four separate arcs on disk, not inferred:
-    #   run_94d61778 w2   look carries "Filson Leather Belt", standalone serves garment 'belt'
-    #   run_9e4ed595 w0   look carries a Timberland leather belt, standalone serves 'belt'
-    #   run_a37d372d w0-w3 look carries "FLEMING TRAINER", standalone serves 'sneaker', every drop
-    #   run_05d13e7d w0-w2 look carries ALD/New Balance 650R, standalone serves ALD/NB again
-    # That last one escapes the BRAND cap by the same hole, so this is not only a garment problem.
+    # What it actually cost, measured on the prod config (`max_per_garment=1`) with pool depth
+    # swept 1 -> 30 products per query:
+    #     with a look in the drop     3 of 7 items    short={brand_cap 1, garment_cap 3}
+    #     with no look in the drop    7 of 7 items    short={}
+    # Flat at 3 regardless of depth, and identical on a second drop with the whole first drop in the
+    # no-repeat window — so this was never retrieval and never the window. A look carrying five
+    # pieces closed four garment families and five brands, and NOTHING refilled the slots: a need's
+    # reserves share its garment, so the backfill refused them at its own admit gate (12
+    # `reserve_garment_cap` refusals against 3 lost slots, `backfilled={}` every run).
     #
-    # It is also P17's mechanism. CD's hypothesis was that the cap runs before the underfill
-    # backfill; disproved — `_backfill` re-checks `max_per_garment` per item at its own admit gate.
-    # The cap was never late. It was blind.
+    # One look card — a single tile in a horizontal strip BELOW the grid, not a grid card — cost
+    # four grid cards. The product ruling is that these are two surfaces with two jobs: the grid is
+    # the personalized surface the user shapes through feedback, the look strip is editorial and
+    # only has to fit the user's aesthetic or sit adjacent to it. They must not compete for slots.
     #
-    # THIS SHRINKS FEEDS, and that is why it ships with 22a-c rather than before them: it converts a
-    # currently-invisible duplicate into a visible `garment_cap` short. The floor has to be in place
-    # first or this reads as a regression.
+    # What CROSSES the boundary is dedup and only dedup: `in_looks` (exact product) and
+    # `in_look_variants` (colourway). Those catch the actual duplicate — the same jacket twice —
+    # and cost no slots in measurement. What no longer crosses is the FAMILY cap: a look may carry
+    # boots while the grid shows different boots. That is the accepted trade, and the fallback if it
+    # reads badly is a demote rather than a drop.
     in_looks: set[tuple[str, str]] = set()
     chosen: list[dict[str, Any]] = []
     per_brand: dict[str, int] = {}
     per_garment: dict[str, int] = {}
-    # Kept SEPARATE from the live counters above rather than derived back out of them: the main
-    # loop mutates those, and `_backfill` rebuilds its own `per_cat`/`per_garment` from `chosen`,
-    # so it needs the look contribution on its own to add back.
-    per_cat_looks: dict[str, int] = {}
-    per_garment_looks: dict[str, int] = {}
-    look_seeded: dict[str, int] = {"brand": 0, "garment": 0, "category": 0}
     # R6 C2: the variant twin of `in_looks`. A standalone piece that is a COLOURWAY of something
     # already inside a chosen look is the same duplicate the exact-key dedup exists to stop.
     in_look_variants: set[tuple[str, str]] = set()
@@ -863,21 +852,6 @@ def assemble_blend(
             vk = _variant_identity(it)
             if vk[0] and vk[1]:
                 in_look_variants.add(vk)
-            if brand := (it.get("brand") or "").strip().lower():
-                per_brand[brand] = per_brand.get(brand, 0) + 1
-                look_seeded["brand"] += 1
-            # The look's items are role dicts and carry no `garment` key — `_item_entry` stamps that
-            # on the STANDALONE side only. `_garment_key` is now the ONE place that boundary is
-            # crossed (board 51): this used to derive the key inline via canonical_garment, which was
-            # correct and which `_saturated_garments` then failed to match. Identical output — a look
-            # item has no stamp, so the helper falls through to exactly this derivation.
-            if gkey := _garment_key(it):
-                per_garment[gkey] = per_garment.get(gkey, 0) + 1
-                per_garment_looks[gkey] = per_garment_looks.get(gkey, 0) + 1
-                look_seeded["garment"] += 1
-            if cat := (it.get("category") or "").strip():
-                per_cat_looks[cat] = per_cat_looks.get(cat, 0) + 1
-                look_seeded["category"] += 1
     deferred: list[dict[str, Any]] = []  # brand-capped — reconsidered in the backfill below
     skip_looks = skip_exclude = skip_garment = 0
     # R6 C2: variant keys of what this drop has already taken — the same-drop half of the fix.
@@ -939,10 +913,6 @@ def assemble_blend(
         max_per_garment=max_per_garment,
         dedup=dedup,
         enabled=backfill,
-        # R5 Pass C §22d — the backfill rebuilds these two locally from `chosen`, so the look seed
-        # has to be handed to it explicitly or the two halves of one cap would disagree.
-        seed_cat=per_cat_looks,
-        seed_garment=per_garment_looks,
         refusals=reserve_refusals,
     )
 
@@ -974,12 +944,6 @@ def assemble_blend(
         "thin": len(feed) < target,  # short of the requested blend (coverage signal)
         "short_reasons": short_reasons,  # CD Pass C: which stage cost the standalone mix a slot
         "backfilled": backfilled,  # CD Pass C: slots recovered ({} when backfill is off)
-        # R5 Pass C §22d, per Amendment 2's per-sub-change instrumentation. How much of the cap
-        # state came from the LOOK rather than from the standalone mix — the number that says
-        # whether a `garment_cap` short this drop is 22d working or the pool being thin. Sparse:
-        # absent when there are no looks, which is the same presence-is-the-signal contract the
-        # rest of this dict holds to.
-        **({"look_seeded": {k: v for k, v in look_seeded.items() if v}} if any(look_seeded.values()) else {}),
         # R3 Pass F (item 1): the taste bucket per CANDIDATE look (not just the chosen ones) — the
         # losers are the half of the decision the report never showed.
         "look_buckets": buckets,
