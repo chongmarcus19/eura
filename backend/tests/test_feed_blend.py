@@ -204,11 +204,61 @@ def test_assemble_blend_ratio_sweep_endpoints():
     assert [e["type"] for e in no_items["feed"]] == [LOOK_ENTRY]
 
 
-def test_assemble_blend_thin_when_short_of_target():
+def test_thin_is_the_grid_and_looks_short_is_the_strip():
+    """RENAMED from test_assemble_blend_thin_when_short_of_target, because that is no longer what
+    `thin` measures and the old name would have kept passing while describing the wrong thing.
+
+    `thin` was `size < target_size` over the SUMMED blend. With the halves independent that
+    conflates two unrelated outcomes: a grid that failed to fill (a defect) and a look strip the
+    floor deliberately withheld (the mechanism working). `thin` is now the GRID alone and
+    `looks_short` carries the strip, so neither can mask the other."""
     blend = assemble_blend([_look_entry("a", 0.9, ["A1"])], [_item_entry("i1", 0.7)], looks_count=2, standalone_count=3)
-    assert blend["target_size"] == 5
+    assert blend["target_size"] == 5, "the summed target is still reported, it just stopped driving `thin`"
     assert blend["size"] == 2
-    assert blend["thin"] is True
+    assert blend["thin"] is True, "1 of 3 grid slots filled"
+    assert blend["looks_short"] == 1, "1 of 2 look slots unfilled, counted separately"
+
+
+def test_a_withheld_look_strip_does_not_make_the_grid_read_thin():
+    """The conflation the split exists to remove, and the reason it had to land with the floor:
+    turning `_serve_nothing` on would otherwise have made every correct withhold log a grid
+    warning. Full grid + no strip must read as `thin=False`."""
+    looks = [_look_entry("old_money_weekend", 0.9, ["B1"]), _look_entry("streetwear_everyday", 0.8, ["A1"])]
+    items = [_item_entry(f"i{i}", 0.9 - i / 100) for i in range(3)]
+    out = assemble_blend(looks, items, looks_count=2, standalone_count=3, cold_tags=["technical"], max_per_garment=0)
+    assert out["looks"] == []
+    assert out["thin"] is False, "the grid is full; the withheld strip is not the grid's problem"
+    assert out["looks_short"] == 2
+    assert out["looks_short_reasons"] == {"floor": 2}, "the floor is the cause, and it says so"
+
+
+def test_looks_short_names_an_incomplete_look_apart_from_an_empty_pool():
+    """A bare count cannot tell the mechanism working from a retrieval failure from a data gap.
+    Three causes reach `looks_short` and they need different fixes."""
+    whole = _look_entry("old_money_weekend", 0.9, ["B1"])
+    broken = _look_entry("streetwear_everyday", 0.8, ["A1"], complete=False)
+    items = [_item_entry("i0", 0.9)]
+
+    # One candidate resolved incomplete -> named as such, NOT as an empty pool.
+    inc = assemble_blend([whole, broken], items, looks_count=2, standalone_count=1, cold_tags=["classic"])
+    assert inc["looks_short"] == 1
+    assert inc["looks_short_reasons"] == {"incomplete": 1}
+
+    # Only one look authored for this user at all -> a data gap, named separately.
+    empty = assemble_blend([whole], items, looks_count=2, standalone_count=1, cold_tags=["classic"])
+    assert empty["looks_short"] == 1
+    assert empty["looks_short_reasons"] == {"pool_empty": 1}
+
+    # A full strip reports no reason at all — sparse, same contract as `short_reasons`.
+    full = assemble_blend(
+        [whole, _look_entry("minimalist_smart_casual", 0.7, ["C1"])],
+        items,
+        looks_count=2,
+        standalone_count=1,
+        cold_tags=["classic"],
+    )
+    assert full["looks_short"] == 0
+    assert "looks_short_reasons" not in full
 
 
 # --- orchestrator: end to end offline -------------------------------------------

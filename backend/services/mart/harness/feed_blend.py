@@ -793,6 +793,7 @@ def assemble_blend(
     # worse than one less card — the same M1 ship-short reasoning `_serve_nothing` applies one
     # level up. `complete` absent (a direct caller building entries by hand) is NOT treated as
     # incomplete: only an explicit False withholds, so every existing caller is unchanged.
+    _withheld_incomplete = sum(1 for le in look_entries if le.get("complete") is False)
     look_entries = [le for le in look_entries if le.get("complete") is not False]
     scored = [(le, round(_look_taste_score(le, scores, cold), 4)) for le in look_entries]
     # ONE SUMMED KEY, not a lexicographic tuple. Taste and quality are now commensurable — a -3
@@ -820,7 +821,8 @@ def assemble_blend(
     #
     # Derived here rather than taken as a flag so a direct caller cannot desynchronize the predicate
     # from the values it predicates on.
-    if looks and _serve_nothing(ranked, has_lane=bool(cold)):
+    _floor_fired = bool(looks) and _serve_nothing(ranked, has_lane=bool(cold))
+    if _floor_fired:
         looks = []
     # The REPORT view. Lossy when two entries share a look_id, which is acceptable here and is not
     # acceptable above: a duplicate id makes one report row ambiguous, but it made the SORT wrong.
@@ -964,6 +966,32 @@ def assemble_blend(
         # in. `looks_short` carries the other half separately, so neither can mask the other.
         "thin": len(chosen) < max(0, standalone_count),
         "looks_short": max(0, looks_count) - len(looks),
+        # WHY the look half came up short, because the count alone cannot say. Three causes reach
+        # this number and they mean different things: the taste FLOOR withholding the strip is the
+        # mechanism working, a look resolving INCOMPLETE is a retrieval problem, and an empty
+        # candidate POOL is a data problem (no authored look for this gender/taste). Sparse, same
+        # contract as `short_reasons` — a cause that did not happen is not a cause.
+        **(
+            {
+                "looks_short_reasons": (
+                    {"floor": max(0, looks_count)}
+                    if _floor_fired
+                    else {
+                        k: v
+                        for k, v in (
+                            ("incomplete", _withheld_incomplete),
+                            (
+                                "pool_empty",
+                                max(0, max(0, looks_count) - len(look_entries) - _withheld_incomplete),
+                            ),
+                        )
+                        if v
+                    }
+                )
+            }
+            if (max(0, looks_count) - len(looks)) > 0
+            else {}
+        ),
         "short_reasons": short_reasons,  # CD Pass C: which stage cost the standalone mix a slot
         "backfilled": backfilled,  # CD Pass C: slots recovered ({} when backfill is off)
         # R3 Pass F (item 1): the taste bucket per CANDIDATE look (not just the chosen ones) — the
@@ -1524,9 +1552,10 @@ async def build_blended_feed(
         # fit the user's aesthetic, or a look resolved incomplete — so it is reported at info and
         # counted separately rather than folded into the grid's coverage signal.
         logger.info(
-            "looks_short: %d of %d slots unfilled (floor / incomplete / empty pool)",
+            "looks_short: %d of %d slots unfilled — %s",
             blend["looks_short"],
             blend["looks_count"],
+            blend.get("looks_short_reasons") or "unattributed",
         )
     # Per-need provenance the ITEM entries don't carry on their own — the SerpAPI queries Eura
     # actually fired + the brand-gate diagnostics (ceiling / selected brands), keyed by need

@@ -205,21 +205,24 @@ def _select(
     # tag is a stronger claim than an incidental shared adjective, whichever side it was resolved on.
     _stronger = tag_matched + parsed_matched
     matched = _stronger + [lk for lk in lexical if lk not in _stronger]
-    # THE FALLBACK GETS ITS OWN CEILING (N3). `matched` is ordered by relevance above, so cutting
-    # it at `limit` cuts the least relevant. The fallback has no relevance order at all, so cutting
-    # it at `limit` cuts by array index — which is how the same look was excluded every drop.
-    ordered = matched or looks
+    # `matched` no longer decides MEMBERSHIP — the score pass below ranks the whole pool and this
+    # list survives only as the TIEBREAK (via `_tier_rank`) and as the `fell_back` signal. There is
+    # no `ordered = matched or looks` fallback any more: that line, and the separate wider ceiling
+    # N3 gave it, both existed because an all-zero pool would otherwise order by array index. The
+    # pool is now always ranked, so array order is unreachable and the hedge is gone with it.
 
-    # R5 Pass D (30a). THE SCORE PASS.
+    # R5 Pass D (30a). THE SCORE PASS — now unconditional and pool-wide.
     #
-    # MEMBERSHIP IS `matched` UNION `scores positively`, NOT the whole pool, and the difference is
-    # the whole safety of this change. A look the tiers never admitted has to be able to get in —
-    # that is the defect — but only on a POSITIVE claim from the ledger or the cold channel. Letting
-    # the score pass replace `matched` outright was tried first and is wrong: on a pool whose looks
-    # carry no `taste_tags` at all nothing can score, every look ties at 0.0, and the tier filter's
-    # work is silently discarded (caught by test_build_blended_feed_filters_look_pool_to_taste,
-    # which went from 1 surviving candidate to 3). A zero-scoring look that matched no tier has made
-    # no claim on this user and stays out, exactly as it does today.
+    # MEMBERSHIP WAS `matched` UNION `scores positively`, and that is what this pass reversed. The
+    # argument for the narrower rule was that on a pool whose looks carry no `taste_tags` nothing
+    # can score, every look ties at 0.0, and the tier filter's work is silently discarded. True —
+    # but the tier work is preserved as the tiebreak instead of as a gate, so a matched look still
+    # beats an unmatched one at equal score and the discard never happens.
+    #
+    # What the narrow rule cost: a look that scores 0.0 and matched no tier could not be a
+    # candidate at all, so a rugged-casual profile (3 of 4 authored looks at exactly 0.0) shipped
+    # ONE look against `looks_count=2`. The slot went unfilled for want of an ELIGIBLE look, not a
+    # good one — and the look strip only has to fit the user's aesthetic or sit adjacent to it.
     #
     # ORDERING is by score, with the tier position as the tiebreak — so two looks the ledger cannot
     # separate keep the relevance order the tiers computed, and equal-tier looks keep their authored
