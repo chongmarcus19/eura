@@ -441,8 +441,21 @@ EURA_MART_DISABLE_SCORE_DECAY = os.getenv("EURA_MART_DISABLE_SCORE_DECAY", "").s
 # rather than ship what was not asked for) applied to the look half; the standalone mix still fills
 # the drop, nothing is persisted as blocked, and a later positive brings the look back.
 #
-# DEFAULT OFF pending founder sign-off: it makes a drop visibly thinner, which is a product call.
-EURA_MART_LOOK_SERVE_NOTHING = os.getenv("EURA_MART_LOOK_SERVE_NOTHING", "").strip().lower() in (
+# DEFAULT ON since 2026-08 — the founder sign-off this was waiting for, taken as part of the
+# look/grid decoupling. Two things changed that make it load-bearing rather than optional:
+#
+#   1. Look SELECTION became a ranking over the whole pool instead of a filter. That was the fix
+#      for a slot going unfilled because nothing was eligible for it — but it also means an
+#      unmatched look (score 0.0) is now a legitimate candidate, and with only four authored looks
+#      a user outside all four lanes would otherwise be served a wrong one every drop. This floor
+#      is the bar that replaces the membership gate: every candidate at or below 0.0 -> no strip.
+#   2. The look strip no longer costs the grid anything. "Visibly thinner" was the reason to
+#      hesitate, and it was the right reason while a missing look could not be compensated. The
+#      grid is now independent and fills to `MART_STANDALONE_COUNT` either way, so the cost of
+#      withholding is one editorial card rather than a thin drop.
+#
+# The env var still overrides, so it can be turned back off without a deploy.
+EURA_MART_LOOK_SERVE_NOTHING = os.getenv("EURA_MART_LOOK_SERVE_NOTHING", "on").strip().lower() in (
     "1",
     "true",
     "yes",

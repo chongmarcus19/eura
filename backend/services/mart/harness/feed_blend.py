@@ -1065,9 +1065,21 @@ async def build_blended_feed(
         # off the profile here rather than from the `scores` local further down — that local is
         # computed after the looks have already been resolved, and a selector that reads its input
         # from a variable defined 120 lines later is a refactor away from silently reading {}.
+        # `limit=looks_count` — RESOLVE EXACTLY WHAT SHIPS. Production used to select
+        # MART_LOOK_CANDIDATES (3), fully resolve all three (a per-role SerpAPI sweep plus a judge
+        # call per role, ~5-15 searches each) and then trim to 2 at the blend. The spare existed
+        # because ranking read `set_coherence`, a POST-resolution quality score, so the third
+        # candidate was insurance against one resolving badly.
+        #
+        # Selection is now a pure pre-resolution ranking on aesthetic fit, so the spare buys
+        # nothing that ordering does not already decide — a third of the look half's retrieval cost
+        # for a candidate that was going to lose. Resolution quality is still guarded, downstream
+        # and deterministically: an incomplete look does not ship (see the `complete` gate at the
+        # blend). Tied to `looks_count` rather than a constant so the property is structural.
         looks = select_looks_for_taste(
             looks,
             taste_identity,
+            limit=max(0, looks_count),
             tags=profile.get("resolved_taste_tags"),
             trace=look_trace,
             tag_scores=(profile.get("mart_scores") or {}).get("tag"),

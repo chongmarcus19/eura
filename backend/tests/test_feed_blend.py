@@ -319,9 +319,13 @@ def test_build_blended_feed_offline_end_to_end():
             need_completer=_fake_completer(_NEEDS_PAYLOAD),
         )
     )
-    # 2 of 3 candidate looks (ratio), each a container with its resolved roles.
+    # AMENDED: RESOLVE EXACTLY WHAT SHIPS. This used to hand 3 candidates to the resolver and trim
+    # to 2 at the blend, paying a full look resolution (a per-role SerpAPI sweep plus a judge call
+    # per role) for a candidate that was always going to lose. The spare existed because ranking
+    # read a POST-resolution quality score; selection is a pre-resolution ranking now, so
+    # `looks_available` is `looks_count`.
     assert blend["looks_included"] == 2
-    assert blend["looks_available"] == 3
+    assert blend["looks_available"] == 2
     assert all(e["type"] == LOOK_ENTRY for e in blend["looks"])
     assert all(e["item_count"] >= 1 for e in blend["looks"])
     assert blend["looks"][0]["grade"]["set_coherence"] is not None  # graded deterministically
@@ -369,15 +373,24 @@ _STREETWEAR_PROFILE = {
 }
 
 
-def test_build_blended_feed_filters_look_pool_to_taste(monkeypatch):
-    # CD Pass C (C1): a streetwear user must NOT lead with an old-money look. The pool is taste-
-    # filtered BEFORE resolve, so only the streetwear-lane look survives. looks_count is a CEILING:
-    # 1 surviving candidate -> a 1-look feed (not backfilled to 2 with an off-taste look).
-    #
-    # R4 Pass B: the flag is pinned OFF because this test's subject is the POOL FILTER and the
-    # ceiling, neither of which serve-nothing owns. B5's positive floor legitimately suppresses a
-    # 0.0-scoring look on a resolved-lane profile, which would turn `looks_included` into an
-    # assertion about a mechanism this test is not testing. `_serve_nothing` has its own pair above.
+def test_build_blended_feed_ranks_the_look_pool_to_taste(monkeypatch):
+    """AMENDED, and this was the single most direct pin against the change.
+
+    It asserted `looks_available == 1` and `looks_included == 1` — "ceiling, not padded back to 2"
+    — because selection FILTERED to the looks that matched. Measured on the four authored looks,
+    that is why a slot went unfilled: a rugged-casual profile scored 3 of 4 at exactly 0.0, the
+    membership rule cut them, and `looks_count=2` shipped one look. The slot was empty because
+    nothing was ELIGIBLE for it, not because nothing was good enough.
+
+    The ruling is that the look strip only has to fit the user's aesthetic or sit ADJACENT to it,
+    so both slots fill and the ON-LANE look LEADS — which is the claim this test was really written
+    to protect (CD Pass C C1: a streetwear user must not lead with an old-money look). That claim
+    is asserted here unchanged, and now it is a claim about ORDER rather than about membership.
+
+    The quality bar did not vanish, it moved: `_serve_nothing` withholds the whole strip when every
+    candidate scores <= 0.0. It stays pinned OFF here for the same reason it always was — this
+    test's subject is selection, and the floor has its own pair above.
+    """
     import utils.config as _config
 
     monkeypatch.setattr(_config, "EURA_MART_LOOK_SERVE_NOTHING", False, raising=False)
@@ -401,9 +414,12 @@ def test_build_blended_feed_filters_look_pool_to_taste(monkeypatch):
             need_completer=_fake_completer(_NEEDS_PAYLOAD),
         )
     )
-    assert blend["looks_available"] == 1  # only the streetwear look survived the taste filter
-    assert blend["looks_included"] == 1  # ceiling, not padded back to 2
+    assert blend["looks_available"] == 2, "exactly what ships is what resolves"
+    assert blend["looks_included"] == 2, "both slots fill; an adjacent look beats an empty slot"
     assert blend["feed"][0]["type"] == LOOK_ENTRY
+    # THE CLAIM THIS TEST EXISTS FOR, unchanged: the streetwear user LEADS with the streetwear look.
+    assert blend["looks"][0]["look_id"] == "lk_street"
+    assert blend["look_selection"]["candidates"][0] == "lk_street"
 
 
 def test_build_blended_feed_womens_persona_gets_no_looks():
@@ -798,11 +814,38 @@ def test_serve_nothing_honours_an_elimination_when_the_flag_is_on(monkeypatch):
     one_ok = assemble_blend(looks, [], looks_count=2, standalone_count=0, tag_scores={"streetwear": -10.0})
     assert [le["look_id"] for le in one_ok["looks"]] == ["old_money_weekend", "streetwear_everyday"]
 
-    # ...and with the flag OFF (the shipped default) the eliminated look still ships.
+    # ...and with the flag explicitly OFF the eliminated look still ships. The DEFAULT is now ON —
+    # see the floor test below for why — so this arm pins the override, not the default.
     monkeypatch.setattr(_config, "EURA_MART_LOOK_SERVE_NOTHING", False, raising=False)
     assert assemble_blend(
         looks, [], looks_count=2, standalone_count=0, tag_scores={"streetwear": -10.0, "classic": -10.0, "prep": -10.0}
-    )["looks"], "default OFF: nothing changes until Marcus signs off"
+    )["looks"], "the env override must still be able to turn the floor back off"
+
+
+def test_the_floor_withholds_the_strip_when_no_look_fits_and_the_grid_is_untouched():
+    """THE BAR THAT REPLACES THE MEMBERSHIP GATE, and the reason the floor's default flipped on.
+
+    Selection used to filter to looks that MATCHED, which meant an off-lane look could not be
+    served because it was never a candidate. Selection is a pool-wide ranking now — that is the fix
+    for a slot going unfilled because nothing was eligible for it — so with only four authored
+    looks a user outside all four lanes would be handed a wrong one every drop unless something
+    else stops it. `_serve_nothing` is that something: every candidate at or below 0.0 -> no strip.
+
+    The second half is what makes withholding cheap, and it is the whole point of decoupling the
+    halves: the GRID IS UNAFFECTED. Withholding a look now costs one editorial card, not a thin
+    drop, which was the stated reason this flag sat off pending sign-off."""
+    looks = [_look_entry("old_money_weekend", 0.9, ["B1"]), _look_entry("streetwear_everyday", 0.8, ["A1"])]
+    items = [_item_entry(f"i{i}", 0.9 - i / 100) for i in range(8)]
+
+    # A resolved lane (`cold_tags`) that no authored look carries: every candidate scores 0.0.
+    out = assemble_blend(looks, items, looks_count=2, standalone_count=8, cold_tags=["technical"], max_per_garment=0)
+    assert out["looks"] == [], "no look fits the lane -> no strip, rather than a wrong strip"
+    assert out["standalone_included"] == 8, "the grid fills regardless — the halves are independent"
+
+    # A lane ONE of them carries: the strip comes back, and the grid is identical either way.
+    fits = assemble_blend(looks, items, looks_count=2, standalone_count=8, cold_tags=["classic"], max_per_garment=0)
+    assert fits["looks"][0]["look_id"] == "old_money_weekend"
+    assert fits["standalone_included"] == 8
 
 
 def test_cold_start_ordering_is_user_dependent():

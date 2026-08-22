@@ -24,7 +24,6 @@ from services.mart.mart_factory import (
     MART_BUDGET_TIER,
     MART_CONFIG,
     MART_LOOK_CANDIDATES,
-    MART_LOOK_FALLBACK_CANDIDATES,
     MART_LOOKS_COUNT,
     MART_STANDALONE_COUNT,
     build_mart,
@@ -130,7 +129,10 @@ def test_select_looks_leads_with_the_users_taste_lane():
     assert _ids(select_looks_for_taste(_LOOK_SET, "old-money prep, tailored ivy, quiet luxury"))[0] == (
         "old_money_weekend"
     )
-    assert _ids(select_looks_for_taste(_LOOK_SET, "streetwear, sneakers, hype")) == ["streetwear_everyday"]
+    # AMENDED: selection ranks the whole pool now, so a streetwear user gets 3 candidates rather
+    # than 1 — the on-lane look LEADS and the rest are adjacent filler for the second slot. The
+    # claim under test was always about the lead; the exact list was pinning pool WIDTH.
+    assert _ids(select_looks_for_taste(_LOOK_SET, "streetwear, sneakers, hype"))[0] == "streetwear_everyday"
     assert "minimalist_smart_casual" in _ids(select_looks_for_taste(_LOOK_SET, "minimalist, clean lines"))
 
 
@@ -139,10 +141,13 @@ def test_select_looks_is_normalization_insensitive():
         assert "old_money_weekend" in _ids(select_looks_for_taste(_LOOK_SET, phrasing)), phrasing
 
 
-def test_select_looks_falls_back_to_all_when_nothing_matches():
-    # An unrecognized taste string must not yield a silently look-less drop.
-    assert _ids(select_looks_for_taste(_LOOK_SET, "cyberpunk goblincore")) == _ids(_LOOK_SET)
-    assert _ids(select_looks_for_taste(_LOOK_SET, "")) == _ids(_LOOK_SET)
+def test_an_unrecognized_taste_still_yields_candidates_up_to_the_limit():
+    """AMENDED. An unrecognized taste string must still not yield a silently look-less drop — but
+    it now returns `limit` candidates rather than the whole pool, because ranking replaced the
+    filter and there is no separate no-basis ceiling to widen to. Nothing scores, so the order is
+    tier-then-authored, which is what the old fallback ceiling was reaching for anyway."""
+    assert _ids(select_looks_for_taste(_LOOK_SET, "cyberpunk goblincore")) == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
+    assert _ids(select_looks_for_taste(_LOOK_SET, "")) == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
     assert select_looks_for_taste([], "old-money") == []
 
 
@@ -168,13 +173,18 @@ def test_the_fallback_does_not_truncate_by_file_order(monkeypatch):
     assert _parse_taste(unresolved) == set(), "fixture must actually be unresolved, or this tests nothing"
     trace = {}
     got = select_looks_for_taste(_LOOK_SET, unresolved, trace=trace)
-    assert trace["fell_back"] is True
-    assert _ids(got) == _ids(_LOOK_SET), "every look must survive a no-basis fallback"
-    assert trace["truncated"] == [], "nothing may be cut by file position"
+    assert trace["fell_back"] is True, "the no-basis state is still reported"
+    # AMENDED: the separate, wider fallback ceiling is retired along with the branch that needed
+    # it. N3's defect was truncating by ARRAY INDEX before any ranking ran; the pool is now always
+    # ranked (tier, then authored order) and cut at one ceiling, so a no-basis cut is a cut through
+    # an ordering rather than through a file. `truncated` still names what the cut ate, which is
+    # the instrumentation N3 was actually missing.
+    assert _ids(got) == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
+    assert trace["truncated"] == _ids(_LOOK_SET)[MART_LOOK_CANDIDATES:], "the cut must name what it ate"
 
-    # And the ceiling is still a ceiling — a pool larger than the fallback cap is bounded.
+    # And the ceiling is still a ceiling — a larger pool is bounded by the same single limit.
     many = [_Look(f"lane_{i}", f"lane {i}") for i in range(9)]
-    assert len(select_looks_for_taste(many, unresolved)) == MART_LOOK_FALLBACK_CANDIDATES
+    assert len(select_looks_for_taste(many, unresolved)) == MART_LOOK_CANDIDATES
 
 
 def test_the_fallback_fix_is_inert_for_personas_that_actually_match():
@@ -203,15 +213,19 @@ def test_the_fallback_fix_is_inert_for_personas_that_actually_match():
         _LOOK_SET, "refined casual, quality-first, investment dressing, elevated basics, premium fabrics"
     )
     dev = select_looks_for_taste(_LOOK_SET, "streetwear, baggy fits, bold but intentional")
-    assert _ids(dev) == ["streetwear_everyday"]
+    # AMENDED for ranking-not-filtering: each of these now carries `limit` candidates instead of
+    # only the matched ones. Every LEAD assertion — which is what this test was written to protect
+    # — is unchanged, and that is the point: widening membership moved nobody's lead.
+    assert _ids(dev)[0] == "streetwear_everyday"
     assert _ids(richard)[0] == "minimalist_smart_casual", "the lead is the highest-scoring lane match"
     assert _ids(richard)[0] != "rugged_casual_fall", "the wk0 defect: a refined profile led with rugged"
     # Still the tier property this test has always pinned: both tier-1.5 looks outrank the
     # shared-adjective lexical match, which stays last.
     assert _ids(richard)[:2] == ["minimalist_smart_casual", "old_money_weekend"]
     assert _ids(richard)[-1] == "rugged_casual_fall", "tier 1.5 must outrank the shared-adjective match"
-    # jules gains a second candidate from the tier-1 switch (item 6), NOT from the cap fix.
-    assert set(_ids(jules)) == {"rugged_casual_fall", "minimalist_smart_casual"}
+    # jules still LEADS with her scored look; the unmatched remainder fills the tail.
+    assert _ids(jules)[0] == "minimalist_smart_casual"
+    assert set(_ids(jules)[:2]) == {"rugged_casual_fall", "minimalist_smart_casual"}
 
 
 def test_tier1_matches_graph_tags_not_the_free_text_lane():
@@ -236,8 +250,9 @@ def test_select_looks_caps_candidates():
 
 
 def test_select_looks_ignores_short_noise_tokens():
-    # 1-2 char tokens ("a", "of") must not match everything -> the no-basis fallback.
-    assert _ids(select_looks_for_taste(_LOOK_SET, "a of in")) == _ids(_LOOK_SET)
+    # 1-2 char tokens ("a", "of") must not match everything -> the no-basis path, which now cuts at
+    # the single `limit` rather than a wider fallback ceiling.
+    assert _ids(select_looks_for_taste(_LOOK_SET, "a of in")) == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
 
 
 def test_select_looks_is_idempotent():
@@ -262,13 +277,13 @@ def test_the_trace_describes_this_build_not_the_first_one():
     was passed to — never merge with, or defer to, an earlier one."""
     trace = {}
     select_looks_for_taste(_LOOK_SET, "streetwear hype", trace=trace)
-    assert trace["candidates"] == ["streetwear_everyday"]
+    assert trace["candidates"][0] == "streetwear_everyday"
     assert trace["fell_back"] is False
 
     # Reusing the SAME dict for a different selection must overwrite it, not preserve the first.
     select_looks_for_taste(_LOOK_SET, "cyberpunk goblincore", trace=trace)
     assert trace["fell_back"] is True, "a second build must not inherit the first build's verdict"
-    assert trace["candidates"] == _ids(_LOOK_SET)
+    assert trace["candidates"] == _ids(_LOOK_SET)[:MART_LOOK_CANDIDATES]
     assert trace["pool_size"] == 4
 
 
@@ -384,7 +399,7 @@ def test_resolved_tags_lead_selection_when_the_string_matches_nothing():
     # (item 3) changed what that costs: the fallback no longer truncates, so the right look is at
     # least PRESENT — but it is present alongside three off-lane looks, in file order, with no
     # basis to rank them. Not losing the look is not the same as choosing it.
-    assert _ids(select_looks_for_taste(_LOOK_SET, anchor, limit=3)) == _ids(_LOOK_SET)
+    assert _ids(select_looks_for_taste(_LOOK_SET, anchor, limit=3)) == _ids(_LOOK_SET)[:3]
 
     # With the resolved tags: the lane matches lead and survive the cap, and the off-lane looks are
     # gone. R3 Pass F (item 6) widened what "lane match" means — tier 1 now intersects the look's
@@ -397,7 +412,9 @@ def test_resolved_tags_lead_selection_when_the_string_matches_nothing():
     # rather than from file position. jules's tags cover 1/1 of the minimalist look (+0.50) and
     # only 1/2 of the rugged look's [outdoor, workwear] (+0.25), and the minimalist look is the one
     # this test's own docstring calls "the correct look". Selection and ranking now say so together.
-    assert _ids(select_looks_for_taste(_LOOK_SET, anchor, limit=3, tags=["minimalist", "workwear"])) == [
+    # AMENDED for ranking-not-filtering: the two tag-matched looks still LEAD, in the same order.
+    # The third slot is adjacent filler the old membership rule would have left empty.
+    assert _ids(select_looks_for_taste(_LOOK_SET, anchor, limit=3, tags=["minimalist", "workwear"]))[:2] == [
         "minimalist_smart_casual",
         "rugged_casual_fall",
     ]
@@ -425,8 +442,10 @@ def test_selection_is_byte_identical_when_no_tags_are_carried():
             select_looks_for_taste(_LOOK_SET, taste, tags=None)
         ), taste
     # An empty / unmatchable tag list must also change nothing.
-    assert _ids(select_looks_for_taste(_LOOK_SET, "streetwear", tags=[])) == ["streetwear_everyday"]
-    assert _ids(select_looks_for_taste(_LOOK_SET, "streetwear", tags=["athletic"])) == ["streetwear_everyday"]
+    # AMENDED for ranking-not-filtering: the LEAD is what carrying no tags must not move, and it
+    # does not. The tail is now adjacent filler rather than absent.
+    assert _ids(select_looks_for_taste(_LOOK_SET, "streetwear", tags=[]))[0] == "streetwear_everyday"
+    assert _ids(select_looks_for_taste(_LOOK_SET, "streetwear", tags=["athletic"]))[0] == "streetwear_everyday"
 
 
 def test_tags_match_the_lane_only_not_the_id_or_name():
@@ -639,8 +658,18 @@ def test_prereg_a_demoted_lane_stops_leading_but_is_still_a_candidate():
     )
     ids = [lk.look_id for lk in got]
     assert ids[0] == "old_money_weekend"
-    assert "rugged_casual_fall" in ids, "a demoted lane is ranked last, never removed by selection"
-    assert ids[-1] == "rugged_casual_fall"
+    # AMENDED only in WHERE the demoted look sits. Production now selects `looks_count` (2)
+    # candidates, so at the default 3-wide limit the negative-scoring look is the last one in and
+    # at prod width it is cut by the ceiling rather than ranked last. The G9 property is unchanged
+    # and is what this asserts: selection DEMOTES it, it never filters it out — a pool-wide ranking
+    # cannot filter anything, which makes G9 structural here rather than a rule to remember.
+    # G9 — tags DEMOTE, they never DROP — restated for a pool-wide ranking. The demoted look sorts
+    # BELOW every zero-scoring look, so at a 3-wide limit the ceiling cuts it. That is not the
+    # candidate filter removing it: `truncated` names it, ranked last, on a negative score. A
+    # ranking cannot filter, which makes G9 structural here rather than a rule to remember.
+    assert "rugged_casual_fall" not in ids, "a lane scored -0.5 must not outrank an unscored one"
+    assert trace["truncated"][-1] == "rugged_casual_fall", "ranked last and cut by the ceiling, not filtered"
+    assert trace["selection_scores"]["rugged_casual_fall"] < 0, "it is ranked on a negative, not dropped"
     assert trace["selection_scores"]["rugged_casual_fall"] == -0.5, "the observed R4 number, to the digit"
     assert trace["selection_scores"]["old_money_weekend"] == 0.5
 
@@ -679,10 +708,17 @@ def test_selection_scores_cover_the_whole_pool_not_just_the_survivors():
     assert len(trace["candidates"]) < len(looks), "this fixture must actually cut something"
 
 
-def test_a_profile_with_no_lane_and_no_ledger_is_byte_identical():
-    """The score pass must not run at all for a profile whose taste resolves to nothing and whose
-    ledger is empty — that population keeps the fallback ceiling and the elimination-only
-    `_serve_nothing` predicate, and moving it would empty their look slot permanently."""
+def test_a_profile_with_no_lane_and_no_ledger_still_gets_candidates():
+    """AMENDED. This used to assert the score pass did not RUN for a profile with no lane and no
+    ledger — the gate was `if scores or cold`. The pass is unconditional now, so it runs and
+    produces an all-zero map; the property that actually mattered is unchanged and is what this
+    asserts instead.
+
+    THE POPULATION AND THE REASON ARE THE SAME. A profile whose taste resolves to nothing must
+    never end up permanently look-less. It keeps candidates (ranked by tier, then authored order,
+    since nothing scores), and `_serve_nothing`'s positive floor stays gated on `has_lane` — an
+    all-zero pool with no lane does NOT arm it, so the strip still ships. That gating is what makes
+    the floor safe to turn on, and it is pinned in test_mart_r4_pass_b/c rather than here."""
     looks = _real_look_set()
     from services.mart.harness.brand_gate import _parse_taste
 
@@ -690,9 +726,9 @@ def test_a_profile_with_no_lane_and_no_ledger_is_byte_identical():
     assert _parse_taste(unresolved) == set(), "fixture must actually be unresolved, or this tests nothing"
     trace: dict = {}
     got = select_looks_for_taste(looks, unresolved, trace=trace)
-    assert [lk.look_id for lk in got] == [lk.look_id for lk in looks]
+    assert [lk.look_id for lk in got] == [lk.look_id for lk in looks][:MART_LOOK_CANDIDATES]
     assert trace["fell_back"] is True
-    assert trace["selection_scores"] == {}, "no lane and no ledger means the score pass never ran"
+    assert set(trace["selection_scores"].values()) == {0.0}, "nothing scores, so nothing can lead on score"
 
 
 def test_prereg_the_second_look_stays_on_lane_at_prod_ratio():

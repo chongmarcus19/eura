@@ -28,23 +28,18 @@ MART_LOOKS_COUNT = 2  # CD #189 locked blend: 2 look containers ...
 # reaches. Kept as its own commit so a regression is attributable to one change or the other.
 MART_STANDALONE_COUNT = 8
 MART_BUDGET_TIER = "accessible"
-# Candidate looks handed to the engine. Every candidate is fully RESOLVED (a SerpAPI sweep per
-# role) before `assemble_blend` trims to `looks_count`, so this bounds the wasted resolve cost.
+# Candidate looks handed to the engine. RETIRED as a prod value (2026-08): `build_blended_feed`
+# passes `limit=looks_count`, so production resolves exactly the number it ships rather than
+# resolving 3 to trim to 2. Kept as the DEFAULT for direct `select_looks_for_taste` /
+# `explain_look_selection` callers — the dev tools and the tests — which have no `looks_count` of
+# their own and whose expectations are written against a 3-wide candidate list.
+#
+# `MART_LOOK_FALLBACK_CANDIDATES` used to sit beside this: a wider ceiling for the no-basis branch,
+# because an all-zero pool ordered by file index exactly like the fallback defect N3 was written to
+# fix, so the net was widened and the ranker sorted it out downstream. Selection now ranks the pool
+# unconditionally (tier, then authored order, when nothing scores), so there is no second ordering
+# to hedge against and the second ceiling is gone with the branch that needed it.
 MART_LOOK_CANDIDATES = 3
-# R3 Pass F (item 3, defect N3). The ceiling for the FALLBACK branch — the one that reaches for
-# every look because the user's taste resolved to nothing.
-#
-# It is separate, and it is a LITERAL rather than "however many looks exist", for one measured
-# reason: the fallback used to share `MART_LOOK_CANDIDATES`, so it truncated by FILE ORDER and
-# therefore excluded the SAME look on every drop forever. kai ("techwear") lost
-# `minimalist_smart_casual` — element 3 of 4 — before ranking ever ran. That is the P-D9 defect
-# surviving on the branch P-D9 did not fix.
-#
-# "No basis to choose" is not a licence to choose by array index, so the fallback stops truncating
-# at the pool we have today. It stays a literal so that authoring a fifth look is a deliberate
-# cost decision (a candidate is ~5 SerpAPI calls plus a grader call) rather than an automatic one —
-# kai is a permanent fallback persona until a techwear look exists.
-MART_LOOK_FALLBACK_CANDIDATES = 4
 
 _WORD = re.compile(r"[,\s/]+")
 _PUNCT = re.compile(r"[^a-z0-9]+")
@@ -101,16 +96,29 @@ def _select(
     is exactly what `feed_blend` hands the ranker and a second construction of it is a second thing
     to keep in sync.
 
-    THREE PROPERTIES THIS MUST KEEP, each load-bearing:
-      * NEVER CUTS TO ZERO CANDIDATES. `_look_selection_line` renders "SERVED NO LOOK (every
-        candidate eliminated...)" only when `candidates` is non-empty and no look shipped
-        (mart_mcp/server.py). An empty candidate list would make a SERVE_NOTHING drop render
-        identically to a standalone-only config — defect N6, found and fixed once already. Negatives
-        are never filtered here; the `limit` cap is what drops them, and it always leaves `limit`.
-      * A PROFILE WITH NO LANE IS BYTE-IDENTICAL. Cold tags and scores both empty -> the score pass
-        is skipped entirely and the shipped tier order + fallback ceiling govern exactly as before.
-      * COST IS UNCHANGED. `limit` and MART_LOOK_FALLBACK_CANDIDATES are untouched: this changes
-        WHICH candidates resolve, never HOW MANY.
+    SELECTION IS A RANKING, NOT A FILTER (2026-08, the look/grid decoupling).
+
+    Membership used to be `matched + positively-scored`, which made this a filter with a ranked
+    tail: a rugged-casual profile scored 3 of the 4 authored looks at exactly 0.0, they were cut,
+    and `looks_count=2` shipped ONE look. The slot went unfilled because nothing was ELIGIBLE for
+    it, not because nothing was good enough. The look strip only has to fit the user's aesthetic or
+    sit adjacent to it, so the whole pool is ranked and the top `limit` ship; the tiers survive as
+    the TIEBREAK. The quality bar moved downstream to `feed_blend._serve_nothing`, which withholds
+    the strip entirely when every candidate scores <= 0.0 — no strip beats a wrong strip.
+
+    PROPERTIES THIS MUST KEEP:
+      * NEVER CUTS TO ZERO CANDIDATES from a non-empty pool. `_look_selection_line` renders
+        "SERVED NO LOOK (every candidate eliminated...)" only when `candidates` is non-empty and no
+        look shipped (mart_mcp/server.py). An empty candidate list would make a SERVE_NOTHING drop
+        render identically to a standalone-only config — defect N6, found and fixed once already.
+        Negatives are never filtered here; the `limit` cap is what drops them, and ranking the whole
+        pool means it always leaves `min(limit, len(looks))`.
+      * SCORE PASS ALWAYS RUNS. It used to be gated on `scores or cold`, so a no-lane profile
+        skipped ranking entirely and took a file-order fallback. An all-zero pool now orders by tier
+        then authored position, which is what that fallback wanted in the first place.
+      * COST IS BOUNDED BY `limit` AND NOTHING ELSE. The separate no-basis ceiling is retired:
+        production asks for exactly the number it ships, so a candidate resolved is a candidate
+        served.
 
     The scorer itself is NOT modified — it is R3's P1 and Pass D's rules put it off limits. It is
     called. `complete=True` is passed because coverage is a RESOLUTION outcome and cannot be a
@@ -226,49 +234,63 @@ def _select(
     }
     selection_scores: dict[str, float] = {}
     _score_by_obj: dict[int, float] = {}
-    if scores or cold:
-        from services.mart.harness.feed_blend import _look_taste_score  # function-local: see module head
+    from services.mart.harness.feed_blend import _look_taste_score  # function-local: see module head
 
-        # STRONGEST tier wins, not the last one written. A look can appear in several groups —
-        # old_money_weekend resolves at tier 1.5 for "old-money prep..." AND matches the token
-        # "old" at tier 2 — and a plain dict comprehension over the groups in order lets the
-        # WEAKEST tier overwrite the strongest, because lexical is written last. That silently
-        # demoted a tier-1.5 look below a tier-1.5 look it was tied with on score, which is the
-        # `_stronger` ordering this function already exists to protect, undone in the tiebreak.
-        _tier_rank: dict[int, int] = {}
-        for i, group in enumerate((tag_matched, parsed_matched, lexical)):
-            for lk in group:
-                _tier_rank.setdefault(id(lk), i)
-        _file_order = {id(lk): i for i, lk in enumerate(looks)}
+    # STRONGEST tier wins, not the last one written. A look can appear in several groups —
+    # old_money_weekend resolves at tier 1.5 for "old-money prep..." AND matches the token
+    # "old" at tier 2 — and a plain dict comprehension over the groups in order lets the
+    # WEAKEST tier overwrite the strongest, because lexical is written last. That silently
+    # demoted a tier-1.5 look below a tier-1.5 look it was tied with on score, which is the
+    # `_stronger` ordering this function already exists to protect, undone in the tiebreak.
+    _tier_rank: dict[int, int] = {}
+    for i, group in enumerate((tag_matched, parsed_matched, lexical)):
+        for lk in group:
+            _tier_rank.setdefault(id(lk), i)
+    _file_order = {id(lk): i for i, lk in enumerate(looks)}
 
-        def _score(lk: Any) -> float:
-            entry = {"taste_tags": list(getattr(lk, "taste_tags", None) or []), "complete": True}
-            return round(_look_taste_score(entry, scores, cold), 4)
+    def _score(lk: Any) -> float:
+        entry = {"taste_tags": list(getattr(lk, "taste_tags", None) or []), "complete": True}
+        return round(_look_taste_score(entry, scores, cold), 4)
 
-        # SCORED PER LOOK, CARRIED POSITIONALLY — the same decision, for the same reason, that
-        # `feed_blend.assemble_blend` records one layer down: a `{look_id: score}` dict used as the
-        # SORT's lookup collapses two looks that share an id (or two carrying none) onto one key,
-        # and then BOTH sort on whichever was computed last. That was measured there before it was
-        # fixed — an eliminated look at -10 read as 0.0 and led the feed — and look_id uniqueness is
-        # still enforced nowhere. `selection_scores` below stays keyed by id for the REPORT, which
-        # is lossy by the same accepted trade-off `look_buckets` makes; nothing decides on it.
-        _score_by_obj = {id(lk): _score(lk) for lk in looks}
-        promoted = [lk for lk in looks if lk not in matched and _score_by_obj[id(lk)] > 0]
-        eligible = matched + promoted
-        if eligible:
-            ordered = sorted(
-                eligible,
-                key=lambda lk: (-_score_by_obj[id(lk)], _tier_rank.get(id(lk), 3), _file_order[id(lk)]),
-            )
-        selection_scores = {_look_id(lk): _score_by_obj[id(lk)] for lk in looks}
+    # SCORED PER LOOK, CARRIED POSITIONALLY — the same decision, for the same reason, that
+    # `feed_blend.assemble_blend` records one layer down: a `{look_id: score}` dict used as the
+    # SORT's lookup collapses two looks that share an id (or two carrying none) onto one key,
+    # and then BOTH sort on whichever was computed last. That was measured there before it was
+    # fixed — an eliminated look at -10 read as 0.0 and led the feed — and look_id uniqueness is
+    # still enforced nowhere. `selection_scores` below stays keyed by id for the REPORT, which
+    # is lossy by the same accepted trade-off `look_buckets` makes; nothing decides on it.
+    _score_by_obj = {id(lk): _score(lk) for lk in looks}
+    # ELIGIBLE IS THE WHOLE POOL. It used to be `matched + promoted` — a look the tiers never
+    # admitted got in only on a POSITIVE claim from the ledger or the cold channel — which made
+    # this a FILTER with a ranked tail rather than a ranking. Measured cost: a rugged-casual
+    # profile scored 3 of the 4 authored looks at exactly 0.0, the membership rule cut them, and
+    # `looks_count=2` shipped ONE look. The slot was not filled because nothing was eligible for
+    # it, not because nothing was good enough.
+    #
+    # The product ruling is that the look strip only has to fit the user's aesthetic or sit
+    # ADJACENT to it — something they would like or might like — so a 0.0 look is a legitimate
+    # second card. Rank the pool and take the top `limit`; the tiers survive intact as the
+    # TIEBREAK, so a matched look still beats an unmatched one at equal score and authored order
+    # still breaks the rest.
+    #
+    # THE QUALITY BAR MOVES DOWNSTREAM, it is not removed. `feed_blend._serve_nothing` zeroes
+    # the look half when EVERY ranked candidate scores <= 0.0, which is exactly the user who
+    # matches none of the authored looks — they get no strip rather than a wrong one. That floor
+    # is what makes widening membership safe, and it is why the two ship together.
+    eligible = looks
+    ordered = sorted(
+        eligible,
+        key=lambda lk: (-_score_by_obj[id(lk)], _tier_rank.get(id(lk), 3), _file_order[id(lk)]),
+    )
+    selection_scores = {_look_id(lk): _score_by_obj[id(lk)] for lk in looks}
 
-    # N3's ceiling still guards the NO-BASIS case, and "scored" is not automatically a basis: a
-    # ledger whose tags no look carries produces an all-zero score map, which would order by file
-    # index exactly like the fallback it was written to fix. A basis means a tier matched, or some
-    # look earned a positive score. Read off the positional map, not the report dict, for the
-    # collapse reason above.
-    _has_basis = bool(matched) or any(v > 0 for v in _score_by_obj.values())
-    candidates = ordered[: (limit if _has_basis else MART_LOOK_FALLBACK_CANDIDATES)]
+    # ONE CEILING, ALWAYS `limit`. The no-basis branch reached for `MART_LOOK_FALLBACK_CANDIDATES`
+    # because an all-zero ordering was indistinguishable from the file-order fallback N3 was written
+    # to fix, so it widened the net and let the ranker sort it out later. With the pool ranked
+    # unconditionally there is no second ordering to hedge against — an all-zero pool orders by
+    # tier then authored position, which is exactly what the fallback wanted — and the extra
+    # candidates are now pure resolve cost, since production asks for precisely the number it ships.
+    candidates = ordered[:limit]
     return candidates, {
         "pool_size": len(looks),
         "tier1_tags": sorted(wanted),
