@@ -751,3 +751,170 @@ def test_prereg_the_second_look_stays_on_lane_at_prod_ratio():
         for rank, lk in enumerate(got[:MART_LOOKS_COUNT]):
             score = trace["selection_scores"][lk.look_id]
             assert score >= 0.0, f"{label}: look #{rank + 1} {lk.look_id} would ship at {score:+.2f}"
+
+
+# --------------------------------------------------------------------------- #
+# The look/grid decoupling — the branch's PURPOSE, pinned end to end
+# --------------------------------------------------------------------------- #
+
+
+def _grid_needs(n: int) -> str:
+    """`n` needs in DISTINCT categories and garment families, so the only thing that can cost a
+    slot is a defect rather than a legitimate cap."""
+    spec = [
+        ("outerwear", "waxed field jacket"),
+        ("knitwear", "merino crew sweater"),
+        ("chinos", "straight fit chinos"),
+        ("boots", "moc toe boots"),
+        ("shirts", "flannel overshirt"),
+        ("belts", "leather belt"),
+        ("tees", "heavyweight cotton tee"),
+        # DISTINCT garment families, verified through `canonical_garment` — "loopback crewneck"
+        # sat here and resolves to `sweater`, colliding with the merino sweater above and costing
+        # a slot to the garment cap doing its job. A fixture that trips a real cap cannot measure
+        # whether the LOOK cost a slot.
+        ("denim", "selvedge straight jean"),
+        ("sweatpants", "fleece sweatpant"),
+        ("hats", "wool watch cap"),
+    ][:n]
+    return json.dumps(
+        [{"category": c, "query": q, "intent": "open", "origin": "affinity", "rationale": "x"} for c, q in spec]
+    )
+
+
+def _resolvable_looks():
+    """REAL `Look` objects, not the selection-only `_Look` stub above — this block resolves looks
+    end to end, and the stub carries no `roles` for the resolver to fill."""
+    from services.mart.harness.looks import Look
+
+    def _mk(look_id, lane, tags):
+        return Look.from_dict(
+            {
+                "look_id": look_id,
+                "name": look_id,
+                "taste_lane": lane,
+                "taste_tags": list(tags),
+                "gender": "men",
+                "palette": "earthy warm",
+                "roles": [
+                    {
+                        "slot": "outer",
+                        "canonical_category": "outerwear",
+                        "descriptor": "field jacket",
+                        "required": True,
+                    },
+                    {"slot": "feet", "canonical_category": "boots", "descriptor": "moc-toe boots", "required": True},
+                ],
+            }
+        )
+
+    return [
+        _mk("rugged_casual_fall", "rugged-casual fall", ["outdoor", "workwear"]),
+        _mk("old_money_weekend", "old-money / heritage", ["classic", "prep"]),
+        _mk("streetwear_everyday", "streetwear", ["streetwear"]),
+        _mk("minimalist_smart_casual", "minimalist / clean", ["minimalist"]),
+    ]
+
+
+def _deep_search(query, brands, max_results, start, max_price=None, **kw):
+    """A deep pool whose brands are distinct PER QUERY — a healthy retrieval response.
+
+    The per-query part matters: `_raw` derives brand from the source domain (the engine's
+    `resolve_brand` overwrites the `brand` key when the title carries no graph brand), so a shared
+    `brand-{i}.com` across needs makes every need's top pick the same brand and `max_per_brand=2`
+    caps the grid at 2 — a fixture artifact that reads exactly like the defect under test."""
+    slug = "".join(ch for ch in (query or "").replace(" ", "-") if ch.isalnum() or ch == "-")
+    out = [_raw(f"{query} {i}", source=f"{slug}-{i}.com") for i in range(8)]
+    start = start or 0
+    return out[start : start + max_results] if max_results else out[start:]
+
+
+def test_the_grid_ships_the_full_count_with_a_look_in_the_drop():
+    """THE REGRESSION THIS BRANCH EXISTS TO PREVENT, asserted on the wire the phone reads.
+
+    Before the decoupling a look's pieces seeded the per-brand / per-garment / per-category caps,
+    so one look card cost four grid cards: measured 3 of 7 items with a look present against 7 of 7
+    with none, flat across pool depth 1 -> 30. Nothing refilled the slots, because a need's
+    reserves share its garment and the backfill refused them at the same cap.
+
+    Asserted through `build_mart` + `build_app_feed_response` rather than `assemble_blend`, because
+    the unit-level caps were never the thing that was wrong — the wire's `item_count` was."""
+    from services.mart.app_feed import build_app_feed_response
+
+    mart = build_mart(
+        dict(_PROFILE),
+        looks=_resolvable_looks(),
+        config="raw_serpapi",
+        with_taste=False,
+        grade_looks=False,
+        use_vision=False,
+        resolve_links=False,
+        search_fn=_deep_search,
+        need_completer=_const(_grid_needs(MART_STANDALONE_COUNT)),
+    )
+    asyncio.run(mart.ensure_feed())
+    wire = build_app_feed_response(mart.feed, closet_size=0)
+
+    assert wire["item_count"] == MART_STANDALONE_COUNT, (
+        f"the grid shipped {wire['item_count']} of {MART_STANDALONE_COUNT} "
+        f"— short_reasons={mart.feed['standalone_meta']['short_reasons']}"
+    )
+    assert mart.feed["looks_included"] >= 1, "a look must still ship — the halves are independent, not exclusive"
+    assert mart.feed["thin"] is False
+
+
+def test_a_look_costs_the_grid_nothing():
+    """The counterfactual, on one assertion: the SAME needs and the SAME pool must fill the grid
+    identically whether or not a look is in the drop. This is the property, stated directly —
+    the test above would still pass if looks cost one slot instead of four."""
+    from services.mart.app_feed import build_app_feed_response
+
+    def _run(looks):
+        mart = build_mart(
+            dict(_PROFILE),
+            looks=looks,
+            config="raw_serpapi",
+            with_taste=False,
+            grade_looks=False,
+            use_vision=False,
+            resolve_links=False,
+            search_fn=_deep_search,
+            need_completer=_const(_grid_needs(MART_STANDALONE_COUNT)),
+        )
+        asyncio.run(mart.ensure_feed())
+        return build_app_feed_response(mart.feed, closet_size=0)["item_count"]
+
+    with_look, without = _run(_resolvable_looks()), _run([])
+    assert with_look == without == MART_STANDALONE_COUNT, f"look cost the grid {without - with_look} slot(s)"
+
+
+def test_production_resolves_exactly_the_looks_it_ships():
+    """The cost half of the change, and silently reversible: selection is a pre-resolution ranking
+    now, so `build_blended_feed` passes `limit=looks_count` instead of MART_LOOK_CANDIDATES. Losing
+    that line resolves a third more looks per drop (a per-role SerpAPI sweep each) for a candidate
+    that cannot ship, and no other test would notice."""
+    mart = build_mart(
+        dict(_PROFILE),
+        looks=_resolvable_looks(),
+        config="raw_serpapi",
+        with_taste=False,
+        grade_looks=False,
+        use_vision=False,
+        resolve_links=False,
+        search_fn=_deep_search,
+        need_completer=_const(_grid_needs(3)),
+    )
+    asyncio.run(mart.ensure_feed())
+    assert mart.feed["looks_available"] == MART_LOOKS_COUNT, "resolved more looks than it can ship"
+    assert len(mart.feed["look_selection"]["candidates"]) == MART_LOOKS_COUNT
+
+
+def test_the_look_taste_floor_ships_on_by_default():
+    """`EURA_MART_LOOK_SERVE_NOTHING` is what makes pool-wide ranking safe: selection stopped
+    filtering to looks that MATCH, so without the floor a user outside all four authored lanes
+    would be handed a wrong look every drop. Every other test monkeypatches the flag, which means
+    nothing pinned the SHIPPED default — and flipping it back is a one-character silent revert of
+    the quality bar."""
+    import utils.config as _config
+
+    assert _config.EURA_MART_LOOK_SERVE_NOTHING is True
