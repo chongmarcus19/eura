@@ -70,27 +70,68 @@ MAX_CONCURRENCY = 4
 
 
 # -----------------------------------------------------------------------------
+# Delivery direction — HOW she says these, not who is saying them
+# -----------------------------------------------------------------------------
+
+# Octave takes acting instructions alongside a voice id: the timbre stays Eura and
+# only the performance moves. Round one shipped without this field entirely, so every
+# clip was read cold — the note back was "flat and unenthusiastic", which is what an
+# undirected read sounds like (board #797).
+#
+# Both halves earn their place. "Warm / lift / glad to be here" is the fix; "never
+# performed, salesy, or overly enthusiastic" is the guardrail, because the failure
+# mode on the far side of flat is an advert, and that is worse.
+#
+# NOTE: this applies to every line below, including clips rendered before it existed.
+# Re-running this script re-renders them WITH direction, so they will not sound like
+# the files they replace. That is intended — a flow where the intro is warm and the
+# readback is flat is worse than either — but it makes a re-render a deliberate act
+# rather than a refresh.
+DIRECTION = (
+    "Warm and genuinely glad to be here — a real person who is pleased to meet you. "
+    "Relaxed confidence, a little lift and brightness in the voice, easy forward momentum. "
+    "Never flat or recited, and never performed, salesy, or overly enthusiastic."
+)
+
+
+# -----------------------------------------------------------------------------
 # Onboarding beat lines — MUST match frontend/assets/audio/eura/onboarding/COPY.md
 # -----------------------------------------------------------------------------
 
 # (relative_dir, filename_without_ext): text
 LINES: dict[tuple[str, str], str] = {
-    # Beat 2 — the first impression. Must sound like a person showed up.
+    # Beat 2 — the first impression, and now the only place capabilities are ever
+    # named (board #799). She introduces herself and what she does in one breath,
+    # which is why the Beat 6 opener below is just a question.
+    #
+    # This costs about five and a half seconds and puts Beat 2 back near the ~8s
+    # budget it was trimmed under at #789. Measured and accepted deliberately: the
+    # frame has to live somewhere, and it reads as introduction here rather than as
+    # a menu at the moment she should be asking.
     (
         "",
         "intro",
-    ): "Hey — I'm Eura. I'm your stylist. Before we get into it, let me see what you're drawn to.",
+    ): (
+        "Hey — I'm Eura, your stylist. I can help you put outfits together, find new "
+        "pieces, or answer pretty much anything about style. Let me see what you're drawn to."
+    ),
     # Beat 3 — one reaction for every selection. Chips cross lanes constantly, so
     # a lane-matched set was firing its catch-all most of the time anyway.
     ("", "reaction"): "Okay, I can work with that.",
     # Beat 4 — the Pinterest ask. No location ask: that ships with weather coaching.
     ("", "pinterest_ask"): "Got Pinterest? Connect it — helps me get you faster.",
-    # Beat 6 — the last pre-recorded line. Three concrete things to say, so a
-    # user who arrived without a task is not left with nothing to answer.
+    # Beat 6 — the last pre-recorded line: a transition word and Q1 of the guided
+    # flow, nothing else. The readback already ends on a forward beat, so "So —" is
+    # the whole bridge this needs.
+    #
+    # COUPLED TO THE COACHING PROMPT. prompts/eura_coaching_system.py quotes this
+    # string verbatim as the thing the user has already heard; if the two drift she
+    # re-asks a question they just answered. A test compares them — see
+    # tests/test_taste_identity.py::test_the_recorded_clips_are_quoted_verbatim.
     (
         "",
         "session_opener",
-    ): "So — want to put an outfit together, find something new, or just pick my brain?",
+    ): "So — what do you usually throw on most days?",
     # Beat 5 — readbacks. Exhaustive: all 92 chip combinations resolve into these
     # seven. Filenames match readbackClipKeyFor()'s return values exactly.
     (
@@ -133,23 +174,38 @@ async def render_one(text: str, out_path: Path, force: bool, sem: asyncio.Semaph
         return False
 
     async with sem:
-        audio = await synthesize_speech(text)
+        audio = await synthesize_speech(text, description=DIRECTION)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(audio)
     logger.info(f"  WROTE {out_path.relative_to(_project_root)} ({len(audio):,} bytes, {len(text)} chars)")
     return True
 
 
-async def main(force: bool = False) -> int:
+async def main(force: bool = False, only: list[str] | None = None) -> int:
     sem = asyncio.Semaphore(MAX_CONCURRENCY)
     logger.info(f"Output: {AUDIO_ROOT}")
     if force:
         logger.info("--force: existing files will be overwritten")
 
+    # --only exists because re-rendering ONE line otherwise means --force, which
+    # re-rolls all eleven takes — and COPY.md's process is to render several takes
+    # per line and pick for energy, so a blanket re-roll silently replaces takes
+    # that were already chosen. Names are the filename stems ("intro",
+    # "clean_minimal"), not paths.
+    selected = LINES
+    if only:
+        wanted = set(only)
+        unknown = wanted - {k[1] for k in LINES}
+        if unknown:
+            logger.error(f"Unknown clip name(s): {', '.join(sorted(unknown))}")
+            return 1
+        selected = {k: v for k, v in LINES.items() if k[1] in wanted}
+        logger.info(f"--only: {', '.join(sorted(wanted))}")
+
     tasks = []
 
-    logger.info(f"Queuing {len(LINES)} onboarding clips...")
-    for (subdir, name), text in LINES.items():
+    logger.info(f"Queuing {len(selected)} onboarding clips...")
+    for (subdir, name), text in selected.items():
         out = AUDIO_ROOT / subdir / f"{name}.mp3" if subdir else AUDIO_ROOT / f"{name}.mp3"
         tasks.append(render_one(text, out, force, sem))
 
@@ -175,5 +231,11 @@ async def main(force: bool = False) -> int:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Pre-render onboarding beat audio with Hume Octave")
     parser.add_argument("--force", action="store_true", help="Overwrite existing MP3s")
+    parser.add_argument(
+        "--only",
+        nargs="+",
+        metavar="NAME",
+        help="Render only these clips, by filename stem (e.g. --only intro session_opener)",
+    )
     args = parser.parse_args()
-    sys.exit(asyncio.run(main(force=args.force)))
+    sys.exit(asyncio.run(main(force=args.force, only=args.only)))

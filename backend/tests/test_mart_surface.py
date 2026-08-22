@@ -470,6 +470,37 @@ def test_three_drops_produce_ONE_run_document_named_for_the_persona(tmp_path, mo
     assert "week 3" not in body  # the gesture did not manufacture a week
 
 
+def test_two_runs_in_the_same_second_get_different_ids():
+    """A run document overwrites in place by design, addressed by run_id. So if two runs
+    started inside one second shared an id, the second silently took over the first's
+    document and the reports merged — Problem 18's evidence loss in different clothes.
+
+    Forces the collision rather than hoping for it: freezes the clock so both calls land
+    on the identical second, which is what made test_reset_starts_a_new_run_document
+    flake in CI with `assert 'X' != 'X'` on two identical paths.
+    """
+    import datetime as real_datetime
+
+    import mart_mcp.server as server
+
+    frozen = real_datetime.datetime(2026, 8, 20, 20, 10, 57)
+
+    class _FrozenDatetime(real_datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return frozen
+
+    import unittest.mock as mock
+
+    with mock.patch.object(real_datetime, "datetime", _FrozenDatetime):
+        server._LAST_RUN_STAMP["stamp"] = ""
+        server._LAST_RUN_STAMP["n"] = 1
+        stamps = [server._run_stamp() for _ in range(4)]
+
+    assert stamps[0] == "20260820-201057", "the readable single-run case must not change"
+    assert len(set(stamps)) == 4, f"same-second runs collided: {stamps}"
+
+
 def test_reset_starts_a_new_run_document_instead_of_appending_to_the_old_one(tmp_path, monkeypatch):
     # _MART_RUNS is keyed like _MART_SESSIONS and must be cleared by the same reset. If it is
     # not, a fresh run's week 1 lands in the PREVIOUS run's document — the two runs silently

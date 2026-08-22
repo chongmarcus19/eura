@@ -41,18 +41,41 @@ _file_handler = RotatingFileHandler(_log_file, maxBytes=50 * 1024 * 1024, backup
 _file_handler.setFormatter(logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
 logging.getLogger().addHandler(_file_handler)
 
+# Strip credentials out of log records before anything writes them. The sidecar carries the
+# user's JWT as a query param, and uvicorn's access log writes the request line verbatim —
+# so every connect wrote a live token into Railway's logs and into the file handler above.
+# Installed here to cover this module's handlers, and AGAIN at startup because uvicorn
+# configures its own loggers after this import. See api/log_redaction.py.
+from api.log_redaction import install as _install_log_redaction
+
+_install_log_redaction()
+
 # Initialize Sentry (after logging so we can see the confirmation)
 import sentry_sdk
 
+# WHY THE ENVIRONMENT DEFAULT IS NOT "production". It was, and a laptop run with
+# backend/.env loaded therefore reported INTO the production Sentry project, LABELLED
+# production. On 2026-08-21 that paged a founder with "MISSING ANTHROPIC_API_KEY" and
+# "4 of 4 production env vars are missing" — from someone testing a new startup check
+# locally. Prod was fine the whole time; all four vars are set, and two of them are
+# fatal-if-absent, so the server could not have booted without them.
+#
+# An alert channel that cries wolf stops being read, and the one time it is real you
+# skim past it. So: default to development and let Railway state production
+# explicitly. The frontend has always done this (App.tsx derives it from __DEV__ and
+# sets enabled: !__DEV__) — this is the backend catching up, not a new idea.
+from api.sentry_env import resolve_sentry_environment
+
 _sentry_dsn = os.getenv("SENTRY_DSN", "")
+_sentry_env = resolve_sentry_environment()
 if _sentry_dsn:
     sentry_sdk.init(
         dsn=_sentry_dsn,
-        environment=os.getenv("SENTRY_ENVIRONMENT", "production"),
+        environment=_sentry_env,
         traces_sample_rate=float(os.getenv("SENTRY_TRACES_RATE", "0.2")),
         send_default_pii=False,
     )
-    logger.info("Sentry error monitoring enabled")
+    logger.info("Sentry error monitoring enabled (environment=%s)", _sentry_env)
 
 # Validate critical environment variables
 _jwt_secret = os.getenv("JWT_SECRET_KEY", "")
@@ -94,6 +117,8 @@ async def lifespan(app: FastAPI):
     Handles startup and shutdown events.
     """
     # Startup
+    # Again: uvicorn's access logger did not exist at import time.
+    _install_log_redaction()
     logger.info("Starting Mira Backend API...")
 
     # Validate critical config before anything else

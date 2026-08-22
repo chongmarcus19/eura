@@ -37,26 +37,41 @@ export function useBridgeTTS() {
     if (playerRef.current) return playerRef.current;
     if (audioUnavailableRef.current) return null;
 
-    let AudioPlayer: any;
-    let AudioModule: any;
+    // `createAudioPlayer` / `setAudioModeAsync`, NOT `AudioPlayer` / `AudioModule.setAudioMode`.
+    // expo-audio exports the AudioPlayer CLASS as a type only — at runtime it is undefined, so the
+    // old `new AudioPlayer(null)` read `.prototype` off undefined and every beat threw. The
+    // constructor actually lives on the native module (`AudioModule.AudioPlayer`); createAudioPlayer
+    // is the public wrapper that resolves the source and passes the full constructor arity.
+    let createAudioPlayer: any;
+    let setAudioModeAsync: any;
     try {
-      ({ AudioPlayer, AudioModule } = require("expo-audio"));
+      ({ createAudioPlayer, setAudioModeAsync } = require("expo-audio"));
     } catch (err) {
       audioUnavailableRef.current = true;
       console.warn(
         "[BridgeTTS] expo-audio native module unavailable — Eura will be silent. " +
-          "Run `npx expo prebuild --clean && npx expo run:ios` to install the pod.",
+          "Check that modules/audio's expo-module.config.json does not claim a class name " +
+          "that expo-audio also uses, then re-run pod install.",
         err,
       );
       return null;
     }
 
-    AudioModule.setAudioMode({
+    // An API mismatch must latch like a missing module, not throw once per beat.
+    if (typeof createAudioPlayer !== "function" || typeof setAudioModeAsync !== "function") {
+      audioUnavailableRef.current = true;
+      console.warn(
+        "[BridgeTTS] expo-audio present but its API is not what we expect — staying silent.",
+      );
+      return null;
+    }
+
+    await setAudioModeAsync({
       playsInSilentMode: true,
       shouldRouteThroughEarpiece: false,
     });
 
-    const player = new AudioPlayer(null);
+    const player = createAudioPlayer(null);
     playerRef.current = player;
 
     subscriptionRef.current = player.addListener("playbackStatusUpdate", (status: any) => {

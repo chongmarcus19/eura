@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -65,8 +66,8 @@ def _is_production() -> bool:
     return os.getenv("ENVIRONMENT", "").lower() == "production"
 
 
-def verify_clm_auth(request: Request) -> None:
-    """Verify Bearer token from Hume matches our CLM_API_KEY.
+def verify_clm_auth(request: Request, body: dict | None = None) -> None:
+    """Verify the caller presented our CLM_API_KEY, from the Bearer header or the body `model`.
 
     Fails CLOSED in production. The old behaviour was to skip the check entirely
     when CLM_API_KEY was unset, which is fine on a laptop and is a wide-open
@@ -74,18 +75,84 @@ def verify_clm_auth(request: Request) -> None:
     pipeline into something anyone who found the URL could drive, on our token
     budget. A missing key in production is a deployment fault, so it reads as one
     instead of quietly serving.
+
+    HOW HUME ACTUALLY AUTHENTICATES — measured on prod, after three wrong guesses:
+
+    Hume calls us with the OpenAI Python SDK (the `x-stainless-*` headers give it
+    away), so it ALWAYS sends `Authorization: Bearer <Hume's own key>` — a key we
+    do not know and cannot match. Separately, its config's Identifier field is
+    forwarded as the payload's `model`, and THAT is where our key arrives. Both are
+    present on every turn:
+
+        [CLM-AUTH] channel=header matched=False auth_header=yes
+                   model_present=True model_len=64
+
+    Hence ANY channel may carry it, not first-match-wins: an if/elif chain read the
+    header, failed against Hume's key, and never looked at `model`. That single
+    ordering bug is what kept Eura mute, not a missing channel.
+
+    Deployment: Railway CLM_API_KEY and Hume's **Identifier** field hold the same
+    value; the Model URL is plain `https://api.eura.style/chat/completions`.
+
+    Two channels were tried and are deliberately NOT here. A `?clm_key=` query param
+    is refused by Hume at save time AND is attacker-reachable (the app appends params
+    to Hume's socket URL and Hume forwards them, which is how `token` and `lat`/`lon`
+    arrive). A `/clm/<key>/` path prefix is accepted and displayed by Hume, then
+    dropped — it calls the origin. Neither is reinstated: an auth channel nothing
+    uses is surface, not flexibility.
+
+    The key still travels in a request body and so is captured by logs in a way it
+    would not be in a header we controlled. It is a rotatable shared service
+    credential, not a user secret.
     """
     if not CLM_API_KEY:
         if _is_production():
             logger.error("CLM_API_KEY is not set in production — refusing CLM traffic")
             raise HTTPException(status_code=503, detail="CLM auth is not configured")
         return  # No auth configured — dev only
+
+    # ANY channel may carry it — NOT first-match-wins. Hume calls us with the OpenAI
+    # Python SDK (the x-stainless-* headers give it away), which ALWAYS attaches
+    # `Authorization: Bearer <Hume's own key>`. An if/elif chain therefore read that
+    # header, failed the match, and never looked at `model` — where our key actually
+    # was. Measured on prod: `channel=header matched=False auth_header=yes
+    # model_present=True model_len=64`. The credential was arriving the whole time.
     auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing Bearer token")
-    token = auth_header.removeprefix("Bearer ").strip()
-    if token != CLM_API_KEY:
+    body_model = ""
+    if isinstance(body, dict):
+        raw_model = body.get("model")
+        body_model = raw_model.strip() if isinstance(raw_model, str) else ""
+
+    candidates: list[tuple[str, str]] = []
+    if auth_header.startswith("Bearer "):
+        candidates.append(("header", auth_header.removeprefix("Bearer ").strip()))
+    if body_model:
+        candidates.append(("body.model", body_model))
+
+    # Every candidate is compared, and compared the same way — compare_digest, not
+    # `!=`, because an early-exit compare against a shared secret leaks its prefix a
+    # byte at a time to anyone who can time us. Accepting any-of-N widens which
+    # channel may carry the key; it does not widen which key is accepted.
+    matched_channel = None
+    for name, value in candidates:
+        if value and secrets.compare_digest(value, CLM_API_KEY):
+            matched_channel = name
+            break
+
+    logger.info(
+        f"[CLM-AUTH] path={request.url.path} matched={matched_channel or 'none'} "
+        f"offered={[n for n, _ in candidates]} "
+        f"auth_header={'yes' if auth_header else 'no'} "
+        f"model_present={bool(body_model)} model_len={len(body_model)} "
+        f"query_keys={sorted(request.query_params.keys())} "
+        f"header_names={sorted(request.headers.keys())}"
+    )
+
+    if not candidates:
+        raise HTTPException(status_code=401, detail="Missing CLM credential")
+    if not matched_channel:
         raise HTTPException(status_code=401, detail="Invalid CLM token")
+    return
 
 
 # ---------------------------------------------------------------------------
@@ -597,6 +664,17 @@ _HUME_GREETING_PATTERNS = (
 )
 
 
+def _client_owns_opener(query_params) -> bool:
+    """Is the phone already speaking an opener of its own on this connect?
+
+    Affirmative-only on purpose. `first_session=0` is the phone saying NO, and
+    truthiness on a query-param string reads every non-empty value as yes — which
+    would silence a greeting the user was supposed to hear, on a path where the
+    only symptom is a session that opens with nothing.
+    """
+    return (query_params.get("first_session") or "").strip().lower() in {"1", "true"}
+
+
 def _is_hume_greeting_instruction(text: str) -> bool:
     """Is this Hume's own chat-start instruction, rather than something a human said?"""
     normalized = text.lower().strip().lstrip("\"'")
@@ -718,6 +796,7 @@ async def generate_live_response(
     custom_session_id: str | None,
     location: str | None = None,
     token: str | None = None,
+    client_owns_opener: bool = False,
 ):
     """Route through MiraController — real Eura coaching.
 
@@ -730,6 +809,11 @@ async def generate_live_response(
     used to resolve weather/season ambient context for the coaching rules.
     token is the user's JWT from the CLM query params (or None — the shipping
     app doesn't send one yet); see _resolve_turn_user_id.
+
+    client_owns_opener says the phone is already speaking an opener of its own
+    (the onboarding beats' session_opener.mp3) and we must not talk over it. It is
+    a client-asserted HINT, not a fact — it decides only whether we voice the
+    greeting turn, never anything that gates data.
     """
     # Latency clock. Starts the moment Hume hands us the turn and is read at three points below:
     # the controller returning, the first chunk hitting the wire, and [DONE]. The span up to the
@@ -754,6 +838,26 @@ async def generate_live_response(
     # "Speak your greeting to the user" on chat start — skip the full
     # classification pipeline (~1.5s) and return a greeting directly.
     if _is_hume_greeting_instruction(user_text):
+        # The phone is mid-onboarding and about to play its own opener. Say nothing —
+        # an empty stream is the whole point, and it is protocol-shaped: make_chunk("")
+        # emits `delta: {}`, which is already how every response on this path
+        # terminates. Since PR #628 the client also drops our audio during the beats,
+        # so a greeting spoken here would be inaudible rather than a collision — but
+        # inaudible still costs a turn, and "the client will mute us" is a guarantee
+        # living in the wrong process.
+        if client_owns_opener:
+            _t_first_chunk = time.monotonic()
+            yield make_chunk("", finish_reason="stop")
+            yield "data: [DONE]\n\n"
+            _log_turn_latency(
+                session_id=custom_session_id,
+                path="greeting_suppressed",
+                t_start=_t_start,
+                t_controller=None,
+                t_first_chunk=_t_first_chunk,
+                words=0,
+            )
+            return
         greeting = "Hey! What are we working on today?"
         words = greeting.split(" ")
         _t_first_chunk = time.monotonic()
@@ -1042,19 +1146,56 @@ async def chat_completions(request: Request):
     Routes through MiraController (live coaching) or echo-bot based on
     the CLM_MODE env var. Default is "live".
     """
-    verify_clm_auth(request)
-    body = await request.json()
+    # Parsed BEFORE auth because one candidate credential (Hume's Identifier, which
+    # arrives as `model`) lives in the body. Malformed JSON from an unauthenticated
+    # caller is answered 401, not 400 — an unauthenticated caller learns nothing.
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    verify_clm_auth(request, body=body if isinstance(body, dict) else None)
     if not isinstance(body, dict) or not isinstance(body.get("messages"), list):
         raise HTTPException(status_code=400, detail="Invalid CLM payload: expected {messages: [...]}")
     messages = body.get("messages", [])
-    custom_session_id = request.query_params.get("custom_session_id")
+
+    # custom_session_id arrives in the BODY, not the query string. Hume owns this field —
+    # the app sends it up on chat_metadata (#625) and Hume forwards it into the CLM payload.
+    # Reading only the query param meant it was ALWAYS None on a real Hume turn: the measured
+    # request carried `query_keys=[]`, so _resolve_turn_user_id never got the one key the
+    # sidecar registers under, fell through to the guarded borrow, and every voice turn ran as
+    # the shared `test-user` fallback — no closet, no taste identity, memory writes merged.
+    # That is precisely the failure #625 set out to prevent, and it was inert in prod because
+    # the id was being read from the wrong place.
+    #
+    # Query param still wins when present: it is how the sandbox and local repro drive this
+    # endpoint, and a caller that states the session explicitly should not be second-guessed.
+    body_session_id = body.get("custom_session_id")
+    body_session_id = body_session_id.strip() if isinstance(body_session_id, str) else None
+    query_session_id = request.query_params.get("custom_session_id")
+    custom_session_id = query_session_id or body_session_id or None
+    session_id_source = "query" if query_session_id else ("body" if body_session_id else "absent")
+
     # Frontend (useEuraLocation) appends lat / lon on the CLM URL. Parsed once here,
     # threaded into the ambient-context resolve. Absent/malformed -> None (weather no-op).
+    # NB unverified whether Hume forwards these at all — the one measured turn had no query
+    # params, but the app had no location fix to send either, so that is not evidence. If
+    # weather is dead on voice, this is the first place to look.
     location = parse_location(request.query_params)
     # The user's own JWT, appended to the CLM URL by the phone the same way lat/lon
     # are (#354). Authoritative identity for the turn (SEC-1); absent on the shipping
     # app today, so every downstream consumer must tolerate None. Never logged.
     token = request.query_params.get("token")
+    # The onboarding beats own the audio channel until their overlay unmounts, and the
+    # last thing they play is session_opener.mp3 — a real opener, in Eura's voice, with
+    # words of its own. Hume still fires its greeting instruction on that connect
+    # (the beats pre-connect at Beat 5), so without this the user gets two openers.
+    # useHumeEVI appends first_session=1 on exactly that connect, off BEATS_PENDING.
+    #
+    # A HINT, NOT A FACT: client-asserted, and a reinstall resets the flag. It decides
+    # nothing but whether we speak this one turn. The backend stays the authority on
+    # whether it is genuinely someone's first session (see is_first_session on the
+    # coaching context, which counts distilled sessions).
+    client_owns_opener = _client_owns_opener(request.query_params)
 
     # 2026-05-26: Log the RAW pre-fallback query param, clearly labeled. The
     # resolved session_id is logged separately in generate_live_response.
@@ -1062,7 +1203,7 @@ async def chat_completions(request: Request):
     # the propagated session was None when it was just the unset query param.
     logger.info(
         f"CLM request [{CLM_MODE}] — raw custom_session_id={custom_session_id} "
-        f"(pre-fallback), messages: {len(messages)}"
+        f"(pre-fallback, source={session_id_source}), messages: {len(messages)}"
     )
     if messages:
         last = messages[-1]
@@ -1071,7 +1212,13 @@ async def chat_completions(request: Request):
     if CLM_MODE == "echo":
         generator = generate_echo_response(messages, custom_session_id)
     else:
-        generator = generate_live_response(messages, custom_session_id, location=location, token=token)
+        generator = generate_live_response(
+            messages,
+            custom_session_id,
+            location=location,
+            token=token,
+            client_owns_opener=client_owns_opener,
+        )
     return StreamingResponse(generator, media_type="text/event-stream")
 
 

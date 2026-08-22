@@ -98,7 +98,14 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     setBeat(6);
     setCompleted(true);
     try {
-      await AsyncStorage.multiSet([[BEATS_COMPLETED_KEY, "true"]]);
+      // GREETING_SEEN rides along because sitting through the beats IS meeting her.
+      // Without it, LiveScreen's first-run welcome card ("Hi, I'm Eura / Tap the orb
+      // to start") pops the instant this overlay unmounts — over a live session, on
+      // top of the question she just asked.
+      await AsyncStorage.multiSet([
+        [BEATS_COMPLETED_KEY, "true"],
+        [ONBOARDING_KEYS.GREETING_SEEN, "true"],
+      ]);
       await AsyncStorage.removeItem(ONBOARDING_KEYS.BEATS_PENDING);
     } catch (err) {
       // A lost flag means the beats replay once on next launch — annoying, not broken.

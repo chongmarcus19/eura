@@ -160,7 +160,7 @@ def test_verdict_active_is_last_in_the_conditional_order():
     those; last position also clears every other conditional."""
     keys = list(ecs._CONDITIONAL_SECTIONS.keys())
     assert keys[-1] == "verdict_active", f"verdict_active is not last: {keys[-1]!r}"
-    assert keys[-2] == "consultation_opener"
+    assert keys[-2] == "first_session"
     # The fourteen the behavior register records are untouched, taste_identity still second-to-last
     # among them.
     assert keys[-3] == "taste_identity"

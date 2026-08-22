@@ -10,25 +10,38 @@ Render 3–5 takes per line and pick for energy. Filenames are snake_case. Regis
 each in `src/assets/euraAudio.ts` as it lands — a `require()` to a missing file is
 a bundler error, so a clip cannot be referenced before it exists.
 
-**11 clips total — RENDERED** (board #781), 868 KB, registered in
-`src/assets/euraAudio.ts`. Measured durations below.
+**11 clips total — RENDERED** (board #781; intro + opener re-rendered at #789),
+registered in `src/assets/euraAudio.ts`. Measured durations below.
 
-A single user hears **26.0s** of Eura across the flow: intro 10.3s + reaction
-2.0s + Pinterest ask 3.6s + one readback (3.7–5.4s) + opener 5.5s.
+A single user hears **22.3–24.0s** of Eura across the flow: intro 9.3s + reaction
+2.0s + Pinterest ask 3.6s + one readback (3.7–5.4s) + opener 3.7s.
 
-⚠️ **The intro is 10.3s against the spec's ~8s Beat 2 budget.** Every other clip
-is inside its beat's budget. That overage plus the 5.5s opener puts time-to-first-
-live-exchange at roughly 45.8s against the ≤45s success criterion — i.e. it misses
-by about a second, entirely on this one line. Trimming the intro is the cheapest
-fix; see "Beat 2" below.
+**Time-to-first-live-exchange lands around 43.0s against the ≤45s criterion.**
+The weight moved rather than grew: #799 put the capability frame in the intro and
+cut the opener down to its question, so Beat 2 went 4.2s → 9.3s and Beat 6 went
+8.5s → 3.7s. Net across the two is roughly a wash against what preceded it.
+
+⚠️ **Beat 2 is over its ~8s budget again, knowingly.** The capability frame costs
+about five and a half seconds and is not compressible by re-rolling — 9.3s is the
+line's length, not a slow take. It was trimmed under that budget at #789 for a real
+reason (nothing has happened yet and the user cannot act) and the frame was moved
+back onto it at #799 for a different real reason (she should introduce herself and
+what she does in one breath, not hand out a menu at the moment she should be
+asking). Accepted with the number visible. If it has to come down, the frame gets
+shorter — the take pool does not.
+
+⚠️ **The pick now decides the criterion.** Everything outside these two clips is
+~30s, so intro + opener has to land under ~15s. The shipped pair is 13.0s. Longer
+takes of both would have totalled 15.1s and missed. Re-measure the pair, not each
+clip alone, after any re-record.
 
 | # | File | Beat | Rendered |
 |---|---|---|---|
-| 1 | `intro.mp3` | 2 | 10.3s |
+| 1 | `intro.mp3` | 2 | 9.3s |
 | 1 | `reaction.mp3` | 3 | 2.0s |
 | 1 | `pinterest_ask.mp3` | 4 | 3.6s |
 | 7 | `readbacks/*.mp3` | 5 | 3.7–5.4s |
-| 1 | `session_opener.mp3` | 6 | 5.5s |
+| 1 | `session_opener.mp3` | 6 | 3.7s |
 
 ## Standing constraints
 
@@ -36,6 +49,14 @@ fix; see "Beat 2" below.
   demonstrates by doing. If capabilities surface it is through UI affordance, not
   her explaining herself. Note this governs the intro clip *and* any line added
   later.
+  - **One scoped exception, deliberate: the Beat 2 intro.** She names what she does
+    in the same breath as introducing herself, once. Added at #788 on the Beat 6
+    opener and moved here at #799 — it reads as introduction next to her name, and
+    as a menu next to a question. This is not a licence to relax the constraint
+    anywhere else: the first-session coaching prompt
+    (`prompts/eura_coaching_system.py`, `first_session` section) is explicitly told
+    that the introduction was the only time capabilities are ever named and that it
+    must never repeat or elaborate on it.
 - **No "I'm an AI" disclosure.** Credibility comes from the first real answer in
   Beat 6, not from claims here.
 - Warm syntax, competent framing. "I'm your stylist" — not "I help with fashion",
@@ -47,16 +68,18 @@ fix; see "Beat 2" below.
 
 | File | Line |
 |---|---|
-| `intro.mp3` | "Hey — I'm Eura. I'm your stylist. Before we get into it, let me see what you're drawn to." |
+| `intro.mp3` | "Hey — I'm Eura, your stylist. I can help you put outfits together, find new pieces, or answer pretty much anything about style. Let me see what you're drawn to." |
 
 The first impression. It needs to sound like a person showed up, not like an app
-loaded.
+loaded — and since #799 it is also where she says what she does, in the same breath
+as her name.
 
-**Rendered at 10.3s against a ~8s budget** — the only clip over. It is also the
-one clip where length is least forgivable: nothing has happened yet and the user
-cannot act. If we want the ≤45s criterion, cut this line, e.g. "Hey — I'm Eura,
-your stylist. Let me see what you're drawn to." Re-render and re-measure before
-assuming a rewrite lands under budget.
+**9.3s** (take 5 of five). See the Beat 2 budget note above: this is knowingly over
+the ~8s guideline, and the frame is what costs it.
+
+**The coaching prompt quotes this line verbatim** as one of the two things the user
+has already heard, so it never gets re-said in the live session. Re-record it and
+the prompt changes in the same commit — a test enforces it.
 
 ## Beat 3 — reaction
 
@@ -109,14 +132,25 @@ prefers `none` over a confident bad match.
 
 | File | Line |
 |---|---|
-| `session_opener.mp3` | "So — want to put an outfit together, find something new, or just pick my brain?" |
+| `session_opener.mp3` | "So — what do you usually throw on most days?" |
 
-Final (#779), superseding both the original spec line and the #775 revision.
+A transition word and **Q1 of the guided first-session flow**. Nothing else.
 
-Three paths, each landing on a surface with real payoff: outfit building (returns
-directions with images), commerce (returns product cards), and fashion questions
-(demonstrates the knowledge layer). The original assumed the user arrives with a
-task; this version gives an empty-handed user three concrete things to say.
+Three versions deep: #779 offered a three-way fork ("want to put an outfit
+together, find something new, or just pick my brain?"), #788 replaced the fork with
+a capability frame plus the question, and #799 moved the frame to the intro and left
+this as the question alone. Each step removed something the user had to decide about
+before they could answer.
+
+The readback immediately before it already ends on a forward beat ("let's put that
+to work"), so "So —" is the entire bridge this needs — without it the seam sounded
+like two recordings spliced together.
+
+**3.7s** (take 4 of five), down from 8.5s. The coaching model picks up from the
+user's answer: it is told never to re-ask this and never to repeat the capability
+sentence from the intro. **Re-record this line and the prompt block changes in the
+same commit** — it quotes this string verbatim, and a test fails the build if the
+two drift.
 
 This is the last pre-recorded line. Everything after it is live.
 

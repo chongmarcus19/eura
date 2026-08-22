@@ -56,6 +56,18 @@ export function OnboardingBeats({
           </View>
         )}
 
+        {/* Beats 3 and 4 are the two beats the user DOES something on, and they were
+            the two with no orb — the clips played over a form and a Pinterest button,
+            which reads as an app making noise rather than a person talking. Rendered
+            here in the shell rather than inside StyleStep / PinterestStep: both own
+            their own scrolling layout, and neither should have to know it is being
+            hosted by the beats. Small size — she is presiding, not performing. */}
+        {(beat === 3 || beat === 4) && (
+          <View className="items-center pt-2 pb-3">
+            <MiraOrb state={isSpeaking ? "listening" : "idle"} size="sm" />
+          </View>
+        )}
+
         {beat === 3 && (
           <StyleStep
             gender={gender}

@@ -40,6 +40,7 @@ async def synthesize_speech(
     text: str,
     voice_id: str = EURA_VOICE_ID,
     audio_format: str = "mp3",
+    description: str | None = None,
 ) -> bytes:
     """
     Synthesize speech via Hume Octave TTS.
@@ -48,6 +49,11 @@ async def synthesize_speech(
         text: What to say. Max ~2000 chars.
         voice_id: Hume voice ID. Defaults to Eura's voice.
         audio_format: "mp3" (default) or "wav" or "pcm".
+        description: Acting instructions for THIS utterance — how to say it, not who
+            is saying it. Alongside a voice id Octave reads this as direction, so the
+            timbre stays Eura and only the delivery moves. Optional and unset by
+            default: runtime callers (bridge TTS) get exactly the behaviour they had
+            before, and only deliberate pre-renders opt in.
 
     Returns:
         Raw audio bytes (MP3 by default).
@@ -65,13 +71,14 @@ async def synthesize_speech(
     if len(clean) > MAX_TEXT_LENGTH:
         raise ValueError(f"text too long: {len(clean)} chars (max {MAX_TEXT_LENGTH})")
 
+    utterance: dict = {
+        "text": clean,
+        "voice": {"id": voice_id, "provider": "HUME_AI"},
+    }
+    if description:
+        utterance["description"] = description.strip()
     payload = {
-        "utterances": [
-            {
-                "text": clean,
-                "voice": {"id": voice_id, "provider": "HUME_AI"},
-            }
-        ],
+        "utterances": [utterance],
         "format": {"type": audio_format},
     }
 

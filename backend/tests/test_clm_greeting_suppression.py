@@ -1,0 +1,149 @@
+"""The beats own the speaker until their overlay unmounts.
+
+Beat 5 pre-connects Hume, so Hume fires its greeting instruction while the phone
+is still mid-onboarding and about to play `session_opener.mp3` — a real opener,
+in Eura's voice, with words of its own. Two openers, different words, same job.
+
+`useHumeEVI` marks that one connect with `first_session=1` (off BEATS_PENDING) and
+the CLM stays quiet for it. What these tests pin down is the shape of "quiet": a
+stream that still terminates, that never reaches the controller, and that is scoped
+to the greeting turn alone — the moment the user actually speaks, the pipeline runs
+normally even though the same flag is still on the URL.
+
+Offline: no controller, no DB, no network.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from api.routes import hume
+
+GREETING_INSTRUCTION = "Speak your greeting to the user"
+
+
+async def _drain(gen) -> str:
+    return "".join([chunk async for chunk in gen])
+
+
+def _spoken(raw: str) -> str:
+    """The words that reach TTS, reassembled from the SSE frames."""
+    out = []
+    for line in raw.splitlines():
+        if not line.startswith("data: ") or line == "data: [DONE]":
+            continue
+        delta = json.loads(line[len("data: ") :])["choices"][0].get("delta", {})
+        out.append(delta.get("content", ""))
+    return "".join(out)
+
+
+@pytest.fixture(autouse=True)
+def stub_identity(monkeypatch):
+    monkeypatch.setattr(hume, "_resolve_turn_user_id", lambda token, sid: "user-under-test")
+
+
+@pytest.mark.asyncio
+async def test_the_hinted_greeting_turn_says_nothing():
+    raw = await _drain(
+        hume.generate_live_response(
+            [{"role": "user", "content": GREETING_INSTRUCTION}],
+            "sess-onboarding",
+            client_owns_opener=True,
+        )
+    )
+    assert _spoken(raw) == "", "the phone is already speaking an opener — this turn must be silent"
+
+
+@pytest.mark.asyncio
+async def test_a_silent_turn_still_terminates():
+    """An SSE stream that ends without [DONE] hangs Hume. Silence is a finished
+    response, not an abandoned one — which is why it rides the same terminator
+    (`make_chunk("")` -> `delta: {}`) every response on this path already uses."""
+    raw = await _drain(
+        hume.generate_live_response(
+            [{"role": "user", "content": GREETING_INSTRUCTION}],
+            "sess-onboarding",
+            client_owns_opener=True,
+        )
+    )
+    assert raw.rstrip().endswith("data: [DONE]")
+    assert '"finish_reason": "stop"' in raw
+
+
+@pytest.mark.asyncio
+async def test_without_the_hint_the_greeting_is_unchanged():
+    """Every connect that is not mid-onboarding — including a genuine first session
+    that came in after an app restart — still gets the generic line. The hint is
+    client-asserted, so its ABSENCE must never be read as a signal."""
+    raw = await _drain(hume.generate_live_response([{"role": "user", "content": GREETING_INSTRUCTION}], "sess-normal"))
+    assert _spoken(raw) == "Hey! What are we working on today?"
+
+
+@pytest.mark.asyncio
+async def test_suppression_is_scoped_to_the_greeting_turn(monkeypatch):
+    """The flag stays on the socket URL for the whole connection, so a first-turn-only
+    reading of it would mute the user's first real exchange — the one the beats spent
+    45 seconds setting up."""
+    monkeypatch.setattr(hume, "_controllers", {})
+    built = []
+    assert hasattr(hume, "_get_or_create_controller")
+    monkeypatch.setattr(
+        hume,
+        "_get_or_create_controller",
+        lambda *a, **k: built.append(a) or (_ for _ in ()).throw(RuntimeError("stop here")),
+    )
+
+    with pytest.raises(RuntimeError):
+        await _drain(
+            hume.generate_live_response(
+                [{"role": "user", "content": "jeans and a hoodie mostly"}],
+                "sess-onboarding",
+                client_owns_opener=True,
+            )
+        )
+
+    assert built, "a real utterance must run the full pipeline even while the hint is set"
+
+
+@pytest.mark.asyncio
+async def test_the_suppressed_turn_is_logged_as_its_own_path(caplog):
+    """`path=greeting` is the session-start latency number. A suppressed turn logged
+    under the same name would quietly drag that average toward zero and make the
+    opener look faster than any user ever experienced it."""
+    with caplog.at_level("INFO"):
+        await _drain(
+            hume.generate_live_response(
+                [{"role": "user", "content": GREETING_INSTRUCTION}],
+                "sess-onboarding",
+                client_owns_opener=True,
+            )
+        )
+    paths = [r.message for r in caplog.records if "greeting_suppressed" in r.message]
+    assert paths, "the suppressed turn left no latency line to distinguish it from a spoken one"
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("1", True),
+        ("true", True),
+        ("TRUE", True),
+        ("0", False),
+        ("false", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_only_an_affirmative_param_suppresses(raw, expected):
+    """`first_session=0` is the phone saying NO. Truthiness on a query-param string
+    reads every non-empty value as yes, which would silence a greeting the user was
+    supposed to hear — and the only symptom is a session that opens with nothing."""
+    params = {} if raw is None else {"first_session": raw}
+    assert hume._client_owns_opener(params) is expected

@@ -22,6 +22,7 @@ import json
 import logging
 import re
 import sys
+import threading
 import uuid
 from pathlib import Path
 from typing import Any
@@ -1933,11 +1934,38 @@ def _unique_path(directory: Path, stem: str, suffix: str = ".html") -> Path:
     return path
 
 
+_RUN_STAMP_GUARD = threading.Lock()
+_LAST_RUN_STAMP: dict[str, Any] = {"stamp": "", "n": 1}
+
+
 def _run_stamp() -> str:
-    """A stable id for one run's document, fixed when the run starts."""
+    """A stable id for one run's document, fixed when the run starts, and UNIQUE.
+
+    Second resolution alone is not unique. Two runs started inside the same second got
+    the same id, and since a run document overwrites in place by design (see the write
+    below — that is deliberate, week 2 rewrites week 1's file), the second run silently
+    took over the first run's document and the two merged into one unreadable report.
+    That is Problem 18's evidence loss wearing different clothes, and the same collision
+    made test_reset_starts_a_new_run_document flaky in CI with the surreal
+
+        assert '…run_dev_20260820-201057.html' != '…run_dev_20260820-201057.html'
+
+    NOT routed through _unique_path: that checks the filesystem, and a run document is
+    SUPPOSED to already exist on week 2. Uniqueness has to come from the id, not the path.
+
+    The suffix only appears on an actual collision, so the readable single-run case is
+    unchanged.
+    """
     import datetime
 
-    return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    base = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    with _RUN_STAMP_GUARD:
+        if base == _LAST_RUN_STAMP["stamp"]:
+            _LAST_RUN_STAMP["n"] += 1
+            return f"{base}-{_LAST_RUN_STAMP['n']}"
+        _LAST_RUN_STAMP["stamp"] = base
+        _LAST_RUN_STAMP["n"] = 1
+    return base
 
 
 def _write_blend_report(results: list[dict[str, Any]], name: str) -> str:
