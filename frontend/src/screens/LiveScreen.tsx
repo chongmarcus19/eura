@@ -378,23 +378,12 @@ export function LiveScreen() {
   // --- Effects ---
   useEffect(() => {
     setActiveScreen("Live");
-    // Gated on STORAGE, not on the nav param. `liveParams.onboardingBeats` does not
-    // arrive through the nested tab navigator (see the beats-eligibility effect above,
-    // and the comment there) — so this guard was always open, showGreeting was set even
-    // mid-onboarding, and `!areBeatsActive` merely deferred the card to the moment the
-    // overlay unmounted. Reading BEATS_PENDING is the same source the beats themselves
-    // gate on, so the two can no longer disagree about whether onboarding is running.
-    (async () => {
-      try {
-        const [seen, pending] = await AsyncStorage.multiGet([
-          ONBOARDING_KEYS.GREETING_SEEN,
-          ONBOARDING_KEYS.BEATS_PENDING,
-        ]);
-        if (!seen[1] && pending[1] !== "true") setShowGreeting(true);
-      } catch (error) {
-        console.error("Error loading greeting status:", error);
-      }
-    })();
+    // The "Hi, I'm Eura" welcome card is retired (was resurfacing on every login because
+    // logout() wipes ONBOARDING_KEYS.GREETING_SEEN via clearOnboardingState() and nothing
+    // ever restored it for a returning user — see AuthContext.syncOnboardingFromServer,
+    // which only reconciles the COMPLETED flag). Rather than patch that persistence gap,
+    // the card itself is cut: showGreeting is intentionally never set to true.
+    //
     // Camera permission is deliberately NOT requested here. Eura is voice-first and blind by
     // default — a user who never grants the camera should still get the whole coaching product.
     // We ask at the moment she's actually invited to look (handleOpenCamera).
