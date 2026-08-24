@@ -512,58 +512,15 @@ def _drop_wrong_gender(rows: list[dict], gender: str) -> list[dict]:
     return kept
 
 
-# Attributes a product either HAS or does not. `MATERIAL_MODIFIERS` and `COLOR_WORDS` cover
-# most of it; these are the functional claims that vocabulary has no reason to carry.
-# Tone words. Not in COLOR_WORDS — those are hues — but they have real opposites, and in a
-# PICTURE a light-wash jean shown for "dark jeans" contradicts at a glance exactly the way a
-# lightweight parka does for "insulated". Colour is the most visible error a card can make.
-_TONE_MODIFIERS: frozenset[str] = frozenset({"dark", "light", "pale", "bright", "deep"})
-
-_FUNCTIONAL_MODIFIERS: frozenset[str] = frozenset(
-    {
-        "insulated",
-        "waterproof",
-        "water-resistant",
-        "merino",
-        "thermal",
-        "technical",
-        "lined",
-        "padded",
-        "down",
-        "windproof",
-        "shearling",
-        "breathable",
-        "packable",
-    }
+# `_TONE_MODIFIERS`, `_FUNCTIONAL_MODIFIERS` and `constraint_modifiers` MOVED to
+# services/mart/garment_vocab.py so the conversational shop path can enforce the same
+# contradicts-vs-under-specifies rule this module invented. Re-imported here under their original
+# names so every call site and test in this file is unchanged.
+from services.mart.garment_vocab import (  # noqa: E402,F401 — re-exported for callers/tests
+    _FUNCTIONAL_MODIFIERS,
+    _TONE_MODIFIERS,
+    constraint_modifiers,
 )
-
-
-def constraint_modifiers(mods: list[str]) -> list[str]:
-    """The modifiers a product can CONTRADICT, as opposed to merely under-specify.
-
-    This distinction is the whole difference between two failures. "insulated parka" answered with
-    a LIGHTWEIGHT parka is wrong — insulation is a property the product does or does not have, and
-    the card argues against the advice. "chunky sneaker" answered with an ordinary sneaker is
-    merely less specific; it still shows a sneaker, which is what the user needed to see.
-
-    So colour, material and function must match before a fallback row is accepted, and silhouette
-    words (chunky, oversized, relaxed, boxy, wide-leg, fitted) must not be required to. Requiring
-    them was measured dropping "chunky sneaker" entirely — a real recommendation, carded as
-    nothing, because no product title in the index contains the word "chunky".
-    """
-    from services.mart.garment_vocab import COLOR_WORDS, GARMENT_NOUNS, MATERIAL_MODIFIERS
-
-    return [
-        m
-        for m in mods
-        if m in COLOR_WORDS
-        or m in MATERIAL_MODIFIERS
-        or m in _FUNCTIONAL_MODIFIERS
-        or m in _TONE_MODIFIERS
-        # A garment word among the modifiers is a SUBTYPE the fold dropped (see `_search_tokens`).
-        # "cargos" answered with a pleated trouser contradicts; it does not under-specify.
-        or m in GARMENT_NOUNS
-    ]
 
 
 def _best_row(rows: list[dict], phrase: str, ctx: Any = None) -> dict | None:
@@ -852,19 +809,17 @@ def _search_tokens(phrase: str) -> list[str]:
     either is or is not. A pleated trouser shown for "cargos" contradicts rather than
     under-specifies.
     """
-    from services.mart.garment_vocab import GARMENT_NOUNS, canonical_garment
+    from services.mart.garment_vocab import subtype_token
 
     tokens = [t.lower() for t in _WORD_RE.findall(phrase)]
-    head = tokens[-1] if tokens else ""
     mods = tokens[:-1]
-    category = canonical_garment(phrase) or ""
-    # Folded away: neither string contains the other ("cargo" vs "pant"). Plural/singular folds
-    # ("chinos" -> "chino") share a stem and carry no extra meaning.
-    if head and category and category not in head and head not in category:
-        # SINGULAR, because the token goes into a LIKE against product titles and the index says
-        # "CARGO PANT" while she says "cargos". `%cargos%` matches nothing.
-        singular = head[:-1] if head.endswith("s") and head[:-1] in GARMENT_NOUNS else head
-        mods.append(singular)
+    # The head noun comes back ONLY when the family fold lost meaning ("cargos" -> `pant`, so
+    # "cargo" is the whole difference); '' when the fold was lossless. The logic moved to
+    # `garment_vocab.subtype_token` so the shop path can reuse the same rule — see its docstring
+    # for why it returns the SINGULAR.
+    subtype = subtype_token(phrase)
+    if subtype:
+        mods.append(subtype)
     return mods
 
 
