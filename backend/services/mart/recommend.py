@@ -676,17 +676,37 @@ def _named_query_brands(query: str) -> list[str]:
     # TRAILS the garment and is followed by nothing ("a hoodie for Coachella", "something for
     # Thanksgiving") or by a verb ("a jacket like Ronnie wears").
     tokens = re.findall(r"[\w&.'\u2019\u00c0-\u024f\-]+", query or "")
-    for i, tok in enumerate(tokens):
-        low = tok.lower()
-        if low in stop or not tok[:1].isupper():
+
+    def _is_garment_tok(t: str) -> bool:
+        return t in GARMENT_NOUNS or (t.endswith("s") and t[:-1] in GARMENT_NOUNS)
+
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.lower() in stop or not tok[:1].isupper():
+            i += 1
             continue
-        following = [t.lower() for t in tokens[i + 1 : i + 4]]
-        if any(
-            t in GARMENT_NOUNS or (t.endswith("s") and t[:-1] in GARMENT_NOUNS) or t in MATERIAL_MODIFIERS
-            for t in following
-        ):
-            terms.append(tok)
+        # THE WHOLE NAME, NOT ITS LAST WORD. Greedily extend over adjacent capitalised tokens and
+        # `&` joiners. Taking a single token made "Anderson & Sheppard chore coat" resolve to
+        # `Sheppard` — which is both a worse matcher and, since this string is spoken back verbatim
+        # in the unreachable line, Eura telling the user she cannot get them "Sheppard". A wrong
+        # brand name said out loud is worse than the miss it is reporting.
+        j = i
+        span = [tok]
+        while j + 1 < len(tokens) and (tokens[j + 1] == "&" or tokens[j + 1][:1].isupper()):
+            nxt = tokens[j + 1]
+            if nxt.lower() in stop or _is_garment_tok(nxt.lower()):
+                break
+            # A bare "&" only extends the span when a capitalised token follows it.
+            if nxt == "&" and not (j + 2 < len(tokens) and tokens[j + 2][:1].isupper()):
+                break
+            span.append(nxt)
+            j += 1
+        following = [t.lower() for t in tokens[j + 1 : j + 4]]
+        if any(_is_garment_tok(t) or t in MATERIAL_MODIFIERS for t in following):
+            terms.append(" ".join(span))
             break
+        i = j + 1
     return list(dict.fromkeys(terms))
 
 
@@ -1046,6 +1066,18 @@ async def recommend_products(
     _verify = _named_query_brands(query)
     if _verify:
         _on_brand = [p for p in products if _brand_match(p, _verify)]
+        if not _on_brand and products:
+            # RELAX BEFORE DECLARING A MISS. The span we captured can carry more than the brand —
+            # "Zegna Oasi cashmere hoodie" names a Zegna product LINE, and requiring "Zegna Oasi"
+            # in the title would call a shelf full of Zegna unreachable. Retry on the individual
+            # words of each span (four characters or more, so initials and "&" cannot match half
+            # the catalogue) before concluding anything. A false unreachable kills a working
+            # commerce turn, so the relaxation only ever runs in the direction of keeping products.
+            _loose = [w for term in _verify for w in re.split(r"[\s&]+", term) if len(w) >= 4]
+            if _loose:
+                _on_brand = [p for p in products if _brand_match(p, _loose)]
+                if _on_brand:
+                    logger.info("[SHOP] brand_match_relaxed from=%s to=%s", _verify, _loose)
         if _on_brand:
             if len(_on_brand) < len(products):
                 logger.info("[SHOP] brand_filter brands=%s kept=%d of %d", _verify, len(_on_brand), len(products))
