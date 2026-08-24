@@ -627,6 +627,56 @@ _BRAND_POSITION_RES: tuple[re.Pattern[str], ...] = (
 )
 
 
+# Capitalised words that are never a brand. Measured against a 41-utterance corpus of realistic
+# shop asks that name no brand: without this the detector fired on 15% of them, and under the
+# zero-cards rule each hit converts a working commerce turn into "I can't reach that brand" for a
+# brand nobody named.
+#
+# Two classes, and both are English facts rather than fashion ones:
+#   * "I" is capitalised in English, so "I need a belt" resolved to the brand `I` — and that string
+#     is spoken back verbatim: "I can't get you I right now."
+#   * A DEMONYM in front of a garment describes a style, not a maker. "some Japanese denim" and
+#     "a French workwear jacket" are the two that surfaced; the rest are here so the next one does
+#     not have to be found in prod.
+_NOT_A_BRAND: frozenset[str] = frozenset(
+    {
+        "i",
+        "japanese",
+        "french",
+        "italian",
+        "british",
+        "english",
+        "american",
+        "scandinavian",
+        "swedish",
+        "danish",
+        "norwegian",
+        "german",
+        "spanish",
+        "portuguese",
+        "korean",
+        "chinese",
+        "swiss",
+        "belgian",
+        "dutch",
+        "irish",
+        "scottish",
+        "canadian",
+        "australian",
+        "peruvian",
+        "turkish",
+        "mongolian",
+        "egyptian",
+        "vintage",
+        "classic",
+        "modern",
+        "casual",
+        "formal",
+        "smart",
+    }
+)
+
+
 def _fold(text: str) -> str:
     """Accent- and case-folded, for brand comparison.
 
@@ -661,11 +711,11 @@ def _named_query_brands(query: str) -> list[str]:
 
     from services.mart.garment_vocab import COLOR_WORDS, GARMENT_NOUNS, MATERIAL_MODIFIERS
 
-    stop = set(GARMENT_NOUNS) | set(COLOR_WORDS) | set(MATERIAL_MODIFIERS)
+    stop = set(GARMENT_NOUNS) | set(COLOR_WORDS) | set(MATERIAL_MODIFIERS) | _NOT_A_BRAND
     for pattern in _BRAND_POSITION_RES:
         for m in pattern.finditer(query or ""):
             span = m.group(1).strip()
-            if span and not all(w.lower() in stop for w in span.split()):
+            if span and len(span) > 1 and not all(w.lower() in stop for w in span.split()):
                 terms.append(span)
     if terms:
         return list(dict.fromkeys(terms))
@@ -683,7 +733,9 @@ def _named_query_brands(query: str) -> list[str]:
     i = 0
     while i < len(tokens):
         tok = tokens[i]
-        if tok.lower() in stop or not tok[:1].isupper():
+        # A single character is never a brand — and "I" is the one that matters, since English
+        # capitalises it and it sits in front of half of all shop utterances.
+        if len(tok) < 2 or tok.lower() in stop or not tok[:1].isupper():
             i += 1
             continue
         # THE WHOLE NAME, NOT ITS LAST WORD. Greedily extend over adjacent capitalised tokens and
