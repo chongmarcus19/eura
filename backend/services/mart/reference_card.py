@@ -216,7 +216,31 @@ _TOO_GENERIC: frozenset[str] = frozenset({"top", "tops", "bottom", "bottoms", "p
 
 _NOT_A_GARMENT_BEFORE: dict[str, frozenset[str]] = {
     "dress": frozenset({"code", "codes"}),
+    # "black cap toe oxfords" is a SHOE. `cap` is a real garment noun (the hat family), so the
+    # scan pulled `black cap` out as its own piece, slotted it `head`, and put a BLACK BASEBALL
+    # CAP at the top of a wedding-suit strip — measured live, first card in the reply to
+    # "charcoal wool suit, white spread collar shirt, and black cap toe oxfords".
+    "cap": frozenset({"toe"}),
+    "caps": frozenset({"toe"}),
 }
+
+# Shoe-construction words. A phrase carrying one of these names FOOTWEAR whatever its head noun
+# resolves to: "cap toe oxfords" head-nouns to `oxford`, which the taxonomy reads as a SHIRT
+# fabric, so the card was slotted `base` — a torso slot — and an oxford shoe would have been
+# shown among the shirts. Kept as an explicit list rather than a heuristic, per this module's
+# calibration discipline.
+_SHOE_CONSTRUCTION: frozenset[str] = frozenset(
+    {
+        "wingtip",
+        "brogue",
+        "moc-toe",
+        "captoe",
+        "longwing",
+        "monkstrap",
+        "penny",
+        "tassel",
+    }
+)
 
 
 class Outcome:
@@ -396,6 +420,28 @@ _MODIFIER_STOP = frozenset(
         "like",
         "keep",
         "run",
+        # Connectives and sentence furniture. Added with the two-to-three modifier widening: at
+        # two the walk could not reach them, and at three "plus suede chukka boots" arrived at the
+        # index with `plus` as a search token. Every one of these is a word she uses to JOIN
+        # pieces, never to describe one.
+        "plus",
+        "then",
+        "also",
+        "over",
+        "under",
+        "too",
+        "finish",
+        "start",
+        "whole",
+        "thing",
+        "work",
+        "works",
+        "maybe",
+        "just",
+        "really",
+        "even",
+        "still",
+        "about",
     }
 )
 
@@ -453,7 +499,17 @@ def refine_phrase(phrase: str, response_text: str) -> str:
         return phrase
 
     # Compound head: rightmost adjacent garment noun wins.
-    while idx + 1 < len(toks) and _is_garment(toks[idx + 1]):
+    #
+    # BOUNDED BY PUNCTUATION, for the same reason the modifier walk below is. `toks` is flat across
+    # the whole reply, so "Try a heavyweight knit. Chinos work too." walked `knit` -> `chinos`
+    # straight through the full stop: the knit card became a CHINOS card, and since the reply also
+    # names chinos on its own the strip rendered the same garment twice and dropped the knit
+    # entirely. Adjacency in a token list is not adjacency in a sentence.
+    while (
+        idx + 1 < len(toks)
+        and _is_garment(toks[idx + 1])
+        and not any(ch in _MODIFIER_BOUNDARY for ch in text[spans[idx].end() : spans[idx + 1].start()])
+    ):
         idx += 1
 
     # Modifiers: up to two adjacent words to the left that are not sentence furniture.
@@ -463,9 +519,16 @@ def refine_phrase(phrase: str, response_text: str) -> str:
     # "Try a heavyweight knit. Chinos work too." came out as "heavyweight knit chinos". Same
     # class of error as the preposition case below — adjacency in a token list is not adjacency
     # in a sentence.
+    # THREE, matching `extract_garments`. This walk RE-BUILDS the phrase and `_lookup` runs it
+    # before anything else, so its cap is the one that actually decides what reaches the index —
+    # a narrower cap here silently undoes a wider one there. At two, "a white spread collar shirt"
+    # rebuilt as "spread collar shirt" and carded a SKY BLUE one, and "black cap toe oxfords" lost
+    # its colour the same way. Both dropped words are COLOURS, which `constraint_modifiers` treats
+    # as contradictable — so losing them did not merely under-specify the card, it let a
+    # contradicting one through.
     mods: list[str] = []
     j = idx - 1
-    while j >= 0 and len(mods) < 2 and toks[j].lower() not in _MODIFIER_STOP:
+    while j >= 0 and len(mods) < 3 and toks[j].lower() not in _MODIFIER_STOP:
         if any(ch in _MODIFIER_BOUNDARY for ch in text[spans[j].end() : spans[j + 1].start()]):
             break
         mods.insert(0, toks[j].lower())
@@ -641,11 +704,55 @@ def extract_garments(response_text: str) -> list[str]:
 
         mods: list[str] = []
         k = head - 1
-        while k >= 0 and len(mods) < 2 and toks[k].lower() not in _MODIFIER_STOP:
+        # THREE, not two. At two, "a white spread collar shirt" collected ["spread", "collar"]
+        # and dropped "white" — and neither survivor is a constraint modifier, so the wide
+        # fallback accepted any shirt and carded a SKY BLUE one for a white ask. Colour is the
+        # most visible error a card can make, and it was the one word being thrown away.
+        #
+        # SCOPED TO THIS SITE. The identical cap in `_extract_offered_garment` above arms the SHOP
+        # search, which now takes its constraints from `recommend._query_constraints` reading the
+        # raw utterance, so it does not need widening and is deliberately left alone.
+        while k >= 0 and len(mods) < 3 and toks[k].lower() not in _MODIFIER_STOP:
             if _crossed(k, k + 1):
                 break
             mods.insert(0, toks[k].lower())
             k -= 1
+        # A TRAILING COLOUR COUNTS. This walk only goes LEFT, so "a camp collar shirt in olive"
+        # reached the index as "camp collar shirt" and carded a WHITE seersucker one — the same
+        # contradiction the modifier cap was producing, arriving from the other side. English puts
+        # a colour after the noun freely ("a shirt in olive", "trousers in charcoal") and she
+        # writes that way, so this is not an edge case.
+        #
+        # It lives HERE rather than in `refine_phrase`, which is where it looks like it belongs:
+        # `_lookup` calls that as `refine_phrase(phrase, phrase)`, so it only ever sees the
+        # extracted phrase and the words after the noun are already gone by then. This scan is the
+        # only one that reads the reply.
+        #
+        # Narrow on purpose: only `in <colour>` immediately after the head noun, only a real
+        # COLOR_WORD, only when no colour was collected already, and it stops at the first word
+        # that is neither an article nor a tone word — so it cannot read into the next clause and
+        # rebuild a garment she never named.
+        # ANCHORED ON A LITERAL "in", AND BOUNDED BY PUNCTUATION. Both are load-bearing. Without
+        # the anchor, "dark wash jeans, a white tee" walked past the article and stole the TEE's
+        # colour for the jeans. Without the boundary, the same walk crosses the comma even when an
+        # "in" follows it. The scan therefore starts only when the very next token is "in" and no
+        # punctuation separates it from the noun.
+        if (
+            not any(m in COLOR_WORDS for m in mods)
+            and head + 1 < len(toks)
+            and toks[head + 1].lower() == "in"
+            and not _crossed(head, head + 1)
+        ):
+            for offset in range(head + 2, min(head + 6, len(toks))):
+                low_t = toks[offset].lower()
+                if _crossed(offset - 1, offset):
+                    break
+                if low_t in COLOR_WORDS:
+                    mods.insert(0, low_t)
+                    break
+                if low_t not in ("a", "an", "the") and low_t not in _TONE_MODIFIERS:
+                    break
+
         out.append(" ".join([*mods, low]))
         i = head + 1
     return out
@@ -655,6 +762,12 @@ def slot_of(phrase: str) -> str:
     """Where `phrase` sits on the body — see `SLOT_ORDER`."""
     from services.mart.garment_vocab import canonical_garment
 
+    low = (phrase or "").lower()
+    # FOOTWEAR WINS OVER THE HEAD NOUN. "cap toe oxfords" resolves to `oxford`, which slots to the
+    # shirt family, so the shoe was being shown among the tops. A construction word (or the
+    # literal "cap toe" / "moc toe" written open) is unambiguous about what the piece is.
+    if "cap toe" in low or "moc toe" in low or any(w in low for w in _SHOE_CONSTRUCTION):
+        return "feet"
     noun = _head_noun(phrase)
     return _SLOT_OF.get(canonical_garment(phrase) or "", _SLOT_OF.get(noun, _SLOT_FALLBACK))
 
@@ -855,13 +968,23 @@ async def _lookup(phrase: str, gender: str, ctx: Any = None) -> dict | None:
             # comprehension aid is worse than showing nothing (this module says so twice and then
             # did the opposite here).
             #
-            # So the fallback still widens, but the row must carry at least ONE of her modifiers.
-            # That keeps the cards where only some modifiers are in the title ("black fitted tee"
-            # -> a black tee) and drops the ones where none are ("insulated parka" -> any parka).
+            # So the fallback still widens, but the row must carry EVERY constraint modifier.
+            #
+            # This was `any` — at least one — which is right for a bag of loosely-related words and
+            # wrong for this list, because `constraint_modifiers` has ALREADY narrowed it to
+            # attributes a product can CONTRADICT. Lacking one is not under-specification, it is
+            # disagreement, so satisfying a different one does not compensate. Measured: "heavy
+            # wool trousers" was answered with a TROPICAL wool trouser — tropical wool is the
+            # lightweight one — because the row carried `wool` and `any` asked for nothing more.
+            #
+            # The case the old comment defends is unaffected: "black fitted tee" reduces to
+            # `["black"]`, since `fitted` is a silhouette word that `constraint_modifiers` drops.
+            # With one constraint `any` and `all` are the same test, which is why this went
+            # unnoticed — the two only diverge once a phrase states two contradictable attributes.
             wide = _drop_unsuitable(await asyncio.to_thread(_query, None), gender)
             must = constraint_modifiers(modifiers)
             if must:
-                wide = [r for r in wide if any(m in (r.get("title") or "").lower() for m in must)]
+                wide = [r for r in wide if all(m in (r.get("title") or "").lower() for m in must)]
                 if not wide:
                     _log(Outcome.INDEX_MISS, phrase, extra=" reason=no_constraint_match")
                     return None
