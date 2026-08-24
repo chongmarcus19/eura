@@ -495,11 +495,37 @@ _COLOUR_ALIASES: dict[str, tuple[str, ...]] = {"grey": ("grey", "gray"), "gray":
 _CONSTRAINT_ORDER: tuple[str, ...] = ("colour", "materials", "subtype")
 
 
+# Inflections a product title legitimately adds to a stated attribute: "stripe" -> "Striped",
+# "wool" -> "Woollen", "knit" -> "Knitted". Bounded on purpose — see `_title_has`. A loose
+# `[a-z]{0,3}` was tried and rejected: it re-admits "Tank" for tan and "Sandal" for sand.
+_ATTR_SUFFIX = r"(?:s|es|d|ed|ing|en)?"
+
+
 def _title_has(title: str, word: str) -> bool:
-    """Whole-word, case-insensitive test with the colour aliases folded in."""
+    """Whole-word, case-insensitive test with the colour aliases folded in.
+
+    BOTH BOUNDARIES, and the trailing one is the load-bearing half. The rewrite that replaced
+    `_colour_first` dropped it, which turned every attribute test into a PREFIX match:
+    "Redwood Canvas Trouser" counted as red, "Blackberry Wool Coat" as black, "Greyhound Tee" as
+    grey, "Creamsicle Tee" as cream. Colour and material are DROP constraints, so a false match
+    keeps a contradicting product AND suppresses the miss report that would have let Eura mention
+    it — both of the failures this change exists to prevent, reintroduced by a missing `\b`.
+
+    A bounded suffix group is allowed because titles inflect ("Knitted", "Striped") and a bare
+    boundary-to-boundary match would miss those. An explicit short list rather than a wildcard,
+    for the reason above.
+    """
     wanted = _COLOUR_ALIASES.get(word, (word,))
-    pattern = "|".join(re.escape(w) for w in wanted)
-    return bool(re.search(rf"\b(?:{pattern})", title or "", re.IGNORECASE))
+    # A DOUBLED FINAL CONSONANT is how English inflects a short word ("knit" -> "knitted",
+    # "wool" -> "woollen"), so each alias contributes two alternatives. Enumerated rather than
+    # wildcarded because the wildcard is what let "Redwood" through in the first place.
+    alts = []
+    for w in wanted:
+        esc = re.escape(w)
+        alts.append(re.escape(w + w[-1]) if w and w[-1].isalpha() else esc)
+        alts.append(esc)
+    pattern = "|".join(alts)
+    return bool(re.search(rf"\b(?:{pattern}){_ATTR_SUFFIX}\b", title or "", re.IGNORECASE))
 
 
 # Words that name a FAMILY rather than a subtype within one. Constraining on these adds no
@@ -673,8 +699,56 @@ _NOT_A_BRAND: frozenset[str] = frozenset(
         "casual",
         "formal",
         "smart",
+        # Sentence furniture. These matter because ASR does not capitalise consistently: on a
+        # TITLE-CASED transcript every one of them is capitalised, and without them the span scan
+        # read "Find Me A Kapital Bandana Denim" as a brand called "Find Me A Kapital Bandana" —
+        # which is then spoken back to the user verbatim.
+        "find",
+        "me",
+        "a",
+        "an",
+        "the",
+        "some",
+        "need",
+        "want",
+        "get",
+        "got",
+        "show",
+        "pull",
+        "looking",
+        "look",
+        "for",
+        "my",
+        "you",
+        "can",
+        "could",
+        "would",
+        "please",
+        "help",
+        "recommend",
+        "buy",
+        "new",
     }
 )
+
+# How many tokens a brand name may span. Three covers "Anderson & Sheppard" and "Aimé Leon Dore";
+# past that the scan is reading a sentence, not a name.
+_MAX_BRAND_SPAN_TOKENS = 3
+
+
+def _casing_carries_no_signal(query: str) -> bool:
+    """True when the query's capitalisation says nothing about which word is a brand.
+
+    ASR output is not reliably sentence-cased. On an ALL-CAPS or TITLE-CASED transcript every word
+    looks like a proper noun, so the position scan — whose whole premise is that capitalisation
+    marks a name — has no signal left to read and will confidently invent one. The graph lookup is
+    case-insensitive and still runs; only the heuristic fallback is suppressed, which fails toward
+    showing products rather than toward a wrong "I can't reach that brand".
+    """
+    alpha = [t for t in re.findall(r"[A-Za-z][A-Za-z'\u2019-]*", query or "") if len(t) > 1]
+    if len(alpha) < 3:
+        return False
+    return all(t[:1].isupper() for t in alpha)
 
 
 def _fold(text: str) -> str:
@@ -711,6 +785,9 @@ def _named_query_brands(query: str) -> list[str]:
 
     from services.mart.garment_vocab import COLOR_WORDS, GARMENT_NOUNS, MATERIAL_MODIFIERS
 
+    if _casing_carries_no_signal(query):
+        return []
+
     stop = set(GARMENT_NOUNS) | set(COLOR_WORDS) | set(MATERIAL_MODIFIERS) | _NOT_A_BRAND
     for pattern in _BRAND_POSITION_RES:
         for m in pattern.finditer(query or ""):
@@ -745,7 +822,11 @@ def _named_query_brands(query: str) -> list[str]:
         # brand name said out loud is worse than the miss it is reporting.
         j = i
         span = [tok]
-        while j + 1 < len(tokens) and (tokens[j + 1] == "&" or tokens[j + 1][:1].isupper()):
+        while (
+            j + 1 < len(tokens)
+            and len(span) < _MAX_BRAND_SPAN_TOKENS
+            and (tokens[j + 1] == "&" or tokens[j + 1][:1].isupper())
+        ):
             nxt = tokens[j + 1]
             if nxt.lower() in stop or _is_garment_tok(nxt.lower()):
                 break
@@ -771,7 +852,11 @@ def _brand_match(p: Any, terms: list[str]) -> bool:
     its `brand`/`source` both read "Aimé Leon Dore".
     """
     haystack = _fold(" ".join(str(getattr(p, f, "") or "") for f in ("brand", "source", "title")))
-    return any(_fold(t) in haystack for t in terms if t)
+    # WORD-BOUNDED, not a substring test. `in` accepted "Bodega" for a Bode ask, "Kithara" for
+    # Kith and "Amiri" for Ami — all three real, different labels. A false ACCEPT here is the quiet
+    # failure: it keeps a wrong-brand product AND suppresses the unreachable verdict that would
+    # have told the user the truth.
+    return any(re.search(rf"\b{re.escape(_fold(t))}\b", haystack) for t in terms if t)
 
 
 def _partition_by_graph(products: list[Any]) -> list[Any]:

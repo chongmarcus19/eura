@@ -61,13 +61,6 @@ function noteProxySuccess(): void {
   failedUrls.clear();
 }
 
-/** Exported for tests only: forget every observation. */
-export function __resetProxyBreaker(): void {
-  consecutiveFailures = 0;
-  proxyDisabledAt = 0;
-  failedUrls.clear();
-}
-
 /** Image component that tries backend proxy first, falls back to raw URL, then to a placeholder. */
 export function ProductImage({
   url,
@@ -85,7 +78,13 @@ export function ProductImage({
   // user waits for something that is never coming. ShopProductCard already renders this exact
   // icon for a product with no `image_url`; a product whose image will not load should look the
   // same, because to the person holding the phone it IS the same.
-  const [failed, setFailed] = useState(false);
+  //
+  // KEYED ON THE URL, NOT A BOOLEAN. These cards live in horizontal ScrollViews and React reuses
+  // the component instance when the strip re-renders with different picks — a boolean would
+  // survive that and show the "no image" icon over a perfectly good image from the next search.
+  // Comparing against the current url makes the reset automatic and stateless.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = failedUrl === url;
   const token = getAccessToken();
   // Only use proxy if token is available — avoids sending Bearer null
   const canProxy = useProxy && token != null;
@@ -120,7 +119,7 @@ export function ProductImage({
           setUseProxy(false); // this card retries direct, regardless of the breaker
           return;
         }
-        setFailed(true); // direct failed too — nothing left to try
+        setFailedUrl(url); // direct failed too — nothing left to try
       }}
       {...rest}
     />

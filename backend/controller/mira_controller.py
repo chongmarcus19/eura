@@ -2101,9 +2101,17 @@ class MiraController(
             # all search attempts. Surfaced so the narration prompt can address an empty
             # result instead of going silent. Reset to False at the start of each shop turn.
             "shop_search_empty": getattr(self.state, "shop_search_empty", False),
-            # The brand she was asked for and could not reach. Its PRESENCE is the signal, exactly
-            # like shop_search_empty above — absent on a normal turn, so ordinary commerce
-            # narration is unchanged. Always accompanied by zero cards (see recommend.py).
+            # The brand she was asked for and could not reach. NOTHING READS THIS YET, and saying
+            # so is the point of the comment: the `commerce_brand_unreachable` prompt section it
+            # was wired for lives in prompts/eura_coaching_system.py, which is on the
+            # do-not-modify-without-explicit-ask list, and it turned out not to be needed —
+            # measured with `commerce_active` fully rendered, Eura leads with the miss under the
+            # existing NEVER-BACKTRACK rule without a carve-out. The spoken line is produced
+            # deterministically by the handler instead.
+            #
+            # Kept because it costs nothing and it is the hook if that section is ever added; an
+            # unread key is inert (sections are gated by name, the dict is never dumped into the
+            # prompt). Delete it rather than leave it claiming to do something it does not.
             "shop_brand_unreachable": getattr(self.state, "shop_brand_unreachable", None),
             # Board Problem 7 — purchase facilitation. products_shown gates the commerce_purchase
             # prompt section (only rendered when picks were narrated on a prior turn and not yet
