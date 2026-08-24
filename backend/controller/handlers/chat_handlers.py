@@ -1720,6 +1720,10 @@ Top colors: {color_summary}.
         # one must not inherit True. Set True only at the empty determination sites below
         # (sync `not products` branch) and in the async path (_narrate_pending_shop).
         self.state.shop_search_empty = False
+        # Same fire-time reset for the miss report and the brand verdict. A stale miss would make
+        # her open THIS turn apologising for the PREVIOUS search.
+        self.state.shop_result_misses = {}
+        self.state.shop_brand_unreachable = None
         # Board id 8 P5 — we are searching, so nothing is awaiting an answer any more.
         self.state.shop_awaiting_item = False
         # Board Problem 7 — FIRE-TIME clear of the shown-products stash. The moment a new
@@ -1862,7 +1866,23 @@ Top colors: {color_summary}.
             from utils.config import EURA_SHOP_INFLIGHT_AWAIT_SEC
 
             products = await self.peek_pending_shop(EURA_SHOP_INFLIGHT_AWAIT_SEC)  # non-consuming
+            # The report is filled in place by the background task, so by the time the peek
+            # returns products it is populated. Read from the SLOT, not from session state — the
+            # background task cannot know which turn it will land on.
+            _peek_report = (getattr(self, "_pending_shop", None) or {}).get("report") or {}
+            if not products and _peek_report.get("brand_unreachable"):
+                # The search finished inside the peek window and reached nothing on-brand. Say it
+                # now rather than sending the bridge line and making her repeat herself next turn.
+                _brand = _peek_report["brand_unreachable"]
+                self.state.shop_brand_unreachable = _brand
+                self._drop_pending_shop()
+                logger.info("shop_for_item: brand_unreachable (peek) brand=%r query=%r", _brand, query)
+                return {
+                    "response": f"I can't get you {_brand} right now — want the closest thing?",
+                    "data": None,
+                }
             if products:
+                self.state.shop_result_misses = _peek_report.get("misses") or {}
                 try:
                     # Same-turn narration via the SHARED narrator — so the P5 second-item auto-offer
                     # (reads self.state.shop_pending_item) and the last_shop_products stash both fire
@@ -1889,6 +1909,7 @@ Top colors: {color_summary}.
         # Synchronous path (EURA_SHOP_ASYNC=0): block on the search and narrate now.
         from services.mart.recommend import recommend_products
 
+        _report: dict = {}
         try:
             _t0 = time.monotonic()
             products = await recommend_products(
@@ -1898,6 +1919,7 @@ Top colors: {color_summary}.
                 budget_max=budget_max,
                 dislikes=dislikes,
                 top_n=5,
+                report=_report,
                 # Voice path: skip retailer-link/thumbnail resolution (only the card
                 # surface needs it, not built yet). Narration uses brand/title/price.
                 # Re-add as async/fire-and-forget when the sidecar card surface lands.
@@ -1916,6 +1938,17 @@ Top colors: {color_summary}.
                 "data": None,
             }
 
+        if _report.get("brand_unreachable") and not products:
+            # WE COULD NOT REACH THE BRAND SHE WAS ASKED FOR — not the same as an empty search.
+            # The mirror of the async branch in _narrate_pending_shop; see it for the reasoning.
+            _brand = _report["brand_unreachable"]
+            self.state.shop_brand_unreachable = _brand
+            logger.info("shop_for_item: brand_unreachable brand=%r query=%r", _brand, query)
+            return {
+                "response": f"I can't get you {_brand} right now — want the closest thing?",
+                "data": None,
+            }
+
         if not products:
             # Empty after all search attempts (sync path) — flag it so a later coaching
             # turn can address the empty result (board commerce P2/P3).
@@ -1927,6 +1960,7 @@ Top colors: {color_summary}.
                 "data": None,
             }
 
+        self.state.shop_result_misses = _report.get("misses") or {}
         return await self._narrate_shop_products(
             query, budget_max, products, user_input, count=requested_count, over_cap=shop_over_cap
         )
@@ -2030,11 +2064,41 @@ Top colors: {color_summary}.
                 "them. Do NOT claim the user owns anything. Be specific."
             )
             max_tokens = 180
+        # WHAT WE COULD NOT FIND — the block that ends the apologising.
+        #
+        # Without it she gets `brand: title (price)` lines and nothing else, so when the picks
+        # obviously miss what was asked for she notices on her own and improvises an apology AFTER
+        # naming them: "Heads up — none of these are technically hoodies (no hood), but the closest
+        # ALD has right now are two quarter-zips." The instinct is right and the placement is
+        # wrong; the correction belongs in the first clause, where it frames the picks instead of
+        # undercutting them.
+        #
+        # Stated as facts about the SEARCH, not as instructions about tone: she already knows how
+        # to be honest in her own voice, she just had nothing to be honest about.
+        miss_block = ""
+        misses = getattr(self.state, "shop_result_misses", None) or {}
+        if misses:
+            bits = []
+            if misses.get("colour"):
+                bits.append(f"nothing in {misses['colour']}")
+            if misses.get("materials"):
+                bits.append("nothing in " + " or ".join(str(m) for m in misses["materials"]))
+            if misses.get("subtype"):
+                bits.append(f"no actual {misses['subtype']}")
+            if bits:
+                miss_block = (
+                    "\n\nWHAT YOU COULD NOT FIND: " + "; ".join(bits) + ". "
+                    "These picks are the closest available, not what was asked for. Lead with that "
+                    "in ONE short clause before your first pick — do not apologise for it after, "
+                    "and do not pretend it did not happen. Then recommend as normal."
+                )
+
         user_msg = (
             f'The user asked you to find: "{query}".{budget_note}\n'
             "You ran a live product search and these came back (brand: item (price)):\n"
             f"{picks_summary}\n\n"
-            f'User\'s exact phrasing: "{user_input[:400]}"\n\n'
+            f'User\'s exact phrasing: "{user_input[:400]}"\n'
+            f"{miss_block}\n\n"
             f"{count_instruction}"
         )
 

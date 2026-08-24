@@ -380,34 +380,55 @@ class _T:
         self.title = title
 
 
-def test_a_stated_colour_leads_the_results():
+def _colour(items, query):
+    """What `_colour_first` used to do, now one stage of `_apply_constraints`.
+
+    The helper keeps these three tests readable and keeps them pointed at the BEHAVIOUR rather
+    than at a function name — which is the reason they survived the rewrite instead of being
+    deleted with it.
+    """
+    kept, _misses = rc._apply_constraints(items, rc._query_constraints(query))
+    return kept
+
+
+def test_a_stated_colour_now_FILTERS_rather_than_leading():
     """Prod: "Find me red pants" -> "None of these are actually red", "blue trousers" -> khaki.
     Shopify returned red pants; `_apply_taste_sourcing` then ranked on the taste anchor, which
     knows nothing about the word the user typed, and the slice finished the job. Taste is an
-    inference about what they like; a colour in the query is a fact about what they asked for."""
-    out = rc._colour_first(
+    inference about what they like; a colour in the query is a fact about what they asked for.
+
+    PROMOTION WAS NOT ENOUGH, which is why this test changed. Leading with the matches still
+    SHIPPED the rest: prod logged `colour_first colour='red' matched=3 of 5` and put all five on
+    screen, so two pairs of not-red trousers went out under a request for red ones. A user reading
+    a five-card strip does not experience the last two as "ranked lower", they experience them as
+    wrong. Now that at least one product matches, the ones that contradict are dropped.
+    """
+    out = _colour(
         [_T("Khaki Chino"), _T("Peter Millar Pants Red Size 34"), _T("Linen Pant"), _T("32 Red Cotton Pants")],
         "red pants",
     )
-    assert [t.title for t in out][:2] == ["Peter Millar Pants Red Size 34", "32 Red Cotton Pants"]
-    # Stable: the non-matches keep their relative order behind the matches.
-    assert [t.title for t in out][2:] == ["Khaki Chino", "Linen Pant"]
+    assert [t.title for t in out] == ["Peter Millar Pants Red Size 34", "32 Red Cotton Pants"]
 
 
-def test_colour_promotion_is_never_a_filter():
+def test_a_colour_no_product_carries_can_never_empty_the_result():
+    """The guard that survived the change intact, and the more important half of the rule: drop
+    only when we have something better. A zero-match is at least as likely to be a title-detection
+    failure as a real absence — merchant titles routinely omit colour — so nothing is dropped and
+    the miss is REPORTED instead, for the narrator to lead with."""
     items = [_T("Khaki Chino"), _T("Olive Pant")]
-    # Nothing matches -> untouched, so a colour no product carries cannot empty the result.
-    assert rc._colour_first(items, "red pants") == items
+    kept, misses = rc._apply_constraints(items, rc._query_constraints("red pants"))
+    assert kept == items
+    assert misses == {"colour": "red"}
     # No colour in the query -> untouched.
-    assert rc._colour_first(items, "pants") == items
+    assert _colour(items, "pants") == items
     # Everything matches -> untouched (no work to do, and no reordering to justify).
     both = [_T("Red Chino"), _T("Red Pant")]
-    assert rc._colour_first(both, "red pants") == both
+    assert _colour(both, "red pants") == both
 
 
 def test_grey_and_gray_are_the_same_colour():
-    out = rc._colour_first([_T("Navy Pant"), _T("Gray Flannel Trouser")], "grey trousers")
-    assert out[0].title == "Gray Flannel Trouser"
+    out = _colour([_T("Navy Pant"), _T("Gray Flannel Trouser")], "grey trousers")
+    assert [t.title for t in out] == ["Gray Flannel Trouser"]
 
 
 def test_a_generic_shoe_query_carries_no_category():

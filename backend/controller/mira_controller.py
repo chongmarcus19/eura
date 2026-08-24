@@ -1746,6 +1746,11 @@ class MiraController(
             "error": False,
             "fired_at": fired_at,
             "task": None,
+            # What the search could not satisfy. Filled in place by recommend_products, read by
+            # _narrate_pending_shop. It rides on the SLOT rather than on session state because the
+            # async path narrates on a LATER turn, and the state flag by then belongs to whatever
+            # turn is running now.
+            "report": {},
         }
 
         async def _run() -> list:
@@ -1760,6 +1765,7 @@ class MiraController(
                     dislikes=dislikes,
                     top_n=5,
                     resolve_links=False,
+                    report=pending["report"],
                 ),
                 timeout=EURA_SHOP_SEARCH_TIMEOUT,
             )
@@ -1951,6 +1957,22 @@ class MiraController(
         products = products or []
         self._pending_shop = None  # consume
 
+        _report = pending.get("report") or {}
+        _unreachable = _report.get("brand_unreachable")
+
+        if _unreachable and not products:
+            # WE COULD NOT REACH THE BRAND SHE WAS ASKED FOR. Distinct from empty above: the
+            # search worked fine, it just did not return that brand, and narrating other brands
+            # under the name she was given is what produced "none of these are actually Kapital
+            # pieces, but they're solid alternatives" — an acknowledgement stapled to the very
+            # items being disowned. One clause, one next step, and no cards.
+            self.state.shop_brand_unreachable = _unreachable
+            logger.info("shop_async: brand_unreachable brand=%r query=%r", _unreachable, query)
+            return {
+                "response": f"I can't get you {_unreachable} right now — want the closest thing?",
+                "data": {"shop_narrated": True, "query": query},
+            }
+
         if pending.get("error") or not products:
             # Async path empty (board commerce P2/P3): the background search resolved to
             # zero after all attempts. Flag it so a later coaching turn can address it.
@@ -1959,6 +1981,9 @@ class MiraController(
                 "response": f"Couldn't pull anything clean for {query} — want to tweak it, different budget or style?",
                 "data": {"shop_narrated": True, "query": query},
             }
+        # Hand the miss report to the narrator so she LEADS with what she could not find rather
+        # than apologising after the picks.
+        self.state.shop_result_misses = _report.get("misses") or {}
         narrated = await self._narrate_shop_products(
             query, budget_max, products, user_input, count=narrate_count, over_cap=over_cap
         )
@@ -2076,6 +2101,18 @@ class MiraController(
             # all search attempts. Surfaced so the narration prompt can address an empty
             # result instead of going silent. Reset to False at the start of each shop turn.
             "shop_search_empty": getattr(self.state, "shop_search_empty", False),
+            # The brand she was asked for and could not reach. NOTHING READS THIS YET, and saying
+            # so is the point of the comment: the `commerce_brand_unreachable` prompt section it
+            # was wired for lives in prompts/eura_coaching_system.py, which is on the
+            # do-not-modify-without-explicit-ask list, and it turned out not to be needed —
+            # measured with `commerce_active` fully rendered, Eura leads with the miss under the
+            # existing NEVER-BACKTRACK rule without a carve-out. The spoken line is produced
+            # deterministically by the handler instead.
+            #
+            # Kept because it costs nothing and it is the hook if that section is ever added; an
+            # unread key is inert (sections are gated by name, the dict is never dumped into the
+            # prompt). Delete it rather than leave it claiming to do something it does not.
+            "shop_brand_unreachable": getattr(self.state, "shop_brand_unreachable", None),
             # Board Problem 7 — purchase facilitation. products_shown gates the commerce_purchase
             # prompt section (only rendered when picks were narrated on a prior turn and not yet
             # superseded); shop_products carries the compact stash so the section can read back

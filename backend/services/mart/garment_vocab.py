@@ -222,6 +222,64 @@ MATERIAL_MODIFIERS: frozenset[str] = frozenset(
         "twill",
         "gabardine",
         "seersucker",
+        # Added with the shop-path constraint filter. Every one of these was a MEASURED miss:
+        # "Drake's lambswool crewneck" returned 0/4 lambswool, and `merino` existed only inside
+        # reference_card's functional set, so the shop path could not see it at all.
+        "lambswool",
+        "merino",
+        "shearling",
+        "fleece",
+        "moleskin",
+        "tweed",
+    }
+)
+
+# WEIGHT is a property a product HAS or does not, the same way insulation is — so it belongs with
+# the constraint vocabulary rather than with silhouette words. Measured: "heavy wool trousers"
+# carded a TROPICAL wool trouser (tropical wool is the lightweight one), which argues against the
+# advice it was supposed to illustrate.
+#
+# Deliberately NOT here: `chunky`, `oversized`, `boxy`, `relaxed`, `fitted`, `wide-leg`. Those name
+# a SILHOUETTE, and reference_card measured that requiring them drops real recommendations
+# entirely — no product title contains the word "chunky".
+WEIGHT_MODIFIERS: frozenset[str] = frozenset(
+    {
+        "heavy",
+        "heavyweight",
+        "midweight",
+        "lightweight",
+    }
+)
+
+# PATTERN is the same kind of claim as colour, and just as visible in a picture. Measured: "a
+# striped breton tee" carded a plain heather grey tee — neither striped nor breton — because
+# `striped` was in none of the constraint sets and the fallback had nothing to reject it with. A
+# plain tee shown for a striped one is a contradiction at a glance, exactly like a blue shirt for
+# a white one.
+#
+# Only words that name a pattern a product either HAS or does not. `solid` is deliberately absent:
+# it is the ABSENCE of a pattern, and product titles almost never say it, so requiring it would
+# reject every correct answer.
+PATTERN_MODIFIERS: frozenset[str] = frozenset(
+    {
+        "striped",
+        "stripe",
+        "checked",
+        "check",
+        "plaid",
+        "tartan",
+        "gingham",
+        "houndstooth",
+        "herringbone",
+        "windowpane",
+        "floral",
+        "camo",
+        "camouflage",
+        "polka",
+        "paisley",
+        "argyle",
+        "fair-isle",
+        "pinstripe",
     }
 )
 
@@ -540,3 +598,91 @@ def has_usable_name(title: Any) -> bool:
     script check rides in the same predicate rather than in the display path."""
     t = str(title or "")
     return bool(_USABLE_NAME_RE.search(t)) and is_readable_script(t)
+
+
+# --- shared constraint vocabulary (moved here from services/mart/reference_card.py) ------------
+#
+# It was invented there for the visual reference card and the rule generalises exactly: a product
+# either HAS an attribute or does not, and one that lacks it ARGUES AGAINST the advice rather than
+# merely under-specifying it. The conversational shop path needs the identical test, and two
+# copies of a calibrated vocabulary would drift. reference_card.py re-imports these names.
+
+# Attributes a product either HAS or does not. `MATERIAL_MODIFIERS` and `COLOR_WORDS` cover
+# most of it; these are the functional claims that vocabulary has no reason to carry.
+# Tone words. Not in COLOR_WORDS — those are hues — but they have real opposites, and in a
+# PICTURE a light-wash jean shown for "dark jeans" contradicts at a glance exactly the way a
+# lightweight parka does for "insulated". Colour is the most visible error a card can make.
+_TONE_MODIFIERS: frozenset[str] = frozenset({"dark", "light", "pale", "bright", "deep"})
+
+_FUNCTIONAL_MODIFIERS: frozenset[str] = frozenset(
+    {
+        "insulated",
+        "waterproof",
+        "water-resistant",
+        "merino",
+        "thermal",
+        "technical",
+        "lined",
+        "padded",
+        "down",
+        "windproof",
+        "shearling",
+        "breathable",
+        "packable",
+    }
+)
+
+
+def constraint_modifiers(mods: list[str]) -> list[str]:
+    """The modifiers a product can CONTRADICT, as opposed to merely under-specify.
+
+    This distinction is the whole difference between two failures. "insulated parka" answered with
+    a LIGHTWEIGHT parka is wrong — insulation is a property the product does or does not have, and
+    the card argues against the advice. "chunky sneaker" answered with an ordinary sneaker is
+    merely less specific; it still shows a sneaker, which is what the user needed to see.
+
+    So colour, material and function must match before a fallback row is accepted, and silhouette
+    words (chunky, oversized, relaxed, boxy, wide-leg, fitted) must not be required to. Requiring
+    them was measured dropping "chunky sneaker" entirely — a real recommendation, carded as
+    nothing, because no product title in the index contains the word "chunky".
+    """
+    return [
+        m
+        for m in mods
+        if m in COLOR_WORDS
+        or m in MATERIAL_MODIFIERS
+        or m in _FUNCTIONAL_MODIFIERS
+        or m in _TONE_MODIFIERS
+        or m in WEIGHT_MODIFIERS
+        or m in PATTERN_MODIFIERS
+        # A garment word among the modifiers is a SUBTYPE the fold dropped (see `_search_tokens`).
+        # "cargos" answered with a pleated trouser contradicts; it does not under-specify.
+        or m in GARMENT_NOUNS
+    ]
+
+
+def subtype_token(phrase: str) -> str:
+    """The garment word the FAMILY FOLD threw away, or '' when nothing was lost.
+
+    `canonical_garment` deliberately folds onto a coarse family key — "cargos" -> `pant`,
+    "hoodie" -> `sweatshirt` — which is right for finding the shelf and wrong for choosing what
+    sits on it: every trouser in the catalogue is a `pant`, so "wide-leg cargos" comes back a
+    pleated herringbone trouser and the word that carried the whole request is gone.
+
+    So when the fold CHANGES the word, hand the original back as a token the caller can require.
+    Returned SINGULAR, because the token goes into a substring test against product titles and the
+    catalogue says "CARGO PANT" while the user says "cargos" — `cargos` matches nothing.
+
+    Generalised from `reference_card._search_tokens`, which did this inline for one caller. '' when
+    the fold was lossless (plural/singular folds share a stem and carry no extra meaning).
+    """
+    tokens = _TOKEN_RE.findall((phrase or "").lower())
+    if not tokens:
+        return ""
+    head = tokens[-1]
+    family = canonical_garment(phrase) or ""
+    if not head or not family:
+        return ""
+    if family in head or head in family:
+        return ""  # lossless fold — nothing was dropped
+    return head[:-1] if head.endswith("s") and head[:-1] in GARMENT_NOUNS else head

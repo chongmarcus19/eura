@@ -69,6 +69,24 @@ class SessionState:
     the empty determination site (sync handler + async _narrate_pending_shop). The coaching
     context surfaces it so the narration prompt can address an empty result. Session-only."""
 
+    shop_result_misses: dict = field(default_factory=dict)
+    """What the most recent shop search could NOT satisfy — `{"colour": "red", "materials":
+    ["lambswool"], "subtype": "crewneck"}`, or {} when everything she asked for was met.
+
+    Same discipline as `shop_search_empty` above: reset at the START of every shop turn, written
+    only at the determination site, cleared by `clear_temporary_state`. It exists so the narrator
+    can LEAD with the miss in one clause instead of apologising after the picks — she was already
+    noticing the mismatch on her own ("Heads up, none of these are technically hoodies") and had no
+    way to do anything about it. Session-only."""
+
+    shop_brand_unreachable: str | None = None
+    """The brand the user NAMED when not one returned product could be attributed to it.
+
+    Distinct from `shop_search_empty`: the search worked, it just did not reach the brand asked
+    for. Set only when EURA_SHOP_BRAND_UNREACHABLE is on and the products have been dropped, so a
+    truthy value always means zero cards are going out — the flag and the empty result cannot
+    disagree. Session-only."""
+
     shop_product_count: int = 3
     """How many products the most recent shop turn intends to narrate (board commerce P4).
     Default 3 (Eura's curated 2-3 range); set to an explicit user-requested count (1-5) when
@@ -666,6 +684,10 @@ class SessionState:
         self.shop_budget_max = None
         # Clear the empty-search flag (board commerce P2/P3) so a fresh session starts clean
         self.shop_search_empty = False
+        # Same for the miss report and the brand-reachability verdict — a stale miss would make
+        # her open a fresh turn apologising for a search that expired.
+        self.shop_result_misses = {}
+        self.shop_brand_unreachable = None
         # Reset the shop narration count (board commerce P4) to the curated default
         self.shop_product_count = 3
         # Clear any pending second-item offer (board Problem 5) so a fresh session starts clean

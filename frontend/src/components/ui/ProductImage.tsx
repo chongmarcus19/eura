@@ -2,31 +2,66 @@
  * ProductImage — remote retailer image with a backend-proxy fallback.
  *
  * Lifted verbatim out of MartScreen (where it was a private `MartImage`) so the Live screen's
- * shop cards get the same behavior. The proxy cooldown is module-level ON PURPOSE: it is one
- * shared circuit breaker across every surface, so a proxy outage is discovered once rather than
- * once per screen.
+ * shop cards get the same behavior.
+ *
+ * WHY THE BREAKER COUNTS INSTEAD OF LATCHING
+ * ------------------------------------------
+ * This used to be one module-level boolean flipped by the FIRST `onError` anywhere in the app:
+ * a single dead retailer image disabled the proxy for every card on every surface for five
+ * minutes. That is the "images work sometimes" signature — the failure had nothing to do with the
+ * images that went blank, and nothing about the affected card explained it.
+ *
+ * A dead image and a dead proxy look identical from inside one <Image>: both are just onError. The
+ * difference is CORRELATION — a broken proxy fails every URL, a broken image fails only its own.
+ * So the breaker counts CONSECUTIVE failures across DISTINCT urls and trips only at three, and any
+ * single success resets the count. Scattered bad images can never trip it; a real proxy outage
+ * trips on the third card and is still discovered once for the whole app, which is what the
+ * module-level state was for.
+ *
+ * The per-URL set is what makes "distinct" real: three retries of one broken image are one
+ * failure, not three.
  */
 
 import React, { useState } from "react";
 import { Image } from "expo-image";
+import { Image as ImageIcon } from "lucide-react-native";
 import { getAccessToken } from "../../services/api";
 import { API_BASE_URL } from "../../services/api/config";
+import { useTheme } from "../../theme/ThemeContext";
 
-/** Module-level proxy state: disabled on first failure, re-enabled after cooldown. */
-let proxyAvailable = true;
-let proxyDisabledAt = 0;
+/** Consecutive distinct-URL proxy failures before we stop trusting the proxy at all. */
+const PROXY_FAILURE_THRESHOLD = 3;
 const PROXY_COOLDOWN_MS = 5 * 60 * 1000; // Re-try proxy after 5 minutes
 
+let proxyDisabledAt = 0;
+let consecutiveFailures = 0;
+const failedUrls = new Set<string>();
+
 function isProxyAvailable(): boolean {
-  if (proxyAvailable) return true;
+  if (consecutiveFailures < PROXY_FAILURE_THRESHOLD) return true;
   if (Date.now() - proxyDisabledAt > PROXY_COOLDOWN_MS) {
-    proxyAvailable = true;
+    consecutiveFailures = 0;
+    failedUrls.clear();
     return true;
   }
   return false;
 }
 
-/** Image component that tries backend proxy first, falls back to raw URL on error. */
+/** One image failed through the proxy. Trips the breaker only on the third DISTINCT url. */
+function noteProxyFailure(url: string): void {
+  if (failedUrls.has(url)) return; // a retry of the same image is not new evidence
+  failedUrls.add(url);
+  consecutiveFailures += 1;
+  if (consecutiveFailures >= PROXY_FAILURE_THRESHOLD) proxyDisabledAt = Date.now();
+}
+
+/** One image loaded through the proxy — so the proxy is fine, whatever happened before. */
+function noteProxySuccess(): void {
+  consecutiveFailures = 0;
+  failedUrls.clear();
+}
+
+/** Image component that tries backend proxy first, falls back to raw URL, then to a placeholder. */
 export function ProductImage({
   url,
   style,
@@ -36,11 +71,34 @@ export function ProductImage({
   style?: any;
   [key: string]: any;
 }) {
+  const { colors } = useTheme();
   const [useProxy, setUseProxy] = useState(isProxyAvailable);
+  // THE TERMINAL STATE. Previously a raw-URL failure had nowhere to go and the card kept the
+  // blurhash placeholder forever, which reads as "still loading" rather than "no image" — the
+  // user waits for something that is never coming. ShopProductCard already renders this exact
+  // icon for a product with no `image_url`; a product whose image will not load should look the
+  // same, because to the person holding the phone it IS the same.
+  //
+  // KEYED ON THE URL, NOT A BOOLEAN. These cards live in horizontal ScrollViews and React reuses
+  // the component instance when the strip re-renders with different picks — a boolean would
+  // survive that and show the "no image" icon over a perfectly good image from the next search.
+  // Comparing against the current url makes the reset automatic and stateless.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = failedUrl === url;
   const token = getAccessToken();
   // Only use proxy if token is available — avoids sending Bearer null
   const canProxy = useProxy && token != null;
   const src = canProxy ? `${API_BASE_URL}/mart/image-proxy?url=${encodeURIComponent(url)}` : url;
+
+  if (failed) {
+    return (
+      <ImageIcon
+        size={32}
+        color={colors.mutedForeground}
+        style={{ opacity: 0.3, alignSelf: "center" }}
+      />
+    );
+  }
 
   return (
     <Image
@@ -54,12 +112,14 @@ export function ProductImage({
       recyclingKey={url}
       transition={200}
       placeholder={{ blurhash: "L6PZfSi_.AyE_3t7t7R**0o#DgR4" }}
+      onLoad={canProxy ? noteProxySuccess : undefined}
       onError={() => {
-        if (useProxy) {
-          proxyAvailable = false;
-          proxyDisabledAt = Date.now();
-          setUseProxy(false);
+        if (canProxy) {
+          noteProxyFailure(url);
+          setUseProxy(false); // this card retries direct, regardless of the breaker
+          return;
         }
+        setFailedUrl(url); // direct failed too — nothing left to try
       }}
       {...rest}
     />
