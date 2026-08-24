@@ -836,44 +836,33 @@ async def generate_live_response(
 
     # Fast path: intercept Hume's greeting instruction. Hume sends
     # "Speak your greeting to the user" on chat start — skip the full
-    # classification pipeline (~1.5s) and return a greeting directly.
+    # classification pipeline (~1.5s) and say nothing.
+    #
+    # ALWAYS suppressed now, not just when client_owns_opener (board
+    # first-session-coaching #3/#8, CD: "remove the greeting bubble entirely
+    # from BOTH voice and text interactions — it adds nothing"). Previously a
+    # non-onboarding connect got a manufactured "Hey! What are we working on
+    # today?" here; that line is gone. An empty stream is protocol-shaped:
+    # make_chunk("") emits `delta: {}`, which is already how every response on
+    # this path terminates, so the mic just opens ready and she waits for the
+    # user to actually say something.
+    #
+    # client_owns_opener is kept as a parameter (still computed and passed by
+    # the caller) purely so a session mid-onboarding, where the phone is about
+    # to play its own session_opener.mp3, is distinguishable from a plain
+    # return-to-Live in the latency log below — the suppression itself no
+    # longer branches on it.
     if _is_hume_greeting_instruction(user_text):
-        # The phone is mid-onboarding and about to play its own opener. Say nothing —
-        # an empty stream is the whole point, and it is protocol-shaped: make_chunk("")
-        # emits `delta: {}`, which is already how every response on this path
-        # terminates. Since PR #628 the client also drops our audio during the beats,
-        # so a greeting spoken here would be inaudible rather than a collision — but
-        # inaudible still costs a turn, and "the client will mute us" is a guarantee
-        # living in the wrong process.
-        if client_owns_opener:
-            _t_first_chunk = time.monotonic()
-            yield make_chunk("", finish_reason="stop")
-            yield "data: [DONE]\n\n"
-            _log_turn_latency(
-                session_id=custom_session_id,
-                path="greeting_suppressed",
-                t_start=_t_start,
-                t_controller=None,
-                t_first_chunk=_t_first_chunk,
-                words=0,
-            )
-            return
-        greeting = "Hey! What are we working on today?"
-        words = greeting.split(" ")
         _t_first_chunk = time.monotonic()
-        for word in words:
-            yield make_chunk(f" {word}" if word != "Hey!" else word)
         yield make_chunk("", finish_reason="stop")
         yield "data: [DONE]\n\n"
-        # Worth its own line: this is session-start latency, the first thing a user ever waits on,
-        # and it skips the controller entirely — so it isolates the drip cost with nothing else in it.
         _log_turn_latency(
             session_id=custom_session_id,
-            path="greeting",
+            path="greeting_suppressed" if client_owns_opener else "greeting_suppressed_no_hint",
             t_start=_t_start,
             t_controller=None,
             t_first_chunk=_t_first_chunk,
-            words=len(words),
+            words=0,
         )
         return
 

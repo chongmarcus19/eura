@@ -78,12 +78,13 @@ async def test_a_silent_turn_still_terminates():
 
 
 @pytest.mark.asyncio
-async def test_without_the_hint_the_greeting_is_unchanged():
-    """Every connect that is not mid-onboarding — including a genuine first session
-    that came in after an app restart — still gets the generic line. The hint is
-    client-asserted, so its ABSENCE must never be read as a signal."""
+async def test_without_the_hint_the_greeting_is_also_silent():
+    """Board first-session-coaching #3/#8: the manufactured "Hey! What are we
+    working on today?" line is gone everywhere, not just mid-onboarding. A plain
+    return to Live — no client_owns_opener hint at all — now gets the same
+    silence as the onboarding case; the mic just opens ready."""
     raw = await _drain(hume.generate_live_response([{"role": "user", "content": GREETING_INSTRUCTION}], "sess-normal"))
-    assert _spoken(raw) == "Hey! What are we working on today?"
+    assert _spoken(raw) == ""
 
 
 @pytest.mark.asyncio

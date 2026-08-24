@@ -174,7 +174,9 @@ async def test_greeting_path_is_measured_too(wired, caplog):
         )
 
     f = _latency_line(caplog)
-    assert f["path"] == "greeting"
+    # The greeting is always suppressed now (board first-session-coaching #3/#8) —
+    # "greeting_suppressed_no_hint" is this same fast path with no client_owns_opener hint.
+    assert f["path"] == "greeting_suppressed_no_hint"
     assert f["controller_ms"] == "None", f  # the fast path never calls it — that is the point
     # This path exists to skip a ~1.5s pipeline, so it is the one place a stray delay is most
     # absurd — it used to pay 165ms back out of the very saving it was built for.
