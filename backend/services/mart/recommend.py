@@ -1134,14 +1134,28 @@ async def recommend_products(
             if len(_on_brand) < len(products):
                 logger.info("[SHOP] brand_filter brands=%s kept=%d of %d", _verify, len(_on_brand), len(products))
             products = _on_brand
-        elif products and getattr(_cfg, "EURA_SHOP_BRAND_UNREACHABLE", False):
+        elif products:
             # NOT ONE returned product can be attributed to the brand they named. Returning them
             # anyway is what produced "Quick note — none of these are actually Kapital pieces, but
             # they're solid alternatives" — an acknowledgement stapled to the very items being
-            # disowned. Return nothing and let her say it straight.
-            _unreachable = _verify[0]
-            logger.info("[SHOP] brand_unreachable brand=%r query=%r dropped=%d", _unreachable, query, len(products))
-            products = []
+            # disowned.
+            #
+            # LOGGED WHETHER OR NOT THE FLAG IS ON, and that is the point of splitting the two.
+            # The flag gates the BEHAVIOUR; the counter has to run dark or there is no way to size
+            # the change before making it. Grep `brand_unreachable` in Railway for a day with the
+            # flag off and the trigger rate is a number instead of an argument — how often a real
+            # user names a brand we cannot reach, and whether the names in the log are brands at
+            # all. Instrument before optimizing.
+            logger.info(
+                "[SHOP] brand_unreachable brand=%r query=%r dropped=%d enforced=%s",
+                _verify[0],
+                query,
+                len(products),
+                bool(getattr(_cfg, "EURA_SHOP_BRAND_UNREACHABLE", False)),
+            )
+            if getattr(_cfg, "EURA_SHOP_BRAND_UNREACHABLE", False):
+                _unreachable = _verify[0]
+                products = []
 
     if products and getattr(_cfg, "EURA_SHOP_CONSTRAINT_ENFORCEMENT", False):
         products, _misses = _apply_constraints(products, _query_constraints(query))
