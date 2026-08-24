@@ -47,16 +47,50 @@ SCHEMA_VERSION = "1.0"
 #   C fit        -> Sonnet 4.6.
 # ---------------------------------------------------------------------------
 PERCEPTION_MODEL = "gpt-4o"
-# THE READ — gpt-5.6-terra as of board #549/#553. 2.5x faster than Sonnet (10.6s vs 25.3s) AND
-# BETTER: on the four-photo bake-off it was the ONLY model to find a fault, catching a pooling
-# trouser hem on kango_fit that Sonnet, Luna and Haiku all called flawless. Marcus and CD
-# confirmed the hem by eye (#549). Every mechanical gate held 4/4 — JSON contract, all four
-# mechanics, aesthetic vocab, distinct mechanical_why, taste-blind with zero wearer leaks.
-VERDICT_MODEL = "gpt-5.6-terra"
+# THE READ — gpt-4o as of board #149/#151, replacing gpt-5.6-terra (#549/#553).
+#
+# WHY TERRA'S ORIGINAL JUSTIFICATION NO LONGER HOLDS. It was chosen for catching a pooling
+# trouser hem on kango_fit that Sonnet, Luna and Haiku all missed. That is now a CORRECT
+# NON-CALL: Marcus later ruled "hems at ground level on a deliberate wide leg are DRAPE —
+# fabric merely reaching the floor is drape, not damage", and prompts.py:384 carries the
+# ruling. Re-measured 2026-08-22, no model surfaces that hem, and none should. The exhibit
+# that justified terra now argues the opposite.
+#
+# WHAT DECIDED IT — all measured, 3-5 photos x 3-5 draws per arm:
+#   direction_read stability   terra 15/15 distinct draws   gpt-4o 9/14   (terra never repeats)
+#   mechanic-status stability  terra 18/20                  gpt-4o 20/20
+#   median stage latency       terra 9.7s                   gpt-4o 3.3s   (7.1s end-to-end)
+#   WORST CASE end-to-end      terra 16.2s                  gpt-4o 8.3s
+#   temperature                terra CANNOT (API: "does not support 0.2 ... Only the default (1)")
+#   cost                       a wash (#147)
+#
+# THE WORST CASE IS THE POINT ON A VOICE PATH. Terra's spread is 2.4x min-to-max; a 16-second
+# silence is not a slow turn, it is a failed one. And terra being pinned at temperature 1.0
+# explains it — sampling variance becomes generation length, and generation length IS wall
+# clock on a generation-bound stage (#511).
+#
+# THE OPEN RISK, NAMED. gpt-4o flagged ZERO mechanics as non-working across 20 slots where
+# terra flagged 2 and Sonnet 7. On a photo set with no confirmed faults, against an instrument
+# deliberately tuned AGAINST over-calling (rule 10: "TROUSER LENGTH IS THE MOST OVER-CALLED
+# BREAK IN THIS INSTRUMENT"), calibration and indifference are indistinguishable. #151 rules
+# that the answer is to CALIBRATE rather than to keep terra: you cannot tune a prompt against
+# a model at temperature 1.0, because you cannot tell a prompt effect from a dice roll. The
+# labelled fault set is the calibration tool and it does not exist yet.
+#
+# REVERTING IS THIS ONE LINE. If gpt-4o cannot match terra's discrimination once calibrated
+# against a labelled set, put terra back.
+VERDICT_MODEL = "gpt-4o"
 # THE TASTE — gpt-5.6-terra as of #553. 3.5x faster (2.5s vs 8.7s) with recognition at 8/8 after
 # the fit-5 prompt fix; it was 0/8 before, copying the prompt's own example verbatim (#550/#551).
 # READ BY _call_fit DIRECTLY, not via the coaching_read route — that route is shared with
 # mira_controller.coaching_read_llm (the prod narrator) and THE ROOM, and neither was probed.
+#
+# DELIBERATELY UNCHANGED WHILE THE READ MOVES (#149). Sonnet measured better here — alignment
+# stable in 5/6 cells against terra's 3/6 and gpt-4o's 3/6, with all three discriminating
+# correctly across opposed personas (Theo old-money vs Dev streetwear, 3/3 each). But 6 cells
+# is one cell from a tie, and changing two stages at once means neither result is attributable.
+# Terra's 2.7s here is confirmed by measurement, so it costs nothing to leave. Revisit with
+# cleaner data after THE READ swap has been observed.
 FIT_MODEL = "gpt-5.6-terra"
 # THE ROOM stays SONNET on purpose (#548): it runs PARALLEL to THE READ and finishes in ~2.5s,
 # entirely inside its shadow. Swapping it saves ZERO wall clock. Only worth revisiting for cost.
