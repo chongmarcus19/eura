@@ -251,6 +251,38 @@ WEIGHT_MODIFIERS: frozenset[str] = frozenset(
     }
 )
 
+# PATTERN is the same kind of claim as colour, and just as visible in a picture. Measured: "a
+# striped breton tee" carded a plain heather grey tee — neither striped nor breton — because
+# `striped` was in none of the constraint sets and the fallback had nothing to reject it with. A
+# plain tee shown for a striped one is a contradiction at a glance, exactly like a blue shirt for
+# a white one.
+#
+# Only words that name a pattern a product either HAS or does not. `solid` is deliberately absent:
+# it is the ABSENCE of a pattern, and product titles almost never say it, so requiring it would
+# reject every correct answer.
+PATTERN_MODIFIERS: frozenset[str] = frozenset(
+    {
+        "striped",
+        "stripe",
+        "checked",
+        "check",
+        "plaid",
+        "tartan",
+        "gingham",
+        "houndstooth",
+        "herringbone",
+        "windowpane",
+        "floral",
+        "camo",
+        "camouflage",
+        "polka",
+        "paisley",
+        "argyle",
+        "fair-isle",
+        "pinstripe",
+    }
+)
+
 _TOKEN_RE = re.compile(r"[a-z][a-z\-]*")
 
 
@@ -622,6 +654,7 @@ def constraint_modifiers(mods: list[str]) -> list[str]:
         or m in _FUNCTIONAL_MODIFIERS
         or m in _TONE_MODIFIERS
         or m in WEIGHT_MODIFIERS
+        or m in PATTERN_MODIFIERS
         # A garment word among the modifiers is a SUBTYPE the fold dropped (see `_search_tokens`).
         # "cargos" answered with a pleated trouser contradicts; it does not under-specify.
         or m in GARMENT_NOUNS

@@ -103,7 +103,14 @@ _RECAP_RE = re.compile(
     r"|you'?re (?:all )?set"
     r"|locked in"
     r"|you'?re good to go"
-    r"|that'?s the (?:base|combo|move))\b",
+    r"|that'?s the (?:base|combo|move)"
+    # "You're good to go. The chore coat over the henley IS THE WHOLE LOOK." — the cue sat in the
+    # PRECEDING sentence, and `_is_recap` is scoped to the sentence the noun is in on purpose (so a
+    # recommendation that follows a question still cards). Caught by the read-back phrase in the
+    # sentence itself rather than by widening the window, which would suppress "You're good to go.
+    # Add a leather belt to finish it." — a real recommendation with the same lead-in.
+    r"|is the whole (?:look|fit)"
+    r"|is the look)\b",
     re.IGNORECASE,
 )
 
