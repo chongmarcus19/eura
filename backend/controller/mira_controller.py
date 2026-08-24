@@ -37,15 +37,40 @@ from controller.intent_classifier import classify_chat_type, classify_intents
 # F401 silenced explicitly rather than removed (per task constraint: "Don't
 # delete response_combiner.py — just sever the call path").
 from controller.response_combiner import combine_responses  # noqa: F401
-from controller.coaching_keywords import asked_to_look_without_marker, strip_camera_invocation
+from controller.coaching_keywords import (
+    asked_to_look_without_marker,
+    cut_camera_invite,
+    strip_camera_invocation,
+)
 from controller.response_rewriter import (
     _SUBSTANTIVE_INTENTS,
+    begin_rewrite_capture,
     defuse_premature_closure,
     detect_density_overage,
+    detect_mirroring,
+    detect_owned_purchase_claims,
+    detect_personal_attribute_claims,
+    detect_unassembled_endorsement,
+    detect_unqualified_superlative,
+    detect_self_repetition,
     reduce_em_dash_density,
     rewrite_assertive_conversational,
+    suppress_repeat_farewell,
+    suppress_repeat_question,
+    suppress_restatement,
     scrub_phrase_tics,
 )
+from controller.coaching_keywords import (
+    asks_for_recap,
+    declines_camera,
+    has_accessory_rejection,
+    is_closure_signal,
+)
+from controller import item_state as _items
+from controller import occasion_state as _occasions
+from controller.item_extractor import extract_items as _extract_items
+from controller.item_extractor import merge as _merge_extracted
+from prompts.eura_coaching_system import _occasion_has_floor, below_floor_items
 from controller.response_formatter import format_error_response
 from controller.fsm_session import EuraState, FSMSession
 from controller.intent_to_state import INTENT_STATE_MAP
@@ -740,7 +765,24 @@ class MiraController(
         """
         cleaned, invoked = strip_camera_invocation(text)
         if invoked:
+            # A10 — MAX ONE INVITE PER SESSION, AND NONE AFTER A DECLINE. Both were
+            # acceptance criteria and neither was enforced anywhere: suppression was
+            # prompt-only, and a live pass produced two invites with the second
+            # following a plain-English refusal.
+            #
+            # The marker is stripped AND the asking sentence is cut, because a marker
+            # removed on its own leaves "Want to show me how it's sitting?" as text
+            # with no camera behind it — the "ask into a void" the miss-logger below
+            # already warns about.
+            declined = bool(getattr(self.state, "camera_declined", False))
+            spent = bool(getattr(self.state, "camera_invited_this_session", False))
+            if declined or spent:
+                cleaned = cut_camera_invite(cleaned)
+                logger.info(f"[CAMERA] invite suppressed | declined={declined} already_invited={spent}")
+                self.state.record_camera_event("invite_suppressed")
+                return cleaned
             self.state.camera_invoked = True
+            self.state.camera_invited_this_session = True
             self.state.record_camera_event("invoked")
             logger.info("[CAMERA] Eura invoked the camera this turn")
         elif asked_to_look_without_marker(cleaned, invoked):
@@ -972,15 +1014,42 @@ class MiraController(
                         iss_snapshot["shop_awaiting_item"] = True
                         self.state.shop_awaiting_item = False
 
-                    intents = await classify_intents(
-                        user_input=user_input,
-                        conversation_history=self.state.conversation_history,
-                        pending_clarification=self.state.pending_clarification,
-                        current_flow=self.state.current_flow.value,  # NEW: Pass flow state
-                        fsm_state=self.fsm.state.value if self.fsm else None,
-                        camera_active=self.camera_active,
-                        in_session_state=iss_snapshot,
+                    # A6 — ITEM EXTRACTION RIDES WITH INTENT CLASSIFICATION.
+                    #
+                    # Both read only the user's utterance, so they are independent and
+                    # the wall-clock cost is the SLOWER of the two, not the sum:
+                    # classification ~1,060ms, extraction ~685ms. The extraction is
+                    # free in wall-clock terms, which is the only reason it can sit on
+                    # the hot path at all — and it has to sit there, because five
+                    # gates read item state on THIS turn (floor_tradeoff firing on the
+                    # acceptance, below_floor arming the endorsement detector,
+                    # occasion_locked, the purchase gate, the recap). A turn late means
+                    # she endorses the cargos and corrects herself afterwards.
+                    #
+                    # `return_exceptions=True`: a failed extraction must never take the
+                    # turn down with it. `None` from the extractor means "fall back",
+                    # and `_observe_user_item_state` runs the deterministic path.
+                    _turn_no = len(self.state.conversation_history or []) + 1
+                    intents, _extracted = await asyncio.gather(
+                        classify_intents(
+                            user_input=user_input,
+                            conversation_history=self.state.conversation_history,
+                            pending_clarification=self.state.pending_clarification,
+                            current_flow=self.state.current_flow.value,  # NEW: Pass flow state
+                            fsm_state=self.fsm.state.value if self.fsm else None,
+                            camera_active=self.camera_active,
+                            in_session_state=iss_snapshot,
+                        ),
+                        _extract_items(
+                            user_input,
+                            turn=_turn_no,
+                            occasion=(self.fsm.occasion if self.fsm else None),
+                        ),
+                        return_exceptions=True,
                     )
+                    if isinstance(intents, BaseException):
+                        raise intents
+                    self._extracted_items = None if isinstance(_extracted, BaseException) else _extracted
 
                 # 2026-05-27: Fix 2 — multi-intent → single-intent resolve.
                 # When the classifier returns multiple intents (e.g.
@@ -1034,6 +1103,57 @@ class MiraController(
                         f"from={intents[0]['intent']} | to=fashion_question | fsm={self.fsm.state.value}"
                     )
                     intents[0]["intent"] = "fashion_question"
+
+                # A3 — HAS THE USER FINISHED? Recorded once, on the first closure
+                # signal, and read for the rest of the session. Two things consume it:
+                # the coaching prompt's `conversation_closed` section (no new pieces, no
+                # questions, one short send-off) and defuse_premature_closure, which
+                # must stop defusing a farewell the user has earned. Without the second
+                # she is structurally unable to say goodbye — the closure-pack run of
+                # 2026-08-22 answered five consecutive closes with "That's the base."
+                #
+                # A regex, not a model call. The closure turn should be the fastest in
+                # the session (I6), and it under-fires by design: a missed close leaves
+                # today's behaviour, a wrong one cuts a live conversation short.
+                # A11 — an accessory refusal is STICKY for the session. has_accessory_term
+                # reads it as coverage, which is true but decays: it lives in the 5-turn
+                # recent-conversation window, so the ask returns once the refusal scrolls
+                # out. "No watch, no jewellery" should settle it permanently.
+                # A10 — A SPOKEN CAMERA REFUSAL IS STICKY. `camera_declined` was set in
+                # exactly one place before this: a UI event the phone reports. Nothing
+                # read the user's words, so "nah im not turning the camera on" left the
+                # flag False and she invited again two turns later.
+                if declines_camera(user_input) and not getattr(self.state, "camera_declined", False):
+                    self.state.camera_declined = True
+                    try:
+                        self.state.record_camera_event("declined")
+                    except Exception:
+                        pass
+                    logger.info(f"[CAMERA] spoken decline | session={self.state.session_id}")
+
+                if self.fsm is not None and has_accessory_rejection(user_input):
+                    if not self.fsm.in_session_state.get("accessory_rejected"):
+                        self.fsm.in_session_state["accessory_rejected"] = True
+                        logger.info(f"[PIPELINE] stage=accessory_rejected | session={self.state.session_id}")
+
+                if self.fsm is not None and is_closure_signal(user_input):
+                    iss = self.fsm.in_session_state
+                    if not iss.get("closed_at_turn"):
+                        iss["closed_at_turn"] = len(self.state.conversation_history or []) + 1
+                        logger.info(
+                            f"[PIPELINE] stage=closure_detected | session={self.state.session_id} | "
+                            f"turn={iss['closed_at_turn']}"
+                        )
+
+                # A6 — FOLD THIS UTTERANCE INTO PER-ITEM STATE, before the prompt is
+                # built, so the answer she gives this turn is the one her state supports.
+                # Ownership, acceptance and purchase need are three axes; conflating them
+                # is what put "grab the polo" in a turn about a polo he owns.
+                #
+                # A7 — and the same pass advances the occasion registry: a steer ("let's
+                # do the dinner first") re-focuses, and a lock-in marks THAT occasion
+                # locked rather than the session.
+                self._observe_user_item_state(user_input)
 
                 # Board R4 P2 — promote an attribute-swap follow-up back to a shop search. Runs
                 # AFTER coaching_route_keep so it can also rescue a turn that block just remapped to
@@ -1207,6 +1327,16 @@ class MiraController(
                 # turn, no LLM or DB calls. Only rewrites items that are
                 # conversational-only in the Tier 1 wardrobe. Closet items
                 # (visually confirmed) are left alone.
+                # 3b-0. Open the rewrite capture for this turn. Every stage below records
+                # into it (before / after / patterns fired / whether the validity floor
+                # rejected the result), and eura_mcp.diagnostics reads it into the harness
+                # transcript. Opening it HERE rather than lazily in the first stage is what
+                # makes a turn that never reached the rewriter read as captured=False
+                # instead of silently replaying the previous turn's stages.
+                _user_closed = bool(self.fsm is not None and (self.fsm.in_session_state or {}).get("closed_at_turn"))
+
+                begin_rewrite_capture(final_response)
+
                 final_response = rewrite_assertive_conversational(
                     final_response,
                     (self._tier1_memory or {}).get("wardrobe_knowledge", []),
@@ -1234,6 +1364,36 @@ class MiraController(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                     camera_active=self.camera_active,
+                    user_closed=_user_closed,
+                )
+
+                # A3 — one send-off per conversation. The prompt asks for it; this makes
+                # it hold. She closed at T4 and sent him off again at T6 and T7 in the
+                # 2026-08-22 closure run, near-identically enough that the verbatim
+                # repetition check could not see it either.
+                final_response = suppress_repeat_farewell(
+                    final_response,
+                    [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                    user_closed=_user_closed,
+                )
+
+                # A12/6c — the same question, twice. The prompt's BACKOFF RULE ("one
+                # ask, one rephrase max") did not hold it: the rejection pack asks
+                # "What shoes are you working with?" on T3 and again on T4. This is
+                # the deterministic pass rating_handlers.py:290-307 concluded was the
+                # only thing that would, after three prose attempts at the same shape.
+                final_response = suppress_repeat_question(
+                    final_response,
+                    [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                )
+
+                # A12 — the outfit she already gave, recited back on a turn he did not
+                # ask for it. Gated on the RECAP ASK rather than on the words: the same
+                # sentence is correct on a lock-in, which is what A5 exists to produce.
+                final_response = suppress_restatement(
+                    final_response,
+                    [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                    recap_requested=asks_for_recap(user_input),
                 )
 
                 # 3c. A4 density measurement (detection-only). Substantive turns
@@ -1245,7 +1405,81 @@ class MiraController(
                 # 3b-iv. Camera invocation — Eura asked to LOOK. See _take_camera_marker.
                 final_response = self._take_camera_marker(final_response)
 
+                # A5 — THE LAST-RESORT FLOOR. If the chain emptied the turn, the voice
+                # path hands Hume an empty utterance and the user hears silence, which
+                # is worse than anything the chain was removing.
+                #
+                # The recap is the right floor because it is the one sentence we can
+                # always say truthfully: it is made of things HE told us, so it cannot
+                # invent a garment, and on the turns where a turn empties (a close, a
+                # confirm) it is close to the right answer anyway. Falls through to the
+                # generic acknowledgment only when there is nothing settled to recap.
+                if not (final_response or "").strip():
+                    recap = _items.render_recap(self._item_states(), self.fsm.occasion if self.fsm else None)
+                    final_response = recap or "You're good."
+                    logger.warning(
+                        f"[PIPELINE] stage=empty_after_rewrite | session={self.state.session_id} | "
+                        f"floor={'recap' if recap else 'generic'}"
+                    )
+
                 detect_density_overage(final_response, _primary_intent)
+
+                # A12 — did she just say a sentence this conversation already used?
+                # Detection only; see the note on detect_self_repetition for why a blind
+                # substitution here would be the fourth failed attempt at this problem.
+                # A14 — claims about his body or coloring that no state supports. Silent
+                # when a color analysis exists; then the claim is grounded and saying it
+                # is the point.
+                # A9 — calling a below-floor outfit ideal tells the user there is no
+                # tradeoff when there is one. Floor occasions only.
+                # A9 — `below_floor` additionally arms the PLAIN endorsements ("that
+                # works", "you're fine"). Those are only a defect when what is being
+                # endorsed is categorically too casual for a room with a code, which
+                # is a fact only the item state has: a live funeral run answered
+                # "yeah i'm just gonna wear the cargos and the bomber" with "That
+                # works for a funeral", and the gate was silent because the model
+                # reached for the plainer word.
+                detect_unqualified_superlative(
+                    final_response,
+                    floor_occasion=_occasion_has_floor(self.fsm.occasion if self.fsm else None),
+                    below_floor=bool(self._below_floor_accepted()),
+                )
+
+                detect_personal_attribute_claims(final_response, has_color_analysis=self._has_color_analysis)
+
+                detect_self_repetition(
+                    final_response, [h.get("mira", "") for h in (self.state.conversation_history or [])]
+                )
+
+                # A13 — a user phrase quoted back more than once stops reading as
+                # listening and starts reading as a tic. Detection only, like A12: the
+                # register itself (implicit anchoring vs explicit callback) is a prompt
+                # decision, and a blind substitution here would strip a callback that
+                # was doing its job the first time.
+                detect_mirroring(
+                    final_response,
+                    [h.get("user", "") for h in (self.state.conversation_history or [])] + [user_input],
+                    [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                )
+
+                # A6 — SHE JUST TOLD HIM TO BUY SOMETHING HE OWNS. The one gate that
+                # cannot be written as a text pattern alone: "grab the polo" is only a
+                # defect once state says he said "I have a navy polo". Runs after the
+                # chain so it measures what actually shipped.
+                detect_owned_purchase_claims(final_response, self._item_states())
+
+                # A7 — "go enjoy both of them", with one of the two never assembled.
+                # A perfectly good sentence that is wrong only because the registry
+                # says so, which is why it takes state as its second argument.
+                detect_unassembled_endorsement(
+                    final_response,
+                    _occasions.unresolved((self.fsm.in_session_state.get("occasions") if self.fsm else []) or []),
+                )
+
+                # A6/A7 — fold HER turn into state: what she put on the table (the
+                # referent for next turn's "that works") and which occasion she just
+                # proposed for.
+                self._observe_eura_item_state(final_response)
 
                 # 4. Update conversation history
                 intent_names = [i["intent"] for i in intents]
@@ -1568,6 +1802,201 @@ class MiraController(
                 await self._review_taste_identity(user_id=user_id, session_count=new_count)
         except Exception as extraction_err:
             logger.warning(f"Taste identity dispatch skipped: {extraction_err}")
+
+    # ============================================
+    # A6/A7 — PER-ITEM AND PER-OCCASION STATE
+    #
+    # Both live on fsm.in_session_state, both are folded from the UTTERANCES rather
+    # than from handler return values. That is the whole reason they exist: the
+    # pre-existing `items_mentioned` is fed only from handler `data["items"]`, and the
+    # live coaching handlers (fashion_question, general_chat) never return that key,
+    # so it is empty on essentially every real coaching turn.
+    #
+    # Both scanners are pure regex, no I/O, and swallow their own exceptions. They run
+    # on EVERY coaching turn, before prompt assembly, which is the position where a
+    # raise becomes a generic api_error and the user hears "temporary hiccup".
+    # ============================================
+
+    def _outfit_stated_turns(self) -> tuple[bool, bool]:
+        """(stated at all, stated on the IMMEDIATELY PRECEDING turn).
+
+        Two garments in one sentence is the line between AN OUTFIT and an answer about
+        a slot — "brown boots, not black" is the latter and she should keep giving
+        those. Never raises.
+
+        The second flag exists because a recap ASK does not license an unlimited number
+        of recaps. Measured: the rejection pack asks for the outfit on two consecutive
+        turns ("just tell me what works", then "ok lock it in"), she gave the full list
+        both times, and the second was VERBATIM — a real intermittent, ~1 run in 2.
+        A recap is licensed once per settled outfit; the turn after it, she confirms.
+        """
+        stated = last = False
+        try:
+            from controller.response_rewriter import _outfit_key
+
+            history = self.state.conversation_history or []
+            for i, h in enumerate(history):
+                for sentence in re.split(r"(?<=[.!?])\s+", h.get("mira", "") or ""):
+                    if _outfit_key(sentence):
+                        stated = True
+                        if i == len(history) - 1:
+                            last = True
+        except Exception:
+            pass
+        return stated, last
+
+    def _outfit_already_stated(self) -> bool:
+        """Has a prior turn of hers named two or more garments in one sentence?"""
+        return self._outfit_stated_turns()[0]
+
+    def _below_floor_accepted(self) -> list:
+        """A9 — pieces he has ACCEPTED that are categorically too casual for this room.
+
+        Empty unless the active occasion carries a floor, so a casual piece at a
+        casual occasion is never in play. Never raises.
+        """
+        if not self.fsm:
+            return []
+        try:
+            if not _occasion_has_floor(self.fsm.occasion):
+                return []
+            accepted = [st.name for st in _items.recap_items(self._item_states(), self.fsm.occasion)]
+            return below_floor_items(accepted)
+        except Exception:
+            return []
+
+    def _active_occasion_locked(self) -> bool:
+        """A11 — has the ACTIVE occasion's outfit been settled? Never raises."""
+        if not self.fsm:
+            return False
+        try:
+            row = _occasions.find(self.fsm.in_session_state.get("occasions") or [], self.fsm.occasion or "")
+            return bool(row and row.status == _occasions.LOCKED)
+        except Exception:
+            return False
+
+    def _item_states(self) -> dict:
+        """The live item-state map, or {} when there is no FSM (tests, early paths).
+
+        Seeds the known closet on first use. `wardrobe_knowledge` reached the coaching
+        prompt and nothing else, so every row on a WARM run read `ownership=unknown` —
+        and a garment he owns came back `needs_purchase=True`, which the recap renders
+        from. Seeded once per session; a later utterance overwrites normally.
+        """
+        if not self.fsm:
+            return {}
+        states = self.fsm.in_session_state.get("item_state")
+        if not isinstance(states, dict):
+            states = {}
+            self.fsm.in_session_state["item_state"] = states
+        if not self.fsm.in_session_state.get("_closet_seeded"):
+            try:
+                wardrobe = (self._tier1_memory or {}).get("wardrobe_knowledge") or []
+                if wardrobe:
+                    added = _items.seed_from_wardrobe(states, wardrobe)
+                    self.fsm.in_session_state["_closet_seeded"] = True
+                    if added:
+                        logger.info(f"[ITEM_STATE] seeded {len(added)} closet item(s)")
+            except Exception as e:  # pragma: no cover - defensive
+                logger.debug(f"[ITEM_STATE] closet seed skipped (non-fatal): {e}")
+        return states
+
+    def _observe_user_item_state(self, user_input: str) -> None:
+        """Fold one user utterance into item state and the occasion registry."""
+        if not self.fsm:
+            return
+        try:
+            iss = self.fsm.in_session_state
+            turn = len(self.state.conversation_history or []) + 1
+
+            # A7 first: a steer ("let's do the dinner first") changes which occasion
+            # everything else this turn is about, including the item assignments.
+            # Register any occasion he is INTRODUCING in this utterance. The classifier
+            # extracts a single `params.occasion` and a compound opener loses one of
+            # them there — measured on a live multi_occasion run, where "a wedding next
+            # month and a client dinner on thursday" reached the FSM as "wedding".
+            named = _occasions.mentioned_occasions(user_input)
+            if named:
+                iss["occasions"] = _occasions.register(iss.get("occasions") or [], named, turn)
+            registry = iss.get("occasions") or []
+            steered = _occasions.focus_target(user_input, registry)
+            if steered:
+                self.fsm.occasion = steered
+                logger.info(f"[PIPELINE] stage=occasion_focus | session={self.state.session_id} | to={steered!r}")
+
+            states = self._item_states()
+            before = {k: (st.stance, st.ownership) for k, st in states.items()}
+
+            # THE MODEL EXTRACTS, THE DETERMINISTIC PATH IS THE FALLBACK.
+            #
+            # `_extracted_items` was produced in the gather alongside intent
+            # classification. Three outcomes, and they are deliberately distinct:
+            #   a list  -> the model read the turn (an EMPTY list is a real answer:
+            #              most turns name no garment).
+            #   None    -> the call did not produce a usable answer. Run the regex.
+            # Collapsing those two is how a broken reader looks like a quiet turn —
+            # which is exactly what happened while building this: the client returns
+            # PARSED json rather than a `response` string, the reader asked for the
+            # wrong key, and every utterance came back with zero items and no error.
+            extracted = getattr(self, "_extracted_items", None)
+            self._extracted_items = None  # consumed; never reused across turns
+            if extracted is None:
+                _items.observe_user_turn(
+                    states,
+                    user_input,
+                    turn=turn,
+                    occasion=self.fsm.occasion,
+                    eura_proposed=iss.get("eura_proposed_last_turn") or [],
+                )
+            else:
+                _merge_extracted(states, extracted, turn=turn)
+                # A BARE VERDICT STILL NEEDS THE DETERMINISTIC PASS. "lock it in" and
+                # "yeah that works" name no garment, so the extractor correctly
+                # returns nothing — the referent is what SHE proposed last turn, which
+                # is session state the extractor never sees. This is the one job the
+                # cue layer keeps, and it is the job it was always good at.
+                if not extracted:
+                    _items.observe_user_turn(
+                        states,
+                        user_input,
+                        turn=turn,
+                        occasion=self.fsm.occasion,
+                        eura_proposed=iss.get("eura_proposed_last_turn") or [],
+                    )
+            changed = [k for k, st in states.items() if before.get(k) != (st.stance, st.ownership)]
+            if changed:
+                logger.info(
+                    f"[PIPELINE] stage=item_state | session={self.state.session_id} | "
+                    + " | ".join(f"{states[k].name}={states[k].ownership}/{states[k].stance}" for k in changed[:6])
+                )
+
+            # An acceptance is what locks an occasion. Not a closure signal — he can
+            # say "thanks, i'm good" with the wedding still unresolved, and that is
+            # exactly the case A7 has to be able to name.
+            if registry and self.fsm.occasion and any(states[k].stance == _items.ACCEPTED for k in changed):
+                _occasions.mark(registry, self.fsm.occasion, _occasions.LOCKED, turn=turn)
+        except Exception as e:  # pragma: no cover - defensive; this runs on every turn
+            logger.debug(f"[ITEM_STATE] user pass skipped (non-fatal): {e}")
+
+    def _observe_eura_item_state(self, response: str) -> None:
+        """Fold Eura's reply into item state: what she put on the table, for what."""
+        if not self.fsm:
+            return
+        try:
+            iss = self.fsm.in_session_state
+            turn = len(self.state.conversation_history or []) + 1
+            proposed = _items.observe_eura_turn(self._item_states(), response, turn=turn, occasion=self.fsm.occasion)
+            # ONLY OVERWRITE ON A NON-EMPTY PROPOSAL. A turn that proposes nothing —
+            # a question, an acknowledgment — must not erase what is on the table, or
+            # a "lock it in" two turns after she named the outfit resolves to nothing.
+            # Measured: with a naive overwrite she answered "ok lock it in" with
+            # "There's nothing locked yet", having proposed the whole outfit at T1.
+            if proposed:
+                iss["eura_proposed_last_turn"] = proposed
+            if proposed and self.fsm.occasion:
+                _occasions.mark(iss.get("occasions") or [], self.fsm.occasion, _occasions.PROPOSED, turn=turn)
+        except Exception as e:  # pragma: no cover - defensive
+            logger.debug(f"[ITEM_STATE] eura pass skipped (non-fatal): {e}")
 
     def _update_fsm_from_handler_result(self, intent: str, result: dict, params: dict | None = None):
         """Update FSM in-session state from handler results and intent params.
@@ -2025,6 +2454,13 @@ class MiraController(
         )
         return block
 
+    #: A14 — whether this user has a real color analysis on file. Derived where the
+    #: profile is read and stashed here because the post-processing chain runs OUTSIDE
+    #: the handler that builds the coaching context and cannot see it. False is the safe
+    #: default: it makes the detector NOISIER, never silent, so a missing profile
+    #: cannot quietly disable the check.
+    _has_color_analysis: bool = False
+
     async def _build_coaching_context(self, user_input: str = "") -> dict:
         """Assemble full context dict for the coaching prompt.
 
@@ -2035,6 +2471,8 @@ class MiraController(
         await self._ensure_tier1_loaded()
         profile = self._get_cached_user_profile() or {}
         cv_context = getattr(self, "_current_cv_context", None)
+        # A12 — computed once, read by two context keys below.
+        _stated, _stated_last = self._outfit_stated_turns()
 
         # Await the Tavily enrichment task (fired at step 0) with its remaining
         # budget. Latest-possible await point → maximum parallel overlap. Awaits
@@ -2066,6 +2504,11 @@ class MiraController(
         # roomy length cap and every later substantive turn the tight cap. The
         # "substantive" set is shared with the A4 density detector (one definition).
         _prior_substantive_turn = _history_has_substantive_intent(getattr(self.state, "conversation_history", None))
+        # A14 — derived here, where the profile is in hand, and stashed on the controller
+        # because the post-processing chain runs OUTSIDE the handler that builds this
+        # dict. The detector reads the attribute, not this return value.
+        _palette = profile.get("color_palette") if isinstance(profile.get("color_palette"), dict) else {}
+        self._has_color_analysis = any(_palette.get(k) for k in ("season", "season_type", "undertone", "best_colors"))
         return {
             # Reasoner verdict for the outfit in play, or None (board #381). Session-lived; set by
             # the harness seam / later the Visual-QA MMS reroute via state.set_verdict. None on every
@@ -2092,6 +2535,10 @@ class MiraController(
             # happen (or isn't wanted) is exactly how she stops feeling like a friend.
             "camera_available": getattr(self.state, "camera_available", True),
             "camera_declined": getattr(self.state, "camera_declined", False),
+            # A10 — she has already asked once this session. Max one invite is an
+            # acceptance criterion; this is the prompt's half, the deterministic cut in
+            # `_take_camera_marker` is the half that holds when the prompt does not.
+            "camera_already_invited": bool(getattr(self.state, "camera_invited_this_session", False)),
             "camera_open": getattr(self.state, "camera_open", False),
             # Pass 5C — full (untruncated) this-session Eura-turn count for the
             # 5C.1/5C.2 injection depth cap. recent_conversation is windowed to 5
@@ -2157,6 +2604,41 @@ class MiraController(
             "gender_preference": profile.get("gender_preference"),
             "items_mentioned_this_session": (self.fsm.in_session_state.get("items_mentioned", []) if self.fsm else []),
             "decisions_made": (self.fsm.in_session_state.get("decisions_made", []) if self.fsm else []),
+            # A3 — gates the `conversation_closed` section. Session-sticky: once he has
+            # closed, every later turn stays closed unless he asks something real, which
+            # the section itself handles ("if they ask something real, they've reopened").
+            "user_closed": bool(self.fsm and self.fsm.in_session_state.get("closed_at_turn")),
+            # A11 — sticky, so a refusal outlives the 5-turn recent-conversation window.
+            "accessory_rejected": bool(self.fsm and self.fsm.in_session_state.get("accessory_rejected")),
+            # A12 — has she already put an outfit on the table, and did he ask to hear
+            # it again? The two together gate `already_stated`: a recap he asked for is
+            # A5 working, the same words unasked-for are a receipt.
+            "outfit_already_stated": _stated,
+            # A RECAP ASK DOES NOT LICENSE AN UNLIMITED NUMBER OF RECAPS. If she gave
+            # the outfit on the turn immediately before, the licence is spent and this
+            # turn is a confirmation — otherwise two consecutive "tell me the outfit"
+            # turns produce the same list twice, verbatim, which is what the rejection
+            # pack does about half the time.
+            "recap_requested": asks_for_recap(user_input) and not _stated_last,
+            # A11 — THE OUTFIT FOR THIS OCCASION IS SETTLED, which is not the same as
+            # the SESSION being closed. "ok that's the dinner sorted" locks the dinner
+            # and leaves the wedding open, so `user_closed` is correctly False — and a
+            # live run answered it with "You wearing a watch or a chain with that
+            # blazer?", which is the exact A11 failure ("never after lock-in").
+            #
+            # Keyed on the ACTIVE occasion, so steering to the still-open one reopens
+            # the beat: accessories for the wedding are a fair question once the
+            # wedding is what she is building.
+            "occasion_locked": self._active_occasion_locked(),
+            # A6 — the item-state SUMMARY (owns / rejected / needs_purchase / unengaged),
+            # not the raw map: the prompt needs four labelled lines, and handing the model
+            # eleven fields per garment is how a state block becomes a paragraph again.
+            # `items` is the gate's presence signal.
+            "item_state": _items.state_summary(self._item_states()) | {"items": list(self._item_states().keys())},
+            # A7 — every occasion the session has raised, each with its status. The
+            # `occasion` key above stays the ACTIVE one; this is the one that was
+            # missing, and its absence is why a second occasion could only be dropped.
+            "occasions": _occasions.summary((self.fsm.in_session_state.get("occasions") if self.fsm else []) or []),
             "open_questions": (self.fsm.in_session_state.get("open_questions", []) if self.fsm else []),
             # Phase 3 populates these via Tier 1 memory:
             "wardrobe_knowledge": (self._tier1_memory or {}).get("wardrobe_knowledge", []),

@@ -438,6 +438,16 @@ class PersonaClient:
             # rather than being invalidated, which is a different fix.
             prefix_hashes = self._cache_prefix_hashes(system_blocks)
             _hashes = f" | prefix_hash={prefix_hashes}" if prefix_hashes else ""
+            # I2 — the raw generation length as DATA, not only as a log line. The empty
+            # spoken turns in the 2026-08-20 batch were hypothesised to be zero-length
+            # generations; settling that needs resp_chars on the turn record a reviewer
+            # reads, next to what the rewriter then did to it. (It was not the model.)
+            try:
+                if isinstance(LAST_CALL_CAPTURE, dict):
+                    LAST_CALL_CAPTURE["resp_chars"] = len(content)
+                    LAST_CALL_CAPTURE["finish_reason"] = finish_reason
+            except Exception:
+                pass
             logger.info(
                 f"[PIPELINE] stage=coaching_llm | task={self.task} | provider={self.provider} | "
                 f"model={model or self.model} | resp_chars={len(content)} | "
@@ -507,6 +517,16 @@ class PersonaClient:
         content = response.choices[0].message.content or ""
 
         self.last_call_ms = (time.monotonic() - _t0) * 1000
+        # I2 — the raw generation length as DATA, not only as a log line. The empty
+        # spoken turns in the 2026-08-20 batch were hypothesised to be zero-length
+        # generations; settling that needs resp_chars on the turn record a reviewer
+        # reads, next to what the rewriter then did to it. (It was not the model.)
+        try:
+            if isinstance(LAST_CALL_CAPTURE, dict):
+                LAST_CALL_CAPTURE["resp_chars"] = len(content)
+                LAST_CALL_CAPTURE["finish_reason"] = finish_reason
+        except Exception:
+            pass
         logger.info(
             f"[PIPELINE] stage=coaching_llm | task={self.task} | provider={self.provider} | "
             f"model={model or self.model} | resp_chars={len(content)} | "

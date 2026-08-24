@@ -11,6 +11,7 @@ User context formatting is NOT owned here — deferred to Taste Ledger (task 2.6
 import re
 
 from controller.coaching_keywords import (
+    has_accessory_rejection,
     count_vague_garment_mentions,
     extract_temperature_f,
     has_accessory_term,
@@ -514,7 +515,8 @@ Don't: "Great choice! Let me know what you end up wearing." (reopens it)
 Don't: "Want to do a final check? Show me what you've got on." (recap request)
 Don't: "So you're going with the [whole outfit restated]?" (unnecessary recap)
 Don't: send off with "have fun" / "you're set" / "go" right after shoes while accessories and the look-offer haven't been touched — that's closing early, not finishing.
-Do (the finish, in order): shoes land → "That's the base. You wear a chain or a watch with this?" → they answer → if the camera's off, a soft "want to show me how it's sitting?" → THEN the send-off.
+Do (the finish, in order): shoes land → the accessory beat, WITH A REASON ("that neckline's a bit bare — a chain would fill it" / "a watch would pull the wrist together") → they answer → if the camera's off, a soft "want to show me how it's sitting?" → THEN the send-off.
+Don't: ask about accessories as a slot with no reason behind it. "You wear a chain or a watch with this?" appeared in at least 6 of 14 review runs across every persona and occasion — that is a template, not styling judgement. If the outfit doesn't need anything, SAY SO: "It doesn't need anything else."
 Do (once that's covered): "Yeah, that's it. Have fun tonight."
 Do (if they wave the extras off): "All good — have fun tonight.\""""
 
@@ -857,7 +859,49 @@ def get_system_prompt(
             _temp_5c1 = extract_temperature_f((coaching_context or {}).get("weather"))
             _cold_5c1 = _temp_5c1 is not None and _temp_5c1 < 50
             _acc_addressed = has_warmth_accessory_term(_all_text) if _cold_5c1 else has_accessory_term(_all_text)
-            _fire_5c1 = not _fired_12_1 and len(_eura_turns(_recent)) >= 3 and not _acc_addressed
+            # A11 (2026-08-22) — two hard suppressors, both of which the batch violated.
+            #
+            # CLOSED: the user has finished. The most-cited instance in the report is an
+            # accessory ask fired AFTER "Base locked in - I'm good to go", and the live
+            # closure-pack run reproduced it one turn before he closed.
+            #
+            # REJECTED: he has already ruled accessories out. has_accessory_term reads a
+            # refusal as "the topic was covered", which is true but DECAYS — it lives in
+            # the 5-turn recent-conversation window, so the ask returns once the refusal
+            # scrolls out of it. A rejection has to outlive the window, so it is checked
+            # against the whole session's user turns, not the window.
+            _acc_rejected = bool((coaching_context or {}).get("accessory_rejected")) or has_accessory_rejection(
+                _all_text
+            )
+            _closed_5c1 = bool((coaching_context or {}).get("user_closed"))
+            # A11, second suppressor (2026-08-22): the OUTFIT is settled even though the
+            # SESSION is not. "ok that's the dinner sorted" leaves the wedding open, so
+            # user_closed is correctly False — and a live multi_occasion run answered
+            # that turn with "You wearing a watch or a chain with that blazer?". Keyed
+            # on the ACTIVE occasion, so steering to the still-open one reopens the beat.
+            _locked_5c1 = bool((coaching_context or {}).get("occasion_locked"))
+            _fire_5c1 = (
+                not _fired_12_1
+                and len(_eura_turns(_recent)) >= 3
+                and not _acc_addressed
+                and not _acc_rejected
+                and not _closed_5c1
+                and not _locked_5c1
+            )
+            if _closed_5c1 or _acc_rejected or _locked_5c1:
+                # Module-local import, matching the idiom the rest of this file uses.
+                # There is no module-level `logger` here — assuming one raised NameError
+                # INSIDE get_system_prompt, which the controller turned into a generic
+                # "temporary hiccup" api_error on four of six turns. No unit test caught
+                # it (they all stub the prompt build); a live rejection-pack run did.
+                import logging as _logging
+
+                _logging.getLogger(__name__).info(
+                    "[ACCESSORY_5C1] suppressed | closed=%s rejected=%s locked=%s",
+                    _closed_5c1,
+                    _acc_rejected,
+                    _locked_5c1,
+                )
             # 5C.2 — camera offer: outfit proposed, accessories already addressed,
             # not already offered, camera off. Pass 9.1 — gated AFTER accessories
             # (has_accessory_term) so the flow is shoes → accessories → camera, not
@@ -868,6 +912,9 @@ def get_system_prompt(
             if (
                 not _fired_12_1
                 and not _fire_5c1
+                # A10 — never invite the camera after the user has closed. The batch has
+                # a camera invite as the session-CLOSING line in two runs.
+                and not (coaching_context or {}).get("user_closed")
                 and (
                     not (coaching_context or {}).get("camera_active")
                     and has_full_outfit(_all_text)

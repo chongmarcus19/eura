@@ -2,7 +2,7 @@
   "counts": {
     "tables": 34,
     "columns": 362,
-    "files_parsed": 773
+    "files_parsed": 818
   },
   "schema": {
     "users": {
@@ -997,7 +997,7 @@
         "api/models.py:72",
         "api/models.py:199",
         "eura_mcp/profiles.py:214",
-        "scripts/onboarding_drive.py:317",
+        "scripts/onboarding_drive.py:324",
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/seed_test_data.py:89",
         "scripts/user_journey_harness.py:83",
@@ -1025,7 +1025,7 @@
         "scripts/reasoner_negctl.py:70",
         "scripts/reasoner_prompt_dump.py:216",
         "scripts/reasoner_round7_rating.py:169",
-        "scripts/reasoner_round7_realphoto.py:113",
+        "scripts/reasoner_round7_realphoto.py:112",
         "scripts/reasoner_run1.py:60",
         "scripts/reasoner_strip_capture2.py:105",
         "scripts/reasoner_strip_capture3.py:99",
@@ -1326,7 +1326,7 @@
         "api/models.py:72",
         "api/models.py:199",
         "eura_mcp/profiles.py:214",
-        "scripts/onboarding_drive.py:317",
+        "scripts/onboarding_drive.py:324",
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/user_journey_harness.py:83",
         "services/visual_qa_service.py:142",
@@ -1381,7 +1381,7 @@
         "scripts/reasoner_negctl.py:70",
         "scripts/reasoner_prompt_dump.py:216",
         "scripts/reasoner_round7_rating.py:169",
-        "scripts/reasoner_round7_realphoto.py:113",
+        "scripts/reasoner_round7_realphoto.py:112",
         "scripts/reasoner_run1.py:60",
         "scripts/reasoner_strip_capture2.py:105",
         "scripts/reasoner_strip_capture3.py:99",
@@ -4098,7 +4098,7 @@
         "services/storage/closet_db.py:2496"
       ],
       "readers": [
-        "api/routes/mart.py:656",
+        "api/routes/mart.py:723",
         "services/storage/closet_db.py:2517"
       ],
       "select_star": [
@@ -5973,7 +5973,7 @@
         "services/storage/closet_db.py:776"
       ],
       "readers": [
-        "controller/handlers/chat_handlers.py:1545",
+        "controller/handlers/chat_handlers.py:1827",
         "controller/taste_context.py:134",
         "scripts/onboarding_drive.py:100",
         "services/closet/profile.py:492",
@@ -6423,7 +6423,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604"
+        "controller/mira_controller.py:2089"
       ],
       "readers": [],
       "select_star": [
@@ -6442,7 +6442,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604",
+        "controller/mira_controller.py:2089",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -6462,7 +6462,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604",
+        "controller/mira_controller.py:2089",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [],
@@ -6494,7 +6494,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604",
+        "controller/mira_controller.py:2089",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -6529,7 +6529,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604",
+        "controller/mira_controller.py:2089",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -6551,7 +6551,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604",
+        "controller/mira_controller.py:2089",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -6573,7 +6573,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:1604",
+        "controller/mira_controller.py:2089",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -7750,11 +7750,11 @@
       "star_only_in": [],
       "writers": [
         "scripts/sync_shopify_products.py:177",
-        "tests/test_shopify_local_index.py:678"
+        "tests/test_shopify_local_index.py:687"
       ],
       "readers": [
         "scripts/sync_shopify_products.py:177",
-        "tests/test_shopify_local_index.py:760"
+        "tests/test_shopify_local_index.py:769"
       ],
       "select_star": [
         "tests/test_shopify_local_index.py"
@@ -7767,7 +7767,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:678"
+        "tests/test_shopify_local_index.py:687"
       ],
       "readers": [],
       "select_star": [
@@ -7781,7 +7781,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:678"
+        "tests/test_shopify_local_index.py:687"
       ],
       "readers": [],
       "select_star": [
@@ -7795,7 +7795,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:678"
+        "tests/test_shopify_local_index.py:687"
       ],
       "readers": [],
       "select_star": [
@@ -7833,7 +7833,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:678"
+        "tests/test_shopify_local_index.py:687"
       ],
       "readers": [],
       "select_star": [
@@ -7883,7 +7883,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:678"
+        "tests/test_shopify_local_index.py:687"
       ],
       "readers": [],
       "select_star": [
@@ -7909,7 +7909,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:678"
+        "tests/test_shopify_local_index.py:687"
       ],
       "readers": [],
       "select_star": [
@@ -7923,10 +7923,10 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:678"
+        "tests/test_shopify_local_index.py:687"
       ],
       "readers": [
-        "tests/test_shopify_local_index.py:678"
+        "tests/test_shopify_local_index.py:687"
       ],
       "select_star": [
         "tests/test_shopify_local_index.py"
@@ -7951,15 +7951,15 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:678"
+        "tests/test_shopify_local_index.py:687"
       ],
       "readers": [
         "scripts/sync_shopify_products.py:177",
         "tests/test_shopify_local_index.py:667",
         "tests/test_shopify_local_index.py:672",
-        "tests/test_shopify_local_index.py:678",
-        "tests/test_shopify_local_index.py:751",
-        "tests/test_shopify_local_index.py:760"
+        "tests/test_shopify_local_index.py:687",
+        "tests/test_shopify_local_index.py:760",
+        "tests/test_shopify_local_index.py:769"
       ],
       "select_star": [
         "tests/test_shopify_local_index.py"
@@ -7972,7 +7972,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:678"
+        "tests/test_shopify_local_index.py:687"
       ],
       "readers": [
         "scripts/sync_shopify_products.py:177"
@@ -8000,7 +8000,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "tests/test_shopify_local_index.py:678"
+        "tests/test_shopify_local_index.py:687"
       ],
       "readers": [],
       "select_star": [

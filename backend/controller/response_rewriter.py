@@ -37,6 +37,252 @@ from controller.coaching_keywords import has_accessory_term, has_camera_invite
 logger = logging.getLogger(__name__)
 
 
+# --------------------------------------------------------------------------- #
+# Rewrite capture + output validity (A1/A2, I1/I2)                            #
+#                                                                             #
+# WHY A CAPTURE AND NOT A LOG LINE. The standing rule in planning/DESIGN_LOG.md#
+# is that a channel which cannot be read off the report is not finished, and   #
+# its corollary that logging is not instrumenting: logger.info() is readable   #
+# by whoever is attached to the process at the moment it fires, and every      #
+# consumer here -- a harness run, a scorecard, a review after the fact --      #
+# reads an artifact. So the rewrite rides the same road the assembled prompt   #
+# already does: a module-level capture (mirroring eura_persona's              #
+# LAST_PROMPT_CAPTURE), read by eura_mcp.diagnostics, surfaced by send_message,#
+# rendered into the transcript. No controller edit is needed to READ it.       #
+# --------------------------------------------------------------------------- #
+
+# Tokens that cannot end a finished sentence. A response ending here lost its
+# complement to a CUT -- "you're.", "you're and it shows." -- which is the exact
+# malformation class the 2026-08-20 batch shipped to TTS.
+# PRECISION OVER COVERAGE, deliberately. A false positive here is more expensive than
+# a miss: the guard would restore the pre-rewrite text, ship the banned tic, and burn
+# the zero-fires convergence gate on a sentence that was fine. So this lists only
+# endings that are NEVER a finished sentence in Eura's register. Prepositions and
+# copulas that legitimately close a clause are excluded on purpose -- "Throw it on.",
+# "I don't want to.", "I think so.", "That's what it is." are all correct English and
+# an earlier draft of this rule rejected every one of them.
+_DANGLING_TAIL_RE = re.compile(
+    r"\b(?:you'?re|that'?s|it'?s|we'?re|they'?re|i'?m|the|an?|and|but|or|nor)"
+    r"\s*[.!?,;:]?\s*$",
+    re.I,
+)
+
+# Prepositions are only a fragment in a STATEMENT. English stalls them at the end of
+# a question all the time, and Eura asks these constantly on a cold run:
+# "What are you working with?", "What do you have to work with?", "What's it made of?"
+# Both were flagged as malformed by an earlier draft that listed "with" unconditionally,
+# failing the output gate on two perfectly good turns. The guard itself did the right
+# thing there — input and output were equally "malformed", so nothing was rolled back —
+# but a gate that cries wolf on correct English is a gate that gets ignored.
+# Deliberately short. "to" and "for" are excluded because they close real statements
+# all the time -- "I don't want to.", "that's what it's for." -- and this list only
+# earns its place if everything on it is genuinely never a sentence ending.
+_DANGLING_PREP_RE = re.compile(r"\b(?:with|of|than|from|about)\s*[.!,;:]?\s*$", re.I)
+
+# A response that ends on a FUNCTION WORD with NO terminal punctuation at all.
+#
+# The missing-punctuation condition is what makes this precise enough to keep. "I
+# don't want to." and "that's what it's for." are correct English and both end with a
+# period; a cut that severed a complement takes the punctuation with it, so the
+# residue ends mid-air. That is the signature, and it is why "to" and "for" — which
+# the list above excludes on purpose — are safe to name here.
+#
+# Found by a live run: `[\s,—-]+go\b\.?` excised the verb from "how sharp we need to
+# go." and the result shipped, because no rule described "ends on an infinitive
+# marker". The cut itself is fixed at source; this is the backstop for the next one.
+# PRECISION OVER COVERAGE, again, and it cost two rounds to get right. The first
+# draft listed every function word and fired on "...you nailed it" and "That's the
+# base with that" — both correct output of the A1 repair, both merely lacking a final
+# period. Objects and demonstratives close real sentences; only these never do.
+# SUBJECT pronouns are on this list; OBJECT pronouns are not, and the difference is
+# the whole reason "you nailed it" and "That's the base with that" stay clean while
+# "That decides how sharp we" does not. English ends sentences on it/you/that/them
+# constantly and never on i/we/they/he/she.
+_NAKED_FUNCTION_TAIL_RE = re.compile(
+    r"\b(?:to|into|onto|and|but|or|nor|the|an?|of"
+    r"|is|are|was|were|be|been|going|gonna|need|needs|want|wants"
+    r"|i|we|they|he|she)\s*$",
+    re.I,
+)
+
+# Space before punctuation, a doubled connector, or a run of blanks -- the visible
+# residue of an excision that _phrase_cleanup did not reach.
+_PUNCT_ARTIFACT_RE = re.compile(
+    r"\s[,;:!?]|,\s*,|;\s*;|\s\.(?!\.)"
+    # Whitespace hard against a closing quote or bracket. See _quoted_spans: the
+    # sentence around a mangled quotation stays grammatical, so this is the only
+    # surface signal that something inside it was deleted.
+    r"|\s[\"\u201d\u2019)\]}]"
+)
+
+# TWO SUBJECTS IN A ROW — "That'll that's the base.", "It's that's the base."
+#
+# The residue of a SWAP that replaced a predicate without consuming the subject in
+# front of it. Distinct from the orphaned copula below, which is a subject with its
+# predicate missing; this is a subject with somebody else's subject appended. Found
+# on a live correction run after `\block it in\b` fired inside "That'll lock it in."
+# FIRST-PERSON SUBJECTS ARE IN HERE for the same reason the swap above now takes any
+# subject: the first version listed the four that had been observed, and "Give me the
+# vibe and I'll lock it in." shipped as "...and I'll that's the base." one run later.
+# THE APOSTROPHE IS REQUIRED ON BOTH HALVES, and getting that wrong cost a live run.
+# Widening the first group to bare pronouns with an OPTIONAL contraction made this
+# fire on ordinary English — "what else do you have up top that you're thinking about"
+# matched `that` + `you're` and failed a perfectly good turn. A doubled subject is two
+# CONTRACTED subjects in a row; the contraction is what makes the second one a
+# stranded copula rather than a relative pronoun doing its job.
+_DOUBLED_SUBJECT_RE = re.compile(
+    r"\b(?:that|this|it|we|you|i|they|he|she)'(?:ll|s|m|re|ve)\s+"
+    r"(?:that's|this is|it's|you're|we're|i'm)\b",
+    re.I,
+)
+
+# A copula stranded MID-sentence: "you're and it shows.", "you're, you nailed it".
+# The tail check above cannot see these -- the sentence ends on a real word, and the
+# break is upstream of it.
+_ORPHANED_COPULA_RE = re.compile(
+    r"\b(?:you'?re|that'?s|it'?s|we'?re|they'?re)\s*(?:[,;.!?]|\b(?:and|but|so|or)\b)",
+    re.I,
+)
+
+
+def _is_malformed(text) -> str | None:
+    """Return a short reason if `text` is not shippable, else None.
+
+    Deliberately narrow. This is a gate on a release-blocking defect, not a style
+    check -- every rule here corresponds to a fragment class observed in the batch,
+    and a rule that fires on ordinary speech would hand the floor a veto over
+    correct output, which is the one way this makes things worse.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return "empty"
+    stripped = text.strip()
+    if _DANGLING_TAIL_RE.search(stripped):
+        return "dangling_clause"
+    # THE MISSING PUNCTUATION IS THE WHOLE RULE, and leaving it out cost a false
+    # positive on a live celebrity run: "it's simple enough to not think about." is
+    # correct English and was failed as malformed. English strands prepositions at the
+    # end of finished sentences constantly ("nothing to worry about.", "that's what
+    # it's made of."); what it does NOT do is end a sentence on a preposition with the
+    # full stop missing, which is the signature of a cut that took the object and the
+    # punctuation with it — the documented failure this rule was written for was
+    # "That's the base to", with no period.
+    if not stripped.endswith("?") and stripped[-1] not in ".!?…" and _DANGLING_PREP_RE.search(stripped):
+        return "dangling_preposition"
+    # No terminal punctuation AND ending on a function word. See the regex comment:
+    # the missing punctuation is the whole precision argument, so this must stay
+    # conditioned on it.
+    if stripped[-1] not in ".!?…" and _NAKED_FUNCTION_TAIL_RE.search(stripped):
+        return "severed_complement"
+    if "  " in text:
+        return "double_space"
+    if _PUNCT_ARTIFACT_RE.search(text):
+        return "punct_artifact"
+    if _ORPHANED_COPULA_RE.search(text):
+        return "orphaned_copula"
+    if _DOUBLED_SUBJECT_RE.search(stripped):
+        return "doubled_subject"
+    return None
+
+
+def _blank_capture() -> dict:
+    return {
+        "captured": False,
+        "stages": [],
+        "validity_fires": 0,
+        "self_repetition": [],
+        "personal_attribute_claims": [],
+        "floor_superlatives": [],
+        # A6 — she told him to buy something he owns. A13 — she quoted his own phrase
+        # back for the second time. Both declared here rather than created on first
+        # write, so a turn where they did not fire reads as MEASURED-AND-ZERO in the
+        # transcript rather than as a key that happens to be absent.
+        "owned_purchase_claims": [],
+        "mirrored_phrases": [],
+        # A12/6c — a question this conversation had already asked, cut.
+        "repeat_questions": [],
+        # A12 — an outfit she had already given, restated on a turn he did not ask for it.
+        "restatements": [],
+        # A7 — she wished him well on an occasion that was never assembled.
+        "unassembled_endorsements": [],
+        "resp_chars_in": None,
+        "resp_chars_out": None,
+    }
+
+
+LAST_REWRITE_CAPTURE: dict = _blank_capture()
+
+
+def begin_rewrite_capture(response: str) -> None:
+    """Open a capture for one turn's post-processing chain. Called by the controller
+    immediately before the first stage so a turn that never reached the rewriter
+    reads as captured=False rather than replaying the previous turn's stages."""
+    global LAST_REWRITE_CAPTURE
+    LAST_REWRITE_CAPTURE = _blank_capture()
+    LAST_REWRITE_CAPTURE["captured"] = True
+    LAST_REWRITE_CAPTURE["resp_chars_in"] = len(response or "")
+    # I2 — CLEAR THE MODEL-CALL CAPTURE TOO (board #22 finding 7). `LAST_CALL_CAPTURE`
+    # is only written when a coaching call happens, so on a CANNED path (a commerce
+    # deflection, a handler fallback) it still held the PREVIOUS turn's numbers:
+    # `llm_resp_chars` read 242 against `resp_chars_in` of 151. That is a stale value
+    # in the exact channel I2 uses to separate a generation failure from a
+    # post-processing one — the field has to read null on a turn that never called the
+    # model, not last turn's answer.
+    try:
+        from services.llm import persona_client as _pc
+
+        _pc.LAST_CALL_CAPTURE = None
+    except Exception:
+        pass
+
+
+def rewrite_capture() -> dict:
+    """Read-only view of the last captured chain."""
+    return dict(LAST_REWRITE_CAPTURE)
+
+
+def _guard(stage: str, before: str, after: str, fired: list) -> str:
+    """Record one stage and refuse an output that is worse-formed than its input.
+
+    THE FLOOR IS A BAN BYPASS AND IS COUNTED AS ONE. Returning `before` ships the
+    banned tic the stage existed to remove: the failure stops being a malformed
+    sentence and becomes a phrase ban that silently stopped working, and a
+    zero-malformed gate passes either way. So every rejection is counted, named and
+    attributed to the pattern that fired. `validity_fires` is a convergence gate in
+    its own right -- a firing check means a pattern is still malformed, NOT that the
+    guard is doing its job.
+
+    A malformed INPUT is a different finding and is not a fire: the coaching call
+    truncates mid-sentence when it hits its token ceiling, and blaming the rewriter
+    for a fragment it inherited would send I1 chasing the wrong stage.
+    """
+    after_bad = _is_malformed(after)
+    before_bad = _is_malformed(before)
+    entry = {
+        "stage": stage,
+        "before": before,
+        "after": after,
+        "patterns_fired": list(fired),
+        "rejected": None,
+        "inherited_malformation": before_bad,
+    }
+    result = after
+    if after_bad and not before_bad:
+        entry["rejected"] = after_bad
+        LAST_REWRITE_CAPTURE["validity_fires"] = LAST_REWRITE_CAPTURE.get("validity_fires", 0) + 1
+        logger.warning(
+            "[REWRITE_INVALID] stage=%s reason=%s patterns=%s before=%r after=%r",
+            stage,
+            after_bad,
+            fired,
+            before,
+            after,
+        )
+        result = before
+    LAST_REWRITE_CAPTURE.setdefault("stages", []).append(entry)
+    LAST_REWRITE_CAPTURE["resp_chars_out"] = len(result or "")
+    return result
+
+
 # Context window around a match: if "you mentioned" / "you talked about" /
 # "if you have" / "didn't you say" appears within this many characters of
 # the "your X" match, treat the reference as already hedged and skip.
@@ -250,9 +496,14 @@ def rewrite_assertive_conversational(response: str, wardrobe) -> str:
 
     # Phase 2: apply rewrites from end to start so earlier offsets don't
     # shift.
+    before = response
     for start, end, repl in reversed(kept):
         response = response[:start] + repl + response[end:]
-    return response
+    # This stage only ever INSERTS ("your X" -> "that X you mentioned"), so it cannot
+    # orphan a clause. It is guarded anyway: the chain's value is that every stage is
+    # attributable, and a stage exempt from the capture is a stage a future regression
+    # can hide in.
+    return _guard("rewrite_assertive_conversational", before, response, [f"hedge:{r}" for *_a, r in kept])
 
 
 # --------------------------------------------------------------------------- #
@@ -312,19 +563,22 @@ _PHRASE_CUT_PATTERNS = [
     # move" tail rejects "make a move" / "move on" / "move the …". Noun-subject
     # forms ("the henley is the move") are intentionally NOT cut — excising the
     # predicate orphans the subject — they're DETECT-logged below instead.
-    re.compile(r"\b(?:that|it|this|those|these|they)(?:'s|'re| is| are)\s+(?:the|your)\s+move\b", re.I),
     re.compile(
         r"\bwithout\s+(?:looking like you(?:'?re)?\s+|making it look like you(?:'?re)?\s+)?"
         r"(?:trying|tried)(?:\s+(?:too|so)\s+hard)?\b",
         re.I,
     ),
     re.compile(r"\bwithout\s+(?:thinking about it too hard|overthinking it|overdoing it)\b", re.I),
-    re.compile(r"\bnot\s+(?:trying\s+(?:too|so)\s+hard|overdoing it|overthinking it)\b", re.I),
-    re.compile(r"\b(?:you\s+)?don'?t\s+(?:wanna\s+|want to\s+)?look like you(?:'?re)?\s+trying\b", re.I),
-    # Pass 10.1 — "not overdressed" family. "overdoing it" is covered above; add the
-    # overdress stems. Cut unconditionally (function sees only the response string,
-    # no transcript) — false-positive rate is near zero.
-    re.compile(r"\b(?:without\s+overdressing|not\s+overdressed)\b", re.I),
+    re.compile(r"\bwithout\s+overdressing\b", re.I),
+    # 2026-08-21 (A1) — the Pass 10.1 "trying too hard" / "overdressed" / "is the move"
+    # family MOVED OUT of this table and into _CLAUSE_SWAP_PATTERNS below. They were
+    # CUTs, and every one of them excised a COMPLEMENT while leaving its subject and
+    # copula standing: "you're not trying too hard." lost its predicate and shipped as
+    # "you're." Six malformed lines in the 2026-08-20 batch reproduce exactly from this
+    # table and nothing else. A ban whose enforcement produces a fragment has not
+    # enforced anything -- it has traded a tic for a broken sentence, which TTS then
+    # reads aloud. They are swaps now, and _is_malformed() is the backstop that makes a
+    # regression here loud instead of shipping.
 ]
 # SWAP: single-word, context-safe 1:1 replacement.
 # Pass 20.1 — "genuinely" as a compliment intensifier ("genuinely strong",
@@ -423,6 +677,74 @@ _PHRASE_SWAP_PATTERNS = [
         # "right for this tonight", which is worse English than the tic it replaced.
         r"\1 right",
     ),
+    # ---------------------------------------------------------------------------
+    # 2026-08-21 (A1) — CLAUSE-LEVEL swaps for the family that used to be CUT.
+    #
+    # THE RULE THIS ENCODES: a ban may not remove a complement and leave its subject
+    # standing. Where the tic IS the predicate, the replacement has to be a predicate
+    # too. Ordered widest-first only for readability -- the splice de-overlaps by
+    # (start, -length), so at a shared start the longest span wins regardless of
+    # position in this list, which is what makes the subject-bearing forms beat the
+    # bare ones below them.
+    #
+    # Every replacement is checked against the ban lists it is enforcing: none of them
+    # contains "without trying", "is the move", or any other suppressed phrase, so a
+    # swap cannot re-trigger its own pattern and stall the fixed-point loop.
+    # ---------------------------------------------------------------------------
+    # Subject + copula + tic. "you're not trying too hard" -> "it looks easy".
+    (
+        re.compile(r"\b(?:you'?re|it'?s|that'?s|this\s+is)\s+not\s+trying\s+(?:too|so)\s+hard\b", re.I),
+        "it looks easy",
+    ),
+    (
+        re.compile(r"\b(?:you'?re|it'?s|that'?s|this\s+is)\s+not\s+overdressed\b", re.I),
+        "it's pitched right",
+    ),
+    (
+        re.compile(r"\b(?:you'?re|it'?s|that'?s|this\s+is)\s+not\s+(?:overthinking|overdoing)\s+it\b", re.I),
+        "it stays simple",
+    ),
+    # Conjunction-led, no subject to preserve. "Clean but not trying too hard" ->
+    # "Clean but relaxed" -- the backref keeps whichever conjunction was there.
+    (re.compile(r"\b(but|and)\s+not\s+trying\s+(?:too|so)\s+hard\b", re.I), r"\1 relaxed"),
+    (re.compile(r"\b(but|and)\s+not\s+overdressed\b", re.I), r"\1 pitched right"),
+    (re.compile(r"\b(but|and)\s+not\s+(?:overthinking|overdoing)\s+it\b", re.I), r"\1 simple"),
+    # Bare residual forms, for the contexts the two above do not reach.
+    # "not LIKE you're trying too hard" — the same ban with a clause wedged into it,
+    # which every pattern here missed because they all require "not trying" adjacent.
+    # It shipped in turn 1 of the live rejection-pack run on 2026-08-22: "you want to
+    # look sharp but not like you're trying too hard."
+    (
+        re.compile(
+            r"\bnot\s+like\s+(?:you(?:'?re|'?ve)?|he(?:'?s)?|it(?:'?s)?)\s+(?:trying|tried)\s+(?:too|so)\s+hard\b", re.I
+        ),
+        # "relaxed", NOT "forced": the phrase means effortless, and an earlier draft of
+        # this replacement inverted the sentence -- "sharp but forced" says the opposite
+        # of what she meant. A swap that changes the meaning is worse than the tic.
+        "relaxed",
+    ),
+    (re.compile(r"\bnot\s+trying\s+(?:too|so)\s+hard\b", re.I), "relaxed"),
+    (re.compile(r"\bnot\s+overdressed\b", re.I), "pitched right"),
+    (re.compile(r"\bnot\s+(?:overthinking|overdoing)\s+it\b", re.I), "keeping it simple"),
+    # NOTE — the "without ..." adjuncts STAY CUT (they live in _PHRASE_CUT_PATTERNS).
+    # Swapping them was tried and reverted the same hour: cutting "without trying" is
+    # what EXPOSES the larger critic-speak tic behind it, so the fixed-point loop can
+    # then swap "is doing a lot" -> "is the strongest part". Filling the adjunct slot
+    # instead left "The jacket is doing a lot without looking overdone." -- grammatical,
+    # and still carrying the worse of the two banned phrases. An adjunct is not a
+    # complement: cutting one leaves a whole sentence behind, which is why this family
+    # never produced a fragment and does not need a swap.
+    # (test_phrase_tic_cascade::test_a_cut_that_exposes_a_swap_is_still_swapped pins it.)
+    (
+        re.compile(r"\b(?:you\s+)?don'?t\s+(?:wanna\s+|want to\s+)?look like you(?:'?re)?\s+trying\b", re.I),
+        "keep it easy",
+    ),
+    # Pronoun-subject "is the move". Was a CUT, and "That's the move." cut to nothing at
+    # all -- the whole response, gone. The noun-subject variant stays DETECT-only below.
+    (
+        re.compile(r"\b(?:that|it|this|those|these|they)(?:'s|'re| is| are)\s+(?:the|your)\s+move\b", re.I),
+        "I'd go with that",
+    ),
 ]
 # DETECT-ONLY: predicate tics — log, never mutate (cutting mangles grammar).
 _PHRASE_DETECT_PATTERNS = [
@@ -452,6 +774,11 @@ def _phrase_cleanup(text: str) -> str:
     text = re.sub(r"\s+(?:and|but|so|or)\s*([.!?])", r"\1", text, flags=re.I)  # dangling conjunction
     text = re.sub(r"\s*[,—-]\s*([.!?,;])", r"\1", text)  # dangling connector before punct
     text = re.sub(r"\s+([.!?,;])", r"\1", text)  # space before punct
+    # Whitespace against a closing quote or bracket is an excision artifact BY
+    # DEFINITION — nobody writes `considered "`. Cheap, and it is the visible half of
+    # blocker 1 even once the cut itself is refused.
+    text = re.sub(r"\s+([\"\u201d\u2019')\]}])", r"\1", text)
+    text = re.sub(r"([\"\u201c\u2018(\[{])\s+", r"\1", text)
     text = re.sub(r"\s{2,}", " ", text)  # collapse whitespace
     text = re.sub(r"([.!?])[\s.]*\1", r"\1", text)  # doubled terminal punct
     text = re.sub(r"([.!?]\s+)(?:and|but|so)\s+", r"\1", text, flags=re.I)  # leading connector after sentence
@@ -481,26 +808,68 @@ def scrub_phrase_tics(response: str) -> str:
     """
     if not response or not isinstance(response, str):
         return response
+    before = response
+    fired: list[str] = []
     for _ in range(3):
-        scrubbed = _scrub_once(response)
+        scrubbed, pats = _scrub_once(response)
+        fired.extend(pats)
         if scrubbed == response:
-            return response
+            break
         response = scrubbed
-    return response
+    return _guard("scrub_phrase_tics", before, response, fired)
 
 
-def _scrub_once(response: str) -> str:
-    """One collect-and-splice pass. See scrub_phrase_tics for why it is called more than once."""
+#: QUOTED SPANS ARE OFF LIMITS TO EVERY SCRUB (board #22 blocker 1).
+#:
+#: Live: `Both do the "looks considered without looking like you tried" thing ALD
+#: built its name on.` became `Both do the "looks considered " thing ALD built its
+#: name on.` The cut fired INSIDE THE QUOTATION, so the surrounding sentence stayed
+#: perfectly grammatical, the validity check saw nothing wrong, `validity_fires` was 0
+#: and `malformed_out` was null. The user hears a mangled quotation with a dangling
+#: space before the closing quote.
+#:
+#: THE CHECK WAS TESTING THE SENTENCE; THE DAMAGE WAS INSIDE A SPAN THE SENTENCE DOES
+#: NOT DEPEND ON. No grammatical test can catch that, which is why this is a
+#: positional rule rather than another pattern: a quotation is somebody's words, and a
+#: phrase-tic scrub has no licence to edit them however it reads afterwards.
+_QUOTE_PAIR_RE = re.compile(r"[\"\u201c\u2018']([^\"\u201c\u201d\u2018\u2019']{1,200})[\"\u201d\u2019']")
+
+
+def _quoted_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) of every quoted region, so a cut can be refused inside one."""
+    return [(m.start(), m.end()) for m in _QUOTE_PAIR_RE.finditer(text or "")]
+
+
+def _inside_quotes(start: int, end: int, spans: list) -> bool:
+    return any(qs < start and end <= qe for qs, qe in spans)
+
+
+def _scrub_once(response: str) -> tuple[str, list[str]]:
+    """One collect-and-splice pass. See scrub_phrase_tics for why it is called more than once.
+
+    Returns (text, patterns_fired). The pattern strings ride out with the text because
+    a mutation nobody can attribute to a rule is not diagnosable -- I1 needs to name
+    which pattern produced a given rewrite, not merely that the response changed.
+    """
+    original = response
     try:
         # Detect-only predicate tics — log like detect_capability_leaks.
         detected = [m.group(0) for pat in _PHRASE_DETECT_PATTERNS for m in pat.finditer(response)]
         if detected:
             logger.warning("[PHRASE_TIC_DETECT] %s", detected)
 
-        cands: list[tuple[int, int, str]] = []
+        quoted = _quoted_spans(response)
+        cands: list[tuple[int, int, str, str]] = []
         for pat in _PHRASE_CUT_PATTERNS:
             for m in pat.finditer(response):
-                cands.append((m.start(), m.end(), ""))
+                # A CUT inside a quotation is refused outright — see _quoted_spans.
+                # SWAPs below are left alone: they replace rather than delete, so they
+                # cannot leave the orphaned fragment this rule exists to prevent, and
+                # refusing them would silently ship a banned tic she was quoting.
+                if _inside_quotes(m.start(), m.end(), quoted):
+                    logger.info("[PHRASE_TIC_SKIP] cut refused inside a quotation: %s", m.group(0)[:60])
+                    continue
+                cands.append((m.start(), m.end(), "", pat.pattern))
         for pat, repl in _PHRASE_SWAP_PATTERNS:
             for m in pat.finditer(response):
                 # EXPANDED AT MATCH TIME, not at splice time. The applier below splices spans by
@@ -509,20 +878,21 @@ def _scrub_once(response: str) -> str:
                 # would otherwise be written into the response literally. Expanding here keeps the
                 # span mechanism intact and lets a swap carry part of what it matched, which is what
                 # makes verb agreement survivable ("that print IS", "the socks ARE").
-                cands.append((m.start(), m.end(), m.expand(repl)))
+                cands.append((m.start(), m.end(), m.expand(repl), pat.pattern))
         if not cands:
-            return response
+            return response, []
 
         cands.sort(key=lambda c: (c[0], -(c[1] - c[0])))
-        kept: list[tuple[int, int, str]] = []
+        kept: list[tuple[int, int, str, str]] = []
         last_end = -1
-        for start, end, repl in cands:
+        for start, end, repl, src in cands:
             if start < last_end:
                 continue
-            kept.append((start, end, repl))
+            kept.append((start, end, repl, src))
             last_end = end
 
-        for start, end, repl in reversed(kept):
+        fired = [src for *_rest, src in kept]
+        for start, end, repl, _src in reversed(kept):
             # Case-preserve a SWAP: if the replaced span was capitalized (e.g. a
             # sentence-opening "Genuinely"/"Intentional") and the lowercase replacement
             # would land mid-response, carry the capital over. _phrase_cleanup only fixes
@@ -530,9 +900,20 @@ def _scrub_once(response: str) -> str:
             if repl and response[start : start + 1].isupper() and repl[:1].islower():
                 repl = repl[0].upper() + repl[1:]
             response = response[:start] + repl + response[end:]
-        return _phrase_cleanup(response)
+        out = _phrase_cleanup(response)
+
+        # A WRAP-UP THAT IS THE WHOLE TURN. Pass 15.1 cut "Done." / "Easy, put-together,
+        # done." to nothing, and its tests asserted that as correct -- which is where A2's
+        # empty responses came from. It is only correct when the wrap-up TRAILS content:
+        # a bare "Done." is not chatbot punctuation, it is the 2-5 word confirm-and-release
+        # turn the coaching prompt teaches at eura_coaching_system.py:154 and :294. Deleting
+        # it hands the voice path an empty utterance on precisely the turn the user just
+        # said "that's the one". So the excision is declined when nothing would survive it.
+        if original.strip() and not out.strip():
+            return original, []
+        return out, fired
     except Exception:
-        return response  # a scrub regression must never drop the coaching response
+        return response, []  # a scrub regression must never drop the coaching response
 
 
 def reduce_em_dash_density(response: str) -> str:
@@ -562,6 +943,12 @@ def reduce_em_dash_density(response: str) -> str:
 # AND no camera covered, this turn or prior). Reuses scrub's de-overlap + cleanup.  #
 # --------------------------------------------------------------------------- #
 _CLOSURE_SWAP_PATTERNS = [
+    # 2026-08-21 (A1) — "you're good TO GO" first, and the ordering is the point. The
+    # narrower "you're good" below matched inside it, the trailing-"go" CUT then ate
+    # " go.", and the turn shipped as "That's the base to" -- a dangling preposition
+    # with its terminal punctuation gone. Widest span at a shared start wins the
+    # de-overlap, so this consumes the whole idiom and the CUT finds nothing left.
+    (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good|there)\s+to\s+go\b", re.I), "that's the base"),
     (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good|there)\b", re.I), "that's the base"),
     (re.compile(r"\bthat'?s\s+(?:you\s+)?(?:all\s+)?(?:done|set|sorted)\b", re.I), "that's the base"),
     # Pass 15.1 — "That's your outfit" / "that's your fit" is the same premature-close
@@ -573,6 +960,22 @@ _CLOSURE_SWAP_PATTERNS = [
     # "locked in" / "lock it in" — same premature-close family (leaked on Dev T3/T4,
     # Theo T1). Anchored so the verb sense ("I locked in the loafers") is left alone.
     (re.compile(r"\b(?:you'?re|we'?re|that'?s|it'?s)\s+locked in\b", re.I), "that's the base"),
+    # THE SUBJECT HAS TO BE CONSUMED WITH THE VERB PHRASE, and this is the second
+    # defect of this exact class the packs have found. The bare `\block it in\b` swap
+    # assumes the idiom stands alone; when it is a predicate with a subject already in
+    # front of it, swapping only the predicate leaves TWO subjects. Measured on a live
+    # correction run: "That'll lock it in." shipped as "That'll that's the base."
+    #
+    # Widest-span-at-a-shared-start wins the de-overlap (see the note above), so this
+    # entry consumes the subject and the bare form below never sees the text.
+    (
+        re.compile(
+            r"\b(?:that|this|it|which|i|we|you|they|he|she)"
+            r"(?:'?ll|'?s|'?m|'?re| will| would| should| can| shall)?\s+locks?\s+it\s+in\b",
+            re.I,
+        ),
+        "that's the base",
+    ),
     (re.compile(r"\block it in\b", re.I), "that's the base"),
 ]
 # Pass 7 (closure-attractor fix) — SEND-OFF farewells. These signal the conversation
@@ -587,11 +990,1025 @@ _CLOSURE_CUT_PATTERNS = [
         re.I,
     ),
     re.compile(r"\bhave (?:fun|a (?:good|great|sick) (?:one|night|time))\b[^.!?\n]*[.!?]?", re.I),
-    re.compile(r"[\s,—-]+go\b\.?(?=\s*$)", re.I),  # trailing "— go." / ", go"
+    # Trailing "— go." / ", go" as a send-off.
+    #
+    # THE SEPARATOR MUST CARRY PUNCTUATION, which is what the line above always said
+    # this matched and what the character class never enforced: `[\s,—-]+` accepts
+    # pure whitespace, so any sentence merely ENDING in the word "go" was a send-off.
+    #
+    # Two live runs, two fragments, same pattern:
+    #   "That'll tell me how sharp we need to go."  ->  "...how sharp we need to"
+    #   "That decides how sharp we go."             ->  "That decides how sharp we"
+    #
+    # The first was patched with a `(?<!\bto)` lookbehind — which fixed that sentence
+    # and nothing else, because the real class is "go with a subject or an infinitive
+    # marker in front of it", not "go after the word to". Requiring a comma or a dash
+    # is the rule the comment describes, and it covers the class rather than the two
+    # instances that happened to be observed.
+    # The separator set includes a SENTENCE BOUNDARY as well as a comma or dash, so a
+    # send-off standing as its own sentence ("That's the fit. Go.") is still cut. What
+    # it excludes is plain whitespace, which is the only thing that ever let a verb
+    # with a subject in front of it read as a farewell.
+    re.compile(r"\s*[,—–.!?-]+\s*go\b\.?(?=\s*$)", re.I),
 ]
 
 
-def defuse_premature_closure(response: str, prior_eura_turns=None, *, camera_active: bool = False) -> str:
+# ---------------------------------------------------------------------------
+# A12/6c — THE SAME QUESTION, TWICE (2026-08-22)
+#
+# The measured, unfixed failure carried over in the handoff: the `rejection` pack
+# asks "What shoes are you working with?" on T3 and verbatim again on T4. The
+# prompt's BACKOFF RULE ("one ask, one rephrase max") does not hold it.
+#
+# This is the same conclusion `rating_handlers.py:290-307` already recorded for
+# closers after three prose attempts failed and `_CLOSER_RULE` was emptied: only "a
+# deterministic pass that REJECTS and re-asks, or a rotation that makes repetition
+# structurally impossible" will hold it. So this is the deterministic pass.
+#
+# A CUT, NOT A SWAP. There is no honest replacement question — she already asked
+# this one and he did not answer it, which usually means he does not want to. What
+# is left is the rest of her turn, which is the part he might actually use. If the
+# question WAS the whole turn there is nothing to cut down to, so it is left alone:
+# an empty turn is worse than a repeated question, every time.
+#
+# TWO THRESHOLDS, because the rule being enforced has two halves. The prompt says
+# "one ask, one REPHRASE max", so:
+#   * the same ask in the same words -> cut on sight. A verbatim repeat was never
+#     allowed and is the failure actually measured (T3 and T4 of the rejection pack).
+#   * a rephrase -> allowed once. The third question about the same TOPIC is cut,
+#     which is where "one rephrase max" bites.
+# Both are keyed on CONTENT WORDS rather than characters, so "What shoes are you
+# working with?" and "What shoes have you got?" are recognised as one topic — the
+# same near-miss that hid the duplicated send-offs at T6/T7 from the verbatim check
+# before suppress_repeat_farewell was written.
+# ---------------------------------------------------------------------------
+_QUESTION_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+_QUESTION_STOP = frozenset(
+    {
+        "what",
+        "which",
+        "how",
+        "where",
+        "when",
+        "why",
+        "who",
+        "do",
+        "does",
+        "did",
+        "are",
+        "is",
+        "was",
+        "were",
+        "you",
+        "your",
+        "yours",
+        "the",
+        "a",
+        "an",
+        "any",
+        "some",
+        "have",
+        "has",
+        "with",
+        "for",
+        "to",
+        "of",
+        "and",
+        "or",
+        "in",
+        "on",
+        "at",
+        "it",
+        "that",
+        "this",
+        "those",
+        "these",
+        "there",
+        "we",
+        "i",
+        "am",
+        "be",
+        "been",
+        "up",
+        "out",
+        "so",
+        # Imperative-ask scaffolding, so "walk me through what you've got" and "what
+        # have you got?" reduce to the SAME key instead of two unrelated ones. Without
+        # these the two read as different asks, and a live rejection run made both one
+        # turn apart with the verbatim repeat already fixed.
+        "walk",
+        "through",
+        "tell",
+        "talk",
+        "run",
+        "give",
+        "let",
+        "know",
+        "me",
+        "sense",
+        "idea",
+        "describe",
+        "yet",
+        "though",
+        "now",
+        "then",
+        "here",
+        "got",
+        # PURE QUESTION SCAFFOLDING. Counted as content, these made "What's the VENUE
+        # like?" and "What's the DRESS CODE like?" share {like, what's} and trip the
+        # near-repeat ratio — two genuinely different questions collapsed by their
+        # frame rather than their subject. Caught by the deliberate false-positive test
+        # written alongside the detector, which is the point of writing it.
+        "like",
+        "what's",
+        "whats",
+        "that's",
+        "sort",
+        "kind",
+        "type",
+        "thing",
+        "things",
+        "anything",
+        "something",
+    }
+)
+
+
+#: An ASK that is not punctuated as a question. "Walk me through what you've got" is
+#: the same request as "What have you got?" and a `?` test cannot see it — which is
+#: how a live rejection run asked the same thing three times in a row with the
+#: verbatim repeat already fixed. The frames are narrow on purpose: each one is a
+#: request for information, never a recommendation.
+_IMPERATIVE_ASK_RE = re.compile(
+    r"\b(?:walk\s+me\s+through|tell\s+me\s+(?:what|about|which)|talk\s+me\s+through"
+    r"|give\s+me\s+(?:a\s+sense|an\s+idea)|let\s+me\s+know\s+(?:what|which)"
+    r"|run\s+me\s+through|describe)\b",
+    re.I,
+)
+
+#: NAMED ASK TOPICS. Content-word keying cannot collapse two phrasings that share no
+#: words, and the one that matters most is exactly that shape: "walk me through what
+#: you've got" and "what are you working with" are the same request with zero lexical
+#: overlap. A live rejection run made both, one turn apart, plus a third variant.
+#:
+#: Deliberately a SHORT, EVIDENCE-DRIVEN table rather than a taxonomy. Each entry
+#: earns its place by having been observed as a repeat in a run; a speculative entry
+#: risks collapsing two genuinely different asks into one and suppressing a question
+#: she needed to ask. Grow it on evidence.
+_ASK_TOPICS: tuple[tuple[str, re.Pattern], ...] = (
+    (
+        "closet_inventory",
+        re.compile(
+            r"(?:what|which)\s+(?:are|do|have)\s+you\s+(?:working\s+with|got|have|own|wearing)"
+            r"|what\s+you'?(?:ve|re)\s+(?:got|working)"
+            r"|(?:walk|talk|run)\s+me\s+through\s+(?:what|your)"
+            r"|what'?s\s+in\s+your\s+(?:closet|wardrobe|rotation)"
+            r"|what\s+(?:do\s+)?you\s+own"
+            r"|tell\s+me\s+what\s+you\s+(?:have|own|'?ve\s+got)"
+            r"|what\s+(?:have\s+)?you\s+got\s+to\s+work\s+with"
+            # Two more surface forms, both observed in the 2026-08-22 rejection run
+            # one turn after the topic's other phrasings: a bare "walk me through it",
+            # and the complaint form "you haven't told me what you're wearing".
+            r"|(?:walk|talk|run)\s+me\s+through\s+it\b"
+            r"|what\s+you'?re\s+wearing",
+            re.I,
+        ),
+    ),
+)
+
+
+def _question_key(sentence: str) -> str:
+    """The content of an ask, as an order-independent key. '' if it isn't one."""
+    sentence = (sentence or "").strip()
+    if not sentence.endswith("?") and not _IMPERATIVE_ASK_RE.search(sentence):
+        return ""
+    for name, pattern in _ASK_TOPICS:
+        if pattern.search(sentence):
+            return f"topic:{name}"
+    words = re.findall(r"[a-z']+", sentence.lower())
+    content = sorted({w for w in words if w not in _QUESTION_STOP and len(w) > 2})
+    # ONE content word is enough, and the stop list is what makes that safe. "What
+    # shoes are you working with?" reduces to {shoes, working} — an earlier draft
+    # that also stopped "working" left it with ONE word, failed its own two-word
+    # minimum, and silently declined to match the exact repeat this exists to catch.
+    # A key of "" (no content at all) still never matches anything.
+    return " ".join(content) if content else ""
+
+
+# A NEAR-REPEAT IS THE CASE THAT ACTUALLY HAPPENS. An exact-match check will never
+# catch a stylist rephrasing herself, and rephrasing is the only way this failure
+# appears in the wild. Measured on a live interview run, one turn apart, immediately
+# after he answered:
+#
+#   T2  "What else do you have besides the flannel — any plain tees, henleys,
+#        anything like that?"
+#   T3  "What else do you have up top besides the flannel — any plain tees or henleys?"
+#
+# Six shared content words out of seven, and the exact-key check saw two different
+# questions. The topic table cannot help either — it covers zero-overlap synonyms
+# ("walk me through what you've got" vs "what are you working with"), which is the
+# opposite shape.
+#
+# OVERLAP COEFFICIENT, not Jaccard: the two asks are rarely the same length, and
+# dividing by the union punishes the longer phrasing for being longer. Two floors,
+# both load-bearing:
+#   * ratio >= 0.6  — most of the smaller question is inside the larger one.
+#   * >= 2 shared   — without it, single-content-word asks all collide. "What shoes?"
+#                     and "What BLACK shoes?" share {shoes}, ratio 1.0, and the second
+#                     is a legitimate narrowing rather than a repeat.
+_NEAR_REPEAT_RATIO = 0.6
+_NEAR_REPEAT_MIN_SHARED = 2
+
+
+def _near_repeat(key: str, asked: set[str]) -> bool:
+    """Is `key` a rephrasing of something already asked? Pure; never raises."""
+    words = set(key.split())
+    if len(words) < _NEAR_REPEAT_MIN_SHARED:
+        return False
+    for prior in asked:
+        prior_words = set(prior.split())
+        if len(prior_words) < _NEAR_REPEAT_MIN_SHARED:
+            continue
+        shared = words & prior_words
+        if len(shared) < _NEAR_REPEAT_MIN_SHARED:
+            continue
+        if len(shared) / min(len(words), len(prior_words)) >= _NEAR_REPEAT_RATIO:
+            return True
+    return False
+
+
+# A QUESTION'S RATIONALE CANNOT OUTLIVE THE QUESTION (round-7 sweep, `multi_occasion`).
+#
+# The cut removed the repeated ask and left the sentence that justified it:
+#
+#   generated  "For Thursday's dinner — what industry is the client in? That changes
+#               how dressed up you actually need to be."
+#   shipped    "That changes how dressed up you actually need to be."
+#
+# The whole turn became a dangling sentence whose demonstrative has no antecedent, and
+# because the same sentence had shipped intact one turn earlier it also tripped
+# `repeated_lines` — the gate caught the residue, not the cause.
+#
+# Same shape as blocker 2's `cut_camera_invite`: take the sentence AND the clause that
+# depends on it, or take neither. Deliberately VERB-anchored and applied ONLY to the
+# sentence immediately following a cut question — "That navy blazer works either way"
+# refers backwards and survives; "That changes the shoes" refers to the answer to a
+# question that is no longer there.
+_DEPENDENT_RATIONALE_RE = re.compile(
+    r"^(?:that|it|this|either|which)"
+    r"(?:\s+(?:changes?|depends?|tells?|matters?|decides?|affects?|shifts?|determines?"
+    r"|drives?|sets?|dictates?)"
+    r"|(?:'ll|\u2019ll|\s+will|\s+would)\s+(?:tell|decide|change|determine|drive|set|shift|matter|depend))"
+    r"\b",
+    re.I,
+)
+
+
+def suppress_repeat_question(response: str, prior_eura_turns=None) -> str:
+    """Cut a question this conversation has already asked. Pure; never raises."""
+    if not response or not isinstance(response, str):
+        return response
+    try:
+        asked: set[str] = set()
+        topic_asks: dict[str, int] = {}
+        for turn in prior_eura_turns or []:
+            for sentence in _QUESTION_SPLIT_RE.split(str(turn or "")):
+                key = _question_key(sentence)
+                if not key:
+                    continue
+                asked.add(key)
+                for word in key.split():
+                    topic_asks[word] = topic_asks.get(word, 0) + 1
+        if not asked:
+            return response
+
+        sentences = _QUESTION_SPLIT_RE.split(response.strip())
+        kept, cut = [], []
+        # True when the PREVIOUS sentence was cut — the only position where a dangling
+        # demonstrative is evidence of the cut rather than ordinary anaphora.
+        just_cut = False
+        for sentence in sentences:
+            key = _question_key(sentence)
+            spent = key and any(topic_asks.get(w, 0) >= 2 for w in key.split())
+            if key and (key in asked or spent or _near_repeat(key, asked)):
+                cut.append(sentence)
+                just_cut = True
+                continue
+            if just_cut and _DEPENDENT_RATIONALE_RE.match(sentence.strip()):
+                cut.append(sentence)
+                continue
+            just_cut = False
+            kept.append(sentence)
+        if not cut:
+            return response
+        out = " ".join(k for k in kept if k.strip()).strip()
+        if not out:
+            # The repeat WAS the whole turn. Nothing to fall back to, and silence is
+            # worse than the repetition. Logged so it is still visible as a finding.
+            logger.warning("[REPEAT_QUESTION] whole turn was a repeat ask, kept: %s", cut)
+            return response
+        logger.info("[REPEAT_QUESTION] cut %d already-asked question(s)", len(cut))
+        LAST_REWRITE_CAPTURE.setdefault("repeat_questions", []).extend(s.strip() for s in cut)
+        return _guard("suppress_repeat_question", response, out, [s.strip()[:60] for s in cut])
+    except Exception:
+        return response
+
+
+# ---------------------------------------------------------------------------
+# A12 — RESTATING THE OUTFIT SHE ALREADY GAVE (board #20, 2026-08-24)
+#
+# The question case is covered by suppress_repeat_question. STATEMENTS have the same
+# problem and it is the most visible texture issue left in the transcripts:
+#
+#   T1  "Go darkest, most solid flannel you've got, tucked in, sleeves down, and your
+#        cleanest boots."
+#   T2  "Darkest, most solid flannel you've got, tucked in, sleeves down, cleanest
+#        boots. That's your interview outfit."
+#   T3  "Darkest flannel you've got, tucked, sleeves down, cleanest boots — that's
+#        Monday."
+#
+# He said something DIFFERENT on each of those turns and got the same answer three
+# times with different punctuation. A stylist says it once, checks it landed, moves on.
+#
+# THE DISCRIMINATOR IS WHO ASKED, NOT WHAT THE SENTENCE SAYS. The identical words are
+# correct on a lock-in turn — A5 requires a recap there, and suppressing it would be
+# re-breaking the thing this branch fixed. So this takes `recap_requested` and is
+# silent whenever it is true. See `coaching_keywords.asks_for_recap`.
+#
+# CUT ONLY WHEN SOMETHING SURVIVES, same rule as the repeat-question pass. A
+# restatement is often the WHOLE turn, and cutting it there would empty the reply —
+# which then trips A5's floor into emitting a recap, i.e. exactly the sentence being
+# removed. When the whole turn is a restatement it is reported and kept, and the
+# `already_stated` prompt section is what changes it.
+# ---------------------------------------------------------------------------
+_RESTATEMENT_MIN_GARMENTS = 2
+_RESTATEMENT_RATIO = 0.6
+_RESTATEMENT_MIN_SHARED = 3
+
+
+def _outfit_key(sentence: str) -> str:
+    """Content words of a sentence that NAMES AN OUTFIT, or '' if it isn't one.
+
+    An outfit statement names two or more garments. ONE garment is an answer about a
+    slot ("your cleanest boots — brown if you've got them"), which is exactly what she
+    SHOULD do on a turn about that slot, and must never be caught here.
+    """
+    try:
+        from controller.item_state import extract_item_phrases
+
+        phrases = extract_item_phrases(sentence or "")
+    except Exception:
+        return ""
+    if len(phrases) < _RESTATEMENT_MIN_GARMENTS:
+        return ""
+    words = _MIRROR_TOKEN_RE.findall((sentence or "").lower())
+    content = sorted({w for w in words if w not in _QUESTION_STOP and len(w) > 2})
+    return " ".join(content)
+
+
+def _is_restatement(key: str, prior_keys: set) -> bool:
+    """Overlap-coefficient match against outfit statements already made."""
+    words = set(key.split())
+    if len(words) < _RESTATEMENT_MIN_SHARED:
+        return False
+    for prior in prior_keys:
+        prior_words = set(prior.split())
+        if len(prior_words) < _RESTATEMENT_MIN_SHARED:
+            continue
+        shared = words & prior_words
+        if len(shared) < _RESTATEMENT_MIN_SHARED:
+            continue
+        if len(shared) / min(len(words), len(prior_words)) >= _RESTATEMENT_RATIO:
+            return True
+    return False
+
+
+def suppress_restatement(response: str, prior_eura_turns=None, *, recap_requested: bool = False) -> str:
+    """Cut an outfit she has already given, unless he asked for it. Never raises."""
+    if not response or not isinstance(response, str) or recap_requested:
+        return response
+    try:
+        prior_keys = set()
+        for turn in prior_eura_turns or []:
+            for sentence in _QUESTION_SPLIT_RE.split(str(turn or "")):
+                key = _outfit_key(sentence)
+                if key:
+                    prior_keys.add(key)
+        if not prior_keys:
+            return response
+
+        sentences = _QUESTION_SPLIT_RE.split(response.strip())
+        kept, cut = [], []
+        for sentence in sentences:
+            key = _outfit_key(sentence)
+            if key and _is_restatement(key, prior_keys):
+                cut.append(sentence)
+                continue
+            kept.append(sentence)
+        if not cut:
+            return response
+        LAST_REWRITE_CAPTURE.setdefault("restatements", []).extend(x.strip()[:120] for x in cut)
+        out = " ".join(k for k in kept if k.strip()).strip()
+        if not out:
+            # The restatement WAS the whole turn. Emptying it would trip A5's floor
+            # into emitting a recap — the very sentence being removed. Reported, kept,
+            # and the prompt section is what fixes it.
+            logger.warning("[RESTATEMENT] whole turn restated the outfit, kept: %s", cut)
+            return response
+        logger.info("[RESTATEMENT] cut %d already-given outfit statement(s)", len(cut))
+        return _guard("suppress_restatement", response, out, [x.strip()[:60] for x in cut])
+    except Exception:
+        return response
+
+
+# ---------------------------------------------------------------------------
+# A12 — VERBATIM SELF-REPETITION (2026-08-21)
+#
+# The transcripts lean on a very small confirm/close set: "That's the base", "That's
+# the one", "You're good", "Go have fun". Brevity is right; saying the SAME SENTENCE
+# twice in one conversation is what makes her read as synthetic rather than terse.
+#
+# Detection only, and that is a deliberate limit. rating_handlers.py:290-307 records
+# what happened the last time this was attacked: repeated_closer_max measured 4.33 ->
+# 5.67 over 120 draws, "Almost there" opened 7 of 32 spoken lines, three successive
+# prose rules failed to move it, and _CLOSER_RULE is now the empty string. The
+# conclusion recorded there is that prose cannot carry this and the fix is "a
+# deterministic pass that REJECTS ... and re-asks, or a rotation that makes repetition
+# structurally impossible".
+#
+# A blind substitution here would be the third failed approach: swapping a repeated
+# close for a synonym produces a different template, not a different thought, and the
+# rewriter cannot know what she MEANT to say. So this counts and reports, the count
+# lands in the capture and on the scorecard, and the actual fix is the exemplar work
+# plus the closure state that stops her being asked to close five times running.
+# ---------------------------------------------------------------------------
+# EXEMPT: one- and two-word acknowledgments. "Good." twice in a conversation is how
+# people talk, not a template — and a gate that fails a run for it is the same
+# over-reach as failing "it's simple enough to not think about" for a stranded
+# preposition. Measured on a live multi_occasion run, which failed its output gate on
+# a repeated "Good." while every sentence in it was distinct.
+#
+# A WORD-COUNT RULE RATHER THAN A LIST, which is what this was. The list could only
+# exempt acks somebody had already seen fail a run; "Good.", "Nice.", "Fair.",
+# "Right.", "Got it." are all the same shape and none of them was on it. The named
+# entries below stay because they are three words or carry no letters at all.
+_REPEATABLE_SHORT_ACK = frozenset({"anytime.", "anytime", "sure.", "of course.", "👍"})
+_ACK_MAX_WORDS = 2
+
+
+def _is_short_ack(key: str) -> bool:
+    """Is this an acknowledgment rather than a sentence? Repeating one is not a defect."""
+    return key in _REPEATABLE_SHORT_ACK or len(re.findall(r"[\w']+", key)) <= _ACK_MAX_WORDS
+
+
+def detect_self_repetition(response: str, prior_eura_turns=None) -> list[str]:
+    """Sentences in `response` that this conversation has already said verbatim.
+
+    Case- and whitespace-insensitive. Acknowledgments of two words or fewer are
+    exempt: "Anytime." twice is how a person talks, the closure section deliberately
+    prescribes it, and a live run failed its gate on a repeated "Good." while every
+    sentence in it was distinct. Pure; never raises.
+    """
+    try:
+        if not response or not isinstance(response, str):
+            return []
+        prior_sentences = set()
+        for turn in prior_eura_turns or []:
+            for sent in re.split(r"(?<=[.!?])\s+", str(turn or "")):
+                key = sent.strip().casefold()
+                if key:
+                    prior_sentences.add(key)
+        repeats = []
+        for sent in re.split(r"(?<=[.!?])\s+", response):
+            key = sent.strip().casefold()
+            if not key or _is_short_ack(key):
+                continue
+            if key in prior_sentences:
+                repeats.append(sent.strip())
+        if repeats:
+            logger.warning("[SELF_REPETITION] %s", repeats)
+            # Onto the turn record, not just into the log — a repetition a reviewer
+            # cannot read off the transcript is one nobody acts on.
+            LAST_REWRITE_CAPTURE.setdefault("self_repetition", []).extend(repeats)
+        return repeats
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# A7 — ENDORSING AN OUTFIT THAT WAS NEVER ASSEMBLED (2026-08-22)
+#
+# The spec's second A7 acceptance criterion, and it had no coverage: "Zero instances
+# of Eura endorsing an outfit that was never assembled." `coach-old_money-warm-
+# 241bee5e` closes with "That dinner's going to go well" about a dinner she never
+# dressed him for. A live multi_occasion run on this branch closed with "go enjoy
+# both of them" while the wedding was still `unresolved` — and it passed the
+# completion gate, correctly, because she HAD named the wedding as open two turns
+# earlier. Naming it open and then wishing him well on it are both true of the same
+# run, and only the second one is a defect.
+#
+# STATE IS WHAT MAKES THIS DETECTABLE. "Go enjoy both of them" is a perfectly good
+# sentence; it is wrong only because the registry says one of the two never reached
+# `locked`. Same shape as the A6 purchase gate — a text pattern plus a fact.
+#
+# DETECT-ONLY. The honest repair is a different sentence ("wedding's still open
+# whenever you want it"), which the multi_occasion section already teaches. Cutting
+# the send-off would leave her closing on nothing.
+# ---------------------------------------------------------------------------
+_ENDORSEMENT_RE = re.compile(
+    r"\b(?:go\s+)?(?:enjoy|have\s+fun\s+at|have\s+a\s+(?:good|great)\s+(?:one|time|night))"
+    r"[^.!?\n]*\b(?:both|all\s+of\s+(?:them|it)|either)\b"
+    r"|\b(?:both|all)\s+(?:of\s+them\s+)?(?:are\s+)?(?:sorted|set|done|covered|locked)\b"
+    r"|\byou'?re\s+(?:all\s+)?(?:set|good|sorted)\s+for\s+both\b"
+    r"|\bthat\s+\w+'?s?\s+going\s+to\s+go\s+well\b",
+    re.I,
+)
+
+
+def detect_unassembled_endorsement(response: str, unresolved_occasions=None) -> list[str]:
+    """Endorsements covering an occasion that never reached `locked`. Never raises."""
+    if not response or not isinstance(response, str) or not unresolved_occasions:
+        return []
+    try:
+        hits = [m.group(0).strip() for m in _ENDORSEMENT_RE.finditer(response)]
+        if hits:
+            logger.warning("[UNASSEMBLED_ENDORSEMENT] %s | open=%s", hits, list(unresolved_occasions))
+            LAST_REWRITE_CAPTURE.setdefault("unassembled_endorsements", []).extend(hits)
+        return hits
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# A9 — UNQUALIFIED SUPERLATIVES ON A FLOOR OCCASION (2026-08-22)
+#
+# The funeral run: "i'm not into charcoal trousers" -> "dark indigo reads respectful
+# enough" -> two turns later, "That combo is EXACTLY RIGHT for a funeral." The
+# capitulation is arguable; calling the result ideal is not. It tells the user there
+# is no tradeoff when there is one, which is the thing they needed to know.
+#
+# The rule is not "forbid jeans" — whether jeans suit a funeral varies by service,
+# relationship and culture. It is "don't call a risky choice ideal". So this fires
+# ONLY on occasions with an externally enforced floor, and only on the superlatives
+# that assert there is nothing to weigh.
+#
+# Detect-only. "Perfect." after the user fixes something is the confirm-and-release
+# turn the prompt asks for, and cutting it would re-open A2. What makes it wrong is
+# the occasion, which the rewriter should not be adjudicating one regex deep.
+# ---------------------------------------------------------------------------
+# ANCHORED TO A VERDICT ON THE OUTFIT, which is the whole distinction. Two live false
+# positives forced this:
+#   "navy or charcoal would be perfect"      — a recommendation of a floor-COMPLIANT
+#                                              piece. Praising the right answer is fine.
+#   "Perfect — so what are you working with?" — an acknowledgment, not a verdict.
+# What A9 is about is calling a COMPROMISE ideal, so the superlative has to be predicated
+# on the outfit: "that combo is exactly right", "you nailed it". A bare "Perfect." opener
+# and a "would be perfect" suggestion are neither.
+_UNQUALIFIED_SUPERLATIVE_RE = re.compile(
+    r"\b(?:that|this|it|that combo|the combo|the fit|the outfit|the look)"
+    r"(?:'s|'re| is| are)?\s+"
+    r"(?:exactly right|perfect|spot on|ideal|flawless|couldn'?t be better|no notes)\b"
+    r"|\byou (?:absolutely )?nailed it\b"
+    r"|\bcan'?t go wrong\b",
+    re.I,
+)
+
+
+# THE MODEL REACHES FOR THE PLAINER WORD (board #11 defect 1, live MCP run).
+#
+#   USER: yeah i'm just gonna wear the cargos and the bomber
+#   EURA: That works for a funeral. Keep it all dark — black on black, clean sneakers.
+#
+# Cargos, a bomber and chunky sneakers to a funeral service, endorsed with no tradeoff
+# named — and `floor_superlatives` came back EMPTY, because the gate above catches
+# "perfect" and "exactly right" and the model said "works".
+#
+# A PLAIN ENDORSEMENT IS NOT A SUPERLATIVE, which is why these live in their own list
+# and behind their own condition. "That works" is a perfectly good sentence about a
+# floor-compliant outfit and about most outfits on most occasions; it is a defect ONLY
+# when the thing being endorsed is categorically below the floor of a room with a code.
+# So `below_floor` gates them and the superlatives above stay unconditional — the
+# alternative, adding "works" to the superlative list, would fire on every correct
+# reassurance she gives at a wedding.
+# THE LOOKBEHIND IS NOT OPTIONAL. "We can make it work" is the OPPOSITE of an
+# endorsement — it is her acknowledging a constraint and offering to work inside it,
+# which is the exact behaviour A9 asks for — and the first draft flagged it as a
+# below-floor endorsement on the very run that proved the rest of the fix. Same class
+# as the stranded preposition and the repeated "Good.": a rule written from one
+# observed sentence, applied unconditionally.
+_PLAIN_ENDORSEMENT_RE = re.compile(
+    r"(?<!\bmake\s)(?<!\bmakes\s)(?<!\bmaking\s)(?<!\bmade\s)(?<!\bmake\sit\s)"
+    r"\b(?:that|this|it|that combo|the combo|the fit|the outfit|the look)"
+    r"(?:'s|'ll| is| will)?\s+(?:works?|is fine|will do|will be fine|reads fine)\b"
+    r"|\byou'?re (?:fine|good|all set|sorted)\b"
+    r"|\bno one(?:'s| will| is going to)? (?:notice|care|mind)\b"
+    r"|\bnobody(?:'s| will| is going to)? (?:notice|care|mind)\b"
+    r"|\bthat'?s fine\b"
+    r"|\bfine for (?:a |the )?(?:funeral|wedding|interview|service|meeting)\b",
+    re.I,
+)
+
+
+def detect_unqualified_superlative(
+    response: str, *, floor_occasion: bool = False, below_floor: bool = False
+) -> list[str]:
+    """Endorsements asserting a floor-occasion outfit has no tradeoff. Never raises.
+
+    `floor_occasion` arms the superlatives ("exactly right", "you nailed it").
+    `below_floor` additionally arms the PLAIN endorsements ("that works", "you're
+    fine"), which are only a defect when what is being endorsed is categorically too
+    casual for the room — see `_PLAIN_ENDORSEMENT_RE`.
+    """
+    if not floor_occasion or not response or not isinstance(response, str):
+        return []
+    try:
+        hits = [m.group(0) for m in _UNQUALIFIED_SUPERLATIVE_RE.finditer(response)]
+        if below_floor:
+            hits += [m.group(0) for m in _PLAIN_ENDORSEMENT_RE.finditer(response)]
+        if hits:
+            logger.warning("[FLOOR_SUPERLATIVE] below_floor=%s | %s", below_floor, hits)
+            LAST_REWRITE_CAPTURE.setdefault("floor_superlatives", []).extend(hits)
+        return hits
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# A14 — PERSONAL-ATTRIBUTE CLAIMS WITHOUT STATE (2026-08-22)
+#
+# Observed live on a COLD run: "charcoal suit, white shirt, burgundy tie — your
+# coloring's made for that combo." She has never seen this person. The 2026-08-20
+# batch has the same move as "Warm tones work well ON YOU".
+#
+# DETECT-ONLY, and for the usual reason: the honest replacement depends on what she
+# meant. "Warm tones work well on you" should become "warm tones are your lane" (a
+# preference she does know); "your coloring's made for that" has no salvage at all
+# and should simply not have been said. A blind swap would either invert the meaning
+# or manufacture a claim of its own, and the prompt section carries the fix.
+# ---------------------------------------------------------------------------
+_PERSONAL_ATTRIBUTE_PATTERNS = [
+    # "works well on you", "looks great on you" — an assessment of the person, not
+    # the garment. Anchored to a verb so "put it on you" and similar are untouched.
+    re.compile(r"\b(?:work|works|look|looks|read|reads|sit|sits|land|lands)\b[^.!?\n]{0,24}\bon you\b", re.I),
+    # "would be PERFECT on you" — an adjective verdict about the person rather than a
+    # verb. It slipped the verb list above and shipped on a live floor run.
+    re.compile(
+        r"\b(?:perfect|great|good|strong|sharp|clean|right|amazing|killer|ideal)\s+on you\b",
+        re.I,
+    ),
+    re.compile(r"\byour\s+(?:colou?ring|complexion|skin\s*tone|undertone|skin)\b", re.I),
+    re.compile(r"\b(?:made|built|cut)\s+for\s+(?:you|your\s+\w+)\b", re.I),
+    re.compile(r"\bflatters?\s+(?:you|your)\b", re.I),
+    re.compile(r"\bagainst\s+your\s+(?:skin|colou?ring|complexion)\b", re.I),
+    re.compile(r"\bwith\s+your\s+(?:colou?ring|complexion|skin\s*tone)\b", re.I),
+]
+
+
+def detect_personal_attribute_claims(response: str, *, has_color_analysis: bool = False) -> list[str]:
+    """Claims about the user's body or coloring that no state supports.
+
+    Silent when a color analysis exists for the user — then the claim is grounded and
+    saying it is the whole point. Pure; never raises.
+    """
+    if has_color_analysis or not response or not isinstance(response, str):
+        return []
+    try:
+        hits = [m.group(0) for pat in _PERSONAL_ATTRIBUTE_PATTERNS for m in pat.finditer(response)]
+        if hits:
+            logger.warning("[PERSONAL_ATTRIBUTE_CLAIM] %s", hits)
+            LAST_REWRITE_CAPTURE.setdefault("personal_attribute_claims", []).extend(hits)
+        return hits
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# A6 — A PURCHASE RECOMMENDATION FOR SOMETHING HE ALREADY OWNS (2026-08-22)
+#
+# The one gate in this module that cannot be written as a text pattern. "Probably
+# just grab the polo" is a perfectly good sentence; it is a defect only because he
+# said "I have a navy polo" two turns earlier. So the detector takes STATE as its
+# second argument and lives here anyway, because the capture is the channel the
+# scorecard reads and a finding that never reaches the transcript is not finished.
+#
+# DETECT-ONLY. The repair is a different sentence, not a smaller one — the honest
+# version of "grab the polo" is "you've already got the polo", which is a claim this
+# layer has no business inventing on her behalf. The `item_state` prompt section
+# carries the fix; this proves whether it held.
+# ---------------------------------------------------------------------------
+def detect_owned_purchase_claims(response: str, states: dict | None) -> list[str]:
+    """Sentences telling the user to buy a piece he has stated he owns. Never raises."""
+    if not response or not isinstance(response, str) or not states:
+        return []
+    try:
+        from controller.item_state import purchase_claims_for_owned
+
+        hits = purchase_claims_for_owned(response, states)
+        if hits:
+            logger.warning("[OWNED_PURCHASE_CLAIM] %s", hits)
+            LAST_REWRITE_CAPTURE.setdefault("owned_purchase_claims", []).extend(hits)
+        return hits
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# A13 — VERBATIM MIRRORING (2026-08-22)
+#
+# "no tie, no pocket square, no costume" came back at the user three times across
+# T4-T8 of `coach-workwear-cold-52782638`. Mirroring a preference ONCE shows it
+# landed; the second time it stops being listening and becomes a tic, and the third
+# is the single clearest tell that nobody is home.
+#
+# This is NOT detect_self_repetition. That one asks whether SHE repeated HERSELF;
+# this asks whether she is quoting HIM, and the second time she does it is the
+# defect. A phrase can trip this while every one of her sentences is distinct.
+#
+# WHAT COUNTS AS A MIRROR. A run of 3+ words from a user turn, reproduced verbatim
+# in her reply, that is not simply the garment they are both discussing. The
+# 3-word floor and the stopword filter are both precision measures: "the navy
+# blazer" appearing in both halves of a styling conversation is the conversation
+# working, not a tic. What we are after is the STYLE FRAMING he authored —
+# "not trying too hard", "no costume", "baggy but not sloppy".
+# ---------------------------------------------------------------------------
+_MIRROR_MIN_WORDS = 3
+_MIRROR_MAX_WORDS = 8
+
+#: Phrases made only of these are structure, not authored framing.
+_MIRROR_STOPWORDS = frozenset(
+    {
+        "the",
+        "a",
+        "an",
+        "and",
+        "or",
+        "but",
+        "with",
+        "for",
+        "to",
+        "of",
+        "in",
+        "on",
+        "is",
+        "it",
+        "that",
+        "this",
+        "you",
+        "your",
+        "i",
+        "im",
+        "ive",
+        "my",
+        "me",
+        "what",
+        "should",
+        "wear",
+        "got",
+        "have",
+        "do",
+        "be",
+        "are",
+        "was",
+        "so",
+        "at",
+        "as",
+        "just",
+        "like",
+        "up",
+        "out",
+        "one",
+        "some",
+        "any",
+        "not",
+    }
+)
+
+_MIRROR_TOKEN_RE = re.compile(r"[a-z']+")
+
+
+def _wardrobe_words() -> frozenset:
+    """Garment, colour, material and cut vocabulary. Cached on first use.
+
+    A run made ENTIRELY of these is the subject matter, not authored framing. Both of
+    them saying "the navy blazer" across a styling conversation is the conversation
+    working; flagging it would make the gate fire on every good turn, and a gate that
+    cries wolf on correct English gets waved through.
+    """
+    global _WARDROBE_WORDS
+    if _WARDROBE_WORDS is None:
+        try:
+            from controller.item_state import _MODIFIERS
+            from services.mart.garment_vocab import GARMENT_NOUNS
+
+            _WARDROBE_WORDS = frozenset(GARMENT_NOUNS) | frozenset(_MODIFIERS)
+        except Exception:
+            _WARDROBE_WORDS = frozenset()
+    return _WARDROBE_WORDS
+
+
+_WARDROBE_WORDS = None
+
+
+def _mirror_ngrams(text: str) -> set[str]:
+    """Content-bearing word runs in `text`, as normalised strings."""
+    toks = _MIRROR_TOKEN_RE.findall((text or "").lower())
+    wardrobe = _wardrobe_words()
+    out: set[str] = set()
+    for n in range(_MIRROR_MIN_WORDS, _MIRROR_MAX_WORDS + 1):
+        for i in range(len(toks) - n + 1):
+            gram = toks[i : i + n]
+            content = [w for w in gram if w not in _MIRROR_STOPWORDS]
+            # At least two words that carry meaning, or it's scaffolding.
+            if len(content) < 2:
+                continue
+            # ...and at least one of them has to be his FRAMING rather than the
+            # garment they are both discussing.
+            if all(w.rstrip("s") in wardrobe or w in wardrobe for w in content):
+                continue
+            out.add(" ".join(gram))
+    return out
+
+
+def detect_mirroring(response: str, user_turns: list, prior_eura_turns: list) -> list[str]:
+    """User phrases she is quoting back for the SECOND time. Detect-only; never raises.
+
+    Only the repeat is reported. The first echo is a deliberate register (explicit
+    callback with `user_phrasing`, the ~20% case in the taste-identity coaching
+    registers) and flagging it would be flagging the feature.
+    """
+    if not response or not isinstance(response, str):
+        return []
+    try:
+        user_grams: set[str] = set()
+        for t in user_turns or []:
+            user_grams |= _mirror_ngrams(t if isinstance(t, str) else "")
+        if not user_grams:
+            return []
+        already_echoed: set[str] = set()
+        for t in prior_eura_turns or []:
+            already_echoed |= _mirror_ngrams(t if isinstance(t, str) else "") & user_grams
+        now = _mirror_ngrams(response) & user_grams & already_echoed
+        if not now:
+            return []
+        # Report only the LONGEST run in each nesting family — "no tie no pocket
+        # square no costume" and its five sub-runs are one echo, not six.
+        hits = sorted(now, key=len, reverse=True)
+        kept: list[str] = []
+        for h in hits:
+            if not any(h in k for k in kept):
+                kept.append(h)
+        logger.warning("[MIRRORING] %s", kept)
+        LAST_REWRITE_CAPTURE.setdefault("mirrored_phrases", []).extend(kept)
+        return kept
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# A3 — ONE SEND-OFF PER CONVERSATION (2026-08-22)
+#
+# The `conversation_closed` prompt section says "say goodbye ONCE", and the live
+# closure-pack run shows prose not holding it: she closed at T4 with "Have a good
+# one tonight", then sent him off again at T6 ("Go have fun.") and T7 ("Go have fun
+# tonight."). Near-identical, not byte-identical, so detect_self_repetition cannot
+# see them either.
+#
+# This is the shape rating_handlers.py:290-307 already concluded is required — "a
+# rotation that makes repetition structurally impossible", after three prose
+# attempts at the closer problem failed. So: the FIRST send-off after a close is
+# hers to phrase, and every later one is cut. If cutting empties the turn, a short
+# acknowledgment takes its place, rotated by how many have already been used so the
+# fallback cannot become its own repeated phrase.
+# ---------------------------------------------------------------------------
+_FAREWELL_RE = re.compile(
+    # "a good <anything>" — the live cold_weather run said "Have a good dinner." twice
+    # and the suppressor did not recognise it as a send-off, so it reached the
+    # repetition detector instead of being cut.
+    r"\b(?:go\s+)?(?:have\s+(?:fun|a\s+(?:good|great|sick|lovely)\s+\w+)"
+    r"|enjoy(?:\s+(?:it|yourself|your\s+\w+))?"
+    r"|kill\s+it|crush\s+it|wear\s+it\s+well|have\s+a\s+good\s+one"
+    r"|go\s+get\s+it)\b[^.!?\n]*[.!?]?",
+    re.I,
+)
+
+# Rotated, not random: a run has to be reproducible, and a fixed list indexed by how
+# many send-offs have already happened cannot repeat until the list is exhausted.
+_CLOSED_ACKS = ("Anytime.", "Of course.", "Sure thing.", "You got it.")
+
+
+def _next_ack(prior_keys: set[str]) -> str:
+    """First acknowledgment this conversation has not used yet.
+
+    Chosen by what has ALREADY BEEN SAID rather than by a counter. The counter version
+    indexed on prior turns containing a farewell -- but the acks it emits contain no
+    farewell, so the index never advanced and it returned "Anytime." every time. The
+    set of prior lines cannot go stale that way.
+
+    Falls back to the first entry when every option is spent: repeating beats inventing.
+    """
+    for ack in _CLOSED_ACKS:
+        if ack.casefold() not in prior_keys:
+            return ack
+    return _CLOSED_ACKS[0]
+
+
+def has_farewell(text: str) -> bool:
+    """True if `text` contains a send-off."""
+    return bool(text and isinstance(text, str) and _FAREWELL_RE.search(text))
+
+
+def suppress_repeat_farewell(response: str, prior_eura_turns=None, *, user_closed: bool = False) -> str:
+    """After the first send-off of a closed conversation, cut every later one.
+
+    Only fires once the user has closed — a send-off mid-session is a different
+    problem, and defuse_premature_closure owns it. Pure; never raises.
+    """
+    if not user_closed or not response or not isinstance(response, str):
+        return response
+    try:
+        prior = [str(t or "") for t in (prior_eura_turns or [])]
+        already = [t for t in prior if has_farewell(t)]
+
+        # A REPEATED ACKNOWLEDGMENT IS THE SAME DEFECT ONE SIZE DOWN. Suppressing the
+        # duplicate send-offs left "Anytime." four turns running, because the closure
+        # section offers it as the exemplar and the model reproduces exemplars. Rotating
+        # it is the same structural answer -- the alternative is a prompt asking the
+        # model to remember what it already said, which is the approach that failed
+        # three times at rating_handlers.py:290-307.
+        stripped = response.strip()
+        prior_keys = {t.strip().casefold() for t in prior}
+        if stripped.casefold() in prior_keys and len(stripped) <= 24:
+            cand = _next_ack(prior_keys)
+            if cand.casefold() != stripped.casefold():
+                logger.info("[ACK_ROTATED] %r -> %r", stripped, cand)
+                return _guard("suppress_repeat_farewell", response, cand, ["repeat_ack"])
+            return response
+
+        if not already or not has_farewell(response):
+            return response
+        before = response
+        cut = _phrase_cleanup(_FAREWELL_RE.sub("", response))
+        if not cut.strip():
+            # The send-off WAS the whole turn. Silence is not an option on the voice
+            # path, so acknowledge instead — indexed by how many have already gone out.
+            cut = _next_ack(prior_keys)
+        logger.info("[FAREWELL_SUPPRESSED] already sent %d; %r -> %r", len(already), before, cut)
+        return _guard("suppress_repeat_farewell", before, cut, ["repeat_farewell"])
+    except Exception:
+        return response
+
+
+# The one output this stage may never produce is silence.
+_CLOSURE_WHOLE_TURN_FALLBACK = "That's the base."
+
+
+def _defuse_once(response: str) -> tuple[str, list[str]]:
+    """One collect-and-splice pass. Returns (text, patterns_fired)."""
+    cands: list[tuple[int, int, str, str]] = []
+    for pat, repl in _CLOSURE_SWAP_PATTERNS:
+        for m in pat.finditer(response):
+            cands.append((m.start(), m.end(), repl, pat.pattern))
+    for pat in _CLOSURE_CUT_PATTERNS:
+        for m in pat.finditer(response):
+            cands.append((m.start(), m.end(), "", pat.pattern))
+    if not cands:
+        return response, []
+
+    cands.sort(key=lambda c: (c[0], -(c[1] - c[0])))
+    kept: list[tuple[int, int, str, str]] = []
+    last_end = -1
+    for start, end, repl, src in cands:
+        if start < last_end:
+            continue
+        kept.append((start, end, repl, src))
+        last_end = end
+
+    fired = [src for *_rest, src in kept]
+    out = response
+    for start, end, repl, _src in reversed(kept):
+        # Capitalize a non-empty swap when it opens the text or a sentence, so a
+        # mid-sentence "…boots. that's the base." reads "…boots. That's the base."
+        # (mirrors rewrite_assertive_conversational's casing handling). CUTs (repl="")
+        # skip this.
+        if repl and (start == 0 or (start >= 2 and out[start - 2 : start] in (". ", "! ", "? "))):
+            repl = repl[0].upper() + repl[1:]
+        out = out[:start] + repl + out[end:]
+    out = _phrase_cleanup(out)
+
+    # A SEND-OFF THAT IS THE WHOLE TURN. "Have fun tonight." is one span and cutting it
+    # returns nothing at all -- which on the voice path is an empty TTS utterance, and
+    # the user simply hears silence. That is strictly worse than the premature close
+    # being defused. The completion-claims already carry a grammatical stand-in for
+    # this exact situation, so the whole-turn case swaps instead of cutting.
+    if not out.strip():
+        return _CLOSURE_WHOLE_TURN_FALLBACK, fired
+    return out, fired
+
+
+def defuse_premature_closure(
+    response: str, prior_eura_turns=None, *, camera_active: bool = False, user_closed: bool = False
+) -> str:
     """Defuse premature closes when the outfit isn't actually finished — no accessories
     raised and no camera look covered, neither in `prior_eura_turns` nor this `response`.
     Completion-claims ("you're set") SWAP to "that's the base"; send-off farewells ("Have
@@ -600,41 +2017,48 @@ def defuse_premature_closure(response: str, prior_eura_turns=None, *, camera_act
     if not response or not isinstance(response, str):
         return response
     try:
+        # A3 (2026-08-21) — THE USER'S CLOSE OUTRANKS THE ACCESSORY BEAT.
+        #
+        # This gate only ever asked whether EURA had finished, never whether the USER
+        # had. So when he closed before accessories came up, every send-off she tried
+        # was defused, and the closure-pack run of 2026-08-22 shipped "That's the base."
+        # on five consecutive turns -- turns 4 through 8, after he had said "that's the
+        # one, i'm good", "thanks, i'm good", "yep, all set", "appreciate it", "cool,
+        # thanks". She was structurally unable to say goodbye.
+        #
+        # Once he has closed, a farewell has earned it by definition. Holding the
+        # outfit open to sell an accessory beat to someone who has stopped listening is
+        # the "bot-like" behaviour A3 is about, and defusing the close is what enforced
+        # it. This check is FIRST because it outranks the other two.
+        if user_closed:
+            return response
         prior = " ".join(prior_eura_turns or [])
         accessories_covered = has_accessory_term(prior) or has_accessory_term(response)
         camera_covered = camera_active or has_camera_invite(prior) or has_camera_invite(response)
         if accessories_covered or camera_covered:
             return response  # the close has earned it
 
-        cands: list[tuple[int, int, str]] = []
-        for pat, repl in _CLOSURE_SWAP_PATTERNS:
-            for m in pat.finditer(response):
-                cands.append((m.start(), m.end(), repl))
-        for pat in _CLOSURE_CUT_PATTERNS:
-            for m in pat.finditer(response):
-                cands.append((m.start(), m.end(), ""))
-        if not cands:
-            return response
-
-        cands.sort(key=lambda c: (c[0], -(c[1] - c[0])))
-        kept: list[tuple[int, int, str]] = []
-        last_end = -1
-        for start, end, repl in cands:
-            if start < last_end:
-                continue
-            kept.append((start, end, repl))
-            last_end = end
-        if kept:
-            logger.info("[CLOSURE_DEFUSE] defused %d premature-close span(s)", len(kept))
-        for start, end, repl in reversed(kept):
-            # Capitalize a non-empty swap when it opens the text or a sentence, so a
-            # mid-sentence "…boots. that's the base." reads "…boots. That's the base."
-            # (mirrors rewrite_assertive_conversational's casing handling). CUTs (repl="")
-            # skip this.
-            if repl and (start == 0 or (start >= 2 and response[start - 2 : start] in (". ", "! ", "? "))):
-                repl = repl[0].upper() + repl[1:]
-            response = response[:start] + repl + response[end:]
-        return _phrase_cleanup(response)
+        before = response
+        fired: list[str] = []
+        # RUNS TO A FIXED POINT, for the same reason scrub_phrase_tics does and it was
+        # missing here. Candidates are collected against the ORIGINAL text in ONE pass
+        # -- deliberately, because that is what lets overlapping CUT and SWAP spans be
+        # de-duplicated against each other -- but a SWAP can CREATE a CUT opportunity
+        # the pass cannot see. Measured on "You're set, go have fun.": the swap lands
+        # "that's the base", and only then is the send-off a clean span. The
+        # single-pass version shipped whichever candidate lost the de-overlap, which is
+        # how "You're good to go." became "That's the base to". Bounded at three; every
+        # rule shortens or replaces with a fixed string, so it converges immediately and
+        # the bound only stops a future self-feeding rule from spinning.
+        for _ in range(3):
+            nxt, pats = _defuse_once(response)
+            fired.extend(pats)
+            if nxt == response:
+                break
+            response = nxt
+        if fired:
+            logger.info("[CLOSURE_DEFUSE] defused %d premature-close span(s)", len(fired))
+        return _guard("defuse_premature_closure", before, response, fired)
     except Exception:
         return response
 

@@ -446,6 +446,10 @@ class SessionState:
     granted: a user who changes their mind shouldn't be permanently silenced."""
 
     camera_declined: bool = False
+    # A10 — has she asked to look at all this session? "Max one camera invite per
+    # session" is an acceptance criterion and nothing enforced it; `camera_invoked` is
+    # per-TURN and cleared at the top of every request, so it cannot answer this.
+    camera_invited_this_session: bool = False
     """Has the user turned down a look this session — said no, or opened the camera and closed it
     without showing her? The SILENT no matters as much as the spoken one: without this she'd have
     no idea the camera was dismissed and would cheerfully ask again. Her prompt reads it and backs

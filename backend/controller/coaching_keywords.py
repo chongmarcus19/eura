@@ -173,6 +173,218 @@ _SUGGESTION_RE = re.compile(
 )
 
 
+# ---------------------------------------------------------------------------
+# CLOSURE (A3, 2026-08-21).
+#
+# This module's own docstring has claimed since Pass 5C that it owns the "closure"
+# vocabulary. It did not — the patterns lived in intent_classifier's general_chat
+# fast-path (Pass 2.3) and in response_rewriter's send-off cuts, with nothing
+# shared. Promoting the vocabulary here is the fix the docstring was describing.
+#
+# WHAT THIS IS FOR, and it is narrower than "did the user say something final".
+# A closure signal means the user is DONE: no new pieces, no discovery questions,
+# no accessory beat, no camera invite, and at most one brief send-off. It is also
+# the release for defuse_premature_closure — once he has closed, a farewell has
+# EARNED it, and defusing it is what produced "That's the base." five turns running
+# in the closure-pack run of 2026-08-22.
+#
+# Kept as a regex rather than a classifier deliberately. A model call on the
+# closure turn costs latency on the one turn that should be the fastest in the
+# session (I6), and closure signals are among the most formulaic things anyone
+# says. It UNDER-fires by design, as the rest of this module does: a missed close
+# leaves today's behaviour, a wrong one cuts a live conversation short.
+_CLOSURE_RE = re.compile(
+    r"(?:^|[.!?,]\s*|\b)"
+    r"(?:"
+    r"i(?:'?m|\s+am)\s+(?:all\s+)?(?:good|set|done)"
+    r"|we(?:'?re|\s+are)\s+(?:all\s+)?(?:good|set|done)"
+    # Subjectless, which is how people actually close out loud: "yep, all set".
+    # Anchored on "all" so a bare "good"/"done" mid-sentence cannot trip it.
+    r"|all\s+(?:good|set|done)"
+    r"|that'?s\s+(?:the\s+one|it|all)"
+    r"|that\s+works\s+for\s+me"
+    r"|(?:base|it|everything)\s+(?:is\s+)?locked(?:\s+in)?"
+    r"|lock(?:ed)?\s+(?:it\s+)?in"
+    r"|no\s+more\s+(?:tweaks|changes|questions)"
+    r"|i(?:'?m|\s+am)\s+(?:gonna|going\s+to)\s+(?:go|roll)\s+with\s+(?:this|that|it)"
+    r"|i'?ll\s+(?:do|go\s+with|wear)\s+(?:this|that|it)"
+    r"|i\s+feel\s+good\s+about\s+(?:this|that|it)"
+    r"|appreciate\s+it"
+    r"|will\s+do"
+    r"|thanks?(?:\s+you)?|thank\s+you"
+    r"|that'?s\s+(?:both|everything)"
+    r")"
+    r"\b",
+    re.I,
+)
+
+# "thanks" alone closes; "thanks, but what about the shoes?" does not. A closure
+# signal carried alongside a live question is not a close, and treating it as one
+# would strand the user mid-session — the failure mode that costs more than a miss.
+_STILL_ASKING_RE = re.compile(
+    r"\?|\b(?:what|which|how|should i|can you|could you|do you|any other|instead|but)\b", re.I
+)
+
+
+def is_closure_signal(text: str) -> bool:
+    """True when the user is signalling the conversation is finished.
+
+    Conservative on purpose: a trailing question or an open "but ..." disqualifies,
+    because ending a conversation the user had not finished is a worse failure than
+    missing a close and coaching one turn too long.
+    """
+    if not text or not isinstance(text, str):
+        return False
+    if _STILL_ASKING_RE.search(text):
+        return False
+    return bool(_CLOSURE_RE.search(text))
+
+
+# A11 (2026-08-22) — an explicit refusal of accessories. Distinct from
+# has_accessory_term, which only asks whether the TOPIC came up: "no watch, no
+# jewellery, i don't wear any of that" mentions accessories and settles them
+# forever, and the 5C.1 gate previously read it as coverage that would decay as the
+# 5-turn window rolled past it.
+_ACCESSORY_REJECTION_RE = re.compile(
+    r"\b(?:"
+    r"no\s+(?:watch|chain|jewel(?:ry|lery)|accessor(?:y|ies)|rings?|bracelets?|necklaces?)"
+    r"|(?:don'?t|do not|never)\s+(?:really\s+)?(?:wear|do|own)\s+"
+    r"(?:a\s+|any\s+|much\s+)?(?:watch|watches|chain|chains|jewel(?:ry|lery)|accessor(?:y|ies)|rings?)"
+    r"|not\s+(?:a|an)\s+(?:watch|jewel(?:ry|lery))\s+(?:guy|person)"
+    r"|skip\s+the\s+(?:watch|chain|jewel(?:ry|lery)|accessor(?:y|ies))"
+    r"|without\s+(?:the\s+)?(?:watch|chain|jewel(?:ry|lery))"
+    r")\b",
+    re.I,
+)
+
+
+def has_accessory_rejection(text: str) -> bool:
+    """True when the user has explicitly ruled accessories out.
+
+    Once said, it holds for the session. Asking again is the single most-cited
+    template move in the 2026-08-20 batch — it appeared in at least 6 of 14 runs,
+    including one turn AFTER "Base locked in - I'm good to go".
+    """
+    return bool(text and isinstance(text, str) and _ACCESSORY_REJECTION_RE.search(text))
+
+
+# ---------------------------------------------------------------------------
+# DID HE ASK FOR THE SUMMARY? (board #20, 2026-08-24)
+#
+# THE DISCRIMINATOR BETWEEN A RECAP AND A RECITATION, and the reason statement
+# repetition cannot be gated on text alone. The same sentence is correct or wrong
+# depending on who asked for it:
+#
+#   USER: ok lock it in
+#   EURA: "Dark flannel, tucked, sleeves down, cleanest boots."      <- CORRECT. A5
+#                                                                       asks for this.
+#   USER: nah the crewneck feels like im playing dress up
+#   EURA: "Dark flannel, tucked, sleeves down, cleanest boots."      <- a receipt. He
+#                                                                       said something
+#                                                                       new and got the
+#                                                                       same answer.
+#
+# Deliberately narrow — the cost of a MISS is one restatement she was allowed to make,
+# and the cost of a FALSE POSITIVE is suppressing the recap on the one turn the spec
+# explicitly requires it. Under-fire, as everything in this module does.
+_ASKS_FOR_RECAP_RE = re.compile(
+    r"\block\s+(?:it|that|them|this)\s+in\b"
+    r"|\block\s+it\b"
+    # `what(?:'?s| is)` — the uncontracted form is how people actually type, and the
+    # first draft matched only "what's", so "so what is the actual outfit" — a
+    # verbatim pack line — read as NOT asking for a recap.
+    r"|\bwhat(?:'?s|\s+is)\s+the\s+(?:final|full|whole|actual|overall)\b"
+    r"|\bwhat(?:'?s|\s+is)\s+the\s+(?:outfit|look|fit|call|verdict|plan)\b"
+    r"|\bwhat\s+(?:am\s+i|should\s+i)\s+wear(?:ing)?\b"
+    r"|\bwhat(?:'?s|\s+is)\s+the\s+one\b"
+    r"|\brun\s+(?:it|that)\s+(?:back|by\s+me)\b"
+    r"|\b(?:give|tell)\s+me\s+the\s+(?:final|full|whole|outfit|look|fit|rundown)\b"
+    r"|\bso\s+what\s+(?:am\s+i|do\s+i)\s+(?:wearing|wear)\b"
+    r"|\bsum\s+(?:it|that)\s+up\b"
+    r"|\brecap\b",
+    re.I,
+)
+
+
+# ---------------------------------------------------------------------------
+# A SPOKEN CAMERA DECLINE (board #22 blocker 2, 2026-08-24)
+#
+# THIS DID NOT EXIST. `state.camera_declined` was set in exactly one place —
+# `camera_transport.settle_camera_invoke`, from a UI event the PHONE reports. Nothing
+# read the user's words, so a plain-English refusal left the flag False for the whole
+# session and the `camera_declined` prompt section never rendered.
+#
+# Live:
+#   T1 EURA: "show me what you've got on. [LOOK]"
+#   T2 USER: "nah im not turning the camera on. just tell me what works"
+#   T4 EURA: "Want to show me how it's sitting? [LOOK]"
+#
+# Two invites, the second after a refusal about as unambiguous as they come, and
+# `camera.declined` False throughout.
+#
+# NARROW, because a false positive silences the camera for a whole session and the
+# camera is how she gets the read that makes her better than a chatbot. It requires a
+# NEGATION plus a camera/looking object — "show me the navy one" and "i can show you
+# later" must not match.
+_CAMERA_DECLINE_RE = re.compile(
+    r"\b(?:no|nah|nope|not|don'?t|won'?t|can'?t|rather\s+not|no\s+need)\b[^.!?\n]{0,40}"
+    r"\b(?:camera|photo|picture|pic|selfie|video|film|photoshoot|snap)\b"
+    r"|\b(?:camera|photo|picture|pic|selfie)\b[^.!?\n]{0,30}\b(?:off|stays\s+off|not\s+happening)\b"
+    r"|\bi'?m\s+not\s+(?:doing|taking|turning)\b[^.!?\n]{0,30}"
+    r"\b(?:photo|picture|pic|camera|photoshoot|selfie)\b"
+    r"|\bjust\s+tell\s+me\b[^.!?\n]{0,30}\bwithout\s+(?:the\s+)?(?:camera|photo)\b"
+    r"|\bno\s+(?:camera|photos?|pics?|pictures?)\b",
+    re.I,
+)
+
+
+#: The SENTENCE that asks to look, so a suppressed invite takes its words with it.
+#: Stripping the marker alone leaves "Want to show me how it's sitting?" standing as
+#: text with no camera behind it — the "ask into a void" `asked_to_look_without_marker`
+#: already exists to warn about.
+_CAMERA_ASK_SENTENCE_RE = re.compile(
+    r"(?:show\s+me|let\s+me\s+see|want\s+to\s+show|can\s+i\s+see|send\s+me\s+a\s+(?:photo|pic)"
+    r"|how\s+it(?:'?s| is)?\s+(?:sitting|looking)|see\s+how\s+it)",
+    re.I,
+)
+
+
+def cut_camera_invite(text: str) -> str:
+    """Remove the sentence(s) asking to look. Never empties the turn; never raises.
+
+    If the ask was the WHOLE reply the text is returned unchanged — silence is worse
+    than a suppressed-but-spoken invite, the same rule the repeat-question and
+    restatement passes follow.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return text
+    try:
+        parts = re.split(r"(?<=[.!?])\s+", text.strip())
+        kept = [p for p in parts if p.strip() and not _CAMERA_ASK_SENTENCE_RE.search(p)]
+        out = " ".join(kept).strip()
+        return out or text
+    except Exception:
+        return text
+
+
+def declines_camera(text: str) -> bool:
+    """Did the user refuse the camera IN WORDS? Pure; never raises.
+
+    Sticky once set, like `accessory_rejected` — a refusal has to outlive the 5-turn
+    recent-conversation window or the ask returns when it scrolls out.
+    """
+    return bool(_CAMERA_DECLINE_RE.search(text or ""))
+
+
+def asks_for_recap(text: str) -> bool:
+    """Did the user ASK to be told the outfit? Pure; never raises.
+
+    Used to license a restatement. A recap he asked for is the product working; the
+    same words he did not ask for are a receipt.
+    """
+    return bool(_ASKS_FOR_RECAP_RE.search(text or ""))
+
+
 def has_accessory_term(text: str) -> bool:
     """True if any accessory is mentioned in `text`."""
     return bool(text) and bool(_ACCESSORY_RE.search(text))

@@ -157,13 +157,15 @@ def test_pass_22_and_verdict_active_can_coexist():
 
 def test_verdict_active_is_last_in_the_conditional_order():
     """Insertion order is recency. The section overrides two CORE sections, so any position clears
-    those; last position also clears every other conditional."""
+    those; last position also clears every other conditional.
+
+    ONLY the last position is the invariant (board #2: add anywhere, reorder nothing). Everything
+    before `verdict_active` is free to grow — round 7 added `item_state` and `multi_occasion` after
+    `first_session`, which is a legitimate new section, not a reorder. Pinning exact upstream
+    positions here would fail on every future addition for no reason; this test's job is only to
+    catch `verdict_active` losing its spot."""
     keys = list(ecs._CONDITIONAL_SECTIONS.keys())
     assert keys[-1] == "verdict_active", f"verdict_active is not last: {keys[-1]!r}"
-    assert keys[-2] == "first_session"
-    # The fourteen the behavior register records are untouched, taste_identity still second-to-last
-    # among them.
-    assert keys[-3] == "taste_identity"
 
 
 def test_verdict_active_is_excluded_from_the_backwards_compat_blob():

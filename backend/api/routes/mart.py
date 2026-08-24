@@ -34,6 +34,7 @@ from services.mart import mart_factory
 # is holding (including the `syn_` hash for rows SerpAPI gave no id), so recomputing it over the
 # stored drop is the only mapping guaranteed to agree with what was served. Read-only use.
 from services.mart.app_feed import _product_id_of, build_app_feed_response
+from services.mart.harness.mart import SIGNALS as MART_SIGNALS
 from services.storage.closet_db import ClosetDatabase
 
 logger = logging.getLogger(__name__)
@@ -197,7 +198,10 @@ async def get_feed(
 # `undo` (board id 5(c)/20) reverses whichever explicit reaction the item currently carries —
 # the client sends the same `product_id` and does not say which, because the ledger already
 # knows and the client's view of it can be stale.
-SIGNAL_KINDS = ("positive", "negative", "interest", "undo")
+# ONE DEFINITION, IMPORTED (A4, 2026-08-21). This was a second hand-maintained copy of
+# the engine's tuple, and two literals that must agree but are only related by comment
+# is exactly how a vocabulary drifts. The engine owns it; the route validates against it.
+SIGNAL_KINDS = MART_SIGNALS
 
 # `history` grows one entry per turn and is serialized into the ledger — in the harness it lives in
 # a process dict and dies with it, but here it is one JSONB column that only ever grows. Capped at

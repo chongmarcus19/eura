@@ -91,6 +91,20 @@ class FSMSession:
             #   extractor as consultation_response_transcript.
             "consultation_offered": False,
             "consultation_response": None,
+            # A6 (2026-08-22) — per-item conversation state, keyed by the garment key
+            # `controller.item_state` derives. SEPARATE from `items_mentioned` above,
+            # which is fed only from handler `data["items"]` and is therefore empty on
+            # essentially every live coaching turn (the live coaching handlers never
+            # return that key). This one is fed from the utterances themselves.
+            "item_state": {},
+            # The item keys Eura put on the table LAST turn — the referent for a bare
+            # "that works" or "nah, not those" this turn.
+            "eura_proposed_last_turn": [],
+            # A7 — every occasion this session has raised, each with its own status.
+            # `occasion` above stays the ACTIVE one so existing readers (including the
+            # A9 floor gate) are untouched; this is where the second one lives, which
+            # is what it never had.
+            "occasions": [],
         }
     )
 
@@ -205,7 +219,73 @@ class FSMSession:
         if decisions:
             self.in_session_state["decisions_made"].extend(decisions)
         if occasion:
-            self.occasion = occasion
+            # A7 — the registry remembers the ones that came before, so a second
+            # occasion raised in turn 1 is still nameable at turn 8. Overwriting a
+            # single slot is how "That dinner's going to go well" got said about an
+            # outfit that was never assembled.
+            from controller.occasion_state import find, register, split_occasions
+
+            # A FLOOR OCCASION IS NOT DISPLACED BY AN INFERRED ONE.
+            #
+            # `occasion` is the ACTIVE one and every reader means "what are we working
+            # on right now" — including the A9 floor gate, which is why this matters
+            # more than it looks. Live: on an INTERVIEW turn the classifier inferred
+            # an occasion called "work" from garment context, it became active for one
+            # turn, and the interview floor was OFF for the length of it. The gate did
+            # not misjudge; it was looking at the wrong occasion. It happened not to
+            # cost anything because that turn was a rejection rather than a below-floor
+            # acceptance — it would cost something on the turn where it counts.
+            #
+            # So a NEW occasion may only take over when the one it is replacing has no
+            # floor, or when it is one the user has actually raised (already registered
+            # — an explicit mention or a steer put it there). Otherwise it is recorded
+            # and the active occasion stands. Explicit user steering is unaffected: the
+            # controller sets `fsm.occasion` directly for that.
+            from prompts.eura_coaching_system import _occasion_has_floor
+
+            _registry = self.in_session_state.get("occasions") or []
+            _row = find(_registry, occasion)
+            _already_raised = _row is not None
+            # AN OCCASION DOES NOT RENAME ITSELF MID-SESSION (board #22 finding 6). The
+            # classifier returned "date" one turn and "date night" the next, and
+            # `active_occasion` flipped between them across turns. They are the SAME
+            # event — `find` already resolves them to one registry row — so keep the
+            # name that row was registered under rather than the variant that arrived.
+            # A floor occasion renaming itself is the mechanism defect 5 fixed once.
+            if _already_raised:
+                # ALWAYS the registered name, never the variant that just arrived —
+                # including when they already agree. An earlier draft corrected only a
+                # MISMATCH, and the very next `elif` overwrote it straight back.
+                self.occasion = _row.name
+            elif not self.occasion or not _occasion_has_floor(self.occasion):
+                self.occasion = occasion
+            # THE CLASSIFIER MAY SET THE ACTIVE OCCASION BUT MAY NOT ADD A SECOND ROW.
+            #
+            # Protecting the ACTIVE slot was not enough: the registry still took the
+            # phantom, and the registry is what the A7 completion gate reads. A live
+            # rejection run registered an inferred "work" alongside "important client
+            # meeting tomorrow" and then FAILED for closing with "work" unresolved —
+            # an occasion the user never raised.
+            #
+            # Registration from the UTTERANCE (`mentioned_occasions`, in the
+            # controller) is the trustworthy path and is unaffected; that is what
+            # carries a genuine second occasion. This path only refreshes what is
+            # already there.
+            if _registry and not _already_raised:
+                self.in_session_state["occasions"] = _registry
+                return
+
+            #
+            # Registered HERE rather than in the controller because this is the single
+            # funnel every occasion arrives through (the classifier's params, and the
+            # handler's data.occasion fallback both land here). turn=0: this layer has
+            # no turn counter, and nothing in A7 gates on first_turn — the controller
+            # stamps `last_turn` when it advances a status.
+            self.in_session_state["occasions"] = register(
+                self.in_session_state.get("occasions") or [],
+                split_occasions(occasion),
+                0,
+            )
         if questions is not None:
             self.in_session_state["open_questions"] = questions
         if new_items_seen:

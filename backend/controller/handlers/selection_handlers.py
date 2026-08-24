@@ -985,10 +985,37 @@ class SelectionHandlersMixin:
             score = explanation.get("composite_score", 0)
             reasons = explanation.get("reasons", [])
 
+            # I3 (2026-08-21) — THERE IS NO COMPATIBILITY DATABASE, so she must not
+            # describe one. The `score <= 0` branch used to emit:
+            #
+            #   "I don't have compatibility data for your {a} and {b} yet.
+            #    Try wearing them together and I'll learn!"
+            #
+            # verbatim, and the guard below deliberately skipped narration for it, so it
+            # went out as raw template in no one's voice. Two fabrications in one line: a
+            # store of pairing data she does not have, and a promise to learn from an
+            # action she cannot observe -- there is no user-facing closet to record it in.
+            # It survived into Round 2 on this exact path.
+            #
+            # A missing graph edge means the GRAPH is thin, not that Eura has nothing to
+            # say. Whether a navy wool blazer goes with black leather Chelseas is a
+            # question the fashion knowledge layer answers well, and that layer is the
+            # product's center of gravity. So it takes the reroute the two guards above
+            # already use, and she coaches the pairing instead of reporting on her
+            # own storage.
+            if score <= 0:
+                logger.info(
+                    "[PIPELINE] stage=reroute | from=check_compatibility | "
+                    "to=fashion_question | reason=no_compatibility_edge"
+                )
+                return await self._handle_fashion_question(params, user_input, context)
+
             if reasons:
                 reasons_text = ". ".join(reasons[:2])
             else:
-                reasons_text = "I don't have enough data on this pairing yet"
+                # Reached only on a SCORED pairing whose edge carries no stated reasons.
+                # Phrased as her own read rather than as a data-coverage report.
+                reasons_text = "They're close enough that it comes down to how you wear them"
 
             # Format natural response based on score — base verdict is the
             # template; run it through coaching prompt for friend-voice delivery.
@@ -996,25 +1023,24 @@ class SelectionHandlersMixin:
                 verdict = f"Your {item_a_name} and {item_b_name} are a great match! {reasons_text}."
             elif score >= 0.5:
                 verdict = f"Your {item_a_name} and {item_b_name} work reasonably well together. {reasons_text}."
-            elif score > 0:
-                verdict = f"Your {item_a_name} and {item_b_name} might clash a bit. {reasons_text}."
             else:
-                verdict = f"I don't have compatibility data for your {item_a_name} and {item_b_name} yet. Try wearing them together and I'll learn!"
+                verdict = f"Your {item_a_name} and {item_b_name} might clash a bit. {reasons_text}."
 
-            # Only narrate when we have an actual score (skip the "no data" path —
-            # its verdict is already clean and specific).
-            if score > 0:
-                verdict = await self._narrate_selection_coaching(
-                    verdict,
-                    user_input,
-                    {
-                        "kind": "compatibility",
-                        "item_a": item_a_name,
-                        "item_b": item_b_name,
-                        "score": score,
-                        "reasons": reasons,
-                    },
-                )
+            # Every surviving path is a scored one now (score <= 0 rerouted above), so the
+            # narration is unconditional. It used to be gated on `score > 0` to skip the
+            # "no data" template, on the grounds that its verdict was "already clean and
+            # specific" -- it was specific, and it was about the wrong subject.
+            verdict = await self._narrate_selection_coaching(
+                verdict,
+                user_input,
+                {
+                    "kind": "compatibility",
+                    "item_a": item_a_name,
+                    "item_b": item_b_name,
+                    "score": score,
+                    "reasons": reasons,
+                },
+            )
 
             # Encode images for frontend
             from utils.image_utils import get_image_bytes_from_item
