@@ -556,24 +556,65 @@ class TestThatsYourOutfitGating:
 
 
 class TestEmDashDensity:
-    """Pass 15.2 (Phase 1) — detect + log only, never mutate yet."""
+    """Pass 15.2 (Phase 2, 2026-08-24) — em dashes are never acceptable, so every
+    occurrence is rewritten rather than just logged. Paired dashes (even count)
+    become commas; an unpaired trailing dash becomes a sentence break. Logging
+    still only fires at 2+ (unchanged trigger from Phase 1)."""
 
-    def test_under_two_unchanged_and_no_log(self, caplog):
+    def test_no_dash_and_empty_unchanged_and_no_log(self, caplog):
         import logging
 
         with caplog.at_level(logging.WARNING):
-            for text in ("One em dash — only.", "No dashes here.", ""):
+            for text in ("No dashes here.", ""):
                 assert reduce_em_dash_density(text) == text
         assert "EM_DASH_DENSITY" not in caplog.text
 
-    def test_two_or_more_logs_but_does_not_mutate(self, caplog):
+    def test_single_dash_becomes_sentence_break_and_no_log(self, caplog):
         import logging
 
-        for text in ("A — B — C", "list -- item -- another"):
+        with caplog.at_level(logging.WARNING):
+            out = reduce_em_dash_density("Clean, sharp, done — that's you.")
+        assert out == "Clean, sharp, done. That's you."
+        assert "EM_DASH_DENSITY" not in caplog.text  # only one dash, under the log gate
+
+    def test_single_dash_at_end_of_string(self):
+        # Nothing follows the dash to capitalize -- just close the sentence.
+        assert reduce_em_dash_density("Wait —") == "Wait."
+
+    def test_single_dash_before_non_letter(self):
+        # A digit (or other non-letter) after the break needs no capitalization.
+        assert reduce_em_dash_density("Try this — 50% off") == "Try this. 50% off"
+
+    def test_paired_dashes_become_commas_and_logs(self, caplog):
+        import logging
+
+        for text, expected in (
+            ("A — B — C", "A, B, C"),
+            ("list -- item -- another", "list, item, another"),
+            (
+                "Canvas pants — heavyweight tee — that's the base.",
+                "Canvas pants, heavyweight tee, that's the base.",
+            ),
+        ):
             with caplog.at_level(logging.WARNING):
                 caplog.clear()
-                assert reduce_em_dash_density(text) == text  # Phase 1: no mutation
+                assert reduce_em_dash_density(text) == expected
                 assert "EM_DASH_DENSITY" in caplog.text
+
+    def test_odd_count_pairs_then_breaks_on_the_last(self, caplog):
+        import logging
+
+        with caplog.at_level(logging.WARNING):
+            out = reduce_em_dash_density("A — B — C — D")
+        # First pair becomes a comma aside; the trailing, unpaired dash breaks.
+        assert out == "A, B, C. D"
+        assert "EM_DASH_DENSITY" in caplog.text
+
+    def test_realistic_coaching_response(self):
+        text = "The navy blazer's clean — the cargo pants are fighting it. Try slim trousers instead."
+        assert reduce_em_dash_density(text) == (
+            "The navy blazer's clean. The cargo pants are fighting it. Try slim trousers instead."
+        )
 
     def test_non_str_passthrough(self):
         assert reduce_em_dash_density(None) is None
@@ -593,8 +634,9 @@ class TestPass15PipelineOrdering:
         assert scrubbed == "Canvas pants — heavyweight tee — that's the base.", scrubbed
         with caplog.at_level(logging.WARNING):
             out = reduce_em_dash_density(scrubbed)
-        # Still 2 em dashes after the wrap-up is gone → density fires on scrubbed text.
-        assert out == scrubbed
+        # Still 2 em dashes after the wrap-up is gone → density fires on scrubbed text,
+        # and (Phase 2) the paired dashes are rewritten to commas.
+        assert out == "Canvas pants, heavyweight tee, that's the base."
         assert "EM_DASH_DENSITY" in caplog.text
 
 
