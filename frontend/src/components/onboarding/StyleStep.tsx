@@ -2,13 +2,15 @@ import { AppText as Text } from "../ui/AppText";
 /**
  * StyleStep — Beat 3 of onboarding: gender presentation + aesthetic picks.
  *
- * Now CONTROLLED by useOnboardingBeats, which owns the selections because it
- * also needs them to choose the Beat 3 reaction clip and the Beat 5 readback.
- * The option data below is unchanged from the wizard this replaced.
+ * Now CONTROLLED by useOnboardingBeats, which owns the selections — they still
+ * feed style_dna.aesthetic_references for mart + coaching even though Beat 5's
+ * personalized readback (which used to key off them too) was cut (board
+ * first-session-coaching #6). The option data below is unchanged from the
+ * wizard this replaced.
  *
  * Two behaviour changes from the wizard version:
  *   - 0 chips is allowed. The spec permits skipping entirely (Eura falls back to
- *     mid-register coaching and a generic readback).
+ *     mid-register coaching).
  *   - Picks render as a chip row rather than a 2-col description grid — the beat
  *     is ~15s and reading eight descriptions does not fit in it.
  *

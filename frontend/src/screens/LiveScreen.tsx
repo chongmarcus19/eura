@@ -170,6 +170,14 @@ export function LiveScreen() {
     connectVoice,
   });
   const areBeatsActive = beatsEligible && !beats.isDone;
+  // Mirror into SidebarContext so the tab bar (outside this screen's bounds —
+  // it's a Tab.Navigator sibling, not covered by the beats overlay) can hide
+  // itself while beats run. Board first-session-coaching #1 issue 4.
+  const { setBeatsActive } = sidebarContext;
+  useEffect(() => {
+    setBeatsActive(areBeatsActive);
+    return () => setBeatsActive(false);
+  }, [areBeatsActive, setBeatsActive]);
 
   // Eura asked to look. Ask for the camera at THIS moment if we've never asked — she's just given
   // the user a reason, which beats a cold permission prompt at launch. If it's denied, tell her so
@@ -287,7 +295,7 @@ export function LiveScreen() {
   );
 
   // Derived state
-  const getOrbState = (): "idle" | "listening" | "thinking" => {
+  const getOrbState = (): "idle" | "listening" | "thinking" | "speaking" => {
     // The connect costs 2-3s now that she no longer pre-connects. The orb carries it: "thinking"
     // is her waking up. An idle orb for three seconds after a tap just reads as a dropped tap.
     if (connectionStatus === "connecting") return "thinking";
@@ -297,7 +305,7 @@ export function LiveScreen() {
       case "thinking":
         return "thinking";
       case "speaking":
-        return "idle";
+        return "speaking";
       default:
         return "idle";
     }
@@ -755,8 +763,8 @@ export function LiveScreen() {
 
             {/* ===== VOICE MODE UI ===== */}
             {/* Onboarding Beats 2-5 — full-bleed above everything. Unmounts
-                itself when the readback finishes, leaving the user on a Live
-                screen whose socket is already connected. */}
+                itself when the session opener finishes, leaving the user on a
+                Live screen whose socket is already connected. */}
             {areBeatsActive && (
               <OnboardingBeats
                 beat={beats.beat}

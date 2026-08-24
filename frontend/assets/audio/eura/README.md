@@ -23,8 +23,9 @@ eura/
 │   ├── intro.mp3        # Beat 2
 │   ├── reaction.mp3     # Beat 3
 │   ├── pinterest_ask.mp3 # Beat 4
-│   ├── readbacks/       # Beat 5 — 7 variants, exhaustive
-│   └── session_opener.mp3 # Beat 6, the last pre-recorded line
+│   ├── entrance.mp3     # Beat 6 handoff cue — sound design, not a voice line
+│   └── session_opener.mp3 # Beat 6, the last pre-recorded voice line
+│   # (Beat 5, the personalized readback, was cut — board first-session-coaching #6)
 ├── fillers/             # "thinking" / "let me see" — played during LLM latency
 ├── acks/                # "got it" / "nice" / "love it" — fast intent responses
 └── transitions/         # "one sec" / "alright" — between-turn connective tissue

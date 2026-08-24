@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { SidebarContext } from "../contexts/SidebarContext";
+import { SidebarContext, useSidebar } from "../contexts/SidebarContext";
 import {
   createMaterialTopTabNavigator,
   type MaterialTopTabBarProps,
@@ -178,6 +178,12 @@ function IconTabButton({
 function IconTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const { beatsActive } = useSidebar();
+
+  // Onboarding beats own the whole screen — no navigating away mid-flow.
+  // OnboardingBeats already covers the screen full-bleed, so hiding rather
+  // than disabling costs nothing visually and removes the tap target outright.
+  if (beatsActive) return null;
 
   return (
     <View
@@ -226,6 +232,7 @@ function IconTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) 
 function MainNavigator() {
   const [activeScreen, setActiveScreen] = useState("Live");
   const [martGap, setMartGap] = useState<{ label: string; examples: string } | null>(null);
+  const [beatsActive, setBeatsActive] = useState(false);
 
   return (
     <SidebarContext.Provider
@@ -239,6 +246,8 @@ function MainNavigator() {
         navigation: { navigate: () => {} },
         martGap,
         setMartGap,
+        beatsActive,
+        setBeatsActive,
       }}
     >
       <View style={{ flex: 1 }}>

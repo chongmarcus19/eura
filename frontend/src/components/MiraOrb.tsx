@@ -13,7 +13,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useTheme } from "../theme/ThemeContext";
 
 interface MiraOrbProps {
-  state?: "idle" | "listening" | "thinking";
+  state?: "idle" | "listening" | "thinking" | "speaking";
   size?: "sm" | "md" | "lg";
   onPress?: () => void;
   audioLevel?: number;
@@ -37,9 +37,15 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
 
   // Pulsation animation based on state
   useEffect(() => {
-    const scaleRange = state === "listening" ? [1, 1.15, 1] : [1, 1.05, 1];
-    const opacityRange = state === "listening" ? [1, 0.7, 1] : [0.8, 1, 0.8];
-    const duration = state === "listening" ? 1000 : 2000;
+    // "speaking" gets its own rhythm, distinct from "listening": quicker and a
+    // touch punchier — she's producing sound, not waiting on it — and with no
+    // ripple ring (the ripple means "I'm hearing you", which would be backwards
+    // while she's the one talking).
+    const scaleRange =
+      state === "listening" ? [1, 1.15, 1] : state === "speaking" ? [1, 1.12, 1] : [1, 1.05, 1];
+    const opacityRange =
+      state === "listening" ? [1, 0.7, 1] : state === "speaking" ? [1, 0.75, 1] : [0.8, 1, 0.8];
+    const duration = state === "listening" ? 1000 : state === "speaking" ? 700 : 2000;
 
     pulseScale.value = withRepeat(
       withTiming(scaleRange[1], {
@@ -147,7 +153,9 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
       ? "Eura is listening"
       : state === "thinking"
         ? "Eura is thinking"
-        : "Eura voice assistant";
+        : state === "speaking"
+          ? "Eura is speaking"
+          : "Eura voice assistant";
   const orbHint = onPress
     ? state === "idle"
       ? "Double tap to activate Eura"

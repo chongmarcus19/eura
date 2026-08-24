@@ -6,15 +6,15 @@
  *
  * The `bridge` category (24 clips) was removed with usePostOnboardingBridge —
  * it was that hook's only consumer, and 24 dead clips in the app bundle bought
- * nothing.
+ * nothing. The Beat 5 `readbacks` category was removed the same way (board
+ * first-session-coaching #6) — none of the seven personalized lines landed, so
+ * the beat was cut rather than rewritten.
  *
  * React Native / Expo requires `require()` paths to be static literals — they
  * can't be computed from strings at runtime. So this file explicitly lists
  * every asset. When adding new categories (fillers, acks, transitions),
  * add them here after generating the MP3s.
  */
-
-import { ALL_READBACK_KEYS } from "../utils/onboardingClips";
 
 // Returns the module ID of an expo-audio-compatible asset ref.
 // Typed as `number` because RN's require() returns opaque asset handles.
@@ -36,18 +36,8 @@ const ONBOARDING_SINGLES: Record<string, EuraAudioAsset> = {
   reaction: require("../../assets/audio/eura/onboarding/reaction.mp3"),
   pinterestAsk: require("../../assets/audio/eura/onboarding/pinterest_ask.mp3"),
   sessionOpener: require("../../assets/audio/eura/onboarding/session_opener.mp3"),
-};
-
-// Keys MUST match readbackClipKeyFor()'s return values in utils/onboardingClips.
-// All 92 chip combinations resolve into exactly these seven.
-const ONBOARDING_READBACKS: Record<string, EuraAudioAsset> = {
-  clean_minimal: require("../../assets/audio/eura/onboarding/readbacks/clean_minimal.mp3"),
-  clean_streetwear: require("../../assets/audio/eura/onboarding/readbacks/clean_streetwear.mp3"),
-  classic_smart: require("../../assets/audio/eura/onboarding/readbacks/classic_smart.mp3"),
-  streetwear_relaxed: require("../../assets/audio/eura/onboarding/readbacks/streetwear_relaxed.mp3"),
-  rugged_street: require("../../assets/audio/eura/onboarding/readbacks/rugged_street.mp3"),
-  rugged_workwear: require("../../assets/audio/eura/onboarding/readbacks/rugged_workwear.mp3"),
-  none: require("../../assets/audio/eura/onboarding/readbacks/none.mp3"),
+  // Not a voice line — a short sound-design cue (source + license in COPY.md).
+  entrance: require("../../assets/audio/eura/onboarding/entrance.mp3"),
 };
 
 // ---------------------------------------------------------------------------
@@ -62,44 +52,11 @@ export const EURA_AUDIO = {
     // One reaction, not one per lane: chips cross lanes constantly, so a
     // lane-specific reaction was mostly firing the "mixed" variant anyway.
     reaction: (): EuraAudioAsset | null => ONBOARDING_SINGLES.reaction ?? null,
-    readbackFor: (key: string | undefined | null): EuraAudioAsset | null =>
-      key ? (ONBOARDING_READBACKS[key] ?? null) : null,
+    // Plays as the beats overlay exits into the live screen (board first-session-coaching #3).
+    entrance: (): EuraAudioAsset | null => ONBOARDING_SINGLES.entrance ?? null,
   },
   // Future categories — populate as pre-rendered audio is added:
   // fillers: { ... },
   // acks: { ... },
   // transitions: { ... },
 };
-
-// ---------------------------------------------------------------------------
-// Dev-time parity guard.
-//
-// readbackClipKeyFor() and the ONBOARDING_READBACKS map are coupled by string
-// key alone, and nothing enforces the pairing: a key with no clip resolves to
-// null, and null is a 1.2s dwell rather than an error. So a typo — or a new
-// readback rule added without rendering its MP3 — ships as a SILENT PAUSE at the
-// single most load-bearing moment in onboarding, and no test, type, or lint rule
-// would catch it.
-//
-// This project has no frontend test runner, so the check lives here instead and
-// runs on every dev launch. Stripped from release builds.
-// ---------------------------------------------------------------------------
-if (__DEV__) {
-  const missing = ALL_READBACK_KEYS.filter((key) => !(key in ONBOARDING_READBACKS));
-  if (missing.length > 0) {
-    console.error(
-      `[euraAudio] readback clips missing for: ${missing.join(", ")}. ` +
-        `Those chip combinations will play silence at Beat 5. ` +
-        `Render them (backend/scripts/pre_render_bridge_audio.py) and register them above.`,
-    );
-  }
-  const orphans = Object.keys(ONBOARDING_READBACKS).filter(
-    (key) => !ALL_READBACK_KEYS.includes(key),
-  );
-  if (orphans.length > 0) {
-    console.warn(
-      `[euraAudio] readback clips bundled but unreachable: ${orphans.join(", ")}. ` +
-        `No chip combination resolves to them — dead weight in the bundle.`,
-    );
-  }
-}

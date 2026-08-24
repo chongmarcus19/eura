@@ -20,6 +20,12 @@ import { synthesizeBridgeTTS } from "../services/api/bridge.service";
 
 type SequenceItem = { bundled: EuraAudioAsset } | { text: string };
 
+// Safety net for a dropped/delayed native `didJustFinish` event. The longest
+// bundled clip today is ~9.3s (intro.mp3) — this gives a generous grace window
+// past any legitimate clip length so a lost event can never hang onboarding
+// indefinitely (observed: a stall of ~26s with no native event ever arriving).
+const PLAYBACK_TIMEOUT_MS = 15000;
+
 export function useBridgeTTS() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const playerRef = useRef<any>(null);
@@ -110,7 +116,24 @@ export function useBridgeTTS() {
           resolve();
           return;
         }
-        finishResolverRef.current = resolve;
+        let settled = false;
+        const timeoutId = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          console.warn(
+            `[BridgeTTS] playAndWait timed out after ${PLAYBACK_TIMEOUT_MS}ms waiting for ` +
+              "didJustFinish — advancing anyway so onboarding never hangs on a dropped native event.",
+          );
+          setIsSpeaking(false);
+          finishResolverRef.current = null;
+          resolve();
+        }, PLAYBACK_TIMEOUT_MS);
+        finishResolverRef.current = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutId);
+          resolve();
+        };
         player.play();
       });
       return true;

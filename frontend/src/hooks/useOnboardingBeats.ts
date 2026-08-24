@@ -22,7 +22,6 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useBridgeTTS } from "./useBridgeTTS";
 import { EURA_AUDIO } from "../assets/euraAudio";
-import { readbackClipKeyFor } from "../utils/onboardingClips";
 import { persistWithRetry } from "../utils/persistWithRetry";
 import * as onboardingService from "../services/api/onboarding.service";
 import * as authService from "../services/api/auth.service";
@@ -93,6 +92,11 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   );
 
   const finish = useCallback(async () => {
+    // Fire-and-forget, not awaited: the entrance cue should play UNDER the
+    // overlay's exit fade (board first-session-coaching #3), not gate it —
+    // awaiting here would hold the overlay up an extra ~0.7s before the live
+    // screen is even allowed to start appearing.
+    void playOrDwell(EURA_AUDIO.onboarding.entrance());
     // The mic has been suppressed since Beat 5; Beat 6 is where she starts listening.
     setMicPaused(false);
     setBeat(6);
@@ -111,7 +115,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
       // A lost flag means the beats replay once on next launch — annoying, not broken.
       console.warn("[onboarding] could not persist beats-completed flag", err);
     }
-  }, [setMicPaused]);
+  }, [setMicPaused, playOrDwell]);
 
   // --- Beat 2: intro. Plays on mount, advances to the chips on its own. ---
   useEffect(() => {
@@ -139,7 +143,13 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     })();
   }, [active, isDone, beat, playOrDwell]);
 
-  // --- Beat 5: pre-connect Hume, then readback, then the session opener. ---
+  // --- Beat 5: pre-connect Hume, then the session opener. ---
+  //
+  // No personalized readback anymore (board first-session-coaching #6: none of
+  // the seven lines landed, and the call was to cut the beat rather than find
+  // replacement copy). This still exists as a state — the orb still needs a
+  // moment on screen while Hume connects and she asks Q1 — it just says one
+  // less thing than it used to.
   //
   // The connect happens HERE and not on entering Beat 4, which is where the
   // design spec suggested it (it allows "Beat 4 or 5"). Beat 4 is Pinterest, and
@@ -148,8 +158,8 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   // connecting at Beat 4 would tear itself down for every user who actually
   // connects, which is precisely the group we most want to keep.
   //
-  // The readback plus the session opener covers the handshake either way, and
-  // this also keeps the mic-permission prompt off the Pinterest screen.
+  // The session opener alone covers the handshake either way, and this also
+  // keeps the mic-permission prompt off the Pinterest screen.
   useEffect(() => {
     if (!active || isDone || beat !== 5 || enteredRef.current.has(5)) return;
     enteredRef.current.add(5);
@@ -165,13 +175,11 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     });
 
     (async () => {
-      await playOrDwell(EURA_AUDIO.onboarding.readbackFor(readbackClipKeyFor(chips)));
-      if (cancelledRef.current) return;
       await playOrDwell(EURA_AUDIO.onboarding.sessionOpener());
       if (cancelledRef.current) return;
       await finish();
     })();
-  }, [active, isDone, beat, chips, setMicPaused, connectVoice, playOrDwell, finish]);
+  }, [active, isDone, beat, setMicPaused, connectVoice, playOrDwell, finish]);
 
   useEffect(() => {
     return () => {

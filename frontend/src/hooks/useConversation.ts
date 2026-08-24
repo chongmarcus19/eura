@@ -50,21 +50,10 @@ export function useConversation(): UseConversationReturn {
       const conv = result.conversation;
       conversationIdRef.current = conv.id;
       setConversationId(conv.id);
-      // Start with greeting as first assistant message
-      const greeting = result.greeting;
-      const initialMessages: Message[] = conv.messages?.length
-        ? conv.messages
-        : greeting
-          ? [
-              {
-                id: `greeting-${Date.now()}`,
-                role: "assistant" as const,
-                content: greeting,
-                timestamp: new Date().toISOString(),
-              },
-            ]
-          : [];
-      setMessages(initialMessages);
+      // Deliberately not seeding a static greeting bubble from result.greeting
+      // (board first-session-coaching #3/#8) — it added nothing and users
+      // never asked for it. Only real prior messages are shown.
+      setMessages(conv.messages?.length ? conv.messages : []);
     } catch (e: any) {
       setError(e.message || "Failed to start conversation");
     } finally {

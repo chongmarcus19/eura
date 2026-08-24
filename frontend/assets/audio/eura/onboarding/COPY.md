@@ -10,16 +10,18 @@ Render 3–5 takes per line and pick for energy. Filenames are snake_case. Regis
 each in `src/assets/euraAudio.ts` as it lands — a `require()` to a missing file is
 a bundler error, so a clip cannot be referenced before it exists.
 
-**11 clips total — RENDERED** (board #781; intro + opener re-rendered at #789),
-registered in `src/assets/euraAudio.ts`. Measured durations below.
+**RENDERED** (board #781; intro + opener re-rendered at #789; reaction re-picked
+and Pinterest ask rewritten + entrance cue added at first-session-coaching #6-7;
+Beat 5's readback removed the same round), registered in `src/assets/euraAudio.ts`.
+Measured durations below.
 
-A single user hears **22.3–24.0s** of Eura across the flow: intro 9.3s + reaction
-2.0s + Pinterest ask 3.6s + one readback (3.7–5.4s) + opener 3.7s.
+A single user now hears Eura across a shorter flow: intro 9.3s + reaction 2.4s +
+Pinterest ask (short line, see Beat 4) + opener 3.7s + a 0.7s entrance cue on the
+handoff. No readback — Beat 5 was cut rather than rewritten.
 
-**Time-to-first-live-exchange lands around 43.0s against the ≤45s criterion.**
-The weight moved rather than grew: #799 put the capability frame in the intro and
-cut the opener down to its question, so Beat 2 went 4.2s → 9.3s and Beat 6 went
-8.5s → 3.7s. Net across the two is roughly a wash against what preceded it.
+**Time-to-first-live-exchange:** the ≤45s criterion predates the Beat 5 cut and
+needs re-measuring against the shorter flow — do that once Beat 4's line is picked,
+rather than trusting the old number.
 
 ⚠️ **Beat 2 is over its ~8s budget again, knowingly.** The capability frame costs
 about five and a half seconds and is not compressible by re-rolling — 9.3s is the
@@ -38,10 +40,12 @@ clip alone, after any re-record.
 | # | File | Beat | Rendered |
 |---|---|---|---|
 | 1 | `intro.mp3` | 2 | 9.3s |
-| 1 | `reaction.mp3` | 3 | 2.0s |
-| 1 | `pinterest_ask.mp3` | 4 | 3.6s |
-| 7 | `readbacks/*.mp3` | 5 | 3.7–5.4s |
+| 1 | `reaction.mp3` | 3 | 2.4s |
+| 1 | `pinterest_ask.mp3` | 4 | pending pick, see below |
 | 1 | `session_opener.mp3` | 6 | 3.7s |
+| 1 | `entrance.mp3` | 6 (handoff cue) | 0.7s |
+
+Beat 5 (readback) removed — no file, no row.
 
 ## Standing constraints
 
@@ -96,37 +100,47 @@ Short, confident, moves forward. This clip is what makes Beat 3 feel like a
 conversation instead of a form — it should not sound like an acknowledgement
 receipt.
 
+**2.4s (take 4 of four)** — picked at first-session-coaching #6/#7 from the
+energy-direction re-render batch, replacing the original take.
+
 ## Beat 4 — Pinterest ask
 
 | File | Line |
 |---|---|
-| `pinterest_ask.mp3` | "Got Pinterest? Connect it — helps me get you faster." |
+| `pinterest_ask.mp3` | "Got Pinterest?" |
 
-Rewritten (#779); the previous line ("If you connect Pinterest I can see what
-you're actually drawn to — not just what you say") was stiff.
+Cut further at first-session-coaching #6/#7 — the trailing "Connect it, helps me
+get you faster" (itself a #779 rewrite of a stiffer original: "If you connect
+Pinterest I can see what you're actually drawn to — not just what you say") was
+dropped. The UI already carries the ask (a connect button on the same screen);
+the line only needs to name the thing, not sell it.
+
+Three fresh takes rendered under the same direction as everything else in this
+file; pick pending. Once picked, copy the chosen file to `pinterest_ask.mp3`,
+update the duration above, and delete this note.
 
 No location ask — cut at #775.2. Location permission ships when weather coaching
 ships.
 
-## Beat 5 — readbacks
+## Beat 5 — removed (first-session-coaching #6)
 
-Keyed by `readbackClipKeyFor()` in `src/utils/onboardingClips.ts`. **Exhaustive,
-not a sample:** all 92 chip combinations resolve into exactly these seven, so
-there is no long tail to record later.
+Used to be a personalized readback keyed off the Beat 3 chips (7 variants,
+exhaustive over all 92 chip combinations, via `readbackClipKeyFor()` in
+`src/utils/onboardingClips.ts`). Cut, not rewritten: none of the seven lines
+landed on listen, and re-energizing the same copy didn't fix that the copy
+itself was the problem. The call was to drop the beat entirely rather than
+find replacement lines — it also removes the awkward "screen after the
+screen" feeling between the readback and the live handoff.
 
-| File | Line |
-|---|---|
-| `readbacks/clean_minimal.mp3` | "So you're leaning clean and minimal — good eye. Let's put that to work." |
-| `readbacks/clean_streetwear.mp3` | "Clean but streetwear — that's a range. I'll work with both." |
-| `readbacks/classic_smart.mp3` | "Classic and smart casual — timeless taste. Let's sharpen it." |
-| `readbacks/streetwear_relaxed.mp3` | "Streetwear with a relaxed edge — I can see it. Let's go." |
-| `readbacks/rugged_street.mp3` | "Rugged with a street edge — that combination has teeth. I'm into it." |
-| `readbacks/rugged_workwear.mp3` | "Rugged and workwear — you like things that feel real. I'm into it." |
-| `readbacks/none.mp3` | "Alright, I'll figure you out as we go. Let's get into it." |
+Removed along with the copy: `src/utils/onboardingClips.ts` (the whole
+module — chip→readback resolution had no other consumer), the `readbacks/`
+clip directory, and `EURA_AUDIO.onboarding.readbackFor`. Beat 5 still exists
+as a state in `useOnboardingBeats` — Hume still needs to pre-connect somewhere,
+and the orb still needs a moment on screen while that happens — it just no
+longer says anything of its own before the session opener.
 
-The readback is the aha moment — proof she was listening, before the user has said
-a word. A wrong readback costs more than a vague one, which is why the resolver
-prefers `none` over a confident bad match.
+If a personalized "I heard you" moment comes back later, it should be a new
+decision (what she says, whether it's still voice), not an un-delete of this.
 
 ## Beat 6 — session opener
 
@@ -142,9 +156,11 @@ a capability frame plus the question, and #799 moved the frame to the intro and 
 this as the question alone. Each step removed something the user had to decide about
 before they could answer.
 
-The readback immediately before it already ends on a forward beat ("let's put that
-to work"), so "So —" is the entire bridge this needs — without it the seam sounded
-like two recordings spliced together.
+"So —" was written as the bridge off the readback's forward-ending line ("let's
+put that to work") — without it the seam sounded like two recordings spliced
+together. The readback is gone now (see Beat 5 above), but the word still earns
+its place: it reads fine as a bridge off Beat 4's Pinterest ask too, and
+re-testing that specifically is worth doing before assuming it still lands.
 
 **3.7s** (take 4 of five), down from 8.5s. The coaching model picks up from the
 user's answer: it is told never to re-ask this and never to repeat the capability
@@ -154,6 +170,33 @@ two drift.
 
 This is the last pre-recorded line. Everything after it is live.
 
+## Beat 6 → Live handoff — entrance cue
+
+| File | Type |
+|---|---|
+| `entrance.mp3` | Sound design, not a voice line — no Octave render. |
+
+Board #3 (first-session-coaching): plays as `OnboardingBeats` exits and the orb
+settles into the live screen, closing the abrupt cut described in board #1
+issue 3. Brief was explicit about what this is *not* — no woosh, riser, or logo
+stinger; that reads as brand/product arrival, and Eura is a person, not a
+launch. What shipped is a soft, warm bell/chime, understated, meant to play
+under the visual rather than announce itself — someone walking into a room.
+
+**Source:** Freesound.org, "Soft-Notifications - Bell - HighDing" by LegitCheese
+(https://freesound.org/people/LegitCheese/sounds/571512/), sound ID 571512.
+**License: CC0 (public domain)** — no attribution required, commercial use
+explicitly permitted. Downloaded from the public preview CDN
+(`cdn.freesound.org/previews/571/571512_2226836-hq.mp3`); original was 0.696s,
+44.1kHz. Re-encoded to match this directory's other clips (mono, 48kHz, 128kbps
+mp3), with a 10ms fade-in, an 90ms fade-out on the tail, and −5dB gain to stay
+understated rather than alert-like. Registered in `src/assets/euraAudio.ts` as
+`EURA_AUDIO.onboarding.entrance`.
+
+CD's call, not a locked-in pick: "Wahab will swap it if it does not land." If
+replacing this file, keep the mono/48kHz/128kbps convention and record the new
+source + license here.
+
 ## Deferred
 
 Suggestion chips below the mic for cold users — "I have a date this week", "Rate
@@ -162,6 +205,11 @@ what I'm wearing", "Help me find something" (#775.4). Not in this flow.
 ## Chip vocabulary (D1, closed)
 
 Unchanged: `minimalist`, `classic`, `streetwear`, `bohemian`, `preppy`, `edgy`,
-`athleisure`, `rugged`, `smart-casual`. These are what already land in
-`style_dna.aesthetic_references` and what mart + coaching read, so nothing is
-orphaned and the readback resolver needs no migration map.
+`athleisure`, `rugged`, `smart-casual`. These land in
+`style_dna.aesthetic_references`, which mart + coaching read — that's still
+true post-Beat-5-removal. The only consumer that's gone is the readback
+resolver, which existed purely to turn these chips into a clip key.
+
+Candidate additions proposed at first-session-coaching #2/#5 (gorpcore,
+coastal, tailored, plus a flag on previously-removed romantic/avant-garde) are
+unaffected by the Beat 5 cut — that's a separate, still-open decision.

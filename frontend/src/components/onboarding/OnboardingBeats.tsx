@@ -10,8 +10,7 @@
 import React from "react";
 import { View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Animated, { FadeIn } from "react-native-reanimated";
-import { AppText as Text } from "../ui/AppText";
+import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { MiraOrb } from "../MiraOrb";
 import { StyleStep } from "./StyleStep";
 import { PinterestStep } from "./PinterestStep";
@@ -44,6 +43,7 @@ export function OnboardingBeats({
   return (
     <Animated.View
       entering={FadeIn.duration(400)}
+      exiting={FadeOut.duration(500)}
       className="absolute inset-0 z-50"
       style={{ backgroundColor: colors.background }}
     >
@@ -52,7 +52,7 @@ export function OnboardingBeats({
             purpose: the first thing that happens is a person showing up. */}
         {beat === 2 && (
           <View className="flex-1 items-center justify-center px-8">
-            <MiraOrb state={isSpeaking ? "listening" : "idle"} size="lg" />
+            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" />
           </View>
         )}
 
@@ -64,7 +64,7 @@ export function OnboardingBeats({
             hosted by the beats. Small size — she is presiding, not performing. */}
         {(beat === 3 || beat === 4) && (
           <View className="items-center pt-2 pb-3">
-            <MiraOrb state={isSpeaking ? "listening" : "idle"} size="sm" />
+            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="sm" />
           </View>
         )}
 
@@ -82,19 +82,12 @@ export function OnboardingBeats({
             here is identical, which is what lets Skip be offered honestly. */}
         {beat === 4 && <PinterestStep onComplete={onLeavePinterest} onSkip={onLeavePinterest} />}
 
-        {/* Beat 5 — the readback. The aha moment: she proves she was paying
-            attention before the user has said a word. */}
+        {/* Beat 5 — connecting. No personalized line anymore (board
+            first-session-coaching #6, the readback lines didn't land) — she
+            just settles in while Hume connects, then asks the opener. */}
         {beat === 5 && (
           <View className="flex-1 items-center justify-center px-8">
-            <MiraOrb state={isSpeaking ? "listening" : "idle"} size="lg" />
-          </View>
-        )}
-
-        {beat !== 3 && beat !== 4 && (
-          <View className="items-center pb-8">
-            <Text className="text-sm" style={{ color: colors.mutedForeground, opacity: 0.6 }}>
-              Eura
-            </Text>
+            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" />
           </View>
         )}
       </SafeAreaView>
