@@ -916,19 +916,64 @@ def _scrub_once(response: str) -> tuple[str, list[str]]:
         return response, []  # a scrub regression must never drop the coaching response
 
 
+_EM_DASH_RE = re.compile(r"\s*(?:—|--)\s*")
+_TIDY_DOUBLE_PUNCT_RE = re.compile(r"[,.]\s*(?=[.!?])")
+_TIDY_DOUBLE_SPACE_RE = re.compile(r" {2,}")
+
+
 def reduce_em_dash_density(response: str) -> str:
-    """Pass 15.2 (Phase 1) — DETECT + LOG only. Count em dashes (both — and the
-    ASCII -- digraph); when a response carries 2+, log so we can see the
-    distribution before writing replacement heuristics. Does NOT mutate yet —
-    one em dash per response is fine, the issue is accumulation. Phase 2 will add
-    auto-replacement once the logs justify the heuristics. Pure; never raises."""
+    """Pass 15.2 (Phase 2, 2026-08-24) — em dashes are never acceptable in Eura's
+    voice (the prompt-level ban at eura_coaching_system.py doesn't hold reliably on
+    its own, same lesson as scrub_phrase_tics), so this rewrites every occurrence
+    instead of just logging it. Both — and the ASCII -- digraph count.
+
+    A dash's replacement depends on whether it's paired: an even count reads as N/2
+    parenthetical asides or list items ("A — B — C" -> "A, B, C"), so each becomes a
+    comma. An odd count leaves one dash that isn't paired with another -- the LAST
+    one -- which is treated as a sentence break instead, becoming a period with the
+    next word capitalized ("Clean, sharp, done — that's you." -> "Clean, sharp,
+    done. That's you."), so it never reads as a comma splice.
+
+    Still logs [EM_DASH_DENSITY] at 2+ occurrences (unchanged trigger from Phase 1)
+    for observability. Pure; never raises -- a rewrite regression must never corrupt
+    or drop the coaching response, so any failure returns the original text.
+    """
     if not response or not isinstance(response, str):
         return response
     try:
-        n = response.count("—") + response.count("--")
+        matches = list(_EM_DASH_RE.finditer(response))
+        n = len(matches)
+        if n == 0:
+            return response
         if n >= 2:
             logger.warning("[EM_DASH_DENSITY] count=%d %r", n, response)
-        return response
+
+        # Odd count: the trailing dash can't be paired into an aside, so it's the
+        # sentence break. Everything before it is still comma-paired asides.
+        break_idx = n - 1 if n % 2 == 1 else None
+
+        pieces = []
+        cursor = 0
+        for i, m in enumerate(matches):
+            pieces.append(response[cursor : m.start()])
+            cursor = m.end()
+            if i == break_idx:
+                if cursor < len(response) and response[cursor].isalpha():
+                    pieces.append(". ")
+                    pieces.append(response[cursor].upper())
+                    cursor += 1
+                else:
+                    pieces.append(". ")
+            else:
+                pieces.append(", ")
+        pieces.append(response[cursor:])
+
+        result = "".join(pieces)
+        # A comma/period we inserted right before existing terminal punctuation
+        # collapses into just that punctuation ("done, ." -> "done.").
+        result = _TIDY_DOUBLE_PUNCT_RE.sub("", result)
+        result = _TIDY_DOUBLE_SPACE_RE.sub(" ", result).strip()
+        return result
     except Exception:
         return response
 
