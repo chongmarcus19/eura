@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import unicodedata
 from typing import Any
 
 from services.mart.audience import AGE_RE, drop_age_items
@@ -257,7 +258,15 @@ _NOUN_TO_CATEGORY: dict[str, str] = {
     "boot": "boots",
     "chelsea": "boots",
     "derby": "boots",
-    "loafer": "boots",
+    # "loafer" IS DELIBERATELY UNMAPPED, for exactly the reason the "shoe" note below records —
+    # it was simply missed in that pass. It mapped to `boots`, which sends Shopify `aa-8-3`, the
+    # node taxonomy.py labels "Boots, NOT Shoes". A loafer is not a boot, so the filter excluded
+    # every correct answer. Measured live against Catalog:
+    #   "Loro Piana suede loafers" typed=aa-8-3 ->  0/12 loafers, 12/12 ankle boots
+    #   "Loro Piana suede loafers" untyped      -> 12/12 loafers
+    # taxonomy.py leaves `loafers` unmapped on purpose (the Shoes node has no Oxfords/Derbies
+    # child), so pointing here at a `loafers` cell would send no filter anyway — dropping the
+    # entry is the same outcome said honestly.
     # "shoe" IS DELIBERATELY UNMAPPED. It used to resolve to `boots` ("the graph's boots cell
     # covers boots_dress_shoes"), which is defensible for a FEED need — the need generator says
     # boots when it means boots. It is wrong for a user, and prod showed it three times in a row:
@@ -282,11 +291,26 @@ _NOUN_TO_CATEGORY: dict[str, str] = {
     "turtleneck": "knitwear",
     "mockneck": "knitwear",
     "sweatshirt": "sweatshirts",
-    "hoodie": "sweatshirts",
+    # A HOODIE IS NOT A SWEATSHIRT TO SHOPIFY, and that is a retrieval fact, not a taste opinion.
+    # This said `sweatshirts`, which sends taxonomy node aa-1-13-14 — a SIBLING of Hoodies
+    # (aa-1-13-13), not a parent — so the filter excluded every hoodie in the catalogue and the
+    # product was never retrieved at all. No downstream acceptance check can recover an item the
+    # search never asked for. Measured live against Catalog:
+    #   "Aime Leon Dore hoodie" typed=aa-1-13-14 ->  0/12 titles contain "hoodie"
+    #   "Aime Leon Dore hoodie" typed=aa-1-13-13 -> 12/12
+    #   raw SerpAPI, no filter                   -> 15/15 (ALD hoodies exist, abundantly)
+    # taxonomy.py already carries `hoodies` and guard.py already carries its compat set; this map
+    # entry was the only missing link. test_shop_taxonomy_folds.py now audits the whole map for
+    # this class of miss.
+    "hoodie": "hoodies",
     "crewneck": "sweatshirts",
     "shirt": "shirts",
     "overshirt": "shirts",
-    "polo": "shirts",
+    # SAME CLASS AS `hoodie` ABOVE — Polos (aa-1-13-6) is a SIBLING of Shirts (aa-1-13-7), so
+    # folding here sent a node that excludes every polo. Measured live against Catalog:
+    #   "Todd Snyder pique polo" typed=aa-1-13-7 ->  0/10 titles contain "polo"
+    #   "Todd Snyder pique polo" typed=aa-1-13-6 -> 10/10
+    "polo": "polos",
     "henley": "shirts",
     "tee": "tees",
     "t-shirt": "tees",
@@ -340,7 +364,7 @@ def _named_shop_brands(query: str) -> list[str]:
     """
     try:
         from services.fashion.brand_graph import get_brand_graph
-        from services.mart.retrieval.router import SELLER_CLASS_EXCLUDED, FIELD_SELLER_CLASS, FIELD_SHOP_GID
+        from services.mart.retrieval.router import FIELD_SELLER_CLASS, FIELD_SHOP_GID, SELLER_CLASS_EXCLUDED
 
         graph = get_brand_graph()
         named: list[str] = []
@@ -442,24 +466,240 @@ def _in_brand_graph(p: Any) -> bool:
 _COLOUR_ALIASES: dict[str, tuple[str, ...]] = {"grey": ("grey", "gray"), "gray": ("grey", "gray")}
 
 
-def _colour_first(products: list[Any], query: str) -> list[Any]:
-    """Stable-partition `products` so titles matching the colour the user NAMED lead.
+# --- constraint enforcement: what the user SAID, applied to what came back --------------------
+#
+# THE PROBLEM THIS SOLVES. The user's words are used to ROUTE the query and then discarded before
+# the results are accepted. `_NOUN_TO_CATEGORY` folds the garment onto a coarse cell, `guard.py`
+# accepts the whole family back, and nothing re-checks the specific thing that was asked for.
+# Measured live, n=5 per query:
+#
+#   "Drake's lambswool crewneck"    0/4 lambswool, 0/4 crewnecks (cotton sweatshirts + quarter-zips)
+#   "Todd Snyder cashmere cardigan" 1/4 cashmere,  0/4 cardigans (crewneck, v-neck, henley)
+#   "red pants"                     3/5 red, and all five shipped
+#
+# THE RULE: **drop only when we have something better; always report.**
+# A constraint at least one product satisfies DROPS the ones that don't. A constraint NOTHING
+# satisfies keeps everything and records a miss — because a zero-match is at least as likely to be
+# a detection failure (merchant titles routinely omit colour; `search_service` notes it often lives
+# in `extensions` instead) as a real absence, and emptying the result on a detection failure is the
+# worse error.
+#
+# WHY BRAND DROPS TO ZERO AND COLOUR DOES NOT — the asymmetry is deliberate, see
+# `garment_vocab.constraint_modifiers` for the full reasoning. A brand is a binary fact checkable
+# against three fields; a colour is a fuzzy match against an unreliable title.
+#
+# ORDER IS PINNED, NOT INCIDENTAL. Each stage runs on the survivors of the last, and each stage
+# independently reverts to keep-everything when nothing matches — so an unpinned order makes the
+# surviving set depend on evaluation sequence ("red wool pants" differs depending on whether colour
+# or material runs first). Fixed order, most literal first: colour -> material/weight -> subtype.
+_CONSTRAINT_ORDER: tuple[str, ...] = ("colour", "materials", "subtype")
 
-    Not a filter — the rest keep their order behind the matches, so a colour nothing matches
-    leaves the list exactly as it was. See the call site for why this runs after the taste
-    reorder rather than before it.
+
+def _title_has(title: str, word: str) -> bool:
+    """Whole-word, case-insensitive test with the colour aliases folded in."""
+    wanted = _COLOUR_ALIASES.get(word, (word,))
+    pattern = "|".join(re.escape(w) for w in wanted)
+    return bool(re.search(rf"\b(?:{pattern})", title or "", re.IGNORECASE))
+
+
+# Words that name a FAMILY rather than a subtype within one. Constraining on these adds no
+# precision — every trouser title is a trouser — and it manufactures FALSE MISSES: "red pants"
+# would report "no pants found" against a list of "Straight Trouser" titles, and the narrator
+# would lead with a miss that never happened. A subtype constraint only earns its place when the
+# word distinguishes one shelf item from another (cardigan vs crewneck, cargo vs pleated).
+_GENERIC_HEADS: frozenset[str] = frozenset(
+    {
+        "pant",
+        "pants",
+        "trousers",
+        "shirt",
+        "shoe",
+        "jacket",
+        "coat",
+        "sweater",
+        "knit",
+        "boot",
+        "sneaker",
+        "trainer",
+        "tee",
+        "t-shirt",
+        "shorts",
+        "suit",
+        "dress",
+        "skirt",
+    }
+)
+
+
+def _lossy_subtype(query: str) -> str:
+    """The garment word the CATEGORY fold dropped, or '' when the fold kept it.
+
+    Distinct from `garment_vocab.subtype_token`, which measures the `canonical_garment` FAMILY fold
+    (the dedup key). The fold that matters here is `_NOUN_TO_CATEGORY` -> the retrieval cell, and
+    the two disagree: `canonical_garment("cashmere cardigan")` is `cardigan` (lossless), but the
+    cell is `knitwear`, which `guard.py` lets every crewneck and henley back through.
+
+    Returns '' when the cell is just the noun's plural (`hoodie` -> `hoodies`), because there the
+    fold kept the word and the retrieval filter is already precise — constraining again would be
+    noise. Returns '' for an unmapped noun for the same reason: no fold, nothing lost.
     """
-    colour = detected_color(query or "")
-    if not colour:
-        return products
-    wanted = _COLOUR_ALIASES.get(colour, (colour,))
-    pattern = re.compile(r"\b(?:" + "|".join(re.escape(c) for c in wanted) + r")\b", re.IGNORECASE)
-    matched = [p for p in products if pattern.search(getattr(p, "title", "") or "")]
-    if not matched or len(matched) == len(products):
-        return products
-    rest = [p for p in products if not pattern.search(getattr(p, "title", "") or "")]
-    logger.info("[SHOP] colour_first colour=%r matched=%d of %d", colour, len(matched), len(products))
-    return matched + rest
+    noun = first_garment_noun(query or "")
+    if not noun or noun in _GENERIC_HEADS:
+        return ""
+    cell = _NOUN_TO_CATEGORY.get(noun, "")
+    if not cell:
+        return ""
+    plural = noun if noun.endswith("s") else noun + "s"
+    return "" if cell == plural else noun
+
+
+def _query_constraints(query: str) -> dict[str, Any]:
+    """What the user said that a product can CONTRADICT, read off the raw query.
+
+    Only attributes a product either has or does not. Silhouette words (chunky, oversized, boxy)
+    are deliberately absent — reference_card measured that requiring them drops real
+    recommendations entirely, because no product title contains the word "chunky".
+    """
+    from services.mart.garment_vocab import MATERIAL_MODIFIERS, WEIGHT_MODIFIERS
+
+    words = [w.lower() for w in re.findall(r"[a-z][a-z\-]*", (query or "").lower())]
+    return {
+        "colour": detected_color(query or ""),
+        "materials": [w for w in words if w in MATERIAL_MODIFIERS or w in WEIGHT_MODIFIERS],
+        "subtype": _lossy_subtype(query),
+    }
+
+
+def _apply_constraints(products: list[Any], cons: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
+    """Enforce `cons` against `products`. Returns (kept, misses).
+
+    `misses` names each constraint NOTHING satisfied, so the narrator can lead with it instead of
+    apologising after the picks. An empty `misses` means every stated constraint was met by at
+    least one surviving product.
+    """
+    misses: dict[str, Any] = {}
+    kept = list(products)
+
+    for key in _CONSTRAINT_ORDER:
+        wanted = cons.get(key)
+        if not wanted:
+            continue
+        words = wanted if isinstance(wanted, list) else [wanted]
+        matched = [p for p in kept if all(_title_has(getattr(p, "title", "") or "", w) for w in words)]
+        if not matched:
+            # Nothing satisfies it. Keep the list intact and SAY SO rather than emptying the
+            # result on what may well be a title-detection failure.
+            misses[key] = wanted
+            logger.info("[SHOP] constraint_miss %s=%r kept=%d", key, wanted, len(kept))
+            continue
+        if key == "subtype":
+            # NEVER A DROP, by product decision: a near-miss (an ALD quarter-zip for a hoodie ask)
+            # is still worth showing as long as it is LABELLED. Stable-partition so real hits lead
+            # and the near-misses sit behind them.
+            rest = [p for p in kept if p not in matched]
+            kept = matched + rest
+            continue
+        if len(matched) < len(kept):
+            logger.info("[SHOP] constraint_drop %s=%r kept=%d of %d", key, wanted, len(matched), len(kept))
+        kept = matched
+
+    return kept, misses
+
+
+# --- brand fidelity: did we actually reach the brand they NAMED? ------------------------------
+#
+# `_named_shop_brands` above answers a different question — "can we query this brand first-party"
+# — so it only returns graph brands carrying a Shopify shop GID. That makes it useless as a
+# VERIFICATION list: Kapital and BODE are in neither the graph nor the GID set, and both are
+# brands a user really names.
+#
+# THE FALLBACK IS GATED ON BRAND POSITION, NOT ON PROPER-NOUN-NESS. An earlier draft took "any
+# capitalised span that isn't a garment/colour/material word", which fires on "a hoodie for
+# Coachella", "something for Thanksgiving" and "a jacket like Ronnie wears" — and under the
+# zero-cards rule below, each of those would kill a working commerce turn with a confident "I
+# can't reach that brand". That is the worst failure available here, so a span only counts when it
+# sits where a brand actually sits.
+_BRAND_POSITION_RES: tuple[re.Pattern[str], ...] = (
+    # "Drake's lambswool crewneck" — a possessive immediately before the rest of the ask.
+    re.compile(r"\b([A-Z][\w&.\u00c0-\u024f]*(?:\s+[A-Z][\w&.\u00c0-\u024f]*){0,2})['\u2019]s\b"),
+    # "a jacket from Our Legacy", "trousers by Drake's"
+    re.compile(r"\b(?:from|by)\s+([A-Z][\w&.\u00c0-\u024f]*(?:\s+[A-Z][\w&.\u00c0-\u024f]*){0,2})"),
+)
+
+
+def _fold(text: str) -> str:
+    """Accent- and case-folded, for brand comparison.
+
+    Load-bearing: the graph and the merchant both write "Aime Leon Dore", the retailer writes
+    "Aimé Leon Dore", and an unfolded comparison silently calls a genuine match a miss.
+    """
+    return unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+
+
+def _named_query_brands(query: str) -> list[str]:
+    """Brand terms the user NAMED, for verifying what came back. [] when they named none.
+
+    Graph first (any brand, GID or not — canonical name plus the aliases the graph carries), then
+    the position-gated fallback so an off-graph brand still verifies. `[]` means no brand was
+    named, which disables verification entirely — never a zero-card turn.
+    """
+    terms: list[str] = []
+    try:
+        from services.fashion.brand_graph import get_brand_graph
+
+        graph = get_brand_graph()
+        for record in graph.detect_brands_in_text(query or "", max_brands=2):
+            for field in ("full_name", "brand"):
+                val = str(record.get(field) or "").strip()
+                if val:
+                    terms.append(val.replace("_", " "))
+    except Exception as e:  # pragma: no cover - defensive
+        logger.debug("brand verification: graph unavailable: %s", e)
+
+    if terms:
+        return list(dict.fromkeys(terms))
+
+    from services.mart.garment_vocab import COLOR_WORDS, GARMENT_NOUNS, MATERIAL_MODIFIERS
+
+    stop = set(GARMENT_NOUNS) | set(COLOR_WORDS) | set(MATERIAL_MODIFIERS)
+    for pattern in _BRAND_POSITION_RES:
+        for m in pattern.finditer(query or ""):
+            span = m.group(1).strip()
+            if span and not all(w.lower() in stop for w in span.split()):
+                terms.append(span)
+    if terms:
+        return list(dict.fromkeys(terms))
+
+    # LAST POSITION: a capitalised span that LEADS the ask ("Kapital bandana denim", "Bode
+    # patchwork shirt"). Only accepted when a garment noun or a material word follows within three
+    # tokens — that is what keeps the occasion cases out, because there the capitalised span
+    # TRAILS the garment and is followed by nothing ("a hoodie for Coachella", "something for
+    # Thanksgiving") or by a verb ("a jacket like Ronnie wears").
+    tokens = re.findall(r"[\w&.'\u2019\u00c0-\u024f\-]+", query or "")
+    for i, tok in enumerate(tokens):
+        low = tok.lower()
+        if low in stop or not tok[:1].isupper():
+            continue
+        following = [t.lower() for t in tokens[i + 1 : i + 4]]
+        if any(
+            t in GARMENT_NOUNS or (t.endswith("s") and t[:-1] in GARMENT_NOUNS) or t in MATERIAL_MODIFIERS
+            for t in following
+        ):
+            terms.append(tok)
+            break
+    return list(dict.fromkeys(terms))
+
+
+def _brand_match(p: Any, terms: list[str]) -> bool:
+    """True when `p` can be attributed to one of `terms`.
+
+    Checks `brand` + `source` + `title`, NOT the title alone. Load-bearing and measured: the
+    genuine ALD product "Crest Quarter Zip Pullover" carries no brand in its title at all
+    (`detect_brands_in_text` returns [] for it) and would be dropped by a title-only test, while
+    its `brand`/`source` both read "Aimé Leon Dore".
+    """
+    haystack = _fold(" ".join(str(getattr(p, f, "") or "") for f in ("brand", "source", "title")))
+    return any(_fold(t) in haystack for t in terms if t)
 
 
 def _partition_by_graph(products: list[Any]) -> list[Any]:
@@ -558,6 +798,7 @@ async def recommend_products(
     top_n: int = 5,
     resolve_links: bool = True,
     link_resolver: Any = None,
+    report: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Find on-taste, in-budget, gender-correct products for a conversational ask.
 
@@ -570,6 +811,11 @@ async def recommend_products(
 
     The engine's search call is synchronous (requests/SerpAPI); it's offloaded to
     a thread so the coaching event loop stays free — mirrors runner.run_spec.
+
+    `report` (optional, filled IN PLACE) carries what the search could NOT satisfy, so the caller
+    can tell Eura to lead with the miss instead of apologising after the picks:
+    `{"misses": {...}, "brand_unreachable": <brand or None>}`. Optional and defaulted so every
+    existing caller — feed, harness, sim, frozen fixtures — is byte-identical.
 
     `resolve_links` (board #133, default ON) repoints each surfaced item's URL from
     Google's intermediate page to the real retailer via the Immersive Product API,
@@ -788,7 +1034,38 @@ async def recommend_products(
     #
     # A STABLE PARTITION, NEVER A FILTER: the off-colour items keep their relative order behind
     # the matches, so a query whose colour nothing matches returns exactly what it returns today.
-    products = _colour_first(products, query)
+    # WHAT THE USER SAID, ENFORCED — runs LAST, after the taste reorder and the credibility
+    # demote, for the reason the colour partition it replaces ran here: taste is an inference about
+    # what they like, and a word in the query is a fact about what they asked for. Inference does
+    # not outrank fact.
+    _misses: dict[str, Any] = {}
+    _unreachable: str | None = None
+
+    # Brand fidelity first — it is the most literal thing they said and the only one verifiable
+    # against a field rather than guessed from a title.
+    _verify = _named_query_brands(query)
+    if _verify:
+        _on_brand = [p for p in products if _brand_match(p, _verify)]
+        if _on_brand:
+            if len(_on_brand) < len(products):
+                logger.info("[SHOP] brand_filter brands=%s kept=%d of %d", _verify, len(_on_brand), len(products))
+            products = _on_brand
+        elif products and getattr(_cfg, "EURA_SHOP_BRAND_UNREACHABLE", False):
+            # NOT ONE returned product can be attributed to the brand they named. Returning them
+            # anyway is what produced "Quick note — none of these are actually Kapital pieces, but
+            # they're solid alternatives" — an acknowledgement stapled to the very items being
+            # disowned. Return nothing and let her say it straight.
+            _unreachable = _verify[0]
+            logger.info("[SHOP] brand_unreachable brand=%r query=%r dropped=%d", _unreachable, query, len(products))
+            products = []
+
+    if products and getattr(_cfg, "EURA_SHOP_CONSTRAINT_ENFORCEMENT", False):
+        products, _misses = _apply_constraints(products, _query_constraints(query))
+
+    if report is not None:
+        report["misses"] = _misses
+        report["brand_unreachable"] = _unreachable
+        report["named_brands"] = _verify
     cards = [_card(p) for p in products[: max(1, top_n)]]
     # Observability (board commerce R2 P1): measure the primary/fallback split and how many
     # on-brand items the open web actually returns, so EURA_SHOP_OPENWEB_NUM can be tuned.

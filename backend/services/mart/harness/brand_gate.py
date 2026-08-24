@@ -68,6 +68,14 @@ _CATEGORY_TO_GRAPH: dict[str, str] = {
     "tees": "tees",
     "chinos": "chinos",
     "sweatshirts": "sweatshirts",
+    # `hoodies` is its own SPEC cell (so taxonomy.py can send the Hoodies node aa-1-13-13 instead
+    # of the Sweatshirts sibling, which excludes every hoodie) but it shares the graph's ONE
+    # sweatshirt shelf. Same split the accessory cells below already make: which taxonomy node the
+    # retrieval call carries is a different decision from which brands the gate steers to, and
+    # re-cutting the brand graph is brand-graph work, deferred.
+    "hoodies": "sweatshirts",
+    # `polos` splits off `shirts` for the same taxonomy reason and shares the graph's shirts shelf.
+    "polos": "shirts",
     "accessories": "accessories",
     # Board 90. Without this a `dresses` need resolves to no graph category, `select_brands`
     # returns "no graph-category mapping" and bypasses the gate entirely — the shelf would exist
@@ -113,6 +121,8 @@ _CATEGORY_NOUN: dict[str, str] = {
     "tees": "t-shirt",
     "chinos": "chinos",
     "sweatshirts": "sweatshirt",
+    "hoodies": "hoodie",
+    "polos": "polo shirt",
     "accessories": "accessory",
     # R5 Pass C §23. Load-bearing on the open-web requery path, which anchors on this noun.
     "belts": "belt",
@@ -154,6 +164,12 @@ _CATEGORY_PRICE_BAND: dict[str, float] = {
     "tees": 70.0,
     "chinos": 110.0,
     "sweatshirts": 120.0,
+    # Same band as sweatshirts — they are the same shelf at the same price points. An unbanded
+    # category resolves to ceiling=None (no ceiling at all), so this has to exist before `hoodies`
+    # can be offered as a cell.
+    "hoodies": 120.0,
+    # Same band as shirts — a polo is a shirt at shirt prices.
+    "polos": 130.0,
     "accessories": 100.0,
     # R5 Pass C §23. A belt and a scarf sit above the old umbrella's 100 because the umbrella
     # averaged them against socks and bags; a hat sits below it. An unbanded category resolves to
