@@ -16,12 +16,14 @@ Beat 5's readback removed the same round), registered in `src/assets/euraAudio.t
 Measured durations below.
 
 A single user now hears Eura across a shorter flow: intro 9.3s + reaction 2.4s +
-Pinterest ask (short line, see Beat 4) + opener 3.7s + a 0.7s entrance cue on the
-handoff. No readback — Beat 5 was cut rather than rewritten.
+Pinterest ask 1.3s + opener 3.7s + a 0.7s entrance cue on the handoff — 17.4s of
+her own voice/sound, down from ~22.3–24.0s before this round even with the
+readback (3.7–5.4s) included. No readback — Beat 5 was cut rather than rewritten.
 
 **Time-to-first-live-exchange:** the ≤45s criterion predates the Beat 5 cut and
-needs re-measuring against the shorter flow — do that once Beat 4's line is picked,
-rather than trusting the old number.
+this round's picks. All clips are now final — worth a real device timing pass
+rather than computing it from clip durations alone, since the criterion also
+counted StyleStep/Pinterest interaction time this doc never measured.
 
 ⚠️ **Beat 2 is over its ~8s budget again, knowingly.** The capability frame costs
 about five and a half seconds and is not compressible by re-rolling — 9.3s is the
@@ -41,7 +43,7 @@ clip alone, after any re-record.
 |---|---|---|---|
 | 1 | `intro.mp3` | 2 | 9.3s |
 | 1 | `reaction.mp3` | 3 | 2.4s |
-| 1 | `pinterest_ask.mp3` | 4 | pending pick, see below |
+| 1 | `pinterest_ask.mp3` | 4 | 1.3s |
 | 1 | `session_opener.mp3` | 6 | 3.7s |
 | 1 | `entrance.mp3` | 6 (handoff cue) | 0.7s |
 
@@ -115,9 +117,8 @@ Pinterest I can see what you're actually drawn to — not just what you say") wa
 dropped. The UI already carries the ask (a connect button on the same screen);
 the line only needs to name the thing, not sell it.
 
-Three fresh takes rendered under the same direction as everything else in this
-file; pick pending. Once picked, copy the chosen file to `pinterest_ask.mp3`,
-update the duration above, and delete this note.
+**1.3s (take 1 of three)** — picked at first-session-coaching #7 from a fresh
+render of the shortened line.
 
 No location ask — cut at #775.2. Location permission ships when weather coaching
 ships.
