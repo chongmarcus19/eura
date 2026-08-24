@@ -78,7 +78,9 @@ class Ask:
 
     def render(self) -> str:
         mark = {True: "OK  ", False: "MISS", None: "n/a "}[self.honoured]
-        return f"  [{mark}] turn {self.turn} {self.kind}: {self.subject[:58]} - {self.why}"
+        return (
+            f"  [{mark}] turn {self.turn} {self.kind}: {self.subject[:58]} - {self.why}"
+        )
 
 
 @dataclass
@@ -181,7 +183,14 @@ def score_mart_run(run: Any) -> MartScorecard:
             continue
 
         still_there = _present(subj, after_cards)
-        if kind in ("less", "skip"):
+        if kind == "skip":
+            # A4 (2026-08-21). A skip sends NO wire signal — there is no skip gesture
+            # in the product, and inventing one would write rejections into the ledger
+            # at a rate prod never produces. So there is nothing to honour: judging it
+            # would score the feed against a preference the user never expressed.
+            # Recorded, not counted, alongside the other unjudgeable cases.
+            ask.why = "skip sends no signal - nothing to honour"
+        elif kind == "less":
             ask.honoured = not still_there
             ask.why = "gone from the next drop" if ask.honoured else "still present"
         elif kind == "save":
@@ -189,13 +198,18 @@ def score_mart_run(run: Any) -> MartScorecard:
             ask.why = "kept" if ask.honoured else "dropped despite save"
         elif kind == "more":
             ask.honoured = still_there
-            ask.why = "more like it present" if ask.honoured else "nothing like it returned"
+            ask.why = (
+                "more like it present" if ask.honoured else "nothing like it returned"
+            )
         elif len(_tokens(subj)) < 2:
             ask.why = "typed feedback too vague to check textually"
         else:
             ask.honoured = not still_there
-            ask.why = ("what he named is gone" if ask.honoured
-                       else "what he named is still there")
+            ask.why = (
+                "what he named is gone"
+                if ask.honoured
+                else "what he named is still there"
+            )
         card.asks.append(ask)
 
     if not card.asks:

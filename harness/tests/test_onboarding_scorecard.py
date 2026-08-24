@@ -28,7 +28,11 @@ def persona():
         id="test_guy",
         taste_identity={"user_phrasing": ["clean but not stiff"]},
         known_facts={
-            "identity": {"occupation": "product designer", "location": "brooklyn", "body_notes": ["shorter legs"]},
+            "identity": {
+                "occupation": "product designer",
+                "location": "brooklyn",
+                "body_notes": ["shorter legs"],
+            },
             "rejections": ["streetwear", "yellow"],
             "life_context": ["dating in nyc"],
         },
@@ -44,7 +48,10 @@ def _learned(**over):
             "body_notes": "trousers always too long",
             "life_context": "dating in nyc",
         },
-        "taste_identity": {"synthesized_anchor": "clean, considered", "user_phrasing": ["clean but not stiff"]},
+        "taste_identity": {
+            "synthesized_anchor": "clean, considered",
+            "user_phrasing": ["clean but not stiff"],
+        },
         "aesthetic_references": ["minimal"],
         "gravitates_toward": ["navy", "olive"],
         "color_avoids": ["yellow"],
@@ -98,7 +105,10 @@ def test_his_own_words_count_from_the_phrasing_store_or_the_style_lane(persona):
     """Both are real homes for a phrase, so either counts as carried across."""
     via_lane = score_run(
         persona,
-        _learned(taste_identity={"synthesized_anchor": "x"}, aesthetic_references=["clean but not stiff"]),
+        _learned(
+            taste_identity={"synthesized_anchor": "x"},
+            aesthetic_references=["clean but not stiff"],
+        ),
     )
     phrasing = next(c for c in via_lane.checks if c.category == "phrasing")
     assert phrasing.found is True
@@ -109,13 +119,20 @@ def test_a_missing_anchor_is_called_out_with_the_reason_to_check(persona):
 
     anchor = next(c for c in card.checks if c.category == "anchor")
     assert anchor.found is False
-    assert any("anchor gate" in n for n in card.notes), "point at the gate, don't just report a zero"
+    assert any("anchor gate" in n for n in card.notes), (
+        "point at the gate, don't just report a zero"
+    )
 
 
 def test_plurals_and_punctuation_do_not_manufacture_misses(persona):
     """Textual matching would otherwise report a miss for 'shorter legs' vs
     'shorter leg', which sends someone chasing a fix that isn't needed."""
-    card = score_run(persona, _learned(disliked_attributes=["streetwear."], gravitates_toward=["Navy", "Olive"]))
+    card = score_run(
+        persona,
+        _learned(
+            disliked_attributes=["streetwear."], gravitates_toward=["Navy", "Olive"]
+        ),
+    )
 
     assert card.misses == []
 
@@ -137,3 +154,107 @@ def test_the_scorecard_says_what_it_cannot_tell_you(persona):
     import harness.onboarding_scorecard as module
 
     assert "WHAT THIS IS NOT: a quality judgement" in module.__doc__
+
+
+# ---------------------------------------------------------------------------
+# I7 — WEIGHTING, AND THE TWO KINDS OF MISS (2026-08-22)
+# ---------------------------------------------------------------------------
+
+
+class TestI7MissCause:
+    """A fact he never said and a fact the extractor dropped read identically in a
+    score and need OPPOSITE fixes. Four onboarding runs could not be acted on in
+    either direction because of it."""
+
+    def _persona(self):
+        from harness.scenario import Persona
+
+        return Persona(
+            id="t",
+            known_facts={
+                "identity": {"occupation": "architect"},
+                "rejections": ["ties"],
+            },
+            colors={"gravitates_toward": ["washed grey"]},
+        )
+
+    def test_a_miss_he_said_out_loud_is_an_extractor_problem(self):
+        card = score_run(self._persona(), {"known_facts": {}}, transcript="i hate ties")
+        ties = next(c for c in card.checks if c.expected == "ties")
+        assert ties.diagnosis == "extractor"
+        assert ties in card.extractor_misses
+
+    def test_a_miss_that_never_came_up_is_a_flow_problem(self):
+        card = score_run(
+            self._persona(), {"known_facts": {}}, transcript="i work in an office"
+        )
+        ties = next(c for c in card.checks if c.expected == "ties")
+        assert ties.diagnosis == "never-said"
+        assert ties in card.never_said_misses
+
+    def test_no_transcript_diagnoses_nothing(self):
+        """ "not checked" and "he never said it" are different findings, and a
+        fabricated diagnosis next to every miss is worse than no diagnosis."""
+        card = score_run(self._persona(), {"known_facts": {}})
+        assert all(c.said is None for c in card.checks)
+        assert card.extractor_misses == [] and card.never_said_misses == []
+        assert "MISSES, SPLIT BY CAUSE" not in card.render()
+
+    def test_a_hit_is_never_diagnosed(self):
+        card = score_run(
+            self._persona(),
+            {"known_facts": {"occupation": "architect"}},
+            transcript="i'm an architect",
+        )
+        hit = next(c for c in card.checks if "architect" in c.expected)
+        assert hit.found and hit.diagnosis == ""
+
+    def test_the_split_reaches_the_render(self):
+        """A finding that cannot be read off the report is not finished."""
+        card = score_run(self._persona(), {"known_facts": {}}, transcript="i hate ties")
+        out = card.render()
+        assert "MISSES, SPLIT BY CAUSE" in out
+        assert "[extractor]" in out
+
+
+class TestI7Weighting:
+    def test_a_hard_dislike_outweighs_a_slogan(self):
+        from harness.scenario import Persona
+
+        heavy_lost = score_run(
+            Persona(
+                id="t",
+                known_facts={"rejections": ["ties"]},
+                taste_identity={"user_phrasing": ["clean"]},
+            ),
+            {"taste_identity": {"user_phrasing": ["clean"], "synthesized_anchor": "a"}},
+        )
+        light_lost = score_run(
+            Persona(
+                id="t",
+                known_facts={"rejections": ["ties"]},
+                taste_identity={"user_phrasing": ["clean"]},
+            ),
+            {"color_avoids": ["ties"], "taste_identity": {"synthesized_anchor": "a"}},
+        )
+        # Same flat score — one of three checks missed either way. That parity is
+        # exactly what made 50-77% with high variance uninterpretable.
+        assert heavy_lost.score == light_lost.score
+        assert heavy_lost.weighted_score < light_lost.weighted_score
+
+    def test_the_flat_score_is_unchanged_for_continuity(self):
+        """The 08-19/08-20 numbers have to stay comparable, so both are reported."""
+        from harness.scenario import Persona
+
+        card = score_run(Persona(id="t", known_facts={"rejections": ["ties"]}), {})
+        assert card.score == 0.0
+        assert "flat" in card.render() and "weighted" in card.render()
+
+    def test_weighted_is_none_not_zero_when_there_is_nothing_to_weigh(self):
+        from harness.scenario import Persona
+
+        card = Scorecard = score_run(Persona(id="t"), {})
+        # The anchor check is always appended, so there is always something; assert
+        # the guard directly rather than contriving an empty card.
+        card.checks.clear()
+        assert card.weighted_score is None

@@ -188,12 +188,19 @@ async def drive_offline(user_id: str, answer_for=None, persona_ref: str | None =
     run, resumed = store.start_or_resume_run(user_id, PROMPT_SET_VERSION, audio_manifest_version())
     logger.info(f"run {run.run_id} ({'resumed' if resumed else 'new'})")
 
+    # I7 — the USER's half, kept so the scorecard can split a miss into its two
+    # causes. A fact he never said and a fact the extractor dropped read identically
+    # in a score and need opposite fixes; without this the four onboarding runs in the
+    # 08-20 report could not be acted on in either direction.
+    spoken: list[str] = []
+
     while True:
         turns = store.list_turns(run.run_id)
         step = sequencing.next_step(turns, store.get_run(run.run_id, user_id).reask_count)
         if step is None:
             break
         answer = await answer_for(step.prompt.prompt_id, step.text)
+        spoken.append(answer)
         print(f"\n  EURA  {step.text}")
         print(f"  USER  {answer}")
 
@@ -230,7 +237,7 @@ async def drive_offline(user_id: str, answer_for=None, persona_ref: str | None =
         from harness.onboarding_scorecard import score_run
         from harness.scenario import load_persona
 
-        print(score_run(load_persona(persona_ref), after).render())
+        print(score_run(load_persona(persona_ref), after, transcript=" ".join(spoken)).render())
 
     return 0
 

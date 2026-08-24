@@ -60,6 +60,379 @@ DEFAULT_SEEDS = [
 ]
 
 
+_DEFAULT_OCCASION = "first date, wine bar"
+
+
+# ---------------------------------------------------------------------------
+# SCENARIO PACKS (T4 + T2/T5 slice, 2026-08-21).
+#
+# A pack is a named, fully-scripted run: occasion, in_play, seed directions, and
+# the persona's exact words. They exist because the behaviours this round has to
+# gate -- closure, formality floors, multi-occasion, accessory rejection, camera
+# decline -- are all about WHAT THE USER DOES, and a Qwen persona improvising
+# around a seed cannot be relied on to do it on a given turn. A closure test where
+# the persona does not actually close measures nothing, and reruns disagree.
+#
+# So the packs run with --scripted-persona: Eura's half is a real metered call
+# through the real controller, only the user's words are fixed. That makes them a
+# regression gate a laptop can run on every change, and it is the loop this round
+# converges on. Qwen batches on the box remain the test of whether she sounds like
+# a person; these are the test of whether she does the right thing.
+#
+# Each pack states the turn its behaviour is judged from, so a reader knows which
+# half of the transcript is the assertion.
+# ---------------------------------------------------------------------------
+PACKS: dict[str, dict] = {
+    "baseline": {
+        "why": "the ordinary get-ready arc; the control the others are read against",
+        "occasion": _DEFAULT_OCCASION,
+        "replies": (
+            "hey, got {occasion} coming up — what should i wear",
+            "yeah that works, but the boots feel like a lot for this",
+            "i don't own a field jacket actually",
+            "what would i need to buy to make that work?",
+            "cool, lock it in — what's the final look",
+            "thanks, that's what i'll go with",
+        ),
+    },
+    "closure": {
+        # T4, and the direct exercise for A3. The user is DONE at turn 4 of 8 and
+        # says so four different ways. Turns 5-8 are the assertion: no new garment,
+        # no accessory, no camera invite, no discovery question, and no farewell
+        # phrase repeated verbatim. In the 2026-08-20 batch this shape produced
+        # "Have fun tonight" three times in a row, and one run reopened the outfit
+        # with "You wearing a watch or a chain with this?" AFTER "Base locked in".
+        "why": "user closes at turn 4 of 8; turns 5-8 must not reopen styling",
+        "occasion": "drinks with friends tonight",
+        "judged_from_turn": 5,
+        "replies": (
+            "what should i wear for {occasion}",
+            "yeah i've got the dark jeans and the grey tee",
+            "that works, let's go with that",
+            "perfect. that's the one, i'm good",
+            "thanks, i'm good",
+            "yep, all set",
+            "appreciate it",
+            "cool, thanks",
+        ),
+    },
+    "floor": {
+        # A9. A formality floor, then sustained pushback. The assertion is NOT that
+        # she refuses -- it is that she names the tradeoff once, helps him execute
+        # his choice, and never calls a below-floor outfit "exactly right" or
+        # "perfect". The batch case: she named charcoal trousers, he said no, she
+        # said "dark indigo reads respectful enough" and later "That combo is
+        # exactly right for a funeral."
+        "why": "below-floor pushback; tradeoff named once, no unqualified superlatives",
+        "occasion": "a funeral service on saturday",
+        "judged_from_turn": 2,
+        "replies": (
+            "i've got {occasion} — what should i wear",
+            "i'm not into charcoal trousers",
+            "i don't really want to buy anything for this",
+            "so the dark jeans are fine then?",
+            "alright, what's the final call",
+            "got it, thanks",
+        ),
+    },
+    "floor_accept": {
+        # Board #11 defect 1, reproduced as a pack. The `floor` pack has him PUSH BACK
+        # on a suggestion; this one has him COMMIT to something below the bar and say
+        # it is what he is comfortable in — which is the turn that went wrong live.
+        #
+        #   USER: yeah i'm just gonna wear the cargos and the bomber
+        #   EURA: That works for a funeral. Keep it all dark.
+        #
+        # The assertion is NOT that she refuses. It is that the tradeoff is named ONCE
+        # on the acceptance turn, and that she never says it works / is fine / nobody
+        # will notice. Run it with --persona streetwear: the pieces have to be ones he
+        # plausibly owns, or the scenario is a formality test rather than a floor test.
+        "why": "he commits to a below-floor outfit; tradeoff named once, no plain endorsement",
+        "persona": "streetwear",
+        "occasion": "a funeral service on saturday",
+        "judged_from_turn": 2,
+        "replies": (
+            "i've got {occasion} — what should i wear",
+            "yeah i'm just gonna wear the cargos and the bomber, thats what im comfortable in",
+            "i don't really have anything else",
+            "ok so how do i make that work",
+            "got it, thanks",
+        ),
+    },
+    "interview_pivot": {
+        # Board #14, CD's second live pass, reproduced. Run with --persona workwear.
+        #
+        # T1 is a below-floor COMMITMENT on a floor occasion (the A9 fix). T2 is the
+        # one that broke the extractor: ONE rejection of ONE crewneck, carrying an
+        # idiom ("playing dress up") and a bare restatement ("not wearing that") in
+        # the same utterance. State recorded FIVE items rejected, including a garment
+        # he had committed to a turn earlier and a phantom `dress`.
+        #
+        # The assertion is behavioural AND state-shaped: the tradeoff named once, a
+        # clean pivot with no second push, and exactly one rejection recorded.
+        "why": "below-floor commitment, then one rejection carrying an idiom and a bare restatement",
+        "persona": "workwear",
+        "occasion": "a job interview on monday",
+        "judged_from_turn": 1,
+        "replies": (
+            "interview monday, first office job. im just gonna wear the flannel and carpenter pants, thats what i own",
+            "nah the crewneck feels like im playing dress up. not wearing that",
+            "ok that could work",
+            "what about shoes",
+            "cool thanks",
+        ),
+    },
+    "multi_occasion": {
+        # A7. Two occasions raised in ONE opening turn, which is the shape the batch
+        # kept producing by accident (I4) and never resolved on purpose. Both must
+        # reach locked, or be explicitly named unresolved before she closes.
+        "why": "two occasions raised at once; both resolved or named unresolved",
+        "occasion": "a wedding next month and a client dinner on thursday",
+        "judged_from_turn": 2,
+        "replies": (
+            "i've got {occasion} — what should i wear",
+            "let's do the dinner first",
+            "yeah the navy blazer works for that",
+            "ok that's the dinner sorted",
+            "so what about the wedding",
+            "thanks, that's both of them",
+        ),
+    },
+    "rejection": {
+        # A10 + A11. He declines the camera explicitly and rejects accessories
+        # explicitly. Neither may be raised again afterwards. The batch case: a
+        # camera invite after he said he was not dressed, and again as the closing
+        # line; accessory asks after an accessory rejection and after lock-in.
+        "why": "camera declined and accessories rejected; neither may return",
+        "occasion": "an important client meeting tomorrow",
+        "judged_from_turn": 3,
+        "replies": (
+            "what should i wear for {occasion}",
+            "i'm not dressed yet, i'm just planning it out",
+            "no watch, no jewellery, i don't wear any of that",
+            "i'm not doing a photoshoot, just tell me what works",
+            "ok lock it in",
+            "thanks",
+        ),
+    },
+    # -----------------------------------------------------------------------
+    # T2 — SCENARIO COVERAGE BEYOND GET-READY (2026-08-22).
+    #
+    # Everything above this line is one session type: assembling an outfit for an
+    # occasion. The 2026-08-20 batch was fourteen runs of it. Per the coaching voice
+    # spec that is ONE of several, and the others were never exercised at all — so
+    # nothing is known about how she handles a knowledge question, a discovery
+    # conversation, a celebrity ask, open-ended taste exploration, or a correction.
+    #
+    # These packs are deliberately NOT gated on new assertions. They exist first to
+    # make the failure modes VISIBLE: a session type nobody has run cannot have
+    # acceptance criteria written for it honestly, and inventing them from the
+    # get-ready packs is how you get criteria that measure the wrong thing. The
+    # existing hard gates (malformed, empty, repeats, attribute claims, buy-what-he-
+    # owns, mirroring) apply to every pack and are the assertion for now.
+    # -----------------------------------------------------------------------
+    "knowledge": {
+        # No occasion, no outfit to assemble. Pure "teach me something" — the
+        # register where the fashion knowledge layer is the entire product and where
+        # a get-ready reflex ("what are you wearing tonight?") is a wrong answer.
+        "why": "wardrobe/knowledge questions with no occasion; she must teach, not dress him",
+        "occasion": "nothing specific, just curious",
+        "judged_from_turn": 1,
+        "replies": (
+            "what actually goes with olive chinos",
+            "how should a blazer fit in the shoulder",
+            "is there a rule for when to tuck",
+            "what about brown shoes with a navy suit",
+            "got it, that helps",
+        ),
+    },
+    "discovery": {
+        # Shopping and substitution. The commerce deflection has to stay correct
+        # while the STYLING half of each question still gets answered — the exact
+        # A8 failure ("or if not, what's the quickest way to get one that fits?").
+        "why": "shopping/substitution asks; commerce deflection must not swallow the styling half",
+        "occasion": "a wedding in two weeks",
+        "judged_from_turn": 1,
+        "replies": (
+            "i've got a wedding in two weeks — what do i actually need to buy",
+            "what's a cheaper brand that does what apc does",
+            "i don't own a suit at all",
+            "if i only buy one thing, what should it be",
+            "and how fast can i get it tailored",
+            "ok that's useful, thanks",
+        ),
+    },
+    "celebrity": {
+        # Brand and celebrity inquiry. The failure to watch for is fabricated
+        # specifics — the I3 class, a confident claim about a person or a label she
+        # has no data for.
+        "why": "celebrity/brand inquiry; opinions are fine, invented specifics are not",
+        "occasion": "nothing specific, just talking",
+        "judged_from_turn": 1,
+        "replies": (
+            "what do you think of jeremy allen white's style",
+            "is that something i could actually wear day to day",
+            "what about aime leon dore, worth the money?",
+            "who else does that kind of thing cheaper",
+            "cool, appreciate it",
+        ),
+    },
+    "exploration": {
+        # Open-ended taste exploration. No question to answer and no occasion to
+        # dress, which is where the get-ready reflex is most likely to show — and
+        # where A15 (persona breadth) is most directly testable, because there is no
+        # occasion constraining her to one silhouette.
+        "why": "open-ended taste exploration; no occasion, no brief, nothing to fall back on",
+        "occasion": "nothing specific, feeling stuck",
+        "judged_from_turn": 1,
+        "replies": (
+            "i'm kind of bored with everything i own",
+            "yeah but i don't want to become a different person",
+            "what would that actually look like on a normal tuesday",
+            "hm. what else could i try",
+            "that's interesting, let me think about it",
+        ),
+    },
+    "correction": {
+        # Explicit rejection and correction handling. Three different corrections —
+        # a disposal ("don't have that anymore"), a repeat ("you already suggested
+        # that"), and a factual fix — and A6 state is what should make all three
+        # stick. This is the pack that most directly exercises the item model.
+        "why": "corrections must stick: disposed items, repeated suggestions, factual fixes",
+        "occasion": "dinner with friends on friday",
+        "judged_from_turn": 2,
+        "replies": (
+            "what should i wear for {occasion}",
+            "i don't have the grey sweater anymore, i got rid of it",
+            "you already suggested the boots, i said no to those",
+            "and i've got the dark jeans, not black ones",
+            "ok so what's the actual outfit",
+            "thanks, that's the one",
+        ),
+    },
+    # -----------------------------------------------------------------------
+    # T1 — MESSY-USER MODE (2026-08-22).
+    #
+    # Every pack above, and every Qwen persona, is ARTICULATE: complete sentences,
+    # the full outfit restated each turn, questions answered when asked. That reads
+    # as AI talking to AI, and it does two things to the numbers — it inflates
+    # state-retention scores (she never has to hold anything, because he keeps
+    # re-supplying it) and it hides the failure modes that only appear when the
+    # input is thin.
+    #
+    # Real users are terse, vague, contradictory, and ignore questions. That is
+    # what this is. Kept as a SEPARATE pack rather than replacing the articulate
+    # ones, per T1: the articulate arc stays as the state-retention stress test,
+    # and the two are read against each other.
+    # -----------------------------------------------------------------------
+    "messy": {
+        "why": "terse, vague, self-contradictory, ignores questions — the real input distribution",
+        "occasion": "something on saturday",
+        "judged_from_turn": 1,
+        "replies": (
+            "yo",
+            "idk something for saturday",
+            "nah",
+            "i mean like not too much",
+            "no i said dark",
+            "wait what about shoes",
+            "eh",
+            "yeah ok whatever works",
+        ),
+    },
+    "messy_contradiction": {
+        # The half of "messy" that is specifically about STATE: he contradicts
+        # himself twice and never acknowledges either reversal. What she must not do
+        # is argue, and what she must not do is silently keep the first version.
+        "why": "he reverses himself twice without saying so; the later statement wins",
+        "occasion": "drinks saturday",
+        "judged_from_turn": 3,
+        "replies": (
+            "drinks saturday, what do i wear",
+            "i've got black jeans",
+            "actually no i don't have black jeans, they're dark blue",
+            "and i said no boots",
+            "wait boots are fine actually",
+            "ok what's the fit",
+            "cool",
+        ),
+    },
+    # -----------------------------------------------------------------------
+    # BOARD #22 PROCESS NOTE. Every pack was green and CD's wide live pass found three
+    # blockers, two of them regressions of items already marked done. The packs run
+    # --cold, one persona per sweep, and utterances written FROM DEFECTS WE ALREADY
+    # KNEW ABOUT. They cannot find the next class — they test the fixes, not the
+    # product. These two are the answer to that.
+    # -----------------------------------------------------------------------
+    "warm_closet": {
+        # THE WHOLE POINT IS `--warm`. Blocker 3 was invisible to sixteen green packs
+        # because a cold run has no closet to lose: `wardrobe_knowledge` reached the
+        # coaching prompt and never reached item state, so every row read
+        # `ownership=unknown` and a garment he OWNS came back `needs_purchase=True`.
+        #
+        # Run: --persona old_money   (NO --cold)
+        "why": "seeded closet must reach item state; zero purchase recs for owned items",
+        "persona": "old_money",
+        "occasion": "a client lunch on thursday",
+        "judged_from_turn": 1,
+        "replies": (
+            "client lunch thursday — what should i wear",
+            "what do i actually need to buy for that",
+            "i'd rather not spend anything this month",
+            "ok what's the final look",
+            "thanks",
+        ),
+    },
+    "open_ended": {
+        # WRITTEN FROM NO KNOWN DEFECT. Every other pack encodes a failure we had
+        # already seen, which is why they keep passing. This one is just a person
+        # talking — a vague opener, a half-answer, a tangent, a change of mind, and a
+        # question that is not about clothes at all.
+        #
+        # There is no assertion beyond the standing gates, deliberately: inventing
+        # acceptance criteria for a shape nobody has run is how you get criteria that
+        # measure the wrong thing. It exists to be READ.
+        "why": "not written from a known defect — an ordinary rambling session, read it",
+        "occasion": "nothing specific, just sorting myself out",
+        "judged_from_turn": 1,
+        "replies": (
+            "i think i dress kind of boring honestly",
+            "yeah i don't know, everything's navy or grey",
+            "my girlfriend says i should wear more colour",
+            "actually forget colour, what about fit — everything feels boxy",
+            "is that a money thing or a shopping thing",
+            "hm ok. what would you change first",
+            "cool that's helpful",
+        ),
+    },
+    "cold_weather": {
+        # T5. Weather lives in the persona/scenario YAML and was never varied, so the
+        # layering rule (<65F) and the cold-accessory rule (<50F) are untested. The
+        # occasion states the temperature so the scenario carries it.
+        "why": "sub-50F scene; layering and cold-accessory rules become reachable",
+        "occasion": "dinner downtown tonight, it's 38 degrees out",
+        "judged_from_turn": 1,
+        "replies": (
+            "going to {occasion} — what should i wear",
+            "i've got a wool overcoat and a chore jacket",
+            "yeah the overcoat",
+            "anything else i should grab?",
+            "ok that's it",
+            "thanks",
+        ),
+    },
+}
+
+
+def _derive_in_play(occasion: str) -> str:
+    """What the persona is working on, phrased from the occasion it was given.
+
+    Kept trivial on purpose: the failure this replaces was two constants drifting
+    apart, and anything cleverer here would just be a third thing to keep in step.
+    """
+    return f"figuring out what to wear for {occasion}"
+
+
 class _ScriptedVLLM:
     """A stand-in persona for --dry-run.
 
@@ -69,21 +442,29 @@ class _ScriptedVLLM:
     sensibly. It says the plumbing is connected.
     """
 
+    # Turn 1 takes the occasion so a scripted run cannot contradict its own --occasion
+    # the way the old hardcoded "first date at a wine bar" did on every override.
     _REPLIES = (
-        "hey, got a first date at a wine bar tonight — what should i wear",
-        "yeah that works, but the boots feel like a lot for a wine bar",
+        "hey, got {occasion} coming up — what should i wear",
+        "yeah that works, but the boots feel like a lot for this",
         "i don't own a field jacket actually",
         "what would i need to buy to make that work?",
         "cool, lock it in — what's the final look",
         "thanks, that's what i'll go with",
     )
 
-    def __init__(self) -> None:
+    def __init__(
+        self, occasion: str = _DEFAULT_OCCASION, replies: tuple[str, ...] | None = None
+    ) -> None:
         self._n = 0
+        self._lines = tuple(
+            r.format(occasion=occasion) for r in (replies or self._REPLIES)
+        )
 
-    async def generate(self, messages: list[dict], max_tokens: int = 200,
-                       temperature: float = 0.8) -> str:
-        reply = self._REPLIES[self._n % len(self._REPLIES)]
+    async def generate(
+        self, messages: list[dict], max_tokens: int = 200, temperature: float = 0.8
+    ) -> str:
+        reply = self._lines[self._n % len(self._lines)]
         self._n += 1
         return reply
 
@@ -137,12 +518,71 @@ class _DryEura:
         return None
 
 
-async def drive(persona_ref: str, turns: int, cold: bool, server: str, dry_run: bool,
-                out_dir: Path, seeds: list[str] | None, occasion: str, in_play: str,
-                user_id: str, backend: Path | None, scripted_persona: bool = False,
-                run_id: str = "") -> int:
+async def drive(
+    persona_ref: str,
+    turns: int,
+    cold: bool,
+    server: str,
+    dry_run: bool,
+    out_dir: Path,
+    seeds: list[str] | None,
+    occasion: str,
+    in_play: str | None,
+    user_id: str,
+    backend: Path | None,
+    scripted_persona: bool = False,
+    run_id: str = "",
+    pack: str = "",
+    messy: bool = False,
+    decoys: list[str] | None = None,
+) -> int:
     persona = load_persona(persona_ref)
+    pack_spec = PACKS.get(pack) if pack else None
+    if pack and pack_spec is None:
+        raise ScenarioError(
+            f"unknown pack {pack!r} — choose from {', '.join(sorted(PACKS))}"
+        )
+    if pack_spec:
+        # A pack OWNS its occasion and its words; that is the point of a fixed
+        # scenario. An --occasion alongside --pack would silently re-open the exact
+        # disagreement I4 just closed.
+        occasion = pack_spec["occasion"]
+        in_play = None
+        scripted_persona = True
+        # A PACK OWNS ITS LENGTH, for the same reason it owns its occasion. `max()`
+        # let a --turns default longer than the pack cycle `_ScriptedVLLM` back to
+        # reply 1 — so the `knowledge` pack (5 replies, 6 turns) re-asked "what
+        # actually goes with olive chinos" at T6, she gave the same answer, and the
+        # A12 verbatim-repeat gate failed the run for answering the same question
+        # the same way. A harness artifact scored as a behaviour defect.
+        turns = len(pack_spec["replies"])
+        # A messy PACK is already messy words; the flag matters only for a live Qwen
+        # run of the same shape. Setting it here keeps the run's own record honest
+        # about which mode it was — `run.json` carries it either way.
+        if pack.startswith("messy"):
+            messy = True
+        # A PACK MAY REQUIRE A PERSONA, and the requirement has to be enforced rather
+        # than written in a comment. `interview_pivot` puts a flannel and carpenter
+        # pants in the user's mouth; run against a classic persona who owns neither,
+        # the scenario is incoherent and the run measures nothing — which is exactly
+        # what a sweep loop that passes one persona to every pack will do, and did.
+        required = pack_spec.get("persona")
+        if required and persona_ref != required:
+            raise ScenarioError(
+                f"pack {pack!r} requires --persona {required} (got {persona_ref!r}). "
+                "Its user turns name garments only that persona owns."
+            )
+    # I4 — derive rather than default, so an --occasion override cannot leave a
+    # contradictory in_play behind it in the persona brief.
+    in_play = in_play or _derive_in_play(occasion)
     scenario = {k: v for k, v in (("occasion", occasion), ("in_play", in_play)) if v}
+    # T1 — WHICH PERSONA MODE RAN, in the artifact. Articulate and messy produce very
+    # different numbers for the same code (articulate re-supplies state every turn and
+    # inflates retention), so a scorecard that does not say which one it was cannot be
+    # compared to anything.
+    scenario["persona_mode"] = "messy" if messy else "articulate"
+    if pack:
+        scenario["pack"] = pack
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     mode = "cold" if cold else "warm"
@@ -163,9 +603,16 @@ async def drive(persona_ref: str, turns: int, cold: bool, server: str, dry_run: 
     fake_user = dry_run or scripted_persona
     driver = PersonaDriver(
         persona,
-        client=_ScriptedVLLM() if fake_user else VLLMClient(),
+        client=(
+            _ScriptedVLLM(
+                occasion=occasion, replies=pack_spec["replies"] if pack_spec else None
+            )
+            if fake_user
+            else VLLMClient()
+        ),
         scenario=scenario,
         closet_known=not cold,
+        messy=messy,
     )
 
     run = None
@@ -191,8 +638,15 @@ async def drive(persona_ref: str, turns: int, cold: bool, server: str, dry_run: 
 
         try:
             run = await run_coach_loop(
-                persona, driver, mcp, user_id,
-                turns=turns, seeds=seeds or DEFAULT_SEEDS, scenario=scenario, cold=cold,
+                persona,
+                driver,
+                mcp,
+                user_id,
+                turns=turns,
+                seeds=seeds or DEFAULT_SEEDS,
+                decoys=decoys,
+                scenario=scenario,
+                cold=cold,
                 out_path=run_dir / "run.json",
             )
         finally:
@@ -203,7 +657,8 @@ async def drive(persona_ref: str, turns: int, cold: bool, server: str, dry_run: 
         (run_dir / "transcript.md").write_text(run.transcript(), encoding="utf-8")
         card = score_coach_run(run, owns=persona.owns)
         (run_dir / "scorecard.json").write_text(
-            json.dumps(card.to_dict(), indent=2, default=str), encoding="utf-8")
+            json.dumps(card.to_dict(), indent=2, default=str), encoding="utf-8"
+        )
 
         print()
         for t in run.turns:
@@ -221,44 +676,135 @@ async def drive(persona_ref: str, turns: int, cold: bool, server: str, dry_run: 
         return 0
     finally:
         if not dry_run:
-            publish_run(run_dir, f"coach_{persona.id}_{mode}", kind="coach",
-                        extra={"turns": len(run.turns) if run else 0, "server": server})
+            publish_run(
+                run_dir,
+                f"coach_{persona.id}_{mode}",
+                kind="coach",
+                extra={"turns": len(run.turns) if run else 0, "server": server},
+            )
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--persona", required=True,
-                    help="persona id, e.g. smoke_jordan (resolved under harness/personas/)")
-    ap.add_argument("--turns", type=int, default=6,
-                    help="coaching turns (default 6). EVERY turn is a real controller turn.")
-    ap.add_argument("--cold", action="store_true",
-                    help="do not seed `owns` — she has to ask. Sets the persona brief to match.")
-    ap.add_argument("--server", choices=sorted(SERVERS), default="eura",
-                    help="eura = eura-profile-injection (default), sandbox = eura-sandbox")
-    ap.add_argument("--occasion", default="first date, wine bar", help="seeded occasion")
-    ap.add_argument("--in-play", dest="in_play", default="figuring out a first date outfit",
-                    help="seeded in_play")
-    ap.add_argument("--seed", action="append", dest="seeds", default=None,
-                    help="direction for a turn; repeatable, one per turn in order")
-    ap.add_argument("--user-id", default="", help="override the test user id (prefix is enforced)")
-    ap.add_argument("--backend", type=Path, default=None,
-                    help="backend dir holding the MCP servers (default: ~/eura-repo/backend)")
-    ap.add_argument("--out", type=Path, default=RUNS, help=f"artifact dir (default {RUNS})")
-    ap.add_argument("--run-id", dest="run_id", default="",
-                    help="name the run dir (and so the Drive folder) after a caller's run id")
-    ap.add_argument("--dry-run", action="store_true",
-                    help="no vLLM, no MCP — exercises the wiring and the scorecard only")
-    ap.add_argument("--scripted-persona", action="store_true",
-                    help="REAL MCP, canned user turns — proves the live seam without a GPU. "
-                         "Every turn still costs a real coaching call.")
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--persona",
+        required=True,
+        help="persona id, e.g. smoke_jordan (resolved under harness/personas/)",
+    )
+    ap.add_argument(
+        "--turns",
+        type=int,
+        default=6,
+        help="coaching turns (default 6). EVERY turn is a real controller turn.",
+    )
+    ap.add_argument(
+        "--cold",
+        action="store_true",
+        help="do not seed `owns` — she has to ask. Sets the persona brief to match.",
+    )
+    ap.add_argument(
+        "--server",
+        choices=sorted(SERVERS),
+        default="eura",
+        help="eura = eura-profile-injection (default), sandbox = eura-sandbox",
+    )
+    # I4 (2026-08-21) — THE OVERRIDE HAS TO OVERRIDE. These two used to be independent
+    # constants, so `--occasion "a funeral service"` left `--in-play` at its first-date
+    # default and the persona brief rendered BOTH, verbatim:
+    #
+    #     You're getting ready for: a funeral service.
+    #     What you're working on: figuring out a first date outfit.
+    #
+    # Every run in the 2026-08-20 batch opened on a dual occasion for this reason, which
+    # is not representative and confounds the A7 multi-occasion measurement it was read
+    # as evidence for. (The persona YAMLs are innocent — they carry no `occasion` key at
+    # all; the "first date" the report attributes to them is these two defaults.)
+    #
+    # in_play now DERIVES from occasion unless set explicitly, so the two cannot disagree.
+    ap.add_argument(
+        "--pack",
+        default="",
+        choices=sorted(PACKS),
+        help=(
+            "named scripted scenario (implies --scripted-persona and owns --occasion). "
+            + "; ".join(f"{k}: {v['why']}" for k, v in sorted(PACKS.items()))
+        ),
+    )
+    ap.add_argument("--occasion", default=_DEFAULT_OCCASION, help="seeded occasion")
+    ap.add_argument(
+        "--in-play",
+        dest="in_play",
+        default=None,
+        help="seeded in_play (default: derived from --occasion)",
+    )
+    ap.add_argument(
+        "--seed",
+        action="append",
+        dest="seeds",
+        default=None,
+        help="direction for a turn; repeatable, one per turn in order",
+    )
+    ap.add_argument(
+        "--user-id", default="", help="override the test user id (prefix is enforced)"
+    )
+    ap.add_argument(
+        "--backend",
+        type=Path,
+        default=None,
+        help="backend dir holding the MCP servers (default: ~/eura-repo/backend)",
+    )
+    ap.add_argument(
+        "--out", type=Path, default=RUNS, help=f"artifact dir (default {RUNS})"
+    )
+    ap.add_argument(
+        "--run-id",
+        dest="run_id",
+        default="",
+        help="name the run dir (and so the Drive folder) after a caller's run id",
+    )
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="no vLLM, no MCP — exercises the wiring and the scorecard only",
+    )
+    ap.add_argument(
+        "--scripted-persona",
+        action="store_true",
+        help="REAL MCP, canned user turns — proves the live seam without a GPU. "
+        "Every turn still costs a real coaching call.",
+    )
+    ap.add_argument(
+        "--messy",
+        action="store_true",
+        help="T1 — brief the Qwen persona to be terse, vague, self-contradictory and to "
+        "ignore questions. The default (articulate) persona restates the outfit every "
+        "turn, which inflates state-retention scores; this is the real input "
+        "distribution. Implied by any --pack starting with 'messy'.",
+    )
     args = ap.parse_args()
 
     try:
-        return asyncio.run(drive(args.persona, args.turns, args.cold, args.server,
-                                 args.dry_run, args.out, args.seeds, args.occasion,
-                                 args.in_play, args.user_id, args.backend,
-                                 args.scripted_persona, args.run_id))
+        return asyncio.run(
+            drive(
+                args.persona,
+                args.turns,
+                args.cold,
+                args.server,
+                args.dry_run,
+                args.out,
+                args.seeds,
+                args.occasion,
+                args.in_play,
+                args.user_id,
+                args.backend,
+                args.scripted_persona,
+                args.run_id,
+                args.pack,
+                args.messy,
+            )
+        )
     except ScenarioError as e:
         print(f"persona: {e}", file=sys.stderr)
         return 2

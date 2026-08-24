@@ -16,6 +16,7 @@ root:  python -m pytest harness/tests/ -v
 
 from __future__ import annotations
 
+import asyncio
 import shlex
 import sys
 from pathlib import Path
@@ -77,6 +78,7 @@ def _argv(remote_cmd: str) -> list[str]:
 
 # --- what the box is told to run ------------------------------------------
 
+
 def test_a_coaching_run_is_detached_so_it_outlives_the_ssh_session(cfg, captured):
     ssh_runner.trigger_coach(cfg, "1.2.3.4", persona="smoke_jordan", turns=4)
     cmd = captured[0]
@@ -134,7 +136,9 @@ def test_an_occasion_with_a_space_survives_the_nested_quoting(cfg, captured):
 
 
 def test_a_mart_run_drives_the_mart_and_carries_its_tier(cfg, captured):
-    handle = ssh_runner.trigger_mart(cfg, "1.2.3.4", persona="smoke_jordan", turns=3, tier="warm")
+    handle = ssh_runner.trigger_mart(
+        cfg, "1.2.3.4", persona="smoke_jordan", turns=3, tier="warm"
+    )
     argv = _argv(captured[0])
     assert argv[1:3] == ["-m", "harness.mart_drive"]
     assert argv[argv.index("--turns") + 1] == "3"
@@ -148,17 +152,23 @@ def test_an_onboarding_batch_uploads_its_log_before_the_box_can_idle_out(cfg, ca
     batch ends by publishing its log, and `;` rather than `&&` chains it: a run
     that FAILED is the log you most want to read.
     """
-    handle = ssh_runner.trigger_onboarding(cfg, "1.2.3.4", persona="smoke_jordan", runs=2)
+    handle = ssh_runner.trigger_onboarding(
+        cfg, "1.2.3.4", persona="smoke_jordan", runs=2
+    )
     payload = _payload(captured[0])
 
     assert "done; " in payload, "an && chain would drop the log of a failed batch"
     assert "-m harness.publish" in payload
-    assert f"--run-id {handle['run_id']}" in payload,         "the Drive folder is named for the handle, or get_transcript(run_id) cannot find it"
+    assert f"--run-id {handle['run_id']}" in payload, (
+        "the Drive folder is named for the handle, or get_transcript(run_id) cannot find it"
+    )
     assert "--kind onboarding" in payload
     assert payload.index("scripts.onboarding_drive") < payload.index("harness.publish")
 
 
-@pytest.mark.parametrize("trigger,kind", [("trigger_coach", "coach"), ("trigger_mart", "mart")])
+@pytest.mark.parametrize(
+    "trigger,kind", [("trigger_coach", "coach"), ("trigger_mart", "mart")]
+)
 def test_a_run_and_its_log_land_in_one_drive_folder(cfg, captured, trigger, kind):
     """The driver publishes its artifacts and the chained step publishes the log.
     Both are told the SAME run id, so one run is one folder — and that folder is
@@ -183,15 +193,27 @@ def test_a_trigger_that_does_not_confirm_raises(cfg, monkeypatch):
 
 # --- what counts as busy ---------------------------------------------------
 
-def _status(monkeypatch, coach: int = 0, mart: int = 0, scenario: int = 0, audit: int = 0):
+
+def _status(
+    monkeypatch, coach: int = 0, mart: int = 0, scenario: int = 0, audit: int = 0
+):
     """Assemble a run_status probe output with the counts under test.
 
     Built by joining the SAME separator the real probe uses, in the real order,
     so a probe added in the middle rather than appended breaks this test — which
     is exactly what re-points `uptime` at a process count.
     """
-    parts = [str(scenario), str(audit), "up 3 minutes", "active",
-             "/tmp/run_x.log", "no_keep_up", "200", str(coach), str(mart)]
+    parts = [
+        str(scenario),
+        str(audit),
+        "up 3 minutes",
+        "active",
+        "/tmp/run_x.log",
+        "no_keep_up",
+        "200",
+        str(coach),
+        str(mart),
+    ]
     monkeypatch.setattr(ssh_runner, "run_ssh", lambda *a, **k: "\n---\n".join(parts))
     return ssh_runner.run_status(None, "1.2.3.4")
 
@@ -227,6 +249,7 @@ def test_the_appended_probes_did_not_shift_the_existing_fields(monkeypatch):
 
 # --- the tools reject bad arguments before booting anything ----------------
 
+
 def test_a_bad_server_is_rejected_before_the_box_is_started():
     """The run is detached, so an argument the driver rejects would otherwise
     boot an instance, report "started", and die on the box seconds later."""
@@ -250,8 +273,18 @@ def test_a_box_running_older_code_does_not_crash_the_status_read(monkeypatch):
     updates when a run git-pulls. So a status read against a box that predates
     the coach/mart probes is a REAL state, not a hypothetical — and it must
     degrade to "not running" rather than raising IndexError."""
-    old_probe = ["0", "1", "up 3 minutes", "active", "/tmp/audit-x.log", "no_keep_up", "200"]
-    monkeypatch.setattr(ssh_runner, "run_ssh", lambda *a, **k: "\n---\n".join(old_probe))
+    old_probe = [
+        "0",
+        "1",
+        "up 3 minutes",
+        "active",
+        "/tmp/audit-x.log",
+        "no_keep_up",
+        "200",
+    ]
+    monkeypatch.setattr(
+        ssh_runner, "run_ssh", lambda *a, **k: "\n---\n".join(old_probe)
+    )
     st = ssh_runner.run_status(None, "1.2.3.4")
 
     assert st["coach_running"] is False and st["mart_running"] is False
@@ -271,6 +304,7 @@ def test_a_non_numeric_turns_reports_rather_than_raising_into_the_client():
 
 # --- the box's own watchdog ------------------------------------------------
 
+
 def test_every_program_a_trigger_launches_is_one_the_watchdog_calls_busy():
     """`auto_shutdown` powers the box off after 15 idle minutes, and it decides
     "idle" by pgrep. A driver that is launched but not listed is a run the box
@@ -287,12 +321,18 @@ def test_every_program_a_trigger_launches_is_one_the_watchdog_calls_busy():
 
     from harness import auto_shutdown
 
-    launched = set(re.findall(r"-m (?:harness|scripts)\.[a-z_.]+",
-                              Path(ssh_runner.__file__).read_text(encoding="utf-8")))
+    launched = set(
+        re.findall(
+            r"-m (?:harness|scripts)\.[a-z_.]+",
+            Path(ssh_runner.__file__).read_text(encoding="utf-8"),
+        )
+    )
     guarded = {p.replace("\\", "") for p in auto_shutdown.BUSY_PATTERNS}
 
     assert launched, "no driver invocations found — the regex or ssh_runner moved"
-    assert launched <= guarded, f"launched but not watched: {sorted(launched - guarded)}"
+    assert launched <= guarded, (
+        f"launched but not watched: {sorted(launched - guarded)}"
+    )
 
 
 def test_the_watchdog_patterns_keep_their_escaped_dots():
@@ -303,3 +343,70 @@ def test_the_watchdog_patterns_keep_their_escaped_dots():
 
     for pattern in auto_shutdown.BUSY_PATTERNS:
         assert "\." in pattern, f"unescaped dot in {pattern!r}"
+
+
+# ---------------------------------------------------------------------------
+# I4 (2026-08-21) — the occasion override that never overrode.
+#
+# This trigger forwarded --occasion and NOT --in-play, and coach_drive carried a
+# separate hardcoded in_play default ("figuring out a first date outfit"). So an
+# override reached the box alone and the persona brief rendered both, verbatim:
+#
+#     You're getting ready for: a funeral service.
+#     What you're working on: figuring out a first date outfit.
+#
+# Every run in the 2026-08-20 batch opened on a dual occasion because of this, and
+# that artifact was then read as evidence for A7 multi-occasion behaviour.
+# ---------------------------------------------------------------------------
+
+
+def test_in_play_is_forwarded_alongside_occasion(cfg, captured):
+    ssh_runner.trigger_coach(
+        cfg,
+        "1.2.3.4",
+        occasion="a funeral service",
+        in_play="figuring out what to wear for a funeral service",
+    )
+    argv = _argv(captured[0])
+    assert argv[argv.index("--occasion") + 1] == "a funeral service"
+    assert (
+        argv[argv.index("--in-play") + 1]
+        == "figuring out what to wear for a funeral service"
+    )
+
+
+def test_occasion_without_in_play_sends_no_stale_default(cfg, captured):
+    """The override arrives alone and coach_drive derives the rest. What must NOT
+    happen is a first-date in_play riding along behind a funeral occasion."""
+    ssh_runner.trigger_coach(cfg, "1.2.3.4", occasion="a funeral service")
+    argv = _argv(captured[0])
+    assert "--in-play" not in argv
+    assert "first date" not in " ".join(argv)
+
+
+def test_coach_drive_derives_in_play_from_occasion():
+    """The real guard: with in_play unset, it must follow the occasion rather than
+    fall back to a first-date constant."""
+    from harness.coach_drive import _derive_in_play
+
+    derived = _derive_in_play("a funeral service")
+    assert "funeral" in derived
+    assert "first date" not in derived
+
+
+def test_scripted_persona_follows_the_occasion():
+    """--dry-run/--scripted-persona used to open with a hardcoded "first date at a wine
+    bar" line, contradicting any --occasion on turn 1 of every scripted run."""
+    from harness.coach_drive import _ScriptedVLLM
+
+    client = _ScriptedVLLM(occasion="a funeral service")
+    first = asyncio.run(client.generate([]))
+    assert "funeral" in first
+    assert "first date" not in first
+
+
+def test_scripted_persona_default_is_unchanged():
+    from harness.coach_drive import _ScriptedVLLM
+
+    first = asyncio.run(_ScriptedVLLM().generate([]))
+    assert "first date, wine bar" in first

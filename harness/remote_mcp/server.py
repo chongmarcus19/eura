@@ -7,6 +7,7 @@ Every tool returns a dict and reports failure as {"error": ...} rather than
 raising, so a transport hiccup surfaces as readable text in Claude Desktop
 instead of a stack trace.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -41,14 +42,22 @@ def ec2_status() -> dict:
             blocked = detail.get("ready_blocked_on")
             notes = {
                 "instance_state": "instance is not running — start_ec2() or run_scenario() will boot it",
-                "status_checks": ("running, but EC2 status checks have not cleared — the box drops ssh "
-                                  "in this window. start_ec2() waits it out."),
-                "ssh_auth": ("status checks are ok but ssh did not succeed — see ssh_error and "
-                             "ssh_diagnostics below, then call ssh_probe() for a -vvv trace that "
-                             "says which layer is failing"),
+                "status_checks": (
+                    "running, but EC2 status checks have not cleared — the box drops ssh "
+                    "in this window. start_ec2() waits it out."
+                ),
+                "ssh_auth": (
+                    "status checks are ok but ssh did not succeed — see ssh_error and "
+                    "ssh_diagnostics below, then call ssh_probe() for a -vvv trace that "
+                    "says which layer is failing"
+                ),
             }
-            return {**detail, "orchestrator_running": False, "ready": False,
-                    "note": notes.get(blocked, f"not ready ({blocked})")}
+            return {
+                **detail,
+                "orchestrator_running": False,
+                "ready": False,
+                "note": notes.get(blocked, f"not ready ({blocked})"),
+            }
         host = detail["public_ip"]
         try:
             return {**detail, "ready": True, **ssh_runner.run_status(cfg, host)}
@@ -85,14 +94,22 @@ def stop_ec2(wait: bool = False) -> dict:
                     # `busy` covers scenario runs AND pipeline audits; checking
                     # only orchestrator_running would happily stop the box 40
                     # minutes into a 180-call audit.
-                    if st.get("busy") or st.get("orchestrator_running") or st.get("audit_running"):
+                    if (
+                        st.get("busy")
+                        or st.get("orchestrator_running")
+                        or st.get("audit_running")
+                    ):
                         kind = next(
-                            (label for flag, label in (
-                                ("audit_running", "pipeline audit"),
-                                ("coach_running", "coaching run"),
-                                ("mart_running", "mart run"),
-                                ("orchestrator_running", "orchestrator run"),
-                            ) if st.get(flag)),
+                            (
+                                label
+                                for flag, label in (
+                                    ("audit_running", "pipeline audit"),
+                                    ("coach_running", "coaching run"),
+                                    ("mart_running", "mart run"),
+                                    ("orchestrator_running", "orchestrator run"),
+                                )
+                                if st.get(flag)
+                            ),
                             "harness run",
                         )
                         return {
@@ -132,20 +149,30 @@ def run_scenario(scenario_name: str, keep_up: bool = False) -> dict:
         # transcript. This is the tool that genuinely depends on it.
         vllm = ssh_runner.await_vllm(cfg, host)
         if not vllm.get("vllm_serving"):
-            return {"error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — scenario not started",
-                    "status": vllm, "boot": boot}
+            return {
+                "error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — scenario not started",
+                "status": vllm,
+                "boot": boot,
+            }
         result = ssh_runner.trigger_run(cfg, host, scenario_name, keep_up=keep_up)
         if boot.get("action") == "started":
             result["boot"] = boot
-            result["note"] = (result.get("note", "") +
-                              " EC2 was started for this run; first turn also pays model warm-up.")
+            result["note"] = (
+                result.get("note", "")
+                + " EC2 was started for this run; first turn also pays model warm-up."
+            )
         return result
     except Exception as e:  # noqa: BLE001
         return _err(e)
 
 
 @mcp.tool()
-def run_onboarding(persona: str = "smoke_jordan", runs: int = 1, keep_up: bool = False, ref: str = "main") -> dict:
+def run_onboarding(
+    persona: str = "smoke_jordan",
+    runs: int = 1,
+    keep_up: bool = False,
+    ref: str = "main",
+) -> dict:
     """Take a simulated user through Eura's voice onboarding on EC2.
 
     Qwen plays the person described by the persona file and answers her seven
@@ -183,7 +210,9 @@ def run_onboarding(persona: str = "smoke_jordan", runs: int = 1, keep_up: bool =
         # and the loop is detached — a slipped zero would not be noticed until the
         # invoice. 25 is well past any batch worth reading by hand.
         runs = max(1, min(int(runs), 25))
-        result = ssh_runner.trigger_onboarding(cfg, host, persona, runs=runs, keep_up=keep_up, ref=ref)
+        result = ssh_runner.trigger_onboarding(
+            cfg, host, persona, runs=runs, keep_up=keep_up, ref=ref
+        )
         result["vllm"] = vllm
         if boot.get("action") == "started":
             result["boot"] = boot
@@ -214,7 +243,10 @@ def ssh_probe(connect_timeout: int = 5) -> dict:
         cfg = _cfg()
         info = ec2_lifecycle.describe(cfg)
         if info["state"] != "running":
-            return {**info, "error": f"instance is {info['state']} — start it before probing"}
+            return {
+                **info,
+                "error": f"instance is {info['state']} — start it before probing",
+            }
         host = info.get("public_ip") or cfg.ssh_host
         return ssh_runner.probe_ssh(cfg, host, connect_timeout=connect_timeout)
     except Exception as e:  # noqa: BLE001
@@ -233,11 +265,17 @@ def list_runs(limit: int = 20) -> dict:
             cfg = _cfg()
             info = ec2_lifecycle.describe(cfg)
             if info["state"] != "running":
-                return {"error": f"Drive unavailable ({drive_exc}) and EC2 is {info['state']}"}
+                return {
+                    "error": f"Drive unavailable ({drive_exc}) and EC2 is {info['state']}"
+                }
             host = ec2_lifecycle.resolve_host(cfg)
             rows = ssh_runner.fetch_remote_index(cfg, host, limit=limit)
-            return {"source": "ec2:runs.jsonl", "count": len(rows), "runs": rows,
-                    "drive_error": str(drive_exc)}
+            return {
+                "source": "ec2:runs.jsonl",
+                "count": len(rows),
+                "runs": rows,
+                "drive_error": str(drive_exc),
+            }
         except Exception as e:  # noqa: BLE001
             return {"error": f"drive: {drive_exc} | ec2: {e}"}
 
@@ -252,8 +290,12 @@ def get_transcript(run_id: str, filename: str = "transcript.md") -> str:
 
 
 @mcp.tool()
-def run_pipeline_audit(count: int = 10, mix_rate: float = 0.3, keep_up: bool = False,
-                       gender: str | None = None) -> dict:
+def run_pipeline_audit(
+    count: int = 10,
+    mix_rate: float = 0.3,
+    keep_up: bool = False,
+    gender: str | None = None,
+) -> dict:
     """Trigger a pipeline audit on EC2 — a batched sweep of Eura's six-stage
     perception pipeline across sampled photos x contrasting scenarios x 2 personas.
 
@@ -282,8 +324,9 @@ def run_pipeline_audit(count: int = 10, mix_rate: float = 0.3, keep_up: bool = F
         # dead vLLM blocked audits that did not need it, after waiting 5 minutes to
         # find out. `grep -rn vllm harness/pipeline_audit/` is empty.
 
-        result = ssh_runner.trigger_audit(cfg, host, count=count, mix_rate=mix_rate,
-                                          keep_up=keep_up, gender=gender)
+        result = ssh_runner.trigger_audit(
+            cfg, host, count=count, mix_rate=mix_rate, keep_up=keep_up, gender=gender
+        )
         if boot.get("action") == "started":
             result["boot"] = boot
         return result
@@ -321,9 +364,16 @@ def get_audit_report(date: str | None = None, format: str = "html") -> str | dic
 
 
 @mcp.tool()
-def run_coach(persona: str = "smoke_jordan", turns: int = 6, cold: bool = False,
-              server: str = "eura", keep_up: bool = False, ref: str = "main",
-              occasion: str = "") -> dict:
+def run_coach(
+    persona: str = "smoke_jordan",
+    turns: int = 6,
+    cold: bool = False,
+    server: str = "eura",
+    keep_up: bool = False,
+    ref: str = "main",
+    occasion: str = "",
+    in_play: str = "",
+) -> dict:
     """Run the BUILD LOOP on EC2 — Qwen plays the user, Eura coaches, auto-starting the box.
 
     Args:
@@ -335,6 +385,13 @@ def run_coach(persona: str = "smoke_jordan", turns: int = 6, cold: bool = False,
                  anything. False (WARM) seeds `owns` and is the easier, cheaper run.
         server:  "eura" (eura-profile-injection, prod-shaped) or "sandbox" (durable loop).
         occasion: overrides the seeded occasion.
+        in_play:  overrides what the persona believes they are working on. Leave empty and
+                  it is DERIVED from `occasion` — which is the fix for I4. These were two
+                  independent defaults, and this trigger forwarded only `occasion`, so
+                  every overridden run put a contradiction in the persona brief:
+                  "getting ready for: a funeral service / working on: figuring out a
+                  first date outfit". That is why all 14 runs in the 2026-08-20 batch
+                  opened on a dual occasion.
 
     Returns immediately with a run handle; the run is detached and outlives the SSH
     session. Poll ec2_status(), then tail_run_log(log_path) for the scorecard —
@@ -362,22 +419,42 @@ def run_coach(persona: str = "smoke_jordan", turns: int = 6, cold: bool = False,
         # failure that still writes a log.
         vllm = ssh_runner.await_vllm(cfg, host)
         if not vllm.get("vllm_serving"):
-            return {"error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — coaching run not started",
-                    "status": vllm, "boot": boot}
-        result = ssh_runner.trigger_coach(cfg, host, persona=persona, turns=turns, cold=cold,
-                                          server=server, keep_up=keep_up, ref=ref,
-                                          occasion=occasion)
+            return {
+                "error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — coaching run not started",
+                "status": vllm,
+                "boot": boot,
+            }
+        result = ssh_runner.trigger_coach(
+            cfg,
+            host,
+            persona=persona,
+            turns=turns,
+            cold=cold,
+            server=server,
+            keep_up=keep_up,
+            ref=ref,
+            occasion=occasion,
+            in_play=in_play,
+        )
         if boot.get("action") == "started":
             result["boot"] = boot
-            result["note"] = result.get("note", "") + " EC2 was started for this run; the first turn also pays model warm-up."
+            result["note"] = (
+                result.get("note", "")
+                + " EC2 was started for this run; the first turn also pays model warm-up."
+            )
         return result
     except Exception as e:  # noqa: BLE001
         return _err(e)
 
 
 @mcp.tool()
-def run_mart(persona: str = "smoke_jordan", turns: int = 5, tier: str = "cold",
-             keep_up: bool = False, ref: str = "main") -> dict:
+def run_mart(
+    persona: str = "smoke_jordan",
+    turns: int = 5,
+    tier: str = "cold",
+    keep_up: bool = False,
+    ref: str = "main",
+) -> dict:
     """Run the MART loop on EC2 — Qwen reacts to drop after drop, auto-starting the box.
 
     Args:
@@ -400,10 +477,14 @@ def run_mart(persona: str = "smoke_jordan", turns: int = 5, tier: str = "cold",
         host = ec2_lifecycle.resolve_host(cfg)
         vllm = ssh_runner.await_vllm(cfg, host)
         if not vllm.get("vllm_serving"):
-            return {"error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — mart run not started",
-                    "status": vllm, "boot": boot}
-        result = ssh_runner.trigger_mart(cfg, host, persona=persona, turns=turns,
-                                         tier=tier, keep_up=keep_up, ref=ref)
+            return {
+                "error": f"vLLM is not serving (http {vllm.get('vllm_http')}) — mart run not started",
+                "status": vllm,
+                "boot": boot,
+            }
+        result = ssh_runner.trigger_mart(
+            cfg, host, persona=persona, turns=turns, tier=tier, keep_up=keep_up, ref=ref
+        )
         if boot.get("action") == "started":
             result["boot"] = boot
         return result

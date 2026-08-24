@@ -26,7 +26,11 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from .persona_prompt import build_persona_prompt, build_reaction_instruction, build_turn_instruction
+from .persona_prompt import (
+    build_persona_prompt,
+    build_reaction_instruction,
+    build_turn_instruction,
+)
 from .scenario import Persona
 from .vllm_client import VLLMClient
 
@@ -41,6 +45,43 @@ _SIGNAL_LINE = re.compile(
     r"^\s*(?P<sig>more|less|save|skip)\s*[:\-]\s*(?P<card>.+?)\s*$",
     re.I | re.M,
 )
+
+# ---------------------------------------------------------------------------
+# THE WIRE MAP (A4, 2026-08-21). The four words above are PERSONA-FACING: they are
+# what Qwen is told to answer with, and they read like a person reacting to a feed.
+# They were never the protocol. The product's card gestures are
+# ("positive", "negative", "interest", "undo") -- one definition in
+# services/mart/harness/mart.py, and exactly four values the frontend emits
+# (mart.service.ts: MartSignal is positive|negative|interest, plus a dedicated
+# undoSignal). Nothing translated between the two vocabularies, anywhere.
+#
+# So every tap the harness has ever sent was rejected at the MCP door, recorded as
+# a turn error, and the run continued. The consequence is bigger than the reported
+# "even turns return zero cards": THE CARD-GESTURE PATH HAS NEVER ONCE EXECUTED
+# END TO END in any harness run, and 100% of mart signal testing to date went
+# through the typed-`feedback` channel. mart_scorecard then scored the results
+# against these same four words, closing the loop with itself.
+#
+# WHY skip SENDS NOTHING. Mapping it to `negative` was the obvious move and it is
+# wrong. There is no skip gesture in the product -- the frontend cannot emit one --
+# so a run that sent it would generate rejections at a rate prod never produces,
+# and under ratified decision E1 a negative writes a real score against a brand.
+# Feed-evolution and mart_sim work would then be measuring a user who dislikes
+# everything they scroll past. A skip is an ABSENCE of engagement, not an explicit
+# rejection, and "explicit signals only" is the line the ledger is built on.
+# Sending nothing also exercises the no-signal path, which is the most common real
+# user behaviour and was untested.
+#
+# `less` and `more`/`save` do map, because they ARE gestures a person makes on a
+# card. Soft de-emphasis as a distinct MAGNITUDE already exists on the spoken
+# channel (E1: spoken soft preference 3 vs card gesture 1), reachable from here
+# via `feedback=`; adding a fifth card signal for it would contradict E1 and E12.
+_WIRE_SIGNALS: dict[str, str] = {
+    "more": "positive",
+    "save": "positive",
+    "less": "negative",
+    "skip": "",  # deliberately no wire signal — see above
+}
 
 
 @dataclass
@@ -61,9 +102,28 @@ class Reaction:
     def is_signal(self) -> bool:
         return bool(self.signal and self.card)
 
+    @property
+    def wire_signal(self) -> str:
+        """The product's name for this reaction, or "" when it sends nothing."""
+        return _WIRE_SIGNALS.get((self.signal or "").lower(), "")
+
+    @property
+    def sends_nothing(self) -> bool:
+        """True for a reaction that is real but carries no wire signal (a skip).
+
+        Distinct from "no reaction at all": the card WAS shown and the persona DID
+        respond to it. The turn is a no-signal turn, not a missing one, and the
+        scorecard has to be able to tell those apart.
+        """
+        return self.is_signal and not self.wire_signal
+
     def as_kwargs(self) -> dict[str, str]:
         if self.is_signal:
-            return {"signal": self.signal, "card": self.card}
+            wire = self.wire_signal
+            if not wire:
+                # A skip: advance the feed without writing a preference.
+                return {"feedback": ""}
+            return {"signal": wire, "card": self.card}
         return {"feedback": self.feedback}
 
 
@@ -109,8 +169,14 @@ def _closest_card(named: str, cards: list[str]) -> str | None:
 class PersonaDriver:
     """Generates the user's next turn for whichever surface is asking."""
 
-    def __init__(self, persona: Persona, client: VLLMClient | None = None,
-                 scenario: dict[str, Any] | None = None, closet_known: bool = True):
+    def __init__(
+        self,
+        persona: Persona,
+        client: VLLMClient | None = None,
+        scenario: dict[str, Any] | None = None,
+        closet_known: bool = True,
+        messy: bool = False,
+    ):
         self.persona = persona
         self.client = client or VLLMClient()
         self.scenario = scenario or {}
@@ -121,7 +187,13 @@ class PersonaDriver:
         # measures nothing: a persona told to withhold a closet Eura already has
         # produces a transcript where she looks like she forgot.
         self.closet_known = closet_known
-        self._system = build_persona_prompt(persona, self.scenario, closet_known=closet_known)
+        # T1 — the messy/articulate axis, orthogonal to cold/warm. Articulate is the
+        # state-retention stress test and stays the default; messy is the input
+        # distribution real users produce.
+        self.messy = messy
+        self._system = build_persona_prompt(
+            persona, self.scenario, closet_known=closet_known, messy=messy
+        )
         # Running history, in the shape orchestrator.py established: the persona's
         # own turns are `assistant`, and Eura's replies are `user` — from the
         # persona model's point of view Eura is the one talking TO it. Without
@@ -142,15 +214,22 @@ class PersonaDriver:
         user = said or "(Eura has not said anything yet — open the conversation.)"
         if seed:
             user = f"{user}\n\n{build_turn_instruction(seed)}"
-        reply = _clean(await self.client.generate(
-            messages=self._messages(user), max_tokens=200, temperature=0.8))
+        reply = _clean(
+            await self.client.generate(
+                messages=self._messages(user), max_tokens=200, temperature=0.8
+            )
+        )
         if said:
             self._history.append({"role": "user", "content": said})
         self._history.append({"role": "assistant", "content": reply})
         return reply
 
     async def next_turn_with_photo(
-        self, eura_said: str, image_bytes: bytes, seed: str = "", max_px: int | None = None
+        self,
+        eura_said: str,
+        image_bytes: bytes,
+        seed: str = "",
+        max_px: int | None = None,
     ) -> str:
         """The user's reply on a turn where they SHOW her something.
 
@@ -178,16 +257,26 @@ class PersonaDriver:
         instruction = "\n\n".join(parts)
 
         turn = image_user_turn(instruction, image_bytes, max_px or MAX_IMAGE_PX)
-        reply = _clean(await self.client.generate(
-            messages=[{"role": "system", "content": self._system}, *self._history, turn],
-            max_tokens=200, temperature=0.8))
+        reply = _clean(
+            await self.client.generate(
+                messages=[
+                    {"role": "system", "content": self._system},
+                    *self._history,
+                    turn,
+                ],
+                max_tokens=200,
+                temperature=0.8,
+            )
+        )
         if said:
             self._history.append({"role": "user", "content": said})
         # Text only. See the docstring: the pixels are deliberately not carried forward.
         self._history.append({"role": "assistant", "content": reply})
         return reply
 
-    async def next_reaction(self, cards: list[dict[str, Any]], seed: str = "") -> Reaction:
+    async def next_reaction(
+        self, cards: list[dict[str, Any]], seed: str = ""
+    ) -> Reaction:
         """The user's reaction to a mart drop.
 
         The mart is the one surface where the user reacts to PRODUCTS rather than
@@ -202,7 +291,9 @@ class PersonaDriver:
         titles = [_card_title(c) for c in cards]
         raw = await self.client.generate(
             messages=self._messages(build_reaction_instruction(cards, seed=seed)),
-            max_tokens=120, temperature=0.8)
+            max_tokens=120,
+            temperature=0.8,
+        )
         return parse_reaction(_clean(raw), titles)
 
 

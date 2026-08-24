@@ -6,6 +6,7 @@ Constraints that matter for a usable transcript:
   - Turns should be short. A verbose persona produces an unrealistic transcript
     and burns Eura's context.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -40,13 +41,58 @@ def _fmt_list(items: Any) -> str:
         return ", ".join(f"{k}: {v}" for k, v in items.items())
     out = []
     for i in items:
-        out.append(", ".join(f"{k}: {v}" for k, v in i.items()) if isinstance(i, dict) else str(i))
+        out.append(
+            ", ".join(f"{k}: {v}" for k, v in i.items())
+            if isinstance(i, dict)
+            else str(i)
+        )
     return ", ".join(out)
 
 
-def build_persona_prompt(persona: Persona, scenario_dict: dict[str, Any],
-                         closet_known: bool = True) -> str:
-    """The user's brief. `closet_known` is the COLD/WARM axis.
+# ---------------------------------------------------------------------------
+# T1 — MESSY-USER MODE (2026-08-22).
+#
+# The default persona is ARTICULATE: complete sentences, the full outfit restated
+# every turn, every question answered. That reads as AI talking to AI, and it does
+# two measurable things — it INFLATES state retention (she never has to hold
+# anything, because he keeps re-supplying it) and it HIDES the failure modes that
+# only appear when the input is thin.
+#
+# This is the other mode, and it is deliberately ADDITIVE rather than a replacement.
+# Per T1 the articulate persona stays as the state-retention stress test; the two
+# are read against each other, and a gap between them is the finding.
+#
+# Written as behaviours rather than as "be vague", because "be vague" produces a
+# model performing vagueness — long sentences about not knowing. What is wanted is
+# SHORT and UNDER-SPECIFIED, which is a different thing.
+# ---------------------------------------------------------------------------
+_MESSY_MODE = """
+HOW YOU ACTUALLY TALK — THIS OVERRIDES THE STYLE NOTES ABOVE:
+- Short. Often three or four words. Sometimes one.
+- Lowercase, no punctuation half the time. Fragments are fine.
+- Vague first, specific only if pushed: "something for saturday", not
+  "a smart-casual outfit for a friend's birthday dinner on Saturday evening".
+- You do NOT restate the outfit. If she named pieces, you don't list them back.
+- IGNORE roughly one question in three. Answer a different part, or change the
+  subject, or just react. Real people do this constantly.
+- Contradict yourself once or twice without flagging it, and don't apologise for
+  it. "i've got black jeans" ... later ... "no they're dark blue". The LATER thing
+  is what's true.
+- Slang and filler are fine: idk, eh, nah, whatever, i mean, wait.
+- Never explain what you mean unless she asks twice.
+
+You are not being difficult. You are busy and this is a low-effort conversation
+for you.
+"""
+
+
+def build_persona_prompt(
+    persona: Persona,
+    scenario_dict: dict[str, Any],
+    closet_known: bool = True,
+    messy: bool = False,
+) -> str:
+    """The user's brief. `closet_known` is the COLD/WARM axis, `messy` is T1's.
 
     WARM (the default) is the returning user: `owns` was seeded into Eura, so both
     sides of the conversation start from the same wardrobe. COLD seeds nothing —
@@ -83,7 +129,9 @@ def build_persona_prompt(persona: Persona, scenario_dict: dict[str, Any],
         lines.append(f"You've described what you want as {phrasing}.")
 
     if identity.get("body_notes"):
-        lines.append(f"Body notes you're aware of: {_fmt_list(identity['body_notes'])}.")
+        lines.append(
+            f"Body notes you're aware of: {_fmt_list(identity['body_notes'])}."
+        )
     if kf.get("rejections"):
         lines.append(f"You actively dislike and avoid: {_fmt_list(kf['rejections'])}.")
     if kf.get("preferences"):
@@ -113,7 +161,9 @@ def build_persona_prompt(persona: Persona, scenario_dict: dict[str, Any],
 
     colors = persona.colors or {}
     if colors.get("gravitates_toward"):
-        lines.append(f"\nYou naturally gravitate toward these colors: {_fmt_list(colors['gravitates_toward'])}.")
+        lines.append(
+            f"\nYou naturally gravitate toward these colors: {_fmt_list(colors['gravitates_toward'])}."
+        )
 
     if scenario_dict:
         lines += ["", "SITUATION:"]
@@ -145,6 +195,10 @@ def build_persona_prompt(persona: Persona, scenario_dict: dict[str, Any],
         "Reply with ONLY your next message to Eura. No stage directions, no labels,",
         "no explanations, no markdown. Just the message text itself.",
     ]
+    # LAST, so it overrides the style notes above it — the same recency argument the
+    # coaching prompt's conditional tail runs on.
+    if messy:
+        lines.append(_MESSY_MODE)
     return "\n".join(lines)
 
 
@@ -200,7 +254,10 @@ def build_reaction_instruction(cards: list[dict[str, Any]], seed: str = "") -> s
                 title = v.strip()
                 break
         bits = [b for b in (c.get("brand"), _money(c)) if b]
-        lines.append(f"  {i}. {title}" + (f"  [{' · '.join(str(b) for b in bits)}]" if bits else ""))
+        lines.append(
+            f"  {i}. {title}"
+            + (f"  [{' · '.join(str(b) for b in bits)}]" if bits else "")
+        )
 
     lines += [
         "",

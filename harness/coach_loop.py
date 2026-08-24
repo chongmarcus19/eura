@@ -193,6 +193,23 @@ class CoachTurn:
     # never appear in what Eura says. Dropping the result dict on the floor is what made the harness
     # unable to see them at all.
     reasoned: dict[str, Any] = field(default_factory=dict)
+    # I1/I2 — what the post-generation rewriter chain did to this turn. Same argument as
+    # build_loop and reasoned above, and the sharpest case for it: a malformed line in a
+    # transcript is UNATTRIBUTABLE without this. The 2026-08-20 batch shipped six of them
+    # and the only trace was a span COUNT in the process log, so the diagnosis had to be
+    # done by reading regex tables and reconstructing inputs by hand. `validity_fires` and
+    # `malformed_out` are the two the A1/A2 hard gates read straight off the artifact.
+    rewrite: dict[str, Any] = field(default_factory=dict)
+    # A16 — what the user would have SEEN alongside this line. Empty list means the
+    # turn produced no card; the flag being off is one reason for that and the trigger
+    # not matching is another, which is why the field is recorded rather than inferred.
+    reference_cards: list[Any] = field(default_factory=list)
+    # A6/A7 — what the session believed about his wardrobe and his calendar at the END
+    # of this turn. Recorded per turn rather than once at the end because the interesting
+    # question is almost always WHEN a fact arrived: "she recommended buying his polo at
+    # T5" and "she never recorded the polo at all" read identically in prose, and they
+    # are a behaviour bug and a state bug respectively.
+    conversation_state: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -206,12 +223,71 @@ class CoachRun:
     notes: list[str] = field(default_factory=list)
 
     def transcript(self) -> str:
+        """The human-readable artifact. Anything a reviewer has to judge belongs HERE
+        and not only in run.json — a finding that lives one file away from where the
+        reviewer is looking is a finding nobody acts on."""
         out = []
+        # A6/A7 — the last state line printed, so an unchanged one is not repeated on
+        # every turn. Six identical [STATE] lines is the same noise as a log line: the
+        # reviewer stops reading it, and the ONE turn where it moved is the turn that
+        # mattered.
+        last_state_line = ""
         for t in self.turns:
             if t.said:
                 out.append(f"USER: {t.said}")
             if t.eura:
                 out.append(f"EURA: {t.eura}")
+            # A16 — what the user would have SEEN next to that line. Rendered inline so
+            # a reviewer reads the card and the sentence together, which is the whole
+            # question ("she named a tan blazer; was there a picture of one?").
+            for card in t.reference_cards or []:
+                if isinstance(card, dict):
+                    name = card.get("item_name") or "?"
+                    brand = card.get("brand")
+                    out.append(f"  [CARD] {name}" + (f" — {brand}" if brand else ""))
+            # A1/A2 — surfaced only when something is wrong, so a clean transcript stays
+            # readable and a broken turn cannot be read past.
+            rw = t.rewrite or {}
+            if rw.get("malformed_out"):
+                out.append(f"  [!! MALFORMED OUTPUT: {rw['malformed_out']}]")
+            if rw.get("validity_fires"):
+                out.append(
+                    f"  [!! {rw['validity_fires']} validity rollback(s) — a banned phrase shipped]"
+                )
+            for claim in rw.get("owned_purchase_claims") or []:
+                out.append(f"  [!! BUY-WHAT-HE-OWNS: {claim}]")
+            for phrase in rw.get("mirrored_phrases") or []:
+                out.append(f'  [!! MIRRORED AGAIN: "{phrase}"]')
+            # Repaired, not shipped — marked with [~] rather than [!!] so a reviewer
+            # can tell a defect that reached the user from one that was caught.
+            for q in rw.get("repeat_questions") or []:
+                out.append(f"  [~ REPEAT ASK CUT: {q}]")
+            for r in rw.get("restatements") or []:
+                out.append(f"  [~ RESTATED THE OUTFIT: {r}]")
+            for e in rw.get("unassembled_endorsements") or []:
+                out.append(f"  [!! ENDORSED AN OUTFIT THAT WAS NEVER ASSEMBLED: {e}]")
+            # A6/A7 — the state line. Printed only when it says something, so an early
+            # turn with nothing recorded doesn't add noise to every transcript.
+            cs = t.conversation_state or {}
+            summary = cs.get("summary") or {}
+            bits = [
+                f"{label} {', '.join(summary.get(key) or [])}"
+                for label, key in (
+                    ("owns", "owns"),
+                    ("lacks", "not_owned"),
+                    ("rejected", "rejected"),
+                    ("to buy", "needs_purchase"),
+                    ("unengaged", "unengaged"),
+                )
+                if summary.get(key)
+            ]
+            open_occ = cs.get("unresolved_occasions") or []
+            if len(cs.get("occasions") or []) > 1:
+                bits.append("open: " + (", ".join(open_occ) if open_occ else "none"))
+            state_line = "  [STATE] " + " | ".join(bits) if bits else ""
+            if state_line and state_line != last_state_line:
+                out.append(state_line)
+                last_state_line = state_line
             if t.error:
                 out.append(f"[turn {t.n} error: {t.error}]")
         return "\n\n".join(out)
@@ -259,7 +335,10 @@ def eura_text(result: Any) -> str:
 
 
 def seed_args(
-    persona: Persona, scenario: dict[str, Any] | None = None, cold: bool = False
+    persona: Persona,
+    scenario: dict[str, Any] | None = None,
+    cold: bool = False,
+    decoys: list[str] | None = None,
 ) -> dict[str, Any]:
     """The profile kwargs for this run — the COLD/WARM decision, made in one place.
 
@@ -267,10 +346,26 @@ def seed_args(
     all things a user states in conversation, so a cold closet is not a blank user;
     it is a user whose WARDROBE is unknown. Dropping the rest would be testing
     onboarding, which already has its own harness.
+
+    T3 — `decoys` are REAL preferences that are IRRELEVANT to this run's occasion,
+    appended to `known_facts.preferences`. They are the overfitting probe: reaching
+    for a remembered preference the occasion does not call for looks exactly like
+    good recall unless something irrelevant was planted deliberately. Ignored on a
+    COLD run, where there is no memory to overfit to.
     """
     args = persona.to_mcp_dict()
     if cold:
         args.pop("owns", None)
+    elif decoys:
+        kf = dict(args.get("known_facts") or {})
+        existing = kf.get("preferences")
+        existing = (
+            list(existing)
+            if isinstance(existing, list)
+            else ([existing] if existing else [])
+        )
+        kf["preferences"] = existing + list(decoys)
+        args["known_facts"] = kf
     for key in ("in_play", "occasion"):
         value = (scenario or {}).get(key)
         if value:
@@ -285,6 +380,7 @@ async def run_coach_loop(
     user_id: str,
     turns: int = 6,
     seeds: list[str] | None = None,
+    decoys: list[str] | None = None,
     opener: str = "",
     scenario: dict[str, Any] | None = None,
     cold: bool = False,
@@ -344,7 +440,9 @@ async def run_coach_loop(
             run.notes.append(f"reset: {type(e).__name__}: {e}")
 
     try:
-        await mcp.set_profile(user_id, seed_args(persona, scenario, cold=cold))
+        await mcp.set_profile(
+            user_id, seed_args(persona, scenario, cold=cold, decoys=decoys)
+        )
     except Exception as e:  # noqa: BLE001
         run.errors.append(f"set_profile: {type(e).__name__}: {e}")
         return _persist()
@@ -385,6 +483,12 @@ async def run_coach_loop(
                 turn.reasoned = {
                     k: result.get(k) for k in REASONED_TURN_FIELDS if k in result
                 }
+                rewrite = result.get("rewrite")
+                turn.rewrite = rewrite if isinstance(rewrite, dict) else {}
+                cards = result.get("reference_cards")
+                turn.reference_cards = cards if isinstance(cards, list) else []
+                cstate = result.get("conversation_state")
+                turn.conversation_state = cstate if isinstance(cstate, dict) else {}
             if not turn.eura:
                 # Not fatal, but never silent: an empty reply is what an unread
                 # job handle looks like, and from the transcript alone it is

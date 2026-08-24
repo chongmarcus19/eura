@@ -330,6 +330,201 @@ def prompt_snapshot() -> dict:
         return default
 
 
+def rewrite_snapshot() -> dict:
+    """Read-only view of the post-generation rewriter chain for the last turn (I1/I2).
+
+    THE POINT OF THIS FUNCTION IS THAT IT IS NOT A LOG LINE. The 2026-08-20 batch
+    shipped six malformed lines and two empty turns, and the only record of what the
+    rewriter had done to them was `logger.info("[CLOSURE_DEFUSE] defused %d span(s)")`
+    -- a count, readable by whoever happened to be attached to the process, naming
+    neither the text nor the pattern. Diagnosing it meant reading the regex tables and
+    reconstructing the inputs by hand. Per the standing rule in planning/DESIGN_LOG.md,
+    a channel that cannot be read off the report is not finished, so the chain rides
+    the same road the assembled prompt does: module-level capture -> here -> send_message
+    -> transcript.
+
+    `captured` is the sentinel, exactly as in prompt_snapshot(): False means the chain
+    never ran this turn (an early-return intent, a cached duplicate), so the other
+    fields are "not applicable" rather than "nothing happened".
+
+    `validity_fires` is the one to watch. It counts stages whose output failed the
+    shippability check and were rolled back to their input -- which means the banned
+    phrase that stage exists to remove went out instead. It is a convergence gate: a
+    non-zero count is a pattern still producing fragments, NOT a guard doing its job.
+    """
+    default = {
+        "captured": False,
+        "validity_fires": 0,
+        "stages": [],
+        "resp_chars_in": None,
+        "resp_chars_out": None,
+        "malformed_out": None,
+        "llm_resp_chars": None,
+        "llm_finish_reason": None,
+        "self_repetition": [],
+        "personal_attribute_claims": [],
+        "floor_superlatives": [],
+        "owned_purchase_claims": [],
+        "mirrored_phrases": [],
+        "repeat_questions": [],
+        "unassembled_endorsements": [],
+        "restatements": [],
+    }
+    try:
+        from controller import response_rewriter as rw
+
+        cap = rw.rewrite_capture()
+        if not isinstance(cap, dict) or not cap.get("captured"):
+            return default
+
+        stages = []
+        for entry in cap.get("stages") or []:
+            # Truncated: a transcript is read by a human, and a 2 KB before/after pair
+            # per stage per turn buries the one line that changed. The full strings are
+            # in the process; this is the reviewable projection.
+            stages.append(
+                {
+                    "stage": entry.get("stage"),
+                    "before": _clip(entry.get("before")),
+                    "after": _clip(entry.get("after")),
+                    "changed": entry.get("before") != entry.get("after"),
+                    "patterns_fired": (entry.get("patterns_fired") or [])[:6],
+                    "rejected": entry.get("rejected"),
+                    "inherited_malformation": entry.get("inherited_malformation"),
+                }
+            )
+
+        final = None
+        for entry in reversed(cap.get("stages") or []):
+            final = entry.get("after")
+            break
+
+        llm_chars = None
+        llm_finish = None
+        try:
+            from services.llm import persona_client as pc
+
+            call = pc.LAST_CALL_CAPTURE
+            if isinstance(call, dict):
+                llm_chars = call.get("resp_chars")
+                llm_finish = call.get("finish_reason")
+        except Exception:
+            llm_chars = None
+            llm_finish = None
+
+        return {
+            "captured": True,
+            "validity_fires": int(cap.get("validity_fires") or 0),
+            "stages": stages,
+            "resp_chars_in": cap.get("resp_chars_in"),
+            "resp_chars_out": cap.get("resp_chars_out"),
+            # Whether the FINAL text is still malformed. Distinct from validity_fires:
+            # a fire means a stage was rolled back, this means the turn shipped broken
+            # anyway -- the A1 hard gate reads this one.
+            "malformed_out": rw._is_malformed(final) if final is not None else None,
+            # I2: what the model actually returned, before any rewriting. The spec
+            # hypothesised zero-length generations; this is the field that settles it.
+            "llm_resp_chars": llm_chars,
+            # I2 — WHY the generation ended. "max_tokens" here next to a mid-sentence
+            # final line is the difference between a model-side truncation and a
+            # rewriter defect, which is the question A1 could not answer from a log.
+            "llm_finish_reason": llm_finish,
+            # A12 — sentences this conversation had already said verbatim.
+            "self_repetition": list(cap.get("self_repetition") or []),
+            # A14 — claims about the user's body or coloring with no state behind them.
+            "personal_attribute_claims": list(cap.get("personal_attribute_claims") or []),
+            # A9 — "exactly right" / "perfect" about a below-floor outfit.
+            "floor_superlatives": list(cap.get("floor_superlatives") or []),
+            # A6 — she told him to buy a piece he had told her he owns. The only gate
+            # here that is a function of STATE as well as of text.
+            "owned_purchase_claims": list(cap.get("owned_purchase_claims") or []),
+            # A13 — a phrase of HIS, quoted back for the second time.
+            "mirrored_phrases": list(cap.get("mirrored_phrases") or []),
+            # A12/6c — a question this conversation had already asked, cut before it shipped.
+            # Recorded rather than silent: the cut is a repair, and a turn that needed
+            # repairing is still a prompt finding.
+            "repeat_questions": list(cap.get("repeat_questions") or []),
+            # A12 — an outfit she had already given, recited on a turn he did not ask
+            # for it. Repaired when something else survived the turn; reported either way.
+            "restatements": list(cap.get("restatements") or []),
+            # A7 — she wished him well on an occasion that never reached `locked`.
+            "unassembled_endorsements": list(cap.get("unassembled_endorsements") or []),
+        }
+    except Exception:
+        return default
+
+
+def _extraction_snapshot() -> dict:
+    """Last turn's item extraction, or a not-attempted sentinel. Never raises."""
+    try:
+        from controller.item_extractor import extraction_snapshot
+
+        return extraction_snapshot()
+    except Exception:
+        return {"attempted": False}
+
+
+def conversation_state(controller: Any) -> dict:
+    """A6/A7 — the per-item and per-occasion state, as the transcript reads it.
+
+    Separate from `rewrite_snapshot` because it is a different kind of channel: the
+    rewrite capture is what happened to ONE turn's text, this is what the session
+    believes about the wardrobe and the calendar. It is also the only way to tell a
+    behaviour failure from a state failure — "she recommended buying his polo" and
+    "she never recorded that he owns a polo" look identical in a transcript and need
+    completely different fixes.
+
+    `captured` is the sentinel, as everywhere else here: False means there was no FSM
+    on this turn, so the empty lists mean "not applicable", not "nothing tracked".
+    """
+    default = {
+        "captured": False,
+        "items": [],
+        "occasions": [],
+        "summary": {},
+        "recap": "",
+        "extraction": {"attempted": False},
+    }
+    try:
+        fsm = getattr(controller, "fsm", None)
+        if fsm is None:
+            return default
+        from controller import item_state as _items
+        from controller import occasion_state as _occasions
+
+        iss = getattr(fsm, "in_session_state", None) or {}
+        states = iss.get("item_state")
+        states = states if isinstance(states, dict) else {}
+        return {
+            "captured": True,
+            "items": [st.to_dict() for st in states.values()],
+            "occasions": _occasions.summary(iss.get("occasions") or []),
+            "active_occasion": getattr(fsm, "occasion", None),
+            "unresolved_occasions": _occasions.unresolved(iss.get("occasions") or []),
+            "summary": _items.state_summary(states),
+            # A5 — what a recap WOULD say right now, whether or not she said it. A
+            # recap that disagrees with this is a behaviour finding; an empty one next
+            # to a lock-in turn is a state finding.
+            "recap": _items.render_recap(states, getattr(fsm, "occasion", None)),
+            "eura_proposed_last_turn": list(iss.get("eura_proposed_last_turn") or []),
+            # The per-turn extractor's own record. `dropped_ungrounded` is the number
+            # the plan committed to reporting rather than assuming small: if the
+            # grounding guard drops a meaningful share of CORRECT extractions, the
+            # guard is wrong, and that is only knowable if the count reaches a report.
+            "extraction": _extraction_snapshot(),
+        }
+    except Exception:
+        return default
+
+
+def _clip(text, limit: int = 400) -> str | None:
+    """Truncate a captured string for the transcript, marking that it was cut."""
+    if text is None:
+        return None
+    text = str(text)
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
 def known_facts_diff(before: dict | None, after: dict | None) -> dict:
     """Keys whose value changed in users.known_facts across the turn."""
     before = (before or {}).get("known_facts") or {}

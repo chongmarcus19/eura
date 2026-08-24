@@ -32,7 +32,11 @@ CARDS = [
 def _persona() -> Persona:
     return Persona(
         id="test_cal",
-        taste_identity={"practical": "workwear", "aspirational": "rugged", "confidence": 0.85},
+        taste_identity={
+            "practical": "workwear",
+            "aspirational": "rugged",
+            "confidence": 0.85,
+        },
         known_facts={"identity": {"build": "6'0", "occupation": "carpenter"}},
         owns=["olive chore coat"],
     )
@@ -51,8 +55,9 @@ class _FakeVLLM:
         self._replies = list(replies)
         self.calls: list[list[dict]] = []
 
-    async def generate(self, messages: list[dict], max_tokens: int = 200,
-                       temperature: float = 0.8) -> str:
+    async def generate(
+        self, messages: list[dict], max_tokens: int = 200, temperature: float = 0.8
+    ) -> str:
         self.calls.append(messages)
         return self._replies.pop(0) if self._replies else ""
 
@@ -62,7 +67,9 @@ class _FakeVLLM:
         out = []
         for msgs in self.calls:
             system = next((m["content"] for m in msgs if m["role"] == "system"), "")
-            user = next((m["content"] for m in reversed(msgs) if m["role"] == "user"), "")
+            user = next(
+                (m["content"] for m in reversed(msgs) if m["role"] == "user"), ""
+            )
             out.append((system, user))
         return out
 
@@ -86,10 +93,14 @@ def _driver(*replies: str) -> tuple[PersonaDriver, _FakeVLLM]:
 
 # --- parsing the persona's answer ---------------------------------------
 
+
 def test_a_tap_becomes_a_signal_not_feedback():
     r = parse_reaction("less: Wool Chore Jacket", [c["title"] for c in CARDS])
     assert r.is_signal
-    assert r.as_kwargs() == {"signal": "less", "card": "Wool Chore Jacket"}
+    # CHANGED 2026-08-21 (A4): as_kwargs() emits the WIRE value. It used to emit the
+    # persona-facing word, which mart_surface rejects — every tap the harness sent was
+    # refused at the door and recorded as a turn error.
+    assert r.as_kwargs() == {"signal": "negative", "card": "Wool Chore Jacket"}
 
 
 def test_typed_words_become_feedback():
@@ -107,8 +118,9 @@ def test_a_signal_for_a_card_that_is_not_on_screen_is_demoted():
 
 
 def test_the_last_signal_wins_when_the_model_reasons_first():
-    r = parse_reaction("I could go either way here.\nmore: Selvedge Denim",
-                       [c["title"] for c in CARDS])
+    r = parse_reaction(
+        "I could go either way here.\nmore: Selvedge Denim", [c["title"] for c in CARDS]
+    )
     assert r.is_signal and r.card == "Selvedge Denim"
 
 
@@ -129,6 +141,7 @@ def test_quotes_are_stripped_from_a_spoken_turn():
 
 
 # --- the driver asks the right thing -------------------------------------
+
 
 def test_the_reaction_prompt_actually_lists_the_products():
     import asyncio
@@ -153,6 +166,7 @@ def test_every_surface_shares_one_persona_brief():
 
 # --- reading what the surfaces return ------------------------------------
 
+
 def test_cards_are_found_wherever_the_mart_puts_them():
     assert extract_cards({"cards": CARDS}) == CARDS
     assert extract_cards({"feed": {"items": CARDS}}) == CARDS
@@ -170,6 +184,7 @@ def test_eura_text_is_found_or_honestly_absent():
 
 
 # --- the loops -----------------------------------------------------------
+
 
 class _FakeMart:
     def __init__(self, *results):
@@ -189,7 +204,7 @@ def test_mart_loop_feeds_the_reaction_into_the_next_drop():
     run = asyncio.run(run_mart_loop(_persona(), driver, mart, turns=2))
 
     assert mart.calls[0]["reset"] is True, "a run must start from a clean mart"
-    assert mart.calls[1]["signal"] == "less"
+    assert mart.calls[1]["signal"] == "negative"  # A4: wire value, not the persona word
     assert mart.calls[1]["card"] == "Wool Chore Jacket"
     assert run.turns[1].delta == {"dropped": 1}
 
@@ -260,8 +275,11 @@ def test_an_opener_skips_the_model_on_turn_one():
 
     eura = _FakeEura("Sure.")
     driver, fake = _driver()
-    asyncio.run(run_coach_loop(_persona(), driver, eura, "test_u1", turns=1,
-                               opener="How does this look?"))
+    asyncio.run(
+        run_coach_loop(
+            _persona(), driver, eura, "test_u1", turns=1, opener="How does this look?"
+        )
+    )
     assert eura.sent == ["How does this look?"]
     assert fake.prompts == []
 
@@ -274,8 +292,15 @@ def test_a_dead_persona_stops_the_run_rather_than_faking_a_turn():
             raise RuntimeError("vLLM down")
 
     eura = _FakeEura("hi")
-    run = asyncio.run(run_coach_loop(_persona(), PersonaDriver(_persona(), client=_Dead()),
-                                     eura, "test_u1", turns=3))
+    run = asyncio.run(
+        run_coach_loop(
+            _persona(),
+            PersonaDriver(_persona(), client=_Dead()),
+            eura,
+            "test_u1",
+            turns=3,
+        )
+    )
     assert eura.sent == [], "nothing may be sent when the user's turn does not exist"
     assert any("vLLM down" in e for e in run.errors)
     assert len(run.turns) == 1
@@ -300,8 +325,16 @@ def test_a_failed_eura_turn_does_not_end_the_run():
 
 def test_run_serialises_for_a_scorecard():
     r = CoachRun(persona_id="p", user_id="u")
-    assert set(r.to_dict()) == {"persona_id", "user_id", "closet", "scenario",
-                                "turn_count", "turns", "errors", "notes"}
+    assert set(r.to_dict()) == {
+        "persona_id",
+        "user_id",
+        "closet",
+        "scenario",
+        "turn_count",
+        "turns",
+        "errors",
+        "notes",
+    }
 
 
 @pytest.mark.parametrize("sig", ["more", "less", "save", "skip"])
@@ -312,7 +345,10 @@ def test_all_four_mart_signals_parse(sig):
 
 def test_reaction_kwargs_never_mix_a_tap_with_typed_words():
     """The mart treats them differently — a tap is a nudge, typed is an avoid."""
-    assert set(Reaction(signal="less", card="X", feedback="ignored").as_kwargs()) == {"signal", "card"}
+    assert set(Reaction(signal="less", card="X", feedback="ignored").as_kwargs()) == {
+        "signal",
+        "card",
+    }
     assert set(Reaction(feedback="hm").as_kwargs()) == {"feedback"}
 
 
@@ -329,8 +365,10 @@ def test_history_carries_across_turns():
     assert second[0]["role"] == "system"
     # Eura is `user` and the persona is `assistant`, per orchestrator.py.
     assert {"role": "assistant", "content": "Wedding on Saturday."} in second
-    assert any(m["role"] == "user" and "What are you dressing for?" in m["content"]
-               for m in second)
+    assert any(
+        m["role"] == "user" and "What are you dressing for?" in m["content"]
+        for m in second
+    )
 
 
 def test_mart_reactions_stay_out_of_the_conversation_history():
@@ -343,3 +381,71 @@ def test_mart_reactions_stay_out_of_the_conversation_history():
     asyncio.run(driver.next_turn("What are you after?"))
 
     assert not any("Wool Chore Jacket" in m["content"] for m in fake.calls[1])
+
+
+# ---------------------------------------------------------------------------
+# A4 (2026-08-21) — the wire map. The harness's four persona-facing words
+# (more/less/save/skip) were never the protocol; the product's card gestures are
+# (positive, negative, interest, undo). Nothing translated between them, so every
+# tap the harness ever sent was rejected at the MCP door and the card-gesture path
+# has never executed end to end.
+# ---------------------------------------------------------------------------
+
+from harness.persona_driver import _WIRE_SIGNALS  # noqa: E402
+
+
+class TestWireSignalMap:
+    def test_more_and_save_are_positive(self):
+        assert Reaction(signal="more", card="X").as_kwargs() == {
+            "signal": "positive",
+            "card": "X",
+        }
+        assert Reaction(signal="save", card="X").as_kwargs() == {
+            "signal": "positive",
+            "card": "X",
+        }
+
+    def test_less_is_negative(self):
+        assert Reaction(signal="less", card="X").as_kwargs() == {
+            "signal": "negative",
+            "card": "X",
+        }
+
+    def test_skip_sends_no_signal(self):
+        """A skip is an ABSENCE of engagement, not an explicit rejection. Mapping it to
+        `negative` would write rejections into the Taste Ledger at a rate prod cannot
+        produce — there is no skip gesture in the product for the frontend to emit."""
+        r = Reaction(signal="skip", card="X")
+        assert r.sends_nothing is True
+        assert "signal" not in r.as_kwargs()
+
+    def test_skip_is_still_a_reaction_not_a_missing_turn(self):
+        r = Reaction(signal="skip", card="X")
+        assert r.is_signal is True  # the card was shown and the persona did respond
+
+    def test_every_persona_word_maps_to_a_real_wire_value_or_nothing(self):
+        from harness.persona_driver import _SIGNALS
+
+        allowed = {"positive", "negative", "interest", "undo", ""}
+        assert set(_SIGNALS) == set(_WIRE_SIGNALS), (
+            "a persona word with no wire decision"
+        )
+        assert set(_WIRE_SIGNALS.values()) <= allowed
+
+    def test_wire_values_match_the_engines_enum(self):
+        """The one assertion that would have caught this before the batch."""
+        import sys
+        from pathlib import Path
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+        from services.mart.harness.mart import SIGNALS
+
+        for wire in _WIRE_SIGNALS.values():
+            assert wire == "" or wire in SIGNALS, (
+                f"{wire!r} is not a signal the engine accepts"
+            )
+
+    def test_typed_feedback_is_untouched(self):
+        assert Reaction(feedback="less flannel").as_kwargs() == {
+            "feedback": "less flannel"
+        }

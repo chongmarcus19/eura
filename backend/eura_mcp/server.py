@@ -580,6 +580,11 @@ async def send_message(
         metrics = diagnostics.pipeline_metrics(controller)
         enrichment = diagnostics.enrichment_routing()
         prompt_diag = diagnostics.prompt_snapshot()
+        rewrite_diag = diagnostics.rewrite_snapshot()
+        # A6/A7 — what the session believes about his wardrobe and his calendar.
+        # Read INSIDE the controller block, like every other snapshot here, so it
+        # reflects the turn that just ran rather than the next one's starting point.
+        convstate_diag = diagnostics.conversation_state(controller)
 
     response = result.get("response") if isinstance(result, dict) else result
 
@@ -624,6 +629,16 @@ async def send_message(
         "prompt_tail_excerpt": prompt_diag.get("prompt_tail_excerpt"),
         "prompt_memory_excerpt": prompt_diag.get("prompt_memory_excerpt"),
         # Round 4 Step 2a — brevity routing signals (read-only).
+        # I1/I2 — the post-generation rewriter chain. Per-stage before/after/patterns,
+        # plus the two fields the A1/A2 gates read: `validity_fires` (a stage rolled back,
+        # meaning its ban shipped) and `malformed_out` (the turn went out broken anyway).
+        # Without this a malformed line in a transcript is unattributable -- the batch that
+        # produced this spec had to be diagnosed by reading regex tables by hand.
+        "rewrite": rewrite_diag,
+        # A6/A7 — per-item ownership/acceptance/purchase-need and the occasion registry.
+        # In the transcript because "she recommended buying his polo" and "she never
+        # recorded that he owns a polo" read identically otherwise and need different fixes.
+        "conversation_state": convstate_diag,
         "brevity_directive": prompt_diag.get("brevity_directive"),
         "_primary_intent": prompt_diag.get("_primary_intent"),
         "_prior_substantive_turn": prompt_diag.get("_prior_substantive_turn"),
@@ -699,6 +714,21 @@ async def send_message(
     # The image fetch is blocking, so it's offloaded to a thread. Non-shop turns return
     # the structured dict unchanged.
     data = result.get("data") if isinstance(result, dict) else None
+
+    # A16 — VISUAL REFERENCE CARDS. The coaching path puts these on
+    # result["data"]["reference_cards"] (chat_handlers, three call sites, plus
+    # selection_handlers), the text door forwards them as an attachment and the voice
+    # door pushes them over the sidecar. The harness saw none of it: this dict is
+    # assembled from an explicit key list and lifted exactly ONE thing out of `data` --
+    # products -- so a reviewer reading a transcript could not tell whether a card fired,
+    # and "the flag is off" was indistinguishable from "the trigger never matched".
+    #
+    # Recorded whether or not the flag is on, and that is the point: with
+    # EURA_VISUAL_CARDS_ENABLED off this reads [] on every turn, which is itself the
+    # answer to half of A16. Flipping the flag is a product decision and not made here.
+    cards = data.get("reference_cards") if isinstance(data, dict) else None
+    out["reference_cards"] = cards if isinstance(cards, list) else []
+
     products = data.get("products") if isinstance(data, dict) else None
     if products:
         # Text-only by design: stash the turn (bakes images to disk at capture), and

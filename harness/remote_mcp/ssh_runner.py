@@ -3,6 +3,7 @@
 SSH runs IN-PROCESS via paramiko. It used to shell out to an `ssh` binary, which
 made every call depend on the machine and the launcher — see `_connect`.
 """
+
 from __future__ import annotations
 
 import os
@@ -72,7 +73,7 @@ def _connect(cfg: Config, host: str, timeout: int):
             timeout=min(timeout, 30),
             banner_timeout=min(timeout, 30),
             auth_timeout=min(timeout, 30),
-            allow_agent=False,   # never consult an agent; the key is explicit
+            allow_agent=False,  # never consult an agent; the key is explicit
             look_for_keys=False,  # and never wander through ~/.ssh
         )
     except Exception as e:  # noqa: BLE001
@@ -117,7 +118,9 @@ def ssh_diagnostics(cfg: Config, host: str | None = None) -> dict[str, Any]:
         "paramiko_version": paramiko_version,
         "key_path": cfg.ssh_key,
         "key_exists": os.path.isfile(cfg.ssh_key),
-        "key_readable": os.access(cfg.ssh_key, os.R_OK) if os.path.isfile(cfg.ssh_key) else False,
+        "key_readable": os.access(cfg.ssh_key, os.R_OK)
+        if os.path.isfile(cfg.ssh_key)
+        else False,
         "ssh_user": cfg.ssh_user,
         "cwd": os.getcwd(),
         "user": os.environ.get("USERNAME") or os.environ.get("USER"),
@@ -127,7 +130,9 @@ def ssh_diagnostics(cfg: Config, host: str | None = None) -> dict[str, Any]:
     }
 
 
-def probe_ssh(cfg: Config, host: str, connect_timeout: int = 5, timeout: int = 25) -> dict[str, Any]:
+def probe_ssh(
+    cfg: Config, host: str, connect_timeout: int = 5, timeout: int = 25
+) -> dict[str, Any]:
     """Localise an ssh failure to a layer, from inside the calling process.
 
     Phases are reported individually so a failure names itself instead of
@@ -177,7 +182,8 @@ def probe_ssh(cfg: Config, host: str, connect_timeout: int = 5, timeout: int = 2
         result["verdict"] = "ok" if "PROBE_OK" in out else "exec_unexpected_output"
         result["note"] = (
             f"ssh works from this process ({round(time.time() - t1, 2)}s)."
-            if "PROBE_OK" in out else f"connected but got unexpected output: {out!r}"
+            if "PROBE_OK" in out
+            else f"connected but got unexpected output: {out!r}"
         )
     except SSHError as e:
         msg = str(e)
@@ -191,12 +197,16 @@ def probe_ssh(cfg: Config, host: str, connect_timeout: int = 5, timeout: int = 2
             result["verdict"] = "ssh_timeout"
         else:
             result["verdict"] = "ssh_failed"
-        result["note"] = f"TCP reached {host}:22 but the ssh session failed: {msg[:200]}"
+        result["note"] = (
+            f"TCP reached {host}:22 but the ssh session failed: {msg[:200]}"
+        )
     result["ssh_seconds"] = round(time.time() - t1, 2)
     return result
 
 
-def trigger_run(cfg: Config, host: str, scenario_name: str, keep_up: bool = False) -> dict[str, Any]:
+def trigger_run(
+    cfg: Config, host: str, scenario_name: str, keep_up: bool = False
+) -> dict[str, Any]:
     """Kick off a scenario and return immediately with a run handle.
 
     The remote command is detached with nohup + & so the SSH session can close
@@ -210,7 +220,11 @@ def trigger_run(cfg: Config, host: str, scenario_name: str, keep_up: bool = Fals
     run_id = f"{scenario_name}-{uuid.uuid4().hex[:8]}"
     log_path = f"/tmp/run_{run_id}.log"
 
-    keep_up_cmd = "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
+    keep_up_cmd = (
+        "touch /tmp/.harness_keep_up && "
+        if keep_up
+        else "rm -f /tmp/.harness_keep_up && "
+    )
 
     remote = (
         f"{keep_up_cmd}"
@@ -237,7 +251,12 @@ def trigger_run(cfg: Config, host: str, scenario_name: str, keep_up: bool = Fals
 
 
 def trigger_onboarding(
-    cfg: Config, host: str, persona: str, runs: int = 1, keep_up: bool = False, ref: str = "main"
+    cfg: Config,
+    host: str,
+    persona: str,
+    runs: int = 1,
+    keep_up: bool = False,
+    ref: str = "main",
 ) -> dict[str, Any]:
     """Kick off simulated ONBOARDING runs and return immediately with a handle.
 
@@ -258,7 +277,11 @@ def trigger_onboarding(
     # rather than pull, so a branch works the same as main and the box is left on a
     # known ref rather than a merge of two.
 
-    keep_up_cmd = "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
+    keep_up_cmd = (
+        "touch /tmp/.harness_keep_up && "
+        if keep_up
+        else "rm -f /tmp/.harness_keep_up && "
+    )
 
     # One process per run, sequential: they share the vLLM server and a single
     # 8B model on one box does not get faster by being asked twice at once.
@@ -309,7 +332,9 @@ def trigger_onboarding(
     }
 
 
-def await_vllm(cfg: Config, host: str, timeout_s: int = 300, poll_s: int = 15) -> dict[str, Any]:
+def await_vllm(
+    cfg: Config, host: str, timeout_s: int = 300, poll_s: int = 15
+) -> dict[str, Any]:
     """Wait for vLLM to actually answer /health, not merely be `active` in systemd.
 
     On a cold boot the unit reports `active` while the model is still loading;
@@ -400,7 +425,12 @@ def run_status(cfg: Config, host: str) -> dict[str, Any]:
 
 
 def tail_log(cfg: Config, host: str, log_path: str, lines: int = 40) -> str:
-    return run_ssh(cfg, host, f"tail -n {int(lines)} {shlex.quote(log_path)} 2>/dev/null || echo '(no log yet)'", timeout=45)
+    return run_ssh(
+        cfg,
+        host,
+        f"tail -n {int(lines)} {shlex.quote(log_path)} 2>/dev/null || echo '(no log yet)'",
+        timeout=45,
+    )
 
 
 def fetch_remote_index(cfg: Config, host: str, limit: int = 20) -> list[dict]:
@@ -408,7 +438,12 @@ def fetch_remote_index(cfg: Config, host: str, limit: int = 20) -> list[dict]:
     import json
 
     path = f"{cfg.remote_repo}/harness/runs/runs.jsonl"
-    out = run_ssh(cfg, host, f"tail -n {int(limit)} {shlex.quote(path)} 2>/dev/null || true", timeout=45)
+    out = run_ssh(
+        cfg,
+        host,
+        f"tail -n {int(limit)} {shlex.quote(path)} 2>/dev/null || true",
+        timeout=45,
+    )
     rows = []
     for line in out.splitlines():
         line = line.strip()
@@ -421,8 +456,14 @@ def fetch_remote_index(cfg: Config, host: str, limit: int = 20) -> list[dict]:
     return list(reversed(rows))
 
 
-def trigger_audit(cfg: Config, host: str, count: int = 10, mix_rate: float = 0.3,
-                  keep_up: bool = False, gender: str | None = None) -> dict[str, Any]:
+def trigger_audit(
+    cfg: Config,
+    host: str,
+    count: int = 10,
+    mix_rate: float = 0.3,
+    keep_up: bool = False,
+    gender: str | None = None,
+) -> dict[str, Any]:
     """Kick off a pipeline audit and return immediately.
 
     A 10-photo audit is ~180 pipeline calls / 30-50 minutes, so it is detached
@@ -431,7 +472,11 @@ def trigger_audit(cfg: Config, host: str, count: int = 10, mix_rate: float = 0.3
     """
     run_id = f"audit-{uuid.uuid4().hex[:8]}"
     log_path = f"/tmp/{run_id}.log"
-    keep_up_cmd = "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
+    keep_up_cmd = (
+        "touch /tmp/.harness_keep_up && "
+        if keep_up
+        else "rm -f /tmp/.harness_keep_up && "
+    )
 
     remote = (
         f"{keep_up_cmd}"
@@ -441,7 +486,7 @@ def trigger_audit(cfg: Config, host: str, count: int = 10, mix_rate: float = 0.3
         f"(setsid nohup {cfg.remote_venv}/bin/python -m harness.pipeline_audit.run "
         f"--count {int(count)} --mix-rate {float(mix_rate)} "
         + (f"--gender {shlex.quote(gender)} " if gender else "")
-        +         f">> {shlex.quote(log_path)} 2>&1 &) && "
+        + f">> {shlex.quote(log_path)} 2>&1 &) && "
         f"echo STARTED"
     )
     out = run_ssh(cfg, host, remote, timeout=120)
@@ -457,14 +502,25 @@ def trigger_audit(cfg: Config, host: str, count: int = 10, mix_rate: float = 0.3
         "keep_up": keep_up,
         "status": "started",
         "eta_minutes": max(3, int(count * 3.5)),
-        "note": ("Detached run. Poll ec2_status() or tail_run_log(log_path); "
-                 "the report lands in Drive folder 'Eura Coaching Audit'."),
+        "note": (
+            "Detached run. Poll ec2_status() or tail_run_log(log_path); "
+            "the report lands in Drive folder 'Eura Coaching Audit'."
+        ),
     }
 
 
-def trigger_coach(cfg: Config, host: str, persona: str = "smoke_jordan", turns: int = 6,
-                  cold: bool = False, server: str = "eura", keep_up: bool = False,
-                  ref: str = "main", occasion: str = "") -> dict[str, Any]:
+def trigger_coach(
+    cfg: Config,
+    host: str,
+    persona: str = "smoke_jordan",
+    turns: int = 6,
+    cold: bool = False,
+    server: str = "eura",
+    keep_up: bool = False,
+    ref: str = "main",
+    occasion: str = "",
+    in_play: str = "",
+) -> dict[str, Any]:
     """Kick off a COACHING run (the build loop) and return immediately.
 
     Mirrors `trigger_onboarding` deliberately — same detach, same log convention,
@@ -477,7 +533,11 @@ def trigger_coach(cfg: Config, host: str, persona: str = "smoke_jordan", turns: 
     """
     run_id = f"coach-{persona}-{'cold' if cold else 'warm'}-{uuid.uuid4().hex[:8]}"
     log_path = f"/tmp/run_{run_id}.log"
-    keep_up_cmd = "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
+    keep_up_cmd = (
+        "touch /tmp/.harness_keep_up && "
+        if keep_up
+        else "rm -f /tmp/.harness_keep_up && "
+    )
 
     # --run-id makes the run dir, the Drive folder and this handle one name, so the
     # log published below lands in the SAME folder as the transcript and scorecard
@@ -490,8 +550,13 @@ def trigger_coach(cfg: Config, host: str, persona: str = "smoke_jordan", turns: 
         f"--server {shlex.quote(server)} --run-id {shlex.quote(run_id)}"
         + (" --cold" if cold else "")
         + (f" --occasion {shlex.quote(occasion)}" if occasion else "")
+        # I4 — in_play rides with occasion. The remote trigger used to forward only
+        # `occasion`, so an override reached the box alone and coach_drive's separate
+        # in_play default (then a hardcoded "figuring out a first date outfit") stayed
+        # put. The two disagreed in the persona brief on every overridden run.
+        + (f" --in-play {shlex.quote(in_play)}" if in_play else "")
         + f" ; {cfg.remote_venv}/bin/python -m harness.publish "
-          f"--log {shlex.quote(log_path)} --run-id {shlex.quote(run_id)} --kind coach"
+        f"--log {shlex.quote(log_path)} --run-id {shlex.quote(run_id)} --kind coach"
     )
     remote = (
         f"{keep_up_cmd}"
@@ -525,8 +590,15 @@ def trigger_coach(cfg: Config, host: str, persona: str = "smoke_jordan", turns: 
     }
 
 
-def trigger_mart(cfg: Config, host: str, persona: str = "smoke_jordan", turns: int = 5,
-                 tier: str = "cold", keep_up: bool = False, ref: str = "main") -> dict[str, Any]:
+def trigger_mart(
+    cfg: Config,
+    host: str,
+    persona: str = "smoke_jordan",
+    turns: int = 5,
+    tier: str = "cold",
+    keep_up: bool = False,
+    ref: str = "main",
+) -> dict[str, Any]:
     """Kick off a MART run (drop, react, drop again) and return immediately.
 
     Same shape as `trigger_coach`. The meter here is the mart itself: every turn
@@ -535,7 +607,11 @@ def trigger_mart(cfg: Config, host: str, persona: str = "smoke_jordan", turns: i
     """
     run_id = f"mart-{persona}-{uuid.uuid4().hex[:8]}"
     log_path = f"/tmp/run_{run_id}.log"
-    keep_up_cmd = "touch /tmp/.harness_keep_up && " if keep_up else "rm -f /tmp/.harness_keep_up && "
+    keep_up_cmd = (
+        "touch /tmp/.harness_keep_up && "
+        if keep_up
+        else "rm -f /tmp/.harness_keep_up && "
+    )
 
     # Same shape as trigger_coach: one folder per run, and the log goes up even if
     # the driver died before it could publish anything.
@@ -544,7 +620,7 @@ def trigger_mart(cfg: Config, host: str, persona: str = "smoke_jordan", turns: i
         f"--persona {shlex.quote(persona)} --turns {int(turns)} --tier {shlex.quote(tier)} "
         f"--run-id {shlex.quote(run_id)}"
         + f" ; {cfg.remote_venv}/bin/python -m harness.publish "
-          f"--log {shlex.quote(log_path)} --run-id {shlex.quote(run_id)} --kind mart"
+        f"--log {shlex.quote(log_path)} --run-id {shlex.quote(run_id)} --kind mart"
     )
     remote = (
         f"{keep_up_cmd}"

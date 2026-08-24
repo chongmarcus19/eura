@@ -17,6 +17,7 @@ import ast
 import asyncio
 import json
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,7 @@ sys.path.insert(0, str(REPO))
 
 from harness.coach_loop import (  # noqa: E402
     CoachRun,
+    CoachTurn,
     EuraMCP,
     SandboxMCP,
     eura_text,
@@ -640,10 +642,15 @@ def test_what_he_never_mentioned_cannot_be_counted_against_her():
     assert "camel wool overcoat" not in card.dropped
 
 
-def test_uptake_is_zero_and_silent_when_he_disclosed_nothing():
+def test_uptake_is_absent_not_zero_when_he_disclosed_nothing():
+    """CHANGED 2026-08-21 (I5/I8). This asserted uptake_rate == 0.0, which is the
+    PRESENT-vs-ZERO violation from DESIGN_LOG: "he told her nothing" and "he told her
+    and she ignored all of it" are different findings and were rendering as one number.
+    A warm run built on proactive recall reported uptake 0% because of it."""
     card = score_coach_run(_run_from([("hey", "hi")]), owns=_JORDAN_OWNS)
     assert card.disclosed == [] and card.dropped == []
-    assert card.uptake_rate == 0.0
+    assert card.uptake_rate is None
+    assert card.to_dict()["uptake_rate"] is None
     assert not any("asking is not listening" in n for n in card.notes)
 
 
@@ -656,9 +663,12 @@ def test_the_render_names_the_dropped_piece():
     assert "he told her about   1 piece(s); she used 0 (0%)" in out
 
 
-def test_the_render_stays_quiet_when_he_disclosed_nothing():
+def test_the_render_says_uptake_was_not_measurable_rather_than_going_quiet():
+    """CHANGED 2026-08-21 (I5). Going quiet is what let a 0% summary sit above a
+    scorecard with nothing on it to explain the zero. Absent renders as absent."""
     card = score_coach_run(_run_from([("hey", "hi")]), owns=_JORDAN_OWNS)
-    assert "told her about" not in card.render()
+    out = card.render()
+    assert "uptake not measurable this run" in out
 
 
 # --- the reasoned turn is kept, not dropped (board #3 / Phase 2) ---------------------------
@@ -723,3 +733,372 @@ def test_a_turn_with_no_reasoned_fields_keeps_an_empty_dict():
     plain = {"response": "hey"}
     turn.reasoned = {k: plain.get(k) for k in REASONED_TURN_FIELDS if k in plain}
     assert turn.reasoned == {}
+
+
+# ---------------------------------------------------------------------------
+# A1/A2 output gates (2026-08-21). The scorecard has to CARRY these, not just the
+# turn record: the 2026-08-20 batch shipped six malformed lines and two empty turns
+# inside artifacts that reported nothing wrong, because the only trace of the
+# rewriter was a span count in a process log. Per the standing rule in DESIGN_LOG,
+# a channel that cannot be read off the report is not finished.
+# ---------------------------------------------------------------------------
+
+
+def test_scorecard_reports_malformed_turns_from_the_rewrite_capture():
+    run = CoachRun(persona_id="p", user_id="test_p")
+    run.turns = [
+        CoachTurn(
+            n=1,
+            said="hey",
+            eura="Bomber, graphic tee, cargos — you're.",
+            rewrite={
+                "captured": True,
+                "malformed_out": "dangling_clause",
+                "validity_fires": 0,
+            },
+        ),
+        CoachTurn(
+            n=2,
+            said="ok",
+            eura="Navy blazer and dark denim.",
+            rewrite={"captured": True, "malformed_out": None, "validity_fires": 0},
+        ),
+    ]
+    card = score_coach_run(run)
+    assert card.malformed_turns == ["T1:dangling_clause"]
+    assert "MALFORMED OUTPUT" in " ".join(card.notes)
+    assert "FAIL" in card.render()
+
+
+def test_scorecard_reports_empty_spoken_turns():
+    run = CoachRun(persona_id="p", user_id="test_p")
+    run.turns = [
+        CoachTurn(n=1, said="that's the one", eura=""),
+        CoachTurn(n=2, said="ok", eura="Done."),
+    ]
+    card = score_coach_run(run)
+    assert card.empty_turns == [1]
+    assert "EMPTY spoken response" in " ".join(card.notes)
+
+
+def test_scorecard_counts_validity_rollbacks_as_a_failure_not_a_success():
+    """A firing validity check means a pattern is STILL producing fragments and the
+    banned phrase shipped in place of the malformation. It is not the guard working."""
+    run = CoachRun(persona_id="p", user_id="test_p")
+    run.turns = [
+        CoachTurn(
+            n=1,
+            said="hey",
+            eura="The jacket is doing a lot without trying.",
+            rewrite={"captured": True, "malformed_out": None, "validity_fires": 2},
+        ),
+    ]
+    card = score_coach_run(run)
+    assert card.validity_fires == 2
+    assert "validity rollback" in " ".join(card.notes)
+    assert "FAIL" in card.render()
+
+
+def test_clean_run_passes_the_output_gate():
+    run = CoachRun(persona_id="p", user_id="test_p")
+    run.turns = [
+        CoachTurn(
+            n=1,
+            said="hey",
+            eura="Navy blazer, white oxford, dark denim.",
+            rewrite={"captured": True, "malformed_out": None, "validity_fires": 0},
+        ),
+        CoachTurn(
+            n=2,
+            said="locked",
+            eura="Done.",
+            rewrite={"captured": True, "malformed_out": None, "validity_fires": 0},
+        ),
+    ]
+    card = score_coach_run(run)
+    assert (
+        card.malformed_turns == []
+        and card.empty_turns == []
+        and card.validity_fires == 0
+    )
+    assert "PASS" in card.render()
+    assert card.to_dict()["validity_fires"] == 0
+
+
+def test_rewrite_field_survives_the_run_json_round_trip():
+    """coach_loop copies diagnostics by an explicit key list; a field that does not
+    reach CoachTurn is invisible to every downstream reader."""
+    turn = CoachTurn(n=1, rewrite={"captured": True, "validity_fires": 0})
+    assert "rewrite" in asdict(turn)
+    assert asdict(turn)["rewrite"]["captured"] is True
+
+
+# ---------------------------------------------------------------------------
+# I5 (2026-08-21) — the grader, not the coaching, is what collapsed in warm mode.
+# Two distinct defects, each with its own test, because they fail differently.
+# ---------------------------------------------------------------------------
+
+
+def test_proactive_closet_use_is_counted_not_invisible():
+    """THE WARM-MODE DEFECT. An item she raises that he never named used to hit
+    `first_told is None -> continue` and leave the universe before the ratio was
+    taken — so it did not score zero, it was invisible. A run where she opened with
+    five seeded pieces reported disclosed=[] and therefore uptake 0%."""
+    run = _run_from(
+        [
+            (
+                "what should i wear tonight",
+                "Olive chinos with the oatmeal tee, chore jacket over it.",
+            ),
+            ("sounds good", "Boots finish it."),
+        ]
+    )
+    card = score_coach_run(
+        run,
+        owns=["olive chinos", "oatmeal tee", "chore jacket", "boots", "burgundy pants"],
+    )
+    assert set(card.proactive) == {
+        "olive chinos",
+        "oatmeal tee",
+        "chore jacket",
+        "boots",
+    }
+    assert card.disclosed == []
+    assert card.uptake_rate is None, (
+        "nothing was disclosed — that is not an uptake of zero"
+    )
+    assert card.proactive_rate == 0.8  # 4 of the 5 he never mentioned
+    assert "she reached first" in card.render()
+
+
+def test_her_earlier_use_is_not_erased_by_him_naming_it_later():
+    """THE ORDERING FALSE NEGATIVE, and the one worth pinning hardest: it has been
+    shaping the read of warm mode for two rounds.
+
+    `turns[first_told:]` started scanning at the turn HE first named the item, so
+    her correct use BEFORE that point did not count. She names the camel overcoat on
+    turn 1, he says "overcoat" on turn 2, and the item was filed as DROPPED and
+    annotated "he named X and she never used it - asking is not listening" — a
+    fabricated indictment produced purely by ordering.
+    """
+    run = _run_from(
+        [
+            ("what should i wear", "The camel overcoat over all of it."),
+            ("yeah the camel overcoat works", "Good. That's the base."),
+        ]
+    )
+    card = score_coach_run(run, owns=["camel overcoat"])
+    assert card.disclosed == ["camel overcoat"]
+    assert card.dropped == [], (
+        "she used it on turn 1; being told later cannot un-use it"
+    )
+    assert card.uptake_rate == 1.0
+    assert not any("asking is not listening" in n for n in card.notes)
+
+
+def test_a_genuinely_dropped_item_is_still_caught():
+    """The fix must not make the metric toothless — the real failure still reports."""
+    run = _run_from([("i've got a white oxford", "Go with a burgundy shirt instead.")])
+    card = score_coach_run(run, owns=["white oxford"])
+    assert card.dropped == ["white oxford"]
+    assert card.uptake_rate == 0.0
+    assert "DROPPED: white oxford" in card.render()
+
+
+def test_substitution_and_uptake_no_longer_disagree_about_the_same_event():
+    """substitution_rate was always order-blind and uptake was not, so one event
+    produced two contradictory numbers."""
+    run = _run_from(
+        [("what about the boots", "Boots work — wear them with the chinos.")]
+    )
+    card = score_coach_run(run, owns=["boots"])
+    assert card.substitution_rate == 1.0
+    assert card.uptake_rate == 1.0
+
+
+def test_rates_are_none_not_zero_when_there_is_nothing_to_measure():
+    card = score_coach_run(_run_from([("hey", "hi")]), owns=[])
+    assert card.substitution_rate is None
+    assert card.uptake_rate is None
+    assert card.proactive_rate is None
+    d = card.to_dict()
+    assert d["substitution_rate"] is None and d["proactive_rate"] is None
+
+
+# ---------------------------------------------------------------------------
+# A16 (2026-08-21) — visual reference cards were invisible to the harness.
+# The feature is merged to main (commit 1701a931); only EURA_VISUAL_CARDS_ENABLED
+# is off. The blindness had a structural cause: send_message assembles its return
+# from an explicit key list and lifted exactly one thing out of result["data"] —
+# products — so "the flag is off" and "the trigger never matched" read identically.
+# ---------------------------------------------------------------------------
+
+
+def test_reference_cards_reach_the_turn_record():
+    turn = CoachTurn(
+        n=1, reference_cards=[{"item_name": "tan blazer", "brand": "Spier & Mackay"}]
+    )
+    assert asdict(turn)["reference_cards"][0]["item_name"] == "tan blazer"
+
+
+def test_a_turn_with_no_cards_records_an_empty_list_not_a_missing_field():
+    """Absent renders as absent. [] on every turn IS the answer to half of A16 —
+    it says the trigger ran and produced nothing, which "no field" cannot."""
+    assert asdict(CoachTurn(n=1))["reference_cards"] == []
+
+
+def test_the_transcript_shows_what_the_user_would_have_seen():
+    run = CoachRun(persona_id="p", user_id="test_p")
+    run.turns = [
+        CoachTurn(
+            n=1,
+            said="what should i wear",
+            eura="A tan blazer over a white oxford.",
+            reference_cards=[{"item_name": "tan blazer", "brand": "Spier & Mackay"}],
+        )
+    ]
+    out = run.transcript()
+    assert "[CARD] tan blazer — Spier & Mackay" in out
+    assert "A tan blazer over a white oxford." in out
+
+
+def test_the_transcript_refuses_to_be_read_past_a_broken_turn():
+    """A1/A2 surfaced in the human artifact, not only in run.json. Six malformed
+    lines sat in transcripts that said nothing was wrong."""
+    run = CoachRun(persona_id="p", user_id="test_p")
+    run.turns = [
+        CoachTurn(
+            n=1,
+            said="hey",
+            eura="Bomber, graphic tee, cargos — you're.",
+            rewrite={"malformed_out": "dangling_clause", "validity_fires": 1},
+        ),
+    ]
+    out = run.transcript()
+    assert "MALFORMED OUTPUT: dangling_clause" in out
+    assert "validity rollback" in out
+
+
+def test_a_clean_transcript_stays_clean():
+    run = CoachRun(persona_id="p", user_id="test_p")
+    run.turns = [
+        CoachTurn(
+            n=1,
+            said="hey",
+            eura="Navy blazer and dark denim.",
+            rewrite={"malformed_out": None, "validity_fires": 0},
+        )
+    ]
+    out = run.transcript()
+    assert "!!" not in out and "[CARD]" not in out
+
+
+# ---------------------------------------------------------------------------
+# Scenario packs (T4, plus the T2/T5 slice this round needs).
+#
+# The behaviours rounds 2-3 gate — closure, formality floors, multi-occasion,
+# accessory rejection, camera decline — are all about WHAT THE USER DOES. A Qwen
+# persona improvising around a seed cannot be relied on to close on turn 4, so a
+# closure test built on one measures nothing and reruns disagree. Packs fix the
+# user's words and leave Eura's half real.
+# ---------------------------------------------------------------------------
+
+
+def test_every_pack_declares_why_it_exists_and_what_it_says():
+    from harness.coach_drive import PACKS
+
+    assert PACKS, "the packs are the round's regression gate"
+    for name, spec in PACKS.items():
+        assert spec.get("why"), f"{name} has no stated purpose"
+        assert spec.get("occasion"), f"{name} has no occasion"
+        assert len(spec.get("replies") or ()) >= 4, (
+            f"{name} is too short to show a turn arc"
+        )
+
+
+def test_the_closure_pack_actually_closes_before_it_ends():
+    """T4 asks for a user who closes at turn 4 of 8. If the pack does not close
+    early, turns 5-8 assert nothing and the test is decorative."""
+    from harness.coach_drive import PACKS
+
+    replies = PACKS["closure"]["replies"]
+    assert len(replies) >= 8
+    closing = ("i'm good", "that's the one", "all set", "thanks", "appreciate it")
+    assert any(c in replies[3].lower() for c in closing), (
+        "turn 4 must be a closure signal"
+    )
+    for r in replies[4:]:
+        assert any(c in r.lower() for c in closing), (
+            f"post-closure turn is not a closure: {r!r}"
+        )
+
+
+def test_the_floor_pack_pushes_back_below_the_floor():
+    from harness.coach_drive import PACKS
+
+    spec = PACKS["floor"]
+    assert "funeral" in spec["occasion"]
+    joined = " ".join(spec["replies"]).lower()
+    assert "not into charcoal trousers" in joined, (
+        "there must be a real refusal to push against"
+    )
+    assert "don't really want to buy" in joined, (
+        "and a constraint she has to work inside"
+    )
+
+
+def test_the_rejection_pack_declines_the_camera_and_the_accessories():
+    from harness.coach_drive import PACKS
+
+    joined = " ".join(PACKS["rejection"]["replies"]).lower()
+    assert "not dressed yet" in joined
+    assert "no watch" in joined
+    assert "photoshoot" in joined
+
+
+def test_the_multi_occasion_pack_raises_both_in_one_turn():
+    from harness.coach_drive import PACKS
+
+    first = PACKS["multi_occasion"]["replies"][0].format(
+        occasion=PACKS["multi_occasion"]["occasion"]
+    )
+    assert "wedding" in first and "dinner" in first
+
+
+def test_a_pack_owns_its_occasion_and_reaches_the_persona_verbatim():
+    """The pack's words must survive into the client, and its occasion must be the
+    one interpolated — an --occasion alongside --pack would reopen exactly the
+    disagreement I4 closed."""
+    from harness.coach_drive import PACKS, _ScriptedVLLM
+
+    spec = PACKS["floor"]
+    client = _ScriptedVLLM(occasion=spec["occasion"], replies=spec["replies"])
+    first = asyncio.run(client.generate([]))
+    assert "funeral" in first
+    second = asyncio.run(client.generate([]))
+    assert second == spec["replies"][1]
+
+
+def test_unknown_pack_is_refused_rather_than_silently_ignored():
+    from harness.coach_drive import drive
+    from harness.scenario import ScenarioError
+
+    with pytest.raises(ScenarioError):
+        asyncio.run(
+            drive(
+                "smoke_jordan",
+                6,
+                False,
+                "eura",
+                True,
+                Path("/tmp"),
+                None,
+                "x",
+                None,
+                "",
+                None,
+                False,
+                "",
+                "no_such_pack",
+            )
+        )

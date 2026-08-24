@@ -65,6 +65,35 @@ def _mentions(haystack: Any, needle: str) -> bool:
     return bool(hay) and target in hay
 
 
+# ---------------------------------------------------------------------------
+# I7 — FACT WEIGHTING (2026-08-22).
+#
+# Every check has been worth exactly 1, so "he will not wear a tie" and "he likes
+# bright accents" move the score by the same amount. They are not the same fact. A
+# hard dislike, a fit constraint and a dress code are things Eura will be WRONG about
+# in a way the user notices immediately; an aspirational slogan is colour on an
+# anchor she can rebuild from the next conversation.
+#
+# WEIGHTS, NOT A CUTOFF. Dropping the light categories from the score would hide real
+# regressions; leaving them at parity is what produced 50-77% with high variance
+# between identical configurations, because the score moved on whichever slogan
+# happened to survive. Both numbers are reported — flat for continuity with the
+# 2026-08-19/20 runs, weighted as the one to steer on.
+#
+# The values are a first pass and are meant to be argued with. They are in one table
+# for that reason.
+_WEIGHTS: dict[str, float] = {
+    "avoids": 3.0,  # a hard dislike. Getting this wrong is the visible failure.
+    "fit": 3.0,  # fit constraints — wrong here means clothes that do not work.
+    "identity": 2.0,  # occupation/location drive dress codes and availability.
+    "life": 2.0,  # life context — the occasions he actually dresses for.
+    "colour": 1.5,  # what he reaches for. Real, and recoverable if missed.
+    "phrasing": 1.0,  # his own words. The payload that outlives the anchor...
+    "anchor": 1.0,  # ...and the anchor itself, which is rebuilt every few sessions.
+}
+_DEFAULT_WEIGHT = 1.0
+
+
 @dataclass
 class Check:
     """One fact that was true about the persona, and whether it survived."""
@@ -73,11 +102,32 @@ class Check:
     expected: str
     found: bool
     where: str = ""
+    #: I7(a) — did the USER ever say it? None means there was no transcript to check
+    #: against, which is different from "he never said it". A miss where he never said
+    #: it is a FLOW problem (the conversation never asked); a miss where he did say it
+    #: is an EXTRACTOR problem. They need opposite fixes and read identically without
+    #: this field, which is why four rounds of onboarding scores could not be acted on.
+    said: bool | None = None
+
+    @property
+    def weight(self) -> float:
+        return _WEIGHTS.get(self.category, _DEFAULT_WEIGHT)
+
+    @property
+    def diagnosis(self) -> str:
+        """What KIND of miss this is. '' when it is not a miss, or is unattributable."""
+        if self.found:
+            return ""
+        if self.said is None:
+            return ""
+        return "extractor" if self.said else "never-said"
 
     def __str__(self) -> str:
         mark = "OK  " if self.found else "MISS"
         tail = f"  -> {self.where}" if self.found and self.where else ""
-        return f"  {mark}  {self.category:<12} {self.expected}{tail}"
+        if self.diagnosis:
+            tail = f"  [{self.diagnosis}]"
+        return f"  {mark}  {self.category:<12} (w{self.weight:g}) {self.expected}{tail}"
 
 
 @dataclass
@@ -98,16 +148,50 @@ class Scorecard:
         return round(self.hits / self.total, 3) if self.total else 0.0
 
     @property
+    def weighted_score(self) -> float | None:
+        """I7 — the score that treats a hard dislike as heavier than a slogan.
+
+        None when there is nothing to weigh, never 0.0.
+        """
+        denom = sum(c.weight for c in self.checks)
+        if not denom:
+            return None
+        return round(sum(c.weight for c in self.checks if c.found) / denom, 3)
+
+    @property
     def misses(self) -> list[Check]:
         return [c for c in self.checks if not c.found]
 
+    @property
+    def extractor_misses(self) -> list[Check]:
+        """He said it and it did not land. An EXTRACTOR problem."""
+        return [c for c in self.checks if c.diagnosis == "extractor"]
+
+    @property
+    def never_said_misses(self) -> list[Check]:
+        """It never came up. A FLOW problem — the conversation did not ask."""
+        return [c for c in self.checks if c.diagnosis == "never-said"]
+
     def render(self) -> str:
+        weighted = self.weighted_score
         lines = [
             "=" * 72,
-            f"CARRIED ACROSS: {self.hits}/{self.total}  ({self.score:.0%})",
+            f"CARRIED ACROSS: {self.hits}/{self.total}  ({self.score:.0%} flat, "
+            + (
+                f"{weighted:.0%} weighted)" if weighted is not None else "n/a weighted)"
+            ),
             "=" * 72,
         ]
         lines += [str(c) for c in self.checks]
+        if self.extractor_misses or self.never_said_misses:
+            lines += [
+                "",
+                "MISSES, SPLIT BY CAUSE — these need OPPOSITE fixes:",
+                f"  extractor  {len(self.extractor_misses)}  he said it, it did not land "
+                "-> extraction prompt",
+                f"  never-said {len(self.never_said_misses)}  it never came up "
+                "-> conversation flow / persona brief",
+            ]
         if self.notes:
             lines += ["", "NOTES"] + [f"  - {n}" for n in self.notes]
         if self.misses:
@@ -119,14 +203,41 @@ class Scorecard:
         return "\n".join(lines)
 
 
-def score_run(persona: Persona, learned: dict[str, Any]) -> Scorecard:
+def score_run(
+    persona: Persona, learned: dict[str, Any], transcript: str = ""
+) -> Scorecard:
     """Compare what was true about the persona against what Eura ended up holding.
 
     `learned` is the post-run snapshot the driver already builds: known_facts,
     taste_identity, and the taste lanes. Pure — no database, no network — so the
     same function scores a live run, a replayed one, or a fixture.
+
+    I7 — `transcript` is the USER's half of the conversation, and it is what splits a
+    miss into its two causes. Optional: omitted, every `Check.said` is None and the
+    card reports what it always reported. That is deliberate — "not checked" and "he
+    never said it" are different findings, and collapsing them would put a fabricated
+    diagnosis next to every miss on a run that had no transcript to read.
     """
     card = Scorecard()
+    spoken = _norm(transcript) if transcript else ""
+
+    def _said(value: str) -> bool | None:
+        """Did the user's half of the conversation contain this? None = no transcript.
+
+        Same crude normalisation the rest of this module uses, and the same argument
+        for it: a fuzzy threshold turns every disagreement into an argument about the
+        threshold instead of about the extraction.
+        """
+        if not spoken:
+            return None
+        target = _norm(value)
+        return bool(target) and target in spoken
+
+    def _check(
+        category: str, expected: str, found: bool, where: str = "", probe: str = ""
+    ) -> Check:
+        return Check(category, expected, found, where, said=_said(probe or expected))
+
     kf = persona.known_facts or {}
     identity = kf.get("identity") or {}
     ti = persona.taste_identity or {}
@@ -137,28 +248,62 @@ def score_run(persona: Persona, learned: dict[str, Any]) -> Scorecard:
     for key in ("occupation", "location"):
         if identity.get(key):
             card.checks.append(
-                Check("identity", f"{key}={identity[key]}", _mentions(known, identity[key]), f"known_facts.{key}")
+                _check(
+                    "identity",
+                    f"{key}={identity[key]}",
+                    _mentions(known, identity[key]),
+                    f"known_facts.{key}",
+                    probe=str(identity[key]),
+                )
             )
 
     # Body notes must arrive as GARMENT language ("shirts tight across the
     # chest"), never as a description of him, so this checks that SOMETHING landed
     # in body_notes rather than that his words came through unchanged.
     if identity.get("body_notes"):
-        card.checks.append(Check("fit", "body/fit notes captured", bool(known.get("body_notes")), "known_facts"))
+        # The fit check asks whether SOMETHING landed, so there is no single value to
+        # look for in the transcript — its `said` stays None rather than guessing.
+        card.checks.append(
+            Check(
+                "fit",
+                "body/fit notes captured",
+                bool(known.get("body_notes")),
+                "known_facts",
+            )
+        )
 
     if kf.get("life_context"):
-        for item in kf["life_context"] if isinstance(kf["life_context"], list) else [kf["life_context"]]:
-            card.checks.append(Check("life", str(item), _mentions(known, str(item)), "known_facts.life_context"))
+        for item in (
+            kf["life_context"]
+            if isinstance(kf["life_context"], list)
+            else [kf["life_context"]]
+        ):
+            card.checks.append(
+                _check(
+                    "life",
+                    str(item),
+                    _mentions(known, str(item)),
+                    "known_facts.life_context",
+                )
+            )
 
     # --- what he won't wear -------------------------------------------------
     for rejection in kf.get("rejections") or []:
-        where = next((lane for lane in _AVOID_LANES if _mentions(learned.get(lane), rejection)), "")
-        card.checks.append(Check("avoids", str(rejection), bool(where), where))
+        where = next(
+            (lane for lane in _AVOID_LANES if _mentions(learned.get(lane), rejection)),
+            "",
+        )
+        card.checks.append(_check("avoids", str(rejection), bool(where), where))
 
     # --- what he reaches for ------------------------------------------------
     for colour in (persona.colors or {}).get("gravitates_toward") or []:
         card.checks.append(
-            Check("colour", str(colour), _mentions(learned.get("gravitates_toward"), colour), "gravitates_toward")
+            _check(
+                "colour",
+                str(colour),
+                _mentions(learned.get("gravitates_toward"), colour),
+                "gravitates_toward",
+            )
         )
 
     # --- taste ---------------------------------------------------------------
@@ -169,15 +314,30 @@ def score_run(persona: Persona, learned: dict[str, Any]) -> Scorecard:
         found = _mentions(taste_identity.get("user_phrasing"), phrase) or _mentions(
             learned.get("aesthetic_references"), phrase
         )
-        card.checks.append(Check("phrasing", f'"{phrase}"', found, "taste_identity.user_phrasing"))
+        card.checks.append(
+            _check(
+                "phrasing",
+                f'"{phrase}"',
+                found,
+                "taste_identity.user_phrasing",
+                probe=str(phrase),
+            )
+        )
 
     card.checks.append(
-        Check("anchor", "an anchor was written", bool(taste_identity.get("synthesized_anchor")), "taste_identity")
+        Check(
+            "anchor",
+            "an anchor was written",
+            bool(taste_identity.get("synthesized_anchor")),
+            "taste_identity",
+        )
     )
 
     if taste_identity.get("synthesized_anchor"):
         card.notes.append(f'anchor: "{taste_identity["synthesized_anchor"]}"')
     if not taste_identity:
-        card.notes.append("no taste_identity written — check the anchor gate (2 extractions + 1 quote)")
+        card.notes.append(
+            "no taste_identity written — check the anchor gate (2 extractions + 1 quote)"
+        )
 
     return card
