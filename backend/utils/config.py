@@ -306,6 +306,41 @@ EURA_SHOP_AGE_FILTER = os.getenv("EURA_SHOP_AGE_FILTER", "on").strip().lower() i
     "on",
 )
 
+# EURA_SHOP_CONSTRAINT_ENFORCEMENT: apply what the user SAID as an acceptance test on the
+# conversational shop result — colour, material/weight, and the garment subtype the category fold
+# dropped. The rule is "drop only when we have something better; always report": a constraint that
+# at least one product satisfies DROPS the ones that don't, and a constraint nothing satisfies
+# keeps everything and records a miss for the narrator. Subtype never drops, only reorders.
+#
+# DEFAULT OFF, same "merges to main but stays dark until validated" pattern as EURA_SHOP_ENABLED.
+# OFF -> the stage is a no-op and the shop path is byte-identical to before it existed.
+# Deliberately SEPARATE from EURA_SHOP_BRAND_UNREACHABLE below: dropping an off-colour pick and
+# killing a whole commerce turn are different risk classes and must roll back independently.
+# Call-time read so the build loop can monkeypatch per run.
+EURA_SHOP_CONSTRAINT_ENFORCEMENT = os.getenv("EURA_SHOP_CONSTRAINT_ENFORCEMENT", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+# EURA_SHOP_BRAND_UNREACHABLE: when the user NAMED a brand and not one returned product can be
+# verified as that brand, return ZERO products and let Eura say so straight, rather than narrating
+# other brands under the name she was asked for. Measured: "find me some Kapital bandana denim"
+# returned five bandanas from three multi-brand stockists, and Eura opened with "Quick note — none
+# of these are actually Kapital pieces, but they're solid alternatives" — she acknowledged the miss
+# and handed over the items anyway, which is the exact complaint this flag exists to end.
+#
+# DEFAULT OFF, and independent of EURA_SHOP_CONSTRAINT_ENFORCEMENT. OFF still drops off-brand items
+# when on-brand ones exist (low risk); only the zero-match "no cards" turn is gated here, because a
+# false positive kills a working commerce turn outright.
+EURA_SHOP_BRAND_UNREACHABLE = os.getenv("EURA_SHOP_BRAND_UNREACHABLE", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
 # EURA_SHOP_OPENWEB_PRIMARY (board commerce R2 P1): fix brand-OR-clause dilution. The
 # steered query appends ("BrandA" OR "BrandB" ...), and Google Shopping ranks hard on that
 # disjunction — drowning the user's style terms (a "rugged cargo pants" ask returns any
