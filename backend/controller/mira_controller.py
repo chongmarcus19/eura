@@ -2185,6 +2185,11 @@ class MiraController(
         async def _run() -> list:
             # Hard ceiling so the background task can never hang unbounded, regardless of
             # SerpAPI / executor behavior. wait_for cancels the inner coroutine on timeout.
+            # resolve_links defaults to True: this task already runs off the voice turn's
+            # critical path (that's the point of EURA_SHOP_ASYNC), and the shop-turn cards
+            # pushed via push_shop_products (api/routes/hume.py) now carry product_url
+            # straight to the user — without resolution that's SerpAPI's raw Google
+            # Shopping comparison link, not the retailer's page.
             return await asyncio.wait_for(
                 recommend_products(
                     query,
@@ -2193,7 +2198,6 @@ class MiraController(
                     budget_max=budget_max,
                     dislikes=dislikes,
                     top_n=5,
-                    resolve_links=False,
                     report=pending["report"],
                 ),
                 timeout=EURA_SHOP_SEARCH_TIMEOUT,
