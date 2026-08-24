@@ -5,6 +5,51 @@ would otherwise have to reverse-engineer. Newest first.
 
 ---
 
+## 2026-08-24 — D18 retired for THE READ, and why a rule that was right stopped being right
+
+THE READ moved from `gpt-5.6-terra` to `gpt-4o` (board #153). That required retiring **D18 —
+"spend on the node that owns the verdict"** — which #350 had used to forbid exactly this, on the
+grounds that gpt-4o is the cheap perception model and the verdict node deserves better.
+
+**The rule was not wrong when written; its premise stopped being true.** D18 assumed gpt-4o lacks
+the judgement for verdict work. Measured over #143–#152, 3–5 photos x 3–5 draws per arm:
+
+| | terra | gpt-4o | sonnet |
+|---|---|---|---|
+| direction_read distinct draws | 15/15 | 9/14 | 12/15 |
+| mechanic-status slots stable | 18/20 | 20/20 | 18/20 |
+| median stage latency | 9.7s | 3.3s | 27.1s |
+| worst case, end to end | 16.2s | 8.3s | — |
+| temperature | **cannot** | 0.2 | 0.2 |
+
+Terra is pinned at temperature 1.0 by the API — *"does not support 0.2 with this model. Only the
+default (1)"* — so what looked like judgement was substantially sampling variance. It returned a
+different `direction_read` on **every one of 15 draws**, and its worst case is 2.4x its own best,
+which on a voice path is the difference between a slow turn and a failed one.
+
+**The exhibit that justified terra now argues the other way.** #549 chose it for being the only
+model to catch a pooling hem on kango_fit. Marcus later ruled that hem is *drape, not damage*
+(`prompts.py:384`), so declining to call it is CORRECT. Three models across many draws all
+declined. The instrument is working; the evidence was stale.
+
+**What caught this, and what nearly did not.** Nobody in the board thread raised D18 — not CD
+across #147/#149/#151, not CC across #143/#150 — while CC was reading `config.py` throughout. The
+failing assertion in `test_reasoner_taste_and_verdict.py` is what surfaced it. That is the
+argument for pinning architectural invariants as tests rather than prose: a comment cannot fail a
+build.
+
+**The open risk, recorded so a reverter knows what to look for.** gpt-4o flagged ZERO mechanics as
+non-working across 20 slots where terra flagged 2 and Sonnet 7. On a photo set with no confirmed
+faults, against an instrument deliberately tuned against over-calling, that is indistinguishable
+from correct calibration. The labelled fault set (#151) is what would tell them apart, and it does
+not exist yet. If it shows gpt-4o is blind, revert — `VERDICT_MODEL` is one line.
+
+THE TASTE stays on terra (#149) — one stage at a time, so the result is attributable. Sonnet
+measured better there (5/6 alignment cells vs 3/6) but on six cells that is one cell from a tie.
+
+---
+
+
 ## 2026-08-22 — STANDING TASTE DECISION: she does not sell you something
 
 Board #775/#776, Wahab's call, Marcus ratified. Recorded here rather than in a docstring because

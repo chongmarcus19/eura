@@ -278,14 +278,29 @@ def test_a_repeated_complaint_surfaces_the_REAL_error_rather_than_spinning(_open
 
 
 def test_the_shipped_models_are_what_we_measured():
-    """THE READ and THE TASTE run Terra in production as of #553. Pinned because these two constants
-    ARE the decision — a bake-off, a founder confirmation of the pooling hem on kango_fit, and a
-    prompt fix that took recognition from 0/8 to 8/8. A silent revert would undo all of it and
-    nothing else in the suite would notice."""
+    """Pinned because these constants ARE the decision, and a silent revert would undo it with
+    nothing else in the suite noticing. This guard has now caught one deliberate change (#153)
+    and that is the job — it forces the edit to be argued rather than slipped in.
+
+    THE READ moved to gpt-4o at board #153, retiring D18 for this node. Measured over #143-#152,
+    3-5 photos x 3-5 draws per arm:
+        direction_read stability   terra 15/15 distinct draws   gpt-4o 9/14
+        mechanic-status stability  terra 18/20                  gpt-4o 20/20
+        median stage latency       terra 9.7s                   gpt-4o 3.3s   (7.1s end-to-end)
+        WORST CASE end to end      terra 16.2s                  gpt-4o 8.3s
+        temperature                terra CANNOT (API: only the default, 1)   gpt-4o 0.2
+    Terra's original justification did not survive: the kango_fit hem it was chosen for catching
+    is a correct NON-call per Marcus's ruling (prompts.py:384).
+
+    THE OPEN RISK, recorded so a reverter knows what to look for: gpt-4o flagged ZERO mechanics
+    as non-working across 20 slots where terra flagged 2 and Sonnet 7. On a photo set with no
+    confirmed faults that is indistinguishable from correct calibration. If the labelled fault set
+    (#151) shows gpt-4o is blind to real faults, put terra back — it is one line.
+    """
     from services.reasoner.config import FIT_MODEL, SITUATION_MODEL, VERDICT_MODEL
 
-    assert VERDICT_MODEL == "gpt-5.6-terra", "THE READ: 2.5x faster AND the only model that found the hem"
-    assert FIT_MODEL == "gpt-5.6-terra", "THE TASTE: 3.5x faster, recognition 8/8 after fit-5"
+    assert VERDICT_MODEL == "gpt-4o", "THE READ: stabler reads, 3x faster, temperature controllable (#153)"
+    assert FIT_MODEL == "gpt-5.6-terra", "THE TASTE: unchanged on purpose — one stage at a time (#149)"
     # THE ROOM runs PARALLEL to THE READ and finishes inside its shadow, so swapping it saves ZERO
     # wall clock (#548). If someone "completes the migration" here they pay a probe for nothing.
     assert SITUATION_MODEL == "claude-sonnet-4-6", "THE ROOM is parallel — swapping it buys no latency"

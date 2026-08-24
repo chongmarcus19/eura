@@ -90,7 +90,19 @@ def test_the_phases_are_separate_calls_on_separate_models():
     is a deliberate edit against the bake-off that justified it rather than a surprise here.
     """
     assert PERCEPTION_MODEL == "gpt-4o"
-    assert VERDICT_MODEL != PERCEPTION_MODEL, "B moved OFF gpt-4o (#350) — that is the invariant"
+    # B ON THE SAME MODEL AS A IS NOW ALLOWED (board #153, retiring D18 for THE READ).
+    #
+    # This used to assert VERDICT_MODEL != PERCEPTION_MODEL, because #350 ruled that putting
+    # gpt-4o on the verdict node breaks D18, "spend on the node that owns the verdict". D18's
+    # implicit premise was that gpt-4o lacks the judgement for verdict work. #143-#152 measured
+    # that premise and it did not hold: terra's apparent discrimination was temperature variance
+    # (it is FORCED to 1.0 and cannot be lowered), and the one exhibit that justified terra — the
+    # kango_fit hem — is a correct NON-call per Marcus's own ruling in prompts.py:384.
+    #
+    # WHAT #350 ACTUALLY ESTABLISHED SURVIVES AND IS STILL ASSERTED BELOW: B is its own physical
+    # call that SEES THE IMAGE, not a text-only judge collapsed into A's vision pass. Sharing a
+    # model name does not collapse the calls — COLLAPSE_AB is what would, and it is still False.
+    assert COLLAPSE_AB is False, "A and B are separate physical calls — THIS is #350's invariant"
     assert FIT_MODEL, "C must have a model of its own, not fall through to a shared route"
     assert COLLAPSE_AB is False  # A and B are separate physical calls
     assert VERDICT_SEES_IMAGE is True  # B is multimodal, not a text-only judge
