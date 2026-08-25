@@ -4,31 +4,31 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "distilled_sessions.decisions_made is written and never read",
-      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/mira_controller.py:2848. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/mira_controller.py:2921. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "services/memory/distillation_service.py:268",
-        "possible arg-read: controller/mira_controller.py:2848"
+        "possible arg-read: controller/mira_controller.py:2921"
       ],
       "subject": "distilled_sessions.decisions_made",
       "candidate_only": true,
       "possible_arg_reads": [
-        "controller/mira_controller.py:2848"
+        "controller/mira_controller.py:2921"
       ]
     },
     {
       "class": "derived-static",
       "severity": "write-only",
       "title": "distilled_sessions.items_worn is written and never read",
-      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at prompts/eura_coaching_system.py:2615. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at prompts/eura_coaching_system.py:2675. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "eura_mcp/profiles.py:433",
         "services/memory/distillation_service.py:268",
-        "possible arg-read: prompts/eura_coaching_system.py:2615"
+        "possible arg-read: prompts/eura_coaching_system.py:2675"
       ],
       "subject": "distilled_sessions.items_worn",
       "candidate_only": true,
       "possible_arg_reads": [
-        "prompts/eura_coaching_system.py:2615"
+        "prompts/eura_coaching_system.py:2675"
       ]
     },
     {
@@ -212,16 +212,16 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "onboarding_accumulator.transcript is written and never read",
-      "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/eura_persona.py:987, controller/handlers/chat_handlers.py:819. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/eura_persona.py:989, controller/handlers/chat_handlers.py:819. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "services/onboarding/voice/store.py:412",
-        "possible arg-read: controller/eura_persona.py:987",
+        "possible arg-read: controller/eura_persona.py:989",
         "possible arg-read: controller/handlers/chat_handlers.py:819"
       ],
       "subject": "onboarding_accumulator.transcript",
       "candidate_only": true,
       "possible_arg_reads": [
-        "controller/eura_persona.py:987",
+        "controller/eura_persona.py:989",
         "controller/handlers/chat_handlers.py:819"
       ]
     },
@@ -407,7 +407,7 @@
       "title": "raw_session_logs.camera_active is written and never read",
       "detail": "Written by coaching; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "controller/mira_controller.py:2299"
+        "controller/mira_controller.py:2372"
       ],
       "subject": "raw_session_logs.camera_active",
       "candidate_only": true,
@@ -419,7 +419,7 @@
       "title": "raw_session_logs.fsm_state is written and never read",
       "detail": "Written by coaching + memory; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked.",
       "evidence": [
-        "controller/mira_controller.py:2299",
+        "controller/mira_controller.py:2372",
         "services/onboarding/voice/finalize.py:382"
       ],
       "subject": "raw_session_logs.fsm_state",
@@ -493,22 +493,22 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "turn_records.intent is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/intent_classifier.py:925, controller/mira_controller.py:1155, controller/mira_controller.py:1290 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/intent_classifier.py:925, controller/mira_controller.py:1170, controller/mira_controller.py:1305 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "services/observability/turn_record_store.py:91",
         "possible arg-read: controller/intent_classifier.py:925",
-        "possible arg-read: controller/mira_controller.py:1155",
-        "possible arg-read: controller/mira_controller.py:1290"
+        "possible arg-read: controller/mira_controller.py:1170",
+        "possible arg-read: controller/mira_controller.py:1305"
       ],
       "subject": "turn_records.intent",
       "candidate_only": true,
       "possible_arg_reads": [
         "controller/intent_classifier.py:925",
-        "controller/mira_controller.py:1155",
-        "controller/mira_controller.py:1290",
-        "controller/mira_controller.py:1302",
-        "controller/mira_controller.py:1376",
-        "controller/mira_controller.py:1620"
+        "controller/mira_controller.py:1170",
+        "controller/mira_controller.py:1305",
+        "controller/mira_controller.py:1317",
+        "controller/mira_controller.py:1391",
+        "controller/mira_controller.py:1693"
       ]
     },
     {
@@ -609,17 +609,17 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "verdict_artifacts.disposition is written and never read",
-      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/eura_persona.py:1194, controller/handlers/rating_handlers.py:80, services/visual_qa_service.py:625. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by other; no production reader anywhere. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/eura_persona.py:1196, controller/handlers/rating_handlers.py:80, services/visual_qa_service.py:625. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "services/reasoner/persistence.py:52",
-        "possible arg-read: controller/eura_persona.py:1194",
+        "possible arg-read: controller/eura_persona.py:1196",
         "possible arg-read: controller/handlers/rating_handlers.py:80",
         "possible arg-read: services/visual_qa_service.py:625"
       ],
       "subject": "verdict_artifacts.disposition",
       "candidate_only": true,
       "possible_arg_reads": [
-        "controller/eura_persona.py:1194",
+        "controller/eura_persona.py:1196",
         "controller/handlers/rating_handlers.py:80",
         "services/visual_qa_service.py:625"
       ]
@@ -767,36 +767,6 @@
     {
       "class": "derived-static",
       "severity": "phantom",
-      "title": "closet_items.condition_issue is read but nothing writes it",
-      "detail": "Read by memory; no production writer. Either it is always empty, or it is populated outside this codebase.",
-      "evidence": [
-        "services/memory/session_memory.py:98"
-      ],
-      "subject": "closet_items.condition_issue"
-    },
-    {
-      "class": "derived-static",
-      "severity": "phantom",
-      "title": "closet_items.fit_concern is read but nothing writes it",
-      "detail": "Read by memory; no production writer. Either it is always empty, or it is populated outside this codebase.",
-      "evidence": [
-        "services/memory/session_memory.py:98"
-      ],
-      "subject": "closet_items.fit_concern"
-    },
-    {
-      "class": "derived-static",
-      "severity": "phantom",
-      "title": "closet_items.wants_variant is read but nothing writes it",
-      "detail": "Read by memory; no production writer. Either it is always empty, or it is populated outside this codebase.",
-      "evidence": [
-        "services/memory/session_memory.py:98"
-      ],
-      "subject": "closet_items.wants_variant"
-    },
-    {
-      "class": "derived-static",
-      "severity": "phantom",
       "title": "item_compatibility.layer_a is read but nothing writes it",
       "detail": "Read by other + storage; no production writer. Either it is always empty, or it is populated outside this codebase.",
       "evidence": [
@@ -865,6 +835,16 @@
         "api/models.py:735 track_outfit_feedback"
       ],
       "subject": "functions"
+    },
+    {
+      "class": "derived-static",
+      "severity": "unreachable-table",
+      "title": "1 tables are queried by production code but no deploy creates them",
+      "detail": "Comparing the tables production SQL reads against the schema a clean deploy actually builds (schema.sql + the migrations api/main.py runs + tables created inline by application code). Each of these would raise 'relation does not exist' the moment its code path executed on a fresh database. Some sit behind dormant feature gates, which is why nobody has noticed \u2014 dormant is not the same as safe.",
+      "evidence": [
+        "information_schema \u2014 services/memory/session_memory.py:117"
+      ],
+      "subject": "schema"
     }
   ],
   "derived_driven": [
