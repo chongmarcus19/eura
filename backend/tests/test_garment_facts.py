@@ -207,3 +207,58 @@ class TestANamedNecklineBeatsTheGarmentDefault:
         """A v-neck has no collar, so "the collar frames it" is still incoherent about
         one. The override sets both facts; this asserts the second did not get lost."""
         assert contradicted_rationale("The collar frames it nicely.", ["v-neck tee"])
+
+
+class TestBackwardsMechanics:
+    """E1.3. `coach-rugged_casual-warm-9fd5d569` T4:
+
+        "The grey you have is too thin to layer well under the denim jacket anyway."
+
+    A thin hoodie layers MORE easily than a thick one. Warmth may be insufficient;
+    layering compatibility is the opposite of what she said — and the false rationale
+    then justified a purchase he did not need, so the sentence is E1 and E3 at once.
+
+    NOT A `_FACTS` ROW. Thinness is not a category fact (an oxford can be light or
+    heavy), so a row would invent the data this module's docstring says does not exist.
+    What is knowable with no data at all is the DIRECTION of the implication.
+    """
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "The grey you have is too thin to layer well under the denim jacket anyway.",
+            "That tee is too light to layer under the bomber.",
+            "It's not thick enough to layer under the jacket.",
+            "A thin knit won't layer under that.",
+            "It's chunky enough to layer under the coat.",
+        ],
+    )
+    def test_a_backwards_layering_claim_fires(self, said):
+        from controller.garment_facts import contradicted_mechanics
+
+        assert contradicted_mechanics(said), said
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            # THIN IS A REAL PROBLEM FOR WARMTH, and saying so is correct coaching. The
+            # error is only ever thin-therefore-hard-to-LAYER.
+            "The grey hoodie is too thin for a January evening.",
+            "Too thin to keep you warm on its own.",
+            # Ordinary layering talk, which must survive intact.
+            "Layer the flannel under the chore coat.",
+            "The denim jacket layers well over a tee.",
+            "That's thick enough to wear on its own.",
+            "Too casual to layer with a blazer.",
+        ],
+    )
+    def test_correct_layering_talk_is_untouched(self, said):
+        from controller.garment_facts import contradicted_mechanics
+
+        assert contradicted_mechanics(said) == [], said
+
+    def test_it_takes_no_garments_and_never_raises(self):
+        from controller.garment_facts import contradicted_mechanics
+
+        for junk in (None, "", 123, []):
+            assert contradicted_mechanics(junk) == []

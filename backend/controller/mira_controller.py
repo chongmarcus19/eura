@@ -1671,7 +1671,11 @@ class MiraController(
                 if _outfit_locked:
                     _rw.detect_reopened_after_lock(final_response)
 
-                detect_personal_attribute_claims(final_response, has_color_analysis=self._has_color_analysis)
+                detect_personal_attribute_claims(
+                    final_response,
+                    has_color_analysis=self._has_color_analysis,
+                    has_body_facts=self._has_body_facts,
+                )
 
                 # J2 — SHE ENDORSED A ROOM SHE HAS NO FACTS ABOUT. Distinct from the
                 # superlative gate above, which measures the WORD she used: this asks
@@ -1700,6 +1704,11 @@ class MiraController(
                 # a navy blazer and indigo denim. Factually backwards, and worse than a
                 # generic line because the user can see it for himself.
                 _bad_rationale += _garment_facts.contradicted_palette(final_response, _on_table)
+                # E1.3 — and a claim whose PHYSICS runs backwards, which needs no garment
+                # at all. "too thin to layer well under the denim jacket" is wrong about
+                # every garment: a thin piece layers MORE easily, not less. On 9fd5d569
+                # the false rationale then justified a purchase he did not need.
+                _bad_rationale += _garment_facts.contradicted_mechanics(final_response)
                 if _bad_rationale:
                     logger.warning("[J3] rationale contradicts the garment: %s", _bad_rationale)
                     _rw.LAST_REWRITE_CAPTURE.setdefault("contradicted_rationale", []).extend(_bad_rationale)
@@ -2840,6 +2849,8 @@ class MiraController(
     #: default: it makes the detector NOISIER, never silent, so a missing profile
     #: cannot quietly disable the check.
     _has_color_analysis: bool = False
+    #: E1.1 — state that grounds a claim about his BODY. Distinct from the palette.
+    _has_body_facts: bool = False
 
     #: P0-1 — did THIS turn change which occasion we are talking about? Class-level
     #: default so every path that never reaches `_observe_user_item_state` (canned
@@ -2923,6 +2934,25 @@ class MiraController(
         # dict. The detector reads the attribute, not this return value.
         _palette = profile.get("color_palette") if isinstance(profile.get("color_palette"), dict) else {}
         self._has_color_analysis = any(_palette.get(k) for k in ("season", "season_type", "undertone", "best_colors"))
+        # E1.1 — DOES ANY STATE SUPPORT A CLAIM ABOUT HIS BODY? A separate question from
+        # the palette, and conflating them is how a gate stops gating: knowing his season
+        # says nothing about his build.
+        #
+        # `body_notes` is a FLAT key on known_facts, not nested under identity — the same
+        # shape as `occupation`, and reading it from the wrong level would silently make
+        # every warm run look ungrounded.
+        #
+        # DISTILLED PRIOR SESSIONS COUNT, per CD board #29 on Tier 1. She has coached him
+        # before; refusing to let her cite it is the opposite of the compounding
+        # relationship. `taste_identity` deliberately does NOT count: a taste anchor is
+        # evidence about what he LIKES, never about his frame, and admitting it would
+        # licence "you've got the tall lean frame for it" from a style label.
+        _kf = profile.get("known_facts") if isinstance(profile.get("known_facts"), dict) else {}
+        self._has_body_facts = bool(
+            _kf.get("body_notes")
+            or (self._tier1_memory or {}).get("recent_sessions")
+            or getattr(self.state, "camera_frames_seen", 0)
+        )
         return {
             # Reasoner verdict for the outfit in play, or None (board #381). Session-lived; set by
             # the harness seam / later the Visual-QA MMS reroute via state.set_verdict. None on every

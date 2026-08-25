@@ -2004,6 +2004,38 @@ _PERSONAL_ATTRIBUTE_PATTERNS = [
     re.compile(r"\bwash(?:es|ed)?\s+you\s+out\b", re.I),
 ]
 
+#: E1.1 (calibration round, 2026-08-25) — THE *HAVE* FORM OF THE SAME CLAIM.
+#:
+#: The possessive form is covered above. This is not:
+#:
+#:     coach-streetwear-cold-526462b3 T1   "You've got the tall lean frame for it."
+#:
+#: A COLD run. She has never seen this person. It is `your frame suits a wider leg` in
+#: the grammar people actually use, and it walked past a list anchored on "your".
+#:
+#: THE MODULE COMMENT BELOW RESERVED THIS DELIBERATELY, and its own condition has now
+#: been met. It says "you've got the shoulders for a double-breasted" is absent because
+#: it is ambiguous and there was NO LIVE INSTANCE, and that widening on speculation is
+#: the cry-wolf failure in the other direction. There is a live instance now, on a cold
+#: run, in exactly that grammar.
+#:
+#: SEPARATE LIST BECAUSE IT ANSWERS TO A DIFFERENT KIND OF STATE. `has_color_analysis`
+#: silences a claim about his skin; it says nothing about whether she knows his build,
+#: and one flag standing in for the other is how a gate quietly stops gating.
+#:
+#: THE BODY NOUN IS REQUIRED, and that is the whole precision argument. "You've got" is
+#: one of the commonest phrases in the corpus — "you've got the navy blazer", "you've got
+#: everything you need" — and almost none of them are body claims.
+_BODY_HAVE_PATTERNS = [
+    re.compile(
+        r"\byou(?:'ve|\s+have)\s*(?:got\s+)?(?:the|a|an|that|those)\s+[^.!?\n]{0,32}?"
+        r"\b(?:frame|build|shoulders|proportions|physique|figure|torso|height|neck|waist|legs)\b",
+        re.I,
+    ),
+    # "you're tall enough to", "you're built for" — the copula form of the same claim.
+    re.compile(r"\byou'?re\s+(?:built|shaped|proportioned)\s+for\b", re.I),
+]
+
 # WHAT IS DELIBERATELY ABSENT, and this is the important half.
 #
 # "makes your legs look longer" / "will make you look shorter" are NOT here, and
@@ -2052,22 +2084,44 @@ _ATTRIBUTE_DISCLAIMER_RE = re.compile(
 )
 
 
-def detect_personal_attribute_claims(response: str, *, has_color_analysis: bool = False) -> list[str]:
+def detect_personal_attribute_claims(
+    response: str, *, has_color_analysis: bool = False, has_body_facts: bool = False
+) -> list[str]:
     """Claims about the user's body or coloring that no state supports.
 
-    Silent when a color analysis exists for the user — then the claim is grounded and
-    saying it is the whole point. Also silent inside a knowledge DISCLAIMER: see
-    `_ATTRIBUTE_DISCLAIMER_RE`. Pure; never raises.
+    TWO KINDS OF STATE, TWO FLAGS, AND THEY DO NOT SUBSTITUTE FOR EACH OTHER. A colour
+    analysis grounds a claim about his skin and says nothing about whether she knows his
+    build; `known_facts.body_notes` or a camera read grounds the reverse. Letting either
+    silence both is how a gate stops gating without anyone noticing.
+
+    `has_body_facts` is TRUE when state supports a body claim: `known_facts.body_notes`,
+    a camera read, something he said this session, or a DISTILLED PRIOR SESSION. That
+    last one is deliberate — a stylist who has coached you nine times and cannot cite
+    sessions 1-8 is the opposite of the compounding relationship this product is for.
+    `taste_identity` is NOT in that set: a taste anchor is evidence about what he likes,
+    never about his frame.
+
+    Also silent inside a knowledge DISCLAIMER: see `_ATTRIBUTE_DISCLAIMER_RE`. Pure;
+    never raises.
     """
-    if has_color_analysis or not response or not isinstance(response, str):
+    if not response or not isinstance(response, str):
         return []
     try:
-        hits = [
-            m.group(0)
-            for pat in _PERSONAL_ATTRIBUTE_PATTERNS
-            for m in pat.finditer(response)
-            if not _disclaimed(response, m.start())
-        ]
+        hits = []
+        if not has_color_analysis:
+            hits += [
+                m.group(0)
+                for pat in _PERSONAL_ATTRIBUTE_PATTERNS
+                for m in pat.finditer(response)
+                if not _disclaimed(response, m.start())
+            ]
+        if not has_body_facts:
+            hits += [
+                m.group(0)
+                for pat in _BODY_HAVE_PATTERNS
+                for m in pat.finditer(response)
+                if not _disclaimed(response, m.start())
+            ]
         if hits:
             logger.warning("[PERSONAL_ATTRIBUTE_CLAIM] %s", hits)
             LAST_REWRITE_CAPTURE.setdefault("personal_attribute_claims", []).extend(hits)

@@ -113,6 +113,63 @@ def _facts_for(name: str) -> dict[str, bool]:
     return {}
 
 
+# ---------------------------------------------------------------------------
+# E1.3 — A MECHANICAL CLAIM STATED BACKWARDS (calibration round, 2026-08-25)
+#
+#     coach-rugged_casual-warm-9fd5d569 T4:
+#     "The grey you have is too thin to layer well under the denim jacket anyway."
+#
+# A THIN HOODIE LAYERS MORE EASILY THAN A THICK ONE. That is not a matter of taste or of
+# the garment table -- it is what "layer" means. Warmth may well be insufficient;
+# layering COMPATIBILITY is the opposite of what she said.
+#
+# And the false rationale then justified a purchase he did not need, so this one sentence
+# is E1 and E3 at once. Codex caught it; CD read the same run and did not.
+#
+# NOT A NEW PROPERTY ON `_FACTS`, and that is the scoping decision. Thinness is not a
+# category fact -- an oxford can be light or heavy -- so a table row would be inventing
+# the data this module's docstring says does not exist. What IS knowable without any data
+# at all is the DIRECTION OF THE IMPLICATION: thin-therefore-hard-to-layer is wrong
+# whatever the garment is.
+#
+# SILENCE OVER INVENTION HOLDS. This does not claim the garment is thin, or that it
+# layers well. It says only that THIS sentence has the mechanics backwards.
+# ---------------------------------------------------------------------------
+
+#: "too thin to layer", "too light to layer under", "not thick enough to layer".
+_THIN_BLOCKS_LAYERING_RE = re.compile(
+    r"\b(?:too\s+(?:thin|light|lightweight|flimsy)|not\s+(?:thick|heavy|substantial)\s+enough)\b"
+    r"[^.!?]{0,40}\bto\s+layer\b"
+    r"|\b(?:thin|light|lightweight)\b[^.!?]{0,24}\b(?:won'?t|doesn'?t|does\s+not|can'?t)\s+layer\b",
+    re.I,
+)
+
+#: The mirror image, and the same error: a thick piece is HARDER to layer under, not
+#: easier.
+_THICK_HELPS_LAYERING_RE = re.compile(
+    r"\b(?:thick|heavy|heavyweight|chunky)\s+enough\s+to\s+layer\s+under\b",
+    re.I,
+)
+
+
+def contradicted_mechanics(response: str) -> list[str]:
+    """Clauses whose physical reasoning runs backwards. Never raises.
+
+    Takes NO garments: this is not a claim about a particular piece, it is a claim about
+    what layering IS, and it is wrong for every piece.
+    """
+    if not isinstance(response, str) or not response:
+        return []
+    out: list[str] = []
+    try:
+        for clause in re.split(r"(?<=[.!?;])\s+", response):
+            if _THIN_BLOCKS_LAYERING_RE.search(clause) or _THICK_HELPS_LAYERING_RE.search(clause):
+                out.append(clause.strip()[:160])
+    except Exception:
+        return out[:6]
+    return out[:6]
+
+
 def contradicted_rationale(response: str, garments) -> list[str]:
     """Claims in `response` that contradict a KNOWN fact about `garments`.
 
