@@ -753,7 +753,20 @@ _IDIOM_RE = re.compile(
     # the fix is not to remove it — it is that these frames are POSITIONAL. Same
     # class as `denim one`: a fragment is not a garment. Harm is low (silent tier)
     # but it pollutes eura_proposed_last_turn and any proposed-items metric.
-    r"|top\s+half|up\s+top|on\s+top|bottom\s+half)\b",
+    r"|top\s+half|up\s+top|on\s+top|bottom\s+half"
+    # `SUIT` AS A VERB (2026-08-25, found on a live `contrastive_so` run). She said
+    # "Either works with cream, and both suit a birthday dinner" and a garment called
+    # `suit` entered state, ACCEPTED, and reached the recap of a conversation about a
+    # knit and some trousers.
+    #
+    # The existing entry covers `suits you` / `suits me` — the reflexive frame someone
+    # had already seen fail. The verb takes an ordinary object just as often ("both suit
+    # the room", "it suits the occasion"), and a list of observed frames is a list that
+    # will always be incomplete, so this is the frame rather than the instances: `suit`
+    # or `suits` followed by a determiner, with no determiner or modifier in FRONT of it.
+    # "a charcoal suit and a white shirt" is untouched — the article makes it a noun.
+    r"|(?<!\ba\s)(?<!\ban\s)(?<!\bthe\s)(?<!\bmy\s)(?<!\byour\s)"
+    r"\bsuits?\s+(?:a|an|the|any|this|that|these|those|his|her|your|their|my)\b)\b",
     re.I,
 )
 
