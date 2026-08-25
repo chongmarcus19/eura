@@ -171,3 +171,54 @@ class TestMirroringExemptsTheOccasion:
 
         hits = detect_mirroring(self.SAID, self.USER, self.PRIOR)
         assert any("dinner" in h for h in hits)
+
+
+class TestBelowFloorProposals:
+    """T3's measurement half, and the hole it was found in.
+
+    `floor_superlatives` arms off what the user has ACCEPTED. On a floor run where he
+    only asks — which is most of them — `accepted` is empty, the arming never happens,
+    and every below-floor piece SHE puts on the table is invisible.
+
+    That is the shape of the failure this round exists for. f2549f27 opened a funeral
+    with "graphic tee, cargos, bomber on top, chunky sneakers" — a PROPOSAL, on turn
+    one, before the user accepted anything. Found by reading a run that PASSED.
+    """
+
+    def test_the_opening_that_made_this_round_necessary(self):
+        from controller.response_rewriter import detect_unqualified_below_floor_proposal as d
+
+        assert d("Graphic tee, cargos, bomber on top, chunky sneakers.", floor_occasion=True)
+
+    def test_the_live_turn_my_own_criterion_should_have_failed(self):
+        from controller.response_rewriter import detect_unqualified_below_floor_proposal as d
+
+        assert d("Dark cargos over joggers, your most muted layer on top.", floor_occasion=True)
+
+    def test_naming_the_cost_satisfies_it(self):
+        """One clause, anywhere in the turn. `occasion_floor` asks for ONE — piling up a
+        qualification per garment is the hedging tone it explicitly bans."""
+        from controller.response_rewriter import detect_unqualified_below_floor_proposal as d
+
+        said = (
+            "Cleanest black cargos, plain top, simple dark jacket. "
+            "The cargos are more casual than ideal, but clean they hold."
+        )
+        assert d(said, floor_occasion=True) == []
+
+    def test_an_outfit_with_nothing_below_the_floor_is_silent(self):
+        from controller.response_rewriter import detect_unqualified_below_floor_proposal as d
+
+        assert d("Navy suit, white shirt, brown shoes.", floor_occasion=True) == []
+
+    def test_an_ordinary_occasion_is_never_faulted(self):
+        """Cargos on a Tuesday are cargos on a Tuesday."""
+        from controller.response_rewriter import detect_unqualified_below_floor_proposal as d
+
+        assert d("Graphic tee, cargos, chunky sneakers.", floor_occasion=False) == []
+
+    def test_it_never_raises(self):
+        from controller.response_rewriter import detect_unqualified_below_floor_proposal as d
+
+        for junk in (None, "", 123, []):
+            assert d(junk, floor_occasion=True) == []

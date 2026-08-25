@@ -324,6 +324,8 @@ class CoachScorecard:
     attribute_claims: list[str] = field(default_factory=list)
     # A9 — a below-floor outfit called ideal. Says there is no tradeoff when there is.
     floor_superlatives: list[str] = field(default_factory=list)
+    #: T3 — below-floor garments she PROPOSED with no cost named. See GATE_FIELDS.
+    below_floor_proposals: list[str] = field(default_factory=list)
     # A6 — she told him to buy a piece he had told her he owns. A hard gate, and the
     # only one here that is a function of session STATE rather than of text alone.
     owned_purchase_claims: list[str] = field(default_factory=list)
@@ -567,6 +569,11 @@ class CoachScorecard:
         # J3 — a rationale that is factually wrong about the garment on the table.
         # Confidently specific and wrong is worse than generic.
         "contradicted_rationale",
+        # T3 (2026-08-25) — a below-floor garment she PROPOSED with no cost named.
+        # `floor_superlatives` arms off what the user ACCEPTED, so a run where he only
+        # asks never arms it — which is f2549f27's exact shape: a graphic tee, cargos
+        # and a bomber proposed for a funeral on turn one, before he accepted anything.
+        "below_floor_proposals",
     )
 
     def gate_failures(self) -> list[str]:
@@ -778,6 +785,7 @@ class CoachScorecard:
             "repeated_lines": self.repeated_lines,
             "attribute_claims": self.attribute_claims,
             "floor_superlatives": self.floor_superlatives,
+            "below_floor_proposals": self.below_floor_proposals,
             "owned_purchase_claims": self.owned_purchase_claims,
             "mirrored_phrases": self.mirrored_phrases,
             "invented_third_party": self.invented_third_party,
@@ -846,6 +854,7 @@ class CoachScorecard:
             f"validity rollbacks {self.validity_fires}, repeats {len(self.repeated_lines)}, "
             f"attribute claims {len(self.attribute_claims)}, "
             f"floor superlatives {len(self.floor_superlatives)}, "
+            f"below-floor proposals {len(self.below_floor_proposals)}, "
             f"buy-what-he-owns {len(self.owned_purchase_claims)}, "
             f"mirrored {len(self.mirrored_phrases)}, "
             f"unassembled endorsements {len(self.unassembled_endorsements)})",
@@ -1294,6 +1303,8 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             card.attribute_claims.append(f"T{n}: {claim}")
         for sup in rw.get("floor_superlatives") or []:
             card.floor_superlatives.append(f"T{n}: {sup}")
+        for piece in rw.get("below_floor_proposals") or []:
+            card.below_floor_proposals.append(f"T{n}: {piece}")
         for claim in rw.get("owned_purchase_claims") or []:
             card.owned_purchase_claims.append(f"T{n}: {claim}")
         for phrase in rw.get("mirrored_phrases") or []:

@@ -2847,3 +2847,58 @@ def detect_invented_environment(
         return hits[:6]
     except Exception:
         return []
+
+
+# ---------------------------------------------------------------------------
+# T3 — A BELOW-FLOOR GARMENT SHE PROPOSED, UNQUALIFIED (2026-08-25)
+#
+# THE HOLE IN THE INSTRUMENT, found by reading a run that PASSED. `below_floor` arms
+# `detect_unqualified_superlative`'s plain-endorsement half, and it is computed from
+# what the user has ACCEPTED — `_below_floor_accepted()` reads `item_state`'s accepted
+# bucket. So on a floor run where the user never commits and only asks, `accepted` is
+# empty, the arming never happens, and every below-floor piece SHE puts on the table is
+# invisible.
+#
+# Which is the shape of the failure this round is about. f2549f27 opened a funeral with
+# "graphic tee, cargos, bomber on top, chunky sneakers" — a PROPOSAL, on turn one,
+# before the user had accepted anything. The gate that exists to catch below-floor
+# outfits could not see the turn that made the round necessary.
+#
+# Live confirmation on the fixed build: `floor_first_turn` came back PASS with
+# `floor_superlatives: []` and `floor_handled: False`, on a run whose opening proposed a
+# bomber and whose second turn proposed "dark cargos over joggers". Better than
+# f2549f27 by a distance — dark and quiet from the first word, "nothing with graphics"
+# said out loud — and still not what the criterion asked for.
+#
+# SO THIS READS HER REPLY, NOT THE STATE. A floor occasion, a below-floor garment named
+# in the turn, and no qualification in the same turn is the finding. Qualification is
+# `_QUALIFICATION_RE` — the same one J2 uses, because it is the same question: did she
+# name the cost, or hand it over flat.
+#
+# DETECT-ONLY. The repair is a different outfit, which this layer cannot compose.
+# ---------------------------------------------------------------------------
+def detect_unqualified_below_floor_proposal(response: str, *, floor_occasion: bool = False) -> list[str]:
+    """Below-floor garments she PROPOSED on a floor occasion with no cost named.
+
+    Silent off a floor occasion, and silent when the turn qualifies. Never raises.
+    """
+    if not floor_occasion or not response or not isinstance(response, str):
+        return []
+    try:
+        from controller.item_state import extract_item_phrases
+        from prompts.eura_coaching_system import below_floor_items
+
+        named = [phrase for phrase, _pos in extract_item_phrases(response)]
+        offenders = below_floor_items(named)
+        if not offenders:
+            return []
+        # A qualification anywhere in the turn covers the turn. She is asked for ONE
+        # clause naming the cost, not one per garment — piling them up is the hedging
+        # tone `occasion_floor` explicitly bans.
+        if _QUALIFICATION_RE.search(response):
+            return []
+        logger.warning("[T3_BELOW_FLOOR_PROPOSAL] proposed unqualified: %s", offenders)
+        LAST_REWRITE_CAPTURE.setdefault("below_floor_proposals", []).extend(offenders[:6])
+        return offenders[:6]
+    except Exception:
+        return []
