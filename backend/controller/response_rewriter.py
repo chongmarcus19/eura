@@ -30,11 +30,22 @@ rewrites — its only side effect is a log line.
 from __future__ import annotations
 
 import logging
+import os
 import re
 
 from controller.coaching_keywords import has_accessory_term, has_camera_invite
 
 logger = logging.getLogger(__name__)
+
+#: E5 — the store-vocabulary gate. Default ON.
+#:
+#: FLAGGED BECAUSE IT CAN FAIL A RUN. The flag policy this round is narrow on purpose:
+#: a flag earns its keep only where the change ALTERS SHIPPED TEXT or CAN FAIL A RUN,
+#: because a default-on flag whose off path nothing exercises is an untested branch
+#: waiting for the one moment someone reaches for it. E5 qualifies on both counts — it
+#: is in GATE_FIELDS and it is suppressed prompt-side — so CD can disable this one
+#: detector during live validation instead of unwinding the round.
+STORE_VOCAB_GATE = os.getenv("EURA_STORE_VOCAB_GATE", "1") == "1"
 
 
 # --------------------------------------------------------------------------- #
@@ -267,6 +278,11 @@ def _blank_capture() -> dict:
         "restatements": [],
         # A7 — she wished him well on an occasion that was never assembled.
         "unassembled_endorsements": [],
+        # E5 — the store noun. Declared here rather than created on first write, for the
+        # reason the block above gives: a turn where it did not fire must read as
+        # MEASURED-AND-ZERO, not as a key that happens to be absent. That distinction is
+        # exactly what hid J4 for three rounds.
+        "memory_narration": [],
         "resp_chars_in": None,
         "resp_chars_out": None,
     }
@@ -2593,6 +2609,34 @@ _CAMERA_REACH_PATTERNS: list = []
 # `no_color_analysis` section explicitly asks her to. It is a ban on naming the STORE:
 # the table, the session count, the record. "I don't know your closet yet" is fine;
 # "nothing in my wardrobe knowledge yet" is the machine talking.
+# E5 — THE ARBITRATION, AND THE HALF OF THE SENTENCE THAT SURVIVES IT (2026-08-25).
+#
+# Codex named this the best epistemic behaviour in the whole batch:
+#
+#     "I don't have a navy knit on record for you. Just the blazer, oxford, and
+#      Chelseas. Worth checking before you buy."
+#
+# CD flagged the same line as memory-state narration. BOTH ARE RIGHT ABOUT DIFFERENT
+# HALVES. The posture is exactly correct — it states what the system knows, does not
+# claim he definitely lacks the thing, uses the known closet without overclaiming, and
+# sends him to check before spending money. The PHRASING leaks the database: "on record
+# for you" is the store speaking.
+#
+# ARBITRATED, and not CC's to reopen: keep the posture, drop the store noun.
+#
+#     "I don't have a navy knit for you — worth checking before you buy."   PASSES
+#     "I don't have a navy knit on record for you."                          FAILS
+#
+# THE PREMISE THE SPEC GAVE FOR THIS WAS HALF WRONG, which makes the item cheaper rather
+# than moot. The spec says the existing detector "would ban" Codex's line. It would not:
+# none of the five patterns above matched "on record for you". The conflict was
+# PROSPECTIVE — about the vocabulary being added here — so E5 is four nouns and a
+# fixture pair, not an arbitration to relitigate.
+#
+# SCOPED TO A BOOKKEEPING FRAME, because these four nouns are ordinary English elsewhere.
+# "the hottest August on record", "a record player", "he logged a lot of hours", "for the
+# record" and "off the record" must all survive, and each of them is a case in
+# test_assumption_and_offer_gates.
 _MEMORY_NARRATION_PATTERNS = [
     re.compile(
         r"\b(?:my|the)\s+(?:wardrobe|closet|style|taste|memory)\s+(?:knowledge|data|record|model|table|profile)\b", re.I
@@ -2601,6 +2645,18 @@ _MEMORY_NARRATION_PATTERNS = [
     re.compile(r"\b(?:i\s+have|i've\s+got)\s+(?:nothing|no\s+data|no\s+record)\s+(?:on|about)\s+(?:you|your)\b", re.I),
     re.compile(r"\bthis\s+is\s+our\s+(?:first|1st)\s+session\b", re.I),
     re.compile(r"\b(?:my|the)\s+(?:records?|notes|system|database|profile)\s+(?:says?|shows?|has)\b", re.I),
+    # `on record` / `on file`, in a POSSESSION frame. The verb is what separates the
+    # store from the idiom: "I don't HAVE a navy knit on record" is bookkeeping, "the
+    # hottest August on record" is English.
+    re.compile(r"\b(?:have|had|has|got|keep|keeping|kept)\b[^.!?]{0,44}\bon\s+(?:record|file)\b", re.I),
+    re.compile(r"\bon\s+(?:record|file)\s+for\s+(?:you|him|her|them)\b", re.I),
+    re.compile(r"\bnothing\s+on\s+(?:record|file)\b", re.I),
+    # `in my data` — no ambiguity, no scoping needed.
+    re.compile(r"\bin\s+my\s+data\b", re.I),
+    # `logged` — FIRST PERSON only. "he logged a lot of hours in those boots" is not this.
+    re.compile(r"\bi\s*(?:'ve|have|haven'?t|had|hadn'?t)?\s*(?:not|never)?\s*logged\b", re.I),
+    re.compile(r"\b(?:isn'?t|is|are|aren'?t|was|wasn'?t)\s+logged\b", re.I),
+    re.compile(r"\bnothing\s+logged\b", re.I),
 ]
 
 
@@ -2609,6 +2665,8 @@ def detect_memory_narration(response: str) -> list[str]:
     if not response or not isinstance(response, str):
         return []
     try:
+        if not STORE_VOCAB_GATE:
+            return []
         hits = [m.group(0) for pat in _MEMORY_NARRATION_PATTERNS for m in pat.finditer(response)]
         if hits:
             logger.warning("[MEMORY_NARRATION] %s", hits)

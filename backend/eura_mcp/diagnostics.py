@@ -376,6 +376,9 @@ def rewrite_snapshot() -> dict:
         "contradicted_rationale": [],
         "invented_third_party": [],
         "repeated_acks": [],
+        # E5 — the store noun. Rides the same road as the three above, and the parity
+        # test is what made adding it here non-optional rather than remembered.
+        "memory_narration": [],
     }
     try:
         from controller import response_rewriter as rw
@@ -492,6 +495,8 @@ def rewrite_snapshot() -> dict:
             "contradicted_rationale": list(cap.get("contradicted_rationale") or []),
             "invented_third_party": list(cap.get("invented_third_party") or []),
             "repeated_acks": list(cap.get("repeated_acks") or []),
+            # E5 — she named the store: "on record", "on file", "logged", "in my data".
+            "memory_narration": list(cap.get("memory_narration") or []),
         }
     except Exception:
         return default

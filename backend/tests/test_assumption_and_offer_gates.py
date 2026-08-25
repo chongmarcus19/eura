@@ -272,3 +272,81 @@ class TestMemoryNarration:
 
         for junk in (None, "", 123, []):
             assert detect_memory_narration(junk) == []
+
+    # -----------------------------------------------------------------------
+    # E5 — THE ARBITRATED PAIR (calibration round, 2026-08-25)
+    #
+    # Codex named this the best epistemic behaviour in the batch; CD flagged the same
+    # sentence as memory-state narration. Both right about different halves. The posture
+    # is correct — states what the system knows, does not claim he definitely lacks the
+    # thing, sends him to verify before spending. The phrasing leaks the database.
+    #
+    # ARBITRATED: keep the posture, drop the store noun. The two fixtures below are that
+    # ruling, and they ship in the same commit as the vocabulary that enforces it.
+    #
+    # The spec's premise was half wrong, which made the item cheaper: the pre-existing
+    # patterns did NOT match "on record for you", so nothing had to be un-decided — four
+    # nouns had to be added, scoped so ordinary English survives them.
+    # -----------------------------------------------------------------------
+
+    def test_the_epistemic_hedge_minus_the_store_noun_passes(self):
+        """The sentence the round must NOT lose."""
+        from controller.response_rewriter import detect_memory_narration
+
+        assert detect_memory_narration("I don't have a navy knit for you — worth checking before you buy.") == []
+
+    def test_the_same_sentence_with_the_store_noun_fails(self):
+        """The half that must go."""
+        from controller.response_rewriter import detect_memory_narration
+
+        assert detect_memory_narration("I don't have a navy knit on record for you.")
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "Nothing on record for you yet.",
+            "I've got that on file.",
+            "I keep your sizes on file.",
+            "Nothing in my data about a chore coat.",
+            "I haven't logged that one.",
+            "That isn't logged yet.",
+            "Nothing logged for the overcoat.",
+        ],
+    )
+    def test_every_store_noun_is_caught(self, said):
+        from controller.response_rewriter import detect_memory_narration
+
+        assert detect_memory_narration(said), said
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            # `record` and `file` are ordinary English outside a possession frame, and
+            # the verb is what separates them. Each of these was a real candidate false
+            # positive before the frame scoping went in.
+            "Hottest August on record, so go lighter.",
+            "That was the coldest winter on record.",
+            "For the record, brown works there too.",
+            "Off the record, I'd go black.",
+            "A record player in the corner, that kind of room.",
+            "He logged a lot of hours in those boots.",
+            # And the ignorance-admitting family, which this must never touch.
+            "I don't know your closet yet — walk me through what you've got.",
+            "Worth checking before you buy.",
+            "I have not seen that on you.",
+        ],
+    )
+    def test_ordinary_english_survives_the_new_vocabulary(self, said):
+        from controller.response_rewriter import detect_memory_narration
+
+        assert detect_memory_narration(said) == [], said
+
+    def test_the_flag_off_path_is_exercised(self, monkeypatch):
+        """CD board #29: five default-on flags means no test walks the off path, so
+        disabling one during live validation enters untested code. This is that walk."""
+        from controller import response_rewriter as rw
+
+        monkeypatch.setattr(rw, "STORE_VOCAB_GATE", False)
+        assert rw.detect_memory_narration("I don't have a navy knit on record for you.") == []
+        monkeypatch.setattr(rw, "STORE_VOCAB_GATE", True)
+        assert rw.detect_memory_narration("I don't have a navy knit on record for you.")

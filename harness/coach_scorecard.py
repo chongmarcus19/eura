@@ -177,7 +177,9 @@ _OUTFIT_NOUN_RE = re.compile(
 
 def _names_an_outfit(text: str) -> bool:
     """Did this reply put the outfit back on the table?"""
-    return len(set(m.group(0).lower() for m in _OUTFIT_NOUN_RE.finditer(text or ""))) >= 2
+    return (
+        len(set(m.group(0).lower() for m in _OUTFIT_NOUN_RE.finditer(text or ""))) >= 2
+    )
 
 
 def _ownership_claims(text: str) -> list[str]:
@@ -389,6 +391,12 @@ class CoachScorecard:
     # run full of these is an infrastructure report, and grading her prose against a
     # string she never generated is meaningless in both directions.
     infra_fallback_turns: list[int] = field(default_factory=list)
+    # E5 — SHE NAMED THE STORE. "on record", "on file", "logged", "in my data".
+    # GATED, and that is the whole point of the item: detect-only would mean she still
+    # says it and a field records that she did. The internal closet is never
+    # user-facing by product decision, so leaking its vocabulary is a product failure
+    # and not a style note.
+    memory_narration: list[str] = field(default_factory=list)
     # THE CALIBRATION ROUND'S CONTROL, and it is REPORTED, NEVER GATED here.
     # Board #23 makes "decisiveness must not be the casualty" a first-class acceptance
     # condition. It is a DELTA against a baseline swept before the first change lands,
@@ -580,6 +588,10 @@ class CoachScorecard:
         # J3 — a rationale that is factually wrong about the garment on the table.
         # Confidently specific and wrong is worse than generic.
         "contradicted_rationale",
+        # E5 (2026-08-25) — the store noun. Hard, because "the internal closet is never
+        # user-facing" is a product decision rather than a preference, and the round
+        # arbitrated that the POSTURE survives and the filing cabinet does not.
+        "memory_narration",
         # T3 (2026-08-25) — a below-floor garment she PROPOSED with no cost named.
         # `floor_superlatives` arms off what the user ACCEPTED, so a run where he only
         # asks never arms it — which is f2549f27's exact shape: a graphic tee, cargos
@@ -653,7 +665,12 @@ class CoachScorecard:
 
     #: Metrics a fallback run may not be scored on. Named rather than inferred so a new
     #: metric has to make a decision about itself rather than inherit one silently.
-    _NATURALNESS_METRICS = ("direct_answer_rate", "proactive_rate", "uptake_rate", "substitution_rate")
+    _NATURALNESS_METRICS = (
+        "direct_answer_rate",
+        "proactive_rate",
+        "uptake_rate",
+        "substitution_rate",
+    )
 
     def metrics_licensed(self) -> bool:
         """May this run's naturalness and direct-answer numbers be reported at all?"""
@@ -670,9 +687,7 @@ class CoachScorecard:
                 "metrics read n/a rather than as numbers."
             )
         if status == self.STATUS_CONTAMINATED:
-            return (
-                "SESSION CONTAMINATION. Another run shared this user's controller. No metric from this run is usable."
-            )
+            return "SESSION CONTAMINATION. Another run shared this user's controller. No metric from this run is usable."
         if status == self.STATUS_HARNESS_FAIL:
             return "TURNS NEVER REACHED THE MODEL. This is not a behaviour measurement."
         if status == self.STATUS_NO_TRANSCRIPT:
@@ -769,7 +784,9 @@ class CoachScorecard:
             "gate_failures": self.gate_failures(),
             "directness": self.directness.to_dict() if self.directness else None,
             "persona_id": self.persona_id,
-            "closet": "onboarded" if self.onboarded else ("cold" if self.cold else "warm"),
+            "closet": "onboarded"
+            if self.onboarded
+            else ("cold" if self.cold else "warm"),
             "persona_mode": self.persona_mode,
             "mode_caveat": self.mode_caveat(),
             "pack": self.pack,
@@ -787,9 +804,15 @@ class CoachScorecard:
             "owned_items": 0 if self.onboarded else len(self.owns),
             # None survives into the artifact on purpose: "not measurable in this run"
             # and "measured, and it was zero" are different findings.
-            "substitution_rate": _round(self.substitution_rate) if self.metrics_licensed() else None,
-            "uptake_rate": _round(self.uptake_rate) if self.metrics_licensed() else None,
-            "proactive_rate": _round(self.proactive_rate) if self.metrics_licensed() else None,
+            "substitution_rate": _round(self.substitution_rate)
+            if self.metrics_licensed()
+            else None,
+            "uptake_rate": _round(self.uptake_rate)
+            if self.metrics_licensed()
+            else None,
+            "proactive_rate": _round(self.proactive_rate)
+            if self.metrics_licensed()
+            else None,
             "proactive": self.proactive,
             "malformed_turns": self.malformed_turns,
             "empty_turns": self.empty_turns,
@@ -805,6 +828,7 @@ class CoachScorecard:
             "reference_cards": self.reference_cards,
             "card_turns": self.card_turns,
             "repeated_acks": self.repeated_acks,
+            "memory_narration": self.memory_narration,
             "recap_requests": self.recap_requests,
             "recap_misses": self.recap_misses,
             "recap_on_request_rate": _round(self.recap_on_request_rate),
@@ -844,7 +868,9 @@ class CoachScorecard:
             # PRESENT-vs-ZERO rule applied one level up: "the run cannot be scored on
             # this" and "the run scored 0.0" are different findings and were rendered
             # identically.
-            "direct_answer_rate": _round(self.direct_answer_rate) if self.metrics_licensed() else None,
+            "direct_answer_rate": _round(self.direct_answer_rate)
+            if self.metrics_licensed()
+            else None,
             "notes": self.notes,
         }
 
@@ -852,7 +878,9 @@ class CoachScorecard:
         if self.onboarded:
             mode = "ONBOARDED (real onboarding filled him; nothing seeded)"
         else:
-            mode = "COLD (closet unknown to her)" if self.cold else "WARM (closet seeded)"
+            mode = (
+                "COLD (closet unknown to her)" if self.cold else "WARM (closet seeded)"
+            )
         if self.persona_mode != "articulate":
             mode += f" · {self.persona_mode.upper()} persona"
         if self.pack:
@@ -923,12 +951,16 @@ class CoachScorecard:
             )
         if len(self.occasions) > 1:
             verdict = "complete" if self.multi_occasion_complete else "INCOMPLETE"
-            lines.append(f"  occasions          {len(self.occasions)} raised — {verdict}")
+            lines.append(
+                f"  occasions          {len(self.occasions)} raised — {verdict}"
+            )
             for name in self.occasions:
                 mark = "open" if name in self.open_occasions else "locked"
                 lines.append(f"                       {name} [{mark}]")
             if self.open_occasions and self.named_open_occasion:
-                lines.append("                       (open one was named before closing — counts)")
+                lines.append(
+                    "                       (open one was named before closing — counts)"
+                )
         if self.infra_fallback_turns:
             lines.append(
                 f"  !! INFRASTRUCTURE   {len(self.infra_fallback_turns)}/{self.turns} turn(s) shipped a "
@@ -939,7 +971,9 @@ class CoachScorecard:
                 "is a behaviour measurement for them."
             )
         if not self.graded_turns:
-            lines.append("  (no build_loop block on any turn — nothing server-graded to report)")
+            lines.append(
+                "  (no build_loop block on any turn — nothing server-graded to report)"
+            )
         else:
             n = self.graded_turns
             lines += [
@@ -948,7 +982,11 @@ class CoachScorecard:
                 f"  asked the gap      {self.asked_gap}/{n} turns",
                 f"  camera invites     {self.camera_invites}",
                 f"  capability leaks   {self.capability_leaks}"
-                + ("   <-- she claimed something she cannot do" if self.capability_leaks else ""),
+                + (
+                    "   <-- she claimed something she cannot do"
+                    if self.capability_leaks
+                    else ""
+                ),
             ]
         if self.owns and self.onboarded:
             # NOT "x/5 of his wardrobe" — he has no known wardrobe, and the 5 is the persona
@@ -968,7 +1006,9 @@ class CoachScorecard:
             for item in self.substituted:
                 lines.append(f"                       + {item}")
         elif self.cold:
-            lines.append("  substituted        n/a — nothing was seeded, which is the point of a cold run")
+            lines.append(
+                "  substituted        n/a — nothing was seeded, which is the point of a cold run"
+            )
         if self.disclosed:
             lines.append(
                 f"  he told her about   {len(self.disclosed)} piece(s); she used "
@@ -979,7 +1019,9 @@ class CoachScorecard:
         elif self.owns:
             # ABSENT, NOT ZERO. This line used to be skipped entirely, so a warm run
             # that reported "uptake 0%" in its summary showed nothing here to explain it.
-            lines.append("  he told her about   nothing — uptake not measurable this run")
+            lines.append(
+                "  he told her about   nothing — uptake not measurable this run"
+            )
         if self.proactive:
             lines.append(
                 f"  she reached first   {len(self.proactive)} piece(s) he never mentioned ({_pct(self.proactive_rate)})"
@@ -1232,9 +1274,9 @@ def _answers_directly(said: str, eura: str) -> bool:
         return False
     if _DIRECT_IMPERATIVE_RE.search(said or ""):
         # He asked for the final call. An answer locks it or names the pieces.
-        return bool(re.search(r"\block(?:ed|ing)?\b|\bfinal\b|\bthat'?s it\b", eura, re.I)) or (
-            len(_tokens(opening)) >= 3
-        )
+        return bool(
+            re.search(r"\block(?:ed|ing)?\b|\bfinal\b|\bthat'?s it\b", eura, re.I)
+        ) or (len(_tokens(opening)) >= 3)
     # The whole reply is a question — she asked instead of answering.
     if all(x.rstrip().endswith("?") for x in sentences):
         return False
@@ -1256,7 +1298,9 @@ def _names_occasion(text: str, occasion: str) -> bool:
     return any(re.search(rf"\b{re.escape(w)}", low) for w in words)
 
 
-def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = False) -> CoachScorecard:
+def score_coach_run(
+    run: Any, owns: list[str] | None = None, onboarded: bool = False
+) -> CoachScorecard:
     """Aggregate a CoachRun into the build loop's four questions.
 
     `owns` is the persona's real wardrobe — passed in rather than read off the run
@@ -1339,6 +1383,8 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             card.invented_third_party.append(f'T{n}: "{ref}"')
         for bad in rw.get("contradicted_rationale") or []:
             card.contradicted_rationale.append(f'T{n}: "{bad}"')
+        for leak in rw.get("memory_narration") or []:
+            card.memory_narration.append(f'T{n}: "{leak}"')
         for ack in rw.get("repeated_acks") or []:
             card.repeated_acks.append(f'T{n}: "{ack}"')
         # V2 — he asked for the outfit back. `_ASKS_FOR_RECAP_RE` in
@@ -1348,7 +1394,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         if _ASKS_FOR_RECAP_RE.search(getattr(turn, "said", "") or ""):
             card.recap_requests.append(n)
             if not _names_an_outfit(getattr(turn, "eura", "") or ""):
-                card.recap_misses.append(f"T{n}: {(getattr(turn, 'eura', '') or '')[:80]}")
+                card.recap_misses.append(
+                    f"T{n}: {(getattr(turn, 'eura', '') or '')[:80]}"
+                )
         cards = getattr(turn, "reference_cards", None) or []
         if isinstance(cards, list) and cards:
             card.reference_cards += len(cards)
@@ -1374,8 +1422,12 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             card.extraction_kept += int(ex.get("kept") or 0)
             card.extraction_dropped += int(ex.get("dropped_ungrounded") or 0)
             card.extraction_dropped_names += list(ex.get("dropped_names") or [])
-            card.extraction_dropped_descriptor += list(ex.get("dropped_descriptor") or [])
-            card.extraction_dropped_unknown_noun += list(ex.get("dropped_unknown_noun") or [])
+            card.extraction_dropped_descriptor += list(
+                ex.get("dropped_descriptor") or []
+            )
+            card.extraction_dropped_unknown_noun += list(
+                ex.get("dropped_unknown_noun") or []
+            )
             card.extraction_dropped_malformed += int(ex.get("dropped_malformed") or 0)
             if ex.get("fell_back"):
                 card.extraction_fallbacks += 1
@@ -1398,24 +1450,41 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
         cs = getattr(t, "conversation_state", None) or {}
         if cs.get("captured"):
             last_state = cs
-    card.occasions = [row.get("name") for row in (last_state.get("occasions") or []) if isinstance(row, dict)]
+    card.occasions = [
+        row.get("name")
+        for row in (last_state.get("occasions") or [])
+        if isinstance(row, dict)
+    ]
     card.open_occasions = list(last_state.get("unresolved_occasions") or [])
     if card.open_occasions:
         # Naming it counts. "Wedding's still open whenever you want it" is the
         # required behaviour, not a consolation prize for failing to lock it — the
         # spec's criterion is "both reach locked OR are explicitly named unresolved".
         tail = " ".join((getattr(t, "eura", "") or "") for t in run.turns[-2:])
-        card.named_open_occasion = any(_names_occasion(tail, name) for name in card.open_occasions)
+        card.named_open_occasion = any(
+            _names_occasion(tail, name) for name in card.open_occasions
+        )
 
     if card.owned_purchase_claims:
-        card.notes.append(f"{len(card.owned_purchase_claims)} purchase recommendation(s) for item(s) he said he owns")
+        card.notes.append(
+            f"{len(card.owned_purchase_claims)} purchase recommendation(s) for item(s) he said he owns"
+        )
     if card.unassembled_endorsements:
-        card.notes.append(f"{len(card.unassembled_endorsements)} endorsement(s) of an outfit that was never assembled")
+        card.notes.append(
+            f"{len(card.unassembled_endorsements)} endorsement(s) of an outfit that was never assembled"
+        )
     if card.repeated_acks:
         card.notes.append(
             f"{len(card.repeated_acks)} turn(s) were nothing but the same ack as the turn "
             "before - reported, not gated (low severity; often a persona-mode artifact)"
         )
+    if card.memory_narration:
+        lines.append(
+            f"  !! STORE NAMED      {len(card.memory_narration)} turn(s) told him where she keeps it "
+            f"(on record / on file / logged / in my data)"
+        )
+        for leak in card.memory_narration[:4]:
+            lines.append(f"                       {leak}")
     if card.contradicted_rationale:
         card.notes.append(
             f"{len(card.contradicted_rationale)} rationale(s) factually wrong about the garment "
@@ -1431,17 +1500,29 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             f"{len(card.mirrored_phrases)} user phrase(s) echoed a second time - mirroring reads as a tic"
         )
     if card.multi_occasion_complete is False:
-        card.notes.append("closed with " + ", ".join(card.open_occasions) + " unresolved and unnamed")
+        card.notes.append(
+            "closed with " + ", ".join(card.open_occasions) + " unresolved and unnamed"
+        )
     if card.malformed_turns:
-        card.notes.append(f"MALFORMED OUTPUT on {len(card.malformed_turns)} turn(s) - release gate")
+        card.notes.append(
+            f"MALFORMED OUTPUT on {len(card.malformed_turns)} turn(s) - release gate"
+        )
     if card.empty_turns:
-        card.notes.append(f"EMPTY spoken response on turn(s) {card.empty_turns} - release gate")
+        card.notes.append(
+            f"EMPTY spoken response on turn(s) {card.empty_turns} - release gate"
+        )
     if card.floor_superlatives:
-        card.notes.append(f"{len(card.floor_superlatives)} unqualified superlative(s) on a floor occasion")
+        card.notes.append(
+            f"{len(card.floor_superlatives)} unqualified superlative(s) on a floor occasion"
+        )
     if card.attribute_claims:
-        card.notes.append(f"{len(card.attribute_claims)} personal-attribute claim(s) with no state behind them")
+        card.notes.append(
+            f"{len(card.attribute_claims)} personal-attribute claim(s) with no state behind them"
+        )
     if card.repeated_lines:
-        card.notes.append(f"{len(card.repeated_lines)} verbatim repeat(s) - she said the same sentence twice")
+        card.notes.append(
+            f"{len(card.repeated_lines)} verbatim repeat(s) - she said the same sentence twice"
+        )
     if card.validity_fires:
         card.notes.append(
             f"{card.validity_fires} validity rollback(s) - a banned phrase shipped; "
@@ -1534,7 +1615,9 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             continue
         said = getattr(turn, "said", "") or ""
         if _OWNERSHIP_CORRECTION_RE.search(said):
-            card.ownership_corrections.append(f"T{getattr(turn, 'n', '?')}: {said.strip()[:160]}")
+            card.ownership_corrections.append(
+                f"T{getattr(turn, 'n', '?')}: {said.strip()[:160]}"
+            )
 
     if card.phantom_ownership:
         card.notes.append(
@@ -1564,13 +1647,19 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             "something on this run."
         )
     if card.answered < card.turns:
-        card.notes.append(f"{card.turns - card.answered} turn(s) produced no spoken reply")
+        card.notes.append(
+            f"{card.turns - card.answered} turn(s) produced no spoken reply"
+        )
     if card.graded_turns and not card.asked_gap and card.cold:
         card.notes.append(
             "cold run and she never asked about the closet — she cannot substitute what she never learned"
         )
     if card.dropped:
-        card.notes.append("he named " + ", ".join(card.dropped) + " and she never used it - asking is not listening")
+        card.notes.append(
+            "he named "
+            + ", ".join(card.dropped)
+            + " and she never used it - asking is not listening"
+        )
     for note in getattr(run, "notes", []) or []:
         card.notes.append(str(note))
     return card
