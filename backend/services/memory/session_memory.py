@@ -112,7 +112,37 @@ def _sync_load_tier1(user_id: str, db) -> dict:
         #
         # So ask the catalog first. One cheap query, no exception, no aborted transaction,
         # and the degraded path is chosen deliberately instead of discovered by failure.
-        _predication_cols = ""
+        # TWO LITERAL QUERIES, NOT AN INTERPOLATED ONE. CLAUDE.md's rule is absolute —
+        # never an f-string in SQL — and while the interpolated value here would have
+        # been a constant I chose rather than anything user-supplied, a rule with an
+        # incident behind it does not want a judgement call at each call site.
+        _WARDROBE_SELECT_WITH_PREDICATION = """
+            SELECT
+                COALESCE(
+                    NULLIF(TRIM(name), ''),
+                    NULLIF(TRIM(category || ' ' || COALESCE(color, '')), ''),
+                    'unknown item'
+                ) AS text,
+                source, confidence, last_referenced_at, brand,
+                fit_concern, condition_issue, wants_replacement, wants_variant, general_dislike
+            FROM closet_items
+            WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
+            ORDER BY source, last_referenced_at DESC NULLS LAST
+            LIMIT 200
+        """
+        _WARDROBE_SELECT_BASE = """
+            SELECT
+                COALESCE(
+                    NULLIF(TRIM(name), ''),
+                    NULLIF(TRIM(category || ' ' || COALESCE(color, '')), ''),
+                    'unknown item'
+                ) AS text,
+                source, confidence, last_referenced_at, brand
+            FROM closet_items
+            WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
+            ORDER BY source, last_referenced_at DESC NULLS LAST
+            LIMIT 200
+        """
         try:
             cursor.execute(
                 """
@@ -120,27 +150,11 @@ def _sync_load_tier1(user_id: str, db) -> dict:
                 WHERE table_name = 'closet_items' AND column_name = 'fit_concern'
                 """
             )
-            if cursor.fetchone():
-                _predication_cols = ", fit_concern, condition_issue, wants_replacement, wants_variant, general_dislike"
+            _query = _WARDROBE_SELECT_WITH_PREDICATION if cursor.fetchone() else _WARDROBE_SELECT_BASE
         except Exception:
-            _predication_cols = ""
+            _query = _WARDROBE_SELECT_BASE
         try:
-            cursor.execute(
-                f"""
-                SELECT
-                    COALESCE(
-                        NULLIF(TRIM(name), ''),
-                        NULLIF(TRIM(category || ' ' || COALESCE(color, '')), ''),
-                        'unknown item'
-                    ) AS text,
-                    source, confidence, last_referenced_at, brand{_predication_cols}
-                FROM closet_items
-                WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
-                ORDER BY source, last_referenced_at DESC NULLS LAST
-                LIMIT 200
-                """,  # noqa: S608 - _predication_cols is a literal chosen above, never user input
-                (user_id,),
-            )
+            cursor.execute(_query, (user_id,))
             wardrobe = cursor.fetchall()
         except Exception:
             # closet_items may lack the D1 source/confidence columns on an unmigrated DB.

@@ -41,7 +41,9 @@ def main(argv: list[str]) -> int:
 
     print()
     gates = [r[2] for r in rows]
-    print(f"{len(rows)} run(s): {gates.count('PASS')} PASS, {gates.count('FAIL')} FAIL, {gates.count('UNVERIFIED')} UNVERIFIED")
+    print(
+        f"{len(rows)} run(s): {gates.count('PASS')} PASS, {gates.count('FAIL')} FAIL, {gates.count('UNVERIFIED')} UNVERIFIED"
+    )
     unlicensed = [r[0] for r in rows if r[3] not in ("valid completion", "product-gate failure")]
     if unlicensed:
         print(f"naturalness metrics NOT licensed for: {', '.join(sorted(set(unlicensed)))}")

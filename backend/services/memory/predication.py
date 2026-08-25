@@ -52,6 +52,9 @@ _FLAG_AXES = ("wants_replacement", "general_dislike")
 #: the whole session-end sweep rather than one row.
 _LIMITS = {"fit_concern": 32, "condition_issue": 32, "wants_variant": 64}
 
+#: The only columns this writer may ever name. See the note at the UPDATE.
+_WRITABLE_COLUMNS = frozenset(_TEXT_AXES) | frozenset(_FLAG_AXES)
+
 
 def predications_to_write(states: dict) -> dict[str, dict]:
     """{garment name: {column: value}} for every row this session learned something about.
@@ -102,11 +105,20 @@ def apply_predications(db, user_id: str, states: dict) -> dict:
                     # no garment under it is dropped and counted.
                     skipped += 1
                     continue
-                assignments = ", ".join(f"{col} = %s" for col in fields)
-                params = list(fields.values())
+                # COLUMN NAMES FROM A FIXED ALLOW-LIST, ASSERTED RATHER THAN ASSUMED.
+                # CLAUDE.md forbids f-strings in SQL outright. The names here come from
+                # `_TEXT_AXES` / `_FLAG_AXES` — module constants, never user input — but
+                # "it happens to be safe" is the argument every injection post-mortem
+                # starts with, so the set is checked at the call site and a stray key is
+                # dropped rather than interpolated. Values stay parameterised.
+                safe = {col: val for col, val in fields.items() if col in _WRITABLE_COLUMNS}
+                if not safe:
+                    continue
+                assignments = ", ".join(f"{col} = %s" for col in safe)
+                params = list(safe.values())
                 for item_id in item_ids:
                     cursor.execute(
-                        f"UPDATE closet_items SET {assignments} WHERE item_id = %s",  # noqa: S608
+                        f"UPDATE closet_items SET {assignments} WHERE item_id = %s",
                         (*params, item_id),
                     )
                     written += 1

@@ -1078,7 +1078,6 @@ _Q_SCAFFOLD = frozenset(
         "set",
         "done",
         "everything",
-        "good",
         "ready",
     }
 )

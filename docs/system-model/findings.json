@@ -3,6 +3,31 @@
     {
       "class": "derived-static",
       "severity": "write-only",
+      "title": "closet_items.brand is written and never read",
+      "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in api + other + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/item_state.py:1688, controller/response_formatter.py:619, methods/generation/inspo.py:179 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "evidence": [
+        "eura_mcp/profiles.py:314",
+        "scripts/seed_test_data.py:444",
+        "services/storage/closet_db.py:1457",
+        "services/sysmodel/collect_driven.py:853",
+        "possible arg-read: controller/item_state.py:1688",
+        "possible arg-read: controller/response_formatter.py:619",
+        "possible arg-read: methods/generation/inspo.py:179"
+      ],
+      "subject": "closet_items.brand",
+      "candidate_only": true,
+      "possible_arg_reads": [
+        "controller/item_state.py:1688",
+        "controller/response_formatter.py:619",
+        "methods/generation/inspo.py:179",
+        "prompts/fashion_reasoning.py:160",
+        "prompts/fashion_reasoning.py:190",
+        "services/fashion/brand_edge_intake.py:81"
+      ]
+    },
+    {
+      "class": "derived-static",
+      "severity": "write-only",
       "title": "distilled_sessions.decisions_made is written and never read",
       "detail": "Written by memory; no production reader anywhere. It IS pulled into scope by a SELECT * in memory + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/mira_controller.py:2921. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
@@ -842,7 +867,7 @@
       "title": "1 tables are queried by production code but no deploy creates them",
       "detail": "Comparing the tables production SQL reads against the schema a clean deploy actually builds (schema.sql + the migrations api/main.py runs + tables created inline by application code). Each of these would raise 'relation does not exist' the moment its code path executed on a fresh database. Some sit behind dormant feature gates, which is why nobody has noticed \u2014 dormant is not the same as safe.",
       "evidence": [
-        "information_schema \u2014 services/memory/session_memory.py:117"
+        "information_schema \u2014 services/memory/session_memory.py:147"
       ],
       "subject": "schema"
     }
