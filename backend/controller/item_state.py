@@ -696,6 +696,51 @@ _DURABLE_SCOPE_RE = re.compile(
     re.I,
 )
 
+#: An utterance that OPENS as a question. English marks this at the front, and voice
+#: users do not punctuate — so a clause starting "what would i need to buy" is a
+#: question whatever it ends with.
+#:
+#: Anchored at the start and nowhere else. "the jeans, what about them" is a question;
+#: "i don't own a stone knit, so what" is not the shape this is for, and a
+#: search-anywhere version would silence real ownership statements that merely contain
+#: an interrogative word.
+_INTERROGATIVE_LEAD_RE = re.compile(
+    r"^\W*(?:what|which|how|where|when|why|who|do|does|did|can|could|should|would|is|are|any)\b",
+    re.I,
+)
+
+#: SHOPPING FRAMES ARE NOT DENIALS, and bundling them was the second half of the same
+#: defect. `_NOT_OWN_CUE_RE` carries "i'd need to buy" alongside "i don't own", on the
+#: reasoning that both state absence — true when the speaker names the garment, and
+#: false when the frame is a QUESTION resolved against what SHE just proposed:
+#:
+#:     EURA: navy blazer, grey trousers, brown loafers  (proposed, and he owns them)
+#:     USER: what would i need to buy to round that out
+#:     ->    all three marked not_owned, via the bare-cue referent path
+#:
+#: He asked what to buy. He said nothing about owning anything. So a bare cue whose only
+#: source is a shopping frame may not write ownership onto rows SHE put on the table —
+#: the same asymmetry the bare REJECT already has, and for the same reason: the false
+#: direction is durable and nothing later undoes it.
+#:
+#: A genuine denial resolved against her proposal still lands. "I don't own any of that"
+#: is a claim about his closet and is not in this set.
+#: The half of `_NOT_OWN_CUE_RE` that IS a claim about his closet. Named so a shopping
+#: frame and a denial in the same clause ("i don't own a belt, i'd need to buy one")
+#: resolves as the denial it is.
+_DENIAL_CUE_RE = re.compile(
+    r"\b(?:i\s+don'?t\s+(?:own|have)|i\s+do\s+not\s+(?:own|have)|don'?t\s+own"
+    r"|i\s+haven'?t\s+got|no\s+(?:longer|more)\s+(?:own|have)|nothing\s+like\s+that)\b",
+    re.I,
+)
+
+_SHOPPING_FRAME_RE = re.compile(
+    r"\b(?:i'?d\s+need\s+to\s+(?:buy|get|pick\s+up)"
+    r"|i\s+need\s+to\s+(?:buy|get|pick\s+up)"
+    r"|i\s+would\s+need\s+to\s+(?:buy|get))\b",
+    re.I,
+)
+
 #: A clause whose only garment reference is a pronoun. Resolves to the most recent
 #: item named in the same turn, then to whatever Eura proposed last turn.
 _PRONOUN_RE = re.compile(r"\b(?:them|those|these|it|that|this|the\s+lot|all\s+of\s+it)\b", re.I)
@@ -1344,7 +1389,14 @@ def _cues(clause: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]], li
     # LLM extractor (the primary path) reads correctly anyway.
     stance: list[tuple[int, str]] = []
     fit: list[tuple[int, str]] = []
-    if clause.rstrip().endswith("?"):
+    # A QUESTION IS NOT ALWAYS PUNCTUATED. The trailing "?" was the whole test, and the
+    # live `own_then_buy` run is what it costs: "what would i need to buy to round that
+    # out" carries no question mark, so the guard did not fire, `i need to buy` matched
+    # as a NOT-OWN cue, and every garment he had listed as OWNED one turn earlier came
+    # back `lacks`. That is edd169b0 and f2549f27 exactly — the defect this round is
+    # named after — surviving the round because the fixture that would have caught it
+    # had punctuation and the user did not.
+    if clause.rstrip().endswith("?") or _INTERROGATIVE_LEAD_RE.match(clause.strip()):
         return [], stance, fit
 
     # T1 — the fit pass runs FIRST and masks what it claims, so the stance scan below
@@ -1771,8 +1823,10 @@ def observe_user_turn(
             continue
         if not _PRONOUN_RE.search(clause) and not _is_bare_verdict(clause):
             continue
+        #: See `_SHOPPING_FRAME_RE`. A shopping question is not a claim about his closet.
+        _shopping_only = bool(_SHOPPING_FRAME_RE.search(clause)) and not _DENIAL_CUE_RE.search(clause)
         for st in referents:
-            if own_cues:
+            if own_cues and not _shopping_only:
                 st.ownership = own_cues[0][1]
             if stance_cues:
                 st.stance = stance_cues[0][1]

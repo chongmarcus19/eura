@@ -31,10 +31,12 @@ from controller.item_state import (
     RAISED_BY_CLOSET,
     REJECTED,
     UNKNOWN,
+    ItemState,
     observe_user_turn,
     seed_from_wardrobe,
     state_summary,
 )
+from controller.item_state import _phrase_key as _key
 
 
 def _regex(*turns):
@@ -74,6 +76,54 @@ class TestPurchaseLanguageCannotChangeOwnership:
         by = _regex("i've got a navy blazer and grey trousers", "so what do i need to buy")
         assert by["navy blazer"].ownership == OWNED
         assert by["grey trousers"].ownership == OWNED
+
+    def test_the_unpunctuated_buy_question_against_her_proposal(self):
+        """THE LIVE `own_then_buy` RUN, and the reason this round's exit criterion is a
+        live fixture rather than a suite.
+
+            EURA: navy blazer, grey trousers, brown loafers   (he owns all three)
+            USER: what would i need to buy to round that out
+            ->    all three `lacks`
+
+        Two mechanisms in one sentence. The `?`-guard in `_cues` tested for a TRAILING
+        question mark and voice users do not punctuate, so `i need to buy` matched as a
+        not-own cue. Then the bare-cue path resolved it against `eura_proposed_last_turn`
+        via the pronoun in "that". Every unit test in this class passed while this was
+        live, because the fixture that would have caught it had punctuation.
+        """
+        states: dict = {}
+        for name in ("navy blazer", "grey trousers", "brown loafers"):
+            row = ItemState(name=name, key=_key(name), ownership=OWNED, raised_by="user")
+            states[row.key] = row
+        observe_user_turn(
+            states,
+            "what would i need to buy to round that out",
+            turn=2,
+            eura_proposed=list(states),
+        )
+        assert all(st.ownership == OWNED for st in states.values()), {st.name: st.ownership for st in states.values()}
+
+    def test_a_genuine_denial_against_her_proposal_still_lands(self):
+        """The half that must not be lost. "I don't own any of that" IS a claim about
+        his closet, and a fix that silenced it would trade one inversion for another."""
+        states: dict = {}
+        for name in ("navy blazer", "grey trousers"):
+            row = ItemState(name=name, key=_key(name), ownership=OWNED, raised_by="user")
+            states[row.key] = row
+        observe_user_turn(states, "i don't own any of that", turn=2, eura_proposed=list(states))
+        assert all(st.ownership == NOT_OWNED for st in states.values())
+
+    def test_a_denial_and_a_shopping_frame_in_one_clause_resolves_as_the_denial(self):
+        """ "i don't own a belt, i'd need to buy one" — the belt is missing and her three
+        proposals are not."""
+        states: dict = {}
+        for name in ("navy blazer", "grey trousers"):
+            row = ItemState(name=name, key=_key(name), ownership=OWNED, raised_by="user")
+            states[row.key] = row
+        observe_user_turn(states, "i don't own a belt, i'd need to buy one", turn=2, eura_proposed=list(states))
+        by = {st.name: st for st in states.values()}
+        assert by["navy blazer"].ownership == OWNED
+        assert by["belt"].ownership == NOT_OWNED
 
     def test_the_model_path_holds_the_same_line(self):
         states: dict = {}
