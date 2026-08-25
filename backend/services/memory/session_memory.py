@@ -43,6 +43,18 @@ def _shape_wardrobe(rows) -> list[dict]:
                 # already govern how assertively she names an item; brand is data she was
                 # already storing and could not see, not a new rule. NULL/blank stays absent.
                 "brand": (row.get("brand") or "").strip() or None,
+                # T1 — CARRIED, NOT DROPPED. `seed_from_wardrobe` folds these straight
+                # back onto the ItemState rows, so a session opens knowing the overshirt
+                # is boxy on him. Without this the axes are written at session end and
+                # never read again, which is a database column pretending to be memory.
+                #
+                # `.get` throughout because the row shape depends on which migration the
+                # database is on — see the fallback query above.
+                "fit_concern": row.get("fit_concern") or None,
+                "condition_issue": row.get("condition_issue") or None,
+                "wants_replacement": bool(row.get("wants_replacement")),
+                "wants_variant": row.get("wants_variant") or None,
+                "general_dislike": bool(row.get("general_dislike")),
             }
         )
     return shaped
@@ -91,7 +103,11 @@ def _sync_load_tier1(user_id: str, db) -> dict:
                         NULLIF(TRIM(category || ' ' || COALESCE(color, '')), ''),
                         'unknown item'
                     ) AS text,
-                    source, confidence, last_referenced_at, brand
+                    source, confidence, last_referenced_at, brand,
+                    -- T1 (mig 062) — the durable predication axes. A fact about the
+                    -- GARMENT survives the session; a fact about THIS OCCASION does
+                    -- not, which is why `stance` is deliberately absent here.
+                    fit_concern, condition_issue, wants_replacement, wants_variant, general_dislike
                 FROM closet_items
                 WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
                 ORDER BY source, last_referenced_at DESC NULLS LAST
@@ -102,7 +118,31 @@ def _sync_load_tier1(user_id: str, db) -> dict:
             wardrobe = cursor.fetchall()
         except Exception:
             # closet_items may lack the D1 source/confidence columns on an unmigrated DB.
-            pass
+            # T1 — and now the 062 predication columns too. Same tolerance for the same
+            # reason: a coaching session on a database one migration behind should coach,
+            # not 500. The retry drops only the new columns, so a DB with D1 but without
+            # 062 keeps the wardrobe it always had rather than losing it entirely — which
+            # is what a single all-or-nothing query would have done to it.
+            try:
+                cursor.execute(
+                    """
+                    SELECT
+                        COALESCE(
+                            NULLIF(TRIM(name), ''),
+                            NULLIF(TRIM(category || ' ' || COALESCE(color, '')), ''),
+                            'unknown item'
+                        ) AS text,
+                        source, confidence, last_referenced_at, brand
+                    FROM closet_items
+                    WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
+                    ORDER BY source, last_referenced_at DESC NULLS LAST
+                    LIMIT 200
+                    """,
+                    (user_id,),
+                )
+                wardrobe = cursor.fetchall()
+            except Exception:
+                pass
 
     # Tolerant to pre-migration schema: users rows may lack style_dna/
     # gender_preference columns until migration 030 runs. Use .get() for

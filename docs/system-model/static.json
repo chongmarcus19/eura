@@ -1,8 +1,8 @@
 {
   "counts": {
     "tables": 34,
-    "columns": 362,
-    "files_parsed": 818
+    "columns": 367,
+    "files_parsed": 832
   },
   "schema": {
     "users": {
@@ -39,11 +39,14 @@
         "brand",
         "category",
         "color",
+        "condition_issue",
         "confidence",
         "created_at",
         "display_image_data",
         "display_image_url",
+        "fit_concern",
         "formality",
+        "general_dislike",
         "image_data",
         "image_embedding",
         "image_url",
@@ -72,6 +75,8 @@
         "text_embedding",
         "updated_at",
         "user_id",
+        "wants_replacement",
+        "wants_variant",
         "wear_count"
       ],
       "defined_in": "services/storage/schema.sql"
@@ -584,13 +589,13 @@
       ],
       "writers": [
         "api/models.py:509",
-        "eura_mcp/profiles.py:353"
+        "eura_mcp/profiles.py:381"
       ],
       "readers": [
         "api/models.py:474",
         "api/models.py:486",
-        "services/closet/profile.py:480",
-        "services/memory/session_memory.py:119",
+        "services/closet/profile.py:504",
+        "services/memory/session_memory.py:159",
         "services/outfit_candidates/preferences.py:92",
         "services/outfit_candidates/preferences.py:95"
       ],
@@ -826,7 +831,6 @@
         "api"
       ],
       "read_by": [
-        "mart",
         "memory"
       ],
       "star_only_in": [
@@ -837,8 +841,7 @@
         "api/models.py:699"
       ],
       "readers": [
-        "services/closet/profile.py:412",
-        "services/memory/session_memory.py:128"
+        "services/memory/session_memory.py:168"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -906,7 +909,7 @@
         "scripts/user_journey_harness.py:141",
         "services/memory/distillation_service.py:308",
         "services/memory/distillation_service.py:315",
-        "services/memory/session_memory.py:127",
+        "services/memory/session_memory.py:167",
         "services/onboarding/voice/finalize.py:354",
         "services/onboarding/voice/finalize.py:356",
         "services/visual_qa_service.py:165",
@@ -997,7 +1000,7 @@
         "api/models.py:72",
         "api/models.py:199",
         "eura_mcp/profiles.py:214",
-        "scripts/onboarding_drive.py:324",
+        "scripts/onboarding_drive.py:345",
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/seed_test_data.py:89",
         "scripts/user_journey_harness.py:83",
@@ -1181,7 +1184,7 @@
         "api/models.py:160",
         "api/models.py:199",
         "api/models.py:281",
-        "services/memory/session_memory.py:113"
+        "services/memory/session_memory.py:153"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -1212,7 +1215,7 @@
         "api/models.py:398",
         "api/models.py:759",
         "api/models.py:768",
-        "services/memory/session_memory.py:120"
+        "services/memory/session_memory.py:160"
       ],
       "select_star": [
         "scripts/run_003_migration.py",
@@ -1245,8 +1248,8 @@
       "readers": [
         "scripts/onboarding_drive.py:91",
         "scripts/onboarding_drive.py:96",
-        "services/closet/profile.py:413",
-        "services/memory/session_memory.py:132",
+        "services/closet/profile.py:437",
+        "services/memory/session_memory.py:172",
         "services/storage/closet_db.py:821",
         "services/storage/closet_db.py:828",
         "services/storage/closet_db.py:896",
@@ -1326,7 +1329,7 @@
         "api/models.py:72",
         "api/models.py:199",
         "eura_mcp/profiles.py:214",
-        "scripts/onboarding_drive.py:324",
+        "scripts/onboarding_drive.py:345",
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/user_journey_harness.py:83",
         "services/visual_qa_service.py:142",
@@ -1365,8 +1368,8 @@
         "eura_mcp/profiles.py:214",
         "eura_mcp/profiles.py:229",
         "eura_mcp/profiles.py:239",
-        "eura_mcp/profiles.py:353",
-        "eura_mcp/profiles.py:442",
+        "eura_mcp/profiles.py:381",
+        "eura_mcp/profiles.py:470",
         "scripts/onboarding_drive.py:91",
         "scripts/phase_a_taste_identity_test.py:286",
         "scripts/phase_a_taste_identity_test.py:342",
@@ -1399,7 +1402,7 @@
         "scripts/user_journey_harness.py:137",
         "services/memory/distillation_service.py:308",
         "services/memory/distillation_service.py:318",
-        "services/memory/session_memory.py:57",
+        "services/memory/session_memory.py:69",
         "services/onboarding/voice/finalize.py:354",
         "services/onboarding/voice/finalize.py:360",
         "services/outfit_candidates/preferences.py:92",
@@ -1450,12 +1453,14 @@
         "storage"
       ],
       "writers": [
+        "eura_mcp/profiles.py:314",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1457",
         "services/sysmodel/collect_driven.py:853"
       ],
       "readers": [
-        "services/memory/session_memory.py:86"
+        "services/memory/session_memory.py:98",
+        "services/memory/session_memory.py:127"
       ],
       "select_star": [
         "api/models.py",
@@ -1481,7 +1486,7 @@
         "api"
       ],
       "writers": [
-        "eura_mcp/profiles.py:298",
+        "eura_mcp/profiles.py:314",
         "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1390",
@@ -1493,7 +1498,8 @@
         "scripts/backfill_semantic_enrichment.py:173",
         "scripts/backfill_semantic_enrichment.py:187",
         "scripts/find_clothing_items.py:26",
-        "services/memory/session_memory.py:86",
+        "services/memory/session_memory.py:98",
+        "services/memory/session_memory.py:127",
         "services/outfit_candidates/collage_render.py:109",
         "services/reasoner/retriever.py:47",
         "services/storage/admin.py:163",
@@ -1543,7 +1549,8 @@
         "scripts/backfill_semantic_enrichment.py:173",
         "scripts/backfill_semantic_enrichment.py:187",
         "scripts/find_clothing_items.py:26",
-        "services/memory/session_memory.py:86",
+        "services/memory/session_memory.py:98",
+        "services/memory/session_memory.py:127",
         "services/pinterest/profile_computer.py:55",
         "services/reasoner/retriever.py:47",
         "services/storage/admin.py:163",
@@ -1568,10 +1575,36 @@
         "services/storage/closet_db.py"
       ]
     },
+    "closet_items.condition_issue": {
+      "table": "closet_items",
+      "verdict": "phantom",
+      "written_by": [],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [
+        "services/memory/session_memory.py:98"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
     "closet_items.confidence": {
       "table": "closet_items",
       "verdict": "live",
       "written_by": [
+        "memory",
         "storage"
       ],
       "read_by": [
@@ -1583,13 +1616,15 @@
         "storage"
       ],
       "writers": [
-        "eura_mcp/profiles.py:298",
+        "eura_mcp/profiles.py:314",
         "scripts/phase_a_taste_identity_test.py:318",
+        "services/memory/divestment.py:223",
         "services/storage/closet_db.py:1457"
       ],
       "readers": [
         "scripts/simulate_closet_ingest.py:186",
-        "services/memory/session_memory.py:86",
+        "services/memory/session_memory.py:98",
+        "services/memory/session_memory.py:127",
         "services/reasoner/retriever.py:47",
         "tests/test_profiles_seed.py:248"
       ],
@@ -1699,6 +1734,31 @@
         "services/storage/closet_db.py"
       ]
     },
+    "closet_items.fit_concern": {
+      "table": "closet_items",
+      "verdict": "phantom",
+      "written_by": [],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [
+        "services/memory/session_memory.py:98"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
     "closet_items.formality": {
       "table": "closet_items",
       "verdict": "live",
@@ -1722,6 +1782,31 @@
         "services/pinterest/profile_computer.py:97",
         "services/storage/closet_db.py:2482",
         "services/storage/closet_db.py:2564"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.general_dislike": {
+      "table": "closet_items",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [
+        "services/memory/session_memory.py:98"
       ],
       "select_star": [
         "api/models.py",
@@ -1911,8 +1996,12 @@
         "scripts/seed_test_data.py:444",
         "scripts/update_mock_closet_aesthetics.py:335",
         "services/compatibility.py:597",
-        "services/memory/conversational_entry_service.py:217",
-        "services/memory/conversational_entry_service.py:229",
+        "services/memory/conversational_entry_service.py:242",
+        "services/memory/conversational_entry_service.py:254",
+        "services/memory/divestment.py:169",
+        "services/memory/divestment.py:216",
+        "services/memory/divestment.py:223",
+        "services/memory/predication.py:108",
         "services/reasoner/retriever.py:47",
         "services/storage/admin.py:163",
         "services/storage/closet_db.py:1390",
@@ -2000,15 +2089,16 @@
         "storage"
       ],
       "writers": [
-        "eura_mcp/profiles.py:283",
-        "eura_mcp/profiles.py:298",
+        "eura_mcp/profiles.py:299",
+        "eura_mcp/profiles.py:314",
         "scripts/phase_a_taste_identity_test.py:318",
-        "services/memory/conversational_entry_service.py:229",
+        "services/memory/conversational_entry_service.py:254",
         "services/storage/closet_db.py:1457"
       ],
       "readers": [
         "controller/taste_context.py:818",
-        "services/memory/session_memory.py:86",
+        "services/memory/session_memory.py:98",
+        "services/memory/session_memory.py:127",
         "services/reasoner/retriever.py:47"
       ],
       "select_star": [
@@ -2055,7 +2145,7 @@
         "api"
       ],
       "writers": [
-        "eura_mcp/profiles.py:298",
+        "eura_mcp/profiles.py:314",
         "services/storage/closet_db.py:1390",
         "services/storage/closet_db.py:1457"
       ],
@@ -2081,6 +2171,7 @@
       "verdict": "live",
       "written_by": [
         "coaching",
+        "memory",
         "storage"
       ],
       "read_by": [
@@ -2094,15 +2185,17 @@
       "writers": [
         "controller/handlers/closet_handlers.py:230",
         "controller/handlers/closet_handlers.py:234",
-        "eura_mcp/profiles.py:298",
+        "eura_mcp/profiles.py:314",
         "scripts/phase_a_taste_identity_test.py:318",
+        "services/memory/divestment.py:216",
+        "services/memory/divestment.py:223",
         "services/storage/closet_db.py:1457",
         "services/storage/closet_db.py:2113"
       ],
       "readers": [
         "controller/taste_context.py:818",
-        "eura_mcp/profiles.py:268",
-        "eura_mcp/profiles.py:283",
+        "eura_mcp/profiles.py:284",
+        "eura_mcp/profiles.py:299",
         "methods/retrieval.py:129",
         "scripts/backfill_semantic_enrichment.py:173",
         "scripts/backfill_semantic_enrichment.py:187",
@@ -2110,8 +2203,10 @@
         "services/compatibility.py:522",
         "services/compatibility.py:544",
         "services/compatibility.py:597",
-        "services/memory/conversational_entry_service.py:217",
-        "services/memory/session_memory.py:86",
+        "services/memory/conversational_entry_service.py:242",
+        "services/memory/divestment.py:169",
+        "services/memory/session_memory.py:98",
+        "services/memory/session_memory.py:127",
         "services/storage/closet_db.py:1555",
         "services/storage/closet_db.py:2096",
         "services/storage/closet_db.py:2102",
@@ -2173,7 +2268,7 @@
         "api"
       ],
       "writers": [
-        "eura_mcp/profiles.py:298",
+        "eura_mcp/profiles.py:314",
         "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1457"
@@ -2182,7 +2277,9 @@
         "controller/taste_context.py:818",
         "controller/taste_context.py:828",
         "eura_mcp/server.py:289",
-        "services/memory/session_memory.py:86",
+        "services/memory/divestment.py:169",
+        "services/memory/session_memory.py:98",
+        "services/memory/session_memory.py:127",
         "services/reasoner/retriever.py:47",
         "services/storage/closet_db.py:2285",
         "services/storage/closet_db.py:2482",
@@ -2305,7 +2402,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "eura_mcp/profiles.py:298",
+        "eura_mcp/profiles.py:314",
         "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "scripts/update_mock_closet_aesthetics.py:335",
@@ -2314,15 +2411,15 @@
       ],
       "readers": [
         "api/models.py:316",
-        "eura_mcp/profiles.py:268",
-        "eura_mcp/profiles.py:283",
+        "eura_mcp/profiles.py:284",
+        "eura_mcp/profiles.py:299",
         "methods/retrieval.py:365",
         "scripts/backfill_semantic_enrichment.py:173",
         "scripts/backfill_semantic_enrichment.py:187",
         "scripts/repopulate_with_real_pipeline.py:198",
         "scripts/update_mock_closet_aesthetics.py:314",
         "scripts/update_mock_closet_aesthetics.py:363",
-        "services/memory/conversational_entry_service.py:217",
+        "services/memory/conversational_entry_service.py:242",
         "services/pinterest/profile_computer.py:55",
         "services/pinterest/profile_computer.py:99",
         "services/pinterest/profile_computer.py:110",
@@ -2428,17 +2525,18 @@
         "storage"
       ],
       "writers": [
-        "eura_mcp/profiles.py:298",
+        "eura_mcp/profiles.py:314",
         "scripts/phase_a_taste_identity_test.py:318",
         "services/storage/closet_db.py:1457"
       ],
       "readers": [
         "controller/taste_context.py:818",
-        "eura_mcp/profiles.py:268",
-        "eura_mcp/profiles.py:283",
+        "eura_mcp/profiles.py:284",
+        "eura_mcp/profiles.py:299",
         "scripts/phase_a_taste_identity_test.py:312",
-        "services/memory/conversational_entry_service.py:217",
-        "services/memory/session_memory.py:86",
+        "services/memory/conversational_entry_service.py:242",
+        "services/memory/session_memory.py:98",
+        "services/memory/session_memory.py:127",
         "services/reasoner/retriever.py:47",
         "tests/test_profiles_seed.py:248"
       ],
@@ -2510,7 +2608,7 @@
         "api"
       ],
       "writers": [
-        "eura_mcp/profiles.py:298",
+        "eura_mcp/profiles.py:314",
         "scripts/backfill_semantic_enrichment.py:116",
         "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
@@ -2582,7 +2680,7 @@
         "other"
       ],
       "writers": [
-        "eura_mcp/profiles.py:298",
+        "eura_mcp/profiles.py:314",
         "services/storage/closet_db.py:1390",
         "services/storage/closet_db.py:1457"
       ],
@@ -2639,7 +2737,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "eura_mcp/profiles.py:298",
+        "eura_mcp/profiles.py:314",
         "scripts/phase_a_taste_identity_test.py:318",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1390",
@@ -2651,8 +2749,8 @@
         "controller/handlers/closet_handlers.py:230",
         "controller/handlers/closet_handlers.py:234",
         "controller/taste_context.py:818",
-        "eura_mcp/profiles.py:268",
-        "eura_mcp/profiles.py:283",
+        "eura_mcp/profiles.py:284",
+        "eura_mcp/profiles.py:299",
         "methods/retrieval.py:129",
         "scripts/backfill_semantic_enrichment.py:173",
         "scripts/backfill_semantic_enrichment.py:187",
@@ -2664,8 +2762,10 @@
         "services/compatibility.py:522",
         "services/compatibility.py:544",
         "services/compatibility.py:597",
-        "services/memory/conversational_entry_service.py:217",
-        "services/memory/session_memory.py:86",
+        "services/memory/conversational_entry_service.py:242",
+        "services/memory/divestment.py:169",
+        "services/memory/session_memory.py:98",
+        "services/memory/session_memory.py:127",
         "services/pinterest/profile_computer.py:55",
         "services/reasoner/retriever.py:47",
         "services/storage/admin.py:163",
@@ -2685,6 +2785,56 @@
         "services/storage/closet_db.py:2564",
         "services/sysmodel/collect_driven.py:853",
         "tests/test_profiles_seed.py:248"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.wants_replacement": {
+      "table": "closet_items",
+      "verdict": "live",
+      "written_by": [],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [
+        "services/memory/session_memory.py:98"
+      ],
+      "select_star": [
+        "api/models.py",
+        "methods/retrieval.py",
+        "scripts/seed_test_data.py",
+        "scripts/test_outfit_candidates.py",
+        "services/storage/admin.py",
+        "services/storage/closet_db.py"
+      ]
+    },
+    "closet_items.wants_variant": {
+      "table": "closet_items",
+      "verdict": "phantom",
+      "written_by": [],
+      "read_by": [
+        "memory"
+      ],
+      "star_only_in": [
+        "api",
+        "other",
+        "storage"
+      ],
+      "writers": [],
+      "readers": [
+        "services/memory/session_memory.py:98"
       ],
       "select_star": [
         "api/models.py",
@@ -4098,7 +4248,7 @@
         "services/storage/closet_db.py:2496"
       ],
       "readers": [
-        "api/routes/mart.py:723",
+        "api/routes/mart.py:773",
         "services/storage/closet_db.py:2517"
       ],
       "select_star": [
@@ -5873,7 +6023,7 @@
       "writers": [
         "api/models.py:1401",
         "api/models.py:1529",
-        "eura_mcp/profiles.py:377",
+        "eura_mcp/profiles.py:405",
         "services/storage/closet_db.py:180",
         "services/storage/closet_db.py:303",
         "services/storage/closet_db.py:776"
@@ -5890,8 +6040,8 @@
         "methods/retrieval.py:502",
         "scripts/onboarding_drive.py:98",
         "scripts/onboarding_drive.py:99",
-        "services/closet/profile.py:493",
-        "services/closet/profile.py:513",
+        "services/closet/profile.py:517",
+        "services/closet/profile.py:537",
         "services/outfit_candidates/preferences.py:111",
         "services/storage/closet_db.py:277",
         "services/storage/closet_db.py:637",
@@ -5969,14 +6119,14 @@
       ],
       "star_only_in": [],
       "writers": [
-        "eura_mcp/profiles.py:328",
+        "eura_mcp/profiles.py:356",
         "services/storage/closet_db.py:776"
       ],
       "readers": [
-        "controller/handlers/chat_handlers.py:1827",
+        "controller/handlers/chat_handlers.py:1891",
         "controller/taste_context.py:134",
         "scripts/onboarding_drive.py:100",
-        "services/closet/profile.py:492",
+        "services/closet/profile.py:516",
         "services/storage/closet_db.py:277",
         "services/storage/closet_db.py:637",
         "services/storage/closet_db.py:649",
@@ -6040,8 +6190,8 @@
         "api/models.py:1401",
         "api/models.py:1431",
         "controller/taste_context.py:181",
-        "eura_mcp/profiles.py:682",
-        "eura_mcp/profiles.py:711",
+        "eura_mcp/profiles.py:710",
+        "eura_mcp/profiles.py:739",
         "services/storage/closet_db.py:277",
         "services/storage/closet_db.py:1246"
       ],
@@ -6110,8 +6260,8 @@
       "writers": [
         "api/models.py:1401",
         "api/models.py:1529",
-        "eura_mcp/profiles.py:328",
-        "eura_mcp/profiles.py:377",
+        "eura_mcp/profiles.py:356",
+        "eura_mcp/profiles.py:405",
         "services/storage/closet_db.py:180",
         "services/storage/closet_db.py:303",
         "services/storage/closet_db.py:340",
@@ -6163,7 +6313,7 @@
         "controller/taste_context.py:132",
         "methods/retrieval.py:501",
         "scripts/onboarding_drive.py:97",
-        "services/closet/profile.py:513",
+        "services/closet/profile.py:537",
         "services/outfit_candidates/preferences.py:71",
         "services/pinterest/sync.py:264",
         "services/storage/closet_db.py:277",
@@ -6190,8 +6340,8 @@
       "star_only_in": [],
       "writers": [
         "api/models.py:1529",
-        "eura_mcp/profiles.py:328",
-        "eura_mcp/profiles.py:377",
+        "eura_mcp/profiles.py:356",
+        "eura_mcp/profiles.py:405",
         "services/storage/closet_db.py:180",
         "services/storage/closet_db.py:303",
         "services/storage/closet_db.py:340",
@@ -6223,8 +6373,8 @@
       "star_only_in": [],
       "writers": [
         "api/models.py:1401",
-        "eura_mcp/profiles.py:328",
-        "eura_mcp/profiles.py:377",
+        "eura_mcp/profiles.py:356",
+        "eura_mcp/profiles.py:405",
         "services/storage/closet_db.py:180",
         "services/storage/closet_db.py:303",
         "services/storage/closet_db.py:340",
@@ -6237,8 +6387,8 @@
         "api/models.py:1401",
         "api/models.py:1529",
         "controller/taste_context.py:181",
-        "eura_mcp/profiles.py:328",
-        "eura_mcp/profiles.py:377",
+        "eura_mcp/profiles.py:356",
+        "eura_mcp/profiles.py:405",
         "services/storage/closet_db.py:180",
         "services/storage/closet_db.py:277",
         "services/storage/closet_db.py:303",
@@ -6423,7 +6573,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:2089"
+        "controller/mira_controller.py:2299"
       ],
       "readers": [],
       "select_star": [
@@ -6442,7 +6592,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:2089",
+        "controller/mira_controller.py:2299",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -6462,7 +6612,7 @@
       "read_by": [],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:2089",
+        "controller/mira_controller.py:2299",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [],
@@ -6494,7 +6644,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:2089",
+        "controller/mira_controller.py:2299",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -6529,7 +6679,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:2089",
+        "controller/mira_controller.py:2299",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -6551,7 +6701,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:2089",
+        "controller/mira_controller.py:2299",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -6573,7 +6723,7 @@
       ],
       "star_only_in": [],
       "writers": [
-        "controller/mira_controller.py:2089",
+        "controller/mira_controller.py:2299",
         "services/onboarding/voice/finalize.py:382"
       ],
       "readers": [
@@ -6617,14 +6767,14 @@
         "storage"
       ],
       "writers": [
-        "eura_mcp/profiles.py:405"
+        "eura_mcp/profiles.py:433"
       ],
       "readers": [
         "controller/taste_context.py:787",
         "controller/taste_context.py:871",
         "scripts/user_journey_harness.py:119",
-        "services/closet/profile.py:436",
-        "services/memory/session_memory.py:67"
+        "services/closet/profile.py:460",
+        "services/memory/session_memory.py:79"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -6659,7 +6809,7 @@
         "storage"
       ],
       "writers": [
-        "eura_mcp/profiles.py:405",
+        "eura_mcp/profiles.py:433",
         "services/memory/distillation_service.py:268"
       ],
       "readers": [
@@ -6683,7 +6833,7 @@
         "storage"
       ],
       "writers": [
-        "eura_mcp/profiles.py:405",
+        "eura_mcp/profiles.py:433",
         "services/memory/distillation_service.py:268"
       ],
       "readers": [
@@ -6708,7 +6858,7 @@
         "storage"
       ],
       "writers": [
-        "eura_mcp/profiles.py:405",
+        "eura_mcp/profiles.py:433",
         "services/memory/distillation_service.py:268"
       ],
       "readers": [
@@ -6733,7 +6883,7 @@
         "storage"
       ],
       "writers": [
-        "eura_mcp/profiles.py:405",
+        "eura_mcp/profiles.py:433",
         "services/memory/distillation_service.py:268"
       ],
       "readers": [
@@ -6759,14 +6909,14 @@
         "storage"
       ],
       "writers": [
-        "eura_mcp/profiles.py:405",
+        "eura_mcp/profiles.py:433",
         "services/memory/distillation_service.py:268"
       ],
       "readers": [
         "controller/taste_context.py:787",
         "controller/taste_context.py:871",
         "scripts/user_journey_harness.py:119",
-        "services/closet/profile.py:436"
+        "services/closet/profile.py:460"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -6789,7 +6939,7 @@
         "services/memory/distillation_service.py:268"
       ],
       "readers": [
-        "services/memory/session_memory.py:167"
+        "services/memory/session_memory.py:207"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -6809,7 +6959,7 @@
         "storage"
       ],
       "writers": [
-        "eura_mcp/profiles.py:405",
+        "eura_mcp/profiles.py:433",
         "services/memory/distillation_service.py:268"
       ],
       "readers": [
@@ -6836,14 +6986,14 @@
         "storage"
       ],
       "writers": [
-        "eura_mcp/profiles.py:405",
+        "eura_mcp/profiles.py:433",
         "services/memory/distillation_service.py:268"
       ],
       "readers": [
         "controller/taste_context.py:787",
         "controller/taste_context.py:871",
         "scripts/user_journey_harness.py:119",
-        "services/closet/profile.py:436"
+        "services/closet/profile.py:460"
       ],
       "select_star": [
         "services/memory/session_memory.py",
@@ -6863,15 +7013,15 @@
       ],
       "star_only_in": [],
       "writers": [
-        "eura_mcp/profiles.py:405",
+        "eura_mcp/profiles.py:433",
         "services/memory/distillation_service.py:268"
       ],
       "readers": [
         "controller/taste_context.py:787",
         "controller/taste_context.py:871",
-        "services/closet/profile.py:436",
-        "services/memory/session_memory.py:67",
-        "services/memory/session_memory.py:167",
+        "services/closet/profile.py:460",
+        "services/memory/session_memory.py:79",
+        "services/memory/session_memory.py:207",
         "services/storage/closet_db.py:1000"
       ],
       "select_star": [
@@ -6892,7 +7042,7 @@
         "storage"
       ],
       "writers": [
-        "eura_mcp/profiles.py:405",
+        "eura_mcp/profiles.py:433",
         "services/memory/distillation_service.py:268"
       ],
       "readers": [

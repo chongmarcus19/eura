@@ -98,6 +98,50 @@ class ItemState:
     #: both key `::jeans`, and brand is what tells them apart for this user.
     brand: str | None = None
 
+    # --- T1 PREDICATION AXES (2026-08-25) -------------------------------------
+    #
+    # WHY THESE ARE FIELDS AND NOT VALUES OF `stance`. Seven distinct things can be
+    # true of a garment and this model had two axes to hold them, so every fact
+    # landed on the nearest axis that existed. Measured, both paths:
+    #
+    #   "make sure the overshirt isn't too boxy"   -> stance REJECTED
+    #   "i don't own a stone knit, so i'll go
+    #    with the cream knit"                      -> cream knit ownership NOT_OWNED
+    #
+    # The first is a CONSTRAINT on a garment he wants. The second is a negation whose
+    # scope leaked across a resultative. Neither is a rejection and neither is an
+    # absence, and the reason they were recorded as one is that there was no field for
+    # what they actually are.
+    #
+    # THE LINE BETWEEN DURABLE AND SESSION, because it decides what may be written to
+    # memory at session end. A fact about the GARMENT is durable; a fact about THIS
+    # OCCASION is not. `stance`/`rejection_scope` stay session-scoped — that is
+    # CLAUDE.md's never-infer-preferences-from-occasion-requests rule — and
+    # `general_dislike` is the durable half of the same split. Keeping them as two
+    # fields rather than one stance with a scope flag is what makes the split
+    # enforceable rather than conventional.
+
+    #: An attribute of the fit he has flagged — "boxy", "tight", "long". He still
+    #: WANTS the garment; this is how he wants it worn. DURABLE: a stylist who asks
+    #: twice whether the overshirt is boxy on him is not one.
+    fit_concern: str | None = None
+    #: The garment is worn out, stained, scuffed. Distinct from not owning it and from
+    #: declining it — a condition issue is a reason to replace, not to forget. DURABLE.
+    condition_issue: str | None = None
+    #: He wants a NEW ONE OF THIS. Implies he still has the old one, which is what
+    #: separates it from `not_owned`. DURABLE.
+    wants_replacement: bool = False
+    #: He wants a DIFFERENT KIND of this — a bolder graphic, a slimmer cut, another
+    #: colour. The string holds the attributes he named. DURABLE, and the field J1
+    #: reads to tell a variant purchase from a duplicate one.
+    wants_variant: str | None = None
+    #: A durable preference against the garment or its category — "I don't wear
+    #: loafers". Distinct from `stance == REJECTED`, which is about tonight. DURABLE.
+    general_dislike: bool = False
+    #: He is open to buying in this category this session. SESSION-scoped: wanting to
+    #: shop tonight is not a standing fact about him.
+    shopping_interest: bool = False
+
     @property
     def needs_purchase(self) -> bool:
         """He wants it and doesn't have it. The ONLY state that justifies shopping."""
@@ -156,6 +200,15 @@ class ItemState:
             "confidence": self.confidence,
             "brand": self.brand,
             "speech_tier": self.speech_tier,
+            # T1 — rendered even when empty. A projection that omits an axis is a
+            # projection in which that axis does not exist, which is the defect this
+            # round is named after.
+            "fit_concern": self.fit_concern,
+            "condition_issue": self.condition_issue,
+            "wants_replacement": self.wants_replacement,
+            "wants_variant": self.wants_variant,
+            "general_dislike": self.general_dislike,
+            "shopping_interest": self.shopping_interest,
         }
 
 
@@ -288,9 +341,41 @@ _ACCESSORY_NOUNS: frozenset[str] = frozenset(
 #: arrived as "denim jeans", which is a different trouser than the one he named.
 _MODIFIERS: frozenset[str] = COLOR_MODIFIERS | frozenset(COLOR_WORDS) | MATERIAL_MODIFIERS | _STYLE_MODIFIERS
 
-#: CONTRAST only. `and` is deliberately absent — see the module docstring.
+#: CONTRAST and RESULT. `and` is deliberately absent — see the module docstring.
+#:
+#: T1 (2026-08-25) — A CUE'S SCOPE ENDS AT A NEW PREDICATION, NOT ONLY AT A CONTRAST.
+#:
+#: Contrastives were the only boundary, so a resultative kept the whole utterance in
+#: one clause and `_nearest_cue` handed its opening cue to every garment downstream.
+#: Three separate leaks, all measured, all this one omission:
+#:
+#:   "i don't own a stone knit, so i'll go with the cream knit"
+#:       -> cream knit NOT_OWNED. The negation's scope crossed the result.
+#:   "i don't own a stone knit, so i'll go with cream"
+#:       -> stone knit ACCEPTED. The commitment's scope crossed it backwards.
+#:   "i donated the desert boots, so i will wear the loafers"
+#:       -> loafers NOT_OWNED, via `divested_here`, which imports this regex. Durable
+#:          archiving reads that, so a garment he said he would WEAR was on its way to
+#:          being deleted from his closet.
+#:
+#: TWO SHAPES, EACH NARROWED SO IT CANNOT EAT ORDINARY ENGLISH.
+#:
+#: `so` — resultative only. The intensifier ("it's so baggy", "so tight") is followed
+#: by an adjective; the resultative is followed by a subject. So the split requires a
+#: subject-shaped word after it. Written from the class, not from the one transcript
+#: line that produced it, because a bare `\bso\b` splits "the jeans are so tight" and
+#: loses the adjective the phrase walk needs.
+#:
+#: `, <pronoun>` — a comma introducing a new finite clause. "i don't own a stone knit,
+#: i'll go with cream" is the same defect with the conjunction dropped, which is how
+#: people speak at least as often. Requires a PRONOUN subject: a comma before a noun
+#: phrase is usually a list ("the jeans, the tee and the boots") and splitting there
+#: would break the conjunctive scope this module exists to preserve.
 _CLAUSE_SPLIT_RE = re.compile(
-    r"(?:[.;!?]+\s+)|(?:,?\s*\b(?:but|though|although|however|except|whereas)\b\s*)",
+    r"(?:[.;!?]+\s+)"
+    r"|(?:,?\s*\b(?:but|though|although|however|except|whereas)\b\s*)"
+    r"|(?:,?\s*\bso\b\s+(?=(?:i|we|you|he|she|they|it|that|there|the|my|now|maybe|let'?s)\b))"
+    r"|(?:,\s*(?=(?:i|we|you|he|she|they|it)\b|(?:i|we|you|he|she|they|it)'))",
     re.I,
 )
 
@@ -409,6 +494,44 @@ def divested_here(text: str, garment: str) -> bool:
     return False
 
 
+def denied_here(text: str, garment: str) -> bool:
+    """Did he explicitly say he does NOT have THIS garment, in the clause naming it?
+
+    T2 (2026-08-25) — THE CORRECTION THAT ADAPTED HER SPEECH AND NOT HER STATE.
+
+    `item_extractor._apply_ownership` refuses a model `not_owned` against a
+    CLOSET-seeded `owned` unless there is divestment evidence. That guard is right for
+    a passing mention — the seeded closet is ground truth and one utterance read by one
+    model call is not — and it has no exception for the case it most needs one:
+
+        USER: i don't own a white oxford — i've got a navy one
+        EURA: (adapts correctly, in speech)
+        STATE: white oxford shirt, still owned. Referenced again next session.
+
+    Correcting her is the single most direct thing a user can do about his own closet,
+    and it was the one thing that could not land. Divestment ("I gave it away") is a
+    DIFFERENT claim — the garment existed and is gone — and the vocabulary for it does
+    not cover a plain denial that it was ever there.
+
+    ONE FUNCTION, THE SAME SHAPE AS `divested_here`, deliberately: same clause split,
+    same phrase-key comparison, same never-raises contract. Two questions, two
+    vocabularies, one implementation of "does this cue apply to THIS garment" — because
+    three defects last round came from one question answered in two places.
+    """
+    try:
+        target = _phrase_key(garment or "")
+        if not target:
+            return False
+        for clause in _CLAUSE_SPLIT_RE.split(text or ""):
+            if not _NOT_OWN_CUE_RE.search(clause or ""):
+                continue
+            if any(_phrase_key(p) == target for p, _ in extract_item_phrases(clause)):
+                return True
+    except Exception:
+        return False
+    return False
+
+
 def is_divestment(text: str) -> bool:
     """Did he say the garment is GONE — as opposed to nearly gone, or coming back?
 
@@ -445,6 +568,44 @@ _NOT_OWN_CUE_RE = re.compile(
     r"|" + _DIVESTMENT_ALT + r")",
     re.I,
 )
+
+#: T1 — HOW A GARMENT FITS, WHICH IS NOT WHETHER HE WANTS IT.
+#:
+#: `_REJECT_CUE_RE` carries `too (casual|formal|much|dressy|loud|flashy|tight|baggy)`
+#: with NO polarity check, so a CONSTRAINT read as a refusal:
+#:
+#:     "make sure the overshirt isn't too boxy"   ->  overshirt REJECTED
+#:
+#: He wants the overshirt. He is telling us how to use it. Recording that as a
+#: rejection drops it out of his own recap, and nothing later puts it back.
+#:
+#: POLARITY IS THE DISCRIMINATOR, and it cuts cleanly both ways:
+#:   "that blazer's too tight"                 -> a fit concern AND a rejection
+#:   "make sure the blazer isn't too tight"    -> a fit concern and NOTHING ELSE
+#: So a negated `too X` is masked out of the reject scan and recorded on its own axis;
+#: a bare `too X` keeps today's behaviour and gains the attribute alongside it.
+_FIT_ATTR = (
+    r"boxy|baggy|tight|loose|short|long|slim|wide|big|small|snug|roomy|cropped|oversized|"
+    r"casual|formal|dressy|loud|flashy|much|stiff|shiny|bright"
+)
+
+#: A negated fit constraint. The negator has to sit in front of the attribute, within a
+#: short window, so "not the boxy one, the slim one" (a choice between two garments) is
+#: not read as a constraint on one.
+_NEGATED_FIT_RE = re.compile(
+    r"\b(?:not|isn'?t|aren'?t|is\s+not|are\s+not|don'?t|doesn'?t|won'?t|wouldn'?t|nothing)\s+"
+    r"(?:\w+\s+){0,2}?(?:too\s+)?(?:" + _FIT_ATTR + r")\b",
+    re.I,
+)
+
+#: A plain fit observation, negated or not. Used only to NAME the attribute once one of
+#: the two frames above has decided the clause is about fit.
+_FIT_ATTR_RE = re.compile(r"\b(?:" + _FIT_ATTR + r")\b", re.I)
+
+#: A bare `too X`. Kept separate from the reject list so the attribute can be recorded
+#: even on the turns where the rejection is also correct.
+_BARE_FIT_RE = re.compile(r"\btoo\s+(?:" + _FIT_ATTR + r")\b", re.I)
+
 
 # He's declining it. NARROW on purpose: a false reject drops a garment out of his
 # own recap. Questions ("what about the boots?") and counter-proposals ("how about
@@ -610,10 +771,29 @@ _STANDALONE_HEADS: frozenset[str] = frozenset(
 )
 
 
+#: A trailing possessive clitic on the head noun. See `_norm_token`.
+_POSSESSIVE_CLITIC_RE = re.compile(r"(?:'|\u2019)s$")
+
+
 def _norm_token(tok: str) -> str:
-    """Fold a token to its garment or accessory base form, or '' if it is neither."""
+    """Fold a token to its garment or accessory base form, or '' if it is neither.
+
+    T1 — THE POSSESSIVE CLITIC. `_TOKEN_RE` keeps the apostrophe, so "blazer's" arrives
+    as one token and matched nothing: "that blazer's too tight" extracted NO GARMENT
+    and recorded nothing at all, while "that blazer is too tight" recorded it fine.
+    A contraction is the commonest way people say this, so the fit axis was
+    unreachable on the phrasing that most needs it.
+
+    Stripping the clitic before the plural fold is safe because the result still has to
+    BE a garment noun: "it's" folds to "it" and matches nothing, "that's" to "that" and
+    matches nothing. Only a real garment survives.
+    """
     if tok in GARMENT_NOUNS or tok in _ACCESSORY_NOUNS:
         return tok
+    if tok.endswith("'s") or tok.endswith("\u2019s"):
+        tok = tok[:-2]
+        if tok in GARMENT_NOUNS or tok in _ACCESSORY_NOUNS:
+            return tok
     base = tok[:-1] if tok.endswith("s") else tok
     return base if base in GARMENT_NOUNS or base in _ACCESSORY_NOUNS else ""
 
@@ -1070,6 +1250,11 @@ def extract_item_phrases(text: str) -> list[tuple[str, int]]:
             end = k
             k += 1
         phrase = " ".join(t for t, _, _ in toks[start : end + 1])
+        # T1 — the possessive clitic is part of the sentence, not part of the garment's
+        # NAME. `_norm_token` folds "blazer's" for keying; without the same trim here
+        # the recap reads "blazer's" back at him, which is the sentence and not the
+        # thing. Trailing only: an interior "men's" is a real modifier.
+        phrase = _POSSESSIVE_CLITIC_RE.sub("", phrase)
         out.append((phrase, toks[start][1]))
         i = end + 1
     return out
@@ -1113,11 +1298,15 @@ def _nearest_cue(
     return val
 
 
-def _cues(clause: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
-    """(ownership cues, stance cues) in one clause, each as (offset, value).
+def _cues(clause: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]], list[tuple[int, str]]]:
+    """(ownership cues, stance cues, fit-concern cues) in one clause, each as (offset, value).
 
     NOT_OWN is matched first and its spans mask the OWN scan, so "i don't own a
     field jacket" cannot also register the bare "own".
+
+    T1 — the same masking technique now runs a second time, for the same reason. A
+    NEGATED fit constraint is masked out of the stance scan before it runs, so
+    "make sure it isn't too boxy" cannot reach `_REJECT_CUE_RE`'s `too baggy` family.
     """
     own: list[tuple[int, str]] = []
     masked = clause
@@ -1141,13 +1330,29 @@ def _cues(clause: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
     # does it work?" — one clause, ends in a question mark, ownership lost — which the
     # LLM extractor (the primary path) reads correctly anyway.
     stance: list[tuple[int, str]] = []
+    fit: list[tuple[int, str]] = []
     if clause.rstrip().endswith("?"):
-        return [], stance
-    for m in _REJECT_CUE_RE.finditer(clause):
+        return [], stance, fit
+
+    # T1 — the fit pass runs FIRST and masks what it claims, so the stance scan below
+    # never sees a negated constraint. A bare `too X` is deliberately NOT masked: it is
+    # a fit concern and a rejection at the same time, and both should land.
+    stance_input = clause
+    for m in _NEGATED_FIT_RE.finditer(clause):
+        attr = _FIT_ATTR_RE.search(m.group(0))
+        if attr:
+            fit.append((m.start(), attr.group(0).casefold()))
+        stance_input = stance_input[: m.start()] + ("·" * (m.end() - m.start())) + stance_input[m.end() :]
+    for m in _BARE_FIT_RE.finditer(stance_input):
+        attr = _FIT_ATTR_RE.search(m.group(0))
+        if attr:
+            fit.append((m.start(), attr.group(0).casefold()))
+
+    for m in _REJECT_CUE_RE.finditer(stance_input):
         stance.append((m.start(), REJECTED))
-    for m in _ACCEPT_CUE_RE.finditer(clause):
+    for m in _ACCEPT_CUE_RE.finditer(stance_input):
         stance.append((m.start(), ACCEPTED))
-    return own, stance
+    return own, stance, fit
 
 
 def _scope(clause: str) -> str | None:
@@ -1343,6 +1548,26 @@ def _promote_key(states: dict[str, ItemState], st: ItemState, key: str) -> None:
 RAISED_BY_CLOSET = "closet"
 
 
+def _predication_from_row(row) -> dict:
+    """The durable T1 axes off a shaped wardrobe row. `{}` for anything unexpected.
+
+    Guarded the way every reader in this module is guarded: a row shape depends on which
+    migration the database is on, and a session on a database one migration behind should
+    coach rather than raise.
+    """
+    if not isinstance(row, dict):
+        return {}
+    out = {}
+    for field in ("fit_concern", "condition_issue", "wants_variant"):
+        value = row.get(field)
+        if isinstance(value, str) and value.strip():
+            out[field] = value.strip()
+    for flag in ("wants_replacement", "general_dislike"):
+        if row.get(flag):
+            out[flag] = True
+    return out
+
+
 def seed_from_wardrobe(states: dict, wardrobe, *, turn: int = 0) -> list[str]:
     """Fold the seeded closet into item state. Returns the keys added.
 
@@ -1403,6 +1628,12 @@ def seed_from_wardrobe(states: dict, wardrobe, *, turn: int = 0) -> list[str]:
                 evidence="seeded closet",
                 confidence=conf,
                 brand=brand if isinstance(brand, str) and brand.strip() else None,
+                # T1 — WHAT THE LAST SESSION LEARNED ABOUT THIS GARMENT. Seeded rows are
+                # UNCONSIDERED because owning something is not choosing it — but the
+                # predication axes are not choices, they are properties, and they carry.
+                # This is the half that makes session 10 different from session 1: a
+                # stylist who asks twice whether the overshirt is boxy on him is not one.
+                **_predication_from_row(row),
             )
             added.append(key)
     return added
@@ -1431,7 +1662,7 @@ def observe_user_turn(
     for clause in _CLAUSE_SPLIT_RE.split(user_text):
         if not clause or not clause.strip():
             continue
-        own_cues, stance_cues = _cues(clause)
+        own_cues, stance_cues, fit_cues = _cues(clause)
         scope = _scope(clause)
         phrases = extract_item_phrases(clause)
 
@@ -1460,6 +1691,17 @@ def observe_user_turn(
                     st.evidence = clause.strip()[:160]
                     st.rejection_scope = scope if stance == REJECTED else None
                     settled_this_turn.add(st.key)
+                    # T1 — A DURABLE DECLINE IS NOT THE SAME FACT AS TONIGHT'S. Split
+                    # here rather than at read time, because the two have different
+                    # lifetimes: `stance` expires with the occasion, `general_dislike`
+                    # is a standing preference and is what may be written to memory.
+                    if stance == REJECTED and scope == SCOPE_DURABLE:
+                        st.general_dislike = True
+                # T1 — how it fits, which he can tell us without declining it.
+                fit = _nearest_cue(pos, fit_cues, clause, end)
+                if fit:
+                    st.fit_concern = fit
+                    st.evidence = clause.strip()[:160]
                 touched.append(st)
             if touched:
                 last_named = touched
@@ -1467,7 +1709,7 @@ def observe_user_turn(
 
         # No garment in this clause. A pronoun plus a cue points at the last thing
         # named this turn, or at what she proposed last turn.
-        if not (own_cues or stance_cues):
+        if not (own_cues or stance_cues or fit_cues):
             continue
         # WHAT A BARE CUE ATTACHES TO. Two live defects, one in each direction, and
         # the rule that resolves both is about CONTRADICTION rather than settledness.
@@ -1502,6 +1744,18 @@ def observe_user_turn(
             referents = [states[k] for k in proposed if k not in settled_this_turn]
         if not referents:
             continue
+        # T1 — A BARE FIT CLAUSE IS ITS OWN CASE. "the navy blazer, but not too tight"
+        # splits at the contrastive, and clause 2 carries neither a pronoun nor a bare
+        # verdict — so the constraint had nowhere to land. It is bound to the garment
+        # just named, which is the only thing it can be about, and only when the clause
+        # says nothing else: a fit cue alongside a stance cue goes through the ordinary
+        # path above.
+        if fit_cues and not stance_cues and not own_cues and last_named:
+            for st in last_named:
+                st.fit_concern = fit_cues[0][1]
+                st.evidence = clause.strip()[:160]
+                st.last_turn = turn
+            continue
         if not _PRONOUN_RE.search(clause) and not _is_bare_verdict(clause):
             continue
         for st in referents:
@@ -1510,7 +1764,11 @@ def observe_user_turn(
             if stance_cues:
                 st.stance = stance_cues[0][1]
                 st.rejection_scope = scope if st.stance == REJECTED else None
+                if st.stance == REJECTED and scope == SCOPE_DURABLE:
+                    st.general_dislike = True
                 settled_this_turn.add(st.key)
+            if fit_cues:
+                st.fit_concern = fit_cues[0][1]
             st.evidence = clause.strip()[:160]
             st.last_turn = turn
     return states
@@ -1666,12 +1924,31 @@ def state_summary(states: dict[str, ItemState]) -> dict:
     jacket he had just told her he did not have.
     """
     owned, missing, rejected, buy, unengaged = [], [], [], [], []
+    # T1 — the predication axes, each its own line because each is its own
+    # instruction. A garment that is owned, kept and boxy produces three facts, and
+    # collapsing them is what put "rejected" on an overshirt he wanted.
+    fit, condition, replace, variant, dislikes = [], [], [], [], []
     # T2 — the SAME owned rows, split by how assertively she may speak them. Kept
     # alongside `owns` rather than replacing it: every existing reader (the recap,
     # `purchase_claims_for_owned`, the A6 gate) is asking "does he have it", which is
     # a different question from "may she say so without hedging".
     hedged, unspoken = [], []
     for st in states.values():
+        # T1 — READ BEFORE THE REJECTION SHORT-CIRCUIT. These are facts about the
+        # GARMENT and they survive a decline: he can turn the boxy overshirt down for
+        # tonight and it is still boxy next week. Putting them after the `continue`
+        # would have made every axis invisible the moment a garment was declined once,
+        # which is the same class of loss this round is named after.
+        if st.fit_concern:
+            fit.append(f"{st.name} ({st.fit_concern})")
+        if st.condition_issue:
+            condition.append(f"{st.name} ({st.condition_issue})")
+        if st.wants_replacement:
+            replace.append(st.name)
+        if st.wants_variant:
+            variant.append(f"{st.name} -> {st.wants_variant}")
+        if st.general_dislike:
+            dislikes.append(st.name)
         if st.stance == REJECTED:
             rejected.append(st.name)
             continue
@@ -1697,6 +1974,12 @@ def state_summary(states: dict[str, ItemState]) -> dict:
         "needs_purchase": buy,
         "unengaged": unengaged,
         "accepted": [st.name for st in recap_items(states)],
+        "fit_concerns": fit,
+        "condition_issues": condition,
+        "wants_replacement": replace,
+        "wants_variant": variant,
+        "general_dislikes": dislikes,
+        "shopping_interest": [st.name for st in states.values() if st.shopping_interest],
     }
 
 
@@ -1717,6 +2000,15 @@ def states_from_snapshot(rows: Iterable[dict]) -> dict[str, ItemState]:
             last_turn=int(row.get("last_turn") or 0),
             raised_by=row.get("raised_by") or "eura",
             evidence=row.get("evidence") or "",
+            confidence=row.get("confidence"),
+            brand=row.get("brand"),
+            # T1 — a replay fixture that drops an axis replays a different conversation.
+            fit_concern=row.get("fit_concern"),
+            condition_issue=row.get("condition_issue"),
+            wants_replacement=bool(row.get("wants_replacement")),
+            wants_variant=row.get("wants_variant"),
+            general_dislike=bool(row.get("general_dislike")),
+            shopping_interest=bool(row.get("shopping_interest")),
         )
     return out
 

@@ -639,6 +639,19 @@ class MiraController(
         except Exception as e:
             logger.warning(f"Session-end divestment sweep failed (non-fatal): {e}")
 
+        # T1 — THE DURABLE PREDICATION AXES. Runs AFTER divestment on purpose: a garment
+        # he gave away is archived first, so a fit concern is not written onto a row that
+        # is on its way out. Same best-effort contract — a memory write must never be why
+        # a session fails to close.
+        try:
+            from services.memory.predication import apply_predications
+
+            _states = self._item_states()
+            if _states:
+                apply_predications(self.db, self.user_id, _states)
+        except Exception as e:
+            logger.warning(f"Session-end predication sweep failed (non-fatal): {e}")
+
         # 4. Distillation.
         try:
             from services.memory.distillation_service import distill_session_async

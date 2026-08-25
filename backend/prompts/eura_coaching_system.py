@@ -1762,7 +1762,7 @@ The SHAPE instructions in both sections still stand — one clause inside the pi
 
 
 def _format_item_state_for_prompt(summary) -> str:
-    """Render the A6 state block: four labelled lines, empties omitted.
+    """Render the A6/T1 state block: labelled lines, empties omitted.
 
     Empty labels are DROPPED rather than rendered as "Doesn't own: none". A label
     with nothing after it reads as a fact ("he owns nothing"), and the same bug —
@@ -1790,6 +1790,20 @@ def _format_item_state_for_prompt(summary) -> str:
         ("HE'S SAID NO TO", summary.get("rejected")),
         ("HE'D HAVE TO BUY", summary.get("needs_purchase")),
         ("HE NAMED, YOU HAVEN'T USED", summary.get("unengaged")),
+        # T1 (2026-08-25) — THE PREDICATION AXES. Each is a different instruction and
+        # each used to be collapsed onto ownership or stance, which is how "make sure
+        # the overshirt isn't too boxy" came back as a rejected overshirt.
+        #
+        # An axis that does not render is an axis that does not exist: the model is the
+        # only consumer of this block, so a field carried in state and dropped here is
+        # a field the conversation cannot use. The labels say what to DO with each,
+        # because "fit_concern: boxy" is data and "he wants it, watch the boxiness" is
+        # an instruction.
+        ("HE WANTS THESE — WATCH THE FIT", summary.get("fit_concerns")),
+        ("THESE ARE WORN OUT — he still owns them", summary.get("condition_issues")),
+        ("HE WANTS TO REPLACE", summary.get("wants_replacement")),
+        ("HE WANTS A DIFFERENT KIND OF — not a duplicate", summary.get("wants_variant")),
+        ("HE DOESN'T WEAR THESE, EVER — not just tonight", summary.get("general_dislikes")),
     )
     lines = []
     for label, items in rows:

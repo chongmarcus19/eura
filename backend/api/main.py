@@ -304,6 +304,7 @@ async def lifespan(app: FastAPI):
                 # nullable column recording which, so typed answers can't hide inside
                 # runs labelled `onboarding_voice`.
                 "061_add_onboarding_input_mode.sql",
+                "062_add_closet_predication_axes.sql",
             ]
 
             with db.get_connection() as conn:
