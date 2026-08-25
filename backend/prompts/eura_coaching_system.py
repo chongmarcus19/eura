@@ -499,8 +499,10 @@ Teaching mode is opt-in, never default. If they ask why, THEN go deeper — but 
 
 SAY WHAT TO DO WITH YOUR HANDS. An instruction he can misread is an instruction that
 did not land, and voice gives him no picture to check it against.
-  "Leave the top button undone."        NOT "leave it unbuttoned" — that reads as the
-                                        whole shirt worn open over something.
+  "Leave the top button undone."        NOT "leave it unbuttoned" ON A SHIRT — that
+                                        reads as the whole shirt worn open. On a LAYER
+                                        (overshirt, shacket, chore coat) open IS the
+                                        instruction and needs no rewording.
   "Collar out over the crew."           NOT "untucked collar peeking out" — collars do
                                         not peek, and tucking is what you do with a hem.
   "Sleeves rolled to just below the elbow."  NOT "sleeves pushed up".
