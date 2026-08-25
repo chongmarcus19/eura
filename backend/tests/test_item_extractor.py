@@ -283,3 +283,110 @@ class TestDropReportingSplit:
 
         validate("not a list", turn=1, occasion=None)
         assert LAST_EXTRACTION["dropped_malformed"] == 1
+
+
+class TestEllipsisResolution:
+    """R2 defect 1, which is CD's finding 6 and is not what it was billed as.
+
+    The model reads the utterance CORRECTLY — six of six on the live call, all three
+    predicates, including `owned / rejected / occasion` on the garment he elided. It
+    just writes the name the way the user said it, `light blue one`, and `_grounded`
+    then drops a fully correct row because `one` is not a garment noun.
+
+    So the defect is a GUARD EATING A CORRECT ROW, not an axis-collapse, and the
+    consequence CD predicted holds either way: next session she believes he owns a
+    white oxford he told her he does not.
+    """
+
+    def test_CDs_utterance_lands_both_predicates(self):
+        """The round's own thesis case. Before the fix this kept ONE row and the
+        light blue oxford was never created."""
+        from controller.item_extractor import validate
+        from controller.item_state import NOT_OWNED, OWNED, REJECTED, SCOPE_OCCASION, UNCONSIDERED
+
+        out = validate(
+            [
+                _row(name="white oxford", ownership="not_owned", stance="unconsidered"),
+                _row(name="light blue one", ownership="owned", stance="rejected", scope="occasion"),
+            ],
+            turn=3,
+            occasion="date night at a cocktail bar",
+            utterance="i don't own a white oxford - i have a light blue one, but i'd rather not wear that",
+        )
+
+        assert len(out) == 2
+        white, blue = out
+        assert white.name == "white oxford"
+        assert (white.ownership, white.stance) == (NOT_OWNED, UNCONSIDERED)
+        assert blue.name == "light blue oxford"
+        assert (blue.ownership, blue.stance) == (OWNED, REJECTED)
+        assert blue.rejection_scope == SCOPE_OCCASION
+
+    def test_the_two_oxfords_are_two_rows(self):
+        """Depends on the colour-key fix as well: an unresolved ellipsis that resolved
+        into a COLLIDING key would have traded one silent loss for another."""
+        from controller.item_extractor import validate
+
+        out = validate(
+            [
+                _row(name="white oxford", ownership="not_owned"),
+                _row(name="light blue one", ownership="owned", stance="rejected"),
+            ],
+            turn=3,
+            occasion=None,
+        )
+        assert len({o.key for o in out}) == 2
+
+    def test_a_rescue_is_reported_like_every_other_guard_action(self):
+        """X6. A guard that silently REWRITES a name is as hard to audit as one that
+        silently discards it — and this one writes a garment the user never said."""
+        from controller.item_extractor import LAST_EXTRACTION, validate
+
+        validate(
+            [_row(name="white oxford"), _row(name="light blue one", ownership="owned")],
+            turn=1,
+            occasion=None,
+        )
+        assert LAST_EXTRACTION["resolved_ellipsis"] == ["light blue one -> light blue oxford"]
+        assert LAST_EXTRACTION["dropped_ungrounded"] == 0
+
+    def test_the_plural_resolves_too(self):
+        """`brown ones` came back unresolved on two of six live calls for a DIFFERENT
+        utterance, so the class is wider than the three-clause shape CD found it in."""
+        from controller.item_extractor import validate
+
+        out = validate(
+            [_row(name="black chelsea boots", ownership="owned"), _row(name="brown ones", stance="accepted")],
+            turn=1,
+            occasion=None,
+        )
+        assert [o.name for o in out] == ["black chelsea boots", "brown chelsea boots"]
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "the other one",  # no contrast to carry
+            "one",  # nothing at all
+            "a slimmer pair",  # `slimmer` is not a modifier this vocabulary knows
+            "the good one",  # same, and a value judgement rather than a garment
+        ],
+    )
+    def test_it_refuses_to_guess(self, name):
+        """INVENTING A GARMENT IS WORSE THAN DROPPING ONE. Each of these still drops,
+        and each is still counted."""
+        from controller.item_extractor import LAST_EXTRACTION, validate
+
+        out = validate([_row(name="white oxford"), _row(name=name)], turn=1, occasion=None)
+        assert [o.name for o in out] == ["white oxford"]
+        assert LAST_EXTRACTION["resolved_ellipsis"] == []
+        assert name in LAST_EXTRACTION["dropped_names"]
+
+    def test_an_ellipsis_with_no_referent_is_not_resolved(self):
+        """`one` resolves against the nearest preceding garment IN THIS UTTERANCE.
+        With nothing before it there is no referent, and session state is not one — the
+        extractor sees a single turn and must not reach past it."""
+        from controller.item_extractor import LAST_EXTRACTION, validate
+
+        out = validate([_row(name="light blue one", ownership="owned")], turn=1, occasion=None)
+        assert out == []
+        assert LAST_EXTRACTION["dropped_names"] == ["light blue one"]
