@@ -1486,3 +1486,120 @@ class TestDislikeOverrideGateIntegration:
         assert "slim cuts just aren't my thing\" -> dislikes_constraints" in prompt
         # Positive silhouette stays in silhouette_preferences (no over-correction).
         assert '"i like relaxed fits" -> silhouette_preferences' in prompt
+
+
+def test_memories_persist_even_when_no_taste_signal_survived_validation():
+    """The persist thread has two independent payloads and one of them is usually
+    empty. Turn-level extraction commonly yields memories with no taste signal (the
+    dict-field validation above drops malformed fields, and `{k: v for ... if v}`
+    drops empties), so `_taste_to_write is None` while `_pending_memories` is not.
+
+    Before the writes were batched into one thread these were two separate statements
+    and the case was structurally impossible to get wrong. Now they share a closure and
+    a single `if`, so it is worth an assertion."""
+    import asyncio
+
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl.state = MagicMock()
+    ctrl.state.session_id = "sess-1"
+    ctrl.state.conversation_history = [
+        {"user": "I moved to Chicago", "mira": "noted"},
+        {"user": "I'm a teacher", "mira": "got it"},
+    ]
+    ctrl.user_id = "test-user"
+    ctrl._extraction_turn_counter = 2
+    ctrl.db = MagicMock()
+    ctrl._memory_model = MagicMock()
+    ctrl.llm_client = MagicMock()
+    ctrl.llm_client.analyze_with_text_async = AsyncMock(
+        return_value={
+            "taste_signals": {},  # nothing survives -> _taste_to_write stays None
+            "memories": [{"type": "event", "content": "moved to Chicago"}],
+        }
+    )
+    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+
+    asyncio.run(
+        ctrl._extract_signals_and_memories(
+            user_input="I moved to Chicago", response="noted", intents=["fashion_question"]
+        )
+    )
+
+    ctrl.db.upsert_taste_extraction.assert_not_called()
+    assert ctrl._memory_model.add_memory.call_count == 1
+    assert ctrl._memory_model.add_memory.call_args.kwargs["content"] == "moved to Chicago"
+
+
+def test_one_bad_memory_does_not_take_the_others_down():
+    """Per-row isolation moved INSIDE the thread with the writes. If the try/except had
+    been left outside it, a single bad row would abort the remaining writes and the
+    turn's memories would be silently half-saved."""
+    import asyncio
+
+    from controller.mira_controller import MiraController
+
+    def _explode_on_second(**kwargs):
+        if kwargs.get("content") == "boom":
+            raise RuntimeError("constraint violation")
+
+    ctrl = MagicMock()
+    ctrl.state = MagicMock()
+    ctrl.state.session_id = "sess-1"
+    ctrl.state.conversation_history = [
+        {"user": "I love earth tones", "mira": "great"},
+        {"user": "and I hate pastels", "mira": "noted"},
+    ]
+    ctrl.user_id = "test-user"
+    ctrl._extraction_turn_counter = 2
+    ctrl.db = MagicMock()
+    ctrl._memory_model = MagicMock()
+    ctrl._memory_model.add_memory.side_effect = _explode_on_second
+    ctrl.llm_client = MagicMock()
+    ctrl.llm_client.analyze_with_text_async = AsyncMock(
+        return_value={
+            "taste_signals": {},
+            "memories": [
+                {"type": "preference", "content": "first"},
+                {"type": "preference", "content": "boom"},
+                {"type": "preference", "content": "third"},
+            ],
+        }
+    )
+    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+
+    # Must not raise into the caller — this is a fire-and-forget task.
+    asyncio.run(
+        ctrl._extract_signals_and_memories(user_input="I hate pastels", response="noted", intents=["fashion_question"])
+    )
+
+    saved = [c.kwargs["content"] for c in ctrl._memory_model.add_memory.call_args_list]
+    assert saved == ["first", "boom", "third"], "the loop stopped at the failure"
+
+
+def test_the_taste_context_prewarm_does_not_re_read_a_warm_cache():
+    """`_ensure_taste_context_cached` is the seam the eight sync call sites in
+    chat_handlers rely on being cheap. If it dropped its guard it would spend a thread
+    and a DB round-trip on every coaching turn instead of once a session."""
+    import asyncio
+
+    from controller.mira_controller import MiraController
+
+    ctrl = MagicMock()
+    ctrl._taste_context_cache = "already warm"
+    reads = []
+    ctrl._get_taste_context_block = lambda: reads.append(1)
+    ctrl._ensure_taste_context_cached = MiraController._ensure_taste_context_cached.__get__(ctrl)
+
+    asyncio.run(ctrl._ensure_taste_context_cached())
+    assert reads == [], "warm cache was re-read"
+
+    # ...and a cold one does read, through a thread rather than on the loop.
+    import threading
+
+    loop_thread = threading.get_ident()
+    ctrl._taste_context_cache = None
+    ctrl._get_taste_context_block = lambda: reads.append(threading.get_ident())
+    asyncio.run(ctrl._ensure_taste_context_cached())
+    assert len(reads) == 1 and reads[0] != loop_thread, "cold read ran on the event loop"
