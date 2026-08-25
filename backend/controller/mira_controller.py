@@ -1560,6 +1560,10 @@ class MiraController(
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                     camera_active=self.camera_active,
                     user_closed=_user_closed,
+                    # V2 — a lock earns a goodbye exactly as a close does. Without this
+                    # the stage swapped "Have fun tonight." for "That's the base." on six
+                    # of six locked runs, manufacturing the very defect V2 names.
+                    outfit_locked=_outfit_locked,
                 )
 
                 # A3 — one send-off per conversation. The prompt asks for it; this makes

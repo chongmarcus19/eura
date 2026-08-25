@@ -207,3 +207,51 @@ class TestTheDetector:
 
         for junk in (None, "", 123, []):
             assert detect_reopened_after_lock(junk) == []
+
+
+class TestTheRewriterDoesNotDefuseAnEarnedGoodbye:
+    """V2 — AND THE STAGE WAS MANUFACTURING THE DEFECT IT IS BLAMED FOR.
+
+    The spec cites "That's the fit. That's the base." as a whole turn — two templates,
+    no information — and asks for a structural fix to certainty phrasing. Measured across
+    six runs in four sweeps, every instance was identical and none came from the model:
+
+        model  ->  "Have fun tonight."     a correct, warm farewell
+        after  ->  "That's the base."      `defuse_premature_closure`'s swap table
+
+    The user had asked to lock the outfit in and she had locked it. `user_closed` already
+    guards a farewell the user has earned; a LOCK earns one on the same logic — he has
+    said the outfit is finished, so there is no outfit left to hold open for an accessory
+    beat.
+
+    A NARROWING, not a new rewrite. One more condition under which the riskiest stage in
+    the codebase declines to fire — the only direction this file's history recommends.
+    """
+
+    FAREWELL = "Have fun tonight."
+
+    def test_a_farewell_after_a_lock_survives(self):
+        from controller.response_rewriter import defuse_premature_closure
+
+        assert defuse_premature_closure(self.FAREWELL, [], outfit_locked=True) == self.FAREWELL
+
+    def test_a_farewell_after_a_close_still_survives(self):
+        """The guard that already existed. Asserted so the new one cannot replace it."""
+        from controller.response_rewriter import defuse_premature_closure
+
+        assert defuse_premature_closure(self.FAREWELL, [], user_closed=True) == self.FAREWELL
+
+    def test_an_UNLOCKED_premature_farewell_is_still_defused(self):
+        """THE FALSE-POSITIVE HALF, and the behaviour that must not regress. Nothing is
+        settled, no accessory raised, no camera covered — the stage exists for exactly
+        this turn and must still fire on it."""
+        from controller.response_rewriter import defuse_premature_closure
+
+        assert defuse_premature_closure(self.FAREWELL, []) != self.FAREWELL
+
+    def test_the_swap_target_is_the_thing_the_spec_complains_about(self):
+        """Names the causal chain in an assertion rather than a comment: unlocked, the
+        stage produces the exact string V2 cites."""
+        from controller.response_rewriter import defuse_premature_closure
+
+        assert "that's the base" in defuse_premature_closure(self.FAREWELL, []).lower()

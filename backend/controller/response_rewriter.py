@@ -2562,7 +2562,12 @@ def _defuse_once(response: str, base_phrase: str | None = None) -> tuple[str, li
 
 
 def defuse_premature_closure(
-    response: str, prior_eura_turns=None, *, camera_active: bool = False, user_closed: bool = False
+    response: str,
+    prior_eura_turns=None,
+    *,
+    camera_active: bool = False,
+    user_closed: bool = False,
+    outfit_locked: bool = False,
 ) -> str:
     """Defuse premature closes when the outfit isn't actually finished — no accessories
     raised and no camera look covered, neither in `prior_eura_turns` nor this `response`.
@@ -2588,6 +2593,30 @@ def defuse_premature_closure(
         # the "bot-like" behaviour A3 is about, and defusing the close is what enforced
         # it. This check is FIRST because it outranks the other two.
         if user_closed:
+            return response
+        # V2 — A LOCK EARNS A GOODBYE EXACTLY AS A CLOSE DOES (2026-08-25).
+        #
+        # THIS STAGE WAS MANUFACTURING THE DEFECT IT IS BLAMED FOR. Measured across six
+        # runs in four sweeps, every one identical:
+        #
+        #     model  ->  "Have fun tonight."          a correct, warm farewell
+        #     after  ->  "That's the base."           a template with no information
+        #
+        # And "That's the base." as a whole turn is the exact V2 instance the spec cites
+        # from the onboarding run. The model never wrote it. This function did, six times
+        # out of six, by swapping a send-off it read as premature.
+        #
+        # It is not premature. The user had asked to lock the outfit in and she had
+        # locked it. The `user_closed` early return above exists for precisely this — a
+        # farewell the user has earned must not be defused — and a LOCK earns one on the
+        # same logic: he has said the outfit is finished, so there is no outfit left to
+        # hold open for an accessory beat.
+        #
+        # THE RISKIEST SURFACE IN THE CODEBASE, and this is a NARROWING of it: one more
+        # condition under which the stage declines to fire. No new rewrite, no new
+        # pattern, nothing that can produce a fragment. That direction is the only one
+        # this file's history recommends.
+        if outfit_locked:
             return response
         prior = " ".join(prior_eura_turns or [])
         accessories_covered = has_accessory_term(prior) or has_accessory_term(response)
@@ -2868,7 +2897,36 @@ _SUBSTANTIVE_INTENTS = frozenset(
 # FIRST substantive voice turn ~65w (room for named specifics), this detector now
 # logs [DENSITY_OVERAGE] on those by-design turns. That's expected telemetry, not a
 # regression — read overage trends as "post-brevity floor," not "cap unmet."
-_SUBSTANTIVE_WORD_CAP = 40
+# V1 — DECIDED: THIS IS A PREFERENCE, NOT A CAP (calibration round, 2026-08-25).
+#
+# The spec says the cap is "instrumented and not enforced" and asks me to decide which it
+# is and make the code say so. Decided, and named as a decision rather than left as a
+# constant that reads like an unmet target.
+#
+# WHY NOT ENFORCED HERE. Both rewriter-side levers were measured against the Round-2
+# transcripts and both mangle voice — see the block above: an intent-aware token ceiling
+# truncates the RICH knowledge turns mid-sentence, and a deterministic rephrase amputates
+# the probe or the decisive close, which are frequently the last sentence. That evidence
+# stands and this round does not reverse it. Enforcing a 40-word cap inside the round
+# whose binding condition is "decisiveness must not be the casualty" is the wrong trade,
+# and `defuse_premature_closure` had just been caught swapping a correct farewell for a
+# four-word template — this file does not need another stage shortening things.
+#
+# WHAT IS NOT DECIDED, AND IS OWED TO SOMEONE. The untried lever is MODEL-SIDE, not
+# rewriter-side: `PersonaClient.PERSONA_RESPONSE_MAX_TOKENS = 150` is roughly 110 words
+# and is not binding at 40, and exemplars plus regeneration-on-overage were never tried.
+# In a voice product 65 words is a UX defect rather than a telemetry line. That work is a
+# round of its own — the standing measurement is that cutting INJECTED content 34-60% did
+# not shorten responses, so the lever is generation control and not prompt volume — and it
+# is named in the convergence summary as needing an owner.
+#
+# So: the number below is the line at which a turn is REPORTED as long. It is not a
+# contract, nothing enforces it, and the scorecard says so where a reader will see it.
+_SUBSTANTIVE_WORD_PREFERENCE = 40
+
+#: Back-compat alias. `_SUBSTANTIVE_WORD_CAP` read as an unmet contract to every reader
+#: who met it; the name was the whole misunderstanding.
+_SUBSTANTIVE_WORD_CAP = _SUBSTANTIVE_WORD_PREFERENCE
 
 
 def detect_density_overage(response: str, intent: str | None) -> dict | None:
@@ -2882,13 +2940,15 @@ def detect_density_overage(response: str, intent: str | None) -> dict | None:
         return None
     try:
         words = len(response.split())
-        if words <= _SUBSTANTIVE_WORD_CAP:
+        if words <= _SUBSTANTIVE_WORD_PREFERENCE:
             return None
         overage = {
             "intent": intent,
             "words": words,
-            "cap": _SUBSTANTIVE_WORD_CAP,
-            "over_by": words - _SUBSTANTIVE_WORD_CAP,
+            # `preference`, not `cap`. Nothing enforces this and the key should not
+            # imply otherwise to whoever reads the log next.
+            "preference": _SUBSTANTIVE_WORD_PREFERENCE,
+            "over_by": words - _SUBSTANTIVE_WORD_PREFERENCE,
         }
         logger.warning("[DENSITY_OVERAGE] %s", overage)
         return overage
