@@ -94,55 +94,57 @@ def _sync_load_tier1(user_id: str, db) -> dict:
         # phrasing confidence off (source, confidence); confidence is decayed by recency at read
         # time below (no background job), so a long-unmentioned heard item goes stale.
         wardrobe = []
+        # T1 (mig 062) — WHICH COLUMNS EXIST, ASKED RATHER THAN GUESSED.
+        #
+        # The first version of this ran the full SELECT and caught the failure, on the
+        # reasoning that a database one migration behind should still coach. That is the
+        # right intent and the wrong mechanism: psycopg2 ABORTS THE TRANSACTION on
+        # UndefinedColumn, so every later query on the connection raises
+        # InFailedSqlTransaction — including the fallback. The wardrobe came back EMPTY
+        # rather than degraded.
+        #
+        # It cost a whole warm behaviour. `eura_mcp.server` does not run migrations (only
+        # api/main.py's lifespan does), so every harness run hit an un-migrated dev DB and
+        # every WARM run silently became a cold one: six seeded `closet_items` rows
+        # present, `wardrobe_knowledge` empty, `owns` empty on turn 1. CD's live probe
+        # caught it and I attributed it to the harness seeder, which had written the rows
+        # correctly all along.
+        #
+        # So ask the catalog first. One cheap query, no exception, no aborted transaction,
+        # and the degraded path is chosen deliberately instead of discovered by failure.
+        _predication_cols = ""
         try:
             cursor.execute(
                 """
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'closet_items' AND column_name = 'fit_concern'
+                """
+            )
+            if cursor.fetchone():
+                _predication_cols = ", fit_concern, condition_issue, wants_replacement, wants_variant, general_dislike"
+        except Exception:
+            _predication_cols = ""
+        try:
+            cursor.execute(
+                f"""
                 SELECT
                     COALESCE(
                         NULLIF(TRIM(name), ''),
                         NULLIF(TRIM(category || ' ' || COALESCE(color, '')), ''),
                         'unknown item'
                     ) AS text,
-                    source, confidence, last_referenced_at, brand,
-                    -- T1 (mig 062) — the durable predication axes. A fact about the
-                    -- GARMENT survives the session; a fact about THIS OCCASION does
-                    -- not, which is why `stance` is deliberately absent here.
-                    fit_concern, condition_issue, wants_replacement, wants_variant, general_dislike
+                    source, confidence, last_referenced_at, brand{_predication_cols}
                 FROM closet_items
                 WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
                 ORDER BY source, last_referenced_at DESC NULLS LAST
                 LIMIT 200
-                """,
+                """,  # noqa: S608 - _predication_cols is a literal chosen above, never user input
                 (user_id,),
             )
             wardrobe = cursor.fetchall()
         except Exception:
             # closet_items may lack the D1 source/confidence columns on an unmigrated DB.
-            # T1 — and now the 062 predication columns too. Same tolerance for the same
-            # reason: a coaching session on a database one migration behind should coach,
-            # not 500. The retry drops only the new columns, so a DB with D1 but without
-            # 062 keeps the wardrobe it always had rather than losing it entirely — which
-            # is what a single all-or-nothing query would have done to it.
-            try:
-                cursor.execute(
-                    """
-                    SELECT
-                        COALESCE(
-                            NULLIF(TRIM(name), ''),
-                            NULLIF(TRIM(category || ' ' || COALESCE(color, '')), ''),
-                            'unknown item'
-                        ) AS text,
-                        source, confidence, last_referenced_at, brand
-                    FROM closet_items
-                    WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
-                    ORDER BY source, last_referenced_at DESC NULLS LAST
-                    LIMIT 200
-                    """,
-                    (user_id,),
-                )
-                wardrobe = cursor.fetchall()
-            except Exception:
-                pass
+            logger.warning("[TIER1] wardrobe query failed; coaching without a closet this session")
 
     # Tolerant to pre-migration schema: users rows may lack style_dna/
     # gender_preference columns until migration 030 runs. Use .get() for
