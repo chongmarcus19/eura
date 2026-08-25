@@ -1,8 +1,10 @@
 # Eura onboarding refinement — implementation plan
 
-Status: discovery complete; no product code implemented yet  
-Branch: `codex/refine-onboarding`  
-Base: local Mira `main` at `f3c3d052` (local main was four commits behind `origin/main` when branched)
+Status: implemented and tested
+Branch: `codex/refine-onboarding`
+Base: GitHub `main` at `35195fc4`
+
+Implementation outcome: the shared picker adds Workwear, Tailored, and Bold Prints. Gorpcore and Avant-Garde remain deferred because the review did not support promoting them to first-run choices yet; `rugged` remains a backend-compatible legacy value but is no longer shown. The arrival, prerecorded captions, server-gated first Mart build, dedicated build screen, and output-reactive orb are implemented in the same branch.
 
 ## Executive recommendation
 

@@ -19,14 +19,14 @@ import { AppText as Text } from "../ui/AppText";
  * .clothing_gender. New ids would break knowledge routing.
  */
 
-import React, { useMemo } from "react";
+import React from "react";
 import { View, TouchableOpacity, ScrollView } from "react-native";
 import Animated, { FadeIn, FadeInUp } from "react-native-reanimated";
 import { useTheme } from "../../theme/ThemeContext";
 
-// --- Aesthetic options per gender category ---
-
-const AESTHETICS_WOMEN: AestheticOption[] = [
+// Taste is not gendered. Collection routing happens above; every user gets the
+// same vocabulary and the backend retains aliases for legacy `rugged` values.
+const AESTHETICS: AestheticOption[] = [
   {
     id: "minimalist",
     label: "Minimalist",
@@ -46,53 +46,18 @@ const AESTHETICS_WOMEN: AestheticOption[] = [
   },
   { id: "edgy", label: "Edgy", description: "Leather, dark tones, statement pieces" },
   { id: "athleisure", label: "Athleisure", description: "Sporty comfort meets everyday style" },
-  // romantic removed until mock closet has enough items to produce complete outfits
-];
-
-const AESTHETICS_MEN: AestheticOption[] = [
-  {
-    id: "minimalist",
-    label: "Minimalist",
-    description: "Clean lines, neutral palette, less is more",
-  },
-  { id: "classic", label: "Classic", description: "Timeless wardrobe, tailored and refined" },
-  { id: "streetwear", label: "Streetwear", description: "Urban edge, sneakers, oversized fits" },
-  { id: "rugged", label: "Rugged", description: "Workwear-inspired, durable fabrics, utility" },
-  {
-    id: "preppy",
-    label: "Preppy",
-    description: "Collegiate polish, structured fits, clean layers",
-  },
   {
     id: "smart-casual",
     label: "Smart Casual",
     description: "Relaxed tailoring, versatile essentials",
   },
-  { id: "edgy", label: "Edgy", description: "Leather, dark tones, statement pieces" },
-  { id: "athleisure", label: "Athleisure", description: "Sporty comfort meets everyday style" },
-];
-
-const AESTHETICS_FLUID: AestheticOption[] = [
+  { id: "workwear", label: "Workwear", description: "Utility, heritage fabrics, durable layers" },
+  { id: "tailored", label: "Tailored", description: "Construction-led, sharp, intentional lines" },
   {
-    id: "minimalist",
-    label: "Minimalist",
-    description: "Clean lines, neutral palette, less is more",
+    id: "print-led",
+    label: "Bold Prints",
+    description: "Pattern, color, expressive statement pieces",
   },
-  { id: "classic", label: "Classic", description: "Timeless pieces, polished and refined" },
-  { id: "streetwear", label: "Streetwear", description: "Urban edge, sneakers, oversized fits" },
-  {
-    id: "bohemian",
-    label: "Bohemian",
-    description: "Flowy fabrics, earth tones, layered textures",
-  },
-  {
-    id: "preppy",
-    label: "Preppy",
-    description: "Collegiate polish, structured fits, clean layers",
-  },
-  { id: "edgy", label: "Edgy", description: "Leather, dark tones, statement pieces" },
-  { id: "athleisure", label: "Athleisure", description: "Sporty comfort meets everyday style" },
-  // avant-garde removed until mock closet has enough items to produce complete outfits
 ];
 
 interface AestheticOption {
@@ -129,13 +94,6 @@ export function StyleStep({
   onConfirm,
 }: StyleStepProps) {
   const { colors } = useTheme();
-
-  const aestheticOptions = useMemo(() => {
-    if (gender === "womenswear") return AESTHETICS_WOMEN;
-    if (gender === "menswear") return AESTHETICS_MEN;
-    if (gender === "both-fluid") return AESTHETICS_FLUID;
-    return [];
-  }, [gender]);
 
   // Gender is the only requirement — it routes menswear/womenswear knowledge
   // from session 1. Chips are optional by design.
@@ -205,7 +163,7 @@ export function StyleStep({
               Up to 3 — optional
             </Text>
             <View className="flex-row flex-wrap gap-2">
-              {aestheticOptions.map((option) => {
+              {AESTHETICS.map((option) => {
                 const isSelected = chips.includes(option.id);
                 const atLimit = !isSelected && chips.length >= 3;
                 return (

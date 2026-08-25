@@ -55,6 +55,7 @@ import { martService } from "../services/api/mart.service";
 import { MartProduct, MartFeedResponse, MartFilters, MartLook } from "../services/api/mart.types";
 import { trackEvent, startAnalytics, stopAnalytics } from "../services/api/mart-analytics.service";
 import { withAlpha } from "../utils/withAlpha";
+import { FirstMartBuildScreen } from "../components/mart/FirstMartBuildScreen";
 
 // `MartImage` moved to components/ui/ProductImage as `ProductImage` — the Live screen's shop
 // cards need the same proxy-with-fallback behavior, and the cooldown breaker should be one
@@ -114,6 +115,7 @@ export function MartScreen() {
   const [isBuilding, setIsBuilding] = useState(false);
   const buildPollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const buildAttemptsRef = useRef(0);
+  const buildShownAtRef = useRef<number | null>(null);
   const fetchFeedRef = useRef<(showRefresh?: boolean, retryBuild?: boolean) => void>(() => {});
   const BUILD_POLL_MS = 4000;
   const MAX_BUILD_POLLS = 30; // ~2 min, then surface a retry rather than spinning forever
@@ -312,6 +314,16 @@ export function MartScreen() {
   useEffect(() => {
     fetchFeedRef.current = fetchFeed;
   }, [fetchFeed]);
+
+  useEffect(() => {
+    if (isBuilding && buildShownAtRef.current === null) {
+      buildShownAtRef.current = Date.now();
+      console.info("[Mart] first_build_screen_shown=true");
+    } else if (!isBuilding && buildShownAtRef.current !== null) {
+      console.info(`[Mart] first_build_screen_duration_ms=${Date.now() - buildShownAtRef.current}`);
+      buildShownAtRef.current = null;
+    }
+  }, [isBuilding]);
 
   useEffect(() => {
     setActiveScreen("Mart");
@@ -1230,16 +1242,10 @@ export function MartScreen() {
         )}
 
         {/* Loading State — also while Eura assembles the first drop in the background */}
-        {(isLoading || isBuilding || (showSaved && isSavedLoading)) && (
+        {isBuilding && !showSaved && <FirstMartBuildScreen message={feedData?.message} />}
+
+        {(isLoading || (showSaved && isSavedLoading)) && !isBuilding && (
           <>
-            {isBuilding && !showSaved && (
-              <View className="px-4 pt-4 pb-1 flex-row items-center gap-2">
-                <HangerLoader size={20} color={colors.primary} />
-                <Text style={{ color: colors.mutedForeground }} className="text-sm">
-                  {feedData?.message || "Eura is putting your drop together…"}
-                </Text>
-              </View>
-            )}
             <MartSkeleton />
           </>
         )}

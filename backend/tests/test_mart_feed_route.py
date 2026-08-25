@@ -94,9 +94,17 @@ class _FakeDb:
     had just persisted and served it. The fake was the thing that was wrong.
     """
 
-    def __init__(self, state: dict | None = None):
+    def __init__(
+        self,
+        state: dict | None = None,
+        *,
+        onboarding_ready: bool = True,
+        profile_version: int = 0,
+    ):
         self.state = state
         self.saved: list[dict] = []
+        self.onboarding_ready = onboarding_ready
+        self.profile_version = profile_version
 
     def get_mart_state(self, user_id: str):
         return self.state
@@ -105,6 +113,9 @@ class _FakeDb:
         self.state = state
         self.saved.append(state)
         return True
+
+    def get_mart_build_context(self, user_id: str):
+        return {"ready": self.onboarding_ready, "profile_version": self.profile_version}
 
     def count_active_items(self, user_id: str) -> int:
         return 4
@@ -203,6 +214,64 @@ def test_first_open_returns_building_and_persists_via_background_task(route):
         assert _UID not in mart_module._BUILDS_IN_FLIGHT, "in-flight guard must clear"
 
     asyncio.run(go())
+
+
+def test_first_open_waits_for_server_onboarding_readiness_without_starting_build(route):
+    db = _FakeDb(state=None, onboarding_ready=False, profile_version=2)
+    mart_module, calls = route(db)
+
+    response = asyncio.run(mart_module.get_feed(current_user=_FAKE_USER))
+
+    assert response["data"]["building"] is True
+    assert calls == []
+    assert _UID not in mart_module._BUILDS_IN_FLIGHT
+
+
+def test_new_drop_is_stamped_with_profile_version(route):
+    db = _FakeDb(state=None, profile_version=7)
+    mart_module, _calls = route(db)
+
+    async def go():
+        await mart_module.get_feed(current_user=_FAKE_USER)
+        await _drain(mart_module)
+
+    asyncio.run(go())
+    assert db.state["_eura_drop_meta"] == {"profile_version": 7}
+
+
+def test_version_mismatch_rebuilds_instead_of_serving_stale_drop(route):
+    old = _offline_mart()
+    asyncio.run(old.ensure_feed())
+    state = old.snapshot()["ledger"]
+    state["_eura_drop_meta"] = {"profile_version": 1}
+    db = _FakeDb(state=state, profile_version=2)
+    mart_module, calls = route(db)
+
+    async def go():
+        response = await mart_module.get_feed(current_user=_FAKE_USER)
+        assert response["data"]["building"] is True
+        await _drain(mart_module)
+
+    asyncio.run(go())
+    assert calls and not calls[0]["state"].get("feed")
+    assert db.state["_eura_drop_meta"] == {"profile_version": 2}
+
+
+def test_profile_update_rebuilds_an_unstamped_legacy_drop(route):
+    old = _offline_mart()
+    asyncio.run(old.ensure_feed())
+    state = old.snapshot()["ledger"]
+    db = _FakeDb(state=state, profile_version=1)
+    mart_module, calls = route(db)
+
+    async def go():
+        response = await mart_module.get_feed(current_user=_FAKE_USER)
+        assert response["data"]["building"] is True
+        await _drain(mart_module)
+
+    asyncio.run(go())
+    assert calls and not calls[0]["state"].get("feed")
+    assert db.state["_eura_drop_meta"] == {"profile_version": 1}
 
 
 def test_repeat_opens_while_building_do_not_spawn_a_second_build(route):

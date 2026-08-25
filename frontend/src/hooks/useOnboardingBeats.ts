@@ -21,11 +21,12 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useBridgeTTS } from "./useBridgeTTS";
-import { EURA_AUDIO } from "../assets/euraAudio";
+import { EURA_AUDIO, ONBOARDING_CAPTIONS } from "../assets/euraAudio";
 import { persistWithRetry } from "../utils/persistWithRetry";
 import * as onboardingService from "../services/api/onboarding.service";
 import * as authService from "../services/api/auth.service";
 import { ONBOARDING_KEYS } from "../services/api/config";
+import { prefetchFeed } from "../services/api/mart.service";
 
 export type Beat = 2 | 3 | 4 | 5 | 6;
 
@@ -61,8 +62,10 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   const isDone = !active || completed;
   const [gender, setGender] = useState<string | null>(null);
   const [chips, setChips] = useState<string[]>([]);
+  const [arrivalReady, setArrivalReady] = useState(false);
+  const [subtitle, setSubtitle] = useState<string | null>(null);
 
-  const { playBundled, isSpeaking, stop } = useBridgeTTS();
+  const { playBundled, isSpeaking, stop, audioLevel } = useBridgeTTS();
 
   // One-shot guards. Effects below are keyed on `beat`, and a re-render mid-clip
   // must not restart it.
@@ -72,6 +75,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   // live and re-tappable that whole time. Without this, a double-tap fires the
   // persist writes twice and restarts the clip under itself.
   const laneConfirmedRef = useRef(false);
+  const lanePersistenceRef = useRef<Promise<void> | null>(null);
 
   /**
    * Play a clip if we have it, otherwise dwell. Resolves when the beat may advance.
@@ -82,16 +86,25 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
    * rather than a silent-but-correctly-paced onboarding.
    */
   const playOrDwell = useCallback(
-    async (asset: number | null) => {
-      const played = asset == null ? false : await playBundled(asset);
-      if (!played) {
-        await new Promise((r) => setTimeout(r, SILENT_DWELL_MS));
+    async (asset: number | null, caption?: string) => {
+      if (caption) setSubtitle(caption);
+      try {
+        const played = asset == null ? false : await playBundled(asset);
+        if (!played) {
+          await new Promise((r) => setTimeout(r, SILENT_DWELL_MS));
+        }
+      } finally {
+        if (caption) setSubtitle(null);
       }
     },
     [playBundled],
   );
 
   const finish = useCallback(async () => {
+    // The server marks onboarding ready only after the style and gender writes
+    // settle. Await that chain before asking Mart for the first drop.
+    if (lanePersistenceRef.current) await lanePersistenceRef.current;
+    void prefetchFeed();
     // Fire-and-forget, not awaited: the entrance cue should play UNDER the
     // overlay's exit fade (board first-session-coaching #3), not gate it —
     // awaiting here would hold the overlay up an extra ~0.7s before the live
@@ -119,13 +132,13 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
 
   // --- Beat 2: intro. Plays on mount, advances to the chips on its own. ---
   useEffect(() => {
-    if (!active || isDone || beat !== 2 || enteredRef.current.has(2)) return;
+    if (!active || isDone || beat !== 2 || !arrivalReady || enteredRef.current.has(2)) return;
     enteredRef.current.add(2);
     (async () => {
-      await playOrDwell(EURA_AUDIO.onboarding.intro());
+      await playOrDwell(EURA_AUDIO.onboarding.intro(), ONBOARDING_CAPTIONS.intro);
       if (!cancelledRef.current) setBeat(3);
     })();
-  }, [active, isDone, beat, playOrDwell]);
+  }, [active, isDone, beat, arrivalReady, playOrDwell]);
 
   // --- Beat 4: the Pinterest line. ---
   //
@@ -139,7 +152,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     if (!active || isDone || beat !== 4 || enteredRef.current.has(4)) return;
     enteredRef.current.add(4);
     (async () => {
-      await playOrDwell(EURA_AUDIO.onboarding.pinterestAsk());
+      await playOrDwell(EURA_AUDIO.onboarding.pinterestAsk(), ONBOARDING_CAPTIONS.pinterestAsk);
     })();
   }, [active, isDone, beat, playOrDwell]);
 
@@ -175,7 +188,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     });
 
     (async () => {
-      await playOrDwell(EURA_AUDIO.onboarding.sessionOpener());
+      await playOrDwell(EURA_AUDIO.onboarding.sessionOpener(), ONBOARDING_CAPTIONS.sessionOpener);
       if (cancelledRef.current) return;
       await finish();
     })();
@@ -200,7 +213,6 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
 
   const selectGender = useCallback((id: string) => {
     setGender(id);
-    setChips([]); // Chip vocabulary is gender-scoped; stale picks would be invalid.
   }, []);
 
   /**
@@ -216,17 +228,16 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     const pickedChips = [...chips];
 
     void (async () => {
-      await playOrDwell(EURA_AUDIO.onboarding.reaction());
+      await playOrDwell(EURA_AUDIO.onboarding.reaction(), ONBOARDING_CAPTIONS.reaction);
       if (!cancelledRef.current) setBeat(4);
     })();
 
-    // Both writes get retry. Chips are not lower-value than gender: dropped, they
-    // exist only as this session's nav params and session 2 has nothing to recall.
-    if (pickedGender) {
-      void persistWithRetry("gender", () => onboardingService.completeOnboarding(pickedGender));
-    }
-    if (pickedChips.length > 0) {
-      void persistWithRetry("aesthetic chips", () =>
+    // Persist style FIRST, including an intentional empty selection, then mark
+    // onboarding complete with gender. The backend uses completion as the Mart
+    // build gate, so this ordering is the correctness boundary.
+    lanePersistenceRef.current = (async () => {
+      const startedAt = Date.now();
+      await persistWithRetry("aesthetic chips", () =>
         // No users.aesthetic_chips column exists. preferredStyles normalizes to
         // style_dna.style_preferences.aesthetic_references, which mart and
         // coaching already read. The colour arrays are required by the request
@@ -238,7 +249,11 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
           avoidColors: [],
         }),
       );
-    }
+      if (pickedGender) {
+        await persistWithRetry("gender", () => onboardingService.completeOnboarding(pickedGender));
+      }
+      console.info(`[onboarding] taste_write_settle_ms=${Date.now() - startedAt}`);
+    })();
   }, [chips, gender, playOrDwell]);
 
   // --- Beat 4 actions (both land on Beat 5; skipping costs no data) ---
@@ -248,11 +263,15 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     beat,
     isDone,
     isSpeaking,
+    audioLevel,
+    arrivalReady,
+    subtitle,
     gender,
     chips,
     selectGender,
     toggleChip,
     confirmLane,
     leavePinterest,
+    markArrivalComplete: () => setArrivalReady(true),
   };
 }

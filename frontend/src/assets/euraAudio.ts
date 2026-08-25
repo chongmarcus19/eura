@@ -20,6 +20,14 @@
 // Typed as `number` because RN's require() returns opaque asset handles.
 export type EuraAudioAsset = number;
 
+export const ONBOARDING_CAPTIONS = {
+  intro:
+    "Hey — I’m Eura, your stylist. I can help you put outfits together, find new pieces, or answer pretty much anything about style. Let me see what you’re drawn to.",
+  reaction: "Okay, I can work with that.",
+  pinterestAsk: "Got Pinterest?",
+  sessionOpener: "So — what do you usually throw on most days?",
+} as const;
+
 // ---------------------------------------------------------------------------
 // Onboarding — Beats 2-6. Copy is signed off in
 // assets/audio/eura/onboarding/COPY.md; render with

@@ -94,7 +94,7 @@ the prompt changes in the same commit — a test enforces it.
 | `reaction.mp3` | "Okay, I can work with that." |
 
 **One clip, not five** (#779). The five lane-specific reactions were dropped: with
-up to 3 chips across 9 options, selections cross lanes constantly, so the
+up to 3 chips across 11 options, selections cross lanes constantly, so the
 lane-matched version was firing its catch-all variant most of the time anyway.
 One warm line that works regardless of selection is both truer and simpler.
 
@@ -206,7 +206,7 @@ what I'm wearing", "Help me find something" (#775.4). Not in this flow.
 ## Chip vocabulary (D1, closed)
 
 Unchanged: `minimalist`, `classic`, `streetwear`, `bohemian`, `preppy`, `edgy`,
-`athleisure`, `rugged`, `smart-casual`. These land in
+`athleisure`, `smart-casual`, `workwear`, `tailored`, `print-led`. These land in
 `style_dna.aesthetic_references`, which mart + coaching read — that's still
 true post-Beat-5-removal. The only consumer that's gone is the readback
 resolver, which existed purely to turn these chips into a clip key.

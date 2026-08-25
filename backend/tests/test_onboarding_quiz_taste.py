@@ -261,6 +261,7 @@ class _FakeQuizDB:
         self.extraction_calls: list[tuple] = []
         self.extraction_sources: list[str | None] = []
         self.identity_calls: list[tuple] = []
+        self.version_bumps: list[str] = []
         self._existing = {"style_preferences": existing_style_preferences or {}}
 
     def upsert_taste_extraction(self, user_id, extraction, source=None, session=None):
@@ -275,6 +276,10 @@ class _FakeQuizDB:
 
     def upsert_taste_identity(self, user_id, seed):
         self.identity_calls.append((user_id, seed))
+        return True
+
+    def bump_mart_profile_version(self, user_id):
+        self.version_bumps.append(user_id)
         return True
 
 
@@ -310,6 +315,7 @@ def test_style_profile_route_writes_deep_merge_and_seed(monkeypatch):
     _, seed = fake.identity_calls[0]
     assert seed["confidence"] == 0.50
     assert "quiet luxury" in seed["synthesized_anchor"] and "old money" in seed["synthesized_anchor"]
+    assert fake.version_bumps == ["u1"]
 
 
 def test_style_profile_route_empty_quiz_writes_nothing(monkeypatch):
@@ -328,6 +334,7 @@ def test_style_profile_route_empty_quiz_writes_nothing(monkeypatch):
     assert resp["success"] is True
     assert fake.extraction_calls == []
     assert fake.identity_calls == []  # no overall_style + no preferredStyles -> None seed
+    assert fake.version_bumps == ["u1"]  # an intentional zero-pick profile still settled
 
 
 if __name__ == "__main__":

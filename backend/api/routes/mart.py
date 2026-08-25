@@ -69,6 +69,7 @@ _BUILDS_IN_FLIGHT: dict[str, asyncio.Task] = {}
 # that is safe because a restart is itself a fresh opportunity to build.
 _BUILD_FAILURES: set[str] = set()
 
+_DROP_META_KEY = "_eura_drop_meta"
 
 def _drop_stale_gender(user_id: str, state: dict[str, Any] | None) -> dict[str, Any] | None:
     """Discard a stored drop that was built for the WRONG GENDER, keeping the ledger.
@@ -119,14 +120,24 @@ def _drop_stale_gender(user_id: str, state: dict[str, Any] | None) -> dict[str, 
     return fresh
 
 
-async def _build_drop_in_background(user_id: str, state: dict[str, Any] | None) -> None:
+async def _build_drop_in_background(
+    user_id: str,
+    state: dict[str, Any] | None,
+    profile_version: int,
+) -> None:
     """Build the user's first drop and persist it. Never raises into the event loop."""
+    started_at = time.monotonic()
     try:
         mart = await asyncio.to_thread(mart_factory.build_mart_for_user, user_id, db=db, state=state)
         await mart.ensure_feed()
-        await asyncio.to_thread(db.save_mart_state, user_id, mart.snapshot()["ledger"])
+        ledger = mart.snapshot()["ledger"]
+        ledger[_DROP_META_KEY] = {"profile_version": profile_version}
+        await asyncio.to_thread(db.save_mart_state, user_id, ledger)
         _BUILD_FAILURES.discard(user_id)
-        logger.info(f"[Mart] Drop built + persisted for user={user_id[:8]}")
+        logger.info(
+            f"[Mart] Drop built + persisted for user={user_id[:8]} "
+            f"profile_version={profile_version} duration_ms={int((time.monotonic() - started_at) * 1000)}"
+        )
     except Exception as e:
         # Leave mart_state untouched and latch the failure. Ordinary client polls
         # will stop; only an explicit retry may start another expensive build.
@@ -164,8 +175,26 @@ async def get_feed(
     try:
         # Load the persisted drop (Option A, users.mart_state). Absent/feedless -> needs a build.
         state = await asyncio.to_thread(db.get_mart_state, user_id)
+        get_context = getattr(db, "get_mart_build_context", None)
+        context = (
+            await asyncio.to_thread(get_context, user_id)
+            if callable(get_context)
+            else {"ready": True, "profile_version": 0}
+        )
+        profile_version = int(context.get("profile_version") or 0)
         state = await asyncio.to_thread(_drop_stale_gender, user_id, state)
         has_drop = isinstance(state, dict) and bool(state.get("feed"))
+        stored_version = ((state or {}).get(_DROP_META_KEY) or {}).get("profile_version")
+        stale_drop = has_drop and (
+            (stored_version is None and profile_version > 0)
+            or (stored_version is not None and int(stored_version) != profile_version)
+        )
+        if stale_drop:
+            # Preserve learned feedback/window state, but remove the feed so the
+            # engine cannot hydrate and return the stale drop unchanged.
+            state = dict(state or {})
+            state.pop("feed", None)
+            has_drop = False
         closet_size = await asyncio.to_thread(db.count_active_items, user_id)
 
         if has_drop:
@@ -200,9 +229,24 @@ async def get_feed(
                 ),
             }
 
+        # Auth/navigation may reach this route while onboarding clips are still
+        # running. Poll honestly, but do not latch a generic drop before the
+        # server-authoritative completion write lands.
+        if not context.get("ready"):
+            logger.info(f"[Mart] Feed request - user={user_id[:8]}, awaiting_profile=True")
+            return {
+                "success": True,
+                "data": build_app_feed_response(
+                    None,
+                    closet_size=closet_size,
+                    building=True,
+                    message="Eura is finishing your style profile…",
+                ),
+            }
+
         # No drop yet: kick off ONE background build and tell the client we're building.
         if user_id not in _BUILDS_IN_FLIGHT:
-            task = asyncio.create_task(_build_drop_in_background(user_id, state))
+            task = asyncio.create_task(_build_drop_in_background(user_id, state, profile_version))
             _BUILDS_IN_FLIGHT[user_id] = task  # hold a ref so the task isn't GC'd mid-flight
         building = True
         logger.info(f"[Mart] Feed request - user={user_id[:8]}, stored_drop=False, building=True")

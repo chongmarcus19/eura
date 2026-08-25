@@ -28,6 +28,7 @@ public class EuraAudioModule: Module {
     private let audioHub = AudioHub.shared
     private var audioHubIsPrepared = false
     private var _soundPlayer: SoundPlayer?
+    private var lastMeterEventAt: TimeInterval = 0
 
     private static let audioFormat = AVAudioFormat(
         commonFormat: .pcmFormatInt16,
@@ -66,6 +67,15 @@ public class EuraAudioModule: Module {
             _soundPlayer = SoundPlayer(format: format)
         }
         try await audioHub.addNode(_soundPlayer!.audioSourceNode, format: format)
+        await _soundPlayer!.startMetering { [weak self] decibels in
+            guard let self else { return }
+            let now = Date().timeIntervalSinceReferenceDate
+            // Keep the native bridge animation-friendly; the render callback is
+            // substantially hotter than the UI can display.
+            guard now - self.lastMeterEventAt >= (1.0 / 30.0) else { return }
+            self.lastMeterEventAt = now
+            self.sendEvent("onAudioOutputLevel", ["decibels": decibels.isFinite ? decibels : -80])
+        }
         return _soundPlayer!
     }
 
@@ -74,7 +84,7 @@ public class EuraAudioModule: Module {
 
         Constants(["sampleRate": 48000, "isLinear16PCM": true])
 
-        Events("onAudioInput", "onError")
+        Events("onAudioInput", "onAudioOutputLevel", "onError")
 
         AsyncFunction("getPermissions") {
             return try await self.getPermissions()

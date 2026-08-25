@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SidebarContext, useSidebar } from "../contexts/SidebarContext";
 import {
   createMaterialTopTabNavigator,
@@ -19,7 +20,6 @@ import type { MainTabParamList, RootStackParamList } from "../types/navigation";
 import { useTheme } from "../theme/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 import { prefetchFeed } from "../services/api/mart.service";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ONBOARDING_KEYS } from "../services/api/config";
 import { HangerLoader } from "../components/ui/HangerLoader";
 
