@@ -13,12 +13,16 @@
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import { AppState, AppStateStatus } from "react-native";
-import NativeAudio, { type AudioEventPayload } from "../../modules/audio";
+import NativeAudio, {
+  type AudioEventPayload,
+  type AudioOutputLevelPayload,
+} from "../../modules/audio";
 import { ensureValidToken } from "../services/api/auth.service";
 import { API_BASE_URL } from "../services/api/config";
 import { readCachedLocation } from "./useEuraLocation";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ONBOARDING_KEYS } from "../services/api/config";
+import { type SharedValue, useSharedValue, withTiming } from "react-native-reanimated";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 export type AgentState = "idle" | "listening" | "thinking" | "speaking";
@@ -48,6 +52,7 @@ interface UseHumeEVIReturn {
   agentState: AgentState;
   agentTranscript: string;
   userTranscript: string;
+  agentAudioLevel: SharedValue<number>;
 
   isAudioEnabled: boolean;
   toggleAudio: () => void;
@@ -107,6 +112,55 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const [chatId, setChatId] = useState<string | null>(null);
   const [chatGroupId, setChatGroupId] = useState<string | null>(null);
   const [isMicPermissionDenied, setIsMicPermissionDenied] = useState(false);
+  const agentAudioLevel = useSharedValue(0);
+  const envelopeCursorRef = useRef(0);
+  const envelopeTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  const clearOutputEnvelope = useCallback(() => {
+    envelopeTimersRef.current.forEach(clearTimeout);
+    envelopeTimersRef.current.clear();
+    envelopeCursorRef.current = 0;
+    agentAudioLevel.value = withTiming(0, { duration: 80 });
+  }, [agentAudioLevel]);
+
+  const scheduleOutputEnvelope = useCallback(
+    (base64: string) => {
+      try {
+        const pcm = globalThis.atob(base64);
+        const now = Date.now();
+        let cursor = Math.max(now, envelopeCursorRef.current);
+        const samplesPerFrame = 960; // 20ms at the native module's 48kHz format
+        const bytesPerFrame = samplesPerFrame * 2;
+        for (let offset = 0; offset < pcm.length; offset += bytesPerFrame) {
+          const end = Math.min(pcm.length, offset + bytesPerFrame);
+          let sum = 0;
+          let count = 0;
+          for (let i = offset; i + 1 < end; i += 16) {
+            let value = pcm.charCodeAt(i) | (pcm.charCodeAt(i + 1) << 8);
+            if (value >= 0x8000) value -= 0x10000;
+            const normalized = value / 32768;
+            sum += normalized * normalized;
+            count += 1;
+          }
+          const rms = Math.sqrt(sum / Math.max(1, count));
+          const level = Math.max(0, Math.min(1, (rms - 0.012) * 5.5));
+          const timer = setTimeout(
+            () => {
+              envelopeTimersRef.current.delete(timer);
+              agentAudioLevel.value = level;
+            },
+            Math.max(0, cursor - now),
+          );
+          envelopeTimersRef.current.add(timer);
+          cursor += ((end - offset) / 2 / 48000) * 1000;
+        }
+        envelopeCursorRef.current = cursor;
+      } catch {
+        // Sampling is enhancement-only; audio playback must never depend on it.
+      }
+    },
+    [agentAudioLevel],
+  );
   // The onboarding beats own the audio channel until their overlay unmounts. Hume
   // fires its greeting instruction the moment the socket opens, so without this the
   // backend greeting talks over session_opener.mp3 — two openers, different words,
@@ -118,6 +172,8 @@ export function useHumeEVI(): UseHumeEVIReturn {
   const isConnectingRef = useRef(false);
   const audioListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
   const errorListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
+  const outputLevelListenerRef = useRef<ReturnType<typeof NativeAudio.addListener> | null>(null);
+  const hasNativeOutputMeterRef = useRef(false);
 
   // The mic is off for either of two independent reasons: the user muted it, or Eura isn't on
   // screen. So it is always DERIVED from both and never set directly — set it directly and the
@@ -155,113 +211,129 @@ export function useHumeEVI(): UseHumeEVIReturn {
     }
   }, []);
 
-  const handleIncomingMessage = useCallback(async (data: string) => {
-    let message: any;
-    try {
-      message = JSON.parse(data);
-    } catch {
-      return;
-    }
+  const handleIncomingMessage = useCallback(
+    async (data: string) => {
+      let message: any;
+      try {
+        message = JSON.parse(data);
+      } catch {
+        return;
+      }
 
-    switch (message.type) {
-      case "chat_metadata":
-        setChatId(message.chat_id ?? null);
-        setChatGroupId(message.chat_group_id ?? null);
-        console.log(`[HumeEVI] Chat started: ${message.chat_id}`);
-        // Tell Hume the id it should forward to our CLM, and make it the SAME id the
-        // sidecar registers under (LiveScreen calls connectSidecar(chatId)).
-        //
-        // Without this the CLM turn arrives with no custom_session_id and no token, so
-        // the backend cannot tell whose turn it is: _resolve_turn_user_id falls through
-        // to borrowing the only live sidecar user, and with 2+ users live it refuses to
-        // guess (correctly — that borrow was audit SEC-1) and drops everyone onto the
-        // shared dev fallback. One tester is fine; a room full of testers all become
-        // "test-user", losing their closet, taste identity and memory writes.
-        //
-        // Sent here rather than in the initial session_settings because chat_id is
-        // Hume's to assign and does not exist until this message. If Hume ever declines
-        // a mid-session custom_session_id, this is inert and we are back to today's
-        // behaviour — it cannot make identity resolution worse than not sending it.
-        if (message.chat_id && wsRef.current?.readyState === WebSocket.OPEN) {
-          wsRef.current.send(
-            JSON.stringify({
-              type: "session_settings",
-              custom_session_id: message.chat_id,
-            }),
-          );
-        }
-        break;
+      switch (message.type) {
+        case "chat_metadata":
+          setChatId(message.chat_id ?? null);
+          setChatGroupId(message.chat_group_id ?? null);
+          console.log(`[HumeEVI] Chat started: ${message.chat_id}`);
+          // Tell Hume the id it should forward to our CLM, and make it the SAME id the
+          // sidecar registers under (LiveScreen calls connectSidecar(chatId)).
+          //
+          // Without this the CLM turn arrives with no custom_session_id and no token, so
+          // the backend cannot tell whose turn it is: _resolve_turn_user_id falls through
+          // to borrowing the only live sidecar user, and with 2+ users live it refuses to
+          // guess (correctly — that borrow was audit SEC-1) and drops everyone onto the
+          // shared dev fallback. One tester is fine; a room full of testers all become
+          // "test-user", losing their closet, taste identity and memory writes.
+          //
+          // Sent here rather than in the initial session_settings because chat_id is
+          // Hume's to assign and does not exist until this message. If Hume ever declines
+          // a mid-session custom_session_id, this is inert and we are back to today's
+          // behaviour — it cannot make identity resolution worse than not sending it.
+          if (message.chat_id && wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(
+              JSON.stringify({
+                type: "session_settings",
+                custom_session_id: message.chat_id,
+              }),
+            );
+          }
+          break;
 
-      case "audio_output":
-        setAgentState("speaking");
-        // FIRST chunk only — audio_output fires once per chunk, and it's the leading edge of her
-        // voice that the user experiences as "she answered", not the tail.
-        if (turnRef.current && !turnRef.current.logged) {
-          const t = turnRef.current;
-          t.logged = true;
-          const ttfa = Date.now() - t.askedAt;
-          const think = t.textAt === null ? null : t.textAt - t.askedAt;
-          const speak = t.textAt === null ? null : Date.now() - t.textAt;
-          console.log(
-            `[LATENCY] stage=turn | ttfa_ms=${ttfa} | to_text_ms=${think ?? "?"} | ` +
-              `text_to_audio_ms=${speak ?? "?"}`,
-          );
-        }
-        if (audioSuppressedRef.current) {
-          // Drop the chunk rather than queue it — enqueued audio would play the
-          // instant suppression lifts, which is precisely the collision.
+        case "audio_output":
+          setAgentState("speaking");
+          // FIRST chunk only — audio_output fires once per chunk, and it's the leading edge of her
+          // voice that the user experiences as "she answered", not the tail.
+          if (turnRef.current && !turnRef.current.logged) {
+            const t = turnRef.current;
+            t.logged = true;
+            const ttfa = Date.now() - t.askedAt;
+            const think = t.textAt === null ? null : t.textAt - t.askedAt;
+            const speak = t.textAt === null ? null : Date.now() - t.textAt;
+            console.log(
+              `[LATENCY] stage=turn | ttfa_ms=${ttfa} | to_text_ms=${think ?? "?"} | ` +
+                `text_to_audio_ms=${speak ?? "?"}`,
+            );
+          }
+          if (audioSuppressedRef.current) {
+            // Drop the chunk rather than queue it — enqueued audio would play the
+            // instant suppression lifts, which is precisely the collision.
+            break;
+          }
+          if (message.data) {
+            if (!hasNativeOutputMeterRef.current) scheduleOutputEnvelope(message.data);
+            await NativeAudio.enqueueAudio(message.data);
+          }
+          break;
+
+        case "user_message": {
+          setAgentState("thinking");
+          // Start of the turn's clock — see turnRef. Overwrites any previous turn unconditionally,
+          // which is what we want: an unfinished turn (interrupted, errored) should be dropped
+          // rather than have its stale start time contaminate the next one's number.
+          turnRef.current = { askedAt: Date.now(), textAt: null, logged: false };
+          if (message.message?.content) {
+            setUserTranscript(message.message.content);
+          }
+          // Extract emotion scores from prosody
+          const prosody = message.models?.prosody?.scores;
+          if (prosody) {
+            setUserEmotions(prosody);
+          }
           break;
         }
-        if (message.data) await NativeAudio.enqueueAudio(message.data);
-        break;
 
-      case "user_message":
-        setAgentState("thinking");
-        // Start of the turn's clock — see turnRef. Overwrites any previous turn unconditionally,
-        // which is what we want: an unfinished turn (interrupted, errored) should be dropped
-        // rather than have its stale start time contaminate the next one's number.
-        turnRef.current = { askedAt: Date.now(), textAt: null, logged: false };
-        if (message.message?.content) {
-          setUserTranscript(message.message.content);
-        }
-        // Extract emotion scores from prosody
-        const prosody = message.models?.prosody?.scores;
-        if (prosody) {
-          setUserEmotions(prosody);
-        }
-        break;
+        case "assistant_message":
+          // Her words exist — so our CLM has returned and Hume is now synthesising. Splits the
+          // silence into the half we own and the half we don't.
+          if (turnRef.current && turnRef.current.textAt === null) {
+            turnRef.current.textAt = Date.now();
+          }
+          if (message.message?.content) {
+            setAgentTranscript(message.message.content);
+          }
+          break;
 
-      case "assistant_message":
-        // Her words exist — so our CLM has returned and Hume is now synthesising. Splits the
-        // silence into the half we own and the half we don't.
-        if (turnRef.current && turnRef.current.textAt === null) {
-          turnRef.current.textAt = Date.now();
-        }
-        if (message.message?.content) {
-          setAgentTranscript(message.message.content);
-        }
-        break;
+        case "user_interruption":
+          // The user talked over her, so this turn's time-to-first-audio is meaningless — the audio
+          // that already played wasn't waited for. Drop the clock rather than log a flattering number.
+          turnRef.current = null;
+          NativeAudio.stopPlayback();
+          clearOutputEnvelope();
+          break;
 
-      case "user_interruption":
-        // The user talked over her, so this turn's time-to-first-audio is meaningless — the audio
-        // that already played wasn't waited for. Drop the clock rather than log a flattering number.
-        turnRef.current = null;
-        NativeAudio.stopPlayback();
-        break;
+        case "assistant_end":
+          setAgentState("listening");
+          {
+            const delay = Math.max(0, envelopeCursorRef.current - Date.now());
+            const timer = setTimeout(() => {
+              envelopeTimersRef.current.delete(timer);
+              agentAudioLevel.value = withTiming(0, { duration: 80 });
+            }, delay);
+            envelopeTimersRef.current.add(timer);
+          }
+          break;
 
-      case "assistant_end":
-        setAgentState("listening");
-        break;
+        case "error":
+          console.error("[HumeEVI] Error:", message);
+          setError(message.message || "Unknown EVI error");
+          break;
 
-      case "error":
-        console.error("[HumeEVI] Error:", message);
-        setError(message.message || "Unknown EVI error");
-        break;
-
-      default:
-        break;
-    }
-  }, []);
+        default:
+          break;
+      }
+    },
+    [agentAudioLevel, clearOutputEnvelope, scheduleOutputEnvelope],
+  );
 
   const connect = useCallback(async () => {
     if (isConnectingRef.current || connectionStatus === "connected") return;
@@ -363,12 +435,16 @@ export function useHumeEVI(): UseHumeEVIReturn {
         audioListenerRef.current = null;
         errorListenerRef.current?.remove();
         errorListenerRef.current = null;
+        outputLevelListenerRef.current?.remove();
+        outputLevelListenerRef.current = null;
+        hasNativeOutputMeterRef.current = false;
         // The socket is gone but the mic is still open — release it, or iOS keeps showing the
         // recording indicator for a call that no longer exists.
         NativeAudio.stopRecording().catch(() => {});
         wsRef.current = null;
         setConnectionStatus("disconnected");
         setAgentState("idle");
+        clearOutputEnvelope();
         setIsSessionActive(false);
         setIsSuspended(false);
       };
@@ -396,6 +472,18 @@ export function useHumeEVI(): UseHumeEVIReturn {
           console.error("[HumeEVI] Audio error:", message);
         },
       );
+
+      outputLevelListenerRef.current = NativeAudio.addListener(
+        "onAudioOutputLevel",
+        ({ decibels }: AudioOutputLevelPayload) => {
+          if (!hasNativeOutputMeterRef.current) {
+            hasNativeOutputMeterRef.current = true;
+            clearOutputEnvelope();
+          }
+          const normalized = Math.max(0, Math.min(1, (decibels + 50) / 45));
+          agentAudioLevel.value = normalized;
+        },
+      );
     } catch (err: any) {
       console.error("[HumeEVI] Connect failed:", err);
       setError(err.message || "Failed to connect");
@@ -407,7 +495,13 @@ export function useHumeEVI(): UseHumeEVIReturn {
     } finally {
       isConnectingRef.current = false;
     }
-  }, [connectionStatus, handleIncomingMessage, applyMicState]);
+  }, [
+    connectionStatus,
+    handleIncomingMessage,
+    applyMicState,
+    clearOutputEnvelope,
+    agentAudioLevel,
+  ]);
 
   // Drop the Hume socket and release the mic. Shared by disconnect (the user hung up) and suspend
   // (the meter ran out) — they differ only in what survives afterwards, below.
@@ -416,6 +510,9 @@ export function useHumeEVI(): UseHumeEVIReturn {
     audioListenerRef.current = null;
     errorListenerRef.current?.remove();
     errorListenerRef.current = null;
+    outputLevelListenerRef.current?.remove();
+    outputLevelListenerRef.current = null;
+    hasNativeOutputMeterRef.current = false;
 
     const ws = wsRef.current;
     if (ws) {
@@ -432,9 +529,10 @@ export function useHumeEVI(): UseHumeEVIReturn {
     }
     await NativeAudio.stopRecording().catch(() => {});
     await NativeAudio.stopPlayback().catch(() => {});
+    clearOutputEnvelope();
     setConnectionStatus("disconnected");
     setAgentState("idle");
-  }, []);
+  }, [clearOutputEnvelope]);
 
   const disconnect = useCallback(async () => {
     if (idleTimerRef.current) {
@@ -486,12 +584,14 @@ export function useHumeEVI(): UseHumeEVIReturn {
    * Lifting suppression also flushes whatever Hume queued while it was on, so a
    * greeting spoken into the void does not surface late, on top of Beat 6.
    */
-  const setAudioOutputSuppressed = useCallback((suppressed: boolean) => {
-    audioSuppressedRef.current = suppressed;
-    if (!suppressed) {
+  const setAudioOutputSuppressed = useCallback(
+    (suppressed: boolean) => {
+      audioSuppressedRef.current = suppressed;
       NativeAudio.stopPlayback().catch(() => {});
-    }
-  }, []);
+      clearOutputEnvelope();
+    },
+    [clearOutputEnvelope],
+  );
 
   const setMicPaused = useCallback(
     (paused: boolean) => {
@@ -568,14 +668,16 @@ export function useHumeEVI(): UseHumeEVIReturn {
       }
       audioListenerRef.current?.remove();
       errorListenerRef.current?.remove();
+      outputLevelListenerRef.current?.remove();
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
       }
       NativeAudio.stopRecording().catch(() => {});
       NativeAudio.stopPlayback().catch(() => {});
+      clearOutputEnvelope();
     };
-  }, []);
+  }, [clearOutputEnvelope]);
 
   return {
     connectionStatus,
@@ -583,6 +685,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
     agentState,
     agentTranscript,
     userTranscript,
+    agentAudioLevel,
     isAudioEnabled,
     toggleAudio,
     setMicPaused,

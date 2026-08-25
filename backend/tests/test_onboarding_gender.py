@@ -125,10 +125,10 @@ def test_put_with_no_body_still_completes_and_skips_gender_write(client_and_mode
     user_model.set_onboarding_gender.assert_not_called()
 
 
-def test_gender_write_failure_does_not_fail_completion(client_and_model):
-    # Completion already succeeded; a gender-write hiccup is swallowed (best-effort).
+def test_gender_write_failure_prevents_completion_readiness(client_and_model):
+    # Completion is the Mart build gate, so it must not land ahead of gender.
     client, user_model = client_and_model
     user_model.set_onboarding_gender.side_effect = RuntimeError("db blip")
     r = client.put("/user/onboarding-status", json={"gender": "menswear"})
-    assert r.status_code == 200
-    assert r.json()["success"] is True
+    assert r.status_code == 500
+    user_model.complete_onboarding.assert_not_called()

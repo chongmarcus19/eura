@@ -690,6 +690,7 @@ class UserModel:
                     SET gender_preference = %s,
                         known_facts = COALESCE(known_facts, '{}'::jsonb)
                                       || jsonb_build_object('clothing_gender', %s::text),
+                        mart_profile_version = mart_profile_version + 1,
                         updated_at = %s
                     WHERE user_id = %s
                     """,
@@ -697,7 +698,11 @@ class UserModel:
                 )
             else:
                 cursor.execute(
-                    "UPDATE users SET gender_preference = %s, updated_at = %s WHERE user_id = %s",
+                    """UPDATE users
+                       SET gender_preference = %s,
+                           mart_profile_version = mart_profile_version + 1,
+                           updated_at = %s
+                       WHERE user_id = %s""",
                     (gp, now, user_id),
                 )
             return cursor.rowcount > 0

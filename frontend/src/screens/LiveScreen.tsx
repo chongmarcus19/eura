@@ -111,6 +111,7 @@ export function LiveScreen() {
     agentState,
     agentTranscript,
     userTranscript,
+    agentAudioLevel,
     isAudioEnabled,
     toggleAudio,
     setMicPaused,
@@ -230,7 +231,7 @@ export function LiveScreen() {
   // The photo is in flight (sending → backend camera read → her turn). The sheet is already gone,
   // so the voice screen has to be the one that says "she's looking at it".
   const [isShowingEura, setIsShowingEura] = useState(false);
-  const audioLevel = 0; // TODO: derive from Hume emotion data or audio module
+  const audioLevel = agentAudioLevel;
   const [fitPreferencePrompt] = useState<{
     options: { value: string; label: string; description: string }[];
   } | null>(null); // TODO: re-implement if needed
@@ -769,12 +770,16 @@ export function LiveScreen() {
               <OnboardingBeats
                 beat={beats.beat}
                 isSpeaking={beats.isSpeaking}
+                audioLevel={beats.audioLevel}
+                arrivalReady={beats.arrivalReady}
+                subtitle={beats.subtitle}
                 gender={beats.gender}
                 chips={beats.chips}
                 onSelectGender={beats.selectGender}
                 onToggleChip={beats.toggleChip}
                 onConfirmLane={beats.confirmLane}
                 onLeavePinterest={beats.leavePinterest}
+                onArrivalComplete={beats.markArrivalComplete}
               />
             )}
 

@@ -3,7 +3,6 @@
  * Handles all Mira Mart shopping feed operations
  */
 
-import { Image } from "expo-image";
 import { http } from "./client";
 import {
   MartProduct,
@@ -24,8 +23,19 @@ export async function getFeed(
   if (maxPerGap) params.max_per_gap = maxPerGap;
   if (page) params.page = page;
   if (retryBuild) params.retry = true;
+  if ((page ?? 1) === 1 && !retryBuild) {
+    if (_pageOneInFlight) return _pageOneInFlight;
+    _pageOneInFlight = http.get<MartFeedResponse>("/mart/feed", params);
+    try {
+      return await _pageOneInFlight;
+    } finally {
+      _pageOneInFlight = null;
+    }
+  }
   return http.get<MartFeedResponse>("/mart/feed", params);
 }
+
+let _pageOneInFlight: Promise<MartFeedResponse> | null = null;
 
 /**
  * Add a product to bookmarks
@@ -117,16 +127,13 @@ export async function getBookmarks(): Promise<MartProduct[]> {
 let _prefetched = false;
 export function resetPrefetch(): void {
   _prefetched = false;
+  _pageOneInFlight = null;
 }
 export async function prefetchFeed(): Promise<void> {
   if (_prefetched) return;
   _prefetched = true;
   try {
-    const response = await getFeed(3, 1);
-    const urls = response.items.map((i) => i.image_url).filter(Boolean);
-    if (urls.length > 0) {
-      Image.prefetch(urls);
-    }
+    await getFeed(3, 1);
   } catch (e) {
     console.warn("[Mart] prefetchFeed failed:", e);
     _prefetched = false; // allow retry on next app foreground

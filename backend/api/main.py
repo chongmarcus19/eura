@@ -305,6 +305,9 @@ async def lifespan(app: FastAPI):
                 # runs labelled `onboarding_voice`.
                 "061_add_onboarding_input_mode.sql",
                 "062_add_closet_predication_axes.sql",
+                # The first Mart drop must be tied to the onboarding inputs that produced it.
+                # This monotonic counter makes a late style write detectable server-side.
+                "063_add_mart_profile_version.sql",
             ]
 
             with db.get_connection() as conn:

@@ -9,34 +9,45 @@
 
 import React from "react";
 import { View } from "react-native";
+import { AppText as Text } from "../ui/AppText";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import type { SharedValue } from "react-native-reanimated";
 import { MiraOrb } from "../MiraOrb";
 import { StyleStep } from "./StyleStep";
 import { PinterestStep } from "./PinterestStep";
 import { useTheme } from "../../theme/ThemeContext";
 import type { Beat } from "../../hooks/useOnboardingBeats";
+import { EuraArrival } from "./EuraArrival";
 
 interface OnboardingBeatsProps {
   beat: Beat;
   isSpeaking: boolean;
+  audioLevel: SharedValue<number>;
+  arrivalReady: boolean;
+  subtitle: string | null;
   gender: string | null;
   chips: string[];
   onSelectGender: (id: string) => void;
   onToggleChip: (id: string) => void;
   onConfirmLane: () => void;
   onLeavePinterest: () => void;
+  onArrivalComplete: () => void;
 }
 
 export function OnboardingBeats({
   beat,
   isSpeaking,
+  audioLevel,
+  arrivalReady,
+  subtitle,
   gender,
   chips,
   onSelectGender,
   onToggleChip,
   onConfirmLane,
   onLeavePinterest,
+  onArrivalComplete,
 }: OnboardingBeatsProps) {
   const { colors } = useTheme();
 
@@ -52,7 +63,11 @@ export function OnboardingBeats({
             purpose: the first thing that happens is a person showing up. */}
         {beat === 2 && (
           <View className="flex-1 items-center justify-center px-8">
-            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" />
+            {arrivalReady ? (
+              <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
+            ) : (
+              <EuraArrival onComplete={onArrivalComplete} />
+            )}
           </View>
         )}
 
@@ -64,7 +79,7 @@ export function OnboardingBeats({
             hosted by the beats. Small size — she is presiding, not performing. */}
         {(beat === 3 || beat === 4) && (
           <View className="items-center pt-2 pb-3">
-            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="sm" />
+            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="sm" audioLevel={audioLevel} />
           </View>
         )}
 
@@ -87,7 +102,29 @@ export function OnboardingBeats({
             just settles in while Hume connects, then asks the opener. */}
         {beat === 5 && (
           <View className="flex-1 items-center justify-center px-8">
-            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" />
+            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
+          </View>
+        )}
+
+        {subtitle && (
+          <View
+            pointerEvents="none"
+            accessibilityLiveRegion="polite"
+            accessibilityRole="text"
+            className="absolute left-6 right-6 items-center"
+            style={{ bottom: beat === 3 || beat === 4 ? 92 : 28 }}
+          >
+            <View
+              className="rounded-2xl px-4 py-3"
+              style={{ backgroundColor: colors.foreground + "E8", maxWidth: 560 }}
+            >
+              <Text
+                className="text-center text-base leading-6"
+                style={{ color: colors.background }}
+              >
+                {subtitle}
+              </Text>
+            </View>
           </View>
         )}
       </SafeAreaView>

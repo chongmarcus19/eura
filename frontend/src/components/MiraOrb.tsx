@@ -1,6 +1,7 @@
 import React, { useEffect } from "react";
 import { Pressable, View } from "react-native";
 import Animated, {
+  type SharedValue,
   useSharedValue,
   useAnimatedStyle,
   withRepeat,
@@ -16,7 +17,7 @@ interface MiraOrbProps {
   state?: "idle" | "listening" | "thinking" | "speaking";
   size?: "sm" | "md" | "lg";
   onPress?: () => void;
-  audioLevel?: number;
+  audioLevel?: number | SharedValue<number>;
 }
 
 export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }: MiraOrbProps) {
@@ -26,6 +27,8 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
   const rotation = useSharedValue(0);
   const rippleScale = useSharedValue(1);
   const rippleOpacity = useSharedValue(0);
+  const numericAudioLevel = useSharedValue(typeof audioLevel === "number" ? audioLevel : 0);
+  const outputLevel = typeof audioLevel === "number" ? numericAudioLevel : audioLevel;
 
   const sizes = {
     sm: 48,
@@ -100,23 +103,23 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
     }
   }, [state]);
 
-  // Audio-reactive scaling
+  // Keep numeric callers compatible; sampled output uses a SharedValue and
+  // never re-renders the orb tree per PCM frame.
   useEffect(() => {
-    if (audioLevel > 0 && state === "listening") {
-      pulseScale.value = withSpring(1 + audioLevel * 0.2, {
-        damping: 10,
-        stiffness: 100,
-      });
-    }
-  }, [audioLevel, state]);
+    if (typeof audioLevel === "number") numericAudioLevel.value = audioLevel;
+  }, [audioLevel, numericAudioLevel]);
 
   const outerGlowStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: pulseScale.value }],
-    opacity: pulseOpacity.value * 0.4,
+    transform: [
+      { scale: pulseScale.value * (state === "speaking" ? 1 + outputLevel.value * 0.14 : 1) },
+    ],
+    opacity: pulseOpacity.value * (state === "speaking" ? 0.4 + outputLevel.value * 0.25 : 0.4),
   }));
 
   const middleRingStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: pulseScale.value }],
+    transform: [
+      { scale: pulseScale.value * (state === "speaking" ? 1 + outputLevel.value * 0.1 : 1) },
+    ],
     opacity: pulseOpacity.value * 0.6,
   }));
 

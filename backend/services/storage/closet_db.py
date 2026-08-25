@@ -212,6 +212,41 @@ class ClosetDatabase:
             state = row.get("mart_state") if row else None
             return state if isinstance(state, dict) else None
 
+    def get_mart_build_context(self, user_id: str) -> dict:
+        """Server-authoritative readiness/version for the user's first Mart drop."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT onboarding_completed_at, mart_profile_version
+                FROM users
+                WHERE user_id = %s
+                """,
+                (user_id,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return {"ready": False, "profile_version": 0}
+            return {
+                "ready": row.get("onboarding_completed_at") is not None,
+                "profile_version": int(row.get("mart_profile_version") or 0),
+            }
+
+    def bump_mart_profile_version(self, user_id: str) -> bool:
+        """Mark an onboarding taste input write so a stale first drop can be rebuilt."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE users
+                SET mart_profile_version = mart_profile_version + 1,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = %s
+                """,
+                (user_id,),
+            )
+            return cursor.rowcount > 0
+
     def save_mart_state(self, user_id: str, state: dict) -> bool:
         """Persist the Mart ledger (Mart.snapshot()["ledger"]) to users.mart_state. Last-write-
         wins for Slice 1a (single first-build write); Slice 2's feedback writes add row-level

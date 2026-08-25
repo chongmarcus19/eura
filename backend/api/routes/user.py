@@ -158,6 +158,10 @@ async def update_style_profile(
     if seed:
         db.upsert_taste_identity(user_id, seed)
 
+    # Bump even when the user chose zero aesthetics: completing the picker with
+    # an intentionally empty selection is still a settled onboarding input.
+    db.bump_mart_profile_version(user_id)
+
     logger.info(f"Style profile updated for user: {current_user['email']}")
 
     # Echo the submitted profile back. The iOS client ignores this body (it
@@ -355,6 +359,20 @@ async def complete_onboarding(
     """
     try:
         user_id = current_user["user_id"]
+        # Readiness is written LAST. The Mart route will not start a first build
+        # until this timestamp exists, so gender cannot race behind completion.
+        if body is not None and body.gender:
+            try:
+                if not user_model.set_onboarding_gender(user_id, body.gender):
+                    raise RuntimeError("gender write matched no user")
+            except Exception as e:
+                logger.error(f"set_onboarding_gender failed for {user_id[:8]}: {e}")
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Failed to persist onboarding selections",
+                    headers={"X-Error-Code": "ONBOARDING_SELECTIONS_FAILED"},
+                )
+
         success = user_model.complete_onboarding(user_id)
 
         if not success:
@@ -363,13 +381,6 @@ async def complete_onboarding(
                 detail="User not found",
                 headers={"X-Error-Code": "USER_NOT_FOUND"},
             )
-
-        # Persist the onboarding gender pick (additive; absent on shipped no-body clients).
-        if body is not None and body.gender:
-            try:
-                user_model.set_onboarding_gender(user_id, body.gender)
-            except Exception as e:  # non-fatal: completion already succeeded
-                logger.warning(f"set_onboarding_gender failed for {user_id[:8]} (non-critical): {e}")
 
         # Return updated status
         updated_status = user_model.get_onboarding_status(user_id)
