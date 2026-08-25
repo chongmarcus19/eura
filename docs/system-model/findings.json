@@ -4,20 +4,20 @@
       "class": "derived-static",
       "severity": "write-only",
       "title": "closet_items.brand is written and never read",
-      "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in api + other + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/item_state.py:1688, controller/response_formatter.py:619, methods/generation/inspo.py:179 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
+      "detail": "Written by storage; no production reader anywhere. It IS pulled into scope by a SELECT * in api + other + storage and then never keyed \u2014 reachable is not read. CANDIDATE \u2014 verify before removal; reads arriving through a function argument are not tracked. \u26a0\ufe0f The name is read as a dict key at controller/item_state.py:1739, controller/response_formatter.py:619, methods/generation/inspo.py:179 and elsewhere. If any of those values originate from this column via a function argument, the column IS read and this finding is false \u2014 check there FIRST.",
       "evidence": [
         "eura_mcp/profiles.py:314",
         "scripts/seed_test_data.py:444",
         "services/storage/closet_db.py:1457",
         "services/sysmodel/collect_driven.py:853",
-        "possible arg-read: controller/item_state.py:1688",
+        "possible arg-read: controller/item_state.py:1739",
         "possible arg-read: controller/response_formatter.py:619",
         "possible arg-read: methods/generation/inspo.py:179"
       ],
       "subject": "closet_items.brand",
       "candidate_only": true,
       "possible_arg_reads": [
-        "controller/item_state.py:1688",
+        "controller/item_state.py:1739",
         "controller/response_formatter.py:619",
         "methods/generation/inspo.py:179",
         "prompts/fashion_reasoning.py:160",

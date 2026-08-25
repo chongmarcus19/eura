@@ -1266,3 +1266,87 @@ class TestUnknownHeadFallsBackSafely:
         states = {}
         seed_from_wardrobe(states, [{"text": "navy blazer, white oxford"}])
         assert len(states) == 2
+
+
+class TestKeyColourVocabulary:
+    """R2 defects 3 and 4. The dedup key's colour slot read a SEVENTEEN-word set that
+    has burgundy, camel and olive and does not have blue, red, green or pink — and it
+    took the FIRST match, so `dark` outranked the colour it was modifying.
+
+    Reproduced on `smoke_jordan`'s own garment while checking CD's finding 6, and it is
+    the more severe of the two findings: it needs no ellipsis and no multi-predicate
+    utterance. Two ordinary sentences invert ownership on a garment he owns.
+    """
+
+    def test_two_ordinary_sentences_no_longer_erase_a_garment_he_owns(self):
+        """THE HEADLINE. Before the fix this ended at ONE row, named `light blue
+        oxford`, ownership `not_owned` — a garment he owns, deleted by a sentence
+        about a different-coloured one. No buy question, so T1's exit criterion could
+        not see it."""
+        from controller.item_state import NOT_OWNED, OWNED, observe_user_turn
+
+        states = {}
+        observe_user_turn(states, "i have a light blue oxford", turn=1)
+        observe_user_turn(states, "i don't own a pink oxford", turn=2)
+
+        assert len(states) == 2
+        by_name = {st.name: st for st in states.values()}
+        assert by_name["light blue oxford"].ownership == OWNED
+        assert by_name["pink oxford"].ownership == NOT_OWNED
+
+    @pytest.mark.parametrize("colour", ["blue", "red", "green", "pink", "purple", "yellow", "orange", "indigo", "rust"])
+    def test_a_primary_colour_reaches_the_key(self, colour):
+        """Every one of these keyed with an EMPTY colour slot, so all of them were the
+        same row as each other."""
+        from controller.item_state import _phrase_key
+
+        assert _phrase_key(f"{colour} oxford").startswith(f"{colour}:")
+
+    def test_two_colours_of_one_garment_are_two_rows(self):
+        from controller.item_state import _phrase_key
+
+        assert _phrase_key("blue oxford") != _phrase_key("pink oxford")
+
+    def test_a_shade_no_longer_outranks_the_colour(self):
+        """`dark navy blazer` and `dark olive blazer` both keyed `dark::blazer`."""
+        from controller.item_state import _phrase_key
+
+        assert _phrase_key("dark navy blazer") != _phrase_key("dark olive blazer")
+
+    def test_a_shade_no_longer_splits_one_garment_into_two_rows(self):
+        """The same line's other error direction: `dark navy blazer` did not fold with
+        `navy blazer`, so saying `dark` once opened a second row for one jacket."""
+        from controller.item_state import _phrase_key
+
+        assert _phrase_key("dark navy blazer") == _phrase_key("navy blazer")
+
+    def test_a_shade_still_wins_when_it_is_all_he_said(self):
+        """`dark jeans` is a real distinction from `jeans`; keying it colourless would
+        fold them. The rule is head-final, not shade-hostile."""
+        from controller.item_state import _phrase_key
+
+        assert _phrase_key("dark jeans") != _phrase_key("jeans")
+        assert _phrase_key("dark jeans") == _phrase_key("washed dark denim jeans")
+
+    def test_the_unknown_head_fallback_reads_the_same_vocabulary(self):
+        """`wardrobe_garment` mints a key for a head the garment vocabulary has never
+        seen, and it had its own copy of the narrow colour set — so seeded closet rows
+        took the collision by a second route."""
+        from controller.item_state import wardrobe_garment
+
+        _, blue = wardrobe_garment("blue beanie")
+        _, pink = wardrobe_garment("pink beanie")
+        assert blue != pink
+        assert blue.startswith("blue:")
+
+    def test_a_seeded_blue_row_survives_a_statement_about_another_colour(self):
+        """The warm path, which is where CD found the class. Seeded closets are what
+        make session ten different from session one, and this deleted one of them."""
+        from controller.item_state import OWNED, observe_user_turn, seed_from_wardrobe
+
+        states = {}
+        seed_from_wardrobe(states, [{"text": "light blue oxford", "confidence": 0.85}])
+        observe_user_turn(states, "i don't own a red oxford", turn=1)
+
+        seeded = next(st for st in states.values() if st.name == "light blue oxford")
+        assert seeded.ownership == OWNED

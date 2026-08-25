@@ -1082,6 +1082,58 @@ def _subtype_and_family(phrase: str) -> tuple[str, str]:
     return subtype, family
 
 
+#: THE COLOUR SLOT'S VOCABULARY, AND WHY IT IS NOT `COLOR_MODIFIERS` (R2 defect 3).
+#:
+#: `_phrase_key` read its colour from `COLOR_MODIFIERS` alone — seventeen words that
+#: include burgundy, camel and olive and do NOT include blue, red, green, pink, purple,
+#: yellow or orange. So every primary-coloured garment keyed with an EMPTY colour slot
+#: and collided with every other one of its kind:
+#:
+#:     T1  i have a light blue oxford        ->  :oxford:shirt
+#:     T2  i don't own a pink oxford         ->  :oxford:shirt   SAME ROW
+#:     final state: one row, named light blue oxford, ownership NOT_OWNED
+#:
+#: A garment he owns, erased by a sentence about a different garment — a full ownership
+#: inversion out of two ordinary sentences, with no ellipsis and no multi-predicate
+#: utterance anywhere near it. It is invisible to T1's exit criterion because no buy
+#: question was asked.
+#:
+#: THE FIX WAS ALREADY WRITTEN DOWN, NINE HUNDRED LINES UP. See the comment on
+#: `_MODIFIERS`: the two colour sets are not the same, a colour the walk does not
+#: recognise truncated the phrase, and the fix was to fold both together. That landed
+#: for the phrase walk. This second reader of the same vocabulary never got it — which
+#: is the audit-what-it-READS class, inside the state layer rather than the gates.
+_KEY_COLOURS: frozenset[str] = COLOR_MODIFIERS | frozenset(COLOR_WORDS)
+
+#: A SHADE IS NOT A COLOUR, and `dark` sitting in `COLOR_MODIFIERS` made it one. Because
+#: the scan took the FIRST match, `dark` outranked the actual colour and broke the key in
+#: both directions at once:
+#:
+#:     dark navy blazer   ->  dark::blazer
+#:     dark olive blazer  ->  dark::blazer    merged; they are different jackets
+#:     navy blazer        ->  navy::blazer    split from `dark navy blazer`
+#:
+#: So the scan is head-final like `_subtype_and_family`, for the same reason English
+#: gives it — in "dark navy" the colour is navy and dark modifies it. A shade still wins
+#: when it is all he said, because "dark jeans" is a real distinction from "jeans" and
+#: keying it colourless would fold them.
+_SHADE_QUALIFIERS: frozenset[str] = frozenset({"dark", "light", "pale", "deep", "bright"})
+
+
+def _key_colour(tokens) -> str:
+    """The colour that goes in a dedup key: head-final, shade-aware, never raises."""
+    colour = ""
+    shade = ""
+    for tok in tokens:
+        if tok not in _KEY_COLOURS:
+            continue
+        if tok in _SHADE_QUALIFIERS:
+            shade = tok
+        else:
+            colour = tok
+    return colour or shade
+
+
 def _phrase_key(phrase: str) -> str:
     """Dedup key for a garment phrase: `colour:subtype:family`.
 
@@ -1110,11 +1162,7 @@ def _phrase_key(phrase: str) -> str:
             for tok in _TOKEN_RE.findall(phrase.lower()):
                 if tok in _STANDALONE_HEADS:
                     family = tok
-    color = ""
-    for tok in _TOKEN_RE.findall(phrase.lower()):
-        if tok in COLOR_MODIFIERS:
-            color = tok
-            break
+    color = _key_colour(_TOKEN_RE.findall(phrase.lower()))
     return f"{color}:{subtype}:{family}" if family else ""
 
 
@@ -1193,7 +1241,10 @@ def wardrobe_garment(text: str) -> tuple[str, str] | None:
             key = _phrase_key(phrase)
             return (phrase, key) if key else None
 
-        colour = next((t for t in toks if t in COLOR_MODIFIERS), "")
+        # Same vocabulary as `_phrase_key` — this branch mints a key for a head the
+        # garment vocabulary has never seen ("a blue beanie"), and reading a narrower
+        # colour set here would collide those the same way.
+        colour = _key_colour(toks)
         return (text.strip(), f"{colour}::{last}")
     except Exception:  # pragma: no cover - defensive; must never break a seed
         return None
