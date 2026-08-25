@@ -73,3 +73,48 @@ class TestContradictedRationale:
         for bad_resp in ("", None, 3, "x" * 5000):
             for bad_g in (None, [], ["white oxford"], "not a list", [None, 3]):
                 assert isinstance(contradicted_rationale(bad_resp, bad_g), list)
+
+
+class TestTheCheckIsNotDeadOnLayeredOutfits:
+    """J4 (2026-08-25) — the diagnosis CD asked for before any widening.
+
+    This check shipped in the last round and never fired. The reason was a quantifier,
+    not a narrow table: the bare-neckline branch required `all()` garments on the table
+    to cover the neck, and a blazer correctly does not. So one layer disarmed it, and it
+    was dead on every layered outfit — which is most floor outfits.
+
+    Run 0bb140be: a navy oxford, a navy blazer and indigo denim, and she said "that
+    neckline's a bit bare" about a collared shirt.
+    """
+
+    RATIONALE = "That neckline is a bit bare; a thin chain would fill it without being loud."
+
+    def test_the_layered_outfit_that_shipped_the_defect(self):
+        assert contradicted_rationale(self.RATIONALE, ["navy oxford", "navy blazer", "indigo denim"])
+
+    def test_the_single_garment_case_still_fires(self):
+        """The one shape it could already catch. Kept so the fix is a widening of
+        coverage and not a move of it."""
+        assert contradicted_rationale(self.RATIONALE, ["navy oxford"])
+
+    def test_a_genuinely_bare_neckline_produces_no_finding(self):
+        """The false-positive half. A tank has no collar and no neck coverage, so the
+        rationale is TRUE and the detector must stay silent — otherwise this becomes a
+        ban on talking about necklines."""
+        assert contradicted_rationale(self.RATIONALE, ["black tank"]) == []
+
+    def test_a_tank_under_an_open_blazer_is_still_bare(self):
+        """`any` is the right quantifier because it matches what the claim means. A
+        blazer over a tank does not close at the neck, so nothing covers it."""
+        assert contradicted_rationale(self.RATIONALE, ["black tank", "navy blazer"]) == []
+
+    def test_an_unknown_garment_produces_no_finding(self):
+        """Silence over invention, unchanged."""
+        assert contradicted_rationale(self.RATIONALE, ["cargo pants"]) == []
+
+    def test_the_collar_branch_is_untouched(self):
+        """It asks the OPPOSITE question and is already correctly universal: "the
+        collar" is incoherent only when nothing on the table has one. Fires on a tee
+        alone, silent the moment a blazer is added."""
+        assert contradicted_rationale("The collar frames it well.", ["grey tee"])
+        assert contradicted_rationale("The collar frames it well.", ["grey tee", "navy blazer"]) == []

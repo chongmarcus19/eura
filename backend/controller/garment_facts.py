@@ -108,7 +108,23 @@ def contradicted_rationale(response: str, garments) -> list[str]:
         return []
     out: list[str] = []
     for clause in re.split(r"(?<=[.!?;])\s+", response):
-        if _BARE_NECK_RE.search(clause) and all(f.get("covers_neck") for f in known):
+        # THE QUANTIFIER WAS THE BUG (2026-08-25). This read `all(...)`, so ONE garment
+        # on the table that does not close at the neck disarmed the whole check — and a
+        # blazer is such a garment, correctly. Run 0bb140be is a navy oxford, a navy
+        # blazer and indigo denim: `_FACTS["blazer"]["covers_neck"]` is False, `all(...)`
+        # was False, and "that neckline's a bit bare" shipped about a collared shirt.
+        # The check was dead on every LAYERED outfit, which is most floor outfits, which
+        # is most of what this round cares about.
+        #
+        # `any` is what the claim actually means. A neckline is bare only if NOTHING on
+        # the table covers the neck — a tee under an open blazer still has no bare
+        # neckline. The collar branch below asks the opposite question and is already
+        # correctly universal, which is how the two came to share a shape they should
+        # never have shared.
+        #
+        # This is a CORRECTION, not a widening. It was diagnosed before the table was
+        # touched, and the table is unchanged.
+        if _BARE_NECK_RE.search(clause) and any(f.get("covers_neck") for f in known):
             out.append(clause.strip()[:160])
             continue
         # Only fires when NOTHING on the table has a collar. If he is wearing a
