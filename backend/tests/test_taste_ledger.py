@@ -453,6 +453,82 @@ def test_extraction_runs_for_style_intent():
     ctrl.db.upsert_taste_extraction.assert_called_once()
 
 
+def test_extraction_writes_off_the_event_loop_with_arguments_intact():
+    """Both DB writes moved into one `asyncio.to_thread` (2026-08-25 latency audit:
+    this fire-and-forget task was freezing the loop for up to 1,489ms while the NEXT
+    turn ran). Two things have to hold and neither is visible from the outside:
+
+      1. Neither write executes on the loop's thread.
+      2. Both still receive exactly the arguments they did before — the taste upsert's
+         source/session/user_text triple is what keeps conviction honest (#63), so a
+         threading change that quietly dropped one would be a data bug, not a perf bug.
+    """
+    import asyncio
+    import threading
+
+    from controller.mira_controller import MiraController
+
+    loop_thread = threading.get_ident()
+    write_threads = []
+
+    ctrl = MagicMock()
+    ctrl.state = MagicMock()
+    ctrl.state.session_id = "sess-1"
+    ctrl.state.conversation_history = [
+        {"user": "I love earth tones", "mira": "great taste"},
+        {"user": "I hate pastels", "mira": "noted"},
+    ]
+    ctrl.user_id = "test-user"
+    ctrl._extraction_turn_counter = 2
+    ctrl.db = MagicMock()
+    ctrl.db.upsert_taste_extraction.side_effect = lambda *a, **k: write_threads.append(threading.get_ident())
+    ctrl._memory_model = MagicMock()
+    ctrl._memory_model.add_memory.side_effect = lambda *a, **k: write_threads.append(threading.get_ident())
+    ctrl.llm_client = MagicMock()
+    ctrl.llm_client.analyze_with_text_async = AsyncMock(
+        return_value={
+            "taste_signals": {"color_preferences": {"avoids": ["pastels"]}},
+            "memories": [
+                {"type": "preference", "content": "hates pastels"},
+                {"type": "preference", "content": "likes earth tones"},
+            ],
+        }
+    )
+    ctrl._extract_signals_and_memories = MiraController._extract_signals_and_memories.__get__(ctrl)
+
+    asyncio.run(
+        ctrl._extract_signals_and_memories(
+            user_input="I hate pastels",
+            response="noted",
+            intents=["fashion_question"],
+        )
+    )
+
+    # 1 taste upsert + 2 memories, none of them on the loop's thread.
+    assert len(write_threads) == 3, f"expected 3 writes, saw {len(write_threads)}"
+    assert loop_thread not in write_threads, "a DB write ran on the event loop"
+    # ...and all three in ONE thread, not one per row — a to_thread per memory would
+    # trade a loop stall for N pool checkouts against maxconn=30.
+    assert len(set(write_threads)) == 1, "writes were split across threads"
+
+    # 2. Arguments intact.
+    args, kwargs = ctrl.db.upsert_taste_extraction.call_args
+    assert args[0] == "test-user"
+    assert args[1] == {"color_preferences": {"avoids": ["pastels"]}}
+    assert kwargs["session"] == "sess-1"
+    assert kwargs["source"] is not None
+    # "I hate pastels" carries a dislike signal, so the utterance attests the term.
+    assert kwargs["user_text"] == "I hate pastels"
+
+    assert ctrl._memory_model.add_memory.call_count == 2
+    mem_kwargs = ctrl._memory_model.add_memory.call_args_list[0].kwargs
+    assert mem_kwargs["user_id"] == "test-user"
+    assert mem_kwargs["memory_type"] == "preference"
+    assert mem_kwargs["content"] == "hates pastels"
+    assert mem_kwargs["source"] == "conversation"
+    assert mem_kwargs["confidence"] == 0.8
+
+
 def test_extraction_handles_llm_failure_gracefully():
     """Extraction swallows exceptions without affecting caller."""
     import asyncio

@@ -341,6 +341,10 @@ class TasteContextMixin:
                 return
 
             # --- Process taste signals ---
+            # Declared ahead of the validation below because the persist thread closes
+            # over them: empty/None here means "nothing survived validation, write nothing".
+            _taste_to_write: dict | None = None
+            _attesting_text = ""
             taste = result.get("taste_signals", {})
             # Inert trace: raw model output BEFORE post-filtering, so we can see
             # whether the extraction prompt emitted dislikes_constraints at all.
@@ -385,15 +389,7 @@ class TasteContextMixin:
                     # utterance only attests anything when it carries a preference signal;
                     # "" means "we have their words and they stated no preference".
                     _attesting_text = user_input if _DISLIKE_SIGNAL_PATTERN.search(user_input or "") else ""
-                    self.db.upsert_taste_extraction(
-                        self.user_id,
-                        taste,
-                        source=SOURCE_CONVERSATION,
-                        session=self.state.session_id,
-                        user_text=_attesting_text,
-                    )
-                    self._taste_context_cache = None
-                    logger.info(f"Extracted taste signals for user {self.user_id[:8]}: {list(taste.keys())}")
+                    _taste_to_write = taste
 
             # --- Process memories ---
             from api.models import UserMemoryModel
@@ -402,7 +398,9 @@ class TasteContextMixin:
             if isinstance(memories_raw, dict) or not isinstance(memories_raw, list):
                 memories_raw = []
 
-            saved_count = 0
+            # Validate on THIS side of the thread — it is pure dict work, and keeping it
+            # here means the thread holds a pool connection for the writes alone.
+            _pending_memories = []
             for mem in memories_raw:
                 if not isinstance(mem, dict):
                     continue
@@ -410,21 +408,61 @@ class TasteContextMixin:
                 content = mem.get("content", "").strip()
                 if not content or mem_type not in UserMemoryModel.VALID_TYPES:
                     continue
+                _pending_memories.append(
+                    {
+                        "user_id": self.user_id,
+                        "memory_type": mem_type,
+                        "content": content,
+                        "source": "conversation",
+                        "confidence": 0.8,
+                        "metadata": mem.get("metadata") if isinstance(mem.get("metadata"), dict) else None,
+                    }
+                )
 
-                metadata = mem.get("metadata") if isinstance(mem.get("metadata"), dict) else None
-                try:
-                    self._memory_model.add_memory(
-                        user_id=self.user_id,
-                        memory_type=mem_type,
-                        content=content,
-                        source="conversation",
-                        confidence=0.8,
-                        metadata=metadata,
+            # BOTH WRITES IN ONE THREAD.
+            #
+            # This coroutine is fire-and-forget, which made it look free. It was not:
+            # `upsert_taste_extraction` and `add_memory` are SYNCHRONOUS, so the task
+            # froze the event loop while the NEXT turn was already running. The
+            # 2026-08-25 audit's watchdog measured a 1,489ms unbroken stall here, and
+            # three of the four turns that reported 2.6-3.6s of "intent classification"
+            # were the turn immediately after a substantive one — the classifier was
+            # fine, the loop was frozen underneath it.
+            #
+            # ONE thread for the whole block, not one per memory: `add_memory` is a
+            # round-trip each, and a to_thread per row would trade a loop stall for
+            # N pool checkouts (the pool is ThreadedConnectionPool, maxconn=30).
+            #
+            # Same shape as `_log_raw_session_turn` (mira_controller) and
+            # `conversational_entry_service._sync_save`, which already do this. This was
+            # the last fire-and-forget path still writing on the loop.
+            def _sync_persist() -> int:
+                if _taste_to_write:
+                    self.db.upsert_taste_extraction(
+                        self.user_id,
+                        _taste_to_write,
+                        source=SOURCE_CONVERSATION,
+                        session=self.state.session_id,
+                        user_text=_attesting_text,
                     )
-                    saved_count += 1
-                except Exception as e:
-                    logger.warning(f"Failed to save memory: {e}")
+                saved = 0
+                for kwargs in _pending_memories:
+                    try:
+                        self._memory_model.add_memory(**kwargs)
+                        saved += 1
+                    except Exception as e:
+                        logger.warning(f"Failed to save memory: {e}")
+                return saved
 
+            saved_count = 0
+            if _taste_to_write or _pending_memories:
+                saved_count = await asyncio.to_thread(_sync_persist)
+
+            # Cache invalidation and logging stay on the async side so the thread does
+            # pure I/O and nothing reads controller state from two places at once.
+            if _taste_to_write:
+                self._taste_context_cache = None
+                logger.info(f"Extracted taste signals for user {self.user_id[:8]}: {list(_taste_to_write.keys())}")
             if saved_count:
                 self._taste_context_cache = None
                 logger.info(f"Extracted {saved_count} memories for user {self.user_id[:8]}")
