@@ -68,6 +68,7 @@ from controller.coaching_keywords import (
     answer_must_survive as _answer_must_survive,
     has_accessory_rejection,
     has_occasion_context as _has_occasion_context,
+    imperative_camera_invite as _imperative_camera_invite,
     is_closure_signal,
 )
 from controller import garment_facts as _garment_facts
@@ -812,6 +813,19 @@ class MiraController(
         worded = (not invoked) and asked_to_look_without_marker(cleaned, invoked)
         if not (invoked or worded):
             return cleaned
+
+        # J7 (2026-08-25) — AN INVITE THAT SHIPS HAS TO BE ONE HE CAN DECLINE.
+        # `_CAMERA_OFFER_5C2` already names "let me see it" and "show me how it's
+        # sitting" as the wrong shape, and c9c0c5f6 and 38f37553 produced them anyway.
+        # Prompt-only bans leak; this is the deterministic half. Cut rather than
+        # rewritten — turning an order into a question changes what she decided to do,
+        # not how she said it. The timing gate (locked / closed / declined / spent) is
+        # below and is unchanged.
+        _imperative = _imperative_camera_invite(cleaned)
+        if _imperative:
+            cleaned = cut_camera_invite(cleaned)
+            logger.info("[CAMERA] imperative invite cut: %r", _imperative)
+            _rw.LAST_REWRITE_CAPTURE.setdefault("imperative_camera_invites", []).append(_imperative)
 
         # A10 — MAX ONE INVITE PER SESSION, AND NONE AFTER A DECLINE. Both were
         # acceptance criteria and neither was enforced anywhere: suppression was
@@ -1574,6 +1588,12 @@ class MiraController(
                     st.name for st in self._item_states().values()
                 ]
                 _bad_rationale = _garment_facts.contradicted_rationale(final_response, _on_table)
+                # J4 part 2 — and a claim about the outfit's own COLOURS, checked against
+                # the outfit rather than against a category fact. Run 0bb140be said
+                # "you're not doubling up on blue tones at the top" about a navy oxford,
+                # a navy blazer and indigo denim. Factually backwards, and worse than a
+                # generic line because the user can see it for himself.
+                _bad_rationale += _garment_facts.contradicted_palette(final_response, _on_table)
                 if _bad_rationale:
                     logger.warning("[J3] rationale contradicts the garment: %s", _bad_rationale)
                     _rw.LAST_REWRITE_CAPTURE.setdefault("contradicted_rationale", []).extend(_bad_rationale)
@@ -1586,6 +1606,22 @@ class MiraController(
                     final_response,
                     user_input,
                     sensitive=_occasion_is_sensitive(self.fsm.occasion if self.fsm else None),
+                )
+
+                # J6 — SAME CLASS, TWO NEW PLACES, AND NEITHER IS BEREAVEMENT-ONLY.
+                # a1011cea: he said his PARTNER's parents, she said "her parents".
+                # 7c74b6b8: he said NYC in August, she said "Brooklyn casual in fall".
+                # Deliberately NOT `detect_invented_third_party` ungated — that
+                # detector's own docstring explains why firing on any pronoun everywhere
+                # is the cry-wolf failure. These fire only when the user's words left
+                # the blank she filled.
+                _history_text = " ".join((h.get("user") or "") for h in (self.state.conversation_history or []))
+                _rw.detect_assumed_gender(final_response, user_input, _history_text)
+                _rw.detect_invented_environment(
+                    final_response,
+                    user_input,
+                    history=_history_text,
+                    weather=self.state.context.get("weather"),
                 )
 
                 detect_self_repetition(

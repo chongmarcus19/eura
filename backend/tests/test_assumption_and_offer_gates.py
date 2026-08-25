@@ -1,0 +1,137 @@
+"""J4 part 2 / J6 / J7 (2026-08-25) — claims she had no source for.
+
+Three detectors, one shape of defect: a confident specific about something she was
+never told. They are grouped because each one's false-positive risk is the same, and it
+is high — every one of them is a rule about ORDINARY ENGLISH, and this codebase has
+shipped three rules derived from a single observed string that then fired on correct
+sentences.
+
+So each class below leads with what must stay silent.
+"""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from controller.coaching_keywords import imperative_camera_invite
+from controller.garment_facts import contradicted_palette
+from controller.response_rewriter import detect_assumed_gender, detect_invented_environment
+
+TONAL = ["navy oxford", "navy blazer", "indigo denim"]
+MIXED = ["white oxford", "olive chinos", "brown loafers"]
+
+
+class TestPaletteClaims:
+    """Run 0bb140be: "you're not doubling up on blue tones at the top", about an outfit
+    that is navy, navy and indigo. Factually backwards, and worse than a generic line
+    because the user can see it for himself."""
+
+    def test_a_correct_no_repeat_claim_is_silent(self):
+        assert contradicted_palette("You're not doubling up on blue tones.", MIXED) == []
+
+    def test_a_correct_tonal_claim_is_silent(self):
+        assert contradicted_palette("That's a tonal navy run.", TONAL) == []
+
+    def test_an_outfit_with_no_recognised_colours_produces_nothing(self):
+        """Silence over invention. `None` from the palette read is "we cannot say",
+        which is not the same as "no", and collapsing them makes this a generator of
+        confident nonsense in the other direction."""
+        assert contradicted_palette("You're not doubling up.", ["cargo pants"]) == []
+
+    def test_one_coloured_garment_is_not_enough_to_judge(self):
+        assert contradicted_palette("You're not doubling up.", ["navy blazer"]) == []
+
+    def test_the_backwards_claim_that_shipped(self):
+        assert contradicted_palette("You're not doubling up on blue tones at the top.", TONAL)
+
+    def test_a_tonal_claim_about_a_mixed_outfit_fires(self):
+        assert contradicted_palette("That's a tonal run.", MIXED)
+
+    def test_denim_and_indigo_resolve_into_blue(self):
+        """The family vocabulary is `services.fashion.color_vocab.COLOR_FAMILY`,
+        imported rather than re-derived — it already maps both, and its own note carries
+        the ruling to reuse it rather than write a second list."""
+        from controller.garment_facts import _repeats_a_colour
+
+        assert _repeats_a_colour(["navy blazer", "indigo denim"]) is True
+        assert _repeats_a_colour(["navy blazer", "olive chinos"]) is False
+
+
+class TestAssumedGender:
+    """a1011cea: the user said his PARTNER'S parents. She said "meeting her parents"."""
+
+    def test_a_gender_he_supplied_is_not_an_inference(self):
+        """The rule forbids filling a blank, not using what he gave."""
+        assert detect_assumed_gender("Meeting her parents, keep it sharp.", "i'm meeting my wife's parents") == []
+
+    def test_no_neutral_third_party_means_no_finding(self):
+        """`him` in an ordinary session is usually a brand founder. Ungating the
+        bereavement detector wholesale would have proved its own docstring right."""
+        assert detect_assumed_gender("He founded the brand in 1953.", "tell me about drakes") == []
+
+    def test_the_blank_she_filled(self):
+        assert detect_assumed_gender("Meeting her parents, keep it sharp.", "i'm meeting my partner's parents")
+
+    def test_a_neutral_client_gendered(self):
+        assert detect_assumed_gender("He'll notice the shoes.", "dinner with a client thursday")
+
+    def test_history_counts_as_his_words(self):
+        """He may have given the gender three turns ago. A detector that only reads the
+        current turn manufactures a finding out of the conversation's own memory."""
+        said = detect_assumed_gender("Meeting her parents.", "what should i wear", history="my wife's parents")
+        assert said == []
+
+
+class TestInventedEnvironment:
+    """7c74b6b8: the user said NYC, in August. She said "Brooklyn casual in fall"."""
+
+    def test_a_location_he_gave_is_grounded(self):
+        assert detect_invented_environment("Brooklyn casual works here.", "im in brooklyn") == []
+
+    def test_a_season_the_weather_channel_gave_is_grounded(self):
+        """The product HAS a weather channel. A season that came from real data is
+        grounded and saying it is the point."""
+        assert detect_invented_environment("Good for fall.", "what should i wear", weather="fall, 55F") == []
+
+    def test_a_season_word_inside_a_garment_name_is_not_a_claim(self):
+        """ "a winter coat" is a garment; "in fall" is a claim about now. Unframed season
+        words are the ordinary vocabulary of this product."""
+        assert detect_invented_environment("Grab a winter coat.", "im in nyc") == []
+
+    def test_the_neighbourhood_and_the_season_that_shipped(self):
+        hits = detect_invented_environment("Brooklyn casual in fall works here.", "im in nyc")
+        assert "Brooklyn" in hits
+        assert any("fall" in h for h in hits)
+
+    def test_it_never_raises(self):
+        for junk in (None, "", 123, []):
+            assert detect_invented_environment(junk, "im in nyc") == []
+            assert detect_assumed_gender(junk, "my partner's parents") == []
+
+
+class TestCameraIsAnOffer:
+    """c9c0c5f6 "Show me how it's sitting on you" at lock-in; 38f37553 "Let me see it."
+    `_CAMERA_OFFER_5C2` names both as the wrong shape and the model produced them
+    anyway. Prompt-only bans leak — the standing finding of this codebase."""
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "Want to show me how it's sitting?",
+            "Can I see how it hangs?",
+            "Navy blazer and dark denim.",
+        ],
+    )
+    def test_offers_and_ordinary_turns_are_untouched(self, said):
+        assert imperative_camera_invite(said) is None
+
+    @pytest.mark.parametrize("said", ["Show me how it's sitting on you.", "Let me see it."])
+    def test_instructions_are_caught(self, said):
+        assert imperative_camera_invite(said) == said.strip()
+
+    def test_it_never_raises(self):
+        for junk in (None, "", 123, []):
+            assert imperative_camera_invite(junk) is None

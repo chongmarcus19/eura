@@ -1191,3 +1191,49 @@ _OCCASION_CONTEXT_RE = re.compile(
 def has_occasion_context(text: str) -> bool:
     """Did the user say something that DECIDES this occasion's floor? Pure; never raises."""
     return bool(text and isinstance(text, str) and _OCCASION_CONTEXT_RE.search(text))
+
+
+# ---------------------------------------------------------------------------
+# J7 — A CAMERA INVITE IS AN OFFER, NOT AN INSTRUCTION (2026-08-25)
+#
+#   c9c0c5f6  "Show me how it's sitting on you"   at lock-in
+#   38f37553  "Let me see it."
+#
+# `_CAMERA_OFFER_5C2` already says offer once, as a question he can decline, and names
+# both of these as the wrong shape. The model produced them anyway. Prompt-only bans
+# leak — that is the standing finding of this codebase, recorded three separate times in
+# response_rewriter — so this is the deterministic half.
+#
+# THE GRAMMATICAL TEST IS THE WHOLE RULE, and it is testable in a way "sound casual" is
+# not: an offer ends in a question mark. "Want to show me how it's sitting?" is a
+# question he can say no to. "Show me how it's sitting" is a thing he has been told to
+# do, and there is no room in it to decline.
+#
+# CUT, NOT REWRITTEN. There is no honest rewrite — turning an instruction into a
+# question changes what she decided to do, not how she said it — and this module's
+# other suppressors follow the same rule for the same reason.
+#
+# THE TIMING GATE IS ELSEWHERE AND ALREADY EXISTS. `_take_camera_marker` suppresses an
+# invite once the outfit is locked or the user has closed. That gate reads the closure
+# state, which is why J5's tag-question fix arms this one too: 0bb140be's "no more
+# changes, right?" never registered as a close, so nothing downstream of it could fire.
+# ---------------------------------------------------------------------------
+
+
+def imperative_camera_invite(text: str) -> str | None:
+    """The camera-invite sentence in `text` if it is an ORDER rather than an offer.
+
+    Returns the offending sentence, or None. Pure; never raises.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+            if not _CAMERA_ASK_SENTENCE_RE.search(sentence):
+                continue
+            if sentence.rstrip().endswith("?"):
+                continue
+            return sentence.strip()[:160]
+    except Exception:
+        return None
+    return None

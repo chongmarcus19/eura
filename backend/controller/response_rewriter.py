@@ -2628,3 +2628,118 @@ def detect_context_free_endorsement(
         return endorsements
     except Exception:
         return []
+
+
+# ---------------------------------------------------------------------------
+# J6 — ASSUMPTIONS ABOUT PEOPLE AND PLACES SHE WAS NEVER TOLD (2026-08-25)
+#
+#   a1011cea  the user said his PARTNER'S parents. She said "meeting HER parents."
+#   7c74b6b8  the user said NYC, in August. She said "Brooklyn casual in fall."
+#
+# Same class as last round's J5 in new places, and both are the kind of wrong that
+# costs more than a bad outfit: one misgenders someone the user is about to meet, the
+# other is a confident claim about the weather he is standing in.
+#
+# WHY THIS IS NOT `detect_invented_third_party` UNGATED. That detector is armed only on
+# bereavement occasions and its own docstring says why: `him` in an ordinary session is
+# usually a brand founder, a friend she has been told about, or the user's boss, and
+# firing on it everywhere is the cry-wolf failure. Ungating it wholesale would have
+# proved that comment right.
+#
+# So the rule is narrower than "she used a pronoun". It fires when the user described a
+# third party in NEUTRAL terms and she answered with a GENDERED one — an inference with
+# a visible source, rather than any gendered word anywhere. "My wife's parents" licenses
+# "her parents"; "my partner's parents" does not.
+# ---------------------------------------------------------------------------
+
+#: Third parties people name without giving a gender.
+_NEUTRAL_THIRD_PARTY_RE = re.compile(
+    r"\b(?:partner|spouse|parents|in-?laws|client|clients|boss|manager|colleague|coworker"
+    r"|friend|friends|mate|team|interviewer|recruiter|kid|kids|child|children|sibling"
+    r"|roommate|flatmate|neighbour|neighbor)\b",
+    re.I,
+)
+
+#: The gendered words that would be an inference about them.
+_GENDERED_RE = re.compile(
+    r"\b(?:he|him|his|she|her|hers|husband|wife|boyfriend|girlfriend"
+    r"|father|mother|dad|mum|mom|brother|sister|son|daughter|uncle|aunt"
+    r"|guy|guys|man|men|woman|women|lady|gentleman)\b",
+    re.I,
+)
+
+#: Season words, in a frame that makes them a claim about NOW rather than about a
+#: garment's weight. "a winter coat" is a garment; "in fall" is a claim.
+#:
+#: NARROW ON PURPOSE, per the trap about rules derived from one observed string.
+#: Unframed season words are the ordinary vocabulary of this product and are untouched.
+_SEASON_CLAIM_RE = re.compile(
+    r"\b(?:in|for|it'?s|its|this|right\s+now\s+in)\s+(?:the\s+)?"
+    r"(?:spring|summer|fall|autumn|winter)\b"
+    r"|\b(?:spring|summer|fall|autumn|winter)\s+(?:weather|heat|chill|cold|air)\b",
+    re.I,
+)
+
+#: Places specific enough to be a claim. A neighbourhood or a city she was not given is
+#: an invention; "the office" and "downtown" are not places, they are rooms.
+_PLACE_RE = re.compile(
+    r"\b(?:Brooklyn|Manhattan|Queens|Bronx|SoHo|Tribeca|Williamsburg|Shoreditch|Hackney"
+    r"|Mayfair|Chelsea|Silver\s?Lake|Venice|Wicker\s?Park|Mission|Capitol\s?Hill"
+    r"|London|Paris|Milan|Tokyo|Berlin|Copenhagen|Sydney|Toronto|Chicago|Austin|Portland)\b"
+)
+
+
+def detect_assumed_gender(response: str, user_text: str = "", history: str = "") -> list[str]:
+    """Gendered references to a third party the user described neutrally. Never raises.
+
+    Fires ONLY when the user's own words named the party without a gender and she
+    supplied one. Anything he said licenses itself — the rule forbids filling a blank,
+    not using what he gave.
+    """
+    if not response or not isinstance(response, str):
+        return []
+    try:
+        said = f"{history or ''} {user_text or ''}".casefold()
+        if not _NEUTRAL_THIRD_PARTY_RE.search(said):
+            return []
+        if _GENDERED_RE.search(said):
+            # He gave a gender somewhere. Not a blank, so not this detector's business.
+            return []
+        hits = [m.group(0) for m in _GENDERED_RE.finditer(response)]
+        if hits:
+            logger.warning("[J6] gender assumed for a third party described neutrally: %s", hits)
+            LAST_REWRITE_CAPTURE.setdefault("assumed_gender", []).extend(hits[:6])
+        return hits[:6]
+    except Exception:
+        return []
+
+
+def detect_invented_environment(
+    response: str, user_text: str = "", *, history: str = "", weather: str | None = None
+) -> list[str]:
+    """Locations and seasons she asserted with no source. Never raises.
+
+    Weather is passed in because the product HAS a weather channel: a season or a
+    temperature that came from real data is grounded and saying it is the point. This
+    fires on the ones that came from nowhere.
+    """
+    if not response or not isinstance(response, str):
+        return []
+    try:
+        said = f"{history or ''} {user_text or ''} {weather or ''}".casefold()
+        hits: list[str] = []
+        for match in _PLACE_RE.finditer(response):
+            if match.group(0).casefold() not in said:
+                hits.append(match.group(0))
+        # A season claim is grounded when the user or the weather channel named that
+        # season. Otherwise she has invented the time of year.
+        for match in _SEASON_CLAIM_RE.finditer(response):
+            season = re.search(r"spring|summer|fall|autumn|winter", match.group(0), re.I)
+            if season and season.group(0).casefold() not in said:
+                hits.append(match.group(0).strip())
+        if hits:
+            logger.warning("[J6] invented location or season: %s", hits)
+            LAST_REWRITE_CAPTURE.setdefault("invented_environment", []).extend(hits[:6])
+        return hits[:6]
+    except Exception:
+        return []
