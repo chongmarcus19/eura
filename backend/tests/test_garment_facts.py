@@ -262,3 +262,42 @@ class TestBackwardsMechanics:
 
         for junk in (None, "", 123, []):
             assert contradicted_mechanics(junk) == []
+
+
+class TestANegatedBareNeckClaimIsTheOppositeClaim:
+    """FOUND ON THE FINAL SWEEP, and it is the cry-wolf direction.
+
+        `directness` T3: "Business dinner, you want a clean neckline, not an open collar."
+
+    `_BARE_NECK_RE` matches "neckline" ... "open" straight across the negation, so the
+    sentence telling him to KEEP IT CLOSED read as a claim that it was open. She was
+    right and the gate failed her.
+
+    That is more expensive than a miss: a gate that fires on correct output gets ignored,
+    and then it is protecting nothing. This whole round exists because two gates were
+    protecting nothing.
+    """
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "Business dinner, you want a clean neckline, not an open collar.",
+            "Don't leave it open at the neck.",
+            "Keep the collar buttoned.",
+            "Keep the neckline clean under the blazer.",
+            "Not an open collar for this one.",
+        ],
+    )
+    def test_telling_him_to_keep_it_closed_is_not_a_bare_neck_claim(self, said):
+        assert contradicted_rationale(said, ["white oxford shirt"]) == [], said
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "That neckline's a bit bare, and a simple watch would finish it.",
+            "A thin chain would fill it nicely.",
+            "A chain would fill it nicely.",
+        ],
+    )
+    def test_the_real_claim_still_fires(self, said):
+        assert contradicted_rationale(said, ["white oxford shirt"]), said

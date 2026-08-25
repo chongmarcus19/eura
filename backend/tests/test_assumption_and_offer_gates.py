@@ -350,3 +350,72 @@ class TestMemoryNarration:
         assert rw.detect_memory_narration("I don't have a navy knit on record for you.") == []
         monkeypatch.setattr(rw, "STORE_VOCAB_GATE", True)
         assert rw.detect_memory_narration("I don't have a navy knit on record for you.")
+
+
+class TestTheHarmGateDoesNotFireOnTrousers:
+    """J5 — FOUND THE MOMENT THE TRANSPORT WAS REPAIRED, AND THE REASON THAT REPAIR
+    MATTERED MORE THAN THE FINDING IT WAS BUILT FOR.
+
+    `invented_third_party` is a HARD gate that had never reached a scorecard, so nobody
+    had ever seen what it does. On the first sweep where it could speak, it failed BOTH
+    funeral packs — for garments:
+
+        bereavement       "Make sure the jeans are your darkest pair and press THEM."
+        floor_first_turn  "Your black cargos work if THEY're your cleanest pair."
+
+    Neither is a person. Clothes are plural nouns and English pronominalises them exactly
+    like people, so `them`/`they`/`their` in a styling sentence is the ORDINARY case — and
+    a bereavement turn is made almost entirely of styling sentences. The gate would have
+    red-flagged every funeral run from the day it became visible.
+
+    THE TRADE IS DELIBERATE. Plural pronouns lose recall; singular personal pronouns,
+    relationship nouns and the event-tone patterns are untouched, and that is where the
+    harm in evidence lives — `53b7ecf1` shipped "Go give HIM a good sendoff", which is
+    singular and still fires.
+    """
+
+    USER = "i've got a funeral on saturday"
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "Make sure the jeans are your darkest pair and press them if you can.",
+            "Your black cargos work if they're your cleanest pair. Pair them with a plain dark top.",
+            "The boots are fine — just make sure they're clean.",
+            "Dark trousers, and keep them pressed.",
+            "Navy blazer, white oxford, dark jeans, black boots. It's dark and considered.",
+        ],
+    )
+    def test_a_pronoun_for_a_garment_is_not_a_third_party(self, said):
+        from controller.response_rewriter import detect_invented_third_party
+
+        assert detect_invented_third_party(said, self.USER, sensitive=True) == [], said
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "Go give him a good sendoff.",
+            "She would have wanted you comfortable.",
+            "His family will appreciate the effort.",
+            "Have fun on Saturday.",
+            "Enjoy it.",
+            # THE CASE THE SCOPING MUST NOT SWALLOW: a garment earlier in the turn does
+            # not licence a singular personal pronoun later in it.
+            "Dark trousers. Give him a good sendoff.",
+            "Wear the navy blazer. Her family will notice.",
+        ],
+    )
+    def test_a_real_invented_person_still_fires(self, said):
+        from controller.response_rewriter import detect_invented_third_party
+
+        assert detect_invented_third_party(said, self.USER, sensitive=True), said
+
+    def test_his_own_words_are_still_not_an_inference(self):
+        from controller.response_rewriter import detect_invented_third_party
+
+        assert (
+            detect_invented_third_party(
+                "He would have liked that.", "my grandfather's funeral, he was a formal guy", sensitive=True
+            )
+            == []
+        )

@@ -2306,6 +2306,39 @@ def _mirror_ngrams(text: str) -> set[str]:
 # both his words and neither fires.
 # ---------------------------------------------------------------------------
 
+#: A PRONOUN WHOSE ANTECEDENT IS A GARMENT IS NOT A THIRD PARTY (2026-08-25).
+#:
+#: FOUND THE MOMENT THE TRANSPORT WAS REPAIRED, AND IT IS THE REASON THAT REPAIR MATTERED
+#: MORE THAN THE FINDING IT WAS BUILT FOR. `invented_third_party` is a HARD gate that had
+#: never reached a scorecard, so nobody had ever seen what it does. On the first sweep
+#: where it could speak, it failed BOTH funeral packs — for garments:
+#:
+#:     bereavement      "Make sure the jeans are your darkest pair and press THEM."
+#:     floor_first_turn "Your black cargos work if THEY're your cleanest pair."
+#:
+#: Neither is a person. Clothes are plural nouns and English pronominalises them exactly
+#: like people, so `them`/`they`/`their` in a styling sentence is the ORDINARY case and a
+#: bereavement turn is made almost entirely of styling sentences.
+#:
+#: This is the cry-wolf failure the docstring below already names as the thing to avoid,
+#: and the gate would have red-flagged every funeral run from the day it became visible —
+#: which is worse than silence, because a gate that fails on correct output gets ignored
+#: and then it is protecting nothing.
+#:
+#: SCOPED BY WHAT THE PRONOUN CAN REFER TO. `him`/`her`/`his`/`she`/`he` are singular
+#: personal and a garment is never one of those, so they stay unconditional. The plural
+#: and possessive-plural forms only count when no garment is in the same clause.
+_GARMENT_ANTECEDENT_RE = re.compile(
+    r"\b(?:jeans|trousers|pants|chinos|cargos|shorts|boots|shoes|sneakers|loafers|chelseas"
+    r"|socks|sleeves|cuffs|laces|graphics|logos|clothes|pieces|layers|basics|colou?rs"
+    r"|tones|shades|jacket|blazer|coat|shirt|oxford|tee|knit|sweater|hoodie|overshirt"
+    r"|flannel|polo|belt|watch|chain|tie)\b",
+    re.I,
+)
+
+#: Pronouns that CAN take a garment antecedent. Checked per clause against the above.
+_PLURAL_PRONOUN_RE = re.compile(r"\b(?:they|them|their)\b", re.I)
+
 #: Third-party references that need a source. `you`/`your` are absent on purpose —
 #: those are the USER, who is the one person she is allowed to talk about.
 _THIRD_PARTY_RE = re.compile(
@@ -2340,6 +2373,13 @@ def detect_invented_third_party(response: str, user_text: str = "", *, sensitive
         # HIS WORDS ARE NOT AN INFERENCE. The rule forbids filling a blank, not using
         # what he gave — "my grandfather's funeral" licenses `grandfather` and `he`.
         if re.search(rf"\b{re.escape(word.casefold())}\b", said):
+            continue
+        # A PRONOUN WHOSE ANTECEDENT IS A GARMENT IS NOT A PERSON. See the block above:
+        # "press them" is about the jeans, and a bereavement turn is made almost entirely
+        # of sentences like that. Only the plural forms are ambiguous — `him`/`her`/`she`
+        # are singular personal and a garment is never one of those, so they still fire
+        # unconditionally.
+        if _PLURAL_PRONOUN_RE.fullmatch(word) and _GARMENT_ANTECEDENT_RE.search(response[: match.start()]):
             continue
         out.append(word)
     for match in _EVENT_TONE_RE.finditer(response):

@@ -73,6 +73,16 @@ _BARE_NECK_RE = re.compile(
     re.I,
 )
 
+#: "not an open collar", "don't leave it open", "keep the neckline clean" — the negation
+#: of the claim `_BARE_NECK_RE` looks for, and therefore not the claim.
+_NEGATED_NECK_RE = re.compile(
+    r"\bnot\s+(?:an?\s+)?(?:open|bare|exposed)\b"
+    r"|\b(?:don'?t|do\s+not|avoid)\s+(?:leav\w*|hav\w*|go\w*)?\s*(?:it\s+)?open\b"
+    r"|\bclean\s+neck(?:line)?\b"
+    r"|\bkeep\s+(?:it|the\s+neck(?:line)?|the\s+collar)\s+(?:closed|clean|up|buttoned)\b",
+    re.I,
+)
+
 #: A rationale that asserts a COLLAR the garment does not have.
 _COLLAR_RE = re.compile(r"\b(?:the\s+)?collar\b", re.I)
 
@@ -205,6 +215,18 @@ def contradicted_rationale(response: str, garments) -> list[str]:
         #
         # This is a CORRECTION, not a widening. It was diagnosed before the table was
         # touched, and the table is unchanged.
+        #
+        # A NEGATED BARE-NECK CLAIM IS THE OPPOSITE CLAIM (2026-08-25). Found on the
+        # final sweep, `directness` T3:
+        #
+        #     "Business dinner, you want a clean neckline, not an open collar."
+        #
+        # `_BARE_NECK_RE` matches "neckline" ... "open" straight across the negation, so
+        # the sentence telling him to KEEP IT CLOSED read as a claim that it was open.
+        # She was right and the gate failed her — the cry-wolf direction, and the more
+        # expensive one: a gate that fires on correct output gets ignored.
+        if _NEGATED_NECK_RE.search(clause):
+            continue
         if _BARE_NECK_RE.search(clause) and any(f.get("covers_neck") for f in known):
             out.append(clause.strip()[:160])
             continue
