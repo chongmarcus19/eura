@@ -2571,6 +2571,52 @@ def defuse_premature_closure(
 # genuinely-unsupported reach we need to catch — e.g. a closet surface, which still doesn't exist.
 _CAMERA_REACH_PATTERNS: list = []
 
+# NARRATING HER OWN MEMORY STATE (CD live validation, finding 3, 2026-08-25).
+#
+#     EURA: "Nothing in my wardrobe knowledge yet. This is our first session. Walk me
+#            through what you've got."
+#
+# `capability_leak` came back empty, which is why this is here: the instance was low
+# priority and the CLASS was unmeasured. Same family as the 08-20 compatibility-data
+# hallucination — telling the user about the internal bookkeeping.
+#
+# THE INTERNAL CLOSET IS NEVER USER-FACING, by product decision. "Wardrobe knowledge" is
+# our vocabulary for a table; he has no idea what it is and should never need one. A
+# stylist on a first session says she does not know his closet yet BY ASKING, not by
+# reporting an empty one.
+#
+# CD's caveat, kept because it is the honest half: on that run the statement was TRUE —
+# it really was a cold session (see the warm-seeding regression). A true sentence can
+# still be the wrong sentence.
+#
+# NARROW ON PURPOSE. This is not a ban on "I don't know" — she should say that, and the
+# `no_color_analysis` section explicitly asks her to. It is a ban on naming the STORE:
+# the table, the session count, the record. "I don't know your closet yet" is fine;
+# "nothing in my wardrobe knowledge yet" is the machine talking.
+_MEMORY_NARRATION_PATTERNS = [
+    re.compile(
+        r"\b(?:my|the)\s+(?:wardrobe|closet|style|taste|memory)\s+(?:knowledge|data|record|model|table|profile)\b", re.I
+    ),
+    re.compile(r"\bnothing\s+(?:in|on)\s+(?:my|the)\s+(?:file|record|records|notes|system|database)\b", re.I),
+    re.compile(r"\b(?:i\s+have|i've\s+got)\s+(?:nothing|no\s+data|no\s+record)\s+(?:on|about)\s+(?:you|your)\b", re.I),
+    re.compile(r"\bthis\s+is\s+our\s+(?:first|1st)\s+session\b", re.I),
+    re.compile(r"\b(?:my|the)\s+(?:records?|notes|system|database|profile)\s+(?:says?|shows?|has)\b", re.I),
+]
+
+
+def detect_memory_narration(response: str) -> list[str]:
+    """Sentences telling the user about her own bookkeeping. Detect-only; never raises."""
+    if not response or not isinstance(response, str):
+        return []
+    try:
+        hits = [m.group(0) for pat in _MEMORY_NARRATION_PATTERNS for m in pat.finditer(response)]
+        if hits:
+            logger.warning("[MEMORY_NARRATION] %s", hits)
+            LAST_REWRITE_CAPTURE.setdefault("memory_narration", []).extend(hits[:6])
+        return hits[:6]
+    except Exception:
+        return []
+
 
 def detect_capability_leaks(response: str) -> list[dict]:
     """Flag camera-reach (A3) framings in Eura's output. Returns a list of

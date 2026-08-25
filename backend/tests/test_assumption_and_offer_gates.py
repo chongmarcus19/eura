@@ -222,3 +222,53 @@ class TestBelowFloorProposals:
 
         for junk in (None, "", 123, []):
             assert d(junk, floor_occasion=True) == []
+
+
+class TestMemoryNarration:
+    """CD finding 3 — she told the user about her own bookkeeping.
+
+        "Nothing in my wardrobe knowledge yet. This is our first session."
+
+    `capability_leak` came back empty, which is why this exists: the instance was low
+    priority and the CLASS was unmeasured. The internal closet is never user-facing by
+    product decision, and "wardrobe knowledge" is our word for a table.
+
+    CD's caveat is the honest half: on that run the statement was TRUE — it really was a
+    cold session, because of the warm-seeding regression. A true sentence can still be
+    the wrong sentence.
+    """
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "Nothing in my wardrobe knowledge yet. This is our first session.",
+            "My records show a navy blazer.",
+            "I have no data on you yet.",
+        ],
+    )
+    def test_naming_the_store_is_caught(self, said):
+        from controller.response_rewriter import detect_memory_narration
+
+        assert detect_memory_narration(said)
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "I don't know your closet yet — walk me through what you've got.",
+            "I have not seen that on you.",
+            "I don't know your colouring yet, so I can't call one better.",
+            "Navy blazer, grey trousers, brown loafers.",
+        ],
+    )
+    def test_admitting_ignorance_is_not_narration(self, said):
+        """NOT a ban on "I don't know" — she should say that, and `no_color_analysis`
+        explicitly asks her to. It is a ban on naming the STORE."""
+        from controller.response_rewriter import detect_memory_narration
+
+        assert detect_memory_narration(said) == []
+
+    def test_it_never_raises(self):
+        from controller.response_rewriter import detect_memory_narration
+
+        for junk in (None, "", 123, []):
+            assert detect_memory_narration(junk) == []

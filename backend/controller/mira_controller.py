@@ -1574,6 +1574,10 @@ class MiraController(
                     floor_occasion=_occasion_has_floor(self.fsm.occasion if self.fsm else None),
                 )
 
+                # CD finding 3 — she narrated her own memory state. The internal closet
+                # is never user-facing, and "wardrobe knowledge" is our word for a table.
+                _rw.detect_memory_narration(final_response)
+
                 detect_personal_attribute_claims(final_response, has_color_analysis=self._has_color_analysis)
 
                 # J2 — SHE ENDORSED A ROOM SHE HAS NO FACTS ABOUT. Distinct from the
