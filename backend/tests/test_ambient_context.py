@@ -13,6 +13,7 @@ load_proactive_context is stubbed (the real one hits Tomorrow.io); the module im
 it lazily from services.agent, so we monkeypatch the module attribute.
 """
 
+import asyncio
 import sys
 import time
 from pathlib import Path
@@ -140,3 +141,74 @@ async def test_refresh_reresolves_past_window(monkeypatch):
     ctrl.state.context[ac.AMBIENT_RESOLVED_KEY] = time.monotonic() - (ac.AMBIENT_REFRESH_SEC + 1)
     await ac.refresh_ambient_if_stale(ctrl, "u1", None)
     assert ctrl.state.context["calendar_season"] == "summer"
+
+
+# --------------------------------------------------------------------------- #
+# refresh_ambient_if_stale_budgeted — the 1.5s ceiling both doors share
+# --------------------------------------------------------------------------- #
+async def test_a_slow_upstream_is_abandoned_at_the_budget(monkeypatch):
+    """The weather call underneath carries its own 10s httpx timeout, so an unbudgeted
+    await is ten seconds of silence on the first turn of a session. The voice door has
+    had this ceiling since board #319; the text door awaited bare until 2026-08-25."""
+
+    async def _hang(user_id, location=None):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(agent_module, "load_proactive_context", _hang)
+    monkeypatch.setattr(ac, "AMBIENT_BUDGET_SEC", 0.05)
+    ctrl = _FakeController()
+
+    t0 = time.monotonic()
+    await ac.refresh_ambient_if_stale_budgeted(ctrl, "u1", "40,-74", log_tag="conv-1")
+    elapsed = time.monotonic() - t0
+
+    assert elapsed < 1.0, f"budget not enforced ({elapsed:.2f}s)"
+    # Defaults survive — a timeout lands where a failure already lands.
+    assert ctrl.state.context["weather"] == "mild"
+    assert ctrl.state.context["calendar_season"] == "current"
+
+
+async def test_a_timed_out_refresh_does_not_mark_the_session_fresh(monkeypatch):
+    """CANCELLATION SAFETY, and it is load-bearing rather than incidental.
+
+    wait_for cancels the inner coroutine. If load_ambient_context stamped
+    AMBIENT_RESOLVED_KEY before it finished, a timed-out refresh would mark the session
+    resolved while holding only defaults — and every later turn would skip the refresh
+    too, turning a 1.5s budget into a session-long ambient outage. The stamp is written
+    LAST for exactly this reason; this test is what keeps it there."""
+
+    async def _hang(user_id, location=None):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(agent_module, "load_proactive_context", _hang)
+    monkeypatch.setattr(ac, "AMBIENT_BUDGET_SEC", 0.05)
+    ctrl = _FakeController()
+
+    await ac.refresh_ambient_if_stale_budgeted(ctrl, "u1", "40,-74")
+    assert ac.AMBIENT_RESOLVED_KEY not in ctrl.state.context, "a cancelled refresh marked the session fresh"
+
+    # ...and the very next turn really does try again.
+    _stub_load(monkeypatch, {"current_season": {"season": "spring"}})
+    await ac.refresh_ambient_if_stale_budgeted(ctrl, "u1", "40,-74")
+    assert ctrl.state.context["calendar_season"] == "spring"
+
+
+async def test_the_budget_never_raises_into_the_turn(monkeypatch):
+    """Contract: ambient context is a silent enhancement, not a gate. A caller that
+    awaits this bare must never see an exception — including TimeoutError, which on
+    Python 3.10 is NOT the same object as asyncio.TimeoutError."""
+
+    async def _hang(user_id, location=None):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(agent_module, "load_proactive_context", _hang)
+    monkeypatch.setattr(ac, "AMBIENT_BUDGET_SEC", 0.05)
+    await ac.refresh_ambient_if_stale_budgeted(_FakeController(), "u1", "40,-74")  # must not raise
+
+
+def test_both_doors_read_one_budget():
+    """hume.py used to declare its own copy of this constant. Two definitions of a
+    number that must agree is how the two doors quietly stop agreeing."""
+    from api.routes import hume
+
+    assert hume.AMBIENT_BUDGET_SEC is ac.AMBIENT_BUDGET_SEC

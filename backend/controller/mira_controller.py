@@ -456,6 +456,12 @@ class MiraController(
             try:
                 asyncio.create_task(self._ensure_tier1_loaded())
                 asyncio.create_task(asyncio.to_thread(self._get_cached_user_profile))
+                # Taste context joins the prewarm (2026-08-25). It is the third
+                # session-cached read on the first coaching turn and the only one that
+                # was not warmed here. A bonus, not a correctness dependency — its eight
+                # call sites in chat_handlers now thread on a cold miss, so a prewarm
+                # that has not landed yet costs a thread hop rather than a loop stall.
+                asyncio.create_task(self._ensure_taste_context_cached())
             except RuntimeError:
                 pass  # No running event loop — lazy load paths handle it
         return self.fsm
@@ -1137,20 +1143,44 @@ class MiraController(
                     # turn down with it. `None` from the extractor means "fall back",
                     # and `_observe_user_item_state` runs the deterministic path.
                     _turn_no = len(self.state.conversation_history or []) + 1
+
+                    # TIME THE TWO LEGS SEPARATELY. The PerfTimer above wraps the whole
+                    # gather, so `intent_ms` has ALWAYS included extraction — which is
+                    # why the 2026-08-25 audit's 2.6-3.6s outliers first read as "slow
+                    # classifier" when they were an event loop frozen underneath it, and
+                    # why a greeting's 847ms looked like classification of the word
+                    # "hey". One number over two independent calls cannot be read.
+                    # Wrapped here rather than inside the callees so the gather still
+                    # owns the concurrency and neither leg learns it is being measured.
+                    _leg_ms: dict[str, float] = {}
+
+                    async def _timed(name, coro):
+                        _t = time.monotonic()
+                        try:
+                            return await coro
+                        finally:
+                            _leg_ms[name] = (time.monotonic() - _t) * 1000
+
                     intents, _extracted = await asyncio.gather(
-                        classify_intents(
-                            user_input=user_input,
-                            conversation_history=self.state.conversation_history,
-                            pending_clarification=self.state.pending_clarification,
-                            current_flow=self.state.current_flow.value,  # NEW: Pass flow state
-                            fsm_state=self.fsm.state.value if self.fsm else None,
-                            camera_active=self.camera_active,
-                            in_session_state=iss_snapshot,
+                        _timed(
+                            "intent",
+                            classify_intents(
+                                user_input=user_input,
+                                conversation_history=self.state.conversation_history,
+                                pending_clarification=self.state.pending_clarification,
+                                current_flow=self.state.current_flow.value,  # NEW: Pass flow state
+                                fsm_state=self.fsm.state.value if self.fsm else None,
+                                camera_active=self.camera_active,
+                                in_session_state=iss_snapshot,
+                            ),
                         ),
-                        _extract_items(
-                            user_input,
-                            turn=_turn_no,
-                            occasion=(self.fsm.occasion if self.fsm else None),
+                        _timed(
+                            "extract",
+                            _extract_items(
+                                user_input,
+                                turn=_turn_no,
+                                occasion=(self.fsm.occasion if self.fsm else None),
+                            ),
                         ),
                         return_exceptions=True,
                     )
@@ -1302,11 +1332,18 @@ class MiraController(
                 # 2026-05-26: [PIPELINE] Stage 3 — classified intent + latency.
                 # The fast-path vs LLM method is logged inside classify_intents
                 # (stage=intent_classify). This line adds session/user/latency.
+                #
+                # 2026-08-25: latency_ms is the GATHER — the wall-clock the turn waited,
+                # i.e. the slower leg. classify_ms and extract_ms split it. Keep reading
+                # latency_ms for "what did this stage cost the user"; read the other two
+                # when that number moves and you need to know which call moved it.
                 self._pipeline_metrics["intent"] = intents[0]["intent"] if intents else "unclear"
+                _fmt_leg = lambda k: f"{_leg_ms[k]:.0f}" if k in _leg_ms else "na"  # noqa: E731
                 logger.info(
                     f"[PIPELINE] stage=intent | session={self.state.session_id} | user={self.user_id} | "
                     f"intent={self._pipeline_metrics['intent']} | count={len(intents) if intents else 0} | "
-                    f"latency_ms={(time.monotonic() - _t_intent) * 1000:.0f}"
+                    f"latency_ms={(time.monotonic() - _t_intent) * 1000:.0f} | "
+                    f"classify_ms={_fmt_leg('intent')} | extract_ms={_fmt_leg('extract')}"
                 )
 
                 # 2026-05-27: Fix 2 — flow recovery. A VAD-truncated utterance can be
@@ -2781,6 +2818,12 @@ class MiraController(
 
         await self._ensure_tier1_loaded()
         _mark("tier1_await")
+        # Threaded on a cold cache, then read sync. `_get_cached_user_profile` is two
+        # DB round-trips (get_user + get_user_style_preferences) and ran on the loop —
+        # under 5 concurrent sessions the foreground reads on this path froze the loop
+        # for 18.9s cumulative, max 5.6s in one stretch, and pushed the median turn from
+        # 3.6s to 11.4s. Reuses the existing seam rather than adding a second thread hop.
+        await self._ensure_user_profile_cached()
         profile = self._get_cached_user_profile() or {}
         _mark("profile")
         cv_context = getattr(self, "_current_cv_context", None)

@@ -3,6 +3,7 @@ Chat handler mixin — general chat, small talk, fashion questions, unclear, war
 Covers general conversation, fashion Q&A, and wardrobe analytics.
 """
 
+import asyncio
 import logging
 import random
 import re
@@ -863,7 +864,7 @@ class ChatHandlersMixin:
             system_msg = get_system_prompt(
                 "general_chat",
                 self.modality,
-                user_context_block=self._get_taste_context_block(),
+                user_context_block=await asyncio.to_thread(self._get_taste_context_block),
                 coaching_context=coaching_ctx,
             )
             user_msg = (
@@ -933,7 +934,7 @@ class ChatHandlersMixin:
         system_msg = get_system_prompt(
             "general_chat",
             self.modality,
-            user_context_block=self._get_taste_context_block(),
+            user_context_block=await asyncio.to_thread(self._get_taste_context_block),
             coaching_context=coaching_ctx,
         )
         # (d2): if she has a held read for the outfit he is wearing, hand it over. A follow-up like
@@ -988,7 +989,7 @@ class ChatHandlersMixin:
             system_msg = get_system_prompt(
                 "small_talk",
                 self.modality,
-                user_context_block=self._get_taste_context_block(),
+                user_context_block=await asyncio.to_thread(self._get_taste_context_block),
                 coaching_context=coaching_ctx,
             )
             user_msg = (
@@ -1052,7 +1053,7 @@ class ChatHandlersMixin:
                 try:
                     from collections import Counter
 
-                    items = get_closet_items(self.user_id)
+                    items = await asyncio.to_thread(get_closet_items, self.user_id)
                     if items:
                         # Category breakdown
                         categories = Counter(item.get("category", "unknown") for item in items)
@@ -1074,7 +1075,7 @@ Top colors: {color_summary}.
 
             # Prepend taste context before closet context so priority frame
             # sits closer to the identity block
-            taste_block = self._get_taste_context_block()
+            taste_block = await asyncio.to_thread(self._get_taste_context_block)
             combined_context = (taste_block + "\n\n" + closet_context).strip() if taste_block else closet_context
             coaching_ctx = await self._build_coaching_context(user_input)
             system_msg = get_system_prompt(
@@ -1357,7 +1358,7 @@ Top colors: {color_summary}.
         system_msg = get_system_prompt(
             "general_chat",
             self.modality,
-            user_context_block=self._get_taste_context_block(),
+            user_context_block=await asyncio.to_thread(self._get_taste_context_block),
             coaching_context=coaching_ctx,
         )
 
@@ -1438,7 +1439,7 @@ Top colors: {color_summary}.
         system_msg = get_system_prompt(
             "general_chat",
             self.modality,
-            user_context_block=self._get_taste_context_block(),
+            user_context_block=await asyncio.to_thread(self._get_taste_context_block),
             coaching_context=coaching_ctx,
         )
 
@@ -1629,7 +1630,7 @@ Top colors: {color_summary}.
         system_msg = get_system_prompt(
             "general_chat",
             self.modality,
-            user_context_block=self._get_taste_context_block(),
+            user_context_block=await asyncio.to_thread(self._get_taste_context_block),
             coaching_context=coaching_ctx,
         )
 
@@ -2085,7 +2086,7 @@ Top colors: {color_summary}.
         system_msg = get_system_prompt(
             "general_chat",
             self.modality,
-            user_context_block=self._get_taste_context_block(),
+            user_context_block=await asyncio.to_thread(self._get_taste_context_block),
             coaching_context=coaching_ctx,
         )
         budget_note = f" They capped budget at ${budget_max:g}." if budget_max else ""

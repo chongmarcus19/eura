@@ -27,7 +27,7 @@ from fastapi.responses import StreamingResponse
 # Shared session-init ambient context (weather + calendar_season) — the voice door
 # here and the text door (conversation.py) resolve it through this one module so both
 # behave identically. Board #319 item 6 + both-paths follow-up.
-from controller.ambient_context import parse_location, refresh_ambient_if_stale
+from controller.ambient_context import AMBIENT_BUDGET_SEC, parse_location, refresh_ambient_if_stale
 
 # The camera flag/trail writes and the "did her invoke reach a phone?" resolution. Shared with the
 # MCP sim so the two cannot drift — they used to be inline here, where no simulator could reach
@@ -52,12 +52,6 @@ CLM_API_KEY = os.getenv("CLM_API_KEY", "")
 #   "echo"            → echo-bot. Zero LLM calls. For frontend/UI dev.
 # Toggle via env var on Railway or in backend/.env.
 CLM_MODE = os.getenv("CLM_MODE", "live").lower()
-
-# How long the pre-turn ambient resolve (weather/season) may hold up the response path. It sits
-# ahead of the controller and wraps a live HTTP call with a 10s timeout of its own, so without a
-# budget a slow upstream is ten seconds of silence before Eura starts thinking. Set well under the
-# point a user would call the turn broken; the value it fetches is a nicety, not an input she needs.
-AMBIENT_BUDGET_SEC = float(os.getenv("AMBIENT_BUDGET_SEC", "1.5"))
 
 
 def _is_production() -> bool:

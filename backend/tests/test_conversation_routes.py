@@ -401,6 +401,38 @@ class TestSendMessage:
         )
         assert resp.status_code == 429
 
+    def test_the_rate_limit_check_does_not_run_on_the_event_loop(self, client):
+        """`is_rate_limited` tries PostgreSQL first: three queries behind a
+        pg_advisory_xact_lock, synchronous. On the loop it stalls EVERY concurrent
+        request, not just this one — tests/test_turn_record.py caught exactly that on
+        the voice path (a turn went from <0.3s to 1.05s).
+
+        Asserted as a THREAD identity, not a timing bound: a future edit that drops the
+        `to_thread` would still pass a latency test against a fast local DB and only
+        fail in production under load. The loop's thread is identified from inside the
+        controller coroutine, which by definition runs on it."""
+        import threading
+
+        c, conv_model, ctrl, rl = client
+        limiter_thread = []
+        loop_thread = []
+
+        def _on_limit_check(*a, **k):
+            limiter_thread.append(threading.get_ident())
+            return (False, 99, 0)
+
+        async def _on_controller(*a, **k):
+            loop_thread.append(threading.get_ident())
+            return {"response": "sure", "data": None}
+
+        rl.is_rate_limited.side_effect = _on_limit_check
+        ctrl.process_user_request = _on_controller
+
+        resp = c.post(f"/conversation/{_CONV_ID}/message", json={"content": "hello"})
+        assert resp.status_code == 200
+        assert limiter_thread and loop_thread, "limiter or controller never ran"
+        assert limiter_thread[0] != loop_thread[0], "the rate limit check ran on the event loop"
+
     def test_send_message_ai_failure_502(self, client):
         c, conv_model, ctrl, rl = client
         ctrl.process_user_request = AsyncMock(side_effect=Exception("LLM timeout"))

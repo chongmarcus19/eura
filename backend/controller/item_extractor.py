@@ -42,6 +42,7 @@ import json
 import logging
 import re
 
+from controller.intent_classifier import classify_chat_type
 from controller.item_state import (
     _MODIFIERS,
     ACCEPTED,
@@ -113,8 +114,17 @@ RULES
 #: Last turn's extraction, for the diagnostics channel. Same present-vs-zero rule as
 #: `LAST_REWRITE_CAPTURE`: `attempted` False means the call never ran, which is a
 #: different finding from "it ran and found nothing".
+#:
+#: PROCESS-GLOBAL, and last-writer-wins across concurrent users. Fine for the local
+#: diagnosis this exists for; misleading inside a multi-session harness run, where
+#: `extraction_snapshot()` can attribute one user's turn to another's. Not fixed —
+#: a per-turn record already exists for anything that needs attribution
+#: (`services/observability/turn_record`).
 LAST_EXTRACTION: dict = {
     "attempted": False,
+    #: Why the model call was skipped, or None if it ran. Distinguishes GUARD 4's
+    #: conversational gate from an empty utterance — both report `attempted` False.
+    "skipped": None,
     "ok": False,
     "rows": 0,
     "kept": 0,
@@ -143,6 +153,7 @@ _SCOPE = {SCOPE_OCCASION: SCOPE_OCCASION, SCOPE_DURABLE: SCOPE_DURABLE, "none": 
 def _reset() -> None:
     LAST_EXTRACTION.update(
         attempted=False,
+        skipped=None,
         ok=False,
         rows=0,
         kept=0,
@@ -489,6 +500,35 @@ async def extract_items(user_text: str, *, turn: int, occasion: str | None = Non
     _reset()
     if not isinstance(user_text, str) or not user_text.strip():
         return []
+
+    # GUARD 4 — THE CLOSED CONVERSATIONAL SET, VETOED BY THE VOCABULARY.
+    #
+    # Measured: this call is ~760ms and it fires on every turn, including "hey". On a
+    # coaching turn it rides in the caller's gather beside intent classification and
+    # costs nothing (the gather pays the slower leg). On a chat-fast-path turn the
+    # classifier returns instantly and THIS becomes the critical path — 847ms of a
+    # greeting, for `{"items":[]}`.
+    #
+    # `classify_chat_type` matches greetings, thanks, goodbyes and confirmations.
+    # Thanks/goodbye/confirmation are EXACT-match, but the greeting arm is a <=15-char
+    # PREFIX match, so "hey the tee" and "hi my chelseas" classify as greetings while
+    # naming a garment. `extract_item_phrases` vetoes exactly those.
+    #
+    # THE ASYMMETRY IS THE POINT, and it is the opposite of using the vocabulary as the
+    # gate. Gating on the vocabulary finding NOTHING would reintroduce the blind spots
+    # this module exists to leave behind (see the docstring: four of seven measured
+    # defects were vocabulary and tokenisation). Vetoing with it cannot: a vocabulary
+    # MISS costs only what happens today — a model call — while a vocabulary HIT can
+    # never lose an item.
+    #
+    # Returns [] rather than None on purpose. The caller runs the deterministic pass on
+    # both, so the bare-verdict referent path ("yeah that works" -> what she proposed
+    # last turn) is preserved either way; [] is the honest one, because the model
+    # already answers `{"items":[]}` for these utterances today.
+    if classify_chat_type(user_text) != "unknown" and not extract_item_phrases(user_text):
+        LAST_EXTRACTION["skipped"] = "chat_type"
+        return []
+
     LAST_EXTRACTION["attempted"] = True
     try:
         from services.llm.openai_client import OpenAIClient
