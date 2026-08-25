@@ -638,6 +638,27 @@ _REJECT_CUE_RE = re.compile(
     # without it the clause registered its scope and no stance to attach it to.
     r"|i\s+(?:don'?t|do\s+not|never)\s+wear"
     r"|i\s+(?:don'?t|do\s+not)\s+do\b"
+    # S1 DEFECT 3 — A HEDGED PURCHASE DECLINE (2026-08-25).
+    #
+    # `to buy leather jacket` was set at T2, the user said "i'm not sure i want to buy
+    # one just for this" at T3, she swapped to the bomber — and the leather jacket was
+    # STILL on the shopping list at T6, through lock-in.
+    #
+    # NOT A `needs_purchase` WRITE, which is what the spec asked for. `needs_purchase`
+    # is DERIVED — `not_owned AND stance == ACCEPTED` — so nothing sets it and nothing
+    # can clear it. The row was still ACCEPTED because none of the cues above is a word
+    # for a soft no. "don't want" is here; "not sure I want" was not, and that is how
+    # people actually decline something they were half-sold on.
+    #
+    # FALSE POSITIVES ARE THE EXPENSIVE DIRECTION and each of these is scoped to a
+    # PURCHASE verb for that reason. "not sure which one" and "not sure about the
+    # colour" are a question and a doubt, not declines, and both must stay silent —
+    # asserted in test_item_state.
+    r"|not\s+sure\s+i\s+(?:want|need)\b[^.!?]{0,24}\b(?:buy|buying|get|getting|spend|spending)\b"
+    r"|(?:don'?t|do\s+not)\s+think\s+i\s+(?:want|need)\s+to\s+(?:buy|get|spend)\b"
+    r"|not\s+(?:looking|planning|going|gonna)\s+to?\s*(?:buy|get|spend)\b"
+    r"|i'?m\s+not\s+buying\b"
+    r"|(?:don'?t|do\s+not)\s+want\s+to\s+(?:buy|spend)\b"
     r")",
     re.I,
 )
@@ -1651,7 +1672,35 @@ def _touch(
         st.last_turn = turn
         # Keep the LONGER name — "black chelsea boots" reads better in a recap than
         # the "chelseas" that may have created the row.
-        if len(phrase) > len(st.name):
+        #
+        # S1 DEFECT 1 — A LONGER NAME IS NOT ALWAYS A BETTER ONE (2026-08-25).
+        #
+        #   T1  OWNS: brown flannel shirt            (seeded closet)
+        #   T3  USER: what about a heavier flannel from todd snyder
+        #       OWNS: heavier flannel from todd snyder     <- SAME ROW. Still `owned`.
+        #
+        # The row kept its key, its provenance and its evidence ("seeded closet") and
+        # lost its NAME to a garment he was asking whether to BUY. A recap reads the
+        # name, so this is buy-what-he-owns inverted: she now believes he owns a Todd
+        # Snyder flannel because he asked about one. Measured on `name_collision`, and
+        # `fc5cf2b8` is the same thing in the wild.
+        #
+        # NOT A `raised_by` GUARD, which is what the plan assumed. The rename here comes
+        # from the USER's own turn, so provenance cannot see it. The axis that CAN is
+        # DETAIL: `navy blazer` -> `navy wool blazer` REFINES the row, while
+        # `brown flannel shirt` -> `heavier flannel from todd snyder` DROPS the colour
+        # that identified it. A rename may add detail; it may not delete it.
+        #
+        # Read off `_phrase_key`, which already computes colour:subtype:family, rather
+        # than re-deriving a second opinion about what identifies a garment:
+        #
+        #   brown flannel shirt              brown:flannel:shirt   colour brown
+        #   heavier flannel from todd snyder      :flannel:shirt   colour NONE  -> refuse
+        #   navy blazer -> navy wool blazer  navy::blazer -> navy:wool:blazer   -> allow
+        #   chelseas    -> black chelsea boots  :chelsea:boot -> black:chelsea:boot -> allow
+        _incoming_colour = _split_key(key)[0]
+        _row_colour = _split_key(st.key)[0]
+        if len(phrase) > len(st.name) and not (_row_colour and not _incoming_colour):
             st.name = phrase
         if occasion and not st.occasion:
             st.occasion = occasion
