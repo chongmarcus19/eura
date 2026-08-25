@@ -127,6 +127,10 @@ LAST_EXTRACTION: dict = {
     "dropped_descriptor": [],
     "dropped_unknown_noun": [],
     "dropped_malformed": 0,
+    # R2 defect 1 — rows RESCUED rather than eaten. Reported for the same reason the
+    # drops are: a guard that silently rewrites a name is as hard to audit as one that
+    # silently discards it, and this one writes the garment the user never said.
+    "resolved_ellipsis": [],
     "fell_back": False,
     "error": None,
 }
@@ -147,6 +151,7 @@ def _reset() -> None:
         dropped_descriptor=[],
         dropped_unknown_noun=[],
         dropped_malformed=0,
+        resolved_ellipsis=[],
         fell_back=False,
         error=None,
     )
@@ -203,6 +208,72 @@ def _grounded(name: str) -> bool:
     return bool(extract_item_phrases(name or ""))
 
 
+#: AN UNRESOLVED ELLIPSIS IS A CORRECT ROW WITH THE WRONG NAME (R2 defect 1).
+#:
+#: CD's finding 6, reproduced and then reframed by the reproduction. The utterance:
+#:
+#:     i don't own a white oxford - i have a light blue one, but i'd rather not wear that
+#:
+#: SIX OF SIX, the model reads all three predicates correctly and emits:
+#:
+#:     white oxford    not_owned / unconsidered
+#:     light blue one  owned / rejected / scope=occasion
+#:
+#: Every fact is right. The prompt rule RESOLVE ONE TO THE GARMENT IT REPLACES is what
+#: fails — it holds on the two-clause fixture we wrote it against and stops applying at
+#: one clause of distance — and then `_grounded` drops the row for lacking a garment
+#: noun, correctly on its own terms, because `one` is not a garment.
+#:
+#: So this was never an axis-collapse. It is a GUARD EATING A CORRECT ROW, which is the
+#: same class as the drops `_split_drops` exists to make visible, and the fix belongs
+#: here rather than in a fifth wording pass at the prompt: the ellipsis is resolvable
+#: deterministically, against a referent this very extraction already produced.
+#:
+#: CONSERVATIVE BY CONSTRUCTION, because inventing a garment is worse than dropping one.
+#: All four must hold or the row is dropped exactly as before:
+#:   1. the name ends in a pro-form — one, ones, pair, pairs
+#:   2. everything before it is a MODIFIER this vocabulary already knows. An unknown
+#:      word means we are guessing, and we do not guess.
+#:   3. it carries at least one modifier, so only a CONTRASTIVE ellipsis resolves. A
+#:      bare "the other one" has no contrast to carry and stays a drop.
+#:   4. the spliced name grounds. If it does not, nothing is written.
+#: And it is COUNTED, per X6 — a guard reports what it did, whether it ate the row or
+#: rescued it.
+_ELLIPSIS_HEADS: frozenset[str] = frozenset({"one", "ones", "pair", "pairs"})
+
+#: Articles and quantifiers that carry nothing either way. Same role as `_DROP_STOPWORDS`.
+_ELLIPSIS_SKIP: frozenset[str] = frozenset({"a", "an", "the", "my", "some", "of", "other", "another"})
+
+_ELLIPSIS_TOKEN_RE = re.compile(r"[a-z][a-z'\-]*")
+
+
+def _head_phrase(name: str) -> str:
+    """`"black leather chelsea boots"` -> `"chelsea boots"`. The garment minus its
+    modifiers, which is what an ellipsis is standing in for."""
+    tokens = _ELLIPSIS_TOKEN_RE.findall((name or "").lower())
+    while tokens and (tokens[0] in _MODIFIERS or tokens[0] in _ELLIPSIS_SKIP):
+        tokens.pop(0)
+    return " ".join(tokens)
+
+
+def _resolve_ellipsis(name: str, kept: list[ItemState]) -> str:
+    """`"light blue one"` + a kept `"white oxford"` -> `"light blue oxford"`, or "".
+
+    The referent is the NEAREST preceding garment in the same utterance, which is what
+    English means by "one". Never raises.
+    """
+    tokens = _ELLIPSIS_TOKEN_RE.findall((name or "").lower())
+    if not tokens or tokens[-1] not in _ELLIPSIS_HEADS or not kept:
+        return ""
+    modifiers = [t for t in tokens[:-1] if t not in _ELLIPSIS_SKIP]
+    if not modifiers or any(t not in _MODIFIERS for t in modifiers):
+        return ""
+    head = _head_phrase(kept[-1].name)
+    if not head:
+        return ""
+    return " ".join([*modifiers, head])
+
+
 def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> list[ItemState]:
     """Schema-check and ground `rows` into ItemState objects. Never raises.
 
@@ -211,6 +282,11 @@ def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> l
     """
     out: list[ItemState] = []
     dropped: list[str] = []
+    # ASSIGNED AT THE END, like every other counter in this function, and for a reason
+    # the tests found: `LAST_EXTRACTION` is module state and `validate` does not
+    # `_reset` it — only `extract_items` does. Appending straight into it accumulated
+    # rescues across calls.
+    resolved_names: list[str] = []
     malformed = 0
     if not isinstance(rows, list):
         # X6 — COUNT IT. This used to return before touching the counters, so a
@@ -229,8 +305,13 @@ def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> l
             malformed += 1
             continue
         if not _grounded(name):
-            dropped.append(name)
-            continue
+            resolved = _resolve_ellipsis(name, out)
+            if resolved and _grounded(resolved):
+                resolved_names.append(f"{name} -> {resolved}")
+                name = resolved
+            else:
+                dropped.append(name)
+                continue
         key = _phrase_key(name)
         if not key:
             dropped.append(name)
@@ -283,6 +364,7 @@ def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> l
     LAST_EXTRACTION["dropped_descriptor"] = descriptor
     LAST_EXTRACTION["dropped_unknown_noun"] = unknown
     LAST_EXTRACTION["dropped_malformed"] = malformed
+    LAST_EXTRACTION["resolved_ellipsis"] = resolved_names[:6]
     LAST_EXTRACTION["kept"] = len(out)
     return out
 
