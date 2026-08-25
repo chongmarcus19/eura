@@ -106,6 +106,7 @@ RULES
 - CHOOSING AND BUYING ARE DIFFERENT. Never mark a garment accepted in the same breath as saying he does not own it — he cannot be wearing tonight a thing he just told you he lacks. If he wants to buy one, that is shopping_interest.
 - Within one clause a negation binds to every item in it. "no chain, no watch" is two rejections.
 - GIVING SOMETHING AWAY IS NOT REJECTING IT. "I gave the grey trousers away", "I sold the loafers", "I got rid of it" -> ownership not_owned, stance unconsidered. Rejecting is about THIS occasion; not owning is permanent.
+- RESOLVE "ONE" TO THE GARMENT IT REPLACES. "I don't own a white oxford - I've got a navy one" names TWO garments: a white oxford (not_owned) and a NAVY OXFORD (owned). Write the resolved name, never "navy one". Same for "the black ones", "a lighter one", "a slimmer pair".
 - Idioms are not garments: "playing dress up", "dress code", "suits you", "over top", "in the bag".
 - If the message names no garment, return {"items":[]}."""
 
