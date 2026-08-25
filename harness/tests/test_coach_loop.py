@@ -1102,3 +1102,44 @@ def test_unknown_pack_is_refused_rather_than_silently_ignored():
                 "no_such_pack",
             )
         )
+
+
+# --- the onboarded seeding mode (board #778 ruling 2) ---------------------
+
+
+def test_an_onboarded_run_does_not_seed_over_what_onboarding_wrote():
+    """The trap the mode exists to avoid. run_coach_loop resets and THEN calls set_profile, so an
+    onboarded user handed to an ordinary run gets everything REAL onboarding produced wiped and
+    replaced by the persona fixture — a green scorecard describing a condition that never
+    happened. Asserted on what reached the server, because the symptom is silence."""
+
+    class _RecordingEura(_FakeEura):
+        def __init__(self, *replies):
+            super().__init__(*replies)
+            self.was_reset = False
+
+        async def reset(self, user_id):
+            self.was_reset = True
+            return await super().reset(user_id)
+
+    eura = _RecordingEura("hi")
+    driver = PersonaDriver(_persona(), client=_FakeVLLM("hey"))
+    run = asyncio.run(
+        run_coach_loop(
+            _persona(),
+            driver,
+            eura,
+            "test_coldstart_cal_abc123",
+            turns=1,
+            reset_first=False,
+            seed_profile=False,
+        )
+    )
+
+    assert not eura.was_reset, (
+        "an onboarded run reset the user it was supposed to preserve"
+    )
+    assert eura.seeded == {}, "an onboarded run seeded over what onboarding produced"
+    assert any("NOT seeded" in n for n in run.notes), (
+        "the artifact must say the profile was left alone"
+    )

@@ -385,6 +385,7 @@ async def run_coach_loop(
     scenario: dict[str, Any] | None = None,
     cold: bool = False,
     reset_first: bool = True,
+    seed_profile: bool = True,
     out_path: Path | None = None,
 ) -> CoachRun:
     """Seed the persona, then let Qwen carry a conversation for N turns.
@@ -426,7 +427,7 @@ async def run_coach_loop(
     # The brief and the seed have to describe the same world. Catching the
     # mismatch here beats reading a transcript wondering why she never asked
     # about his closet — or why she asked about one she was handed.
-    if bool(getattr(driver, "closet_known", True)) == bool(cold):
+    if seed_profile and bool(getattr(driver, "closet_known", True)) == bool(cold):
         run.notes.append(
             f"driver/seed disagree: persona brief has closet_known="
             f"{getattr(driver, 'closet_known', True)} but the run is "
@@ -439,13 +440,21 @@ async def run_coach_loop(
         except Exception as e:  # noqa: BLE001 — a fresh user has nothing to reset
             run.notes.append(f"reset: {type(e).__name__}: {e}")
 
-    try:
-        await mcp.set_profile(
-            user_id, seed_args(persona, scenario, cold=cold, decoys=decoys)
+    # `seed_profile=False` is the ONBOARDED path: the user was just filled by real onboarding and
+    # seeding here would overwrite the very thing under test. Skipping the reset alone is not
+    # enough — set_profile writes regardless of what reset did or did not clear.
+    if seed_profile:
+        try:
+            await mcp.set_profile(
+                user_id, seed_args(persona, scenario, cold=cold, decoys=decoys)
+            )
+        except Exception as e:  # noqa: BLE001
+            run.errors.append(f"set_profile: {type(e).__name__}: {e}")
+            return _persist()
+    else:
+        run.notes.append(
+            "profile NOT seeded — running against existing user state (onboarded mode)"
         )
-    except Exception as e:  # noqa: BLE001
-        run.errors.append(f"set_profile: {type(e).__name__}: {e}")
-        return _persist()
 
     dropped = getattr(mcp, "dropped_profile_keys", None)
     if dropped:

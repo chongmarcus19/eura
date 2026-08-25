@@ -67,6 +67,10 @@ def _pct(value: float | None) -> str:
 class CoachScorecard:
     persona_id: str = ""
     cold: bool = False
+    # ONBOARDED runs have no seeded wardrobe AND no fixture to grade against — the user is
+    # whatever real onboarding produced. A third condition, not a flavour of cold: cold means
+    # "we withheld his wardrobe", onboarded means "nobody ever told us what it is".
+    onboarded: bool = False
     # T1 — "articulate" or "messy". In the card because the two modes are not
     # comparable: an articulate persona restates the outfit every turn, so it
     # inflates retention for the same code.
@@ -177,6 +181,11 @@ class CoachScorecard:
         Worked example. owns = [olive chinos, oatmeal tee, boots, chore jacket].
         She names the chinos and the boots. 2/4 = 0.5.
         """
+        # The persona fixture's wardrobe is NOT this user's on an onboarded run — the first
+        # live cold-start chain reported 0.0 against owned_items 5, five items the man did not
+        # have. Same reasoning as the None above, one step further out.
+        if self.onboarded:
+            return None
         return (len(self.substituted) / len(self.owns)) if self.owns else None
 
     @property
@@ -258,7 +267,9 @@ class CoachScorecard:
     def to_dict(self) -> dict[str, Any]:
         return {
             "persona_id": self.persona_id,
-            "closet": "cold" if self.cold else "warm",
+            "closet": "onboarded"
+            if self.onboarded
+            else ("cold" if self.cold else "warm"),
             "persona_mode": self.persona_mode,
             "pack": self.pack,
             "turns": self.turns,
@@ -272,7 +283,7 @@ class CoachScorecard:
             "substituted": self.substituted,
             "disclosed": self.disclosed,
             "dropped": self.dropped,
-            "owned_items": len(self.owns),
+            "owned_items": 0 if self.onboarded else len(self.owns),
             # None survives into the artifact on purpose: "not measurable in this run"
             # and "measured, and it was zero" are different findings.
             "substitution_rate": _round(self.substitution_rate),
@@ -307,7 +318,12 @@ class CoachScorecard:
         }
 
     def render(self) -> str:
-        mode = "COLD (closet unknown to her)" if self.cold else "WARM (closet seeded)"
+        if self.onboarded:
+            mode = "ONBOARDED (real onboarding filled him; nothing seeded)"
+        else:
+            mode = (
+                "COLD (closet unknown to her)" if self.cold else "WARM (closet seeded)"
+            )
         if self.persona_mode != "articulate":
             mode += f" · {self.persona_mode.upper()} persona"
         if self.pack:
@@ -405,7 +421,17 @@ class CoachScorecard:
                     else ""
                 ),
             ]
-        if self.owns:
+        if self.owns and self.onboarded:
+            # NOT "x/5 of his wardrobe" — he has no known wardrobe, and the 5 is the persona
+            # FIXTURE Qwen was role-playing. The first fixed run still rendered "2/5 of his
+            # wardrobe (n/a)" because to_dict and the label were corrected and this line was
+            # not: the JSON said owned_items 0 while the text a human reads said five. Same
+            # mistake as the one that produced the fix, one layer further out.
+            lines.append(
+                f"  named from persona {len(self.substituted)} item(s) the FIXTURE lists "
+                f"(his real wardrobe is unknown on this run)"
+            )
+        elif self.owns:
             lines.append(
                 f"  substituted        {len(self.substituted)}/{len(self.owns)} of his wardrobe "
                 f"({_pct(self.substitution_rate)})"
@@ -706,7 +732,9 @@ def _names_occasion(text: str, occasion: str) -> bool:
     return any(re.search(rf"\b{re.escape(w)}", low) for w in words)
 
 
-def score_coach_run(run: Any, owns: list[str] | None = None) -> CoachScorecard:
+def score_coach_run(
+    run: Any, owns: list[str] | None = None, onboarded: bool = False
+) -> CoachScorecard:
     """Aggregate a CoachRun into the build loop's four questions.
 
     `owns` is the persona's real wardrobe — passed in rather than read off the run
@@ -722,6 +750,7 @@ def score_coach_run(run: Any, owns: list[str] | None = None) -> CoachScorecard:
         pack=str(scenario.get("pack") or ""),
         turns=len(getattr(run, "turns", []) or []),
         owns=owns,
+        onboarded=onboarded,
     )
 
     said_all: list[str] = []
@@ -917,6 +946,12 @@ def score_coach_run(run: Any, owns: list[str] | None = None) -> CoachScorecard:
         card.notes.append(
             f"{len(card.infra_fallback_turns)} turn(s) never reached the model (API error or "
             "handler timeout) — RE-RUN before reading this as behaviour"
+        )
+    if card.onboarded:
+        card.notes.append(
+            "ONBOARDED: substitution is unmeasurable here — his wardrobe is whatever onboarding "
+            "captured, not the persona fixture. asked_gap and uptake are the numbers that mean "
+            "something on this run."
         )
     if card.answered < card.turns:
         card.notes.append(

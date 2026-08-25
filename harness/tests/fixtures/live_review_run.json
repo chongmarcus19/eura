@@ -1,0 +1,633 @@
+{
+  "persona_id": "jordan",
+  "user_id": "test_review_jordan",
+  "closet": "warm",
+  "scenario": {},
+  "photo": {
+    "name": "mens_casual_thoughts_about_my_new_jacket_12.jpg",
+    "drive_id": "DRIVE_ID_PLACEHOLDER",
+    "link": "https://drive.google.com/file/d/DRIVE_ID_PLACEHOLDER/view?usp=drivesdk",
+    "category": "mens_casual",
+    "gender": "men"
+  },
+  "turn_count": 6,
+  "verdict_turn_count": 1,
+  "turns": [
+    {
+      "n": 1,
+      "said": "heading to the studio for a brainstorm \u2014 need something crisp but not fussy, probably the navy trousers with the off-white tee again. shoes? derbies if it\u2019s a meeting, chelseas if I\u2019m walking.",
+      "eura": "Chelseas. You're walking, and they look sharper with the navy trousers than the derbies anyway \u2014 derbies are better saved for when you're actually sitting across from someone. That combo's clean, nothing to second-guess.",
+      "intent": "suggest_improvements",
+      "knowledge_fired": [
+        {
+          "type": "directive",
+          "domain": "footwear",
+          "rule": "derby_over_oxford_for_non_suit_contexts"
+        },
+        {
+          "type": "directive",
+          "domain": "layering",
+          "rule": "added_structure_as_casual_elevation_mechanism"
+        },
+        {
+          "type": "directive",
+          "domain": "color_application",
+          "rule": "neutral_anchor_color_unlock_framework"
+        }
+      ],
+      "latency_ms": 10515,
+      "build_loop": {
+        "proposed_items": [
+          "trousers",
+          "derbies"
+        ],
+        "named_specific": true,
+        "asked_gap": false,
+        "camera_invite": {
+          "invited": false,
+          "soft": false,
+          "phrase": null
+        },
+        "capability_leak": [],
+        "in_play": null,
+        "occasion_applied": null,
+        "weather_applied": null,
+        "camera_sim": false,
+        "cv_context_seen": []
+      },
+      "reasoned": {
+        "verdict_active": false,
+        "verdict_disposition": null,
+        "verdict_frame_hash": null,
+        "user_msg_captured": true,
+        "user_msg_has_followup_rule": false,
+        "user_msg_has_choose_rule": false,
+        "user_msg_has_lead_rule": false,
+        "prompt_has_opinion_hold": false
+      }
+    },
+    {
+      "n": 2,
+      "said": "this coat\u2019s too loud for me \u2014 love the texture but the fit\u2019s off, and the pants? way too wide. i\u2019m not trying to look like a 70s character, just dressed.",
+      "eura": "I'm having a temporary hiccup. Can you try that again in a moment?",
+      "intent": "suggest_improvements",
+      "knowledge_fired": [
+        {
+          "type": "directive",
+          "domain": "proportion",
+          "rule": "french_tuck_as_waist_anchor_for_wide_leg"
+        },
+        {
+          "type": "directive",
+          "domain": "proportion",
+          "rule": "tuck_as_wide_leg_counterbalance"
+        },
+        {
+          "type": "directive",
+          "domain": "proportion",
+          "rule": "feminine_texture_balanced_by_structured_bottom"
+        }
+      ],
+      "latency_ms": 16592,
+      "build_loop": {
+        "proposed_items": [],
+        "named_specific": false,
+        "asked_gap": false,
+        "camera_invite": {
+          "invited": false,
+          "soft": false,
+          "phrase": null
+        },
+        "capability_leak": [],
+        "in_play": null,
+        "occasion_applied": null,
+        "weather_applied": null,
+        "camera_sim": false,
+        "cv_context_seen": []
+      },
+      "reasoned": {
+        "verdict_active": false,
+        "verdict_disposition": "yes",
+        "verdict_frame_hash": "7791bcde793ad69ae01380155ce8c274",
+        "user_msg_captured": true,
+        "user_msg_has_followup_rule": false,
+        "user_msg_has_choose_rule": false,
+        "user_msg_has_lead_rule": false,
+        "prompt_has_opinion_hold": false
+      },
+      "photo": {
+        "name": "mens_casual_thoughts_about_my_new_jacket_12.jpg",
+        "drive_id": "DRIVE_ID_PLACEHOLDER",
+        "link": "https://drive.google.com/file/d/DRIVE_ID_PLACEHOLDER/view?usp=drivesdk",
+        "category": "mens_casual",
+        "gender": "men"
+      },
+      "verdict": {
+        "artifact_id": "6d63814c-c738-4b8c-a7a5-15cbb204bea4",
+        "session_id": "seam",
+        "turn_index": 0,
+        "created_ts": "2026-08-19T07:09:06+00:00",
+        "endpoint": "outfit_photo",
+        "subject": {
+          "subject_type": "worn_outfit",
+          "provenance": "camera",
+          "garments": [
+            {
+              "role": "outerwear",
+              "description": "double-breasted coat",
+              "colors": [
+                "brown"
+              ],
+              "closet_match": null
+            },
+            {
+              "role": "bottom",
+              "description": "wide-leg pants",
+              "colors": [
+                "brown"
+              ],
+              "closet_match": null
+            },
+            {
+              "role": "footwear",
+              "description": "shoes",
+              "colors": [
+                "black",
+                "white"
+              ],
+              "closet_match": {
+                "item_id": "5b17f72b-0457-4bd4-82ca-dd8aada8df11",
+                "confidence": 0.6,
+                "match_basis": "heard"
+              }
+            },
+            {
+              "role": "accessory",
+              "description": "sunglasses",
+              "colors": [
+                "orange"
+              ],
+              "closet_match": null
+            },
+            {
+              "role": "accessory",
+              "description": "tie",
+              "colors": [
+                "black",
+                "white"
+              ],
+              "closet_match": null
+            }
+          ],
+          "occasion": null,
+          "weather": null,
+          "utterance": "this coat\u2019s too loud for me \u2014 love the texture but the fit\u2019s off, and the pants? way too wide. i\u2019m not trying to look like a 70s character, just dressed.",
+          "raw_ref": {
+            "image_url": "/home/ubuntu/eura-repo/backend/data/_verdict_photo_cache/mens_casual_thoughts_about_my_new_jacket_12.jpg",
+            "product_id": null
+          },
+          "situational_context": [],
+          "setting_facts": {}
+        },
+        "diet_audit": {
+          "perception_inputs": [
+            "subject",
+            "image",
+            "occasion",
+            "weather",
+            "conversation",
+            "setting_facts"
+          ],
+          "verdict_inputs": [
+            "subject",
+            "image",
+            "mechanics_knowledge"
+          ],
+          "fit_inputs": [
+            "verdict_block",
+            "taste_identity",
+            "closet_matches",
+            "taste_brand_knowledge",
+            "utterance"
+          ],
+          "taste_in_verdict_room": false
+        },
+        "derived": {
+          "disposition": "yes"
+        },
+        "schema_version": "1.1",
+        "user_id": "afe4e8a9-7b68-55b8-964e-17c21d44a053",
+        "frame_hash": null,
+        "canonical": true,
+        "parent_artifact_id": null,
+        "read_narrated": null,
+        "perception": {
+          "garments": [
+            {
+              "role": "outerwear",
+              "description": "double-breasted coat",
+              "colors": [
+                "brown"
+              ],
+              "colorway": "solid brown",
+              "pattern": "corduroy texture",
+              "fit_descriptors": [
+                "long",
+                "loose"
+              ],
+              "material": "corduroy"
+            },
+            {
+              "role": "bottom",
+              "description": "wide-leg pants",
+              "colors": [
+                "brown"
+              ],
+              "colorway": "solid brown",
+              "pattern": null,
+              "fit_descriptors": [
+                "wide"
+              ],
+              "material": null
+            },
+            {
+              "role": "footwear",
+              "description": "shoes",
+              "colors": [
+                "black",
+                "white"
+              ],
+              "colorway": "black with white sole",
+              "pattern": null,
+              "fit_descriptors": [],
+              "material": null
+            },
+            {
+              "role": "accessory",
+              "description": "sunglasses",
+              "colors": [
+                "orange"
+              ],
+              "colorway": "solid orange",
+              "pattern": null,
+              "fit_descriptors": [],
+              "material": null
+            },
+            {
+              "role": "accessory",
+              "description": "tie",
+              "colors": [
+                "black",
+                "white"
+              ],
+              "colorway": "black with white pattern",
+              "pattern": "geometric",
+              "fit_descriptors": [],
+              "material": null
+            }
+          ],
+          "palette": [
+            "brown",
+            "black",
+            "white",
+            "orange"
+          ],
+          "framing": {
+            "read_confidence": "high",
+            "occluded": [],
+            "full_body_visible": true
+          },
+          "subjects": {
+            "count": 1,
+            "reading": ""
+          }
+        },
+        "verdict_block": {
+          "direction_read": "1970s-inspired expressive tailoring",
+          "aesthetic": [
+            "tailored",
+            "creative",
+            "fashion-forward"
+          ],
+          "intent": "Expressive tailored dressing for a social or creative setting",
+          "whats_carrying_it": "The heavily textured double-breasted brown overcoat with its oversized peak lapels",
+          "mechanics": {
+            "proportion": {
+              "assessment": "The long, broad-lapeled coat and full-length wide trousers form one intentionally expansive vertical silhouette. The soft trouser break over the substantial black shoes supports rather than interrupts that volume.",
+              "status": "working",
+              "evidence": ""
+            },
+            "color": {
+              "assessment": "The tonal brown coat and trousers make a coherent base, while the white collar and black spotted tie provide controlled contrast; the amber glasses repeat the outfit's warm brown register.",
+              "status": "working",
+              "evidence": ""
+            },
+            "fit": {
+              "assessment": "The coat closes cleanly without visible tension, its lapels lie in place, and the trousers retain a relaxed drape without visible strain or bunching caused by a fastening failure.",
+              "status": "working",
+              "evidence": ""
+            },
+            "layering": {
+              "assessment": "The crisp shirt collar and narrow tie remain visible inside the large textured coat, giving the outer layer a defined central focal point rather than letting its texture dominate unchecked.",
+              "status": "working",
+              "evidence": ""
+            }
+          },
+          "occasion_read": "Creative-industry events, fashion-forward evening gatherings, gallery openings, or a styled social occasion",
+          "occasion_floor": {
+            "resolved": null,
+            "for_occasion": null,
+            "conditional": null
+          },
+          "verdict": {
+            "judgment": "A strongly coherent piece-led tailored look: its exaggerated texture, generous scale, warm tonal palette, and retro accessories all reinforce the same expressive direction."
+          },
+          "aesthetic_note": "The oversized lapels, dense ripple texture, spotted tie, amber lenses, and wide brown trousers create a theatrical retro-tailoring register.",
+          "breaks": [],
+          "mechanical_why": "The coat\u2019s vertical texture continues into similarly dark wide trousers, while the white collar and spotted tie create a compact high-contrast focal point.",
+          "counterfactual_delta": null,
+          "knowledge_fired": [
+            {
+              "slug": "french_tuck_as_waist_anchor_for_wide_leg",
+              "score": 2.6938,
+              "phase_scope": "mechanics"
+            },
+            {
+              "slug": "tuck_as_wide_leg_counterbalance",
+              "score": 2.4447,
+              "phase_scope": "mechanics"
+            },
+            {
+              "slug": "linen_cream_color_mismatch_logic",
+              "score": 2.3503,
+              "phase_scope": "mechanics"
+            }
+          ],
+          "knowledge_considered": 169,
+          "min_score_applied": 0.4
+        },
+        "situation_block": {
+          "occasion_fit": "on",
+          "what_clashes": "",
+          "bridge": "",
+          "needs_clarification": true,
+          "thermal": "adequate",
+          "precipitation": "none",
+          "hinges_on": "where he's going",
+          "clarifying_question": "where are you headed?",
+          "context_used": ""
+        },
+        "fit_block": {
+          "direction_alignment": {
+            "aligned": "off_lane",
+            "note": ""
+          },
+          "fixes": [],
+          "enhancement": "If you keep the coat, add a slim, unbranded leather card holder so the tailored trouser line stays clean and the overall effect feels more considered than theatrical.",
+          "recognition": "The oversized peak-lapel brown textured double-breasted coat and very wide trousers depart from your clean, muted, fit-first quiet-luxury lane; they deliberately read more expressive and 1970s-styled.",
+          "follow_up": null,
+          "taste_why": "The outfit is intentionally expressive, but your strongest looks let texture and quality speak through cleaner proportions rather than costume-like scale.",
+          "register": "agree",
+          "knowledge_fired": [
+            {
+              "slug": "braided_belt_for_smooth_fabric_waist_gap",
+              "score": 2.1937,
+              "phase_scope": "taste"
+            },
+            {
+              "slug": "card_holder_trouser_line_preservation",
+              "score": 1.6454,
+              "phase_scope": "taste"
+            },
+            {
+              "slug": "antiperspirant_works_better_applied_at_night",
+              "score": 1.2779,
+              "phase_scope": "taste"
+            }
+          ],
+          "knowledge_considered": 164,
+          "min_score_applied": 0.4
+        },
+        "phase_runs": [
+          {
+            "phase": "perception",
+            "model": "gpt-4o",
+            "prompt_version": "obsroom-3+vis",
+            "latency_ms": 4806,
+            "tokens_in": 1583,
+            "tokens_out": 381,
+            "merged_into": null,
+            "reasoning_tokens": 0
+          },
+          {
+            "phase": "verdict",
+            "model": "gpt-5.6-terra",
+            "prompt_version": "verdict-7+vis+blind",
+            "latency_ms": 18219,
+            "tokens_in": 24285,
+            "tokens_out": 898,
+            "merged_into": null,
+            "reasoning_tokens": 437
+          },
+          {
+            "phase": "situation",
+            "model": "claude-sonnet-4-6",
+            "prompt_version": "situation-4",
+            "latency_ms": 0,
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "merged_into": null,
+            "reasoning_tokens": 0
+          },
+          {
+            "phase": "fit",
+            "model": "gpt-5.6-terra",
+            "prompt_version": "fit-6+rec+elev+ladder",
+            "latency_ms": 2738,
+            "tokens_in": 2721,
+            "tokens_out": 162,
+            "merged_into": null,
+            "reasoning_tokens": 0
+          }
+        ]
+      }
+    },
+    {
+      "n": 3,
+      "said": "yeah, i get it \u2014 the coat\u2019s not me. let\u2019s swap it for the grey overcoat, maybe with the off-white tee and chelseas. clean, quiet, and actually fits the way i want to look.",
+      "eura": "Grey overcoat and off-white tee is exactly right \u2014 swap the chelseas for the black derbies and it's complete.",
+      "intent": "suggest_improvements",
+      "knowledge_fired": [
+        {
+          "type": "directive",
+          "domain": "fabric",
+          "rule": "when_dry_clean_only_can_be_ignored_and_when_it_cannot"
+        },
+        {
+          "type": "directive",
+          "domain": "layering",
+          "rule": "added_structure_as_casual_elevation_mechanism"
+        },
+        {
+          "type": "directive",
+          "domain": "fit",
+          "rule": "athletic_cut_as_thigh_fit_solution"
+        }
+      ],
+      "latency_ms": 5449,
+      "build_loop": {
+        "proposed_items": [
+          "tee",
+          "derbies"
+        ],
+        "named_specific": true,
+        "asked_gap": false,
+        "camera_invite": {
+          "invited": false,
+          "soft": false,
+          "phrase": null
+        },
+        "capability_leak": [],
+        "in_play": null,
+        "occasion_applied": null,
+        "weather_applied": null,
+        "camera_sim": false,
+        "cv_context_seen": []
+      },
+      "reasoned": {
+        "verdict_active": false,
+        "verdict_disposition": "yes",
+        "verdict_frame_hash": "7791bcde793ad69ae01380155ce8c274",
+        "user_msg_captured": true,
+        "user_msg_has_followup_rule": false,
+        "user_msg_has_choose_rule": false,
+        "user_msg_has_lead_rule": false,
+        "prompt_has_opinion_hold": false
+      }
+    },
+    {
+      "n": 4,
+      "said": "derbies with the grey coat? i\u2019m not sure \u2014 the coat\u2019s got that slight drape, and the derbies might look too formal with the trousers. maybe the chelseas are still better?",
+      "eura": "I don't have compatibility data for that grey overcoat you mentioned and derbies yet. Try wearing them together and I'll learn!",
+      "intent": "check_compatibility",
+      "knowledge_fired": [],
+      "latency_ms": 4406,
+      "build_loop": {
+        "proposed_items": [
+          "derbies"
+        ],
+        "named_specific": true,
+        "asked_gap": false,
+        "camera_invite": {
+          "invited": false,
+          "soft": false,
+          "phrase": null
+        },
+        "capability_leak": [],
+        "in_play": null,
+        "occasion_applied": null,
+        "weather_applied": null,
+        "camera_sim": false,
+        "cv_context_seen": []
+      },
+      "reasoned": {
+        "verdict_active": false,
+        "verdict_disposition": null,
+        "verdict_frame_hash": null,
+        "user_msg_captured": false,
+        "user_msg_has_followup_rule": false,
+        "user_msg_has_choose_rule": false,
+        "user_msg_has_lead_rule": false,
+        "prompt_has_opinion_hold": false
+      }
+    },
+    {
+      "n": 5,
+      "said": "if i had to change something, i\u2019d swap the derbies for the chelseas \u2014 they\u2019re softer with the grey coat, and way less stiff than the derbies. feels more like me.",
+      "eura": "Yeah, the Chelseas are right \u2014 they sit better with that coat than the derbies ever would.",
+      "intent": "suggest_improvements",
+      "knowledge_fired": [
+        {
+          "type": "directive",
+          "domain": "footwear",
+          "rule": "derby_over_oxford_for_non_suit_contexts"
+        },
+        {
+          "type": "directive",
+          "domain": "footwear",
+          "rule": "secondhand_loafer_breakin_reduction"
+        },
+        {
+          "type": "directive",
+          "domain": "accessories",
+          "rule": "statement_piece_as_outfit_anchor"
+        }
+      ],
+      "latency_ms": 4728,
+      "build_loop": {
+        "proposed_items": [
+          "derbies"
+        ],
+        "named_specific": true,
+        "asked_gap": false,
+        "camera_invite": {
+          "invited": false,
+          "soft": false,
+          "phrase": null
+        },
+        "capability_leak": [],
+        "in_play": null,
+        "occasion_applied": null,
+        "weather_applied": null,
+        "camera_sim": false,
+        "cv_context_seen": []
+      },
+      "reasoned": {
+        "verdict_active": false,
+        "verdict_disposition": "yes",
+        "verdict_frame_hash": "7791bcde793ad69ae01380155ce8c274",
+        "user_msg_captured": true,
+        "user_msg_has_followup_rule": false,
+        "user_msg_has_choose_rule": false,
+        "user_msg_has_lead_rule": false,
+        "prompt_has_opinion_hold": false
+      }
+    },
+    {
+      "n": 6,
+      "said": "got it \u2014 chelseas with the grey coat. clean, quiet, and totally me. thanks.",
+      "eura": "Go nail the brainstorm.",
+      "intent": "general_chat",
+      "knowledge_fired": [],
+      "latency_ms": 3470,
+      "build_loop": {
+        "proposed_items": [],
+        "named_specific": false,
+        "asked_gap": false,
+        "camera_invite": {
+          "invited": false,
+          "soft": false,
+          "phrase": null
+        },
+        "capability_leak": [],
+        "in_play": null,
+        "occasion_applied": null,
+        "weather_applied": null,
+        "camera_sim": false,
+        "cv_context_seen": []
+      },
+      "reasoned": {
+        "verdict_active": false,
+        "verdict_disposition": "yes",
+        "verdict_frame_hash": "7791bcde793ad69ae01380155ce8c274",
+        "user_msg_captured": true,
+        "user_msg_has_followup_rule": false,
+        "user_msg_has_choose_rule": false,
+        "user_msg_has_lead_rule": false,
+        "prompt_has_opinion_hold": false
+      }
+    }
+  ],
+  "errors": [],
+  "notes": []
+}

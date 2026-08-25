@@ -520,6 +520,7 @@ def trigger_coach(
     ref: str = "main",
     occasion: str = "",
     in_play: str = "",
+    onboarding: bool = False,
 ) -> dict[str, Any]:
     """Kick off a COACHING run (the build loop) and return immediately.
 
@@ -531,7 +532,8 @@ def trigger_coach(
     turn. The caller gates on `await_vllm`, and a run started before the model can
     serve is a detached failure that still writes a log nobody asked for.
     """
-    run_id = f"coach-{persona}-{'cold' if cold else 'warm'}-{uuid.uuid4().hex[:8]}"
+    closet = "onboarded" if onboarding else ("cold" if cold else "warm")
+    run_id = f"coach-{persona}-{closet}-{uuid.uuid4().hex[:8]}"
     log_path = f"/tmp/run_{run_id}.log"
     keep_up_cmd = (
         "touch /tmp/.harness_keep_up && "
@@ -544,11 +546,34 @@ def trigger_coach(
     # rather than a second one. The publish is chained with `;` so a run that died
     # — the one whose log you actually want — still uploads it; the driver's own
     # publish only covers the artifacts it managed to write.
+    # THE COLD-START CHAIN (board #778 ruling 2). `onboarding=True` runs REAL onboarding
+    # first and hands the coaching loop the SAME user, unreset and unseeded — the path
+    # 100% of TestFlight users walk, and the one seam neither harness has ever crossed.
+    #
+    # Two processes, two working directories: onboarding_drive imports backend modules
+    # directly and runs from backend/, the coach driver speaks to the MCP from the repo
+    # root. The SLUG is what survives between them — a test_* identity both guards accept
+    # (the MCP refuses a non-test_ slug to protect real users, and so does coach_loop),
+    # resolving to one uuid5 row via eura_mcp.profiles.slug_to_uuid.
+    #
+    # Chained with && unlike the publish below: coaching a user onboarding failed to fill
+    # produces a scorecard about nothing, and reading it is worse than having none.
+    onboarding_prefix = ""
+    coach_user = ""
+    if onboarding:
+        coach_user = f"test_coldstart_{persona}_{uuid.uuid4().hex[:6]}"
+        onboarding_prefix = (
+            f"cd {cfg.remote_repo}/backend && {cfg.remote_venv}/bin/python -m scripts.onboarding_drive "
+            f"--offline --answers qwen --persona {shlex.quote(persona)} "
+            f"--user-slug {shlex.quote(coach_user)} && cd {cfg.remote_repo} && "
+        )
+
     drive = (
-        f"{cfg.remote_venv}/bin/python -m harness.coach_drive "
+        onboarding_prefix + f"{cfg.remote_venv}/bin/python -m harness.coach_drive "
         f"--persona {shlex.quote(persona)} --turns {int(turns)} "
         f"--server {shlex.quote(server)} --run-id {shlex.quote(run_id)}"
-        + (" --cold" if cold else "")
+        + (f" --user-id {shlex.quote(coach_user)} --onboarded" if onboarding else "")
+        + (" --cold" if cold and not onboarding else "")
         + (f" --occasion {shlex.quote(occasion)}" if occasion else "")
         # I4 — in_play rides with occasion. The remote trigger used to forward only
         # `occasion`, so an override reached the box alone and coach_drive's separate
@@ -574,7 +599,7 @@ def trigger_coach(
         "run_id": run_id,
         "kind": "coach",
         "persona": persona,
-        "closet": "cold" if cold else "warm",
+        "closet": closet,
         "server": server,
         "turns": int(turns),
         "ref": ref,

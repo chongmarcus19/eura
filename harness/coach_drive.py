@@ -535,6 +535,7 @@ async def drive(
     pack: str = "",
     messy: bool = False,
     decoys: list[str] | None = None,
+    onboarded: bool = False,
 ) -> int:
     persona = load_persona(persona_ref)
     pack_spec = PACKS.get(pack) if pack else None
@@ -585,7 +586,16 @@ async def drive(
         scenario["pack"] = pack
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    mode = "cold" if cold else "warm"
+    # A THIRD SEEDING MODE, not a flavour of cold (board #778 ruling 2).
+    #   warm      reset, seed the full persona
+    #   cold      reset, seed everything EXCEPT `owns` — an unknown WARDROBE, not a blank user
+    #   onboarded neither: run against whatever REAL onboarding actually left on this user
+    #
+    # Folding this into --cold would be silently useless: run_coach_loop resets and THEN calls
+    # set_profile, so an onboarded user handed to an ordinary run gets everything onboarding
+    # wrote wiped and replaced by the persona fixture — a green scorecard describing a condition
+    # that never happened.
+    mode = "onboarded" if onboarded else ("cold" if cold else "warm")
     # A remote trigger passes the run_id it already handed the caller, so the run
     # dir, the Drive folder and the handle are all one name — otherwise the log
     # (published under the handle) and the artifacts (published under a stamp)
@@ -611,7 +621,9 @@ async def drive(
             else VLLMClient()
         ),
         scenario=scenario,
-        closet_known=not cold,
+        # An onboarded persona knows his own wardrobe — he lived it, he just told her about it
+        # in onboarding. cold/warm describes what WE seeded, and this path seeds nothing.
+        closet_known=True if onboarded else not cold,
         messy=messy,
     )
 
@@ -648,6 +660,9 @@ async def drive(
                 scenario=scenario,
                 cold=cold,
                 out_path=run_dir / "run.json",
+                # The point of the mode: preserve what onboarding produced.
+                reset_first=not onboarded,
+                seed_profile=not onboarded,
             )
         finally:
             close = getattr(mcp, "close", None)
@@ -655,7 +670,7 @@ async def drive(
                 await close()
 
         (run_dir / "transcript.md").write_text(run.transcript(), encoding="utf-8")
-        card = score_coach_run(run, owns=persona.owns)
+        card = score_coach_run(run, owns=persona.owns, onboarded=onboarded)
         (run_dir / "scorecard.json").write_text(
             json.dumps(card.to_dict(), indent=2, default=str), encoding="utf-8"
         )
@@ -732,6 +747,12 @@ def main() -> int:
             + "; ".join(f"{k}: {v['why']}" for k, v in sorted(PACKS.items()))
         ),
     )
+    ap.add_argument(
+        "--onboarded",
+        action="store_true",
+        help="run against a user REAL ONBOARDING just filled: no reset, no seed. "
+        "Requires --user-id (the test_* slug onboarding minted).",
+    )
     ap.add_argument("--occasion", default=_DEFAULT_OCCASION, help="seeded occasion")
     ap.add_argument(
         "--in-play",
@@ -803,6 +824,8 @@ def main() -> int:
                 args.run_id,
                 args.pack,
                 args.messy,
+                None,  # decoys: programmatic only, no CLI flag on main
+                args.onboarded,
             )
         )
     except ScenarioError as e:

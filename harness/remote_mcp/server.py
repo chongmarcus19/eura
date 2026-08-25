@@ -373,12 +373,18 @@ def run_coach(
     ref: str = "main",
     occasion: str = "",
     in_play: str = "",
+    onboarding: bool = False,
 ) -> dict:
     """Run the BUILD LOOP on EC2 — Qwen plays the user, Eura coaches, auto-starting the box.
 
     Args:
         persona: persona id under harness/personas/ (default smoke_jordan).
         turns:   coaching turns. EVERY turn is a real controller call — this is the meter.
+        onboarding: run REAL onboarding first and coach the SAME user, unreset and
+                 unseeded — the cold-start chain. The path 100% of TestFlight users walk:
+                 a blank account, onboarding, then a first coaching turn on whatever she
+                 actually learned. Overrides `cold`, which describes a seed that does not
+                 happen here. Costs ~7 extra Qwen turns (free, on the box's own GPU).
         cold:    True seeds NO wardrobe, so she has to ask what he owns before she can
                  substitute from it. That is the real product condition (there is no
                  closet upload) and the only setting under which "did she ask?" means
@@ -435,6 +441,7 @@ def run_coach(
             ref=ref,
             occasion=occasion,
             in_play=in_play,
+            onboarding=onboarding,
         )
         if boot.get("action") == "started":
             result["boot"] = boot

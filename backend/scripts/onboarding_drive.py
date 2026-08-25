@@ -305,7 +305,7 @@ async def drive_live(base_url: str, email: str, password: str, text_mode: bool =
         return 0
 
 
-def create_blank_user(name: str = "sim_onboarding") -> str:
+def create_blank_user(name: str = "sim_onboarding", slug: str | None = None) -> str:
     """A bare `users` row and NOTHING else.
 
     Deliberately not `set_profile`: that seeds taste_identity and writes a
@@ -318,11 +318,38 @@ def create_blank_user(name: str = "sim_onboarding") -> str:
 
     from services.storage.closet_db import ClosetDatabase
 
-    user_id = str(_uuid.uuid4())
+    # A HARNESS-OWNED IDENTITY, per board #778 ruling 2 — via the slug the MCP already speaks.
+    #
+    # The ruling says mint the onboarding user with a `test_` prefix. `users.user_id` is a UUID
+    # column, so the prefix cannot live in the id. It does not need to: eura_mcp.profiles maps a
+    # readable slug to a DETERMINISTIC uuid5, and it is the SLUG that carries the prefix and that
+    # every guard checks — the MCP refuses to touch a slug that is not `test_*` ("protects real
+    # users"), and harness.coach_loop refuses one too.
+    #
+    # So passing --user-slug here gives onboarding a harness identity that coach_drive is allowed
+    # to accept, resolving to the same DB row on both sides, with no guard weakened anywhere. That
+    # handoff is the whole cold-start chain — the one path 100% of TestFlight users walk, and the
+    # one seam neither harness has ever crossed (see seed_args: "dropping the rest would be
+    # testing onboarding, which already has its own harness").
+    #
+    # Imported rather than reimplemented: a second uuid5 with a copied namespace would be two
+    # mappings that agree until the day they do not.
+    if slug:
+        from eura_mcp.profiles import slug_to_uuid
+
+        user_id = slug_to_uuid(slug)
+    else:
+        user_id = str(_uuid.uuid4())
     db = ClosetDatabase()
     with db.get_connection() as conn:
         conn.cursor().execute("INSERT INTO users (user_id, name) VALUES (%s, %s)", (user_id, name))
     logger.info(f"created blank user {user_id}")
+    # Machine-readable, on stdout, because the chain runs as two separate processes in two
+    # different working directories and this id is the only thing that has to survive between
+    # them. A log line a human can read is not a handoff.
+    print(f"ONBOARDING_USER_ID={user_id}", flush=True)
+    if slug:
+        print(f"ONBOARDING_USER_SLUG={slug}", flush=True)
     return user_id
 
 
@@ -330,6 +357,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Drive voice onboarding end to end")
     parser.add_argument("--offline", action="store_true", help="no server, no audio — store + extractors + writers")
     parser.add_argument("--user-id", help="user uuid (offline mode); omit to create a blank one")
+    parser.add_argument(
+        "--user-slug",
+        help="create the blank user under a test_* harness slug so the coaching loop can be "
+        "handed the SAME user afterwards (the cold-start chain, board #778)",
+    )
     parser.add_argument("--base-url", default="http://localhost:8000")
     parser.add_argument("--email")
     parser.add_argument("--password")
@@ -341,7 +373,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.offline:
-        user_id = args.user_id or create_blank_user()
+        user_id = args.user_id or create_blank_user(slug=args.user_slug)
         source = qwen_answers(args.persona) if args.answers == "qwen" else scripted_answers()
         persona = args.persona if args.answers == "qwen" else None
         return asyncio.run(drive_offline(user_id, source, persona))
