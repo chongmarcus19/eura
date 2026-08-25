@@ -1545,6 +1545,7 @@ def suppress_restatement(
     *,
     recap_requested: bool = False,
     occasion_changed: bool = False,
+    direct_answer: bool = False,
 ) -> str:
     """Cut an outfit she has already given, unless he asked for it. Never raises.
 
@@ -1570,6 +1571,26 @@ def suppress_restatement(
     if not response or not isinstance(response, str) or recap_requested:
         return response
     if occasion_changed:
+        return response
+    # T4 (2026-08-25) — THE ANSWER TO A DIRECT QUESTION IS NEVER A RESTATEMENT.
+    #
+    # Third distinct instance of this class; the first two are fixed by the two escapes
+    # above. This one is the case where the CORRECT answer names items already on the
+    # table, which is the ordinary case in a wardrobe this size:
+    #
+    #     USER (7c74b6b8 T4): what would you suggest i pair them with?
+    #     SHIPPED:            That's your weekend.
+    #
+    #     USER (c9c0c5f6 T4): what would i need to buy?
+    #     SHIPPED:            (the item list cut)
+    #
+    # UNCONDITIONAL, not a softer threshold. Repetition is a defect when it carries no
+    # new information; on these turns it carries the whole answer. The act is classified
+    # from the USER's turn before any post-processing runs — see
+    # `coaching_keywords.classify_act` — and `answer_must_survive` is deliberately
+    # narrow: a tag question ("nice, right?") is a confirmation and stays suppressible,
+    # because over-firing HERE reopens exactly the receipts this pass exists to cut.
+    if direct_answer:
         return response
     try:
         prior_keys = set()

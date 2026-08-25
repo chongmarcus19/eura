@@ -65,6 +65,7 @@ from controller.response_rewriter import (
 from controller.coaching_keywords import (
     asks_for_recap,
     declines_camera,
+    answer_must_survive as _answer_must_survive,
     has_accessory_rejection,
     is_closure_signal,
 )
@@ -1488,6 +1489,11 @@ class MiraController(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                     recap_requested=asks_for_recap(user_input),
+                    # T4 — the user asked something this turn whose answer names the
+                    # outfit. Classified from HIS words, not from hers, and computed
+                    # here rather than inside the pass so one classification serves
+                    # every consumer that needs it.
+                    direct_answer=_answer_must_survive(user_input),
                     # P0-1 — a NEW occasion is a new question, and its answer is
                     # allowed to be the same clothes. Without this the item list is
                     # cut as a "restatement" and the turn ships a dangling "that
