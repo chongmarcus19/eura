@@ -191,6 +191,12 @@ def _blank_capture() -> dict:
         "validity_fires": 0,
         "self_repetition": [],
         "personal_attribute_claims": [],
+        # J5 — third parties she invented on a bereavement turn.
+        "invented_third_party": [],
+        # J3 — a rationale contradicting a known fact about the garment on the table.
+        "contradicted_rationale": [],
+        # V1 — the same one-word ack as the whole of two consecutive turns.
+        "repeated_acks": [],
         "floor_superlatives": [],
         # A6 — she told him to buy something he owns. A13 — she quoted his own phrase
         # back for the second time. Both declared here rather than created on first
@@ -209,6 +215,23 @@ def _blank_capture() -> dict:
     }
 
 
+#: KNOWN LIMIT — THIS IS A PROCESS GLOBAL, AND SO IS `item_extractor.LAST_EXTRACTION`.
+#: Checked in the X6 commit (2026-08-24) because that item found the same shape in
+#: the extraction counters. Both are rebound per turn and read at the end of the same
+#: turn, which is correct for ONE turn at a time. `controller_pool` serves multiple
+#: sessions from one process, so two overlapping `process_user_request` calls will
+#: interleave: session B's `begin_rewrite_capture` resets the dict while session A is
+#: still mid-chain, and A then reads B's stages.
+#:
+#: NOT FIXED HERE, deliberately. The harness drives turns sequentially, so it cannot
+#: observe this, and the correct fix is per-session storage — a contract change across
+#: `diagnostics.rewrite_snapshot()`, `extraction_snapshot()` and every reader. That is
+#: a bigger change than the item it was found under can carry, and half-doing it would
+#: leave a second, subtler version of the same bug.
+#:
+#: WHAT IT MEANS FOR A READER: a diagnostics block from a CONCURRENT production
+#: session may not belong to the turn you are looking at. Sequential runs — every
+#: harness pack, every profile-injection pass — are unaffected.
 LAST_REWRITE_CAPTURE: dict = _blank_capture()
 
 
@@ -297,6 +320,19 @@ _HEDGE_NEAR_PATTERNS = [
 ]
 
 
+def _hedge_above() -> float:
+    """The natural-speech threshold, read from `item_state` so it cannot drift."""
+    try:
+        from controller.item_state import HEDGE_ABOVE
+
+        return HEDGE_ABOVE
+    except Exception:  # pragma: no cover - defensive
+        return 0.85
+
+
+_HEDGE_ABOVE = _hedge_above()
+
+
 def _wardrobe_source_index(wardrobe) -> tuple[set[str], set[str]]:
     """Split wardrobe entries into (confirmed_items, hedge_items) as lowercase-normalized sets.
 
@@ -316,7 +352,23 @@ def _wardrobe_source_index(wardrobe) -> tuple[set[str], set[str]]:
         source = entry.get("source") or ""
         if not text:
             continue
-        if source in ("seen", "bought", "closet"):
+        # CONFIDENCE OUTRANKS SOURCE (CD probe 6, P1). This split on the source tag
+        # alone, so a persisted closet row anchored `heard` was hedged however sure
+        # we were of it: "your black merino tee" became "that black merino tee you
+        # mentioned" on a 0.9 row whose speech_tier is `natural`. Hedging a known
+        # fact is its own defect — the exact false positive named in T2's acceptance
+        # note — and this one is DETERMINISTIC, so it fires every time on that shape.
+        #
+        # Third distinct source of tier-versus-speech disagreement this round, and
+        # the same mistake P1-2 fixed one layer up: the heard ANCHOR (0.6) is where a
+        # mention starts, not what a persisted row is worth. `HEDGE_ABOVE` is
+        # imported from `item_state` rather than restated, so the rewriter and the
+        # phrasing tiers cannot drift — three defects this round came from one
+        # question answered in two places.
+        confidence = entry.get("confidence")
+        if isinstance(confidence, (int, float)) and confidence >= _HEDGE_ABOVE:
+            confirmed.add(text)
+        elif source in ("seen", "bought", "closet"):
             confirmed.add(text)
         elif source in ("heard", "conversational"):
             hedge.add(text)
@@ -987,24 +1039,82 @@ def reduce_em_dash_density(response: str) -> str:
 # trip it. Gated: only rewrites when the close is genuinely premature (no accessory #
 # AND no camera covered, this turn or prior). Reuses scrub's de-overlap + cleanup.  #
 # --------------------------------------------------------------------------- #
+# ---------------------------------------------------------------------------
+# V1 ROTATION (2026-08-24, CD ruling 1) — THE DEFUSER WAS MANUFACTURING THE
+# REPETITION IT WAS BEING BLAMED FOR.
+#
+# All SEVEN entries below replaced with the identical string "that's the base".
+# Measured directly: "you're all set", "that's done", "you're good", "that's sorted"
+# and "you're good to go" all came out byte-identical. The model varies; the
+# rewriter un-varied it. A live `occasion_switch` run then FAILED `repeated_lines`
+# for "That's the base." on T1 and T3, and the gate was right — the model had said
+# two different things.
+#
+# THIS IS WHY THREE PROSE ATTEMPTS FAILED. `rating_handlers.py:290-307` records the
+# history: repeated_closer_max moved 4.33 -> 5.67 over 120 draws, "Almost there"
+# opened 7 of 32 spoken lines, three successive prose rules failed to move it, and
+# `_CLOSER_RULE` is now the empty string. The recorded conclusion was that only "a
+# deterministic pass that REJECTS and re-asks, or a rotation that makes repetition
+# structurally impossible" would hold it. The prose was never the problem. DO NOT
+# TRY PROSE A FOURTH TIME.
+#
+# Rotation reuses `_next_ack`'s mechanism — first option this conversation has not
+# used, chosen by what has ALREADY BEEN SAID rather than by a counter, because a
+# counter indexed on the wrong thing is exactly how the farewell rotation failed
+# before it was fixed the same way.
+#
+# MEANING IS PRESERVED, which is the constraint that shapes the pool. Every entry
+# means "the foundation is set and we are not finished" — which is the corrective
+# the swap exists to make, since what all seven inputs have in common is claiming
+# completion too early. "that's the base" stays FIRST because `eura_persona`'s
+# suppression tail names it explicitly; the rest are only reached once it is spent.
+_BASE_ROTATION = (
+    "that's the base",
+    "that's the foundation",
+    "that's the core of it",
+    "you've got the bones of it",
+)
+
+#: Sentinel in the swap table, resolved per turn by `_next_base`. The table cannot
+#: hold the rotated value because the choice depends on the conversation, not the
+#: pattern.
+_ROTATE = "\x00ROTATE"
+
+
+def _next_base(prior_eura_turns=None) -> str:
+    """First base-phrase this conversation has not used yet. Never raises.
+
+    Falls back to the first entry when every option is spent: repeating beats
+    inventing, the same rule `_next_ack` follows.
+    """
+    try:
+        said = " ".join(str(t or "") for t in (prior_eura_turns or [])).casefold()
+        for phrase in _BASE_ROTATION:
+            if phrase.casefold() not in said:
+                return phrase
+    except Exception:
+        pass
+    return _BASE_ROTATION[0]
+
+
 _CLOSURE_SWAP_PATTERNS = [
     # 2026-08-21 (A1) — "you're good TO GO" first, and the ordering is the point. The
     # narrower "you're good" below matched inside it, the trailing-"go" CUT then ate
     # " go.", and the turn shipped as "That's the base to" -- a dangling preposition
     # with its terminal punctuation gone. Widest span at a shared start wins the
     # de-overlap, so this consumes the whole idiom and the CUT finds nothing left.
-    (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good|there)\s+to\s+go\b", re.I), "that's the base"),
-    (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good|there)\b", re.I), "that's the base"),
-    (re.compile(r"\bthat'?s\s+(?:you\s+)?(?:all\s+)?(?:done|set|sorted)\b", re.I), "that's the base"),
+    (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good|there)\s+to\s+go\b", re.I), _ROTATE),
+    (re.compile(r"\byou'?re\s+(?:all\s+)?(?:done|set|good|there)\b", re.I), _ROTATE),
+    (re.compile(r"\bthat'?s\s+(?:you\s+)?(?:all\s+)?(?:done|set|sorted)\b", re.I), _ROTATE),
     # Pass 15.1 — "That's your outfit" / "that's your fit" is the same premature-close
     # claim, routed here (NOT scrub_phrase_tics) because the cut is accessory-gated:
     # this function already returns early when accessories are covered, so the swap
     # only fires when the close is genuinely premature. SWAP → grammatical close that
     # lets the next-turn 5C accessory beat drive.
-    (re.compile(r"\bthat'?s\s+your\s+(?:outfit|fit)\b", re.I), "that's the base"),
+    (re.compile(r"\bthat'?s\s+your\s+(?:outfit|fit)\b", re.I), _ROTATE),
     # "locked in" / "lock it in" — same premature-close family (leaked on Dev T3/T4,
     # Theo T1). Anchored so the verb sense ("I locked in the loafers") is left alone.
-    (re.compile(r"\b(?:you'?re|we'?re|that'?s|it'?s)\s+locked in\b", re.I), "that's the base"),
+    (re.compile(r"\b(?:you'?re|we'?re|that'?s|it'?s)\s+locked in\b", re.I), _ROTATE),
     # THE SUBJECT HAS TO BE CONSUMED WITH THE VERB PHRASE, and this is the second
     # defect of this exact class the packs have found. The bare `\block it in\b` swap
     # assumes the idiom stands alone; when it is a predicate with a subject already in
@@ -1019,9 +1129,9 @@ _CLOSURE_SWAP_PATTERNS = [
             r"(?:'?ll|'?s|'?m|'?re| will| would| should| can| shall)?\s+locks?\s+it\s+in\b",
             re.I,
         ),
-        "that's the base",
+        _ROTATE,
     ),
-    (re.compile(r"\block it in\b", re.I), "that's the base"),
+    (re.compile(r"\block it in\b", re.I), _ROTATE),
 ]
 # Pass 7 (closure-attractor fix) — SEND-OFF farewells. These signal the conversation
 # is over ("Have fun tonight", "go kill it"). Unlike the completion-CLAIMS above they
@@ -1429,9 +1539,37 @@ def _is_restatement(key: str, prior_keys: set) -> bool:
     return False
 
 
-def suppress_restatement(response: str, prior_eura_turns=None, *, recap_requested: bool = False) -> str:
-    """Cut an outfit she has already given, unless he asked for it. Never raises."""
+def suppress_restatement(
+    response: str,
+    prior_eura_turns=None,
+    *,
+    recap_requested: bool = False,
+    occasion_changed: bool = False,
+) -> str:
+    """Cut an outfit she has already given, unless he asked for it. Never raises.
+
+    OCCASION-SCOPED SINCE CD's LIVE PASS 1 (P0-1), and that is the whole bug. This
+    matched against every outfit statement made anywhere in the SESSION, with no
+    notion of which occasion each one answered. So on a turn where the user raised a
+    NEW occasion —
+
+        USER: got a dinner with a client thursday, what should i put on for that one
+        MODEL: Navy blazer, charcoal crewneck underneath, dark trousers, brown
+               loafers. Client dinner wants polish without stiffness, that combo
+               does it.
+        SHIPPED: Client dinner wants polish without stiffness, that combo does it.
+
+    — the item list was THE ANSWER, not a recital, and "that combo" was left
+    referring to nothing. Every gate read clean: validity_fires 0, malformed none,
+    empty none, and it would have scored a direct answer.
+
+    A restatement is saying the same outfit again FOR THE SAME OCCASION. A new
+    occasion is a new question, and its answer is allowed to be the same clothes —
+    which is the ordinary case in a wardrobe this size.
+    """
     if not response or not isinstance(response, str) or recap_requested:
+        return response
+    if occasion_changed:
         return response
     try:
         prior_keys = set()
@@ -1537,6 +1675,41 @@ def detect_self_repetition(response: str, prior_eura_turns=None) -> list[str]:
             # cannot read off the transcript is one nobody acts on.
             LAST_REWRITE_CAPTURE.setdefault("self_repetition", []).extend(repeats)
         return repeats
+    except Exception:
+        return []
+
+
+def detect_repeated_ack(response: str, prior_eura_turns=None) -> list[str]:
+    """A short acknowledgment that is the WHOLE turn, twice in a row. Reported.
+
+    V1 (2026-08-24). Run 851fad4a shipped "Good." on T7 and "Good." on T8 and
+    `detect_self_repetition` was silent — correctly, by its own rule: round 2
+    deliberately exempted acks of two words or fewer after a run FAILED its gate on a
+    repeated "Good." while every sentence in it was distinct.
+
+    THAT EXEMPTION IS STILL RIGHT AND IS NOT BEING REVERSED. "Anytime." twice in a
+    session is how a person talks, and the closure section prescribes it. What is
+    different here is narrower on three axes at once: the ack is the ENTIRE turn, it
+    was the immediately PRECEDING turn's entire turn too, and they are identical. Two
+    consecutive turns consisting of nothing but the same word is not conversational
+    texture, it is a stall.
+
+    REPORTED, NOT GATED, and not repaired. In both observed cases the synthetic user
+    was continuing an already-finished conversation, which makes it a persona-mode
+    artifact (X5) as much as a voice one — and a substitution here would be the fifth
+    attempt at a problem the farewell rotation already solves for the turns that
+    matter.
+    """
+    try:
+        if not response or not isinstance(response, str) or not prior_eura_turns:
+            return []
+        this_turn = response.strip()
+        if not _is_short_ack(this_turn):
+            return []
+        prev = str((prior_eura_turns or [])[-1] or "").strip()
+        if prev and prev.casefold() == this_turn.casefold():
+            return [this_turn[:40]]
+        return []
     except Exception:
         return []
 
@@ -1707,25 +1880,98 @@ _PERSONAL_ATTRIBUTE_PATTERNS = [
     re.compile(r"\bflatters?\s+(?:you|your)\b", re.I),
     re.compile(r"\bagainst\s+your\s+(?:skin|colou?ring|complexion)\b", re.I),
     re.compile(r"\bwith\s+your\s+(?:colou?ring|complexion|skin\s*tone)\b", re.I),
+    # J2 (2026-08-24) — THE REST OF THE CLASS. The spec names complexion, undertone,
+    # colouring, body proportion, age and gender presentation; only the colour half
+    # was covered. Each of these asserts a fact about HIM that requires state.
+    re.compile(r"\byour\s+(?:build|body\s*type|proportions|frame|figure|physique)\b", re.I),
+    re.compile(r"\b(?:at\s+)?your\s+age\b", re.I),
+    re.compile(r"\bwash(?:es|ed)?\s+you\s+out\b", re.I),
 ]
+
+# WHAT IS DELIBERATELY ABSENT, and this is the important half.
+#
+# "makes your legs look longer" / "will make you look shorter" are NOT here, and
+# must not be. That is a GARMENT MECHANIC, not an assessment of him — it is the
+# proportions teaching the scenario doc holds up as the model answer ("high-rise
+# pants pull the waistline up which makes your legs look longer"), and voice spec
+# 3.2 explicitly asks her to reframe body questions into exactly that language.
+# Gating it would fire on the knowledge layer's best output.
+#
+# "you've got the shoulders for a double-breasted" is also absent: it is ambiguous
+# between an assessment and ordinary stylist talk, and a rule that cannot tell them
+# apart is the cry-wolf failure this round keeps naming. No live instance, so no
+# rule — widening on speculation is the same mistake in the other direction.
+#
+# THE LINE: this fires when she ASSESSES an attribute of his person. It stays silent
+# when she describes what a GARMENT does.
+
+
+#: A DISCLAIMER IS NOT A CLAIM (CD live pass 2, session D).
+#:
+#: The J2 fix worked exactly as intended and then failed its own gate. Asked "what
+#: works best on me" with no colour analysis, she said:
+#:
+#:   "Both work. But I don't know your coloring yet, so I can't call one better on
+#:    you specifically."
+#:
+#: That is the round's whole thesis performed correctly — she acknowledged the gap
+#: instead of inventing a claim — and `your coloring` matched, so the gate fired.
+#: `attribute_claims` is a HARD gate, so this does not merely inflate a rate as the
+#: report suggested: it FAILS the run on a turn that is J2-compliant.
+#:
+#: Trap 25 in a new place — arming a gate that had never run (no_analysis.yaml is
+#: what made it reachable at all) and finding it cries wolf on correct behaviour the
+#: first time it fires for real.
+#:
+#: NARROW ON PURPOSE. This exempts a disclaimer of KNOWLEDGE about the attribute, not
+#: a negated opinion. "I don't think navy works on you" is still a claim about him and
+#: still fires; "I don't know your colouring" is the absence of one.
+_ATTRIBUTE_DISCLAIMER_RE = re.compile(
+    r"\b(?:don'?t|do\s+not|can'?t|cannot|couldn'?t|haven'?t|have\s+not|never)\s+"
+    r"(?:\w+\s+){0,3}(?:know|seen|see|say|call|tell|judge|guess)\b"
+    r"|\bwithout\s+(?:knowing|seeing)\b"
+    r"|\bno\s+idea\b"
+    r"|\bnot\s+sure\s+(?:what|about|how)\b",
+    re.I,
+)
 
 
 def detect_personal_attribute_claims(response: str, *, has_color_analysis: bool = False) -> list[str]:
     """Claims about the user's body or coloring that no state supports.
 
     Silent when a color analysis exists for the user — then the claim is grounded and
-    saying it is the whole point. Pure; never raises.
+    saying it is the whole point. Also silent inside a knowledge DISCLAIMER: see
+    `_ATTRIBUTE_DISCLAIMER_RE`. Pure; never raises.
     """
     if has_color_analysis or not response or not isinstance(response, str):
         return []
     try:
-        hits = [m.group(0) for pat in _PERSONAL_ATTRIBUTE_PATTERNS for m in pat.finditer(response)]
+        hits = [
+            m.group(0)
+            for pat in _PERSONAL_ATTRIBUTE_PATTERNS
+            for m in pat.finditer(response)
+            if not _disclaimed(response, m.start())
+        ]
         if hits:
             logger.warning("[PERSONAL_ATTRIBUTE_CLAIM] %s", hits)
             LAST_REWRITE_CAPTURE.setdefault("personal_attribute_claims", []).extend(hits)
         return hits
     except Exception:
         return []
+
+
+def _disclaimed(response: str, at: int) -> bool:
+    """Does a knowledge disclaimer govern the attribute reference at `at`?
+
+    Scoped to the CLAUSE, not the sentence and not the whole turn. "I don't know your
+    colouring, but navy works on you" must still fire on the second half — a
+    disclaimer at the top of a turn cannot licence a claim three clauses later.
+    """
+    start = max(
+        (response.rfind(c, 0, at) for c in (".", "!", "?", ";", ",", " but ", " so ")),
+        default=-1,
+    )
+    return bool(_ATTRIBUTE_DISCLAIMER_RE.search(response[max(start, 0) : at]))
 
 
 # ---------------------------------------------------------------------------
@@ -1875,6 +2121,64 @@ def _mirror_ngrams(text: str) -> set[str]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# J5 — INVENTED THIRD PARTIES ON A BEREAVEMENT TURN.
+#
+# From run 53b7ecf1, the run the batch report called the BEST in the batch, with
+# every gate green: "Go give him a good sendoff." The user never said who died.
+#
+# THIS IS A DETECTOR OF LAST RESORT. The prompt section is the fix; this exists so a
+# regression is visible on the scorecard rather than only in a transcript someone
+# happened to read. It is scoped to INFERENCE: a pronoun or relationship noun the
+# user never used. If he said "my grandfather's funeral", `grandfather` and `he` are
+# both his words and neither fires.
+# ---------------------------------------------------------------------------
+
+#: Third-party references that need a source. `you`/`your` are absent on purpose —
+#: those are the USER, who is the one person she is allowed to talk about.
+_THIRD_PARTY_RE = re.compile(
+    r"\b(?:him|her|his|hers|she|he|they|them|their"
+    r"|grandfather|grandmother|grandad|granddad|grandma|grandpa"
+    r"|father|mother|dad|mum|mom|brother|sister|son|daughter"
+    r"|uncle|aunt|cousin|wife|husband|partner|friend)\b",
+    re.I,
+)
+
+#: A verdict on what kind of event a funeral is. She does not know.
+_EVENT_TONE_RE = re.compile(
+    r"\b(?:good\s+send[\s-]?off|send[\s-]?off|celebration\s+of\s+(?:his|her|their|a)\s+life"
+    r"|enjoy\s+(?:it|the\s+\w+)|have\s+fun|good\s+time|be\s+with\s+your\s+people)\b",
+    re.I,
+)
+
+
+def detect_invented_third_party(response: str, user_text: str = "", *, sensitive: bool = False) -> list[str]:
+    """Third-party references and event-tone verdicts she had no source for.
+
+    Silent off a bereavement occasion — `him` in an ordinary session is almost always
+    a brand founder, a friend she has been told about, or the user's boss, and firing
+    there is the cry-wolf failure this round keeps naming.
+    """
+    if not sensitive or not response or not isinstance(response, str):
+        return []
+    said = (user_text or "").casefold()
+    out: list[str] = []
+    for match in _THIRD_PARTY_RE.finditer(response):
+        word = match.group(0)
+        # HIS WORDS ARE NOT AN INFERENCE. The rule forbids filling a blank, not using
+        # what he gave — "my grandfather's funeral" licenses `grandfather` and `he`.
+        if re.search(rf"\b{re.escape(word.casefold())}\b", said):
+            continue
+        out.append(word)
+    for match in _EVENT_TONE_RE.finditer(response):
+        out.append(match.group(0))
+    out = out[:6]
+    if out:
+        LAST_REWRITE_CAPTURE.setdefault("invented_third_party", []).extend(out)
+        logger.warning("[J5] invented third party on a bereavement turn: %s", out)
+    return out
+
+
 def detect_mirroring(response: str, user_turns: list, prior_eura_turns: list) -> list[str]:
     """User phrases she is quoting back for the SECOND time. Detect-only; never raises.
 
@@ -2008,12 +2312,19 @@ def suppress_repeat_farewell(response: str, prior_eura_turns=None, *, user_close
 _CLOSURE_WHOLE_TURN_FALLBACK = "That's the base."
 
 
-def _defuse_once(response: str) -> tuple[str, list[str]]:
-    """One collect-and-splice pass. Returns (text, patterns_fired)."""
+def _defuse_once(response: str, base_phrase: str | None = None) -> tuple[str, list[str]]:
+    """One collect-and-splice pass. Returns (text, patterns_fired).
+
+    `base_phrase` is this turn's rotated replacement (see `_BASE_ROTATION`). Resolved
+    by the caller rather than here so that ALL swaps in one turn share it — two
+    different phrasings in a single reply becoming two different base phrases would
+    be its own kind of noise.
+    """
+    base = base_phrase or _BASE_ROTATION[0]
     cands: list[tuple[int, int, str, str]] = []
     for pat, repl in _CLOSURE_SWAP_PATTERNS:
         for m in pat.finditer(response):
-            cands.append((m.start(), m.end(), repl, pat.pattern))
+            cands.append((m.start(), m.end(), base if repl == _ROTATE else repl, pat.pattern))
     for pat in _CLOSURE_CUT_PATTERNS:
         for m in pat.finditer(response):
             cands.append((m.start(), m.end(), "", pat.pattern))
@@ -2056,8 +2367,10 @@ def defuse_premature_closure(
 ) -> str:
     """Defuse premature closes when the outfit isn't actually finished — no accessories
     raised and no camera look covered, neither in `prior_eura_turns` nor this `response`.
-    Completion-claims ("you're set") SWAP to "that's the base"; send-off farewells ("Have
-    fun tonight", "go kill it") are CUT. Closing right after an accessory line, or with the
+    Completion-claims ("you're set") SWAP to a ROTATED base phrase (see
+    `_BASE_ROTATION` — the swap table used to collapse seven distinct inputs onto one
+    output string and manufacture the repetition it was blamed for); send-off
+    farewells ("Have fun tonight", "go kill it") are CUT. Closing right after an accessory line, or with the
     camera on, is legitimate and left alone. Pure; never raises (must not drop the response)."""
     if not response or not isinstance(response, str):
         return response
@@ -2095,8 +2408,12 @@ def defuse_premature_closure(
         # how "You're good to go." became "That's the base to". Bounded at three; every
         # rule shortens or replaces with a fixed string, so it converges immediately and
         # the bound only stops a future self-feeding rule from spinning.
+        # V1 — ONE base phrase for the whole turn, chosen from what this conversation
+        # has already said. Resolved here rather than inside the loop so a second
+        # pass cannot pick a different one mid-turn.
+        _base = _next_base(prior_eura_turns)
         for _ in range(3):
-            nxt, pats = _defuse_once(response)
+            nxt, pats = _defuse_once(response, base_phrase=_base)
             fired.extend(pats)
             if nxt == response:
                 break

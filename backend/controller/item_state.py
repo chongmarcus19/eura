@@ -89,11 +89,56 @@ class ItemState:
     #: purchase gate: only a user-stated `owned` is authoritative.
     raised_by: str = "eura"
     evidence: str = ""
+    #: T2 — HOW SURE ARE WE HE HAS THIS? Not the same question as `raised_by`, and
+    #: conflating the two is a defect in its own right (see `speech_tier`).
+    #: `None` means unmeasured, which is different from "measured and low".
+    confidence: float | None = None
+    #: The brand the user named, when the closet knows one. Carried so state does not
+    #: lose what the wardrobe row already holds — an A.P.C. pair and a Levi's pair
+    #: both key `::jeans`, and brand is what tells them apart for this user.
+    brand: str | None = None
 
     @property
     def needs_purchase(self) -> bool:
         """He wants it and doesn't have it. The ONLY state that justifies shopping."""
         return self.ownership == NOT_OWNED and self.stance == ACCEPTED
+
+    @property
+    def speech_tier(self) -> str:
+        """How assertively she may speak this row: `natural` | `hedged` | `silent`.
+
+        T2. PROVENANCE IS NOT CONFIDENCE, and the first draft of this got it wrong in
+        a way that would have flattened the best behaviour in the batch. Keying the
+        tier on `raised_by == "closet"` hedges EVERY seeded row, and in the harness
+        every seeded row is closet-provenance — so run 6a01fc62's opening turn
+        ("Grey hoodie and burgundy pants actually work here… throw on the denim
+        jacket", proactive 0.60, uptake 1.00) becomes "if you've still got the grey
+        hoodie, if you've still got the burgundy pants". A hedge cascade replacing
+        the relationship loop, and it would have PASSED the gate, because "zero
+        unhedged assertions below the floor" is satisfied by hedging everything.
+
+        So the tier reads the CONFIDENCE the closet already carries — bought 0.95,
+        seen 0.85+, heard 0.6–0.8, decayed by recency — exactly as product doctrine
+        states it. A seeded closet row is ground truth and sits near the bought tier.
+
+        Provenance still does one job, and it is the right one: a row EURA proposed
+        is never spoken as owned, however confident she feels about it. That is a
+        claim about who said it, which is what provenance actually knows.
+        """
+        if self.ownership != OWNED:
+            return "silent"
+        if self.raised_by == "eura":
+            return "silent"
+        if self.raised_by == "user":
+            # He said it this session. Nothing outranks that.
+            return "natural"
+        if self.confidence is None:
+            return "natural"
+        if self.confidence >= HEDGE_ABOVE:
+            return "natural"
+        if self.confidence >= SILENT_ABOVE:
+            return "hedged"
+        return "silent"
 
     def to_dict(self) -> dict:
         return {
@@ -108,7 +153,38 @@ class ItemState:
             "last_turn": self.last_turn,
             "raised_by": self.raised_by,
             "evidence": self.evidence,
+            "confidence": self.confidence,
+            "brand": self.brand,
+            "speech_tier": self.speech_tier,
         }
+
+
+#: The two thresholds the phrasing tiers turn on, named rather than inlined so the
+#: doctrine and the code can be compared. From CLAUDE.md's confidence tiers:
+#: seen-clearly 0.85+ is referenced naturally; heard-recent 0.6–0.8 is hedged;
+#: heard-stale 0.3–0.5 is not raised proactively at all.
+HEDGE_ABOVE = 0.85
+SILENT_ABOVE = 0.55
+
+#: P1-2 (CD live pass 1). THE SEEDED CLOSET IS GROUND TRUTH AND ASSERTS.
+#:
+#: The confidence field was wired — which was the ask — and then the seeded closet
+#: defaulted into the hedge band, which is the failure the blocker existed to
+#: prevent. Every seeded row came back 0.6 / hedged, the bottom of the heard-recent
+#: band, because the harness writes declared `owns` with source='heard' and
+#: HEARD_DEFAULT is 0.6.
+#:
+#: A row in `closet_items` with lifecycle_state ACTIVE is the system's own persisted
+#: record. It survived a session. That is a stronger claim than "he mentioned it
+#: once in conversation", which is what the heard anchor is for, and the two should
+#: not share a tier.
+#:
+#: THE STALE ESCAPE IS DELIBERATE. Flooring unconditionally would make a genuinely
+#: decayed item assert, and doctrine is explicit that heard-stale (0.3-0.5) is not
+#: raised proactively. So a row whose confidence has decayed BELOW the stale line
+#: keeps its own value; only the default anchor is lifted.
+CLOSET_FLOOR = 0.9
+STALE_BELOW = 0.5
 
 
 # --- vocabulary ---------------------------------------------------------------
@@ -241,6 +317,115 @@ _OWN_CUE_RE = re.compile(
 # He does NOT have it. Checked BEFORE the own cue so "i don't own" can't be read as
 # "i ... own". Also carries the shopping frames ("i'd need to buy"), which state
 # absence just as plainly.
+#: How people say a garment is GONE. Shared with `item_extractor`, which needs the
+#: same list to stop a model `not_owned` overturning the seeded closet without
+#: evidence — one vocabulary, two questions.
+_DIVESTMENT_ALT = (
+    r"got\s+rid\s+of"
+    # Allows the garment to sit between the verb and the particle, which is where
+    # English usually puts it: "gave the grey trousers away", "threw those boots out".
+    r"|gave\s+(?:\w+\s+){0,4}away"
+    r"|threw\s+(?:\w+\s+){0,4}out"
+    # CD's probe: "donated it to goodwill", "took it to the thrift store", "gave it
+    # to my brother", "sold it on grailed". People name where it went, and the
+    # destination is the most definitive form of the claim, not a weaker one.
+    r"|donated\b"
+    r"|took\s+(?:it|them|those|the\s+\w+(?:\s+\w+){0,2})\s+to\s+(?:goodwill|the\s+\w+|a\s+\w+)"
+    r"|dropped\s+(?:it|them|those)\s+(?:off\s+)?at\b"
+    r"|gave\s+(?:it|them|those|the\s+\w+(?:\s+\w+){0,2})\s+to\s+(?:my|his|her|their|the|a)\b"
+    r"|listed\s+(?:it|them)\s+on\b"
+    # `sold` and `lost` need an OBJECT and must not be followed by "on": "I'm sold on
+    # the navy" is agreement, and a bare `sold\s+` matched it. `lost the plot` is
+    # excluded the same way — by requiring a pronoun or an article, not by listing
+    # idioms, because a list of idioms is a list that will always be incomplete.
+    r"|sold\s+(?!on\b)(?:it|them|those|the|my|his|her)\b"
+    # `lost` takes a PRONOUN only. "i lost the plot" is an idiom and "lost the ..."
+    # is too generous a frame for a cue that flips ownership permanently; the cost is
+    # that "i lost the trousers" is a miss, which is the safe direction.
+    r"|lost\s+(?:it|them|those)\b"
+    # The garment is usually NAMED here, not pronominalised: "i don't have the
+    # chinos anymore". Requiring a pronoun made this a miss on the commonest phrasing.
+    r"|(?:don'?t|do\s+not)\s+have\s+(?:\w+\s+){0,3}any\s?more"
+    r"|doesn'?t\s+fit\s+any\s?more"
+    r"|not\s+mine\s+any\s?more"
+)
+
+#: A divestment he CONSIDERED and did not do. "i nearly gave that chore coat away
+#: last month but i kept it" is the opposite of a divestment, and this cue flips
+#: ownership PERMANENTLY once durable archiving is wired to it.
+#:
+#: Not hypothetical and not caught by the original false-positive set: that set tested
+#: unrelated idioms ("she gave me a good tip", "i lost the plot") and never tested a
+#: near-miss of the real thing. "i nearly donated it" matched.
+_NEAR_MISS_RE = re.compile(
+    r"\b(?:nearly|almost|very\s+nearly|this\s+close\s+to)\b"
+    r"|\b(?:was|were)\s+(?:going\s+to|gonna|about\s+to)\b"
+    r"|\bthought\s+about\b"
+    r"|\bconsidered\b"
+    r"|\bmeant\s+to\b"
+    r"|\balmost\s+did\b",
+    re.I,
+)
+
+
+def divested_here(text: str, garment: str) -> bool:
+    """Is THIS garment being described as gone, in the clause that mentions it?
+
+    ONE FUNCTION, THREE CALL SITES — `item_extractor.merge`, the heard-item writer,
+    and anything that follows. CD's final probe found the seam between two copies of
+    this question, and it is the third time in this round that a duplicated rule
+    drifted (after `folding_keys` and the divestment vocabulary itself). The lesson
+    keeps arriving in the same shape, so this one lives at the bottom.
+
+    THE DEFECT IT CLOSES, and it is the most serious of the round:
+
+        "i donated the desert boots to goodwill last month, but i am definitely
+         keeping the chore coat"
+
+    `merge` asked `is_divestment(utterance)` — the WHOLE sentence — so the cue
+    applied to every garment the sentence named. The chore coat was recorded
+    not_owned by the clause in which he said he was keeping it. Durable archiving
+    reads that state, so the garment would have been permanently removed from his
+    closet BY AN AFFIRMATIVE STATEMENT. Reversal cannot rescue it: the reversal
+    utterance and the deletion utterance are the same words.
+
+    CONTRASTIVE SPLIT ONLY — `_CLAUSE_SPLIT_RE`, which breaks on but/though/however
+    and sentence ends, NOT on "and". Polarity FLIPS across a contrastive conjunction
+    and CARRIES across a conjunctive one: "i sold the vest and the parka" divests
+    both, and an "and"-splitting version leaked the parka. Both scopes were wrong in
+    opposite directions before this — one over-applied, one under-applied.
+    """
+    try:
+        target = _phrase_key(garment or "")
+        if not target:
+            return False
+        for clause in _CLAUSE_SPLIT_RE.split(text or ""):
+            if not is_divestment(clause):
+                continue
+            if any(_phrase_key(p) == target for p, _ in extract_item_phrases(clause)):
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def is_divestment(text: str) -> bool:
+    """Did he say the garment is GONE — as opposed to nearly gone, or coming back?
+
+    The near-miss check is scoped to the CLAUSE holding the cue, not the whole
+    utterance, so "i donated the coat. i nearly kept it" still divests.
+    """
+    if not isinstance(text, str) or not text:
+        return False
+    match = _DIVESTMENT_RE.search(text)
+    if not match:
+        return False
+    start = max((text.rfind(c, 0, match.start()) for c in (".", "!", "?", ";", ",")), default=-1)
+    return not _NEAR_MISS_RE.search(text[max(start, 0) : match.end()])
+
+
+_DIVESTMENT_RE = re.compile(_DIVESTMENT_ALT, re.I)
+
 _NOT_OWN_CUE_RE = re.compile(
     r"\b(?:i\s+don'?t\s+(?:own|have)"
     r"|i\s+do\s+not\s+(?:own|have)"
@@ -251,9 +436,13 @@ _NOT_OWN_CUE_RE = re.compile(
     r"|i\s+need\s+to\s+(?:buy|get|pick\s+up)"
     r"|i\s+would\s+need\s+to\s+(?:buy|get)"
     r"|no\s+(?:longer|more)\s+(?:own|have)"
-    r"|got\s+rid\s+of"
     r"|nothing\s+like\s+that"
-    r")",
+    # DIVESTMENT IS NOT-OWNING (CD live pass 1, P1-1). "i gave the grey trousers
+    # away when i moved" left the row `owned` and the model read it as a REJECTION
+    # — a stance, which is occasion-scoped and expires. Not-owning is permanent, and
+    # the difference decides whether the piece is eligible again next session.
+    # `got rid of` was already here; the rest of the ways people say it were not.
+    r"|" + _DIVESTMENT_ALT + r")",
     re.I,
 )
 
@@ -397,7 +586,13 @@ _IDIOM_RE = re.compile(
     r"|suits?\s+(?:you|me|him|her|them|yourself)"
     r"|over\s+top|on\s+top\s+of|top\s+it\s+off|cap\s+it\s+off"
     r"|in\s+the\s+bag|tie\s+the\s+knot|under\s+wraps|old\s+hat"
-    r"|at\s+the\s+top|from\s+the\s+top|top\s+of\s+the)\b",
+    r"|at\s+the\s+top|from\s+the\s+top|top\s+of\s+the"
+    # P2-2 (CD live pass 1). "that's your top half sorted" put a garment named
+    # `top` into state, raised_by eura. `top` IS a garment noun ("a navy top"), so
+    # the fix is not to remove it — it is that these frames are POSITIONAL. Same
+    # class as `denim one`: a fragment is not a garment. Harm is low (silent tier)
+    # but it pollutes eura_proposed_last_turn and any proposed-items metric.
+    r"|top\s+half|up\s+top|on\s+top|bottom\s+half)\b",
     re.I,
 )
 
@@ -423,16 +618,223 @@ def _norm_token(tok: str) -> str:
     return base if base in GARMENT_NOUNS or base in _ACCESSORY_NOUNS else ""
 
 
+# --- T1: CANONICAL GARMENT IDENTITY (2026-08-24) -------------------------------
+#
+# THE DEFECT. A seeded closet stores "white oxford shirt"; he says "white oxford".
+# `canonical_garment` is head-final, so the first keys `shirt` and the second keys
+# `oxford` — two rows for one garment. Then `_merge_target` cannot rescue it,
+# because it folds only a COLOURLESS key and both of these carry a colour. The state
+# read `owns white oxford shirt` and `lacks white oxford` simultaneously for six
+# consecutive turns (run e437ac78), and `needs_purchase` is the field the recap
+# renders from — she offered to help him buy a shirt hanging in his wardrobe.
+#
+# THIS MODULE READS `garment_vocab`, IT DOES NOT EDIT IT. `canonical_garment` /
+# `_GARMENT_FAMILY` is consumed by shopify/normalize, shopify/query, mart/recommend,
+# mart/harness/feed, feed_blend, brand_gate, retrieval/guard, need_generator and
+# reference_card. Folding `oxford -> shirt` THERE would change Shopify category
+# resolution and mart feed dedup. So the fold lives here, layered on top of what
+# `canonical_garment` returns.
+#
+# THE COUNTERVAILING RISK, and why the key grew a third slot. Folding harder makes
+# same-colour SUBTYPE pairs collide: "black chelsea boots" and "black work boots"
+# already key `black:boot` on main today, as do "navy wool blazer" and "navy linen
+# blazer". A conflation is WORSE than the inversion it replaces, because it produces
+# no contradictory row for the invariant below to catch — it is silent. So the key is
+# `colour:subtype:family`: the family folds so the two names of one garment meet, and
+# the subtype survives so two different garments do not.
+
+#: Subtype words that IMPLY a family when they stand alone. "chelseas" is a boot,
+#: "an oxford" is a shirt. Resolving these is what makes the short name and the full
+#: name meet in one row.
+#:
+#: `oxford` is deliberately mapped to `shirt`, not `shoe`, and that is a KNOWN LIMIT
+#: rather than an oversight: across the 2026-08-24 batch "white oxford" is a shirt in
+#: six runs and a shoe in one ("oxfords or derbies", 53b7ecf1). The loss is that
+#: "white oxfords" (shoes) would share a row with "white oxford" (shirt). Mapping it
+#: to `shoe` instead would break the six, so this takes the smaller error and names it.
+_SUBTYPE_OF: dict[str, str] = {
+    # shirts
+    "oxford": "shirt",
+    "henley": "shirt",
+    # A STANDALONE MATERIAL WORD NEEDS A FAMILY TOO (CD final probe, fifth instance
+    # of the split-entity class — this one on the PROPOSAL path). She said "cream
+    # cable knit" beside the seeded "cream cable knit sweater" and minted a second
+    # row, because `knit` resolved to the family `knit` and the seeded row to
+    # `sweater`. Same for "the flannel" against "grey flannel shirt".
+    #
+    # ONLY THE UNAMBIGUOUS ONES. `denim`, `corduroy`, `cashmere`, `leather`, `suede`,
+    # `linen`, `wool` and `tweed` are all left alone on purpose: "the denim" is jeans
+    # or a denim jacket depending on the closet, and guessing a family for it is the
+    # over-merge mistake in a new place. They stay standalone heads with their own
+    # family, which is the honest answer when the word does not name a garment.
+    "flannel": "shirt",
+    "knit": "sweater",
+    "button-up": "shirt",
+    "button-down": "shirt",
+    # boots
+    "chelsea": "boot",
+    "chukka": "boot",
+    "combat": "boot",
+    # outerwear (CD durable probe, third instance of the split-entity class — this
+    # time on the PROPOSAL path: she said "Black bomber" and minted a second row
+    # beside the seeded "black bomber jacket").
+    #
+    # Only the subtypes whose SHORT and COMPOUND forms are both ordinary speech —
+    # "the bomber" / "bomber jacket", "the trench" / "trench coat". `parka`,
+    # `anorak` and `overshirt` are deliberately absent: nobody says "parka jacket",
+    # so they are already stable single-name families and folding them would be
+    # over-merge with no defect behind it.
+    "bomber": "jacket",
+    "puffer": "jacket",
+    "windbreaker": "jacket",
+    "harrington": "jacket",
+    "trench": "coat",
+    "chore": "coat",
+    # CD probe 4 — "charcoal wool topcoat" lost its head noun entirely because
+    # `topcoat` is in no vocabulary this module reads, so `wool` stood as the head
+    # and the garment vanished from state. A Seattle user had no overcoat.
+    #
+    # Audited the neighbourhood rather than adding the one word: overcoat, raincoat,
+    # peacoat, cardigan, gilet, anorak and parka were all already known; these six
+    # were the whole gap. Added HERE rather than to `GARMENT_NOUNS`, which feeds the
+    # shop-intent classifier and the per-garment feed cap — same read-not-edit rule
+    # T1 established for `garment_vocab`.
+    "topcoat": "coat",
+    "greatcoat": "coat",
+    "trenchcoat": "coat",
+    "waistcoat": "vest",
+    "moccasin": "shoe",
+    "espadrille": "shoe",
+    # shoes — `derby`/`derbies` also closes an X6 incorrect drop: it keyed '' and the
+    # grounding guard dropped a garment the user had just named.
+    "derby": "shoe",
+    "brogue": "shoe",
+    "loafer": "shoe",
+    "sneaker": "shoe",
+    "trainer": "shoe",
+}
+
+#: Words that DISTINGUISH two garments of the same family without implying a family
+#: of their own. A "work boot" and a "chelsea boot" are not the same boot; a wool
+#: blazer and a linen blazer are not the same blazer.
+#:
+#: Deliberately NARROW. The pre-existing contract is that cut and wash are dropped so
+#: "dark jeans" and "washed dark denim jeans" stay ONE item, and that contract is
+#: still right — those name one garment described twice. Only purpose and material
+#: are here, because those are what make a stylist treat two pieces as different
+#: things. `dark`, `washed`, `slim`, `cropped` and the rest of _STYLE_MODIFIERS are
+#: absent on purpose.
+_DISTINGUISHING: frozenset[str] = frozenset(
+    {
+        # purpose / construction
+        "work",
+        "carpenter",
+        "cargo",
+        "chore",
+        "field",
+        "dress",
+        "hiking",
+        "service",
+        # material
+        "wool",
+        "linen",
+        "leather",
+        "suede",
+        "cashmere",
+        "corduroy",
+        "tweed",
+        "merino",
+        "denim",
+        # CD divestment probe, the weak-key half. "waxed canvas jacket" keyed
+        # `::jacket` — no colour, no subtype — so ANY second uncoloured jacket in a
+        # closet collides with it. That is Blocker 2's over-merge risk arriving from
+        # the opposite direction: subtype is retained on chelsea and loafer and was
+        # dropped on jacket, purely because these material words were missing.
+        "canvas",
+        "waxed",
+        "flannel",
+        "twill",
+        "chambray",
+        "fleece",
+        "nylon",
+        "shearling",
+        "moleskin",
+        "poplin",
+        "seersucker",
+    }
+)
+
+#: A material that is REDUNDANT with its own family carries no information and must
+#: not split a row: "denim jeans" and "jeans" are one thing, and so are "leather
+#: loafers" and "loafers". Without this the `_DISTINGUISHING` materials above would
+#: re-break the very equality the pre-existing contract guarantees.
+_REDUNDANT_SUBTYPE: dict[str, frozenset[str]] = {
+    "jeans": frozenset({"denim"}),
+    "shoe": frozenset({"leather"}),
+    "loafer": frozenset({"leather"}),
+    "boot": frozenset({"leather"}),
+    "belt": frozenset({"leather"}),
+}
+
+
+def _subtype_base(tok: str) -> str:
+    """`tok` folded to a known subtype word, or '' if it is not one.
+
+    Handles the two plural shapes English uses for these: `chelseas` -> `chelsea`,
+    and the -ies form `derbies` -> `derby`. Without the second, `derbies` folded to
+    `derbie`, which is not a word and keyed a garment nobody could match.
+    """
+    if tok in _SUBTYPE_OF or tok in _DISTINGUISHING:
+        return tok
+    if tok.endswith("ies"):
+        cand = tok[:-3] + "y"
+        if cand in _SUBTYPE_OF or cand in _DISTINGUISHING:
+            return cand
+    if tok.endswith("s"):
+        cand = tok[:-1]
+        if cand in _SUBTYPE_OF or cand in _DISTINGUISHING:
+            return cand
+    return ""
+
+
+def _subtype_and_family(phrase: str) -> tuple[str, str]:
+    """The (subtype, family) pair for `phrase`. Either may be ''.
+
+    Head-final like `canonical_garment`, and for the same reason: English garment
+    compounds put the head last, so the LAST subtype word wins ("wool chelsea boot"
+    is a chelsea, not a wool).
+    """
+    family = canonical_garment(phrase) or ""
+    subtype = ""
+    for tok in _TOKEN_RE.findall(phrase.lower()):
+        base = _subtype_base(tok)
+        if base:
+            subtype = base
+    # A subtype standing alone IS its family: "chelseas" -> boot, "an oxford" -> shirt.
+    if subtype in _SUBTYPE_OF and (not family or family == subtype):
+        family = _SUBTYPE_OF[subtype]
+    if subtype and family and subtype in _REDUNDANT_SUBTYPE.get(family, frozenset()):
+        subtype = ""
+    if subtype == family:
+        subtype = ""
+    return subtype, family
+
+
 def _phrase_key(phrase: str) -> str:
-    """Dedup key for a garment phrase: its distinguishing modifier plus its family.
+    """Dedup key for a garment phrase: `colour:subtype:family`.
 
     Coarse on purpose. "black chelseas" and "black leather chelsea boots" must
     collide (they are the same shoes) while "black chelseas" and "brown loafers"
     must not. Colour is the modifier that survives into the key because it is what
-    users actually use to tell two of the same garment apart; cut and material are
+    users actually use to tell two of the same garment apart; cut and wash are
     dropped, so "dark jeans" and "washed dark denim jeans" are one item.
+
+    T1 added the SUBTYPE slot and the family fold. See the block comment above
+    `_SUBTYPE_OF`: the fold is what makes "white oxford shirt" and "white oxford"
+    one row, and the subtype is what stops "black chelsea boots" and "black work
+    boots" from becoming one row on the way.
     """
-    family = canonical_garment(phrase) or ""
+    subtype, family = _subtype_and_family(phrase)
     if not family:
         # `canonical_garment` only knows the shop vocabulary, so an accessory-only
         # phrase ("a gold chain") keys as '' and the item is dropped. Fall back to the
@@ -451,7 +853,88 @@ def _phrase_key(phrase: str) -> str:
         if tok in COLOR_MODIFIERS:
             color = tok
             break
-    return f"{color}:{family}" if family else ""
+    return f"{color}:{subtype}:{family}" if family else ""
+
+
+#: How far the FORWARD scan looks for a garment noun. Three covers "tan suede desert
+#: boots" and "cream cable knit sweater"; unbounded would let it wander into the next
+#: clause on a run-on sentence.
+_HEAD_SCAN_LIMIT = 3
+
+#: How many UNRECOGNISED tokens the backward walk will absorb as modifiers.
+#:
+#: Budgeted by unknown count, NOT by distance. A distance bound also rations KNOWN
+#: modifiers, and "clean dark indigo denim jeans" is four of them — the first version
+#: of this bound truncated it to "dark indigo denim jeans". Known modifiers are free;
+#: only guessing is rationed.
+_UNKNOWN_MODIFIER_BUDGET = 2
+
+#: Tokens that END a garment phrase. Without these the scan treats "flannel AND
+#: carpenter pants" as one phrase and loses the flannel — which is the same class of
+#: bug in the opposite direction, and one this module has already shipped once.
+_PHRASE_BREAK: frozenset[str] = frozenset(
+    {"and", "or", "plus", "with", "but", "then", "over", "under", "for", "to", "in", "on"}
+)
+
+
+def _adjacent_to_modifier(toks, idx: int) -> bool:
+    """Is the unknown token at `idx` sitting inside a run of known modifiers?
+
+    "tan suede DESERT boots" — `desert` is unknown, and `suede` to its left is a
+    known modifier, so it is part of the same noun phrase rather than the start of a
+    new one.
+    """
+    left = toks[idx - 1][0] if idx > 0 else ""
+    return bool(left) and (left in _MODIFIERS or bool(_norm_token(left)))
+
+
+def wardrobe_garment(text: str) -> tuple[str, str] | None:
+    """(name, key) for ONE declared wardrobe row, or None. Never raises.
+
+    THE UNKNOWN-HEAD FALLBACK (CD probe 6), and it is why the vocabulary stops being
+    a correctness dependency.
+
+    Three of four unknown heads already degrade safely, because the phrase contains a
+    known garment noun somewhere: "waxed barn jacket", "navy car coat", "olive
+    quilted gilet". Only a phrase with NO known noun anywhere fails, and it fails
+    UNSAFELY — "brown corduroy shacket" keyed to `corduroy`, the name truncated to
+    "brown corduroy", and the garment left the closet. Same shape as the topcoat.
+
+    So when nothing in the row is a garment word we know, the LAST token is the head.
+    "brown corduroy shacket" becomes `brown::shacket`, name intact. Eura does not
+    know what a shacket IS — which is fine — but she knows he has one, and it is
+    coachable, matchable, divestable and archivable. Every future unknown word
+    becomes a harmless opaque row instead of a silent deletion.
+
+    SCOPED TO THE SEED PATH ON PURPOSE, and this is the guard that matters. A
+    wardrobe row is a garment by construction; a sentence is not. Applied to free
+    text the same rule turns "i wore the flannel yesterday" into a garment called
+    `yesterday` — verified, not hypothesised — so conversation keeps the
+    conservative extractor.
+
+    The second guard is CD's: fall back only when the last token is not itself a
+    known modifier or material, so "brown corduroy" still keys to `corduroy`.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        phrases = extract_item_phrases(text)
+        toks = _TOKEN_RE.findall(text.lower())
+        last = toks[-1] if toks else ""
+        known_last = bool(_norm_token(last) or last in _STANDALONE_HEADS or _subtype_base(last) in _SUBTYPE_OF)
+        if not last or known_last or last in _MODIFIERS:
+            # Ordinary path: something in the row is a garment word we recognise, or
+            # the row ends in a modifier and has nothing to promote.
+            if not phrases:
+                return None
+            phrase = phrases[-1][0]
+            key = _phrase_key(phrase)
+            return (phrase, key) if key else None
+
+        colour = next((t for t in toks if t in COLOR_MODIFIERS), "")
+        return (text.strip(), f"{colour}::{last}")
+    except Exception:  # pragma: no cover - defensive; must never break a seed
+        return None
 
 
 def extract_item_phrases(text: str) -> list[tuple[str, int]]:
@@ -489,12 +972,66 @@ def extract_item_phrases(text: str) -> list[tuple[str, int]]:
         tok = toks[idx][0]
         if _norm_token(tok):
             return True
+        # X6 — A SUBTYPE THAT IMPLIES A FAMILY IS A HEAD. `derbies` and `button-up`
+        # are garments; neither is in GARMENT_NOUNS, so both returned zero phrases
+        # and the grounding guard dropped them as "not a garment word at all". Those
+        # were reported in the 2026-08-24 batch as correct drops. They were not.
+        # Only the family-implying half of the subtype vocabulary counts here:
+        # `_DISTINGUISHING` words like `work` or `wool` are modifiers, not heads.
+        if _subtype_base(tok) in _SUBTYPE_OF:
+            return True
         if tok not in _STANDALONE_HEADS:
             return False
         nxt = idx + 1
-        return not (
-            nxt < len(toks) and _joins(idx, nxt) and (_norm_token(toks[nxt][0]) or toks[nxt][0] in _STANDALONE_HEADS)
-        )
+        # T1 — ANAPHORA IS NOT A GARMENT. "the denim one" points BACK at a piece
+        # already on the table; it does not name a new one. Live defect (6a01fc62):
+        # the user said "i've got the denim one" about a jacket she had just
+        # proposed, and state recorded `denim` as a second garment beside `denim
+        # jacket`. Suppressing the head here lets the pronoun/bare-verdict fallback
+        # in `observe_user_turn` resolve the referent, which is its job.
+        if nxt < len(toks) and _joins(idx, nxt) and toks[nxt][0] in ("one", "ones"):
+            return False
+        # A MATERIAL WORD IS ONLY THE HEAD IF NO GARMENT NOUN FOLLOWS IT IN THE SAME
+        # PHRASE — not merely if the NEXT token is not one (CD divestment probe,
+        # finding 2). The seeded closet held ONE garment, "denim chore coat", and
+        # produced TWO rows: `denim` and `denim chore coat`, both owned, both 0.9,
+        # both spoken as owned. `chore` is a style modifier rather than a garment
+        # noun, so the old one-token lookahead let `denim` stand as a head.
+        #
+        # This is T1's own acceptance criterion — zero split entities — failing on
+        # the SEED path. Pass 1 missed it because none of that fixture's six garments
+        # had a material word ahead of a two-word head noun.
+        #
+        # Scan forward over the adjacent modifier run instead: if any garment noun is
+        # reachable without crossing punctuation, the material is a modifier of it.
+        # SCAN TO THE LAST GARMENT NOUN, TREATING UNKNOWN TOKENS AS MODIFIERS.
+        #
+        # The previous version broke on any token outside `_MODIFIERS`, which made an
+        # unrecognised adjective a TERMINATOR rather than a modifier. On realistic
+        # three-word names that lost garments outright (CD probe 4):
+        #   "tan suede desert boots"    -> "tan suede" + "boots"   (desert stopped it)
+        #   "charcoal wool topcoat"     -> "charcoal wool"          (TOPCOAT GONE)
+        #   "cream cable knit sweater"  -> "knit sweater"           (cream cable gone)
+        # A missing head noun is worse than a duplicate: a Seattle user had no
+        # topcoat in state because loading his closet deleted it.
+        #
+        # A HEAD NOUN IS NEVER A MATERIAL WORD WHEN A GARMENT NOUN EXISTS TO ITS
+        # RIGHT. `desert`, `cable` and `selvedge` are all modifiers of a head that
+        # appears later, and the rule that recognises that has to be about POSITION,
+        # not about knowing those three words — this is the fourth instance of the
+        # split-entity class and the previous three were each fixed as a shape.
+        scan = nxt
+        while scan < len(toks) and _joins(scan - 1, scan) and (scan - nxt) < _HEAD_SCAN_LIMIT:
+            tok = toks[scan][0]
+            # A conjunction or preposition ENDS the phrase — without this,
+            # "the flannel and carpenter pants" would read `flannel` as a modifier of
+            # `pants` and lose a garment the other way.
+            if tok in _PHRASE_BREAK:
+                break
+            if _norm_token(tok) or tok in _STANDALONE_HEADS or _subtype_base(tok) in _SUBTYPE_OF:
+                return False
+            scan += 1
+        return True
 
     i = 0
     while i < len(toks):
@@ -505,9 +1042,27 @@ def extract_item_phrases(text: str) -> list[tuple[str, int]]:
         # "chelsea boots" is one phrase rather than two items).
         start = i
         j = i - 1
-        while j >= 0 and _joins(j, j + 1) and (toks[j][0] in _MODIFIERS or _norm_token(toks[j][0])):
-            start = j
-            j -= 1
+        # Backward walk, same rule in the other direction: an unknown token between
+        # two modifiers is a modifier ("tan suede DESERT boots"). Bounded and stopped
+        # by the same phrase breaks, so "flannel and carpenter pants" cannot walk
+        # back across the conjunction and swallow the flannel.
+        unknown_budget = _UNKNOWN_MODIFIER_BUDGET
+        while j >= 0 and _joins(j, j + 1) and toks[j][0] not in _PHRASE_BREAK:
+            tok = toks[j][0]
+            if tok in _MODIFIERS or _norm_token(tok) or _subtype_base(tok) in _SUBTYPE_OF:
+                # A KNOWN modifier is never rationed. "clean dark indigo denim jeans"
+                # is four of them and must survive whole — bounding by DISTANCE
+                # rather than by unknown-token count truncated it to "dark indigo
+                # denim jeans" the first time this was written.
+                start = j
+                j -= 1
+                continue
+            if unknown_budget and _adjacent_to_modifier(toks, j):
+                unknown_budget -= 1
+                start = j
+                j -= 1
+                continue
+            break
         # Walk FORWARD over stacked garment nouns for the same reason.
         end = i
         k = i + 1
@@ -614,26 +1169,100 @@ def _possessive_before(clause: str, pos: int) -> bool:
     return bool(_POSSESSIVE_RE.search(clause[:pos]))
 
 
+def _split_key(key: str) -> tuple[str, str, str]:
+    """`colour:subtype:family` -> its three parts. Tolerates the legacy 2-part form."""
+    parts = key.split(":")
+    if len(parts) == 3:
+        return parts[0], parts[1], parts[2]
+    if len(parts) == 2:
+        return parts[0], "", parts[1]
+    return "", "", key
+
+
 def _family_of(key: str) -> str:
-    """The family half of a `colour:family` key."""
-    return key.split(":", 1)[1] if ":" in key else key
+    """The family half of a `colour:subtype:family` key."""
+    return _split_key(key)[2]
 
 
 def _merge_target(states: dict[str, ItemState], key: str) -> ItemState | None:
     """The existing row `key` should fold into, or None.
 
-    One direction only, and deliberately: a BARE mention ("the blazer") folds into a
-    single colour-qualified row, never the reverse. "navy blazer" arriving after a
-    bare "blazer" is NEW INFORMATION — he has told us which one — so it earns its own
-    row rather than being absorbed into the vaguer one.
+    TWO DIRECTIONS SINCE T1, and the second one is the seeded-closet fix.
+
+    Direction 1 (pre-existing): a BARE mention ("the blazer") folds into a single
+    colour-qualified row. "navy blazer" arriving after a bare "blazer" is NEW
+    INFORMATION — he has told us which one — so it does NOT absorb the vaguer row.
+
+    Direction 2 (T1): a mention that is IDENTICAL but for the subtype folds, in
+    whichever direction supplies more detail. The seeded closet stores "white oxford
+    shirt" (`white:oxford:shirt`) and he says "white oxford" — same colour, same
+    family, same subtype, so those now key identically and never reach here. What
+    does reach here is "white shirt" (`white::shirt`) against that row: same colour,
+    same family, one side carrying no subtype. That is one garment named twice.
+
+    Both directions keep the same safety rule: fold ONLY when it is UNAMBIGUOUS —
+    exactly one candidate row. Two blazers on the table means "the blazer" is
+    genuinely ambiguous, and guessing which one he meant is how a rejection lands on
+    the wrong garment.
     """
-    if ":" in key and key.split(":", 1)[0]:
-        return None  # this mention carries a colour; it is specific enough to stand
-    family = _family_of(key)
+    matches = folding_keys(list(states), key, inclusive=False)
+    return states[matches[0]] if len(matches) == 1 else None
+
+
+def folding_keys(candidate_keys, key: str, *, inclusive: bool) -> list[str]:
+    """Which of `candidate_keys` refer to the SAME GARMENT as `key`.
+
+    THE FOLD RULE, IN ONE PLACE, because it is now needed at two layers and a second
+    copy would drift. `_merge_target` uses it for session state; the durable archive
+    (`services/memory/divestment`) uses it for `closet_items` rows.
+
+    CD's second durable probe is why this was factored out rather than reimplemented.
+    The session layer folded "navy quilted vest" and "quilted vest" into one row and
+    got the divestment right; the archive compared canonical keys for equality,
+    `navy::vest` != `::vest`, and archived only the seeded row. The colourless
+    sibling survived and the vest came back. Same defect the session layer had
+    already solved, one layer down.
+
+    THE TWO LAYERS ASK DIFFERENT QUESTIONS, and `inclusive` is that difference made
+    explicit rather than smuggled in. Factoring these together without it silently
+    broke a session-layer test, which is the correct outcome — the test is right.
+
+      inclusive=False (session, `_merge_target`)
+        "Which existing row should this NEW MENTION join?" Conservative. A qualified
+        mention after a bare one is NEW INFORMATION — "a blazer" then "navy blazer"
+        may well be two blazers, one wanted and one owned — so a coloured key does
+        NOT fold into a colourless row.
+
+      inclusive=True (durable, the archive)
+        "Which stored rows DENOTE this garment?" He has divested one real object, and
+        "navy quilted vest" and "quilted vest" in `closet_items` are two records of
+        it. There is no new information to protect here; there is one garment with
+        two spellings.
+
+    Returns EVERY match, including the exact one. The caller decides what more than
+    one means: `_merge_target` refuses to guess, and so does the archive — which is
+    also Marcus's match-unambiguity ruling.
+    """
+    color, subtype, family = _split_key(key)
     if not family:
-        return None
-    matches = [st for k, st in states.items() if _family_of(k) == family]
-    return matches[0] if len(matches) == 1 else None
+        return []
+    out = []
+    for cand in candidate_keys or []:
+        c_color, c_subtype, c_family = _split_key(cand)
+        if c_family != family:
+            continue
+        if color and c_color != color and not (inclusive and not c_color):
+            # Two different colours of the same garment are two garments. Under
+            # `inclusive`, a colourless stored row is a less-specific record of the
+            # same one rather than a different garment.
+            continue
+        # A fold needs one side to be LESS specific than the other on the axis they
+        # differ on. Once both carry a subtype and they disagree, they are distinct —
+        # "navy wool blazer" and "navy linen blazer" must never collapse.
+        if subtype and c_subtype and c_subtype != subtype:
+            continue
+        out.append(cand)
+    return out
 
 
 def _touch(
@@ -681,7 +1310,30 @@ def _touch(
             st.name = phrase
         if occasion and not st.occasion:
             st.occasion = occasion
+        _promote_key(states, st, key)
     return st
+
+
+def _promote_key(states: dict[str, ItemState], st: ItemState, key: str) -> None:
+    """Re-file `st` under `key` when `key` names a subtype and its current key does not.
+
+    A fold that gains detail has to gain the KEY too. "navy blazer" opens a row at
+    `navy::blazer`; "navy wool blazer" folds into it and the row becomes `navy:wool:
+    blazer`. Without this the row keeps the subtypeless key, and a later "navy linen
+    blazer" would find it a legal fold candidate and collapse two different blazers
+    into one — the silent conflation this design is built to avoid.
+
+    Moves the entry rather than aliasing it: registering one object under two keys
+    makes `states.values()` yield it twice, which reads as a duplicate in every
+    projection built from it.
+    """
+    if key == st.key or _split_key(key)[1] == "" or _split_key(st.key)[1] != "":
+        return
+    if key in states:  # something already occupies the specific key; leave both alone
+        return
+    states.pop(st.key, None)
+    st.key = key
+    states[key] = st
 
 
 #: Provenance for a row that came from the SEEDED CLOSET rather than this session's
@@ -711,8 +1363,33 @@ def seed_from_wardrobe(states: dict, wardrobe, *, turn: int = 0) -> list[str]:
         text = row.get("text") if isinstance(row, dict) else row
         if not isinstance(text, str) or not text.strip():
             continue
-        for phrase, _pos in extract_item_phrases(text):
-            key = _phrase_key(phrase)
+        # T2 — CARRY THE CONFIDENCE THE CLOSET ALREADY COMPUTED. `_shape_wardrobe`
+        # emits {text, source, confidence, brand} with a recency-decayed value from
+        # `services.closet.confidence.assign_confidence` (bought 0.95, seen 0.85+,
+        # heard 0.6–0.8), and this loop read ONLY `text` — throwing away the single
+        # number the phrasing tiers are defined over. Without it the tier has nothing
+        # to read but provenance, and provenance is not confidence.
+        conf = row.get("confidence") if isinstance(row, dict) else None
+        conf = float(conf) if isinstance(conf, (int, float)) else None
+        brand = row.get("brand") if isinstance(row, dict) else None
+        # See CLOSET_FLOOR. The closet asserts unless it has genuinely gone stale.
+        if conf is None or STALE_BELOW <= conf < CLOSET_FLOOR:
+            conf = CLOSET_FLOOR
+        # ONE ROW IS ONE GARMENT, so `wardrobe_garment` resolves it — including the
+        # unknown-head fallback, which the plain extractor cannot do because in free
+        # text the same rule would mint "yesterday" as a garment.
+        #
+        # The multi-phrase branch stays for defensiveness: a row holding "navy
+        # blazer, white oxford" is not the shape `_shape_wardrobe` produces, but it
+        # has never been guaranteed either, and silently keeping only one of two
+        # garments would be the same class of loss this fallback exists to stop.
+        extracted = extract_item_phrases(text)
+        if len(extracted) > 1:
+            resolved = [(p, _phrase_key(p)) for p, _ in extracted]
+        else:
+            one = wardrobe_garment(text)
+            resolved = [one] if one else []
+        for phrase, key in resolved:
             if not key or key in states:
                 continue
             states[key] = ItemState(
@@ -724,6 +1401,8 @@ def seed_from_wardrobe(states: dict, wardrobe, *, turn: int = 0) -> list[str]:
                 last_turn=turn,
                 raised_by=RAISED_BY_CLOSET,
                 evidence="seeded closet",
+                confidence=conf,
+                brand=brand if isinstance(brand, str) and brand.strip() else None,
             )
             added.append(key)
     return added
@@ -987,6 +1666,11 @@ def state_summary(states: dict[str, ItemState]) -> dict:
     jacket he had just told her he did not have.
     """
     owned, missing, rejected, buy, unengaged = [], [], [], [], []
+    # T2 — the SAME owned rows, split by how assertively she may speak them. Kept
+    # alongside `owns` rather than replacing it: every existing reader (the recap,
+    # `purchase_claims_for_owned`, the A6 gate) is asking "does he have it", which is
+    # a different question from "may she say so without hedging".
+    hedged, unspoken = [], []
     for st in states.values():
         if st.stance == REJECTED:
             rejected.append(st.name)
@@ -997,10 +1681,17 @@ def state_summary(states: dict[str, ItemState]) -> dict:
             missing.append(st.name)
         if st.ownership == OWNED:
             owned.append(st.name)
+            tier = st.speech_tier
+            if tier == "hedged":
+                hedged.append(st.name)
+            elif tier == "silent":
+                unspoken.append(st.name)
             if st.raised_by == "user" and st.stance == UNCONSIDERED:
                 unengaged.append(st.name)
     return {
         "owns": owned,
+        "owns_hedged": hedged,
+        "owns_unspoken": unspoken,
         "not_owned": missing,
         "rejected": rejected,
         "needs_purchase": buy,

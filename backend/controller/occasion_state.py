@@ -103,8 +103,33 @@ _OCCASION_NOUNS = (
     "first date",
     "date night",
     "wedding",
+    # T3 — THE NOUN LIST IS NOW THE GATE, SO IT HAS TO CARRY REAL EVENTS. Before this
+    # round the head check applied only to a SECOND row, so an unknown event still
+    # registered as the first one. Making the check unconditional is what closes the
+    # phantom hole, and it moves the cost onto this list: an event with no word here
+    # is now an event Eura cannot track at all.
+    #
+    # The rite-of-passage block below is the direct consequence —
+    # `test_a_real_second_occasion_still_registers_without_a_known_noun` uses a bar
+    # mitzvah, and it was right to. Every one of these carries a formality floor.
+    "bar mitzvah",
+    "bat mitzvah",
+    "quinceanera",
+    "communion",
+    "confirmation",
+    "engagement party",
+    "anniversary",
+    # J5 — bereavement vocabulary. `funeral` and `memorial` were the only two words
+    # this module had for a death, and `_FLOOR_OCCASION_TOKENS` had the same gap.
+    # A wake and a shiva are floor occasions and neither could be named.
+    "celebration of life",
+    "memorial service",
     "funeral",
     "memorial",
+    "wake",
+    "shiva",
+    "viewing",
+    "burial",
     "interview",
     "graduation",
     "christening",
@@ -145,14 +170,88 @@ _OCCASION_NOUNS = (
 )
 
 
+# --- T3: THE NOUN THAT IS ALSO A VERB (2026-08-24) -----------------------------
+#
+# THE DEFECT. Six of thirteen runs in the 2026-08-24 batch registered a phantom
+# occasion, and FIVE of them are one word:
+#
+#   'dark indigo jeans or tailored chinos would work'       head='work'
+#   "flannel's fine, but i'm not wearing the work version"  head='work'
+#   'Stone trousers would work'                             head='work'
+#   'work ones'                                             head='work'
+#
+# `work` is in `_OCCASION_NOUNS` as the WORKPLACE, and "work" is the single most
+# common verb in a styling conversation — "that would work", "make this work". A
+# phantom is not cosmetic: `unresolved()` counts everything not LOCKED, so one
+# permanently arms `detect_unassembled_endorsement` and makes the A7 completion
+# denominator garbage.
+#
+# WHY NOT A QUALIFIER WHITELIST. Requiring `work event` / `work dinner` / `at work`
+# kills the phantoms and also kills the commonest real occasion the product has.
+# Measured on main before this change, all three of these resolved and all three
+# would have broken:
+#
+#   'what should i wear to work tomorrow'  -> ['work tomorrow']
+#   'something for work'                   -> ['something for work']
+#   'i have work in the morning'           -> ['work in the morning']
+#
+# `work tomorrow` is in none of those qualifier forms. So the discriminator is
+# SYNTACTIC ROLE, which is what actually separates the two readings: `work` as a
+# verb complement is never an occasion; `work` as a prepositional object or with a
+# temporal modifier always is.
+
+#: Occasion nouns that are also ordinary verbs. Only these pay the frame test — every
+#: unambiguous noun (`wedding`, `funeral`, `interview`) matches as it always did, so
+#: this cannot regress anything outside the named set.
+_AMBIGUOUS_HEADS: frozenset[str] = frozenset({"work", "closing", "pitch", "hearing"})
+
+#: The verb reading. A modal in front, a finite -s form, the "make X work" frame, or
+#: an infinitive — but the infinitive has to be spelled as VERB + "to", never bare
+#: "to". "to work" is the infinitive in "need to work" and a PREPOSITIONAL PHRASE in
+#: "wear this to work", and a bare `to` cannot tell them apart: it killed
+#: "what should i wear to work tomorrow" on the first run of this rule.
+_VERB_FRAME = (
+    r"(?:\b(?:would|will|wo|could|should|might|may|can|ca|does|did|'ll|ll)\s+(?:not\s+|n't\s+)?{noun}\b"
+    r"|\b(?:need|want|have|has|had|going|trying|try|able|supposed|got|meant|start|started)"
+    r"\s+to\s+{noun}\b"
+    r"|\b{noun}s\b"
+    r"|\bmakes?\s+(?:\w+\s+){{0,2}}{noun}\b"
+    r"|\b{noun}\s+(?:for|with)\s+(?:you|me|him|her|them|it|us)\b)"
+)
+
+#: The occasion reading: a preposition governs it, it heads a compound, or a temporal
+#: modifier follows it.
+_OCCASION_FRAME = (
+    r"(?:\b(?:to|for|at|into|after|before|during|from)\s+(?:the\s+|my\s+)?{noun}\b"
+    r"|\b{noun}\s+(?:event|dinner|lunch|party|trip|function|drinks|do|thing|meeting|social)\b"
+    r"|\b{noun}\s+(?:tomorrow|today|tonight|monday|tuesday|wednesday|thursday|friday|saturday"
+    r"|sunday|this\s+\w+|next\s+\w+|in\s+the\s+\w+|on\s+\w+)\b)"
+)
+
+
+def _ambiguous_head_is_occasion(noun: str, low: str) -> bool:
+    """For a noun that is also a verb: is THIS use the occasion one?
+
+    Both tests are applied, and that is deliberate. Requiring the occasion frame
+    alone would admit "the work version"; rejecting the verb frame alone would admit
+    "work ones". A word has to look like an occasion AND not look like a verb.
+    """
+    if re.search(_VERB_FRAME.format(noun=re.escape(noun)), low):
+        return False
+    return bool(re.search(_OCCASION_FRAME.format(noun=re.escape(noun)), low))
+
+
 def occasion_head(name: str) -> str:
     """The identifying noun in an occasion phrase, or '' if there isn't one."""
     if not isinstance(name, str):
         return ""
     low = name.lower()
     for noun in _OCCASION_NOUNS:
-        if re.search(rf"\b{re.escape(noun)}\b", low):
-            return noun
+        if not re.search(rf"\b{re.escape(noun)}\b", low):
+            continue
+        if noun in _AMBIGUOUS_HEADS and not _ambiguous_head_is_occasion(noun, low):
+            continue
+        return noun
     return ""
 
 
@@ -165,6 +264,14 @@ def occasion_head(name: str) -> str:
 #: dropped. Both are needed: the question can sit in its own sentence (above) or run on
 #: from the occasion ("a client dinner thursday what should i wear").
 _SENTENCE_END_RE = re.compile(r"[.!?]+")
+#: A name that OPENS with a question word is an utterance, not a noun phrase.
+#: "what should i wear to work tomorrow" carries a real occasion and a real head, so
+#: every gate passes it and the whole question lands in the registry as the name —
+#: which is the string she reads back on close.
+_INTERROGATIVE_LEAD_RE = re.compile(
+    r"^\s*(?:what|which|how|where|when|why|who|do|does|did|can|could|should|would|is|are)\b",
+    re.I,
+)
 _INTERROGATIVE_TAIL_RE = re.compile(
     r"\s*\b(?:what|which|how|where|when|why|who|do|does|did|can|could|should|would|is|are)\b.*$",
     re.I,
@@ -204,8 +311,16 @@ def split_occasions(text: str) -> list[str]:
         return parts
     # No split produced anything recognisable — the whole string is the occasion,
     # which is the ordinary single-occasion case ("drinks with friends tonight").
+    #
+    # T3 — DOOR A. This fallback used to return the whole string WITHOUT requiring an
+    # occasion head, and that is how the phantoms actually got in. They do not arrive
+    # through `mentioned_occasions` (the utterance door), which rejected four of the
+    # six outright; they arrive through `fsm_session.update_in_session_state`, which
+    # feeds the intent classifier's `params.occasion` straight to `split_occasions`.
+    # A classifier that returns "dark indigo jeans or tailored chinos would work" as
+    # an occasion must register nothing, not register the sentence.
     whole = _clean_name(text)
-    return [whole] if whole else []
+    return [whole] if whole and occasion_head(whole) else []
 
 
 #: An occasion being INTRODUCED, as opposed to referred to. Registration needs this
@@ -262,6 +377,39 @@ def mentioned_occasions(text: str) -> list[str]:
     return out
 
 
+#: An occasion NAME is a noun phrase. "a client dinner on thursday" is six words and
+#: is the longest legitimate shape observed; the phantoms ran seven to nineteen. The
+#: ceiling is a backstop behind `occasion_head` and `_clean_name`, not the main gate.
+_MAX_OCCASION_WORDS = 8
+
+
+def _narrow_to_occasion(name: str) -> str:
+    """`name` trimmed to the occasion it carries, or '' if it carries none.
+
+    Run 6d862e05 registered the occasion as "out for a concert this weekend, this'll
+    work" — the WHOLE utterance. `concert` is a real head, so a head check alone
+    passes it, and the name is what she reads back on close. The comma split lives in
+    `split_occasions`, and `register` is reachable without going through it.
+    """
+    cleaned = _clean_name(name or "")
+    head = occasion_head(cleaned)
+    if not head:
+        return ""
+    # A short, comma-free, non-interrogative name is already a noun phrase — leave it
+    # alone. "my brother's wedding saturday" reads better than "wedding saturday",
+    # and narrowing every name would throw that away for nothing.
+    if len(cleaned.split()) <= _MAX_OCCASION_WORDS and "," not in cleaned and not _INTERROGATIVE_LEAD_RE.match(cleaned):
+        return cleaned
+    # Otherwise anchor on the head and keep a bounded window after it, stopping at a
+    # clause boundary. `_SPLIT_RE` deliberately does not break on a bare comma (so
+    # "dinner downtown tonight, it's 38 degrees out" stays one occasion), which is
+    # why the run-on reached the registry whole.
+    pos = cleaned.lower().find(head)
+    tail = cleaned[pos:].split(",")[0]
+    words = tail.split()[:_MAX_OCCASION_WORDS]
+    return " ".join(words).strip() if words else ""
+
+
 def register(registry: list, names, turn: int) -> list[OccasionState]:
     """Add any occasion in `names` the registry doesn't already carry. Returns it.
 
@@ -278,16 +426,25 @@ def register(registry: list, names, turn: int) -> list[OccasionState]:
         if idx is not None:
             states[idx].last_turn = turn
             continue
-        # A SECOND OCCASION HAS TO BE A RECOGNISABLE EVENT. The first row is the
-        # session's subject and takes whatever the classifier extracted; a second row
-        # is a CLAIM that changes behaviour — it renders the multi_occasion section
-        # and arms the A7 completion gate — so it has to clear a higher bar.
+        # EVERY OCCASION HAS TO BE A RECOGNISABLE EVENT — T3 made this unconditional.
         #
-        # Measured: on the closure pack the classifier returned occasion="casual" at
-        # T2, `split_occasions` fell through to its whole-string branch, and the run
-        # failed A7 for "closing with casual unresolved". A descriptor is not an event.
-        if states and not occasion_head(name) and len(name.split()) < 2:
+        # It used to read `if states and not occasion_head(name) and len(...) < 2`,
+        # which had three holes and the phantoms went through all of them: the FIRST
+        # row was admitted with no check at all, and any name of two or more words
+        # passed regardless. "dark indigo jeans or tailored chinos would work" is
+        # seven words and was the first row, so it was never tested.
+        #
+        # A phantom is not cosmetic. `unresolved()` counts everything not LOCKED, so
+        # one permanently arms `detect_unassembled_endorsement` and makes the A7
+        # completion denominator garbage — the metric reads "unmeasurable" on the
+        # runs built to measure it.
+        name = _narrow_to_occasion(name)
+        if not name:
             continue
+        # A name is a noun phrase, never an utterance. `_clean_name` truncates at the
+        # first sentence boundary and drops an interrogative tail, but it ran only in
+        # `split_occasions`/`mentioned_occasions` — `register` stored whatever it was
+        # handed, verbatim, and that string is what she reads back on close.
         states.append(OccasionState(name=name, first_turn=turn, last_turn=turn))
     return states
 

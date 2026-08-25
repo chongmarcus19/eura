@@ -520,6 +520,9 @@ def trigger_coach(
     ref: str = "main",
     occasion: str = "",
     in_play: str = "",
+    pack: str = "",
+    messy: bool = False,
+    scripted_persona: bool = False,
     onboarding: bool = False,
 ) -> dict[str, Any]:
     """Kick off a COACHING run (the build loop) and return immediately.
@@ -533,7 +536,9 @@ def trigger_coach(
     serve is a detached failure that still writes a log nobody asked for.
     """
     closet = "onboarded" if onboarding else ("cold" if cold else "warm")
-    run_id = f"coach-{persona}-{closet}-{uuid.uuid4().hex[:8]}"
+    # `pack or persona`: a batch of packs is only legible in Drive if the folder says
+    # which scenario ran. Persona is the fallback for an unscripted Qwen run.
+    run_id = f"coach-{pack or persona}-{closet}-{uuid.uuid4().hex[:8]}"
     log_path = f"/tmp/run_{run_id}.log"
     keep_up_cmd = (
         "touch /tmp/.harness_keep_up && "
@@ -570,16 +575,32 @@ def trigger_coach(
 
     drive = (
         onboarding_prefix + f"{cfg.remote_venv}/bin/python -m harness.coach_drive "
-        f"--persona {shlex.quote(persona)} --turns {int(turns)} "
-        f"--server {shlex.quote(server)} --run-id {shlex.quote(run_id)}"
+        f"--persona {shlex.quote(persona)} "
+        # A PACK OWNS ITS TURN COUNT. `_ScriptedVLLM` cycles its replies, so a wrong
+        # --turns silently re-asks turn 1 and the repetition gates then fail her for
+        # a harness artifact.
+        + ("" if pack else f"--turns {int(turns)} ")
+        + f"--server {shlex.quote(server)} --run-id {shlex.quote(run_id)}"
         + (f" --user-id {shlex.quote(coach_user)} --onboarded" if onboarding else "")
         + (" --cold" if cold and not onboarding else "")
-        + (f" --occasion {shlex.quote(occasion)}" if occasion else "")
+        + (f" --occasion {shlex.quote(occasion)}" if occasion and not pack else "")
         # I4 — in_play rides with occasion. The remote trigger used to forward only
         # `occasion`, so an override reached the box alone and coach_drive's separate
         # in_play default (then a hardcoded "figuring out a first date outfit") stayed
         # put. The two disagreed in the persona brief on every overridden run.
         + (f" --in-play {shlex.quote(in_play)}" if in_play else "")
+        # X1 — PACKS WERE LAPTOP-ONLY. This trigger forwarded persona/turns/cold/
+        # server/keep_up/ref/occasion/in_play and nothing else, so every scripted
+        # pack — all 23 of them, including every scenario-coverage pack this round
+        # adds — was unreachable from EC2. The scenario packs exist to be run in the
+        # batch that produces the before/after comparison, and without this they
+        # could only ever run on one laptop.
+        #
+        # A pack OWNS its occasion and its turn count, so those flags are dropped
+        # when one is named rather than fighting it on the box.
+        + (f" --pack {shlex.quote(pack)}" if pack else "")
+        + (" --messy" if messy and not pack else "")
+        + (" --scripted-persona" if scripted_persona and not pack else "")
         + f" ; {cfg.remote_venv}/bin/python -m harness.publish "
         f"--log {shlex.quote(log_path)} --run-id {shlex.quote(run_id)} --kind coach"
     )

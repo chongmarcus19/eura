@@ -698,10 +698,26 @@ def _accessory_check_5c1(lane: str | None, weather: str | None, occasion: str | 
     return text
 
 
-# 5C.2 — camera offer. DRAFT copy (needs Marcus voice review).
+# 5C.2 — camera offer.
+#
+# J4 (2026-08-24) — AN OFFER, NOT AN INSTRUCTION. The copy already said "offer" and
+# the model still produced "Let me see how it's actually sitting" and "One thing I
+# can't call without seeing it" — both of which are statements of what SHE needs,
+# with no room to decline. Naming the grammatical difference is what the model can
+# act on; "casual" is not a shape.
+#
+# The second half is run b8609282 T8: the user had just described the fit in detail
+# — shoulder hang, sleeves, how bulky it felt — and she answered by repeating that
+# she needed to see it. A description is an answer. Interpreting it is the coaching;
+# asking again after it is asking him to do the work twice.
 _CAMERA_OFFER_5C2 = (
     "CAMERA OFFER: the fit's basically set and you haven't offered a look yet. "
-    'Offer once, casual — "want to show me how it\'s sitting?" ONE ask; if they pass, drop it.'
+    'Offer ONCE, as a question he can decline — "want to show me how it\'s sitting?" '
+    'NOT "let me see it" or "I can\'t call that without seeing it": those tell him what '
+    "you need, and he can't say no to them. If he passes, drop it for the session.\n"
+    "IF HE HAS ALREADY DESCRIBED THE FIT — how it hangs, how it feels, where it sits — "
+    "answer THAT first with a real read. Only offer the look if something specific is "
+    "still unresolvable from what he said."
 )
 
 # Pass 12.1 — camera shortcut for vague descriptions. Conditional injection (Step 2),

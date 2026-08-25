@@ -728,6 +728,8 @@ async def send_message(
     # answer to half of A16. Flipping the flag is a product decision and not made here.
     cards = data.get("reference_cards") if isinstance(data, dict) else None
     out["reference_cards"] = cards if isinstance(cards, list) else []
+    # T4 — stage attribution for the turn that just ran, from the real path.
+    out["context_timings"] = diagnostics.context_timings()
 
     products = data.get("products") if isinstance(data, dict) else None
     if products:

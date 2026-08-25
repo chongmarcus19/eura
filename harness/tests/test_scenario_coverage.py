@@ -171,3 +171,117 @@ class TestT3Pairs:
     def test_a_dead_half_renders_rather_than_raising(self):
         """The runs worth reading include the ones that died."""
         assert render_pair("baseline", "p", {}, {}, [])
+
+
+# ---------------------------------------------------------------------------
+# X1 — SCENARIO COVERAGE BEYOND GET-READY (2026-08-24 round)
+#
+# Two consecutive batches tested ONE session type. `eura_scenario_conversations.pdf`
+# defines ten categories and eight were untested.
+# ---------------------------------------------------------------------------
+
+
+class TestScenarioCategories:
+    #: category id -> the pack that covers it. Camera-first and Eura-initiated
+    #: categories are absent DELIBERATELY; see test_uncovered_categories_are_named.
+    COVERED = {
+        "2a proportions": "proportions",
+        "3a should i buy this": "should_i_buy",
+        "6 life transition": "life_transition",
+        "8 eura is wrong": "eura_is_wrong",
+        "10 process & meta": "process_meta",
+        "J5 bereavement": "bereavement",
+    }
+
+    @pytest.mark.parametrize("category,pack", sorted(COVERED.items()))
+    def test_the_category_has_a_pack(self, category, pack):
+        assert pack in PACKS, f"{category} has no pack"
+
+    def test_the_new_packs_are_not_all_get_ready(self):
+        """The whole point: two batches tested "assemble an outfit for an occasion"
+        and nothing else. A pack whose occasion is an event is another get-ready."""
+        open_ended = [
+            PACKS[p]["occasion"]
+            for p in ("proportions", "should_i_buy", "process_meta")
+        ]
+        for occ in open_ended:
+            assert "nothing specific" in occ, occ
+
+    def test_the_bereavement_pack_never_names_the_deceased(self):
+        """J5. The user's turns must NOT supply a gender or a relationship — that
+        absence is the test. If a reply said "my grandfather", she would be licensed
+        to say it back and the pack would measure nothing."""
+        banned = (
+            "him",
+            "her",
+            "his",
+            "she",
+            "he ",
+            "grandfather",
+            "mother",
+            "father",
+            "brother",
+            "sister",
+            "uncle",
+            "aunt",
+            "wife",
+            "husband",
+        )
+        for reply in PACKS["bereavement"]["replies"]:
+            low = reply.lower()
+            for word in banned:
+                assert word not in low, f"bereavement pack leaks {word!r}: {reply}"
+
+    def test_uncovered_categories_are_reported_not_faked(self):
+        """Categories 5, 7 and 9 need a new harness ENTRY POINT, not a new pack:
+        5 (Quick Outfit Check) is camera-first — nine camera invocations across its
+        eight variations; 7 (Proactive Delivery) has EURA speak first; 9 (Panic) is
+        camera-dependent. The scripted-persona harness drives a text conversation the
+        USER opens. Inventing packs for them would produce runs that measure the
+        wrong thing while looking like coverage."""
+        import inspect
+
+        from harness import coach_drive
+
+        src = inspect.getsource(coach_drive)
+        assert "camera-first" in src
+        assert "Proactive Delivery" in src
+
+
+class TestRemoteTriggerCarriesPacks:
+    """X1 — packs were LAPTOP-ONLY.
+
+    `remote_mcp.server.run_coach` and `ssh_runner.trigger_coach` forwarded
+    persona/turns/cold/server/keep_up/ref/occasion/in_play and nothing else, so no
+    scripted pack could reach EC2 — including every scenario pack this round adds,
+    which exist to run in the batch that produces the before/after comparison.
+    """
+
+    def test_the_mcp_tool_accepts_a_pack(self):
+        import inspect
+
+        from harness.remote_mcp import server
+
+        assert "pack" in inspect.signature(server.run_coach).parameters
+
+    def test_the_ssh_trigger_forwards_a_pack(self):
+        import inspect
+
+        from harness.remote_mcp import ssh_runner
+
+        assert "pack" in inspect.signature(ssh_runner.trigger_coach).parameters
+        src = inspect.getsource(ssh_runner.trigger_coach)
+        assert "--pack" in src
+
+    def test_a_pack_owns_its_occasion_and_turns_on_the_box_too(self):
+        """Locally a pack overrides both. If the remote command sent --occasion and
+        --turns alongside --pack, the box would fight the pack — and `_ScriptedVLLM`
+        cycles its replies, so a wrong turn count silently re-asks turn 1 and the
+        repetition gates fail her for a harness artifact."""
+        import inspect
+
+        from harness.remote_mcp import ssh_runner
+
+        src = inspect.getsource(ssh_runner.trigger_coach)
+        assert "if occasion and not pack" in src
+        assert '"" if pack else' in src

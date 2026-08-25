@@ -47,9 +47,11 @@ from controller.response_rewriter import (
     begin_rewrite_capture,
     defuse_premature_closure,
     detect_density_overage,
+    detect_invented_third_party,
     detect_mirroring,
     detect_owned_purchase_claims,
     detect_personal_attribute_claims,
+    detect_repeated_ack,
     detect_unassembled_endorsement,
     detect_unqualified_superlative,
     detect_self_repetition,
@@ -66,11 +68,17 @@ from controller.coaching_keywords import (
     has_accessory_rejection,
     is_closure_signal,
 )
+from controller import garment_facts as _garment_facts
 from controller import item_state as _items
 from controller import occasion_state as _occasions
+from controller import response_rewriter as _rw
 from controller.item_extractor import extract_items as _extract_items
 from controller.item_extractor import merge as _merge_extracted
-from prompts.eura_coaching_system import _occasion_has_floor, below_floor_items
+from prompts.eura_coaching_system import (
+    _occasion_has_floor,
+    _occasion_is_sensitive,
+    below_floor_items,
+)
 from controller.response_formatter import format_error_response
 from controller.fsm_session import EuraState, FSMSession
 from controller.intent_to_state import INTENT_STATE_MAP
@@ -96,6 +104,14 @@ from services.fashion.web_enrichment import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: T4 — per-stage milliseconds for the LAST `_build_coaching_context` call, in
+#: cumulative ms from its entry. Same present-vs-zero and same process-global caveat
+#: as `LAST_REWRITE_CAPTURE` / `LAST_EXTRACTION`: correct for one turn at a time,
+#: cross-contaminated between CONCURRENT sessions in one process. Sequential runs —
+#: every pack, every profile-injection pass — are unaffected, and this is a
+#: measurement channel rather than a behaviour one.
+LAST_CONTEXT_TIMINGS: dict[str, float] = {}
 
 
 def _safe_confidence(identity) -> float:
@@ -609,6 +625,20 @@ class MiraController(
         except Exception as e:
             logger.warning(f"Session-end taste sweep failed (non-fatal): {e}")
 
+        # 3b. DURABLE DIVESTMENT (board #9, approved by Marcus). A garment he said
+        # he gave away stops being loaded next session. Runs HERE — session end, not
+        # mid-turn — because a divestment stated and then corrected two turns later
+        # must not already have been written. Best-effort like everything else in
+        # this sweep; a memory write must never be why a session fails to close.
+        try:
+            from services.memory.divestment import apply_divestments
+
+            _states = self._item_states()
+            if _states:
+                apply_divestments(self.db, self.user_id, _states)
+        except Exception as e:
+            logger.warning(f"Session-end divestment sweep failed (non-fatal): {e}")
+
         # 4. Distillation.
         try:
             from services.memory.distillation_service import distill_session_async
@@ -764,30 +794,78 @@ class MiraController(
         — and it returns early, before the main strip.)
         """
         cleaned, invoked = strip_camera_invocation(text)
+        worded = (not invoked) and asked_to_look_without_marker(cleaned, invoked)
+        if not (invoked or worded):
+            return cleaned
+
+        # A10 — MAX ONE INVITE PER SESSION, AND NONE AFTER A DECLINE. Both were
+        # acceptance criteria and neither was enforced anywhere: suppression was
+        # prompt-only, and a live pass produced two invites with the second
+        # following a plain-English refusal.
+        #
+        # The marker is stripped AND the asking sentence is cut, because a marker
+        # removed on its own leaves "Want to show me how it's sitting?" as text with
+        # no camera behind it — the "ask into a void" the miss-logger below warns of.
+        #
+        # J4 (2026-08-24) — A WORDED INVITE SPENDS THE BUDGET TOO. This is the whole
+        # of run b8609282's three invites (T5, T7, T8, the last as the closing line).
+        # The cap was keyed on `camera_invited_this_session`, which was set ONLY when
+        # a `[LOOK]` marker was emitted. An invite phrased in words with no marker
+        # took the `elif` below, got logged as a CAMERA_MISS, and consumed nothing —
+        # so it neither opened a camera nor stopped the next ask. A budget that only
+        # counts the well-formed half of the behaviour is not a cap.
+        declined = bool(getattr(self.state, "camera_declined", False))
+        spent = bool(getattr(self.state, "camera_invited_this_session", False))
+        # J4 — TWO MORE MOMENTS WHERE AN INVITE IS WRONG EVEN ON THE FIRST ASK.
+        # Run 65a5d0de T7 invited immediately after "Locked."; b8609282 T8 closed the
+        # session on one. Neither is a repeat, so the one-per-session cap could not
+        # see either. Both are about TIMING: there is nothing left to look at once the
+        # outfit is settled, and an invite as the last thing she says is a question
+        # the user has already walked away from.
+        # GUARDED, and not defensively-for-the-sake-of-it. `_take_camera_marker` runs
+        # on EVERY text-bearing exit, including canned and early-return paths where
+        # `fsm` is not set up — and an AttributeError here is converted by the caller
+        # into a generic api_error, i.e. the user hears "I'm having a temporary
+        # hiccup" and the cause is four frames from anything that looks like a camera.
+        # That is trap #2 from the previous round, in a new location; adding the two
+        # reads without these guards reproduced it in test_camera_invocation.
+        try:
+            locked = bool(self._active_occasion_locked())
+        except Exception:
+            locked = False
+        try:
+            closed = bool((getattr(self.fsm, "in_session_state", None) or {}).get("closed_at_turn"))
+        except Exception:
+            closed = False
+        if declined or spent or locked or closed:
+            cleaned = cut_camera_invite(cleaned)
+            logger.info(
+                "[CAMERA] invite suppressed | declined=%s already_invited=%s locked=%s closed=%s",
+                declined,
+                spent,
+                locked,
+                closed,
+            )
+            self.state.record_camera_event("invite_suppressed")
+            # SPEND IT ANYWAY when the ask survived. `cut_camera_invite` deliberately
+            # returns the text unchanged when the invite IS the whole turn — silence
+            # is worse than a suppressed-but-spoken invite, the same rule the repeat
+            # question and restatement passes follow. But a spoken invite is a spoken
+            # invite: if it went out, it has to count, or a whole-turn ask becomes an
+            # infinite budget.
+            if not invoked:
+                self.state.camera_invited_this_session = True
+            return cleaned
+
+        self.state.camera_invited_this_session = True
         if invoked:
-            # A10 — MAX ONE INVITE PER SESSION, AND NONE AFTER A DECLINE. Both were
-            # acceptance criteria and neither was enforced anywhere: suppression was
-            # prompt-only, and a live pass produced two invites with the second
-            # following a plain-English refusal.
-            #
-            # The marker is stripped AND the asking sentence is cut, because a marker
-            # removed on its own leaves "Want to show me how it's sitting?" as text
-            # with no camera behind it — the "ask into a void" the miss-logger below
-            # already warns about.
-            declined = bool(getattr(self.state, "camera_declined", False))
-            spent = bool(getattr(self.state, "camera_invited_this_session", False))
-            if declined or spent:
-                cleaned = cut_camera_invite(cleaned)
-                logger.info(f"[CAMERA] invite suppressed | declined={declined} already_invited={spent}")
-                self.state.record_camera_event("invite_suppressed")
-                return cleaned
             self.state.camera_invoked = True
-            self.state.camera_invited_this_session = True
             self.state.record_camera_event("invoked")
             logger.info("[CAMERA] Eura invoked the camera this turn")
-        elif asked_to_look_without_marker(cleaned, invoked):
-            # She asked to see and no camera will open — an ask into a void. Logged, NOT rescued:
-            # opening the camera off a regex here would mask the miss rate we're trying to drive down.
+        else:
+            # She asked to see and no camera will open — an ask into a void. Logged, NOT
+            # rescued: opening the camera off a regex here would mask the miss rate we
+            # are trying to drive down. It still spends the budget (see J4 above).
             logger.warning("[CAMERA_MISS] asked to look but emitted no marker: %s", cleaned[:120])
         return cleaned
 
@@ -1394,6 +1472,11 @@ class MiraController(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                     recap_requested=asks_for_recap(user_input),
+                    # P0-1 — a NEW occasion is a new question, and its answer is
+                    # allowed to be the same clothes. Without this the item list is
+                    # cut as a "restatement" and the turn ships a dangling "that
+                    # combo does it", clean on every gate.
+                    occasion_changed=self._occasion_changed_this_turn,
                 )
 
                 # 3c. A4 density measurement (detection-only). Substantive turns
@@ -1447,9 +1530,39 @@ class MiraController(
 
                 detect_personal_attribute_claims(final_response, has_color_analysis=self._has_color_analysis)
 
+                # J3 — a rationale that is factually wrong about the garment on the
+                # table. More damaging than a generic line, because it is confidently
+                # specific: run 9d99adfd told him a white oxford had a bare neckline.
+                _on_table = list((_items.state_summary(self._item_states()).get("accepted") or [])) or [
+                    st.name for st in self._item_states().values()
+                ]
+                _bad_rationale = _garment_facts.contradicted_rationale(final_response, _on_table)
+                if _bad_rationale:
+                    logger.warning("[J3] rationale contradicts the garment: %s", _bad_rationale)
+                    _rw.LAST_REWRITE_CAPTURE.setdefault("contradicted_rationale", []).extend(_bad_rationale)
+
+                # J5 — on a bereavement occasion, a pronoun or relationship she was
+                # never given is an invented third party, and the gender of a dead
+                # relative is not a detail to be wrong about. Run 53b7ecf1 closed
+                # "Go give him a good sendoff" with every gate green.
+                detect_invented_third_party(
+                    final_response,
+                    user_input,
+                    sensitive=_occasion_is_sensitive(self.fsm.occasion if self.fsm else None),
+                )
+
                 detect_self_repetition(
                     final_response, [h.get("mira", "") for h in (self.state.conversation_history or [])]
                 )
+
+                # V1 — the same one-word ack as the whole of two CONSECUTIVE turns.
+                # Distinct from self-repetition, which deliberately exempts short
+                # acks; see the detector's docstring for why that exemption stands.
+                _acks = detect_repeated_ack(
+                    final_response, [h.get("mira", "") for h in (self.state.conversation_history or [])]
+                )
+                if _acks:
+                    _rw.LAST_REWRITE_CAPTURE.setdefault("repeated_acks", []).extend(_acks)
 
                 # A13 — a user phrase quoted back more than once stops reading as
                 # listening and starts reading as a tic. Detection only, like A12: the
@@ -1915,6 +2028,11 @@ class MiraController(
             # extracts a single `params.occasion` and a compound opener loses one of
             # them there — measured on a live multi_occasion run, where "a wedding next
             # month and a client dinner on thursday" reached the FSM as "wedding".
+            # P0-1 — WHICH OCCASION THIS TURN IS ABOUT, compared to the one the last
+            # outfit statement answered. Read BEFORE anything below can move it.
+            _occasion_before = self.fsm.occasion
+            _known_before = {(getattr(r, "name", "") or "").casefold() for r in (iss.get("occasions") or [])}
+
             named = _occasions.mentioned_occasions(user_input)
             if named:
                 iss["occasions"] = _occasions.register(iss.get("occasions") or [], named, turn)
@@ -1923,6 +2041,21 @@ class MiraController(
             if steered:
                 self.fsm.occasion = steered
                 logger.info(f"[PIPELINE] stage=occasion_focus | session={self.state.session_id} | to={steered!r}")
+
+            # A NEW OCCASION IS A NEW QUESTION. Set when the user introduces an
+            # occasion the session has not been talking about, or steers to a
+            # different one. `suppress_restatement` reads it: nothing said for a
+            # PRIOR occasion is a restatement for THIS one, and cutting the item list
+            # as though it were leaves "that combo does it" pointing at nothing.
+            _newly_raised = any((getattr(row, "name", "") or "").casefold() not in _known_before for row in registry)
+            self._occasion_changed_this_turn = bool(_newly_raised or (self.fsm.occasion != _occasion_before))
+            if self._occasion_changed_this_turn:
+                logger.info(
+                    "[PIPELINE] stage=occasion_changed | session=%s | from=%r to=%r",
+                    self.state.session_id,
+                    _occasion_before,
+                    self.fsm.occasion,
+                )
 
             states = self._item_states()
             before = {k: (st.stance, st.ownership) for k, st in states.items()}
@@ -1949,7 +2082,7 @@ class MiraController(
                     eura_proposed=iss.get("eura_proposed_last_turn") or [],
                 )
             else:
-                _merge_extracted(states, extracted, turn=turn)
+                _merge_extracted(states, extracted, turn=turn, utterance=user_input)
                 # A BARE VERDICT STILL NEEDS THE DETERMINISTIC PASS. "lock it in" and
                 # "yeah that works" name no garment, so the extractor correctly
                 # returns nothing — the referent is what SHE proposed last turn, which
@@ -2465,6 +2598,14 @@ class MiraController(
     #: cannot quietly disable the check.
     _has_color_analysis: bool = False
 
+    #: P0-1 — did THIS turn change which occasion we are talking about? Class-level
+    #: default so every path that never reaches `_observe_user_item_state` (canned
+    #: replies, early returns, tests constructing a bare controller) reads False
+    #: rather than raising inside the rewriter chain — the same failure shape the J4
+    #: guard commit fixed, where an unguarded attribute became "I'm having a
+    #: temporary hiccup" four frames from anything that looked related.
+    _occasion_changed_this_turn: bool = False
+
     async def _build_coaching_context(self, user_input: str = "") -> dict:
         """Assemble full context dict for the coaching prompt.
 
@@ -2472,8 +2613,26 @@ class MiraController(
         Tier 1 memory is loaded lazily on first call per session.
         cv_context is picked up from self._current_cv_context (set by process_user_request).
         """
+        # T4 — STAGE ATTRIBUTION ON THE REAL PATH, NOT IN A PROBE.
+        #
+        # I6 localised ~2,700ms inside this function that nothing times, and the last
+        # attempt to attribute cold-turn-1 latency produced the retracted 765ms claim
+        # — a number the PROBE created by calling two things serially that production
+        # already runs concurrently. So the timers go here, in the code that actually
+        # runs, and the report is written off a live turn rather than a reconstruction.
+        #
+        # Cost is one `time.monotonic()` per stage on a path that already makes
+        # multiple network calls. Read via `LAST_CONTEXT_TIMINGS`.
+        _t_ctx = time.monotonic()
+        LAST_CONTEXT_TIMINGS.clear()
+
+        def _mark(stage: str) -> None:
+            LAST_CONTEXT_TIMINGS[stage] = round((time.monotonic() - _t_ctx) * 1000, 1)
+
         await self._ensure_tier1_loaded()
+        _mark("tier1_await")
         profile = self._get_cached_user_profile() or {}
+        _mark("profile")
         cv_context = getattr(self, "_current_cv_context", None)
         # A12 — computed once, read by two context keys below.
         _stated, _stated_last = self._outfit_stated_turns()
@@ -2499,6 +2658,7 @@ class MiraController(
             _m = getattr(self, "_pipeline_metrics", None)
             if isinstance(_m, dict):
                 _m["enrichment_available"] = self._sourced_context is not None
+        _mark("enrichment_await")
 
         # 2026-06-03: brevity-tier signal. Has a SUBSTANTIVE (knowledge/coaching)
         # turn already happened this session? Computed from PRIOR turns only —
@@ -2507,6 +2667,7 @@ class MiraController(
         # combines this with _primary_intent to give the FIRST substantive turn the
         # roomy length cap and every later substantive turn the tight cap. The
         # "substantive" set is shared with the A4 density detector (one definition).
+        _mark("pre_return")
         _prior_substantive_turn = _history_has_substantive_intent(getattr(self.state, "conversation_history", None))
         # A14 — derived here, where the profile is in hand, and stashed on the controller
         # because the post-processing chain runs OUTSIDE the handler that builds this

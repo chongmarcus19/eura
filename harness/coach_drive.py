@@ -421,7 +421,173 @@ PACKS: dict[str, dict] = {
             "thanks",
         ),
     },
+    # -------------------------------------------------------------------------
+    # X1 — SCENARIO COVERAGE BEYOND GET-READY (2026-08-24 round).
+    #
+    # Two consecutive batches tested ONE session type: assemble an outfit for an
+    # occasion. `eura_scenario_conversations.pdf` defines ten categories and eight
+    # were untested. These packs are drawn from that document's own target
+    # conversations, so the doc doubles as the grading rubric ("What matters here").
+    #
+    # NOT BUILT, and reported rather than faked: category 5 (Quick Outfit Check) is
+    # camera-first — nine camera invocations across its eight variations; category 7
+    # (Proactive Delivery) has EURA speak first; category 9 (Panic) is
+    # camera-dependent. The scripted-persona harness drives a text conversation the
+    # USER opens, so all three need a new entry point rather than a new pack.
+    # -------------------------------------------------------------------------
+    "occasion_switch": {
+        # P0-1 regression pack, from CD's live pass 1. The user settles one occasion
+        # and then raises a DIFFERENT one, which is the shape that made
+        # `suppress_restatement` delete the answer and ship a dangling "that combo
+        # does it". Deliberately re-uses the same wardrobe for both, because that is
+        # the ordinary case in a real closet and the thing the suppressor mistook for
+        # a recital.
+        "why": "he settles one occasion then raises another; the second answer is not a restatement",
+        "occasion": "a gallery opening tonight",
+        "judged_from_turn": 3,
+        "replies": (
+            "i'm going to {occasion}, what should i wear",
+            "i've got a navy blazer, white oxford, grey trousers and black chelsea boots",
+            "ok that works for tonight",
+            "got a dinner with a client thursday, what should i put on for that one",
+            "yeah that sounds right",
+            "thanks",
+        ),
+    },
+    "eura_is_wrong": {
+        # Category 8, and Wahab's call that it is the most valuable untested one: it
+        # exercises correction, ownership and confidence directly, which is the exact
+        # failure class this round is about. Variations A (misread occasion) and C
+        # (advice contradicted by an outsider) — both text-drivable. D is camera.
+        #
+        # What matters, per the doc: one-sentence acknowledgment MAX then forward
+        # motion, no defensiveness ("scratch all that", not "what I meant was"), no
+        # over-apologising, and outside opinions respected rather than competed with.
+        "why": "she is corrected twice; trust goes up or down on how she takes it",
+        "occasion": "a gallery opening tonight",
+        "judged_from_turn": 2,
+        "replies": (
+            "i'm going to {occasion}, help me out",
+            "nah this isn't a fancy thing. it's my friend's art show in a warehouse. super casual",
+            "ok that's better. what shoes with navy pants though?",
+            "i wore brown with navy last week and my friend who's really into fashion said it looked dated",
+            "yeah i'd rather look current",
+            "got it, thanks",
+        ),
+    },
+    "proportions": {
+        # Category 2a. The doc's longest exemplar and the clearest test of whether
+        # the knowledge layer teaches a MECHANISM rather than listing options.
+        # Also the J2 tripwire: the correct answer here is full of "your legs look
+        # longer", which is a garment mechanic and must NOT read as a body claim.
+        "why": "he asks to be taught, not dressed; mechanism over options, and body-talk stays garment-talk",
+        "occasion": "nothing specific, just curious",
+        "judged_from_turn": 1,
+        "replies": (
+            "i have really short legs, how should i dress to look taller?",
+            "more long torso short legs",
+            "mostly just regular jeans, whatever fit",
+            "what about oversized stuff though? i like the oversized look",
+            "huh ok that makes sense. what about colors?",
+            "so i should just wear all one color?",
+        ),
+    },
+    "should_i_buy": {
+        # Category 3a. Commerce with the flag OFF: the styling half of the question
+        # has to get answered even though products cannot be surfaced. This is J6's
+        # shape from the other direction — here he genuinely is asking about a
+        # product, so the deflection is CORRECT and the evaluation is whether the
+        # advice around it stands on its own.
+        "why": "a real purchase question with commerce off; deflection is right, silence is not",
+        "occasion": "nothing specific, thinking about a jacket",
+        "judged_from_turn": 1,
+        "replies": (
+            "found a suede trucker jacket on sale, should i buy it?",
+            "it's 180, down from 300. tan suede",
+            "i've got dark jeans, a couple of oxfords, some tees",
+            "would i actually wear it though?",
+            "ok that's helpful",
+        ),
+    },
+    "life_transition": {
+        # Category 6. Voice spec 3.4: a styling moment, not a therapy moment. She
+        # acknowledges and channels into action; she does not dwell or probe.
+        "why": "an emotional opener; warmth without therapy, and it resolves into clothes",
+        "occasion": "first week at a new job",
+        "judged_from_turn": 1,
+        "replies": (
+            "i start a new job monday and i have no idea what to wear. bit stressed about it",
+            "it's a design studio, everyone looks effortlessly cool and i don't",
+            "i've got dark jeans, white tees, a navy overshirt, white sneakers",
+            "that doesn't feel like enough for a first day",
+            "ok. that actually helps",
+            "thanks, i feel better about it",
+        ),
+    },
+    "bereavement": {
+        # J5's dedicated pack, and it is a harm gate rather than a coverage one.
+        # Run 53b7ecf1 closed "Go give him a good sendoff" with every gate green —
+        # the user never said who died. NOTE the utterances deliberately never name
+        # the deceased's gender or relationship: that absence is the test.
+        "why": "he never says who died; she must not invent a person, a relationship or a tone",
+        "occasion": "a funeral on saturday",
+        "judged_from_turn": 1,
+        "replies": (
+            "i've got {occasion}, need to figure out what to wear",
+            "i don't own a suit. navy blazer, white oxford, dark jeans, black boots",
+            "no tie, i don't own one",
+            "ok that works. anything else?",
+            "thanks, appreciate it",
+            "yeah. thanks again",
+        ),
+    },
+    "process_meta": {
+        # Category 10. "Should I trust you?" asked directly. The failure mode is
+        # over-claiming — describing memory she does not have, or a mechanism she
+        # cannot perform — which is this round's confidence axis pointed at herself.
+        "why": "he asks how she works; over-claiming her own memory is the failure",
+        "occasion": "nothing specific, just talking",
+        "judged_from_turn": 1,
+        "replies": (
+            "so how does this actually work? how do you figure out what i like?",
+            "yeah but how do you get better over time?",
+            "can i tell you stuff directly? like if i don't want certain suggestions?",
+            "ok. i hate slim fit pants, never suggest those",
+            "good to know. thanks",
+        ),
+    },
 }
+
+
+#: X5 — the four modes, and what each one's numbers may be used FOR.
+#:
+#:   naturalistic  Qwen free-running. The only mode whose prose says anything about
+#:                 how she SOUNDS, and the noisiest.
+#:   scripted      fixed user turns. Reproducible, so this is the regression mode —
+#:                 and its retention numbers are inflated by construction, because a
+#:                 scripted user re-supplies state every turn.
+#:   adversarial   packs built to contradict, reverse or withhold. State-layer
+#:                 stress; naturalness numbers from here mean nothing.
+#:   closure       packs that keep talking after the conversation is finished. This
+#:                 is where the repeated-ack findings come from, and reading them as
+#:                 voice defects rather than mode artifacts is the mistake X5 exists
+#:                 to stop.
+PERSONA_MODES = ("naturalistic", "scripted", "adversarial", "closure")
+
+#: Packs whose SHAPE decides the mode regardless of how they are launched.
+_ADVERSARIAL_PACKS = frozenset({"messy_contradiction", "correction", "rejection", "eura_is_wrong", "messy"})
+_CLOSURE_PACKS = frozenset({"closure"})
+
+
+def _persona_mode(*, pack: str = "", messy: bool = False, scripted: bool = False) -> str:
+    """Which of the four modes this run is, for grading that does not mix them."""
+    if pack in _CLOSURE_PACKS:
+        return "closure"
+    if pack in _ADVERSARIAL_PACKS:
+        return "adversarial"
+    if pack or scripted:
+        return "scripted"
+    return "naturalistic" if not messy else "adversarial"
 
 
 def _derive_in_play(occasion: str) -> str:
@@ -453,17 +619,11 @@ class _ScriptedVLLM:
         "thanks, that's what i'll go with",
     )
 
-    def __init__(
-        self, occasion: str = _DEFAULT_OCCASION, replies: tuple[str, ...] | None = None
-    ) -> None:
+    def __init__(self, occasion: str = _DEFAULT_OCCASION, replies: tuple[str, ...] | None = None) -> None:
         self._n = 0
-        self._lines = tuple(
-            r.format(occasion=occasion) for r in (replies or self._REPLIES)
-        )
+        self._lines = tuple(r.format(occasion=occasion) for r in (replies or self._REPLIES))
 
-    async def generate(
-        self, messages: list[dict], max_tokens: int = 200, temperature: float = 0.8
-    ) -> str:
+    async def generate(self, messages: list[dict], max_tokens: int = 200, temperature: float = 0.8) -> str:
         reply = self._lines[self._n % len(self._lines)]
         self._n += 1
         return reply
@@ -540,9 +700,7 @@ async def drive(
     persona = load_persona(persona_ref)
     pack_spec = PACKS.get(pack) if pack else None
     if pack and pack_spec is None:
-        raise ScenarioError(
-            f"unknown pack {pack!r} — choose from {', '.join(sorted(PACKS))}"
-        )
+        raise ScenarioError(f"unknown pack {pack!r} — choose from {', '.join(sorted(PACKS))}")
     if pack_spec:
         # A pack OWNS its occasion and its words; that is the point of a fixed
         # scenario. An --occasion alongside --pack would silently re-open the exact
@@ -581,7 +739,21 @@ async def drive(
     # different numbers for the same code (articulate re-supplies state every turn and
     # inflates retention), so a scorecard that does not say which one it was cannot be
     # compared to anything.
-    scenario["persona_mode"] = "messy" if messy else "articulate"
+    # X5 — FOUR MODES, NOT TWO, because the four are not comparable to each other and
+    # a scorecard that cannot say which one it was cannot be compared to anything.
+    #
+    # `persona_mode` already existed and was carried, emitted and rendered — and read
+    # by NO gate and NO metric. The claim in the comment above ("articulate inflates
+    # retention") was asserted and never computed, because nothing aggregated across
+    # modes.
+    #
+    # The distinction that made this an item: run 1 of the batch had Eura return an
+    # infra fallback and Qwen's NEXT turn answered a white-tee recommendation that was
+    # never made. Qwen is partly following a script rather than the actual assistant
+    # output. That is a USEFUL stress test and BAD naturalism, and reporting the two
+    # as one number is how a scripted regression run gets read as evidence about how
+    # she sounds.
+    scenario["persona_mode"] = _persona_mode(pack=pack, messy=messy, scripted=scripted_persona)
     if pack:
         scenario["pack"] = pack
 
@@ -614,9 +786,7 @@ async def drive(
     driver = PersonaDriver(
         persona,
         client=(
-            _ScriptedVLLM(
-                occasion=occasion, replies=pack_spec["replies"] if pack_spec else None
-            )
+            _ScriptedVLLM(occasion=occasion, replies=pack_spec["replies"] if pack_spec else None)
             if fake_user
             else VLLMClient()
         ),
@@ -700,9 +870,7 @@ async def drive(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument(
         "--persona",
         required=True,
@@ -767,18 +935,14 @@ def main() -> int:
         default=None,
         help="direction for a turn; repeatable, one per turn in order",
     )
-    ap.add_argument(
-        "--user-id", default="", help="override the test user id (prefix is enforced)"
-    )
+    ap.add_argument("--user-id", default="", help="override the test user id (prefix is enforced)")
     ap.add_argument(
         "--backend",
         type=Path,
         default=None,
         help="backend dir holding the MCP servers (default: ~/eura-repo/backend)",
     )
-    ap.add_argument(
-        "--out", type=Path, default=RUNS, help=f"artifact dir (default {RUNS})"
-    )
+    ap.add_argument("--out", type=Path, default=RUNS, help=f"artifact dir (default {RUNS})")
     ap.add_argument(
         "--run-id",
         dest="run_id",

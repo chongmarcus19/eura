@@ -245,6 +245,15 @@ class CoachRun:
                     name = card.get("item_name") or "?"
                     brand = card.get("brand")
                     out.append(f"  [CARD] {name}" + (f" — {brand}" if brand else ""))
+                    # X2 — the URLs were captured in run.json and DROPPED from the
+                    # human artifact, which made commerce curation — the widest
+                    # competitive gap per the voice review — impossible to review
+                    # from the thing a reviewer actually opens. A card you cannot
+                    # see is a card nobody can judge.
+                    for label, key in (("img", "image_url"), ("buy", "product_url")):
+                        url = card.get(key)
+                        if isinstance(url, str) and url.strip():
+                            out.append(f"         {label}: {url.strip()}")
             # A1/A2 — surfaced only when something is wrong, so a clean transcript stays
             # readable and a broken turn cannot be read past.
             rw = t.rewrite or {}

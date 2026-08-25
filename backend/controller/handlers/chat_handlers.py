@@ -713,6 +713,47 @@ def _purchase_fallback_line(products: list | None) -> str:
     return "It's the card on your screen — tap through to grab it."
 
 
+#: J6 — "DO I NEED TO BUY X?" IS NOT A PRODUCT SEARCH.
+#:
+#: It is an ownership-and-sufficiency question, answerable from the item state and
+#: the occasion she already has. Run 53b7ecf1 T4 asked exactly this and got the canned
+#: deflection; she answered it correctly one turn later anyway.
+#:
+#: NARROW ON PURPOSE, and the negative lookahead is the load-bearing half: a real
+#: product request often OPENS the same way ("do i need to buy a jacket — can you find
+#: me one", "what should i buy"). This must match the question about SUFFICIENCY, not
+#: the request to go shopping, because a false positive here is a capability leak —
+#: she would start answering shopping requests from a closet she cannot shop.
+_SUFFICIENCY_Q_RE = re.compile(
+    r"(?:\bdo\s+i\s+(?:need|have)\s+to\s+(?:buy|get|pick\s+up)"
+    r"|\bwould\s+i\s+need\s+to\s+(?:buy|get)"
+    r"|\bdo\s+i\s+need\s+(?:a|an|any|anything|something)"
+    r"|\bis\s+that\s+enough\b"
+    r"|\bdo\s+i\s+have\s+enough\b"
+    r"|\bwhat(?:'s| is)\s+missing\b"
+    r"|\bam\s+i\s+missing\s+anything\b)",
+    re.I,
+)
+
+#: Phrases that mean he wants PRODUCTS surfaced, which is the thing she cannot do.
+#: Checked after the sufficiency match and wins outright.
+_WANTS_PRODUCTS_RE = re.compile(
+    r"\b(?:find\s+me|show\s+me|pull\s+up|link|links|where\s+can\s+i"
+    r"|recommend\s+(?:me|some)|send\s+me|any\s+recs|got\s+any\s+recs"
+    r"|under\s+\$?\d+|budget)\b",
+    re.I,
+)
+
+
+def _is_sufficiency_question(text: str) -> bool:
+    """Is he asking whether what he HAS is enough, rather than asking to shop?"""
+    if not isinstance(text, str) or not text:
+        return False
+    if _WANTS_PRODUCTS_RE.search(text):
+        return False
+    return bool(_SUFFICIENCY_Q_RE.search(text))
+
+
 class ChatHandlersMixin:
     """Mixin providing chat/question handler methods for MiraController."""
 
@@ -1705,6 +1746,25 @@ Top colors: {color_summary}.
         from utils.config import EURA_SHOP_ASYNC, EURA_SHOP_ENABLED  # call-time read (build-loop monkeypatchable)
 
         if not EURA_SHOP_ENABLED:
+            # J6 (2026-08-24) — ANSWER FROM STATE BEFORE DEFLECTING.
+            #
+            # Run 53b7ecf1 T4. He asks "i don't own oxfords or derbies — would i need
+            # to buy a pair?" and gets the canned line, when she already knows the
+            # occasion, the outfit, the missing category and the formality target.
+            # She answers the question correctly one turn later anyway.
+            #
+            # "Do I need to buy X?" is an OWNERSHIP-AND-SUFFICIENCY question, not a
+            # product-search request. The deflection is right about what it cannot do
+            # (surface products) and wrong about what it was asked. The batch report
+            # scored this "correct" because it fired when it should; that measures
+            # the trigger, not the answer.
+            #
+            # Handled by ROUTING, not by a second canned string: `_handle_general_chat`
+            # is a real coaching call with the item state and the occasion already in
+            # context, so it answers from what she knows and stays in her voice.
+            if _is_sufficiency_question(user_input):
+                logger.info("[SHOP] sufficiency question — answering from state instead of deflecting")
+                return await self._handle_general_chat(params, user_input, context)
             # Flag off: no live search, no product narration. Deflect cleanly — stay in
             # the coaching register, offer style direction (never a commerce dead-end).
             return {

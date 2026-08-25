@@ -242,6 +242,22 @@ def _write_known_facts(cursor, user_uuid: str, identity: dict | None) -> None:
     )
 
 
+def _seed_brand(text: str) -> str | None:
+    """The canonical brand in a declared item, or None. Never raises.
+
+    Thin delegation to the heard writer's `_detect_brand` rather than a second
+    matcher — same rule as `folding_keys` and `divested_here`, and for the same
+    reason: this round has found three defects caused by one question being answered
+    in two places.
+    """
+    try:
+        from services.memory.conversational_entry_service import _detect_brand
+
+        return _detect_brand(text)
+    except Exception:
+        return None
+
+
 def _write_owned(cursor, user_uuid: str, owns: list[str] | None) -> None:
     """spec owns[] -> closet_items `source='heard'` rows (one each). Owned items are the
     "heard" wardrobe track now (single wardrobe table), so declared items render in the
@@ -299,8 +315,8 @@ def _write_owned(cursor, user_uuid: str, owns: list[str] | None) -> None:
             """
             INSERT INTO closet_items
                 (user_id, name, category, subcategory, layer_position, source, confidence,
-                 lifecycle_state, last_referenced_at, semantic_data, text_embedding)
-            VALUES (%s, %s, %s, %s, %s, 'heard', %s, 'ACTIVE', NOW(), %s, %s::vector)
+                 lifecycle_state, last_referenced_at, semantic_data, brand, text_embedding)
+            VALUES (%s, %s, %s, %s, %s, 'heard', %s, 'ACTIVE', NOW(), %s, %s, %s::vector)
             """,
             (
                 user_uuid,
@@ -310,6 +326,18 @@ def _write_owned(cursor, user_uuid: str, owns: list[str] | None) -> None:
                 layer_position,
                 heard_confidence,
                 Json({"heard": True, "item_type": "seeded_owned", "normalized_text": normalized}),
+                # BRAND LANDS IN ITS OWN COLUMN (CD final probe, P1). A seeded
+                # "Taylor Stitch chore coat" stored its name and dropped the brand,
+                # so state held "chore coat" and an A.P.C. pair and a Levi's pair
+                # both keyed ::jeans — indistinguishable to coaching, and the
+                # ambiguity guard then correctly refuses to archive either when he
+                # divests one. Brand is the distinguishing feature for that user and
+                # it was being discarded at the door.
+                #
+                # Reuses the heard writer's own detector, which is grounded in the
+                # curated brand graph, so a "brand" that is not a brand we know
+                # cannot get onto the row.
+                _seed_brand(str(text)),
                 _vector_literal(_text_embed(text)),
             ),
         )

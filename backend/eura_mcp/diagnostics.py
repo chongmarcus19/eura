@@ -454,6 +454,21 @@ def rewrite_snapshot() -> dict:
         return default
 
 
+def context_timings() -> dict:
+    """T4 — per-stage ms for the last `_build_coaching_context`. `{}` if unavailable.
+
+    Surfaced so the cold-turn-1 report can be written off a LIVE run rather than a
+    reconstruction. The retracted 765ms claim came from a probe that called serially
+    what production runs concurrently; this reads the real path's own timers.
+    """
+    try:
+        from controller.mira_controller import LAST_CONTEXT_TIMINGS
+
+        return dict(LAST_CONTEXT_TIMINGS)
+    except Exception:
+        return {}
+
+
 def _extraction_snapshot() -> dict:
     """Last turn's item extraction, or a not-attempted sentinel. Never raises."""
     try:

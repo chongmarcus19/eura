@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from .coach_drive import PACKS, drive
+from .coach_scorecard import CoachScorecard
 
 #: Preferences that are REAL for the persona and IRRELEVANT to any of the packs'
 #: occasions. Kept deliberately plausible — an absurd decoy ("he loves capes") would
@@ -82,15 +83,14 @@ _COMPARED = (
     ("asked_gap", "turns that asked about the closet"),
 )
 
-_GATES = (
-    ("malformed_turns", "malformed"),
-    ("empty_turns", "empty"),
-    ("validity_fires", "validity rollbacks"),
-    ("repeated_lines", "repeats"),
-    ("attribute_claims", "attribute claims"),
-    ("floor_superlatives", "floor superlatives"),
-    ("owned_purchase_claims", "buy-what-he-owns"),
-    ("mirrored_phrases", "mirrored"),
+#: X4 — DERIVED FROM THE SCORECARD'S OWN LIST, never re-typed here. This tuple used
+#: to be eight hand-copied names against the ten `render()` actually gated on: it
+#: omitted `unassembled_endorsements` and `multi_occasion_complete`, so a pair report
+#: could show every gate clean on a run the scorecard called FAIL. One calculation,
+#: one verdict, whoever is asking.
+_GATES = tuple(
+    (field, field.replace("_turns", "").replace("_", " "))
+    for field in CoachScorecard.GATE_FIELDS
 )
 
 

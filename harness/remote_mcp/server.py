@@ -373,6 +373,8 @@ def run_coach(
     ref: str = "main",
     occasion: str = "",
     in_play: str = "",
+    pack: str = "",
+    messy: bool = False,
     onboarding: bool = False,
 ) -> dict:
     """Run the BUILD LOOP on EC2 — Qwen plays the user, Eura coaches, auto-starting the box.
@@ -390,6 +392,15 @@ def run_coach(
                  closet upload) and the only setting under which "did she ask?" means
                  anything. False (WARM) seeds `owns` and is the easier, cheaper run.
         server:  "eura" (eura-profile-injection, prod-shaped) or "sandbox" (durable loop).
+        pack:    a SCRIPTED pack from harness/coach_drive.PACKS. The user's turns are
+                 fixed lines rather than Qwen, so the run is reproducible and every
+                 turn is still a real metered controller call. A pack OWNS its
+                 occasion and turn count, so `occasion`/`turns` are ignored with one.
+                 Until this argument existed, every pack was laptop-only — the
+                 scenario-coverage packs could not reach the batch they were built
+                 for.
+        messy:   brief Qwen to be terse, vague and self-contradictory. Ignored with a
+                 pack, which carries its own words.
         occasion: overrides the seeded occasion.
         in_play:  overrides what the persona believes they are working on. Leave empty and
                   it is DERIVED from `occasion` — which is the fix for I4. These were two
@@ -412,8 +423,28 @@ def run_coach(
         # module's rule is that a harness door reports, never raises into the client.
         if server not in ("eura", "sandbox"):
             return {"error": f"server must be 'eura' or 'sandbox', got {server!r}"}
-        if int(turns) < 1:
+        if int(turns) < 1 and not pack:
             return {"error": f"turns must be at least 1, got {turns}"}
+        # Validated HERE, before the box boots, for the reason the comment above
+        # gives: the run is detached, so a bad argument would otherwise start an
+        # instance, report "started", and die on the box with the caller none the
+        # wiser. A pack name is the easiest thing in this signature to typo.
+        if pack:
+            from harness.coach_drive import PACKS
+
+            if pack not in PACKS:
+                return {
+                    "error": f"unknown pack {pack!r} — choose from {', '.join(sorted(PACKS))}"
+                }
+            required = (PACKS[pack].get("persona") or "").strip()
+            if required and required != persona:
+                return {
+                    "error": (
+                        f"pack {pack!r} requires --persona {required}; got {persona!r}. "
+                        "A pack whose user turns name garments only one persona owns is "
+                        "incoherent against any other, and measures nothing."
+                    )
+                }
         cfg = _cfg()
         # See run_scenario: `state == running` is NOT proof the box is usable.
         boot = ec2_lifecycle.start(cfg, wait=True)
@@ -441,6 +472,8 @@ def run_coach(
             ref=ref,
             occasion=occasion,
             in_play=in_play,
+            pack=pack,
+            messy=messy,
             onboarding=onboarding,
         )
         if boot.get("action") == "started":

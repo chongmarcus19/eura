@@ -210,15 +210,30 @@ class TestRegistry:
         assert [r.name for r in reg] == ["drinks with friends tonight"]
 
     def test_a_real_second_occasion_still_registers_without_a_known_noun(self):
-        """The noun list is not exhaustive and must not become the gate — a
-        multi-word event registers whether or not this module has a word for it."""
+        """A real event registers even when it is not a shape this module has seen.
+
+        T3 CHANGED HOW THIS IS HONOURED, and the change is deliberate. The head-noun
+        check is now unconditional, so the noun list IS the gate — which means the
+        list has to carry real events rather than the gate staying loose enough to
+        let anything through. `bar mitzvah` and the rest of the rite-of-passage and
+        bereavement block were added for exactly this test's case. The cost of the
+        old leniency was six phantom occasions across thirteen runs and an A7
+        denominator made of sentence fragments."""
         reg = register([], ["drinks with friends tonight"], 1)
         reg = register(reg, ["my nephew's bar mitzvah on saturday"], 2)
         assert len(reg) == 2
 
-    def test_the_first_occasion_takes_whatever_it_is_given(self):
-        """A session whose only occasion is vague still has an occasion."""
-        assert [r.name for r in register([], ["casual"], 1)] == ["casual"]
+    def test_a_bare_descriptor_is_not_an_occasion(self):
+        """INVERTED BY T3, on this module's own evidence.
+
+        This test used to assert that the FIRST occasion takes whatever it is given,
+        so `register([], ["casual"])` yielded a row named "casual". The comment
+        beside the old gate in `register` records what that cost: on the closure pack
+        the classifier returned occasion="casual" at T2, it registered as the first
+        row, and the run failed A7 for "closing with casual unresolved". A descriptor
+        is not an event, and admitting it as the first row was hole one of three that
+        the phantoms came through."""
+        assert register([], ["casual"], 1) == []
 
     def test_junk_rows_are_ignored(self):
         assert unresolved([None, {}, "nope", 3]) == []
@@ -392,3 +407,89 @@ class TestAnOccasionDoesNotRenameItself:
         fsm.update_in_session_state(occasion="job interview")
         fsm.update_in_session_state(occasion="work")
         assert [r.name for r in fsm.in_session_state["occasions"]] == ["job interview"]
+
+
+# ---------------------------------------------------------------------------
+# T3 — OCCASION REGISTRY POLLUTION (2026-08-24 round)
+#
+# Six of thirteen runs in the 2026-08-24 batch registered a phantom. Five of them
+# are one word: `work`, which is in _OCCASION_NOUNS as the workplace and is also the
+# most common verb in a styling conversation. A phantom is not cosmetic —
+# `unresolved()` counts everything not LOCKED, so one permanently arms
+# detect_unassembled_endorsement and makes the A7 denominator garbage.
+# ---------------------------------------------------------------------------
+
+
+class TestPhantomOccasions:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            # Verbatim from the batch. Every one registered.
+            "dark indigo jeans or tailored chinos would work",
+            "if i can't swap the tee for a button-up, what's the minimum i'd need to buy to make this work",
+            "flannel's fine, but i'm not wearing the work version",
+            "Stone trousers would work",
+            "work ones",
+            # The generalisation of the same verb reading.
+            "that would work",
+            "this works",
+            "i need to work on it",
+            "we can make it work",
+            # A descriptor is not an event (the documented A7 "casual" failure).
+            "casual",
+        ],
+    )
+    def test_a_phantom_registers_nothing(self, text):
+        assert register([], [text], 1) == []
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            # THE DELIBERATE FALSE-POSITIVE SET. Workplace dressing is plausibly the
+            # most common occasion the product has, and all three of the first three
+            # resolved on main before this rule. A qualifier whitelist
+            # (`work event`/`work dinner`/`at work`) would have killed every one of
+            # them — `work tomorrow` matches none of those forms.
+            "what should i wear to work tomorrow",
+            "wearing this to work",
+            "something for work",
+            "i have work in the morning",
+            "i wear this into work",
+            "got a thing at work",
+        ],
+    )
+    def test_a_real_workplace_occasion_still_registers(self, text):
+        assert occasion_head(text) == "work"
+        assert register([], [text], 1) != []
+
+    @pytest.mark.parametrize(
+        "text,expected_head",
+        [
+            ("client meeting", "client meeting"),
+            ("funeral service in nyc", "funeral"),
+            ("weekend brunch", "brunch"),
+            # `concert` is unambiguous; before the fix `work` matched first and the
+            # WHOLE utterance became the occasion name (run 6d862e05).
+            ("out for a concert this weekend, this'll work", "concert"),
+            # J5 bereavement vocabulary — a wake and a shiva are floor occasions and
+            # this module had no word for either.
+            ("my grandmother's wake on sunday", "wake"),
+            ("sitting shiva on tuesday", "shiva"),
+            ("a celebration of life next week", "celebration of life"),
+        ],
+    )
+    def test_an_unambiguous_occasion_is_untouched(self, text, expected_head):
+        assert occasion_head(text) == expected_head
+
+    def test_the_registered_name_is_a_noun_phrase_not_an_utterance(self):
+        """The name is what she reads back on close, so a run-on becomes a spoken
+        fragment. Run 6d862e05 stored the entire utterance."""
+        reg = register([], ["out for a concert this weekend, this'll work"], 1)
+        assert [r.name for r in reg] == ["concert this weekend"]
+
+        reg = register([], ["what should i wear to work tomorrow"], 1)
+        assert [r.name for r in reg] == ["work tomorrow"]
+
+    def test_a_short_clean_name_is_left_alone(self):
+        """Narrowing every name would throw away detail worth keeping."""
+        assert [r.name for r in register([], ["my brother's wedding saturday"], 1)] == ["brother's wedding saturday"]

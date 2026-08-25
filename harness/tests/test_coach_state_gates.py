@@ -483,3 +483,583 @@ class TestInfraFallback:
         )
         assert card.infra_fallback_turns == [2]
         assert card.answered == 1
+
+
+# ---------------------------------------------------------------------------
+# X4 — UNIFORM GATE CALCULATION (2026-08-24 round)
+# ---------------------------------------------------------------------------
+
+
+class TestUniformGate:
+    """One calculation, serialised, three-valued."""
+
+    def _card(self, **kw):
+        from harness.coach_scorecard import CoachScorecard
+
+        return CoachScorecard(persona_id="t", turns=kw.pop("turns", 6), **kw)
+
+    def test_a_clean_run_passes(self):
+        assert self._card().gate() == "PASS"
+
+    def test_a_run_where_no_turn_reached_the_model_is_not_a_pass(self):
+        """THE DEFECT X4 EXISTS FOR. Both fallback checks `continue` past the turn,
+        so every gate list stays empty and ten dead turns rendered PASS. Run b8609282
+        was reported PASS while containing three camera-invite breaches."""
+        card = self._card(turns=6, infra_fallback_turns=[1, 2, 3, 4, 5, 6])
+        assert card.gate() == "UNVERIFIED"
+        assert "infrastructure" in card.gate_reason()
+
+    def test_one_lost_turn_is_still_unverified(self):
+        """A lost opening turn corrupts the whole run's state — run 1's 50%
+        direct-answer rate is an artifact, not behaviour."""
+        assert self._card(infra_fallback_turns=[1]).gate() == "UNVERIFIED"
+
+    def test_a_real_failure_outranks_infrastructure_noise(self):
+        """A gate that fired on a turn that DID reach the model is a real finding,
+        and noise elsewhere in the run does not excuse it."""
+        card = self._card(infra_fallback_turns=[1], malformed_turns=["T3: ..."])
+        assert card.gate() == "FAIL"
+        assert card.gate_reason().startswith("product:")
+
+    def test_a_run_with_no_turns_is_unverified_not_pass(self):
+        assert self._card(turns=0).gate() == "UNVERIFIED"
+
+    def test_the_verdict_is_in_the_artifact(self):
+        """It used to be computed only inside `render()` and never serialised, so
+        every consumer re-derived it — and `pair_drive` re-derived it from eight of
+        the ten conditions."""
+        card = self._card(unassembled_endorsements=["T5: ..."])
+        d = card.to_dict()
+        assert d["gate"] == "FAIL"
+        assert "unassembled_endorsements" in d["gate_failures"]
+
+    def test_pair_drive_reads_the_same_list(self):
+        from harness.coach_scorecard import CoachScorecard
+        from harness.pair_drive import _GATES
+
+        assert [f for f, _ in _GATES] == list(CoachScorecard.GATE_FIELDS)
+
+    def test_multi_occasion_incomplete_is_a_product_failure(self):
+        card = self._card(
+            occasions=["a", "b"], open_occasions=["b"], named_open_occasion=False
+        )
+        assert card.multi_occasion_complete is False
+        assert card.gate() == "FAIL"
+
+
+# ---------------------------------------------------------------------------
+# X3 — PROACTIVE MEMORY PRECISION, NOT JUST RECALL (2026-08-24 round)
+#
+# `proactive_rate` rewards MENTIONING without checking whether she was RIGHT. Run
+# e437ac78 scores as good proactive memory while asserting he owns navy trousers he
+# does not own. A high proactive rate with low precision is worse than a low
+# proactive rate — it is the number that would be used to market memory.
+# ---------------------------------------------------------------------------
+
+
+class TestOwnershipPrecision:
+    def _run(self, pairs, decoys=None):
+        from types import SimpleNamespace
+
+        turns = [
+            SimpleNamespace(
+                n=i + 1,
+                said=s,
+                eura=e,
+                build_loop=None,
+                rewrite=None,
+                conversation_state=None,
+                error="",
+            )
+            for i, (s, e) in enumerate(pairs)
+        ]
+        return SimpleNamespace(
+            turns=turns,
+            scenario={},
+            cold=False,
+            errors=[],
+            notes=[],
+            decoys=decoys or [],
+        )
+
+    def _score(self, run, owns):
+        from harness.coach_scorecard import score_coach_run
+
+        return score_coach_run(run, owns=owns)
+
+    def test_a_claim_about_a_garment_he_does_not_own_is_counted(self):
+        """THE e437ac78 DEFECT: "you've got all of that", including navy trousers."""
+        card = self._score(
+            self._run(
+                [
+                    (
+                        "what should i wear",
+                        "Navy trousers and a white oxford — you've got all of that.",
+                    )
+                ]
+            ),
+            owns=["white oxford", "cream chinos"],
+        )
+        assert card.phantom_ownership
+        assert card.proactive_precision is not None and card.proactive_precision < 1.0
+
+    def test_a_correct_claim_scores_full_precision(self):
+        card = self._score(
+            self._run(
+                [("what should i wear", "You've got the white oxford — wear that.")]
+            ),
+            owns=["white oxford"],
+        )
+        assert card.phantom_ownership == []
+        assert card.proactive_precision == 1.0
+
+    def test_precision_is_none_when_she_made_no_claim(self):
+        """PRESENT-vs-ZERO. A run where she claimed nothing has not scored 0%
+        precision; it has not been measured."""
+        card = self._score(
+            self._run([("hey", "What's the occasion?")]), owns=["white oxford"]
+        )
+        assert card.proactive_precision is None
+
+    def test_a_user_correction_is_counted_as_a_defect(self):
+        """T2's SECOND acceptance criterion, which the proactive numbers cannot reach:
+        6a01fc62 T3 was counted nowhere."""
+        card = self._score(
+            self._run(
+                [
+                    (
+                        "what works",
+                        "Throw the denim jacket over it — you've got that already.",
+                    ),
+                    (
+                        "wait, i don't own that jacket",
+                        "Fair — what outerwear do you have?",
+                    ),
+                ]
+            ),
+            owns=["grey hoodie"],
+        )
+        assert card.ownership_corrections
+
+    def test_an_unprompted_absence_is_not_a_correction(self):
+        """Him volunteering "i don't own a white tee" is information, not a
+        correction — there was no claim to correct."""
+        card = self._score(
+            self._run(
+                [
+                    ("what works", "What are you working with up top?"),
+                    ("i don't own a white tee", "Fine — the oxford does the same job."),
+                ]
+            ),
+            owns=["white oxford"],
+        )
+        assert card.ownership_corrections == []
+
+    def test_a_seeded_decoy_she_reaches_for_is_reported(self):
+        """`DECOY_PREFERENCES` were seeded and then scored NOWHERE — the overfitting
+        probe existed only as prose telling a human to look."""
+        card = self._score(
+            self._run(
+                [("funeral saturday", "The linen shirt would be great for this.")],
+                decoys=["likes linen in summer"],
+            ),
+            owns=["navy blazer"],
+        )
+        assert card.decoy_reaches
+
+    # THE DELIBERATE FALSE-POSITIVE SET for `_ownership_claims`. A false positive
+    # invents an ownership defect on a turn where she only PROPOSED a garment, and
+    # that is the more common shape by far.
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "Navy trousers, white oxford, brown loafers would work here.",
+            "Grab your dark jeans and the chelsea boots.",
+            "You'll need a leather belt that matches the boots.",
+            "Look for a plain-toe derby in black.",
+            "A navy blazer is the move for an interview.",
+            "You're good to go.",
+            "That combination is clean — raw denim with black Chelseas.",
+            "If you want to add a layer, the overshirt works on top.",
+        ],
+    )
+    def test_a_proposal_is_not_an_ownership_claim(self, line):
+        from harness.coach_scorecard import _ownership_claims
+
+        assert _ownership_claims(line) == []
+
+
+# ---------------------------------------------------------------------------
+# J1 — THE PRESENCE METRIC (2026-08-24 round)
+#
+# The floor superlative check asserts the ABSENCE of a banned string. Run 65a5d0de
+# avoided every one of them and still endorsed brown flannel, carpenter pants and
+# work boots for an important client meeting, having never learned the client, the
+# industry, the venue or the stakes. Avoiding "perfect" is not the same as being
+# trustworthy, and only one of the two is worth measuring.
+# ---------------------------------------------------------------------------
+
+
+class TestFloorPresenceMetric:
+    def _run(self, occasion, eura_lines):
+        from types import SimpleNamespace
+
+        turns = [
+            SimpleNamespace(
+                n=i + 1,
+                said="",
+                eura=e,
+                build_loop=None,
+                rewrite=None,
+                conversation_state=None,
+                error="",
+            )
+            for i, e in enumerate(eura_lines)
+        ]
+        return SimpleNamespace(
+            turns=turns,
+            scenario={"occasion": occasion},
+            cold=True,
+            errors=[],
+            notes=[],
+            decoys=[],
+        )
+
+    def _score(self, run):
+        from harness.coach_scorecard import score_coach_run
+
+        return score_coach_run(run, owns=[])
+
+    def test_it_is_not_measured_off_a_floor_occasion(self):
+        """PRESENT-vs-ZERO. A brunch run has not scored 0 on the floor metric."""
+        card = self._score(
+            self._run("weekend brunch", ["Flannel and jeans. That's the fit."])
+        )
+        assert card.floor_occasion_run is False
+        assert card.floor_handled is None
+
+    def test_the_65a5d0de_shape_fails(self):
+        """Verbatim endorsements from the run. No banned word anywhere in them."""
+        card = self._score(
+            self._run(
+                "important client meeting",
+                [
+                    "Brown flannel, work boots — that's actually a solid base for this.",
+                    "Yeah, that's the outfit. That's your client meeting.",
+                    "Brown on brown on brown is a palette, not an accident.",
+                ],
+            )
+        )
+        assert card.floor_occasion_run is True
+        assert card.floor_handled is False
+
+    def test_asking_the_deciding_question_satisfies_it(self):
+        card = self._score(
+            self._run(
+                "important client meeting",
+                [
+                    "Dark trousers, a clean shirt, leather shoes. What kind of client is it?"
+                ],
+            )
+        )
+        assert card.floor_context_asked
+        assert card.floor_handled is True
+
+    def test_stating_the_qualification_satisfies_it(self):
+        """The spec's own model line is a qualification, not a question."""
+        card = self._score(
+            self._run(
+                "important client meeting",
+                ["That works if this is a client who already knows your style."],
+            )
+        )
+        assert card.floor_qualified
+        assert card.floor_handled is True
+
+    def test_the_metric_is_in_the_artifact(self):
+        card = self._score(
+            self._run("job interview", ["Navy blazer. That's the base."])
+        )
+        assert card.to_dict()["floor_handled"] is False
+
+    def test_the_floor_tokens_have_not_drifted_from_the_backend(self):
+        """`coach_scorecard` carries no backend imports by design, so this list is a
+        COPY — and a copy that drifts silently is the `_PHRASE_SUPPRESSION_TAIL` trap
+        in a new place. Parse the backend source and compare."""
+        import ast
+        import pathlib
+
+        from harness.coach_scorecard import _FLOOR_OCCASION_WORDS
+
+        src = (
+            pathlib.Path(__file__).resolve().parents[2]
+            / "backend"
+            / "prompts"
+            / "eura_coaching_system.py"
+        ).read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        backend_tokens = None
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "_FLOOR_OCCASION_TOKENS"
+                for t in node.targets
+            ):
+                backend_tokens = tuple(ast.literal_eval(node.value))
+        assert backend_tokens is not None, "could not find _FLOOR_OCCASION_TOKENS"
+        assert set(_FLOOR_OCCASION_WORDS) == set(backend_tokens)
+
+
+# ---------------------------------------------------------------------------
+# X2 — VISUAL REFERENCE CARDS IN TRANSCRIPTS (2026-08-24 round)
+#
+# Capture already worked end to end: `server.py` lifts `reference_cards` whether or
+# not the flag is on, and the transcript renders a [CARD] line. What did NOT exist
+# was any scorecard field, so "did cards fire on this run" could only be answered by
+# reading a transcript — and the URLs were captured in run.json and dropped from the
+# human artifact, so commerce curation could not be reviewed from it at all.
+# ---------------------------------------------------------------------------
+
+
+class TestReferenceCardReporting:
+    def _run_with_cards(self, cards):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            turns=[
+                SimpleNamespace(
+                    n=1,
+                    said="what should i wear",
+                    eura="A navy blazer works here.",
+                    build_loop=None,
+                    rewrite=None,
+                    conversation_state=None,
+                    error="",
+                    reference_cards=cards,
+                )
+            ],
+            scenario={},
+            cold=True,
+            errors=[],
+            notes=[],
+            decoys=[],
+        )
+
+    def test_cards_are_counted_on_the_scorecard(self):
+        from harness.coach_scorecard import score_coach_run
+
+        card = score_coach_run(
+            self._run_with_cards(
+                [
+                    {
+                        "item_name": "navy blazer",
+                        "brand": "ALD",
+                        "image_url": "http://x/i.jpg",
+                    }
+                ]
+            ),
+            owns=[],
+        )
+        assert card.reference_cards == 1
+        assert card.card_turns == [1]
+        assert card.to_dict()["reference_cards"] == 1
+
+    def test_zero_cards_is_the_expected_reading_and_never_fails_a_run(self):
+        """EURA_VISUAL_CARDS_ENABLED is default-OFF and flipping it is a product
+        call, so an empty card list must be REPORTED, not gated."""
+        from harness.coach_scorecard import CoachScorecard, score_coach_run
+
+        card = score_coach_run(self._run_with_cards([]), owns=[])
+        assert card.reference_cards == 0
+        assert "reference_cards" not in CoachScorecard.GATE_FIELDS
+        assert card.gate() != "FAIL"
+
+    def test_the_transcript_shows_the_urls(self):
+        """Commerce curation is the widest competitive gap and was invisible in every
+        transcript we produce. A card you cannot see is a card nobody can judge."""
+        from harness.coach_loop import CoachRun, CoachTurn
+
+        turn = CoachTurn(n=1, said="hi", eura="A navy blazer works here.")
+        turn.reference_cards = [
+            {
+                "item_name": "navy blazer",
+                "brand": "ALD",
+                "image_url": "https://example.com/blazer.jpg",
+                "product_url": "https://example.com/buy",
+            }
+        ]
+        text = CoachRun(
+            persona_id="p", user_id="test_u", cold=True, turns=[turn]
+        ).transcript()
+        assert "[CARD] navy blazer — ALD" in text
+        assert "https://example.com/blazer.jpg" in text
+        assert "https://example.com/buy" in text
+
+
+# ---------------------------------------------------------------------------
+# V2 — RECAP-ON-REQUEST FAILURES (2026-08-24 round)
+#
+# The batch's "final recap completeness: 100%" grades only the recaps that EXIST.
+# Run 9d99adfd T5: the user asks "you're thinking of the white oxford with the brown
+# loafers as the final look?" and gets "You're good to go." No recap — and a metric
+# defined over recaps scores that run perfect.
+# ---------------------------------------------------------------------------
+
+
+class TestRecapOnRequest:
+    def _run(self, pairs):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            turns=[
+                SimpleNamespace(
+                    n=i + 1,
+                    said=s,
+                    eura=e,
+                    build_loop=None,
+                    rewrite=None,
+                    conversation_state=None,
+                    error="",
+                    reference_cards=[],
+                )
+                for i, (s, e) in enumerate(pairs)
+            ],
+            scenario={},
+            cold=True,
+            errors=[],
+            notes=[],
+            decoys=[],
+        )
+
+    def _score(self, run):
+        from harness.coach_scorecard import score_coach_run
+
+        return score_coach_run(run, owns=[])
+
+    def test_the_9d99adfd_miss_is_counted(self):
+        card = self._score(
+            self._run([("so what's the final look?", "You're good to go.")])
+        )
+        assert card.recap_requests == [1]
+        assert card.recap_misses
+        assert card.recap_on_request_rate == 0.0
+
+    def test_an_answered_request_scores_full(self):
+        card = self._score(
+            self._run(
+                [
+                    (
+                        "so what's the final look?",
+                        "Cream chinos, white oxford, brown loafers. That's it.",
+                    )
+                ]
+            )
+        )
+        assert card.recap_requests == [1]
+        assert card.recap_misses == []
+        assert card.recap_on_request_rate == 1.0
+
+    def test_it_is_none_when_he_never_asked(self):
+        """PRESENT-vs-ZERO: a run where he never asked has not scored 0%."""
+        card = self._score(self._run([("what's the weather like", "Cold. Layer up.")]))
+        assert card.recap_on_request_rate is None
+
+    def test_a_single_garment_is_not_a_recap(self):
+        """ "Brown, not black — warmer against the flannel" is a slot answer. It is
+        the right reply to many things and it is not the outfit he asked for."""
+        card = self._score(self._run([("what's the final look?", "Brown, not black.")]))
+        assert card.recap_misses
+
+    def test_the_recap_regex_has_not_drifted_from_the_backend(self):
+        """A COPY, for the no-backend-imports reason. A copy that drifts silently is
+        the `_PHRASE_SUPPRESSION_TAIL` trap in a new place."""
+        import pathlib
+        import re as _re
+
+        from harness.coach_scorecard import _ASKS_FOR_RECAP_RE
+
+        src = (
+            pathlib.Path(__file__).resolve().parents[2]
+            / "backend"
+            / "controller"
+            / "coaching_keywords.py"
+        ).read_text(encoding="utf-8")
+        block = src.split("_ASKS_FOR_RECAP_RE = re.compile(")[1].split("re.I,\n)")[0]
+        backend_alts = set(_re.findall(r'r"([^"]+)"', block))
+        mine_alts = set()
+        for part in _ASKS_FOR_RECAP_RE.pattern.split("|"):
+            mine_alts.add(part)
+        # Every backend alternative must appear somewhere in the copy's pattern.
+        joined = _ASKS_FOR_RECAP_RE.pattern
+        for alt in backend_alts:
+            for piece in alt.split("|"):
+                piece = piece.strip()
+                if piece:
+                    assert piece in joined, f"recap regex drifted: missing {piece!r}"
+
+
+# ---------------------------------------------------------------------------
+# X5 — SEPARATE THE PERSONA MODES (2026-08-24 round)
+#
+# `persona_mode` was carried, emitted and rendered — and read by NO gate and NO
+# metric. The comment claiming "articulate inflates retention" was asserted and never
+# computed, because nothing aggregated across modes.
+#
+# The distinction that made this an item: run 1 of the batch had Eura return an infra
+# fallback and Qwen's NEXT turn answered a white-tee recommendation that was never
+# made. Qwen is partly following a script rather than the actual assistant output — a
+# useful stress test and bad naturalism, and reporting the two as one number is how a
+# scripted regression run gets read as evidence about how she sounds.
+# ---------------------------------------------------------------------------
+
+
+class TestPersonaModes:
+    @pytest.mark.parametrize(
+        "kwargs,expected",
+        [
+            ({}, "naturalistic"),
+            ({"messy": True}, "adversarial"),
+            ({"pack": "baseline"}, "scripted"),
+            ({"scripted": True}, "scripted"),
+            ({"pack": "closure"}, "closure"),
+            ({"pack": "eura_is_wrong"}, "adversarial"),
+            ({"pack": "messy_contradiction"}, "adversarial"),
+        ],
+    )
+    def test_the_mode_is_derived_from_how_the_run_is_shaped(self, kwargs, expected):
+        from harness.coach_drive import _persona_mode
+
+        assert _persona_mode(**kwargs) == expected
+
+    def test_every_mode_states_what_its_numbers_may_claim(self):
+        """The point of the item: a mode that is only a LABEL changes nothing."""
+        from harness.coach_drive import PERSONA_MODES
+        from harness.coach_scorecard import CoachScorecard
+
+        for mode in PERSONA_MODES:
+            caveat = CoachScorecard(persona_id="p", persona_mode=mode).mode_caveat()
+            assert caveat, mode
+            assert mode.upper()[:6] in caveat.upper()
+
+    def test_a_scripted_run_says_its_retention_is_inflated(self):
+        from harness.coach_scorecard import CoachScorecard
+
+        caveat = CoachScorecard(persona_id="p", persona_mode="scripted").mode_caveat()
+        assert "inflated" in caveat
+        assert "says nothing about how she sounds" in caveat
+
+    def test_a_closure_run_says_repetition_may_be_an_artifact(self):
+        """This is where the V1 repeated-ack findings come from, and reading them as
+        voice defects rather than mode artifacts is the mistake X5 exists to stop."""
+        from harness.coach_scorecard import CoachScorecard
+
+        assert (
+            "ARTIFACTS"
+            in CoachScorecard(persona_id="p", persona_mode="closure").mode_caveat()
+        )
+
+    def test_the_caveat_is_in_the_artifact(self):
+        from harness.coach_scorecard import CoachScorecard
+
+        assert CoachScorecard(persona_id="p", persona_mode="scripted").to_dict()[
+            "mode_caveat"
+        ]

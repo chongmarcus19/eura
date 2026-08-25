@@ -40,19 +40,30 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 from controller.item_state import (
+    _MODIFIERS,
     ACCEPTED,
     NOT_OWNED,
     OWNED,
+    RAISED_BY_CLOSET,
     REJECTED,
     SCOPE_DURABLE,
     SCOPE_OCCASION,
     UNCONSIDERED,
     UNKNOWN,
     ItemState,
+    _merge_target,
     _phrase_key,
+    _promote_key,
     extract_item_phrases,
+)
+from controller.item_state import (
+    divested_here as _divested_here,
+)
+from controller.item_state import (
+    is_divestment as _is_divestment,
 )
 
 logger = logging.getLogger(__name__)
@@ -78,6 +89,7 @@ RULES
 - A question is not a verdict. "what about the boots?" is unconsidered.
 - Owning something and declining it are INDEPENDENT. "I've got black Chelseas but I don't want them tonight" is owned + rejected + occasion.
 - A negation binds to every item in its own clause. "no chain, no watch" is two rejections.
+- GIVING SOMETHING AWAY IS NOT REJECTING IT. "I gave the grey trousers away", "I sold the loafers", "I got rid of it" -> ownership not_owned, stance unconsidered. Rejecting is about THIS occasion; not owning is permanent.
 - Idioms are not garments: "playing dress up", "dress code", "suits you", "over top", "in the bag".
 - If the message names no garment, return {"items":[]}."""
 
@@ -91,6 +103,13 @@ LAST_EXTRACTION: dict = {
     "kept": 0,
     "dropped_ungrounded": 0,
     "dropped_names": [],
+    # X6 — NEVER ONE AGGREGATE. See `_split_drops`: `descriptor` is a confidently
+    # correct drop, `unknown_noun` is a suspected garment the vocabulary is missing
+    # and needs a human. `malformed` counts rows the schema guard discarded, which
+    # used to vanish silently.
+    "dropped_descriptor": [],
+    "dropped_unknown_noun": [],
+    "dropped_malformed": 0,
     "fell_back": False,
     "error": None,
 }
@@ -108,6 +127,9 @@ def _reset() -> None:
         kept=0,
         dropped_ungrounded=0,
         dropped_names=[],
+        dropped_descriptor=[],
+        dropped_unknown_noun=[],
+        dropped_malformed=0,
         fell_back=False,
         error=None,
     )
@@ -137,13 +159,22 @@ def validate(rows, *, turn: int, occasion: str | None) -> list[ItemState]:
     """
     out: list[ItemState] = []
     dropped: list[str] = []
+    malformed = 0
     if not isinstance(rows, list):
+        # X6 — COUNT IT. This used to return before touching the counters, so a
+        # wholly unparseable answer left them at their `_reset` zeros and read
+        # exactly like a turn that named no garment.
+        LAST_EXTRACTION["dropped_malformed"] = 1
         return out
     for row in rows:
+        # X6 — the two silent drops. Neither was counted, so a model returning six
+        # blank-named rows reported `kept 0, dropped 0` and looked like a quiet turn.
         if not isinstance(row, dict):
+            malformed += 1
             continue
         name = str(row.get("name") or "").strip()
         if not name:
+            malformed += 1
             continue
         if not _grounded(name):
             dropped.append(name)
@@ -156,7 +187,7 @@ def validate(rows, *, turn: int, occasion: str | None) -> list[ItemState]:
         stance = stance if stance in _STANCE else UNCONSIDERED
         ownership = row.get("ownership")
         ownership = ownership if ownership in _OWNERSHIP else UNKNOWN
-        scope = _SCOPE.get(str(row.get("scope") or "none"), None) if stance == REJECTED else None
+        scope = _SCOPE.get(str(row.get("scope") or "none")) if stance == REJECTED else None
         out.append(
             ItemState(
                 name=name.lower(),
@@ -171,10 +202,48 @@ def validate(rows, *, turn: int, occasion: str | None) -> list[ItemState]:
                 evidence=str(row.get("referent") or "")[:160],
             )
         )
+    descriptor, unknown = _split_drops(dropped)
     LAST_EXTRACTION["dropped_ungrounded"] = len(dropped)
     LAST_EXTRACTION["dropped_names"] = dropped[:6]
+    LAST_EXTRACTION["dropped_descriptor"] = descriptor
+    LAST_EXTRACTION["dropped_unknown_noun"] = unknown
+    LAST_EXTRACTION["dropped_malformed"] = malformed
     LAST_EXTRACTION["kept"] = len(out)
     return out
+
+
+def _split_drops(dropped: list[str]) -> tuple[list[str], list[str]]:
+    """Guard drops split into CORRECT and SUSPECTED-INCORRECT. Never one aggregate.
+
+    X6, and the reason it is an item. The 2026-08-24 report stated "all 7 drops were
+    correct rejections of non-garment strings" while the same report listed `derbies`
+    and `button-up` among them. Both are garments. One aggregate scored a guard that
+    was eating real user-named items as clean, and an incorrect drop is the same class
+    of loss as an uptake miss — the user named a thing and the state forgot it.
+
+    THE SPLIT IS A SIGNAL, NOT A VERDICT, and it is labelled that way on purpose. The
+    guard cannot know what it does not have a word for. What it can tell:
+
+      descriptor    every token is a known modifier — colour, material, cut. "dark
+                    blue" from "they're dark blue" is a colour, not a garment, and
+                    dropping it is right.
+      unknown_noun  something in the name is a noun this vocabulary has never seen.
+                    That is either a garment we are missing or a genuine non-garment,
+                    and the difference needs a human. Reported so it can be read.
+    """
+    descriptor: list[str] = []
+    unknown: list[str] = []
+    for name in dropped:
+        tokens = [t for t in re.findall(r"[a-z][a-z'\-]*", name.lower()) if t not in _DROP_STOPWORDS]
+        if tokens and all(t in _MODIFIERS for t in tokens):
+            descriptor.append(name)
+        else:
+            unknown.append(name)
+    return descriptor[:6], unknown[:6]
+
+
+#: Articles and fillers that carry no information either way when classifying a drop.
+_DROP_STOPWORDS = frozenset({"a", "an", "the", "my", "some", "of", "pair", "and", "or", "that", "this"})
 
 
 async def extract_items(user_text: str, *, turn: int, occasion: str | None = None) -> list[ItemState] | None:
@@ -226,7 +295,13 @@ async def extract_items(user_text: str, *, turn: int, occasion: str | None = Non
         return None
 
 
-def merge(states: dict[str, ItemState], rows: list[ItemState], *, turn: int) -> list[str]:
+def merge(
+    states: dict[str, ItemState],
+    rows: list[ItemState],
+    *,
+    turn: int,
+    utterance: str = "",
+) -> list[str]:
     """Fold extracted rows into the session's item state. Returns the keys touched.
 
     The merge is deliberately conservative in one direction: an extraction never
@@ -235,24 +310,91 @@ def merge(states: dict[str, ItemState], rows: list[ItemState], *, turn: int) -> 
     turns ago must not un-reject it. Ownership and a real stance DO overwrite — a
     later statement about the same garment is a correction, which is the case the
     `correction` pack exists for.
+
+    T1 — THIS PATH CANONICALISES THE SAME WAY THE DETERMINISTIC ONE DOES. It used to
+    key strictly on `row.key`, bypassing `_merge_target` entirely, so the LLM path
+    produced duplicate rows ("the blazer" beside "navy blazer") that the deterministic
+    path would have folded. That was the second, independent mechanism behind the
+    ownership inversion: fixing the key format alone would have left it standing.
     """
     touched: list[str] = []
     for row in rows or []:
-        existing = states.get(row.key)
+        existing = states.get(row.key) or _merge_target(states, row.key)
         if existing is None:
             states[row.key] = row
             touched.append(row.key)
             continue
+        # P1-1 (CD live pass 1) — DIVESTMENT IS OWNERSHIP, NOT STANCE. The model
+        # read "i gave the grey trousers away when i moved" as a REJECTION, which is
+        # occasion-scoped and expires; not-owning is permanent. The row stayed
+        # `owned`, so the piece merely dropped out of this occasion's summary and
+        # stayed eligible for the next session — and T1's invariant could not see it,
+        # because `needs_purchase` was False. A third ownership-truth path.
+        # THE UTTERANCE, NOT THE MODEL'S `referent` FIELD (CD divestment probe,
+        # finding 1). `row.evidence` carries `referent` — "what a pronoun resolved
+        # to" — which is empty on a directly-named garment. So "i donated the chore
+        # coat to goodwill" reached here with nothing to match, and worse: the T1
+        # provenance guard below then BLOCKED the model's own not_owned, because that
+        # guard also reads `evidence`. My own protection for the seeded closet was
+        # what stopped a legitimate divestment landing.
+        #
+        # The user's words are the evidence. They always were.
+        # CLAUSE-SCOPED, NOT SENTENCE-SCOPED (CD final probe). This asked
+        # `is_divestment(utterance)` — the whole sentence — so a divestment cue
+        # anywhere in the turn flipped EVERY garment the turn named. "i donated the
+        # desert boots, but i am definitely keeping the chore coat" recorded the
+        # chore coat as not_owned, and durable archiving would then have deleted it
+        # permanently on the strength of the clause where he said he was keeping it.
+        if _divested_here(utterance, row.name) or _is_divestment(row.evidence or ""):
+            existing.ownership = NOT_OWNED
+            existing.stance = UNCONSIDERED
+            existing.rejection_scope = None
+            existing.last_turn = turn
+            touched.append(existing.key)
+            continue
         if row.ownership != UNKNOWN:
-            existing.ownership = row.ownership
+            _apply_ownership(existing, row, utterance)
         if row.stance != UNCONSIDERED:
             existing.stance = row.stance
             existing.rejection_scope = row.rejection_scope
         if len(row.name) > len(existing.name):
             existing.name = row.name
-        existing.raised_by = "user"
+        # T1 — PROVENANCE IS NOT OVERWRITTEN BY A MERE MENTION. This line used to be
+        # an unconditional `existing.raised_by = "user"`, which erased
+        # RAISED_BY_CLOSET on any seeded row the user happened to name. That flag is
+        # what `purchase_claims_for_owned` reads to decide whether an `owned` is
+        # authoritative, and what the confidence tiers read to decide whether to
+        # hedge — so a passing mention silently downgraded the closet's own
+        # knowledge of itself.
+        if existing.raised_by != RAISED_BY_CLOSET:
+            existing.raised_by = "user"
         existing.last_turn = turn
         if row.evidence:
             existing.evidence = row.evidence
-        touched.append(row.key)
+        _promote_key(states, existing, row.key)
+        touched.append(existing.key)
     return touched
+
+
+def _apply_ownership(existing: ItemState, row: ItemState, utterance: str = "") -> None:
+    """Land an extracted ownership on `existing`, guarding the closet's own rows.
+
+    "I got rid of it" is a correction and has to land — that is why ownership
+    overwrites at all. But the seeded closet is ground truth about what hangs in his
+    wardrobe, and the model reading one utterance is not. A model `not_owned` against
+    a CLOSET-seeded `owned` needs explicit divestment evidence; a bare mention does
+    not qualify.
+
+    The live shape of the defect: he says "i don't have a white oxford" while the
+    closet holds "white oxford shirt". Once T1 made those one row, an unguarded
+    overwrite would flip a garment he owns to `not_owned` with `needs_purchase` true
+    — the recap renders off that field, so she offers to buy him his own shirt.
+    """
+    if (
+        row.ownership == NOT_OWNED
+        and existing.ownership == OWNED
+        and existing.raised_by == RAISED_BY_CLOSET
+        and not (_divested_here(utterance, row.name) or _is_divestment(row.evidence or ""))
+    ):
+        return
+    existing.ownership = row.ownership

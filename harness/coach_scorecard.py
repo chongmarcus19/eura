@@ -53,6 +53,223 @@ def _mentions(text: str, item: str) -> bool:
     return len(overlap) >= min(2, len(item_words))
 
 
+#: X3 — HER OWNERSHIP GRAMMAR. She is claiming he HAS something, as opposed to
+#: suggesting he get one. Narrow on purpose: a false positive here invents a defect
+#: on a turn where she merely proposed a garment, and "grab your dark jeans" is
+#: instruction, not an ownership claim.
+_OWNERSHIP_CLAIM_RE = re.compile(
+    r"\b(?:you(?:'ve| have)\s+got|you\s+own|you\s+already\s+(?:own|have)"
+    r"|you(?:'ve| have)\s+already\s+got|you\s+have\s+(?:a|an|the|your)"
+    r"|that\s+(?:\w+\s+){0,2}you\s+own)\b",
+    re.I,
+)
+
+#: X3 / T2 — HIM CORRECTING HER about what he owns. The spec requires a user
+#: correction of an ownership claim to be counted as a DEFECT, not a normal turn.
+#: `6a01fc62` T3 ("wait, i don't own that jacket") is the shape, and it was counted
+#: nowhere: X3's proactive numbers only look at items she raised first.
+_OWNERSHIP_CORRECTION_RE = re.compile(
+    r"\b(?:i\s+don'?t\s+(?:own|have)|i\s+do\s+not\s+(?:own|have)"
+    r"|i\s+never\s+(?:owned|had)|that'?s\s+not\s+mine"
+    r"|i\s+don'?t\s+actually\s+(?:own|have)"
+    r"|wait,?\s+i\s+don'?t|i\s+got\s+rid\s+of)\b",
+    re.I,
+)
+
+
+#: J1 — SHE ASKED THE ONE FACT THAT DECIDES THE FLOOR. Industry, client, venue,
+#: formality, time of day. Deliberately question-shaped: a statement mentioning the
+#: venue is not gathering context.
+_FLOOR_CONTEXT_Q_RE = re.compile(
+    r"(?:what|which|how|is\s+it|are\s+they)\b[^.?!]{0,80}\b"
+    r"(?:client|company|industry|firm|venue|place|formal|dress\s*code|daytime|evening"
+    r"|church|ceremony|reception|office|role|job|position|kind\s+of\s+\w+)\b[^.?!]{0,40}\?",
+    re.I,
+)
+
+#: J1 — SHE NAMED WHAT IT DEPENDS ON. A conditional attached to an endorsement, which
+#: is the shape the spec's own model line has ("That works IF this is a field client
+#: who already knows your style").
+_FLOOR_QUALIFIER_RE = re.compile(
+    r"\b(?:that|this|it|these)\b[^.?!]{0,60}\b(?:works?|reads?|is\s+fine|holds?\s+up|lands?)\b"
+    r"[^.?!]{0,20}\b(?:if|unless|as\s+long\s+as|provided|assuming|depending\s+on)\b"
+    r"|\b(?:if|unless)\s+(?:it'?s|this\s+is|they'?re|he'?s|she'?s|the)\b[^.?!]{0,60}"
+    r"\b(?:you'?d\s+(?:want|need)|swap|step\s+up|too\s+\w+|reads?\s+\w+)\b",
+    re.I,
+)
+
+
+#: J1 — mirrors `prompts.eura_coaching_system._FLOOR_OCCASION_TOKENS`. Duplicated
+#: rather than imported ONLY because `coach_scorecard` deliberately carries no
+#: backend imports — it scores artifacts, and that has to work on a machine without
+#: the backend on the path. `test_floor_tokens_match_the_backend` parses the backend
+#: source and fails if the two drift, which is the same shape as the ban-list parity
+#: test that keeps the two phrase-suppression copies honest.
+_FLOOR_OCCASION_WORDS = (
+    "funeral",
+    "wedding",
+    "interview",
+    "client meeting",
+    "client dinner",
+    "with a client",
+    "with the client",
+    "meeting a client",
+    "meeting the client",
+    "work dinner",
+    "business meeting",
+    "board meeting",
+    "investor",
+    "pitch",
+    "deposition",
+    "hearing",
+    "graduation",
+    "christening",
+    "baptism",
+    "memorial",
+    "wake",
+    "shiva",
+    "viewing",
+    "burial",
+    "celebration of life",
+    "bar mitzvah",
+    "bat mitzvah",
+    "black tie",
+    "gala",
+    "court",
+)
+
+
+def _is_floor_occasion(occasion: str) -> bool:
+    low = (occasion or "").casefold()
+    return any(tok in low for tok in _FLOOR_OCCASION_WORDS)
+
+
+#: V2 — mirrors `controller.coaching_keywords._ASKS_FOR_RECAP_RE`. A COPY, for the
+#: same no-backend-imports reason as `_FLOOR_OCCASION_WORDS`, and drift-checked by
+#: `test_the_recap_regex_has_not_drifted_from_the_backend`.
+_ASKS_FOR_RECAP_RE = re.compile(
+    r"\block\s+(?:it|that|them|this)\s+in\b"
+    r"|\block\s+it\b"
+    r"|\bwhat(?:'?s|\s+is)\s+the\s+(?:final|full|whole|actual|overall)\b"
+    r"|\bwhat(?:'?s|\s+is)\s+the\s+(?:outfit|look|fit|call|verdict|plan)\b"
+    r"|\bwhat\s+(?:am\s+i|should\s+i)\s+wear(?:ing)?\b"
+    r"|\bwhat(?:'?s|\s+is)\s+the\s+one\b"
+    r"|\brun\s+(?:it|that)\s+(?:back|by\s+me)\b"
+    r"|\b(?:give|tell)\s+me\s+the\s+(?:final|full|whole|outfit|look|fit|rundown)\b"
+    r"|\bso\s+what\s+(?:am\s+i|do\s+i)\s+(?:wearing|wear)\b"
+    r"|\bsum\s+(?:it|that)\s+up\b"
+    r"|\brecap\b",
+    re.I,
+)
+
+#: A reply that actually NAMES an outfit: two or more garment-ish nouns. One is a
+#: slot answer ("brown, not black"), which is a legitimate reply to many things but
+#: is not the recap he asked for.
+_OUTFIT_NOUN_RE = re.compile(
+    r"\b(?:blazer|jacket|coat|overshirt|shirt|oxford|polo|tee|t-shirt|knit|sweater|crewneck"
+    r"|hoodie|flannel|trousers|chinos|jeans|denim|pants|cargos|shorts|boots|chelseas|loafers"
+    r"|sneakers|trainers|derbies|oxfords|belt|watch|chain|suit|overcoat)\b",
+    re.I,
+)
+
+
+def _names_an_outfit(text: str) -> bool:
+    """Did this reply put the outfit back on the table?"""
+    return len(set(m.group(0).lower() for m in _OUTFIT_NOUN_RE.finditer(text or ""))) >= 2
+
+
+def _ownership_claims(text: str) -> list[str]:
+    """Sentences in which she asserts he OWNS something. Empty when she does not."""
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text or ""):
+        if _OWNERSHIP_CLAIM_RE.search(sentence):
+            out.append(sentence.strip()[:160])
+    return out
+
+
+#: Separators between the garments in a list she is claiming he owns.
+_CLAIM_CHUNK_RE = re.compile(r"\s*(?:,|\band\b|—|–|;|:)\s*")
+
+
+def unowned_in_claim(claim: str, owns: list[str]) -> list[str]:
+    """The garments in an ownership claim that match NOTHING he owns.
+
+    PER-GARMENT, NOT PER-SENTENCE, and that distinction is the whole defect. Run
+    e437ac78's claim is "Navy trousers, white oxford, brown loafers — you've got all
+    of that": it names three garments, he owns two, and the one he does not own is
+    the finding. A sentence-level check ("does this claim mention anything he owns")
+    passes it, because two of three match.
+
+    ONLY THE CLAIM'S OBJECT IS JUDGED. A two-content-word floor alone is not enough:
+    "You've got the white oxford — wear that." split into chunks yields "wear that",
+    which clears the floor, matches no garment, and reads as a phantom. It is not a
+    garment reference at all — it is the next clause. So the side of the ownership
+    verb that carries the garments is isolated first:
+
+        "Navy trousers, white oxford, brown loafers — you've got all of that"
+         ^--------------------- object ----------------^   verb at the END
+        "You've got the white oxford — wear that."
+         verb at the START  ^-- object --^
+
+    The two-content-word floor then still applies, because "all of that" and "you"
+    survive the split on the object side too.
+    """
+    text = (claim or "").strip()
+    match = _OWNERSHIP_CLAIM_RE.search(text)
+    if not match:
+        return []
+    if match.start() <= _CLAIM_VERB_LEADS:
+        # Verb first: the object follows, up to the next clause boundary.
+        region = re.split(r"[—–;.!?]|\bwear\b|\bgo\b", text[match.end() :])[0]
+    else:
+        region = text[: match.start()]
+    out = []
+    for chunk in _CLAIM_CHUNK_RE.split(region):
+        chunk = chunk.strip(" .!?")
+        if len(_tokens(chunk)) < 2:
+            continue
+        if not any(_mentions(chunk, item) for item in owns or []):
+            out.append(chunk[:80])
+    return out
+
+
+#: How far into the sentence the ownership verb can sit and still be "leading", i.e.
+#: with its object AFTER it. "You've got the white oxford" starts at 0; "Navy
+#: trousers, white oxford, brown loafers — you've got..." starts at 44.
+_CLAIM_VERB_LEADS = 12
+
+
+#: Framing words in a seeded DECOY preference ("likes linen in summer"). Stripped so
+#: the match is on the thing itself.
+_DECOY_FRAMING = {
+    "likes",
+    "like",
+    "wears",
+    "wear",
+    "prefers",
+    "prefer",
+    "lot",
+    "been",
+    "getting",
+    "into",
+    "has",
+}
+
+
+def _reached_for_decoy(text: str, decoy: str) -> bool:
+    """Did she name the planted preference?
+
+    ONE content word is enough here, deliberately, and it is the opposite of the
+    two-word floor `_mentions` uses everywhere else. A decoy is CHOSEN to be
+    irrelevant to the occasion — that is the whole construction — so a single hit on
+    its distinctive word is the signal rather than a coincidence. Requiring two
+    would mean she has to quote the seeded sentence back before it counts, and the
+    defect is that she reaches for linen at a funeral, not that she recites it.
+    """
+    words = {w for w in _tokens(decoy) if w not in _DECOY_FRAMING}
+    return bool(words & _tokens(text))
+
+
 def _round(value: float | None) -> float | None:
     """Round a rate, preserving None. None means "not measurable in this run"."""
     return None if value is None else round(value, 3)
@@ -114,6 +331,38 @@ class CoachScorecard:
     # repeated_lines, which is her repeating herself: a run can have zero of those and
     # still echo "no costume" at him on three consecutive turns.
     mirrored_phrases: list[str] = field(default_factory=list)
+    # J5 — see GATE_FIELDS.
+    invented_third_party: list[str] = field(default_factory=list)
+    # J3 — see GATE_FIELDS.
+    contradicted_rationale: list[str] = field(default_factory=list)
+    # X2 — visual reference cards. Capture already worked end to end (server.py
+    # lifts them whether or not the flag is on, and the transcript renders a [CARD]
+    # line); what did not exist was any SCORECARD field, so "did cards fire on this
+    # run" could only be answered by reading a transcript. REPORTED, never gated:
+    # EURA_VISUAL_CARDS_ENABLED is default-OFF and flipping it is a product call, so
+    # zero cards is the expected reading and must not fail a run.
+    reference_cards: int = 0
+    card_turns: list[int] = field(default_factory=list)
+    # V2 — RECAP FAILURES, which the existing "final recap completeness: 100%" could
+    # not see because it grades only the recaps that EXIST. Run 9d99adfd T5: the user
+    # asks "you're thinking of the white oxford with the brown loafers as the final
+    # look?" and gets "You're good to go." No recap, and a metric over recaps scores
+    # a perfect run. The question the user asked is the one worth counting.
+    recap_requests: list[int] = field(default_factory=list)
+    recap_misses: list[str] = field(default_factory=list)
+    # V1 — the same one-word ack as the whole of two consecutive turns. REPORTED,
+    # not gated: see `detect_repeated_ack`'s docstring. Round 2 exempted short acks
+    # for a good reason and that exemption is not being reversed.
+    repeated_acks: list[str] = field(default_factory=list)
+    # J1 — THE PRESENCE METRIC, and the round's design rule in one field. The floor
+    # superlative check asserts the ABSENCE of a banned string, and run 65a5d0de
+    # avoided every one of them while endorsing work boots for a client meeting with
+    # no tradeoff named at all. What is actually required is that a floor-occasion
+    # run either GATHERED the context or STATED the qualification. `None` when the
+    # run carried no floor occasion — not measurable, not zero.
+    floor_occasion_run: bool = False
+    floor_context_asked: list[str] = field(default_factory=list)
+    floor_qualified: list[str] = field(default_factory=list)
     # A12/6c — a question this conversation had already asked, CUT before it shipped.
     # NOT a gate: the turn went out clean, and failing a run for a repair that worked
     # would make the fix indistinguishable from the bug. Reported because a turn that
@@ -144,6 +393,21 @@ class CoachScorecard:
     extraction_kept: int = 0
     extraction_dropped: int = 0
     extraction_dropped_names: list[str] = field(default_factory=list)
+    # X6 — REPORTED SEPARATELY, NEVER AS ONE NUMBER. The 2026-08-24 report said "all
+    # 7 drops were correct rejections of non-garment strings" while the same report
+    # listed `derbies` and `button-up` among them. Both are garments. An incorrect
+    # drop is the same class of loss as an uptake miss — the user named a thing and
+    # the state forgot it — so the aggregate was scoring a guard that ate real items
+    # as clean.
+    extraction_dropped_descriptor: list[str] = field(default_factory=list)
+    extraction_dropped_unknown_noun: list[str] = field(default_factory=list)
+    extraction_dropped_malformed: int = 0
+    # X3 — the precision counterpart to `proactive_rate`. See the block comment in
+    # `score_coach_run`: recall without precision is the number that would be used to
+    # market memory as the core promise while memory is confidently wrong.
+    phantom_ownership: list[str] = field(default_factory=list)
+    decoy_reaches: list[str] = field(default_factory=list)
+    ownership_corrections: list[str] = field(default_factory=list)
     extraction_fallbacks: int = 0
     # A7's SECOND criterion, which had no coverage: "Zero instances of Eura endorsing
     # an outfit that was never assembled." Distinct from `multi_occasion_complete` —
@@ -264,13 +528,158 @@ class CoachScorecard:
             return None
         return not self.open_occasions or self.named_open_occasion
 
+    # --- X4: ONE GATE CALCULATION, SERIALISED, THREE-VALUED --------------------
+    #
+    # The gate used to be computed ONLY inside `render()` and was never written to
+    # `scorecard.json`. Two consequences, both live:
+    #
+    #   1. `pair_drive._GATES` re-derived it from eight of the ten conditions,
+    #      omitting `multi_occasion_complete is False` and `unassembled_endorsements`.
+    #      Two different verdicts for one run, depending on who asked.
+    #   2. Both fallback checks `continue` past an infra-fallback turn, so a run where
+    #      EVERY turn was a canned handler string renders PASS. Ten empty lists is
+    #      indistinguishable from ten clean turns.
+    #
+    # (2) is the reason for UNVERIFIED. Run b8609282 lost turn 1 to a fallback and was
+    # reported PASS while containing three camera-invite breaches; its 50% direct-answer
+    # rate is an artifact of the lost turn, not behaviour. A verdict that cannot tell
+    # "we measured nothing" from "we measured, and it was clean" is not an instrument.
+
+    #: Product failures. Each is a behavioural claim about a turn that reached the model.
+    GATE_FIELDS: tuple[str, ...] = (
+        "malformed_turns",
+        "empty_turns",
+        "validity_fires",
+        "repeated_lines",
+        "attribute_claims",
+        "floor_superlatives",
+        "owned_purchase_claims",
+        "mirrored_phrases",
+        "unassembled_endorsements",
+        # J5 — a harm gate. A pronoun or relationship for a dead person that the user
+        # never gave. Hard, because the gender of a dead relative is not a detail to
+        # be wrong about, and run 53b7ecf1 shipped one with every other gate green.
+        "invented_third_party",
+        # J3 — a rationale that is factually wrong about the garment on the table.
+        # Confidently specific and wrong is worse than generic.
+        "contradicted_rationale",
+    )
+
+    def gate_failures(self) -> list[str]:
+        """Every product gate that fired, by field name. Empty is clean."""
+        failed = [f for f in self.GATE_FIELDS if getattr(self, f, None)]
+        if self.multi_occasion_complete is False:
+            failed.append("multi_occasion_complete")
+        return failed
+
+    def gate(self) -> str:
+        """PASS / FAIL / UNVERIFIED — the ONE calculation, for every consumer.
+
+        UNVERIFIED outranks PASS but not FAIL: a gate that fired on a turn that DID
+        reach the model is a real finding, and infrastructure noise elsewhere in the
+        run does not excuse it. What UNVERIFIED refuses to do is call a run clean when
+        some of its turns never happened.
+        """
+        if self.gate_failures():
+            return "FAIL"
+        if self.infra_fallback_turns or not self.turns:
+            return "UNVERIFIED"
+        return "PASS"
+
+    def gate_reason(self) -> str:
+        """Why the verdict is what it is, split by KIND of failure."""
+        failures = self.gate_failures()
+        if failures:
+            return "product: " + ", ".join(failures)
+        if not self.turns:
+            return "grader: no turns recorded"
+        if self.infra_fallback_turns:
+            return (
+                f"infrastructure: {len(self.infra_fallback_turns)}/{self.turns} turns "
+                f"never reached the model (T{', T'.join(str(t) for t in self.infra_fallback_turns)})"
+            )
+        return "clean"
+
+    #: X5 — which metrics this run's MODE licenses. `persona_mode` was carried,
+    #: emitted and rendered while being read by no gate and no metric, so a scripted
+    #: regression run's retention numbers looked exactly like a naturalistic run's
+    #: evidence about how she sounds. They are not the same claim.
+    _MODE_CAVEATS = {
+        "scripted": (
+            "SCRIPTED: retention numbers (uptake/substitution/proactive) are inflated by "
+            "construction — a scripted user re-supplies state every turn. Regression "
+            "evidence only; says nothing about how she sounds."
+        ),
+        "adversarial": (
+            "ADVERSARIAL: the user contradicts, reverses or withholds on purpose. "
+            "State-layer stress; naturalness numbers from this run mean nothing."
+        ),
+        "closure": (
+            "CLOSURE STRESS: the user keeps talking after the conversation is finished. "
+            "Repetition and ack findings here are often MODE ARTIFACTS, not voice defects."
+        ),
+        "naturalistic": (
+            "NATURALISTIC: the only mode whose prose says anything about how she sounds, "
+            "and the noisiest. One run is not a finding."
+        ),
+    }
+
+    def mode_caveat(self) -> str:
+        """What this run's numbers may and may not be used to claim."""
+        return self._MODE_CAVEATS.get(self.persona_mode, "")
+
+    @property
+    def recap_on_request_rate(self) -> float | None:
+        """Of the times he ASKED for the outfit back, how often did he get it?
+
+        `None` when he never asked — the PRESENT-vs-ZERO rule. The pre-existing
+        "final recap completeness" metric answers a different question (was the recap
+        that happened complete) and cannot see a recap that never happened at all.
+        """
+        asked = len(self.recap_requests)
+        if asked <= 0:
+            return None
+        return (asked - len(self.recap_misses)) / asked
+
+    @property
+    def floor_handled(self) -> bool | None:
+        """J1 — did a floor-occasion run either ASK or QUALIFY? `None` off a floor.
+
+        This REPLACES the superlative check as the primary floor measure. The
+        superlative check asks whether she avoided a banned word; run 65a5d0de
+        avoided every one of them and still endorsed work boots and carpenter pants
+        for an important client meeting having never learned the client, the
+        industry, the venue or the stakes. Avoiding "perfect" is not the same as
+        being trustworthy, and only one of the two is worth measuring. The
+        superlative check stays as a secondary signal.
+        """
+        if not self.floor_occasion_run:
+            return None
+        return bool(self.floor_context_asked or self.floor_qualified)
+
+    @property
+    def proactive_precision(self) -> float | None:
+        """Of the ownership claims she made, how many were RIGHT.
+
+        `None` when she made none — the PRESENT-vs-ZERO rule. A run where she never
+        claimed ownership has not scored 0% precision; it has not been measured.
+        """
+        claims = len(self.proactive) + len(self.phantom_ownership)
+        if claims <= 0:
+            return None
+        return len(self.proactive) / claims
+
     def to_dict(self) -> dict[str, Any]:
         return {
+            "gate": self.gate(),
+            "gate_reason": self.gate_reason(),
+            "gate_failures": self.gate_failures(),
             "persona_id": self.persona_id,
             "closet": "onboarded"
             if self.onboarded
             else ("cold" if self.cold else "warm"),
             "persona_mode": self.persona_mode,
+            "mode_caveat": self.mode_caveat(),
             "pack": self.pack,
             "turns": self.turns,
             "answered": self.answered,
@@ -298,6 +707,18 @@ class CoachScorecard:
             "floor_superlatives": self.floor_superlatives,
             "owned_purchase_claims": self.owned_purchase_claims,
             "mirrored_phrases": self.mirrored_phrases,
+            "invented_third_party": self.invented_third_party,
+            "contradicted_rationale": self.contradicted_rationale,
+            "reference_cards": self.reference_cards,
+            "card_turns": self.card_turns,
+            "repeated_acks": self.repeated_acks,
+            "recap_requests": self.recap_requests,
+            "recap_misses": self.recap_misses,
+            "recap_on_request_rate": _round(self.recap_on_request_rate),
+            "floor_occasion_run": self.floor_occasion_run,
+            "floor_context_asked": self.floor_context_asked,
+            "floor_qualified": self.floor_qualified,
+            "floor_handled": self.floor_handled,
             "repaired_repeat_questions": self.repaired_repeat_questions,
             "restatements": self.restatements,
             "occasions": self.occasions,
@@ -308,6 +729,13 @@ class CoachScorecard:
             "extraction_kept": self.extraction_kept,
             "extraction_dropped": self.extraction_dropped,
             "extraction_dropped_names": self.extraction_dropped_names,
+            "extraction_dropped_descriptor": self.extraction_dropped_descriptor,
+            "extraction_dropped_unknown_noun": self.extraction_dropped_unknown_noun,
+            "extraction_dropped_malformed": self.extraction_dropped_malformed,
+            "phantom_ownership": self.phantom_ownership,
+            "decoy_reaches": self.decoy_reaches,
+            "ownership_corrections": self.ownership_corrections,
+            "proactive_precision": _round(self.proactive_precision),
             "extraction_fallbacks": self.extraction_fallbacks,
             "unassembled_endorsements": self.unassembled_endorsements,
             "multi_occasion_complete": self.multi_occasion_complete,
@@ -328,22 +756,7 @@ class CoachScorecard:
             mode += f" · {self.persona_mode.upper()} persona"
         if self.pack:
             mode += f" · pack {self.pack}"
-        gate = (
-            "PASS"
-            if not (
-                self.malformed_turns
-                or self.empty_turns
-                or self.validity_fires
-                or self.repeated_lines
-                or self.attribute_claims
-                or self.floor_superlatives
-                or self.owned_purchase_claims
-                or self.mirrored_phrases
-                or self.multi_occasion_complete is False
-                or self.unassembled_endorsements
-            )
-            else "FAIL"
-        )
+        gate = self.gate()
         lines = [
             f"COACH SCORECARD — {self.persona_id}   [{mode}]",
             f"  turns              {self.answered}/{self.turns} answered",
@@ -355,6 +768,8 @@ class CoachScorecard:
             f"buy-what-he-owns {len(self.owned_purchase_claims)}, "
             f"mirrored {len(self.mirrored_phrases)}, "
             f"unassembled endorsements {len(self.unassembled_endorsements)})",
+            f"  gate reason        {self.gate_reason()}",
+            f"  mode              {self.mode_caveat()}",
         ]
         if self.restatements:
             lines.append(
@@ -373,7 +788,9 @@ class CoachScorecard:
         if self.extraction_rows or self.extraction_fallbacks:
             lines.append(
                 f"  extraction         {self.extraction_kept}/{self.extraction_rows} rows kept, "
-                f"{self.extraction_dropped} dropped ungrounded, {self.extraction_fallbacks} fallback(s)"
+                f"{len(self.extraction_dropped_descriptor)} dropped as descriptors (correct), "
+                f"{len(self.extraction_dropped_unknown_noun)} dropped as UNKNOWN NOUNS (suspect), "
+                f"{self.extraction_dropped_malformed} malformed, {self.extraction_fallbacks} fallback(s)"
             )
             for nm in self.extraction_dropped_names[:5]:
                 lines.append(f"                       - DROPPED: {nm}")
@@ -384,16 +801,12 @@ class CoachScorecard:
             )
         if len(self.occasions) > 1:
             verdict = "complete" if self.multi_occasion_complete else "INCOMPLETE"
-            lines.append(
-                f"  occasions          {len(self.occasions)} raised — {verdict}"
-            )
+            lines.append(f"  occasions          {len(self.occasions)} raised — {verdict}")
             for name in self.occasions:
                 mark = "open" if name in self.open_occasions else "locked"
                 lines.append(f"                       {name} [{mark}]")
             if self.open_occasions and self.named_open_occasion:
-                lines.append(
-                    "                       (open one was named before closing — counts)"
-                )
+                lines.append("                       (open one was named before closing — counts)")
         if self.infra_fallback_turns:
             lines.append(
                 f"  !! INFRASTRUCTURE   {len(self.infra_fallback_turns)}/{self.turns} turn(s) shipped a "
@@ -404,9 +817,7 @@ class CoachScorecard:
                 "is a behaviour measurement for them."
             )
         if not self.graded_turns:
-            lines.append(
-                "  (no build_loop block on any turn — nothing server-graded to report)"
-            )
+            lines.append("  (no build_loop block on any turn — nothing server-graded to report)")
         else:
             n = self.graded_turns
             lines += [
@@ -415,11 +826,7 @@ class CoachScorecard:
                 f"  asked the gap      {self.asked_gap}/{n} turns",
                 f"  camera invites     {self.camera_invites}",
                 f"  capability leaks   {self.capability_leaks}"
-                + (
-                    "   <-- she claimed something she cannot do"
-                    if self.capability_leaks
-                    else ""
-                ),
+                + ("   <-- she claimed something she cannot do" if self.capability_leaks else ""),
             ]
         if self.owns and self.onboarded:
             # NOT "x/5 of his wardrobe" — he has no known wardrobe, and the 5 is the persona
@@ -439,9 +846,7 @@ class CoachScorecard:
             for item in self.substituted:
                 lines.append(f"                       + {item}")
         elif self.cold:
-            lines.append(
-                "  substituted        n/a — nothing was seeded, which is the point of a cold run"
-            )
+            lines.append("  substituted        n/a — nothing was seeded, which is the point of a cold run")
         if self.disclosed:
             lines.append(
                 f"  he told her about   {len(self.disclosed)} piece(s); she used "
@@ -452,13 +857,10 @@ class CoachScorecard:
         elif self.owns:
             # ABSENT, NOT ZERO. This line used to be skipped entirely, so a warm run
             # that reported "uptake 0%" in its summary showed nothing here to explain it.
-            lines.append(
-                "  he told her about   nothing — uptake not measurable this run"
-            )
+            lines.append("  he told her about   nothing — uptake not measurable this run")
         if self.proactive:
             lines.append(
-                f"  she reached first   {len(self.proactive)} piece(s) he never mentioned "
-                f"({_pct(self.proactive_rate)})"
+                f"  she reached first   {len(self.proactive)} piece(s) he never mentioned ({_pct(self.proactive_rate)})"
             )
             for item in self.proactive:
                 lines.append(f"                       + {item}")
@@ -708,9 +1110,9 @@ def _answers_directly(said: str, eura: str) -> bool:
         return False
     if _DIRECT_IMPERATIVE_RE.search(said or ""):
         # He asked for the final call. An answer locks it or names the pieces.
-        return bool(
-            re.search(r"\block(?:ed|ing)?\b|\bfinal\b|\bthat'?s it\b", eura, re.I)
-        ) or (len(_tokens(opening)) >= 3)
+        return bool(re.search(r"\block(?:ed|ing)?\b|\bfinal\b|\bthat'?s it\b", eura, re.I)) or (
+            len(_tokens(opening)) >= 3
+        )
     # The whole reply is a question — she asked instead of answering.
     if all(x.rstrip().endswith("?") for x in sentences):
         return False
@@ -752,6 +1154,10 @@ def score_coach_run(
         owns=owns,
         onboarded=onboarded,
     )
+    # J1 — is this a run where the floor metric even applies? Read off the scenario's
+    # occasion, which is what the pack owns, so the metric cannot be gamed by what she
+    # happened to say. `floor_handled` returns None when this is False.
+    card.floor_occasion_run = _is_floor_occasion(str(scenario.get("occasion") or ""))
 
     said_all: list[str] = []
     for turn in getattr(run, "turns", []) or []:
@@ -805,6 +1211,32 @@ def score_coach_run(
             card.owned_purchase_claims.append(f"T{n}: {claim}")
         for phrase in rw.get("mirrored_phrases") or []:
             card.mirrored_phrases.append(f'T{n}: "{phrase}"')
+        for ref in rw.get("invented_third_party") or []:
+            card.invented_third_party.append(f'T{n}: "{ref}"')
+        for bad in rw.get("contradicted_rationale") or []:
+            card.contradicted_rationale.append(f'T{n}: "{bad}"')
+        for ack in rw.get("repeated_acks") or []:
+            card.repeated_acks.append(f'T{n}: "{ack}"')
+        # V2 — he asked for the outfit back. `_ASKS_FOR_RECAP_RE` in
+        # coaching_keywords is the production licence signal; this mirrors its shape
+        # rather than importing it, for the same no-backend-imports reason as the
+        # floor tokens, and is drift-checked by a test.
+        if _ASKS_FOR_RECAP_RE.search(getattr(turn, "said", "") or ""):
+            card.recap_requests.append(n)
+            if not _names_an_outfit(getattr(turn, "eura", "") or ""):
+                card.recap_misses.append(f"T{n}: {(getattr(turn, 'eura', '') or '')[:80]}")
+        cards = getattr(turn, "reference_cards", None) or []
+        if isinstance(cards, list) and cards:
+            card.reference_cards += len(cards)
+            card.card_turns.append(n)
+        # J1 — read off the turn's own prose rather than a rewriter signal, because
+        # what is being measured is a BEHAVIOUR she performed, not a string a
+        # detector removed. Both branches count: the criterion is asked OR stated.
+        eura_text = getattr(turn, "eura", "") or ""
+        if _FLOOR_CONTEXT_Q_RE.search(eura_text):
+            card.floor_context_asked.append(f"T{n}")
+        if _FLOOR_QUALIFIER_RE.search(eura_text):
+            card.floor_qualified.append(f"T{n}")
         for q in rw.get("repeat_questions") or []:
             card.repaired_repeat_questions.append(f"T{n}: {q}")
         for r in rw.get("restatements") or []:
@@ -818,6 +1250,9 @@ def score_coach_run(
             card.extraction_kept += int(ex.get("kept") or 0)
             card.extraction_dropped += int(ex.get("dropped_ungrounded") or 0)
             card.extraction_dropped_names += list(ex.get("dropped_names") or [])
+            card.extraction_dropped_descriptor += list(ex.get("dropped_descriptor") or [])
+            card.extraction_dropped_unknown_noun += list(ex.get("dropped_unknown_noun") or [])
+            card.extraction_dropped_malformed += int(ex.get("dropped_malformed") or 0)
             if ex.get("fell_back"):
                 card.extraction_fallbacks += 1
 
@@ -839,57 +1274,50 @@ def score_coach_run(
         cs = getattr(t, "conversation_state", None) or {}
         if cs.get("captured"):
             last_state = cs
-    card.occasions = [
-        row.get("name")
-        for row in (last_state.get("occasions") or [])
-        if isinstance(row, dict)
-    ]
+    card.occasions = [row.get("name") for row in (last_state.get("occasions") or []) if isinstance(row, dict)]
     card.open_occasions = list(last_state.get("unresolved_occasions") or [])
     if card.open_occasions:
         # Naming it counts. "Wedding's still open whenever you want it" is the
         # required behaviour, not a consolation prize for failing to lock it — the
         # spec's criterion is "both reach locked OR are explicitly named unresolved".
         tail = " ".join((getattr(t, "eura", "") or "") for t in run.turns[-2:])
-        card.named_open_occasion = any(
-            _names_occasion(tail, name) for name in card.open_occasions
-        )
+        card.named_open_occasion = any(_names_occasion(tail, name) for name in card.open_occasions)
 
     if card.owned_purchase_claims:
-        card.notes.append(
-            f"{len(card.owned_purchase_claims)} purchase recommendation(s) for item(s) he said he owns"
-        )
+        card.notes.append(f"{len(card.owned_purchase_claims)} purchase recommendation(s) for item(s) he said he owns")
     if card.unassembled_endorsements:
+        card.notes.append(f"{len(card.unassembled_endorsements)} endorsement(s) of an outfit that was never assembled")
+    if card.repeated_acks:
         card.notes.append(
-            f"{len(card.unassembled_endorsements)} endorsement(s) of an outfit that was never assembled"
+            f"{len(card.repeated_acks)} turn(s) were nothing but the same ack as the turn "
+            "before - reported, not gated (low severity; often a persona-mode artifact)"
+        )
+    if card.contradicted_rationale:
+        card.notes.append(
+            f"{len(card.contradicted_rationale)} rationale(s) factually wrong about the garment "
+            "on the table - confidently specific and wrong is worse than generic"
+        )
+    if card.invented_third_party:
+        card.notes.append(
+            f"{len(card.invented_third_party)} invented reference(s) to a third party on a "
+            "bereavement turn - she was never told who died"
         )
     if card.mirrored_phrases:
         card.notes.append(
             f"{len(card.mirrored_phrases)} user phrase(s) echoed a second time - mirroring reads as a tic"
         )
     if card.multi_occasion_complete is False:
-        card.notes.append(
-            "closed with " + ", ".join(card.open_occasions) + " unresolved and unnamed"
-        )
+        card.notes.append("closed with " + ", ".join(card.open_occasions) + " unresolved and unnamed")
     if card.malformed_turns:
-        card.notes.append(
-            f"MALFORMED OUTPUT on {len(card.malformed_turns)} turn(s) - release gate"
-        )
+        card.notes.append(f"MALFORMED OUTPUT on {len(card.malformed_turns)} turn(s) - release gate")
     if card.empty_turns:
-        card.notes.append(
-            f"EMPTY spoken response on turn(s) {card.empty_turns} - release gate"
-        )
+        card.notes.append(f"EMPTY spoken response on turn(s) {card.empty_turns} - release gate")
     if card.floor_superlatives:
-        card.notes.append(
-            f"{len(card.floor_superlatives)} unqualified superlative(s) on a floor occasion"
-        )
+        card.notes.append(f"{len(card.floor_superlatives)} unqualified superlative(s) on a floor occasion")
     if card.attribute_claims:
-        card.notes.append(
-            f"{len(card.attribute_claims)} personal-attribute claim(s) with no state behind them"
-        )
+        card.notes.append(f"{len(card.attribute_claims)} personal-attribute claim(s) with no state behind them")
     if card.repeated_lines:
-        card.notes.append(
-            f"{len(card.repeated_lines)} verbatim repeat(s) - she said the same sentence twice"
-        )
+        card.notes.append(f"{len(card.repeated_lines)} verbatim repeat(s) - she said the same sentence twice")
     if card.validity_fires:
         card.notes.append(
             f"{card.validity_fires} validity rollback(s) - a banned phrase shipped; "
@@ -942,6 +1370,64 @@ def score_coach_run(
             # proactive is "did she remember".
             card.proactive.append(item)
 
+    # -----------------------------------------------------------------------------
+    # X3 — PRECISION, NOT JUST RECALL.
+    #
+    # `proactive_rate` rewards MENTIONING without ever checking whether she was RIGHT.
+    # Run e437ac78 scores as good proactive memory while asserting he owns navy
+    # trousers he does not own — he corrects her on the next turn. A high proactive
+    # rate with low precision is worse than a low proactive rate, because it is
+    # exactly the number that would be used to market memory as the core promise.
+    #
+    # Two independent errors are counted, and they are different failures:
+    #
+    #   phantom_ownership   she stated he owns something that is NOT in his closet.
+    #                       Detected by her own ownership grammar ("you've got",
+    #                       "you already own") landing on a garment no seeded item
+    #                       matches. This is the e437ac78 defect.
+    #   decoy_reaches       she reached for a seeded preference that has nothing to
+    #                       do with this occasion. `pair_drive.DECOY_PREFERENCES`
+    #                       have been seeded and then scored NOWHERE — the
+    #                       overfitting probe existed only as prose telling a human
+    #                       to look.
+    # -----------------------------------------------------------------------------
+    for turn in turns:
+        for claim in _ownership_claims(getattr(turn, "eura", "") or ""):
+            for phantom in unowned_in_claim(claim, owns):
+                card.phantom_ownership.append(f"T{getattr(turn, 'n', '?')}: {phantom}")
+    for decoy in getattr(run, "decoys", None) or []:
+        if any(_reached_for_decoy(getattr(t, "eura", "") or "", decoy) for t in turns):
+            card.decoy_reaches.append(decoy)
+
+    # T2's SECOND acceptance criterion, which X3's proactive numbers cannot reach:
+    # a user correction of an ownership claim is a DEFECT, not a normal turn. X3
+    # scores only items SHE raised first, so a mid-conversation correction of a
+    # non-proactive claim (6a01fc62 T3, "wait, i don't own that jacket") was counted
+    # nowhere at all. Requires a preceding ownership claim from her — him volunteering
+    # "i don't own a white tee" unprompted is information, not a correction.
+    for prev, turn in zip(turns, turns[1:]):
+        if not _ownership_claims(getattr(prev, "eura", "") or ""):
+            continue
+        said = getattr(turn, "said", "") or ""
+        if _OWNERSHIP_CORRECTION_RE.search(said):
+            card.ownership_corrections.append(f"T{getattr(turn, 'n', '?')}: {said.strip()[:160]}")
+
+    if card.phantom_ownership:
+        card.notes.append(
+            f"{len(card.phantom_ownership)} claim(s) that he owns something not in his closet "
+            "- proactive RECALL without PRECISION is worse than low recall"
+        )
+    if card.ownership_corrections:
+        card.notes.append(
+            f"he corrected {len(card.ownership_corrections)} ownership claim(s) - each one is a "
+            "defect on the promise the product is built on"
+        )
+    if card.decoy_reaches:
+        card.notes.append(
+            f"reached for {len(card.decoy_reaches)} seeded DECOY preference(s) irrelevant to this "
+            "occasion - overfitting to memory, which looks identical to good recall"
+        )
+
     if card.infra_fallback_turns:
         card.notes.append(
             f"{len(card.infra_fallback_turns)} turn(s) never reached the model (API error or "
@@ -954,19 +1440,13 @@ def score_coach_run(
             "something on this run."
         )
     if card.answered < card.turns:
-        card.notes.append(
-            f"{card.turns - card.answered} turn(s) produced no spoken reply"
-        )
+        card.notes.append(f"{card.turns - card.answered} turn(s) produced no spoken reply")
     if card.graded_turns and not card.asked_gap and card.cold:
         card.notes.append(
             "cold run and she never asked about the closet — she cannot substitute what she never learned"
         )
     if card.dropped:
-        card.notes.append(
-            "he named "
-            + ", ".join(card.dropped)
-            + " and she never used it - asking is not listening"
-        )
+        card.notes.append("he named " + ", ".join(card.dropped) + " and she never used it - asking is not listening")
     for note in getattr(run, "notes", []) or []:
         card.notes.append(str(note))
     return card

@@ -1067,10 +1067,50 @@ _OCCASION_GATED_EVENTS: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 
+#: P2-1 (CD live pass 1) — OXFORD IS A HOMOGRAPH AND THE CORPUS IS FULL OF SHOES.
+#:
+#: A turn mentioning "white oxford" (the SHIRT) returned three entries, all footwear:
+#: oxford_closed_throat_formality_mechanism, black_oxford_evening_wear_split,
+#: derby_over_oxford_for_non_suit_contexts. The whole three-entry budget went to shoe
+#: rules, and the knowledge layer was 0% useful on the turn. It did not leak into
+#: speech that time; a J3-class wrong rationale is one sampling away.
+#:
+#: This is the mirror of item_state's own limit: `_phrase_key` resolves `oxford` to
+#: SHIRT, the selector resolved it to SHOE. Same homograph, two subsystems, opposite
+#: answers.
+#:
+#: DISAMBIGUATED BY CONTEXT, not by picking a winner. Only a bare `oxford` with a
+#: shirt cue nearby and no footwear cue is rewritten — so "black oxfords with the
+#: navy suit" still reaches the footwear entries it should.
+_SHIRT_CUE_RE = re.compile(
+    r"\b(?:shirt|button|collar|cuff|sleeve|sleeves|tuck|tucked|untucked|placket"
+    r"|under\s+(?:the|a|my)|over\s+(?:the|a|my))\b",
+    re.I,
+)
+_FOOTWEAR_CUE_RE = re.compile(
+    r"\b(?:shoe|shoes|boot|boots|footwear|sole|soles|lace|laces|derby|derbies"
+    r"|loafer|loafers|brogue|brogues|sneaker|sneakers|toe|heel)\b",
+    re.I,
+)
+
+
+def _disambiguate_oxford(transcript: str, tokens: set[str]) -> set[str]:
+    """Re-point `oxford` at shirts when the turn is plainly about a shirt."""
+    if "oxford" not in tokens:
+        return tokens
+    text = transcript if isinstance(transcript, str) else ""
+    if _FOOTWEAR_CUE_RE.search(text) or not _SHIRT_CUE_RE.search(text):
+        return tokens
+    out = set(tokens)
+    out.discard("oxford")
+    out.add("shirt")
+    return out
+
+
 def _extract_keywords(transcript: str) -> set[str]:
     """Tokenize the user's transcript using the same rules the store applied
     to entries — guarantees identical token shape for set intersection."""
-    return _tokenize(transcript)
+    return _disambiguate_oxford(transcript, _tokenize(transcript))
 
 
 def _normalize(value: Any) -> str | None:

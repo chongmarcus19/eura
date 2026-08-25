@@ -121,7 +121,11 @@ class TestPromptRender:
             }
         )
         assert "WHAT HE HAS" in out
-        assert "HE OWNS: navy polo" in out
+        # T2 relabelled this line ("HE OWNS — name these plainly, no hedge") so the
+        # confident majority is visibly distinct from the hedged minority. Assert on
+        # the CONTENT rather than the exact label, which is copy and will move again.
+        assert "HE OWNS" in out
+        assert "navy polo" in out
         assert "HE'S SAID NO TO: black chelsea boots" in out
         # An empty bucket is DROPPED, not rendered as a label with nothing after it —
         # "HE'D HAVE TO BUY:" alone on a line reads as a fact about an empty list.

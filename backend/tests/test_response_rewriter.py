@@ -1184,3 +1184,145 @@ class TestARationaleCannotOutliveItsQuestion:
             self._PRIOR,
         )
         assert "That decides the shoes." in out
+
+
+class TestClosureRotation:
+    """V1 — THE DEFUSER WAS MANUFACTURING THE REPETITION IT WAS BLAMED FOR.
+
+    All seven `_CLOSURE_SWAP_PATTERNS` entries replaced with the identical string
+    "that's the base", so "you're all set", "that's done", "you're good", "that's
+    sorted" and "you're good to go" all came out byte-identical. The model varies;
+    the rewriter un-varied it. A live `occasion_switch` run then failed
+    `repeated_lines` for "That's the base." on T1 and T3 — and the gate was right,
+    because the model had said two different things.
+
+    This is why three prose attempts failed (`rating_handlers.py:290-307`). The prose
+    was never the problem. DO NOT TRY PROSE A FOURTH TIME.
+    """
+
+    _DIFFERENT_INPUTS = [
+        "You're all set.",
+        "That's done.",
+        "You're good.",
+        "That's sorted.",
+    ]
+
+    def test_the_defuser_does_not_emit_one_string_twice_from_different_inputs(self):
+        """CD's assertion, and the one that would have caught this."""
+        from controller.response_rewriter import defuse_premature_closure
+
+        prior, outputs = [], []
+        for phrase in self._DIFFERENT_INPUTS:
+            out = defuse_premature_closure(phrase, prior, camera_active=False, user_closed=False)
+            outputs.append(out)
+            prior.append(out)
+        assert len(set(outputs)) == len(outputs), outputs
+
+    def test_the_pool_is_exhaustible_and_repeats_rather_than_inventing(self):
+        """Stated rather than hidden. The pool is four deep; a fifth premature close
+        in one session falls back to the first entry, which is `_next_ack`'s own rule
+        — repeating beats inventing. Five premature closes in one conversation is
+        itself a finding, and not one this pass should paper over."""
+        from controller.response_rewriter import _BASE_ROTATION, _next_base
+
+        assert _next_base(list(_BASE_ROTATION)) == _BASE_ROTATION[0]
+
+    def test_the_prompt_endorsed_phrase_is_still_first(self):
+        """`eura_persona`'s suppression tail names "that's the base" explicitly. The
+        alternates are only reached once it is spent."""
+        from controller.response_rewriter import _BASE_ROTATION, _next_base
+
+        assert _BASE_ROTATION[0] == "that's the base"
+        assert _next_base([]) == "that's the base"
+
+    def test_every_rotation_entry_means_the_same_thing(self):
+        """MEANING PRESERVED is the constraint that shapes the pool. All seven inputs
+        share one defect — claiming completion too early — so every replacement has
+        to mean "the foundation is set and we are not finished". A rotation that
+        swapped in a neighbouring speech act would be the original sin again."""
+        from controller.response_rewriter import _BASE_ROTATION
+
+        for phrase in _BASE_ROTATION:
+            assert any(w in phrase for w in ("base", "foundation", "core", "bones")), phrase
+            # None of them may claim the outfit is FINISHED.
+            assert not any(w in phrase for w in ("done", "set", "sorted", "good to go", "locked"))
+
+    def test_no_ALTERNATE_collides_with_the_suppression_tail(self):
+        """The primary IS in the tail — as the phrase the prompt PRESCRIBES ("say
+        'that's the base' instead"), not as a banned one. My first version of this
+        test read presence as prohibition and failed on the one entry that is
+        supposed to be there. The alternates are what need checking: none of them may
+        appear in the tail at all, in either role."""
+        from controller.eura_persona import _PHRASE_SUPPRESSION_TAIL
+        from controller.response_rewriter import _BASE_ROTATION
+
+        tail = _PHRASE_SUPPRESSION_TAIL.casefold()
+        assert _BASE_ROTATION[0] in tail, "the prescribed phrase should still be prescribed"
+        for phrase in _BASE_ROTATION[1:]:
+            assert phrase not in tail, phrase
+
+    def test_one_base_phrase_per_turn_even_with_two_swaps(self):
+        """Two different phrasings in a single reply becoming two different base
+        phrases would be its own kind of noise."""
+        from controller.response_rewriter import defuse_premature_closure
+
+        out = defuse_premature_closure("You're all set. That's sorted.", [], camera_active=False, user_closed=False)
+        assert out.casefold().count("that's the base") == 2
+
+    def test_the_swap_still_defuses(self):
+        """The rotation must not weaken what the defuser is FOR."""
+        from controller.response_rewriter import defuse_premature_closure
+
+        for phrase in self._DIFFERENT_INPUTS:
+            out = defuse_premature_closure(phrase, [], camera_active=False, user_closed=False)
+            assert out.casefold() != phrase.casefold()
+
+
+class TestHedgeReadsConfidenceNotSource:
+    """CD probe 6, P1, and the false positive named in T2's own acceptance note.
+
+    `rewrite_assertive_conversational` split on the SOURCE tag alone, so a persisted
+    closet row anchored `heard` was hedged however sure we were of it: "your black
+    merino tee" became "that black merino tee you mentioned" on a 0.9 row whose
+    speech_tier is `natural`.
+
+    Hedging a known fact is its own defect, and this one is DETERMINISTIC rather than
+    model-driven — it fires every time on that shape. Third distinct source of
+    tier-versus-speech disagreement this round, and the same mistake P1-2 fixed one
+    layer up: the heard ANCHOR (0.6) is where a mention starts, not what a persisted
+    row is worth.
+    """
+
+    _LINE = "Your black merino tee works here."
+
+    def test_a_high_confidence_heard_row_is_not_hedged(self):
+        from controller.response_rewriter import rewrite_assertive_conversational
+
+        out = rewrite_assertive_conversational(
+            self._LINE, [{"text": "black merino tee", "source": "heard", "confidence": 0.9}]
+        )
+        assert out == self._LINE
+
+    def test_a_genuinely_low_confidence_row_STILL_hedges(self):
+        """The behaviour this must not remove. The stage is right for eura-proposed
+        and low-confidence heard items."""
+        from controller.response_rewriter import rewrite_assertive_conversational
+
+        out = rewrite_assertive_conversational(
+            self._LINE, [{"text": "black merino tee", "source": "heard", "confidence": 0.6}]
+        )
+        assert "you mentioned" in out
+
+    @pytest.mark.parametrize("source,hedged", [("heard", True), ("seen", False), ("bought", False)])
+    def test_entries_without_a_confidence_keep_the_old_behaviour(self, source, hedged):
+        from controller.response_rewriter import rewrite_assertive_conversational
+
+        out = rewrite_assertive_conversational("Your navy blazer works.", [{"text": "navy blazer", "source": source}])
+        assert ("you mentioned" in out) is hedged
+
+    def test_the_threshold_is_imported_not_restated(self):
+        """Three defects this round came from one question answered in two places."""
+        from controller.item_state import HEDGE_ABOVE
+        from controller.response_rewriter import _HEDGE_ABOVE
+
+        assert _HEDGE_ABOVE == HEDGE_ABOVE

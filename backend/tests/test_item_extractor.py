@@ -29,7 +29,7 @@ from controller.item_extractor import (
     merge,
     validate,
 )
-from controller.item_state import SCOPE_DURABLE, SCOPE_OCCASION, ItemState, render_recap
+from controller.item_state import SCOPE_DURABLE, SCOPE_OCCASION, ItemState, _phrase_key, render_recap
 
 
 def _row(**kw):
@@ -159,8 +159,15 @@ class TestFallbackGuard:
 class TestMerge:
     """The session remembers every turn; the model sees one."""
 
+    #: Derived, never hardcoded. T1 changed the key format from `colour:family` to
+    #: `colour:subtype:family`; a literal "navy:blazer" here silently stopped
+    #: matching what `merge` computes, so three merge tests failed for a fixture
+    #: reason rather than a behaviour one. Deriving it means the fixture cannot rot
+    #: the next time the key shape moves.
+    KEY = _phrase_key("navy blazer")
+
     def _states(self, **kw):
-        st = ItemState(name="navy blazer", key="navy:blazer", **kw)
+        st = ItemState(name="navy blazer", key=self.KEY, **kw)
         return {st.key: st}
 
     def test_a_new_item_is_added(self):
@@ -173,30 +180,46 @@ class TestMerge:
         un-reject it. The model has no way to know that; the session does."""
         states = self._states(stance=REJECTED)
         merge(states, validate([_row(stance="unconsidered")], turn=5, occasion=None), turn=5)
-        assert states["navy:blazer"].stance == REJECTED
+        assert states[self.KEY].stance == REJECTED
 
     def test_a_real_stance_does_overwrite(self):
         """A later statement about the same garment is a CORRECTION — the whole point
         of the `correction` pack."""
         states = self._states(stance=REJECTED)
         merge(states, validate([_row(stance="accepted")], turn=5, occasion=None), turn=5)
-        assert states["navy:blazer"].stance == ACCEPTED
+        assert states[self.KEY].stance == ACCEPTED
 
     def test_unknown_ownership_never_erases_a_known_one(self):
         states = self._states(ownership=OWNED)
         merge(states, validate([_row(ownership="unknown")], turn=5, occasion=None), turn=5)
-        assert states["navy:blazer"].ownership == OWNED
+        assert states[self.KEY].ownership == OWNED
 
     def test_not_owned_does_overwrite_owned(self):
         """ "I got rid of it" is a correction and has to land."""
         states = self._states(ownership=OWNED)
         merge(states, validate([_row(ownership="not_owned")], turn=5, occasion=None), turn=5)
-        assert states["navy:blazer"].ownership == NOT_OWNED
+        assert states[self.KEY].ownership == NOT_OWNED
 
     def test_the_longer_name_wins(self):
         states = self._states()
         merge(states, validate([_row(name="navy wool blazer")], turn=2, occasion=None), turn=2)
-        assert states["navy:blazer"].name == "navy wool blazer"
+        assert len(states) == 1
+        assert next(iter(states.values())).name == "navy wool blazer"
+
+    def test_gaining_a_subtype_repuns_the_key_and_does_not_duplicate(self):
+        """T1. "navy blazer" then "navy wool blazer" is ONE garment gaining detail.
+
+        The row must also be RE-KEYED to the specific key, because that is what stops
+        a later "navy linen blazer" from folding into it as well — the same-colour
+        different-subtype conflation is silent, so the key has to carry the subtype
+        forward the moment it is known."""
+        states = self._states()
+        merge(states, validate([_row(name="navy wool blazer")], turn=2, occasion=None), turn=2)
+        assert list(states) == [_phrase_key("navy wool blazer")]
+
+        merge(states, validate([_row(name="navy linen blazer")], turn=3, occasion=None), turn=3)
+        assert sorted(states) == sorted([_phrase_key("navy wool blazer"), _phrase_key("navy linen blazer")])
+        assert sorted(s.name for s in states.values()) == ["navy linen blazer", "navy wool blazer"]
 
     def test_the_recap_reads_off_merged_state_unchanged(self):
         """Everything downstream of extraction is still the deterministic code."""
@@ -208,3 +231,55 @@ class TestMerge:
         )
         line = render_recap(states)
         assert "navy blazer" in line and "grey tee" in line
+
+
+# ---------------------------------------------------------------------------
+# X6 — EXTRACTION GUARD REPORTING SPLIT (2026-08-24 round)
+# ---------------------------------------------------------------------------
+
+
+class TestDropReportingSplit:
+    """Correct drops and incorrect drops are never one number.
+
+    The 2026-08-24 report stated "all 7 drops were correct rejections of non-garment
+    strings" while the same report listed `derbies` and `button-up` among them. Both
+    are garments. The aggregate scored a guard that was eating real user-named items
+    as clean.
+    """
+
+    def test_a_colour_is_a_correct_drop(self):
+        """`dark blue`, from "they're dark blue", is a colour and not a garment."""
+        from controller.item_extractor import LAST_EXTRACTION, validate
+
+        validate([{"name": "dark blue"}], turn=1, occasion=None)
+        assert LAST_EXTRACTION["dropped_descriptor"] == ["dark blue"]
+        assert LAST_EXTRACTION["dropped_unknown_noun"] == []
+
+    def test_an_unknown_noun_is_flagged_as_suspect_not_as_correct(self):
+        from controller.item_extractor import LAST_EXTRACTION, validate
+
+        validate([{"name": "flurb"}], turn=1, occasion=None)
+        assert LAST_EXTRACTION["dropped_unknown_noun"] == ["flurb"]
+        assert LAST_EXTRACTION["dropped_descriptor"] == []
+
+    @pytest.mark.parametrize("name", ["derbies", "button-up"])
+    def test_the_two_reported_incorrect_drops_are_no_longer_dropped(self, name):
+        from controller.item_extractor import LAST_EXTRACTION, validate
+
+        out = validate([{"name": name}], turn=1, occasion=None)
+        assert [o.name for o in out] == [name]
+        assert LAST_EXTRACTION["dropped_ungrounded"] == 0
+
+    def test_schema_drops_are_counted_rather_than_silent(self):
+        """A model returning blank-named rows used to report `kept 0, dropped 0` —
+        indistinguishable from a turn that named no garment."""
+        from controller.item_extractor import LAST_EXTRACTION, validate
+
+        validate([None, {"name": ""}, {"name": "   "}], turn=1, occasion=None)
+        assert LAST_EXTRACTION["dropped_malformed"] == 3
+
+    def test_a_wholly_unparseable_answer_is_counted(self):
+        from controller.item_extractor import LAST_EXTRACTION, validate
+
+        validate("not a list", turn=1, occasion=None)
+        assert LAST_EXTRACTION["dropped_malformed"] == 1

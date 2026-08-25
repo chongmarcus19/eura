@@ -781,3 +781,488 @@ class TestAddIsNotBuy:
             )
             == []
         )
+
+
+# ---------------------------------------------------------------------------
+# T1 — CANONICAL GARMENT IDENTITY (2026-08-24 round)
+#
+# The defect these pin is run e437ac78, where `owns white oxford shirt` and `lacks
+# white oxford` stood together for six consecutive turns and `needs_purchase` — the
+# field the recap renders from — was true for a shirt hanging in his wardrobe.
+# ---------------------------------------------------------------------------
+
+
+class TestCanonicalGarmentIdentity:
+    """One garment keeps one row however the user names it."""
+
+    @pytest.mark.parametrize(
+        "long_name,short_name",
+        [
+            ("white oxford shirt", "white oxford"),
+            ("black chelsea boots", "black chelseas"),
+            ("brown leather loafers", "brown loafers"),
+        ],
+    )
+    def test_two_names_for_one_garment_share_a_key(self, long_name, short_name):
+        from controller.item_state import _phrase_key
+
+        assert _phrase_key(long_name) == _phrase_key(short_name) != ""
+
+    @pytest.mark.parametrize(
+        "a,b",
+        [
+            # THE DELIBERATE FALSE-POSITIVE SET, and it varies SUBTYPE at a FIXED
+            # colour on purpose. The earlier version of this test varied colour
+            # ("black chelsea boots" vs "brown work boots"), which cannot collide
+            # under any version of the fix and therefore proved nothing. Same-colour
+            # same-family is where over-merge actually lives: both of the first two
+            # pairs already keyed identically on main BEFORE this work.
+            #
+            # An over-merge is worse than the inversion it would replace, because it
+            # produces no contradictory row for `test_no_contradictory_rows` to catch.
+            ("black chelsea boots", "black work boots"),
+            ("navy wool blazer", "navy linen blazer"),
+            ("white oxford", "white tee"),
+        ],
+    )
+    def test_same_colour_different_subtype_stays_apart(self, a, b):
+        from controller.item_state import _phrase_key
+
+        assert _phrase_key(a) != _phrase_key(b)
+
+    def test_one_garment_described_twice_is_still_one_item(self):
+        """The pre-existing contract, which the subtype slot must not break: cut and
+        wash describe a garment, they do not distinguish two of them."""
+        from controller.item_state import _phrase_key
+
+        assert _phrase_key("dark jeans") == _phrase_key("washed dark denim jeans")
+
+    def test_anaphora_does_not_mint_a_garment(self):
+        """Run 6a01fc62 recorded `denim one` as a garment beside `denim jacket`."""
+        from controller.item_state import extract_item_phrases
+
+        assert [p for p, _ in extract_item_phrases("i've got the denim one")] == []
+
+    @pytest.mark.parametrize("name", ["derbies", "button-up"])
+    def test_x6_the_incorrect_drops_are_garments(self, name):
+        """Both were dropped by the grounding guard and reported as CORRECT drops in
+        the 2026-08-24 batch. Both are garments."""
+        from controller.item_state import _phrase_key, extract_item_phrases
+
+        assert extract_item_phrases(name)
+        assert _phrase_key(name)
+
+    def test_the_e437ac78_repro(self):
+        """The seeded closet says he owns it; he refers to it by its short name.
+
+        Before T1 this produced `owns white oxford shirt` AND `not_owned white
+        oxford` simultaneously — one garment, two rows, contradicting each other.
+        """
+        from controller.item_state import observe_user_turn, seed_from_wardrobe, state_summary
+
+        states = {}
+        seed_from_wardrobe(
+            states,
+            [{"text": "cream chinos, white oxford shirt, navy polo, brown leather loafers, navy overshirt"}],
+        )
+        observe_user_turn(states, "i don't have a white oxford", turn=1, occasion="business dinner")
+        summary = state_summary(states)
+
+        overlap = [n for n in summary["not_owned"] if any(n in owned or owned in n for owned in summary["owns"])]
+        assert overlap == []
+
+    def test_no_row_is_both_owned_and_needing_purchase(self):
+        """The T1 invariant, stated as a property over the whole state."""
+        from controller.item_state import OWNED, observe_user_turn, seed_from_wardrobe
+
+        states = {}
+        seed_from_wardrobe(states, [{"text": "white oxford shirt, brown leather loafers"}])
+        observe_user_turn(states, "i'll wear the white oxford and the brown loafers", turn=1, occasion="dinner")
+        contradictory = [s.name for s in states.values() if s.ownership == OWNED and s.needs_purchase]
+        assert contradictory == []
+
+
+# ---------------------------------------------------------------------------
+# T2 — CONFIDENCE-GATED OWNERSHIP IN SPEECH (2026-08-24 round)
+# ---------------------------------------------------------------------------
+
+
+class TestSpeechTier:
+    """PROVENANCE IS NOT CONFIDENCE.
+
+    The first design of this keyed the tier on `raised_by == "closet"` and hedged
+    every seeded row. In the harness EVERY seeded row is closet-provenance, so that
+    would have turned run 6a01fc62's opening — the strongest warm run in the batch,
+    proactive 0.60, uptake 1.00, substitution 0.67 — into a hedge cascade. And it
+    would have PASSED its own gate, because "zero unhedged assertions below the
+    floor" is satisfied by hedging everything.
+    """
+
+    def _row(self, **kw):
+        from controller.item_state import OWNED, ItemState
+
+        kw.setdefault("ownership", OWNED)
+        kw.setdefault("raised_by", "closet")
+        return ItemState(name="grey hoodie", key="grey::hoodie", **kw)
+
+    def test_a_seeded_closet_row_is_spoken_naturally(self):
+        """THE REGRESSION PIN. A seeded row is ground truth and sits near the bought
+        tier, not the heard tier."""
+        assert self._row(confidence=0.95).speech_tier == "natural"
+        assert self._row(confidence=0.85).speech_tier == "natural"
+
+    def test_a_heard_recent_row_hedges(self):
+        assert self._row(confidence=0.7).speech_tier == "hedged"
+
+    def test_a_heard_stale_row_is_not_raised_proactively(self):
+        assert self._row(confidence=0.4).speech_tier == "silent"
+
+    def test_what_he_said_this_session_outranks_everything(self):
+        assert self._row(raised_by="user", confidence=0.1).speech_tier == "natural"
+
+    def test_a_row_eura_proposed_is_never_spoken_as_owned(self):
+        """The one job provenance genuinely has: this is a claim about WHO SAID IT,
+        which is what provenance knows and confidence does not."""
+        assert self._row(raised_by="eura", confidence=0.99).speech_tier == "silent"
+
+    def test_an_unmeasured_confidence_is_not_treated_as_low(self):
+        """None means unmeasured, which is a different finding from measured-and-low.
+        Defaulting it to a hedge would re-create the blanket-hedge defect for every
+        row written before this field existed."""
+        assert self._row(confidence=None).speech_tier == "natural"
+
+    def test_the_6a01fc62_opening_stays_unhedged(self):
+        """Verbatim from the batch: four closet items raised unprompted in T1."""
+        from controller.item_state import seed_from_wardrobe, state_summary
+
+        states = {}
+        seed_from_wardrobe(
+            states,
+            [
+                {"text": t, "confidence": 0.9}
+                for t in ("grey hoodie", "burgundy pants", "denim jacket", "white sneakers")
+            ],
+        )
+        summary = state_summary(states)
+        assert len(summary["owns"]) == 4
+        assert summary["owns_hedged"] == []
+        assert summary["owns_unspoken"] == []
+
+    def test_the_prompt_does_not_hedge_a_confident_closet(self):
+        from prompts.eura_coaching_system import _format_item_state_for_prompt
+
+        block = _format_item_state_for_prompt(
+            {"owns": ["grey hoodie", "burgundy pants"], "owns_hedged": [], "owns_unspoken": []}
+        )
+        assert "no hedge" in block
+        assert "PROBABLY STILL OWNS" not in block
+
+    def test_the_prompt_hedges_only_the_low_confidence_rows(self):
+        from prompts.eura_coaching_system import _format_item_state_for_prompt
+
+        block = _format_item_state_for_prompt(
+            {
+                "owns": ["grey hoodie", "linen shirt"],
+                "owns_hedged": ["linen shirt"],
+                "owns_unspoken": [],
+            }
+        )
+        assert "grey hoodie" in block.split("PROBABLY")[0]
+        assert "linen shirt" in block.split("PROBABLY")[1]
+
+    def test_a_stale_row_is_not_named_in_the_prompt_at_all(self):
+        """Naming it under a "don't mention" label is an invitation to mention it."""
+        from prompts.eura_coaching_system import _format_item_state_for_prompt
+
+        block = _format_item_state_for_prompt(
+            {"owns": ["grey hoodie", "old parka"], "owns_hedged": [], "owns_unspoken": ["old parka"]}
+        )
+        assert "old parka" not in block
+
+
+class TestDivestmentIsOwnership:
+    """P1-1, CD live pass 1. A THIRD ownership-truth path.
+
+        USER: i gave the grey trousers away when i moved
+        STATE: ownership owned, stance rejected, needs_purchase false
+
+    Divestment is not rejection. Rejection is occasion-scoped and expires; not
+    owning is permanent, and the difference decides whether the piece is eligible
+    again next session. T1's invariant could not see it because `needs_purchase`
+    was False.
+    """
+
+    @pytest.mark.parametrize(
+        "utterance",
+        [
+            "i gave the grey trousers away when i moved",
+            "i got rid of the grey trousers",
+            "i sold the grey trousers",
+            "i donated the grey trousers",
+            "i threw those grey trousers out",
+            "i don't have the grey trousers anymore",
+        ],
+    )
+    def test_divestment_flips_ownership_not_stance(self, utterance):
+        from controller.item_state import NOT_OWNED, observe_user_turn, seed_from_wardrobe
+
+        states = {}
+        seed_from_wardrobe(states, [{"text": "grey wool trousers", "confidence": 0.9}])
+        observe_user_turn(states, utterance, turn=1, occasion="gallery opening")
+        row = next(iter(states.values()))
+        assert row.ownership == NOT_OWNED, utterance
+        assert row.rejection_scope is None
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            # DELIBERATE FALSE POSITIVES. This cue flips ownership PERMANENTLY, so a
+            # wrong fire deletes a garment he owns from the rest of the session.
+            "i'm sold on the navy",
+            "sold on that idea",
+            "i lost the plot",
+            "she gave me a good tip",
+            "i threw a party last week",
+            "i love those grey trousers",
+            "i have the grey trousers",
+            "i still have the grey trousers",
+        ],
+    )
+    def test_ordinary_speech_does_not_divest(self, text):
+        from controller.item_state import _DIVESTMENT_RE
+
+        assert not _DIVESTMENT_RE.search(text), text
+
+
+class TestSeededClosetAsserts:
+    """P1-2, CD live pass 1. The confidence field was wired — the ask — and then the
+    seeded closet DEFAULTED INTO THE HEDGE BAND, which is the failure the blocker
+    existed to prevent.
+
+    Every seeded row came back 0.6 / hedged because the harness writes declared
+    `owns` with source='heard' and HEARD_DEFAULT is 0.6. State said hedge, speech
+    said assert, and both were being reported as fine.
+    """
+
+    def test_a_heard_anchored_closet_row_still_asserts(self):
+        from controller.item_state import seed_from_wardrobe
+
+        states = {}
+        seed_from_wardrobe(states, [{"text": "navy wool blazer", "confidence": 0.6}])
+        assert next(iter(states.values())).speech_tier == "natural"
+
+    def test_cds_six_item_closet_is_entirely_unhedged(self):
+        """The exact fixture from the live pass."""
+        from controller.item_state import seed_from_wardrobe, state_summary
+
+        states = {}
+        seed_from_wardrobe(
+            states,
+            [
+                {"text": t, "confidence": 0.6}
+                for t in (
+                    "navy wool blazer",
+                    "white oxford shirt",
+                    "black chelsea boots",
+                    "charcoal merino crewneck",
+                    "grey wool trousers",
+                    "brown leather loafers",
+                )
+            ],
+        )
+        summary = state_summary(states)
+        assert len(summary["owns"]) == 6
+        assert summary["owns_hedged"] == []
+        assert summary["owns_unspoken"] == []
+
+    def test_a_GENUINELY_stale_row_is_still_not_asserted(self):
+        """The stale escape is deliberate. Flooring unconditionally would make a
+        decayed item assert, and doctrine is explicit that heard-stale (0.3-0.5) is
+        not raised proactively."""
+        from controller.item_state import seed_from_wardrobe
+
+        states = {}
+        seed_from_wardrobe(states, [{"text": "navy wool blazer", "confidence": 0.4}])
+        assert next(iter(states.values())).speech_tier == "silent"
+
+
+class TestThreeWordGarmentNames:
+    """CD probe 4. The seed path corrupted four of six realistic three-word names,
+    and one LOST a garment: "charcoal wool topcoat" became "charcoal wool" and the
+    topcoat was absent from state entirely. A Seattle user had no overcoat.
+
+    Fourth instance of the split-entity class and the first that LOSES garments
+    rather than duplicating them. Duplicates are recoverable; a missing head noun is
+    not.
+
+    Neither of us saw it until probe 4 because every fixture in the round — CD's and
+    mine — used two-word names. Same family as no_analysis.yaml: the code was never
+    exercised on the ordinary case.
+    """
+
+    FIXTURE = (
+        "rust corduroy overshirt",
+        "black merino tee",
+        "indigo selvedge jeans",
+        "tan suede desert boots",
+        "charcoal wool topcoat",
+        "cream cable knit sweater",
+    )
+
+    @pytest.mark.parametrize("name", FIXTURE)
+    def test_each_name_survives_whole(self, name):
+        from controller.item_state import extract_item_phrases
+
+        assert [p for p, _ in extract_item_phrases(name)] == [name]
+
+    def test_six_garments_seed_six_rows(self):
+        from controller.item_state import seed_from_wardrobe
+
+        states = {}
+        seed_from_wardrobe(states, [{"text": t} for t in self.FIXTURE])
+        assert len(states) == 6, sorted(states)
+
+    @pytest.mark.parametrize(
+        "name,head",
+        [
+            ("charcoal wool topcoat", "coat"),
+            ("tan suede desert boots", "boot"),
+            ("cream cable knit sweater", "sweater"),
+            ("rust corduroy overshirt", "overshirt"),
+        ],
+    )
+    def test_the_head_noun_is_the_garment_not_the_material(self, name, head):
+        """A head noun should never be a material word when a garment noun exists to
+        its right. `wool` was standing as the head of "charcoal wool topcoat"."""
+        from controller.item_state import _phrase_key
+
+        assert _phrase_key(name).rsplit(":", 1)[-1] == head
+
+    def test_a_long_run_of_KNOWN_modifiers_is_not_rationed(self):
+        """The bound is on UNRECOGNISED tokens, not distance. A distance bound also
+        rations known modifiers, and the first version of it truncated this to "dark
+        indigo denim jeans"."""
+        from controller.item_state import extract_item_phrases
+
+        assert [p for p, _ in extract_item_phrases("clean dark indigo denim jeans")] == [
+            "clean dark indigo denim jeans"
+        ]
+
+    def test_a_conjunction_still_ends_the_phrase(self):
+        """The same rule in the other direction — without a phrase break the scan
+        reads "flannel and carpenter pants" as one garment and loses the flannel."""
+        from controller.item_state import extract_item_phrases
+
+        assert [p for p, _ in extract_item_phrases("the flannel and carpenter pants")] == [
+            "flannel",
+            "carpenter pants",
+        ]
+
+
+class TestStandaloneMaterialFolds:
+    """CD final probe, fifth instance of the split-entity class — this one on the
+    PROPOSAL path. She said "cream cable knit" beside the seeded "cream cable knit
+    sweater" and minted a second row, because `knit` resolved to the family `knit`
+    and the seeded row to `sweater`."""
+
+    @pytest.mark.parametrize(
+        "short,full",
+        [("the knit", "cream cable knit sweater"), ("the flannel", "grey flannel shirt")],
+    )
+    def test_the_short_form_folds_into_the_seeded_row(self, short, full):
+        from controller.item_state import ItemState, _merge_target, _phrase_key
+
+        key = _phrase_key(full)
+        assert _merge_target({key: ItemState(name=full, key=key)}, _phrase_key(short))
+
+    def test_an_ambiguous_material_is_deliberately_left_alone(self):
+        """ "the denim" is jeans or a denim jacket depending on the closet, and
+        guessing a family for it is the over-merge mistake in a new place. `denim`,
+        `corduroy`, `cashmere`, `leather`, `suede`, `linen`, `wool` and `tweed` stay
+        standalone heads with their own family — the honest answer when the word does
+        not name a garment."""
+        from controller.item_state import _SUBTYPE_OF
+
+        for word in ("denim", "corduroy", "cashmere", "leather", "suede", "linen", "wool", "tweed"):
+            assert word not in _SUBTYPE_OF
+
+    def test_the_flannel_is_still_its_own_garment_when_alone(self):
+        """The behaviour this must not regress: English drops the head noun, and
+        "the flannel and carpenter pants" is two garments."""
+        from controller.item_state import extract_item_phrases
+
+        assert [p for p, _ in extract_item_phrases("the flannel and carpenter pants")] == [
+            "flannel",
+            "carpenter pants",
+        ]
+
+
+class TestUnknownHeadFallsBackSafely:
+    """CD probe 6. The question was not "which word is next" — it was whether an
+    unknown garment word fails SAFELY. It did not.
+
+    Three of four unknown heads already degrade safely because the phrase contains a
+    known garment noun somewhere: "waxed barn jacket", "navy car coat", "olive
+    quilted gilet". Only a phrase with NO known noun anywhere fails, and it
+    reproduces the topcoat failure exactly: name truncated, head a material, garment
+    gone from the closet.
+
+    The fallback makes every future unknown word a harmless opaque row rather than a
+    silent deletion — which turns the vocabulary from a correctness dependency into a
+    quality one.
+    """
+
+    FIXTURE = (
+        "waxed barn jacket",
+        "olive quilted gilet",
+        "brown corduroy shacket",
+        "navy car coat",
+        "black merino tee",
+        "dark wash jeans",
+    )
+
+    def test_the_shacket_survives_as_an_opaque_row(self):
+        from controller.item_state import wardrobe_garment
+
+        assert wardrobe_garment("brown corduroy shacket") == (
+            "brown corduroy shacket",
+            "brown::shacket",
+        )
+
+    def test_the_whole_fixture_seeds_intact(self):
+        from controller.item_state import seed_from_wardrobe
+
+        states = {}
+        seed_from_wardrobe(states, [{"text": t} for t in self.FIXTURE])
+        assert len(states) == 6
+        assert any(v.name == "brown corduroy shacket" for v in states.values())
+
+    @pytest.mark.parametrize("text", ["brown corduroy", "navy wool", "the flannel"])
+    def test_a_trailing_modifier_never_becomes_a_head(self, text):
+        """CD's guard. "brown corduroy" still keys to corduroy as it did before."""
+        from controller.item_state import wardrobe_garment
+
+        name, key = wardrobe_garment(text)
+        assert not key.endswith("::shacket")
+        assert key
+
+    @pytest.mark.parametrize(
+        "text", ["i wore the flannel yesterday", "the denim honestly", "i sold the shacket last week"]
+    )
+    def test_free_text_is_NOT_given_the_fallback(self, text):
+        """THE GUARD THAT MATTERS. A wardrobe row is a garment by construction; a
+        sentence is not. Applied to free text the same rule mints a garment called
+        `yesterday` — verified, not hypothesised."""
+        from controller.item_state import extract_item_phrases
+
+        for phrase, _ in extract_item_phrases(text):
+            assert phrase not in ("yesterday", "honestly", "week", "last week")
+
+    def test_a_multi_garment_row_still_splits(self):
+        """The defensive branch: silently keeping one of two garments would be the
+        same class of loss this fallback exists to stop."""
+        from controller.item_state import seed_from_wardrobe
+
+        states = {}
+        seed_from_wardrobe(states, [{"text": "navy blazer, white oxford"}])
+        assert len(states) == 2

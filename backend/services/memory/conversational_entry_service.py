@@ -53,6 +53,24 @@ def _normalize_heard_name(text: str) -> str:
     return normalized.strip()
 
 
+def _divested_here(transcript: str, text: str) -> bool:
+    """Is THIS garment described as gone, in the clause that mentions it?
+
+    Thin wrapper over `item_state.divested_here` — ONE implementation of this
+    question, not a second copy here. The first version of this function carried its
+    own clause splitter, that splitter broke on "and", and "i sold the vest and the
+    parka" leaked the parka. Meanwhile `item_extractor` was asking the same question
+    of the WHOLE sentence and over-applying it. Two copies, two scopes, both wrong,
+    in opposite directions.
+    """
+    try:
+        from controller.item_state import divested_here
+
+        return divested_here(transcript, text)
+    except Exception:  # pragma: no cover - never block a memory write on this
+        return False
+
+
 def _detect_brand(*spans: str | None) -> str | None:
     """The canonical brand name for a heard mention — ONLY when the user literally named one.
 
@@ -126,6 +144,8 @@ async def extract_and_save_entries(
             system_message=(
                 "Extract clothing items the user said they OWN. "
                 "Explicit mentions only. Never infer. "
+                "A garment they say they GOT RID OF is not owned — if they sold it, donated it, "
+                "gave it away or no longer have it, do not return it at all. "
                 "Keep the user's own wording in `text`, INCLUDING the brand when they named one "
                 '("my Uniqlo oxford", "the Taylor Stitch chore coat"). Never add a brand they '
                 "did not say. "
@@ -147,6 +167,11 @@ async def extract_and_save_entries(
                 text = item.get("text")
                 extract_conf = item.get("confidence", 0)
                 if not text or not isinstance(text, str) or extract_conf < CONFIDENCE_THRESHOLD:
+                    continue
+
+                # A DIVESTED GARMENT IS NOT AN OWNED GARMENT. See `_divested_here`.
+                if _divested_here(transcript, text):
+                    logger.info("[HEARD] skipping %r — divested in this turn", text)
                     continue
 
                 normalized = _normalize_heard_name(text)

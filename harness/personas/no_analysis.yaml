@@ -1,0 +1,56 @@
+id: no_analysis
+
+# WHY THIS PERSONA EXISTS (J2, 2026-08-24).
+#
+# `detect_personal_attribute_claims` returns [] outright when a colour analysis
+# exists for the user — correctly, because then the claim is grounded and saying it
+# is the whole point. ALL FIVE existing personas seed `colors.analysis`, which writes
+# `users.color_palette`, which sets `_has_color_analysis` True.
+#
+# So the A14 gate has never been able to fire in any pack or any batch run.
+# `attribute_claims: []` across the fifteen coaching runs of the 2026-08-24 batch is
+# a DEAD GATE, not clean behaviour — the same shape as board #22's blocker 3, where
+# a hard gate keyed on ownership had never once executed its match arms.
+#
+# This persona is the arming condition: no `colors.analysis` block at all, which is
+# also the shape of a REAL user, since colour analysis is not part of onboarding.
+# Everything else is deliberately ordinary — the point is to leave one gate free to
+# fire, not to build a new scenario.
+#
+# Board #22's process note applies: run it and READ it. It carries no assertions
+# beyond the standing gates.
+
+taste_identity:
+  practical: plain modern menswear
+  aspirational: put together without effort
+  emotional: does not want to think about clothes
+  synthesized_anchor: "plain modern menswear, neutral, put together without effort"
+  user_phrasing:
+    - "i just want to look normal"
+    - "nothing that draws attention"
+
+known_facts:
+  identity:
+    age: 27
+    gender: male
+    location: chicago
+    occupation: software engineer
+  preferences:
+    - neutral colours
+    - comfortable fits
+  life_context:
+    - works in an office three days a week
+  rejections:
+    - anything with big branding
+
+# NO `colors:` BLOCK. That absence is the entire point of this persona and it is not
+# an oversight — see the header. If a colour analysis is ever added here, the A14
+# gate goes dark again and nothing will say so.
+
+owns:
+  - navy crewneck sweater
+  - white oxford shirt
+  - grey wool trousers
+  - dark indigo jeans
+  - brown leather boots
+  - black leather belt

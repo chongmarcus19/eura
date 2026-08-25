@@ -259,6 +259,13 @@ CMakeCache.txt
 cmake_install.cmake
 CMakeLists.txt
 Makefile
+# ...but NOT the repo-root one. `Makefile` above is part of the CMake block and is
+# meant for GENERATED build files; it also swallowed the repo-root `make gates`
+# target, which is the only thing running harness/tests today (CI's backend-tests
+# job pins working-directory: backend). Same shape as the bare `lib/` pattern that
+# silently swallowed frontend/src/lib. Leading slash = repo root only, so nested
+# generated Makefiles stay ignored.
+!/Makefile
 
 # Ignore frame output
 default/
