@@ -112,8 +112,41 @@ _PUNCT_ARTIFACT_RE = re.compile(
     # Whitespace hard against a closing quote or bracket. See _quoted_spans: the
     # sentence around a mangled quotation stays grammatical, so this is the only
     # surface signal that something inside it was deleted.
-    r"|\s[\"\u201d\u2019)\]}]"
+    #
+    # THE STRAIGHT DOUBLE QUOTE IS NOT IN THIS SET — see `_space_before_closing_quote`.
+    # `"` is both an opener and a closer, and an OPENER is legitimately preceded by a
+    # space in ordinary English, which cost a live run.
+    r"|\s[\u201d\u2019)\]}]"
 )
+
+#: A SPACE BEFORE A STRAIGHT QUOTE THAT IS ACTUALLY CLOSING ONE.
+#:
+#: The character class above cannot carry `"`, because it is the same glyph opening and
+#: closing and an opener takes a space in front of it. A live `own_then_buy` run failed
+#: its HARD malformed gate on a correct sentence for exactly that reason:
+#:
+#:     ...the one thing that separates "navy blazer" from "navy blazer that looks
+#:     considered."
+#:
+#: Two matches, both on the space before an OPENING quote.
+#:
+#: Parity tells them apart without parsing: inside a quotation an odd number of `"`
+#: precedes you, so the next one closes. That is enough to keep the real defect — a
+#: space hard against a closing quote, which is the surface residue of an excision
+#: inside the quotation — while leaving ordinary quoted phrases alone.
+_SPACE_BEFORE_STRAIGHT_QUOTE_RE = re.compile(r'\s"')
+
+
+def _space_before_closing_quote(text: str) -> bool:
+    """True when whitespace sits against a straight quote that CLOSES a quotation."""
+    try:
+        for m in _SPACE_BEFORE_STRAIGHT_QUOTE_RE.finditer(text):
+            if text.count('"', 0, m.end() - 1) % 2 == 1:
+                return True
+    except Exception:
+        return False
+    return False
+
 
 # TWO SUBJECTS IN A ROW — "That'll that's the base.", "It's that's the base."
 #
@@ -197,7 +230,7 @@ def _is_malformed(text) -> str | None:
         return "severed_complement"
     if "  " in text:
         return "double_space"
-    if _PUNCT_ARTIFACT_RE.search(text):
+    if _PUNCT_ARTIFACT_RE.search(text) or _space_before_closing_quote(text):
         return "punct_artifact"
     if _ORPHANED_COPULA_RE.search(text):
         return "orphaned_copula"
@@ -2281,11 +2314,15 @@ def detect_mirroring(
             already_echoed |= _mirror_ngrams(t if isinstance(t, str) else "") & user_grams
         now = _mirror_ngrams(response) & user_grams & already_echoed
         if occasion and isinstance(occasion, str):
-            # Every n-gram that is part of the occasion's own name. Substring rather
-            # than equality: "a birthday dinner", "birthday dinner" and "the dinner"
-            # are all the same fact being restated.
+            # Every n-gram that IS the occasion's own name, in either direction.
+            #
+            # BIDIRECTIONAL, and the one-way version failed the very next live run:
+            # the occasion registered as "birthday dinner" and the n-gram was "for a
+            # birthday dinner" — longer than the occasion, so `g in low` was False and
+            # the gate fired on her naming the event. The preposition and the article
+            # belong to the sentence, not to the echo.
             low = occasion.casefold()
-            now = {g for g in now if g not in low}
+            now = {g for g in now if g not in low and low not in g}
         if not now:
             return []
         # Report only the LONGEST run in each nesting family — "no tie no pocket
