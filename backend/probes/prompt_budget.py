@@ -19,11 +19,28 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from controller.eura_persona import get_system_prompt  # noqa: E402
 from prompts.eura_coaching_system import (  # noqa: E402
     _CORE_SECTIONS,
     _PROMPT_SECTIONS,
-    build_coaching_prompt,
 )
+
+
+def _live(ctx: dict) -> str:
+    """THE PROMPT THE MODEL ACTUALLY GETS.
+
+    An earlier version of this probe measured `build_coaching_prompt`, which is the
+    INNER half: the live coaching path goes through `eura_persona.get_system_prompt`,
+    which wraps it and appends the four rendered tails — phrase suppression,
+    default-outfit diversity, taste activation, and the conditional 5C beats. That is a
+    ~11k-character difference, and every one of those tails is in the UNCACHED half.
+
+    Measuring the half that does not include the tails is how a budget report
+    understates the per-turn cost of exactly the copy most likely to be added, since a
+    ban that has to hold belongs in the tail.
+    """
+    return get_system_prompt("fashion_question", modality=ctx.get("modality", "voice"), coaching_context=ctx)
+
 
 #: Contexts that arm different conditional sets. The floor one is what this round grew.
 CONTEXTS = {
@@ -40,7 +57,7 @@ def measure() -> dict:
         "sections": sizes,
         "core_chars": core,
         "core_section_count": len(_CORE_SECTIONS),
-        "assembled": {name: len(build_coaching_prompt(ctx)) for name, ctx in CONTEXTS.items()},
+        "assembled": {name: len(_live(ctx)) for name, ctx in CONTEXTS.items()},
     }
 
 
