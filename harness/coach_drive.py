@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -815,8 +816,20 @@ async def drive(
             await mcp.spawn()
 
         if not user_id:
+            # X2 (2026-08-25) — ONE RUN IS ONE USER. The id used to be derived from the
+            # PERSONA alone, and `eura_mcp.controller_pool.ControllerPool` is keyed on
+            # (user_id, modality) — so two concurrent runs of the same persona were one
+            # user holding one MiraController, one FSM, one occasion registry and one
+            # item-state map. That is the occasion bleed the 08-25 batch recorded as a
+            # production session-isolation risk: it is a HARNESS defect, and it
+            # invalidates any run that happened to overlap another.
+            #
+            # Stamp plus pid rather than a random suffix: `stamp` is the same token the
+            # artifact directory is named after, so a run's id and its folder can be
+            # matched by eye, and the pid is what separates two runs launched inside the
+            # same second — which is exactly the concurrent case.
             prefix = getattr(mcp, "USER_PREFIX", "test_")
-            user_id = f"{prefix}coach_{persona.id}"
+            user_id = f"{prefix}coach_{persona.id}_{stamp[9:15]}{os.getpid() % 1000:03d}"
 
         try:
             run = await run_coach_loop(
