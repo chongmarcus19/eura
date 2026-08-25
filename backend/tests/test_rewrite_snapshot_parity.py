@@ -114,3 +114,61 @@ class TestTheThreeThatWereDropped:
     def test_repeated_acks_reaches_the_harness(self, monkeypatch):
         out = _populated_snapshot(monkeypatch)
         assert out.get("repeated_acks") == ["sentinel::repeated_acks"]
+
+
+# ---------------------------------------------------------------------------
+# THE CLASS, NOT THE INSTANCE (CD board #29 note 6, 2026-08-25)
+#
+# The four-line assertion above fixes ONE function. The class is a hand-rolled,
+# field-by-field dict rebuild on the diagnostics path, where a `default` and a success
+# return must stay in step with nothing holding them there. `diagnostics.py` has three:
+#
+#     rewrite_snapshot     the one that dropped contradicted_rationale and the J5 harm gate
+#     conversation_state   drifted three keys the other way — `active_occasion`,
+#                          `unresolved_occasions`, `eura_proposed_last_turn` were on the
+#                          success path only, so `captured: False` promised
+#                          "not applicable" for fields it did not declare
+#     prompt_snapshot      IN STEP, and the reason this test is RUNTIME rather than static:
+#                          it merges five keys via `**_user_msg_signals()`, which a
+#                          source-reading check reports as drift when it is not
+#
+# One grep, three rounds of a defect that was visible the whole time. The static version
+# of this check would have produced one true finding and one false one; the runtime
+# version produces the truth for all three.
+# ---------------------------------------------------------------------------
+
+
+class TestEverySnapshotDefaultMatchesItsSuccessPath:
+    """`captured: False` means NOT APPLICABLE. It can only mean that for a key it declares."""
+
+    def test_rewrite_snapshot_is_in_step(self, monkeypatch):
+        from controller import response_rewriter as rw
+
+        not_captured = set(rewrite_snapshot())
+        cap = _blank_capture()
+        cap["captured"] = True
+        monkeypatch.setattr(rw, "rewrite_capture", lambda: cap)
+        assert set(rewrite_snapshot()) == not_captured
+
+    def test_conversation_state_is_in_step(self):
+        from types import SimpleNamespace
+
+        from eura_mcp.diagnostics import conversation_state
+
+        not_captured = set(conversation_state(SimpleNamespace(fsm=None)))
+        live = conversation_state(
+            SimpleNamespace(fsm=SimpleNamespace(in_session_state={"item_state": {}}, occasion=None))
+        )
+        assert live["captured"] is True
+        assert set(live) == not_captured
+
+    def test_prompt_snapshot_is_in_step(self):
+        """In step via `**_user_msg_signals()`. Asserted at RUNTIME precisely because a
+        source-reading check calls this drift and it is not."""
+        from eura_mcp.diagnostics import prompt_snapshot, reset_prompt_capture
+
+        reset_prompt_capture()
+        not_captured = set(prompt_snapshot())
+        from eura_mcp import diagnostics as d
+
+        assert set(d._user_msg_signals()) <= not_captured

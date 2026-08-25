@@ -542,6 +542,16 @@ def conversation_state(controller: Any) -> dict:
         "summary": {},
         "recap": "",
         "extraction": {"attempted": False},
+        # THREE KEYS THAT WERE ONLY ON THE SUCCESS PATH (2026-08-25). Same class as the
+        # rewrite_snapshot drop, one function over and in the milder direction: a reader
+        # on the no-FSM path found the key ABSENT rather than a stated not-applicable.
+        # Nothing gates on these, so it cost reporting rather than a blind gate — but
+        # `captured: False` is supposed to mean "not applicable", and it can only mean
+        # that for a field it actually declares. Found by the runtime parity sweep in
+        # tests/test_rewrite_snapshot_parity.py, which is now over all three snapshots.
+        "active_occasion": None,
+        "unresolved_occasions": [],
+        "eura_proposed_last_turn": [],
     }
     try:
         fsm = getattr(controller, "fsm", None)
