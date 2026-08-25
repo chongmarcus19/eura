@@ -149,8 +149,23 @@ class TasteContextMixin:
         """Pre-warm user profile cache from the async path.
         Call early in generation/rating handlers so sync callers get a cache hit.
         """
-        if self._user_profile_cache is None:
+        # getattr, not attribute access: callers reach this seam on controllers built
+        # via __new__ (the offline context tests), where the cache attribute does not
+        # exist but `_get_cached_user_profile` is stubbed. The METHOD is the seam; the
+        # attribute is its private state, and a pre-warm has no business requiring it.
+        if getattr(self, "_user_profile_cache", None) is None:
             await asyncio.to_thread(self._get_cached_user_profile)
+
+    async def _ensure_taste_context_cached(self):
+        """Pre-warm the taste-context cache from the async path.
+
+        Sibling of `_ensure_user_profile_cached`, and unlocked for the same reason: two
+        concurrent cold callers both see None and both read. That is benign — same
+        query, same rows, last write wins — and the alternative (a lock held across a
+        DB round-trip) is worse than the duplicate read it would prevent.
+        """
+        if getattr(self, "_taste_context_cache", None) is None:  # see _ensure_user_profile_cached
+            await asyncio.to_thread(self._get_taste_context_block)
 
     def _build_taste_observation(self) -> str | None:
         """Generate a taste observation to append to outfit response, if conditions met.

@@ -456,6 +456,12 @@ class MiraController(
             try:
                 asyncio.create_task(self._ensure_tier1_loaded())
                 asyncio.create_task(asyncio.to_thread(self._get_cached_user_profile))
+                # Taste context joins the prewarm (2026-08-25). It is the third
+                # session-cached read on the first coaching turn and the only one that
+                # was not warmed here. A bonus, not a correctness dependency — its eight
+                # call sites in chat_handlers now thread on a cold miss, so a prewarm
+                # that has not landed yet costs a thread hop rather than a loop stall.
+                asyncio.create_task(self._ensure_taste_context_cached())
             except RuntimeError:
                 pass  # No running event loop — lazy load paths handle it
         return self.fsm
@@ -2812,6 +2818,12 @@ class MiraController(
 
         await self._ensure_tier1_loaded()
         _mark("tier1_await")
+        # Threaded on a cold cache, then read sync. `_get_cached_user_profile` is two
+        # DB round-trips (get_user + get_user_style_preferences) and ran on the loop —
+        # under 5 concurrent sessions the foreground reads on this path froze the loop
+        # for 18.9s cumulative, max 5.6s in one stretch, and pushed the median turn from
+        # 3.6s to 11.4s. Reuses the existing seam rather than adding a second thread hop.
+        await self._ensure_user_profile_cached()
         profile = self._get_cached_user_profile() or {}
         _mark("profile")
         cv_context = getattr(self, "_current_cv_context", None)
