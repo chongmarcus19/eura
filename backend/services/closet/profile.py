@@ -388,6 +388,30 @@ def update_profile_from_images(
     return profile
 
 
+def _resolve_clothing_gender(user: dict[str, Any]) -> str:
+    """The ONE shopping gender for this user, read from the SAME two places the chat/shop lane
+    reads — returned already canonical ("men"/"women"), or "" so the caller's men-first default
+    applies.
+
+    THE BUG THIS FIXES (2026-08-24). The feed read `users.gender_preference` and nothing else,
+    while the shop lane (`chat_handlers`) reads `known_facts.clothing_gender`. Two lanes, two
+    columns, one user — so an in-chat "shop me a jacket" correctly returned womenswear while the
+    Mart feed served a men's drop to the same account. The second half of the old expression
+    (`user.get("gender")`) was dead: there is no `users.gender` column, so the fallback could
+    only ever be None.
+
+    `gender_preference` is the onboarding pick and wins when it names a gender. It does NOT win
+    when it is "both-fluid": that normalizes to "" (deliberately, so the fluid case keeps the
+    men-first launch default) and must not shadow a REAL gender the conversation lane recorded.
+    """
+    kf = user.get("known_facts")
+    kf = kf if isinstance(kf, dict) else {}
+    for value in (user.get("gender_preference"), kf.get("clothing_gender")):
+        if canonical := normalize_gender(value):
+            return canonical
+    return ""
+
+
 # --------------------------------------------------------------------------- #
 # Default live reader (lazy — live smoke only)                                #
 # --------------------------------------------------------------------------- #
@@ -409,7 +433,7 @@ class DbProfileReader:
         db = self._database()
         user = db.get_user(user_id) or {}
         return {
-            "gender": user.get("gender_preference") or user.get("gender"),
+            "gender": _resolve_clothing_gender(user),
             "taste_identity": user.get("taste_identity"),
         }
 

@@ -70,6 +70,55 @@ _BUILDS_IN_FLIGHT: dict[str, asyncio.Task] = {}
 _BUILD_FAILURES: set[str] = set()
 
 
+def _drop_stale_gender(user_id: str, state: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Discard a stored drop that was built for the WRONG GENDER, keeping the ledger.
+
+    THE OBSERVED BUG (2026-08-24): four womenswear accounts were served a men's feed —
+    men's Clarks Wallabees, a BAPE "MENS" superstar, an all-menswear Old-Money look — while the
+    same accounts' in-chat "shop me X" correctly returned womenswear.
+
+    WHY. The drop is a STABLE DROP: built once, persisted to `users.mart_state`, and served
+    verbatim forever after (`get_feed`'s docstring — it deliberately never rebuilds per open).
+    But onboarding flips `hasCompletedOnboarding` at `OnboardingScreen.enterBeats()`, BEFORE
+    Beats 2-5 run, and `RootNavigator` fires `prefetchFeed()` off exactly that flag. Gender is
+    collected in Beat 3. So the sequence is: prefetch -> GET /mart/feed -> background build with
+    `gender_preference` still NULL -> men-first default -> ~50s later the drop is persisted, and
+    only THEN does Beat 3 write "womenswear". The men's drop then outlives the pick permanently.
+
+    The frontend ordering is fixed too (prefetch now waits for the beats), but ordering alone is
+    not the fix: gender can also change AFTER a drop exists — a conversational correction, a
+    re-onboard, a support edit — and every one of those leaves the same stale drop behind. This
+    is the invariant, checked where the drop is served: THE DROP'S GENDER MUST BE THE USER'S.
+
+    Drops the FEED only. `state` also carries the ledger (saved items, toward/away, budget
+    ceilings, the no-repeat window) — all of it gender-neutral and all of it earned by the user,
+    so it survives and the rebuild inherits it. Returning a state with no `feed` is what routes
+    the caller into the ordinary background-build path.
+
+    Fails OPEN: any error resolving the current gender leaves the stored drop untouched. A feed
+    that is stale is a smaller failure than a feed that will not load."""
+    if not (isinstance(state, dict) and isinstance(state.get("feed"), dict)):
+        return state
+    built_for = str((state["feed"].get("profile") or {}).get("gender") or "").strip().lower()
+    if built_for not in ("men", "women"):
+        return state  # no recorded gender -> nothing to disagree with
+    try:
+        from services.closet.profile import _resolve_clothing_gender
+
+        current = _resolve_clothing_gender(db.get_user(user_id) or {}) or "men"
+    except Exception:  # never fail a feed open on this check
+        logger.warning(f"[Mart] gender staleness check failed for user={user_id[:8]}", exc_info=True)
+        return state
+    if current == built_for:
+        return state
+    logger.warning(
+        f"[Mart] stored drop was built for gender={built_for} but user={user_id[:8]} is "
+        f"{current} - discarding the drop, keeping the ledger, rebuilding"
+    )
+    fresh = {k: v for k, v in state.items() if k != "feed"}
+    return fresh
+
+
 async def _build_drop_in_background(user_id: str, state: dict[str, Any] | None) -> None:
     """Build the user's first drop and persist it. Never raises into the event loop."""
     try:
@@ -115,6 +164,7 @@ async def get_feed(
     try:
         # Load the persisted drop (Option A, users.mart_state). Absent/feedless -> needs a build.
         state = await asyncio.to_thread(db.get_mart_state, user_id)
+        state = await asyncio.to_thread(_drop_stale_gender, user_id, state)
         has_drop = isinstance(state, dict) and bool(state.get("feed"))
         closet_size = await asyncio.to_thread(db.count_active_items, user_id)
 

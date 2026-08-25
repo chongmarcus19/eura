@@ -19,6 +19,8 @@ import type { MainTabParamList, RootStackParamList } from "../types/navigation";
 import { useTheme } from "../theme/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 import { prefetchFeed } from "../services/api/mart.service";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { ONBOARDING_KEYS } from "../services/api/config";
 import { HangerLoader } from "../components/ui/HangerLoader";
 
 // Import screens
@@ -291,11 +293,35 @@ export function RootNavigator() {
   const { isAuthenticated, isLoading, hasCompletedOnboarding } = useAuth();
   const { colors } = useTheme();
 
-  // Prefetch mart feed images in the background once authenticated
+  // Prefetch mart feed images in the background once authenticated — but NOT while the
+  // onboarding beats are still pending.
+  //
+  // hasCompletedOnboarding flips at `OnboardingScreen.enterBeats()`, BEFORE Beats 2-5 run, and
+  // the gender pick is collected in Beat 3. Prefetching off that flag alone fired GET /mart/feed
+  // while `gender_preference` was still NULL, which kicked off the ~50s background drop build on
+  // the men-first default. The drop is a STABLE DROP — built once and served verbatim forever —
+  // so a womenswear user's feed was menswear permanently (observed on four accounts).
+  //
+  // BEATS_PENDING is set by enterBeats and cleared when the beats finish, so waiting on it means
+  // the first build cannot start before the gender it needs exists. A returning user has no
+  // pending flag and prefetches exactly as before. The backend keeps its own belt: a stored drop
+  // built for the wrong gender is discarded and rebuilt at serve time.
   useEffect(() => {
-    if (isAuthenticated && hasCompletedOnboarding) {
-      prefetchFeed();
-    }
+    if (!(isAuthenticated && hasCompletedOnboarding)) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const beatsPending = await AsyncStorage.getItem(ONBOARDING_KEYS.BEATS_PENDING);
+        if (beatsPending === "true") return;
+      } catch {
+        // Storage unreadable: prefetching is an optimization, so fall through rather
+        // than stranding a returning user without a warm feed.
+      }
+      if (!cancelled) prefetchFeed();
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [isAuthenticated, hasCompletedOnboarding]);
 
   // Show loading screen while checking auth status

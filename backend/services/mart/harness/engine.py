@@ -805,9 +805,13 @@ def _apply_legitimacy_filter(products: list[Product], *, min_results: int = 3) -
 # deterministic guard drops any wrong-gender items that still leak. Both genders
 # supported; driven by user_context['gender'] ('men' | 'women'). The men's pattern can't
 # match "women" ('men' sits mid-word in wo-men, no word boundary).
+# The two patterns are DELIBERATELY SYMMETRIC. They were not: the men's pattern caught the bare
+# singular/plural ("woman", and "women" via the optional s), while the women's pattern required
+# the possessive and so read "Men's Nuptse" but not "Men Nuptse" / "Man's". Titles carry both
+# forms, so a women's feed leaked exactly the rows a men's feed would have dropped.
 _WRONG_GENDER = {
-    "men": re.compile(r"\b(women'?s?|woman|ladies|girls?|girl'?s)\b", re.I),
-    "women": re.compile(r"\b(men'?s|boys?|boy'?s)\b", re.I),
+    "men": re.compile(r"\b(women'?s?|woman'?s?|ladies|girls?|girl'?s)\b", re.I),
+    "women": re.compile(r"\b(men'?s?|man'?s?|boys?|boy'?s)\b", re.I),
 }
 
 
