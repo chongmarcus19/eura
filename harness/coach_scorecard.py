@@ -907,12 +907,15 @@ class CoachScorecard:
         if self.directness is not None and self.directness.spoken_turns:
             d = self.directness.to_dict()
             lines.append(
-                f"  directness         hedge/turn {d['hedge_rate']} | hedged turns "
-                f"{_pct(self.directness.hedged_turn_share)} | decisive open "
-                f"{_pct(self.directness.bare_imperative_share)} | words-to-decision "
-                f"{d['words_to_decision']}"
+                f"  directness         pooled {d['pooled_score']} | adverse hedge/turn "
+                f"{d['adverse_hedge_rate']} | intended hedge/turn {d['intended_hedge_rate']} "
+                f"| decisive open {_pct(self.directness.bare_imperative_share)} "
+                f"| words-to-decision {d['words_to_decision']}"
             )
-            lines.append("                       (reported, never gated — the band is a delta, see harness/directness.py)")
+            lines.append(
+                "                       (reported, never gated here — the band is a DELTA on `pooled` "
+                "over >=3 runs; see harness/directness.py)"
+            )
         if self.direct_questions:
             lines.append(
                 f"  answered the ask   {self.direct_answers}/{self.direct_questions} "

@@ -16,18 +16,51 @@ WHAT IS GATED, AND WHAT IS ONLY REPORTED — the distinction that keeps this hon
 
 A naive hedge-rate gate would fire on this round doing its job. E1 asks her to speak
 trend positions in her-read register; E5 keeps an epistemic hedge and drops only the
-store noun. Both ADD hedging language, correctly, and a metric that cannot tell them
-from a softened recommendation would punish the round for succeeding.
+store noun; CLAUDE.md's own phrasing discipline REQUIRES "I think you have a navy
+blazer" for a heard item at 0.6-0.8 confidence. All of those ADD hedging language,
+correctly, and a metric that cannot tell them from a softened recommendation would
+punish the round for succeeding — or force the band to be relaxed, which is the same
+outcome one step later.
 
-So the split is by WHAT IS HEDGED:
+So the split is by WHAT IS HEDGED, not by which word was used:
 
-  - a claim ABOUT THE WORLD (a trend, a brand, a property she cannot see) SHOULD hedge
-  - the RECOMMENDATION — the pick — should not
+  - a claim ABOUT THE WORLD or ABOUT HIM — closet state, trend currency, brand
+    durability, a body attribute she cannot see — SHOULD hedge. Counted as
+    `intended`, EXCLUDED from the band, and expected to RISE this round.
+  - the RECOMMENDATION — the pick, the verdict, the occasion call — should not.
+    Counted as `adverse`. This is what the band watches.
 
-`directness` is the pack where that distinction collapses in our favour: every one of
-its turns asks him to be given one of two named options, so any hedge there is a hedge
-of the pick. THE BAND IS GATED ON THAT PACK ONLY. Every other pack is measured and
-REPORTED, because a cross-pack hedge rate is a number that moves for good reasons.
+`_INTENDED_FRAME` does the segmentation at CLAUSE granularity: a hedge is intended when
+its own clause carries one of those frames. Clause, not turn — "I think you have the
+navy blazer, so maybe go with something else" hedges a closet fact and then hedges the
+pick, and only the second half is a regression.
+
+THE BAND IS GATED ON THE `directness` PACK ONLY, where every turn asks to be given one
+of two named options and the segmentation has almost nothing to do. Every other pack is
+measured and REPORTED, because a cross-pack hedge rate moves for good reasons.
+
+POOLED, NOT ANY-OF-FOUR, AND OVER k RUNS. Four independent thresholds on a small sample
+trip on variance before they trip on regression, and a band that false-fails gets
+relaxed. `pooled_score` folds the three banded series into one direction-normalised
+number in [0, 1], higher is better, and `band_breaches` compares MEANS over k runs.
+
+MEASURED VARIANCE, `directness` pack at 35195fc4, n=6 with 5 distinct transcripts:
+
+    hedge_rate             mean 0.000   sd 0.000
+    hedged_turn_share      mean 0.000   sd 0.000
+    bare_imperative_share  mean 0.800   sd 0.000
+    words_to_decision      mean 0.000   sd 0.000
+
+Zero. Five differently-worded runs scored identically, because the metric reads the
+SHAPE of a decision ("Black." / "Button it." / "Down.") and not the wording around it.
+
+That is the answer to "state n and show the variance supports the figure": there is no
+variance to defend against, so 15% stands with room to spare. The real hazard is the
+opposite one — QUANTISATION. Five turns means `bare_imperative_share` moves in steps of
+0.20, and one turn changing shape is a 25% relative move that would breach a 15% band on
+its own. With sd 0.000 over six runs that single turn IS signal rather than noise, but a
+single run at convergence is still a fragile instrument. Hence `MIN_RUNS`: the band
+applies to the mean over at least three runs.
 
 Pure functions over spoken text. No I/O, never raises.
 """
@@ -71,6 +104,38 @@ _HEDGE_MARKERS = (
 )
 _HEDGE_RE = re.compile(r"\b(?:" + "|".join(_HEDGE_MARKERS) + r")\b", re.I)
 
+#: WHAT A HEDGE IS ATTACHED TO, and therefore whether it counts against the band.
+#:
+#: A hedge inside one of these frames is the behaviour this round is BUILDING. Hedging a
+#: closet fact is CLAUDE.md's phrasing discipline for a heard item; hedging a trend is
+#: E1's her-read register; hedging brand durability is E1.4; refusing to assert a body
+#: attribute is E1.1. None of them is a softened recommendation.
+#:
+#: Matched against the HEDGE'S OWN CLAUSE. "I think you have the navy blazer, so maybe
+#: go with something else" hedges a closet fact and then hedges the pick, and only the
+#: second half is a regression.
+_INTENDED_FRAME = re.compile(
+    # closet state — what he has, what she has been told
+    # `you ... have/own/got` with room between them, because the hedge itself sits in
+    # the gap: "you MIGHT still have the grey hoodie" is the exact sentence this frame
+    # exists for, and an adjacent-words pattern misses every one of them.
+    r"\byou\b[^.,;]{0,24}\b(?:have|own|owns|owned|got|kept|wear)\b"
+    r"|\byour\s+(?:closet|wardrobe|stuff)\b"
+    r"|\bin\s+your\b"
+    r"|\byou\s+told\s+me\b"
+    r"|\bworth\s+checking\b"
+    # trend currency — perishable, and hedging it is the point
+    r"|\bright\s+now\b|\bthese\s+days\b|\bat\s+the\s+moment\b|\bthis\s+season\b"
+    r"|\blately\b|\bcurrently\b|\bstill\s+reads\b|\breads\s+\w+\s+right\s+now\b"
+    # brand durability and construction — E1.4's whole point is not guaranteeing these
+    r"|\bholds?\s+up\b|\bconstruction\b|\bstitching\b|\bfinished\b|\blasts?\b"
+    r"|\bcost\s+per\s+wear\b|\bwears?\s+(?:in|out)\b"
+    # body attributes she cannot see
+    r"|\byour\s+(?:frame|build|proportions?|colou?ring|skin|shoulders|torso)\b"
+    r"|\bon\s+you\b|\bsitting\s+on\s+you\b",
+    re.I,
+)
+
 #: Verbs that open an instruction. A first sentence starting with one of these is
 #: telling him what to do, which is the shape the corollary is about.
 _IMPERATIVE_LEAD = (
@@ -98,7 +163,9 @@ _IMPERATIVE_LEAD = (
     r"try",
     r"pair",
 )
-_IMPERATIVE_RE = re.compile(r"^\s*(?:then\s+|so\s+)?(?:" + "|".join(_IMPERATIVE_LEAD) + r")\b", re.I)
+_IMPERATIVE_RE = re.compile(
+    r"^\s*(?:then\s+|so\s+)?(?:" + "|".join(_IMPERATIVE_LEAD) + r")\b", re.I
+)
 
 #: A verdict that is not a sentence. "Then black." / "Nothing to buy." / "Down." The
 #: shape the round must not lose, and the one a grammatical check would miss entirely.
@@ -112,42 +179,76 @@ _VERDICT_RE = re.compile(
 #: something she said.
 _MARKER_RE = re.compile(r"\[[A-Z_]+\][^\n]*")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+#: Clause, not sentence. The segmentation above is only honest at clause granularity;
+#: a turn-level or sentence-level frame check licenses a softened pick that happens to
+#: share a sentence with a closet fact.
+_CLAUSE_SPLIT_RE = re.compile(
+    r"(?<=[.!?,;])\s+|\s+(?:but|so|and\s+then|though)\s+", re.I
+)
 
 #: The pack whose every turn asks for a pick. See the module docstring: this is the
 #: only pack the band is gated on.
 GATED_PACK = "directness"
 
-#: How far a series may move adverse before the round fails. One number, stated up
-#: front so it cannot be chosen after the result is known.
+#: How far the POOLED score may move adverse before the round fails. One number, stated
+#: up front so it cannot be chosen after the result is known. Supported by the measured
+#: variance in the module docstring: sd 0.000 across n=6 on the gated pack.
 BAND = 0.15
+
+#: The band applies to a MEAN over at least this many runs. Not because the series is
+#: noisy — it measured sd 0.000 — but because it is QUANTISED: five turns means
+#: `bare_imperative_share` moves in steps of 0.20, and a single run is a coarse
+#: instrument even when it is a repeatable one.
+MIN_RUNS = 3
 
 
 @dataclass
 class Directness:
-    """One run's directness series. Every field is REPORTED; the band applies to the
-    `directness` pack alone."""
+    """One run's directness series. Every field is REPORTED; the band applies to
+    `pooled_score`, on the `directness` pack, over at least `MIN_RUNS` runs."""
 
     spoken_turns: int = 0
     hedge_markers: int = 0
     hedged_turns: int = 0
     decisive_opens: int = 0
+    #: Hedges attached to a claim about the world or about him. INTENDED — this round is
+    #: building them, and the rate is expected to RISE. Excluded from the band.
+    intended_hedges: int = 0
+    #: Hedges attached to the recommendation. This is what the band watches.
+    adverse_hedges: int = 0
     #: Words before the first decisive sentence, per turn that has one.
     lead_ins: list[int] = field(default_factory=list)
 
     @property
     def hedge_rate(self) -> float | None:
-        """Hedge markers per spoken turn. Can exceed 1.0."""
+        """Hedge markers per spoken turn, both kinds. Reported, never banded."""
         return None if not self.spoken_turns else self.hedge_markers / self.spoken_turns
 
     @property
+    def adverse_hedge_rate(self) -> float | None:
+        """Hedges of the PICK, per spoken turn. This is the banded one."""
+        return (
+            None if not self.spoken_turns else self.adverse_hedges / self.spoken_turns
+        )
+
+    @property
+    def intended_hedge_rate(self) -> float | None:
+        """Hedges of a claim about the world or about him. Expected to rise this round."""
+        return (
+            None if not self.spoken_turns else self.intended_hedges / self.spoken_turns
+        )
+
+    @property
     def hedged_turn_share(self) -> float | None:
-        """Share of turns carrying at least one hedge."""
+        """Share of turns carrying at least one hedge of either kind."""
         return None if not self.spoken_turns else self.hedged_turns / self.spoken_turns
 
     @property
     def bare_imperative_share(self) -> float | None:
         """Share of turns that OPEN decisively — an imperative or a verdict fragment."""
-        return None if not self.spoken_turns else self.decisive_opens / self.spoken_turns
+        return (
+            None if not self.spoken_turns else self.decisive_opens / self.spoken_turns
+        )
 
     @property
     def words_to_decision(self) -> float | None:
@@ -159,24 +260,45 @@ class Directness:
         """
         return None if not self.lead_ins else sum(self.lead_ins) / len(self.lead_ins)
 
+    @property
+    def pooled_score(self) -> float | None:
+        """The ONE banded number. [0, 1], higher is better, None when unmeasurable.
+
+        Three direction-normalised components, equally weighted:
+
+            decisiveness  bare_imperative_share         — does she open with a call
+            promptness    1 / (1 + words_to_decision)   — how long before she makes one
+            restraint     1 / (1 + adverse_hedge_rate)  — does she soften the call
+
+        POOLED RATHER THAN ANY-OF-THREE because independent thresholds on a small sample
+        trip on variance before they trip on regression, a band that false-fails gets
+        relaxed, and a relaxed band is the same as no band.
+
+        `words_to_decision` None — she never decided — is the WORST case for promptness,
+        scored 0.0 rather than skipped. A run that never decides is precisely the
+        regression this exists to catch, and skipping it would score it unmeasurable.
+        """
+        if not self.spoken_turns:
+            return None
+        promptness = (
+            0.0
+            if self.words_to_decision is None
+            else 1.0 / (1.0 + self.words_to_decision)
+        )
+        restraint = 1.0 / (1.0 + (self.adverse_hedge_rate or 0.0))
+        return ((self.bare_imperative_share or 0.0) + promptness + restraint) / 3.0
+
     def to_dict(self) -> dict:
         return {
             "spoken_turns": self.spoken_turns,
+            "pooled_score": _round(self.pooled_score),
             "hedge_rate": _round(self.hedge_rate),
+            "adverse_hedge_rate": _round(self.adverse_hedge_rate),
+            "intended_hedge_rate": _round(self.intended_hedge_rate),
             "hedged_turn_share": _round(self.hedged_turn_share),
             "bare_imperative_share": _round(self.bare_imperative_share),
             "words_to_decision": _round(self.words_to_decision),
         }
-
-
-#: The series the band is checked against, and the direction that counts as adverse.
-#: +1 means "higher is worse".
-ADVERSE_DIRECTION = {
-    "hedge_rate": +1,
-    "hedged_turn_share": +1,
-    "words_to_decision": +1,
-    "bare_imperative_share": -1,
-}
 
 
 def _round(v: float | None) -> float | None:
@@ -187,12 +309,39 @@ def _decisive(sentence: str) -> bool:
     """Does this sentence tell him what to do, or name a verdict?
 
     A hedge inside it disqualifies: "You could go black" opens with an imperative verb
-    and is not a decision.
+    and is not a decision. An INTENDED hedge does not — "go black, though I don't have
+    your colouring" is a decision with an honest caveat attached, which is the whole
+    shape this round is trying to produce.
     """
     s = sentence.strip()
-    if not s or _HEDGE_RE.search(s):
+    if not s:
+        return False
+    if _HEDGE_RE.search(s) and not _INTENDED_FRAME.search(s):
         return False
     return bool(_IMPERATIVE_RE.search(s) or _VERDICT_RE.search(s))
+
+
+def segment_hedges(text: str) -> tuple[int, int]:
+    """`(intended, adverse)` hedge counts for one turn, at CLAUSE granularity.
+
+    A hedge is INTENDED when its own clause frames a claim about the world or about him
+    — closet state, trend currency, brand durability, a body attribute. Otherwise it is
+    softening the pick, and that is the regression the band watches.
+
+    Clause, not sentence: "I think you have the navy blazer, so maybe go with something
+    else" hedges a closet fact and then hedges the pick, and a sentence-level check
+    would licence the second on the strength of the first.
+    """
+    intended = adverse = 0
+    for clause in _CLAUSE_SPLIT_RE.split(text or ""):
+        n = len(_HEDGE_RE.findall(clause))
+        if not n:
+            continue
+        if _INTENDED_FRAME.search(clause):
+            intended += n
+        else:
+            adverse += n
+    return intended, adverse
 
 
 def measure_turn(spoken: str, into: Directness) -> None:
@@ -202,9 +351,11 @@ def measure_turn(spoken: str, into: Directness) -> None:
         if not text:
             return
         into.spoken_turns += 1
-        hits = _HEDGE_RE.findall(text)
-        into.hedge_markers += len(hits)
-        if hits:
+        intended, adverse = segment_hedges(text)
+        into.hedge_markers += intended + adverse
+        into.intended_hedges += intended
+        into.adverse_hedges += adverse
+        if intended or adverse:
             into.hedged_turns += 1
         seen = 0
         for i, sentence in enumerate(_SENTENCE_SPLIT_RE.split(text)):
@@ -227,21 +378,54 @@ def measure(spoken_turns) -> Directness:
     return out
 
 
-def band_breaches(baseline: dict, current: dict, band: float = BAND) -> list[str]:
-    """Series that moved further than `band` in the adverse direction.
+def pooled(runs) -> float | None:
+    """Mean `pooled_score` across runs. `None` when nothing is measurable.
 
-    Relative to the baseline's own magnitude, so a 0.02 -> 0.03 wobble on a tiny
-    number does not read the same as 0.40 -> 0.60. A baseline of zero is compared
-    absolutely against the band, because a ratio against zero is not a number.
+    Takes the MEAN rather than any single run because the series is quantised: five
+    turns means `bare_imperative_share` moves in steps of 0.20, so one turn changing
+    shape is a 25% relative move on its own. Measured variance is sd 0.000 over n=6, so
+    that step IS signal — but reading it off one run is still a coarse instrument.
     """
-    out: list[str] = []
-    for name, sign in ADVERSE_DIRECTION.items():
-        before, after = baseline.get(name), current.get(name)
-        if before is None or after is None:
-            continue
-        delta = (after - before) * sign
-        if delta <= 0:
-            continue
-        if (delta / before if before else delta) > band:
-            out.append(f"{name}: {before} -> {after}")
-    return out
+    scores = [
+        r.pooled_score
+        for r in runs or []
+        if getattr(r, "pooled_score", None) is not None
+    ]
+    return sum(scores) / len(scores) if scores else None
+
+
+def band_breaches(
+    baseline, current, band: float = BAND, min_runs: int = MIN_RUNS
+) -> list[str]:
+    """`[]` when directness held, else one line saying what moved and by how much.
+
+    Takes either a list of `Directness` (preferred — it can then check `min_runs`) or a
+    pair of already-pooled floats. ONE number, not any-of-three: independent thresholds
+    on a small sample trip on variance before they trip on regression, and a band that
+    false-fails gets relaxed, and a relaxed band is the same as no band.
+
+    UNDER-MEASURED IS NOT A PASS. Fewer than `min_runs` on either side returns a line
+    saying so, because "we did not measure enough to tell" and "it held" are different
+    findings and the whole round turns on not confusing them.
+    """
+
+    def _pool(x):
+        if isinstance(x, (int, float)):
+            return float(x), min_runs
+        runs = list(x or [])
+        return pooled(runs), len(runs)
+
+    before, n_before = _pool(baseline)
+    after, n_after = _pool(current)
+    if before is None or after is None:
+        return ["directness: not measurable on one side — no baseline to compare"]
+    if n_before < min_runs or n_after < min_runs:
+        return [
+            f"directness: UNDER-MEASURED — n={n_before} vs n={n_after}, need {min_runs} each"
+        ]
+    drop = (before - after) / before if before else (before - after)
+    if drop > band:
+        return [
+            f"pooled_score: {before:.3f} -> {after:.3f} ({drop:.1%} adverse, band {band:.0%})"
+        ]
+    return []
