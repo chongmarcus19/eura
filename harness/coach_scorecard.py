@@ -391,6 +391,11 @@ class CoachScorecard:
     # run full of these is an infrastructure report, and grading her prose against a
     # string she never generated is meaningless in both directions.
     infra_fallback_turns: list[int] = field(default_factory=list)
+    # E2 — SHE REOPENED A SETTLED OUTFIT. An accessory, a purchase or a camera invite
+    # on a turn after he asked to lock it in. GATED: "he told you it was finished" is
+    # the clearest trust signal in a session, and adding to it says you were not
+    # listening.
+    reopened_after_lock: list[str] = field(default_factory=list)
     # E5 — SHE NAMED THE STORE. "on record", "on file", "logged", "in my data".
     # GATED, and that is the whole point of the item: detect-only would mean she still
     # says it and a field records that she did. The internal closet is never
@@ -588,6 +593,9 @@ class CoachScorecard:
         # J3 — a rationale that is factually wrong about the garment on the table.
         # Confidently specific and wrong is worse than generic.
         "contradicted_rationale",
+        # E2 (2026-08-25) — content added after a lock. `0bb140be` and `endgame_combined`
+        # T4 are the same defect, one round apart.
+        "reopened_after_lock",
         # E5 (2026-08-25) — the store noun. Hard, because "the internal closet is never
         # user-facing" is a product decision rather than a preference, and the round
         # arbitrated that the POSTURE survives and the filing cabinet does not.
@@ -829,6 +837,7 @@ class CoachScorecard:
             "card_turns": self.card_turns,
             "repeated_acks": self.repeated_acks,
             "memory_narration": self.memory_narration,
+            "reopened_after_lock": self.reopened_after_lock,
             "recap_requests": self.recap_requests,
             "recap_misses": self.recap_misses,
             "recap_on_request_rate": _round(self.recap_on_request_rate),
@@ -1383,6 +1392,8 @@ def score_coach_run(
             card.invented_third_party.append(f'T{n}: "{ref}"')
         for bad in rw.get("contradicted_rationale") or []:
             card.contradicted_rationale.append(f'T{n}: "{bad}"')
+        for add in rw.get("reopened_after_lock") or []:
+            card.reopened_after_lock.append(f"T{n}: {add}")
         for leak in rw.get("memory_narration") or []:
             card.memory_narration.append(f'T{n}: "{leak}"')
         for ack in rw.get("repeated_acks") or []:
@@ -1478,6 +1489,12 @@ def score_coach_run(
             f"{len(card.repeated_acks)} turn(s) were nothing but the same ack as the turn "
             "before - reported, not gated (low severity; often a persona-mode artifact)"
         )
+    if card.reopened_after_lock:
+        lines.append(
+            f"  !! REOPENED         {len(card.reopened_after_lock)} addition(s) to an outfit he had locked"
+        )
+        for add in card.reopened_after_lock[:4]:
+            lines.append(f"                       {add}")
     if card.memory_narration:
         lines.append(
             f"  !! STORE NAMED      {len(card.memory_narration)} turn(s) told him where she keeps it "

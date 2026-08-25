@@ -379,6 +379,8 @@ def rewrite_snapshot() -> dict:
         # E5 — the store noun. Rides the same road as the three above, and the parity
         # test is what made adding it here non-optional rather than remembered.
         "memory_narration": [],
+        # E2 — what she added to an outfit the user had already settled.
+        "reopened_after_lock": [],
     }
     try:
         from controller import response_rewriter as rw
@@ -497,6 +499,8 @@ def rewrite_snapshot() -> dict:
             "repeated_acks": list(cap.get("repeated_acks") or []),
             # E5 — she named the store: "on record", "on file", "logged", "in my data".
             "memory_narration": list(cap.get("memory_narration") or []),
+            # E2 — an accessory, a purchase or a camera invite after "Locked."
+            "reopened_after_lock": list(cap.get("reopened_after_lock") or []),
         }
     except Exception:
         return default

@@ -70,6 +70,7 @@ from controller.coaching_keywords import (
     has_occasion_context as _has_occasion_context,
     imperative_camera_invite as _imperative_camera_invite,
     is_closure_signal,
+    is_lock_signal,
 )
 from controller import garment_facts as _garment_facts
 from controller import item_state as _items
@@ -1282,6 +1283,40 @@ class MiraController(
                             f"turn={iss['closed_at_turn']}"
                         )
 
+                # E2 — A LOCK IS NOT A CLOSE, AND IT STOPS NEW CONTENT ALL THE SAME
+                # (calibration round, 2026-08-25).
+                #
+                # Measured on `endgame_combined`, three turns after the transport repair
+                # made it visible:
+                #
+                #   T3  USER: ...can we lock that in as the final version?
+                #       EURA: Locked. Navy chinos, white knit, brown Chelsea boots.
+                #   T4  USER: yeah
+                #       EURA: A watch or a simple chain would finish it nicely. That
+                #             neckline's a bit bare for a wine bar. You wear either?
+                #
+                # She locked it and then reopened it with an accessory, a rationale and
+                # a question. `0bb140be` verbatim in kind.
+                #
+                # SEPARATE FROM `closed_at_turn` BECAUSE THEY MEAN DIFFERENT THINGS. A
+                # close ends the conversation and earns a farewell; a lock settles the
+                # OUTFIT while the conversation may still be alive — he can lock the fit
+                # and then ask about grooming, and `conversation_closed` would wrongly
+                # send him away. What a lock forbids is NEW CONTENT on the outfit: no
+                # garments, no accessories, no purchases, no camera invites. Recap or
+                # answer what he asks.
+                #
+                # STICKY, like the close. Once settled it stays settled unless he
+                # reopens it himself, and he reopens it by asking for something.
+                if self.fsm is not None and is_lock_signal(user_input):
+                    iss = self.fsm.in_session_state
+                    if not iss.get("locked_at_turn"):
+                        iss["locked_at_turn"] = len(self.state.conversation_history or []) + 1
+                        logger.info(
+                            f"[PIPELINE] stage=lock_detected | session={self.state.session_id} | "
+                            f"turn={iss['locked_at_turn']}"
+                        )
+
                 # A6 — FOLD THIS UTTERANCE INTO PER-ITEM STATE, before the prompt is
                 # built, so the answer she gives this turn is the one her state supports.
                 # Ownership, acceptance and purchase need are three axes; conflating them
@@ -1481,6 +1516,7 @@ class MiraController(
                 # makes a turn that never reached the rewriter read as captured=False
                 # instead of silently replaying the previous turn's stages.
                 _user_closed = bool(self.fsm is not None and (self.fsm.in_session_state or {}).get("closed_at_turn"))
+                _outfit_locked = bool(self.fsm is not None and (self.fsm.in_session_state or {}).get("locked_at_turn"))
 
                 begin_rewrite_capture(final_response)
 
@@ -1614,6 +1650,26 @@ class MiraController(
                 # CD finding 3 — she narrated her own memory state. The internal closet
                 # is never user-facing, and "wardrobe knowledge" is our word for a table.
                 _rw.detect_memory_narration(final_response)
+
+                # E2 — SHE REOPENED A SETTLED OUTFIT. Measured on `endgame_combined`,
+                # visible only after the transport repair three commits ago:
+                #
+                #   T3  USER: ...can we lock that in as the final version?
+                #       EURA: Locked. Navy chinos, white knit, brown Chelsea boots.
+                #   T4  EURA: A watch or a simple chain would finish it nicely. That
+                #             neckline's a bit bare for a wine bar. You wear either?
+                #
+                # Counts an accessory, a purchase or a camera invite on a turn after the
+                # lock — including the SIDEWAYS invite, a limitation scoped to her own
+                # vantage point ("one thing I can't call from here"), which reads as an
+                # opening and evades every invite pattern by having no ask in it.
+                #
+                # DETECT-ONLY HERE. The repair is the `outfit_locked` prompt section; a
+                # rewriter that amputated the tail of a turn would be the exact class of
+                # damage response_rewriter's own docstring warns about, and the honest
+                # version of the turn is a different sentence rather than a shorter one.
+                if _outfit_locked:
+                    _rw.detect_reopened_after_lock(final_response)
 
                 detect_personal_attribute_claims(final_response, has_color_analysis=self._has_color_analysis)
 
@@ -2966,6 +3022,9 @@ class MiraController(
             # closed, every later turn stays closed unless he asks something real, which
             # the section itself handles ("if they ask something real, they've reopened").
             "user_closed": bool(self.fsm and self.fsm.in_session_state.get("closed_at_turn")),
+            # E2 — the outfit is settled. Distinct from `user_closed`: no new garment,
+            # accessory, purchase or camera invite, but the conversation stays open.
+            "outfit_locked": bool(self.fsm and self.fsm.in_session_state.get("locked_at_turn")),
             # A11 — sticky, so a refusal outlives the 5-turn recent-conversation window.
             "accessory_rejected": bool(self.fsm and self.fsm.in_session_state.get("accessory_rejected")),
             # A12 — has she already put an outfit on the table, and did he ask to hear

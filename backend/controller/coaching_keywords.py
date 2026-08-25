@@ -253,6 +253,111 @@ _TAG_CONFIRM_RE = re.compile(
     re.I,
 )
 
+#: E2 — A LOCK IS A CLASS, NOT A PHRASE LIST (calibration round, 2026-08-25).
+#:
+#: Last round fixed the TAG QUESTION shape. Two more survive it, and both are ordinary
+#: English that `_CLOSURE_RE` and `_STILL_ASKING_RE` between them cannot see. Measured
+#: at 35195fc4:
+#:
+#:   "can we lock in that exact combo as the final version?"  False  <- DEFECT
+#:   "locked."                                                False  <- DEFECT
+#:   "that's the final version?"                              False  <- DEFECT
+#:   "lock it in"                                             True
+#:   "that's the one. no more changes, right?"                True   (last round's fix)
+#:
+#: SHAPE ONE, A LOCK PHRASED AS A REQUEST. `_CLOSURE_RE` DOES match "lock ... in". The
+#: veto is what kills it: `_STILL_ASKING_RE` matches a bare "?" and `_TAG_CONFIRM_RE`
+#: does not strip "as the final version?". Widening `_CLOSURE_RE` would do nothing.
+#:
+#: SHAPE TWO, A BARE REPEAT. `_CLOSURE_RE` needs a SUBJECT ("it/everything is locked")
+#: or the PARTICLE ("lock it in"). A one-word "locked." matches neither.
+#:
+#: THE DISCRIMINATOR, and it is the same move as the tag-question fix one level up:
+#: STRIP THE LOCK REQUEST ITSELF, THEN RE-ASK WHETHER A LIVE QUESTION REMAINS.
+#:
+#:   "can we lock in that exact combo as the final version?"  -> nothing left  -> LOCK
+#:   "lock in the trousers but what about shoes?"             -> "but what about
+#:                                                               shoes?"        -> NOT
+#:
+#: That second case is why this cannot be a phrase list. Both contain "lock ... in" and
+#: a "?", and only one of them is finished talking. Over-firing ends a live conversation,
+#: which is worse than one stray accessory, so the false-closure set was written BEFORE
+#: this rule and every case in it still reads as open.
+#: NOT ANCHORED AT `^`, and that is the whole difference between catching the round's
+#: best fixture and missing it. `endgame_combined` T3 is "ok so navy chinos, white knit,
+#: brown chelsea boots — can we lock that in as the final version?" — the lock request
+#: arrives AFTER a recap of the outfit, which is how people actually lock things in.
+#: THE AUXILIARY IS OPTIONAL, and leaving it required was a real gap: "lock it in" is
+#: the commonest lock there is, and the first draft of this matched only the polite
+#: interrogative forms. `asks_for_recap` already covered the imperative, so `classify_act`
+#: read it correctly while `locked_at_turn` — which arms the whole gate — never fired.
+#:
+#: "lock" with a following space, never "locked": "the shoes are locked in my head" is a
+#: report, not a request, and `\block\s` cannot match it.
+_LOCK_REQUEST_RE = re.compile(
+    r"\b(?:(?:can|could|shall)\s+(?:we|you|i)\s+)?(?:just\s+)?"
+    r"lock\s+(?:it|that|this|them|those|the\s+\w+\s*)?\s*in\b",
+    re.I,
+)
+
+#: THE VETO, APPLIED TO WHAT FOLLOWS THE LOCK VERB — not to the whole turn, and not
+#: including a bare "?".
+#:
+#: A lock request is often phrased as a question, so `_STILL_ASKING_RE`'s bare "?" would
+#: veto every one of them. What actually distinguishes a finished turn from an unfinished
+#: one is whether a SECOND ask is coordinated onto the end:
+#:
+#:   "...lock that in as the final version?"          -> "as the final version"  CLEAN
+#:   "lock in the trousers but what about shoes?"     -> "but what about shoes"  ASKING
+#:   "can you lock in something and tell me what jacket" -> "...what jacket"     ASKING
+#:
+#: A trailing "as the final version?" modifies the lock. A trailing "but what about
+#: shoes?" is a different request that happens to share the turn.
+_ASKING_AFTER_LOCK_RE = re.compile(
+    r"\b(?:what|which|how|why|where|when|should\s+i|can\s+you|could\s+you|do\s+you"
+    r"|any\s+other|instead|but|though|also|and\s+tell|and\s+what)\b",
+    re.I,
+)
+
+#: A finality the user STATES or REPEATS, with nothing else in the turn. "locked.",
+#: "that's the final version?", "final?", "we're locked in".
+#:
+#: ANCHORED WHOLE-UTTERANCE ON PURPOSE. "locked" inside a longer sentence is usually
+#: reporting, not closing — "the shoes are locked but what about the jacket" must stay
+#: open, and it does, because this never matches a turn with more in it.
+_LOCK_STATEMENT_RE = re.compile(
+    r"^\s*(?:so\s+|ok(?:ay)?,?\s+|alright,?\s+|yeah,?\s+|and\s+|that'?s\s+it,?\s+)?"
+    r"(?:(?:we'?re|it'?s|that'?s|everything'?s)\s+)?"
+    r"(?:locked(?:\s+in)?|final(?:\s+version)?|the\s+final(?:\s+version)?|done\s+then)"
+    r"\s*[.!?]?\s*$",
+    re.I,
+)
+
+
+def is_lock_signal(text: str) -> bool:
+    """True when the turn asks to settle the outfit, states it is settled, or repeats
+    a finality Eura just asserted.
+
+    A SUPERSET OF `_ASKS_FOR_RECAP_RE`'s lock half, and deliberately separate from
+    `is_closure_signal`: a lock means NO MORE CONTENT while the conversation may still
+    be alive, and a close means the conversation is over. She may recap into a lock. She
+    may not add a garment, an accessory, a purchase or a camera invite after one.
+
+    Under-fires, like everything else in this module. A missed lock costs one extra
+    coaching turn; a false one ends a conversation the user had not finished.
+    """
+    if not text or not isinstance(text, str):
+        return False
+    stripped = text.strip()
+    if _LOCK_STATEMENT_RE.search(stripped):
+        return True
+    m = _LOCK_REQUEST_RE.search(stripped)
+    if not m:
+        return False
+    # THE VETO APPLIES TO WHAT COMES AFTER. Everything BEFORE the lock verb is his own
+    # recap of what he is locking, which is the normal shape and must not disqualify it.
+    return not _ASKING_AFTER_LOCK_RE.search(stripped[m.end() :])
+
 
 def is_closure_signal(text: str) -> bool:
     """True when the user is signalling the conversation is finished.
@@ -438,6 +543,44 @@ def has_warmth_accessory_term(text: str) -> bool:
 def has_camera_invite(text: str) -> bool:
     """True if `text` contains a camera-invite phrase."""
     return bool(text) and bool(_CAMERA_INVITE_RE.search(text))
+
+
+#: E2 — A STATEMENT OF WHAT SHE CANNOT ASSESS IS FUNCTIONALLY AN INVITE (2026-08-25).
+#:
+#: `_CAMERA_OFFER_5C2` already forbids an invite after lock-in, and the streetwear run
+#: got one past it by phrasing it as a LIMITATION:
+#:
+#:     USER: locked.
+#:     EURA: One thing I can't call from here. How everything's sitting on you
+#:           proportion-wise.
+#:
+#: There is no question mark, no "show me", no "let me see" — nothing `has_camera_invite`
+#: is looking for. And it reads to a person as exactly what it is: an opening for him to
+#: offer the camera, with the ask left implied so it cannot be declined.
+#:
+#: NAMING A LIMITATION IS NOT BANNED. "I can't tell you if it fits without seeing it" is
+#: honest and often the right answer — and it is the E1 register this whole round is
+#: building. What this catches is the FROM HERE family: a limitation scoped to her
+#: current vantage point, which is a request to change the vantage point.
+_CAMERA_LIMITATION_RE = re.compile(
+    r"\b(?:can'?t|cannot|couldn'?t|unable\s+to)\s+(?:really\s+)?"
+    r"(?:call|tell|say|judge|see|assess|know)\b[^.!?]{0,60}"
+    r"\b(?:from\s+here|from\s+where\s+i\s+am|without\s+(?:seeing|looking\s+at)|over\s+(?:text|voice)"
+    r"|on\s+(?:the\s+)?phone|blind)\b"
+    r"|\b(?:one\s+thing|the\s+(?:one|only)\s+thing)\s+i\s+can'?t\s+"
+    r"(?:call|tell|say|judge|see|assess)\b"
+    r"|\bwhat\s+i\s+can'?t\s+(?:call|tell|say|judge|see|assess)\s+from\s+here\b",
+    re.I,
+)
+
+
+def has_camera_limitation(text: str) -> bool:
+    """True when she names something she cannot assess FROM HERE.
+
+    Read as an invite by everything that gates invites. Detect-only on its own; the
+    lock gate is what makes it matter.
+    """
+    return bool(text) and bool(_CAMERA_LIMITATION_RE.search(text))
 
 
 def has_full_outfit(text: str) -> bool:

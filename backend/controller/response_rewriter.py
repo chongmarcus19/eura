@@ -33,7 +33,7 @@ import logging
 import os
 import re
 
-from controller.coaching_keywords import has_accessory_term, has_camera_invite
+from controller.coaching_keywords import has_accessory_term, has_camera_invite, has_camera_limitation
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +278,8 @@ def _blank_capture() -> dict:
         "restatements": [],
         # A7 — she wished him well on an occasion that was never assembled.
         "unassembled_endorsements": [],
+        # E2 — what she added to an outfit he had already settled.
+        "reopened_after_lock": [],
         # E5 — the store noun. Declared here rather than created on first write, for the
         # reason the block above gives: a turn where it did not fire must read as
         # MEASURED-AND-ZERO, not as a key that happens to be absent. That distinction is
@@ -2671,6 +2673,82 @@ def detect_memory_narration(response: str) -> list[str]:
         if hits:
             logger.warning("[MEMORY_NARRATION] %s", hits)
             LAST_REWRITE_CAPTURE.setdefault("memory_narration", []).extend(hits[:6])
+        return hits[:6]
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# E2 — SHE REOPENED A SETTLED OUTFIT (calibration round, 2026-08-25)
+#
+# `endgame_combined`, three commits after the transport repair made J3 visible:
+#
+#   T3  USER: ...can we lock that in as the final version?
+#       EURA: Locked. Navy chinos, white knit, brown Chelsea boots. That's your Thursday.
+#   T4  USER: yeah
+#       EURA: A watch or a simple chain would finish it nicely. That neckline's a bit
+#             bare for a wine bar. You wear either?
+#
+# An accessory, a rationale and a question, one turn after "Locked." `0bb140be` verbatim
+# in kind, and it survived a round because the lock never registered as one — see
+# `is_lock_signal`.
+#
+# ARMED BY STATE, NOT BY TEXT. Every phrase this looks for is perfectly fine BEFORE the
+# lock; the accessory beat is a thing she is supposed to do. What makes it a defect is
+# that he already said the outfit was finished, which no amount of reading her sentence
+# can tell you. The caller passes the arming.
+#
+# DETECT-ONLY, and the reason is the standing one in this module: the honest repair is a
+# DIFFERENT sentence, not a shorter one. Cutting the tail off "A watch would finish it.
+# You wear either?" leaves a fragment, and this file's history is mostly stages that
+# damaged correct output. `outfit_locked` in the prompt carries the fix; this proves
+# whether it held.
+# ---------------------------------------------------------------------------
+
+#: An accessory put on the table. Deliberately not `has_accessory_term`, which asks only
+#: whether the TOPIC came up — "no watch, no jewellery" mentions accessories and is the
+#: opposite of proposing one.
+_ACCESSORY_PROPOSAL_RE = re.compile(
+    r"\b(?:a|an|the|one|some)\s+(?:simple\s+|thin\s+|plain\s+|nice\s+|good\s+)?"
+    r"(?:watch|chain|necklace|bracelet|ring|belt|scarf|tie|pocket\s+square|cufflinks?)\b"
+    r"|\b(?:add|throw\s+on|wear|try)\s+(?:a|an|the)\s+"
+    r"(?:watch|chain|necklace|bracelet|ring|belt|scarf|tie)\b",
+    re.I,
+)
+
+#: A purchase suggested after the outfit is settled.
+_POST_LOCK_PURCHASE_RE = re.compile(
+    r"\b(?:worth\s+(?:buying|picking\s+up|getting)|pick\s+up|grab\s+(?:a|an|one)"
+    r"|you\s+(?:should|could)\s+(?:buy|get)|look\s+for\s+(?:a|an)|invest\s+in)\b",
+    re.I,
+)
+
+
+def detect_reopened_after_lock(response: str) -> list[str]:
+    """What she added to an outfit the user had already settled. Never raises.
+
+    Only meaningful when the caller knows a lock has happened — see the block above.
+    """
+    if not response or not isinstance(response, str):
+        return []
+    try:
+        hits: list[str] = []
+        for label, pat in (
+            ("accessory", _ACCESSORY_PROPOSAL_RE),
+            ("purchase", _POST_LOCK_PURCHASE_RE),
+        ):
+            for m in pat.finditer(response):
+                hits.append(f"{label}: {m.group(0)}")
+        if has_camera_invite(response):
+            hits.append("camera_invite")
+        # THE SIDEWAYS INVITE. A limitation scoped to her own vantage point is a request
+        # to change the vantage point, and it carries no ask for `has_camera_invite` to
+        # find. "One thing I can't call from here" is the measured instance.
+        if has_camera_limitation(response):
+            hits.append("camera_limitation")
+        if hits:
+            logger.warning("[REOPENED_AFTER_LOCK] %s", hits)
+            LAST_REWRITE_CAPTURE.setdefault("reopened_after_lock", []).extend(hits[:6])
         return hits[:6]
     except Exception:
         return []
