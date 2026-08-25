@@ -709,6 +709,30 @@ _INTERROGATIVE_LEAD_RE = re.compile(
     re.I,
 )
 
+#: THE SAME WORDS, ANYWHERE IN THE CLAUSE. Anchoring to the clause start was not enough
+#: and CD's live probe is why:
+#:
+#:     "you tell me, what do i already have that works with it"
+#:
+#: The clause opens on "you", so `_INTERROGATIVE_LEAD_RE` did not match; `already have`
+#: then matched as an OWN cue, the pronoun in "it" resolved it against what SHE had
+#: proposed, and a fitted tee the user had never mentioned came back OWNED — with the
+#: question recorded as its own evidence.
+#:
+#: That is the mirror of the buy-question inversion: an interrogative ABOUT ownership
+#: read as an assertion OF ownership. Asking what he already has is the opposite of
+#: telling us.
+#:
+#: NOT used to suppress cues wholesale — see `observe_user_turn`. A question that also
+#: NAMES a garment ("i've got a blazer, does it work?") is still an ownership statement,
+#: and killing every cue in an interrogative clause would lose it. This gates only the
+#: bare-cue path, where there is no named garment and the referent is HER proposal.
+_INTERROGATIVE_ANYWHERE_RE = re.compile(
+    r"\b(?:what|which|how|where|when|why|who)\b"
+    r"|\b(?:do|does|did|can|could|should|would|is|are)\s+(?:i|we|you|he|she|they|it)\b",
+    re.I,
+)
+
 #: SHOPPING FRAMES ARE NOT DENIALS, and bundling them was the second half of the same
 #: defect. `_NOT_OWN_CUE_RE` carries "i'd need to buy" alongside "i don't own", on the
 #: reasoning that both state absence — true when the speaker names the garment, and
@@ -1825,10 +1849,19 @@ def observe_user_turn(
             continue
         #: See `_SHOPPING_FRAME_RE`. A shopping question is not a claim about his closet.
         _shopping_only = bool(_SHOPPING_FRAME_RE.search(clause)) and not _DENIAL_CUE_RE.search(clause)
+        #: See `_INTERROGATIVE_ANYWHERE_RE`. ASKING what he has is not TELLING us. On
+        #: this path the garment is one SHE proposed and he has not named it, so a
+        #: question cannot be the grounding for saying he owns it — which is exactly what
+        #: the recorded evidence would be: his question, verbatim.
+        _asking = bool(_INTERROGATIVE_ANYWHERE_RE.search(clause))
         for st in referents:
-            if own_cues and not _shopping_only:
+            if own_cues and not _shopping_only and not _asking:
                 st.ownership = own_cues[0][1]
-            if stance_cues:
+            # The same rule as ownership above, for the same reason. "what do i already
+            # have that works with it" carries `that works` — an ACCEPT cue — and he is
+            # asking which of his clothes work, not accepting one. A question settles
+            # nothing on either axis.
+            if stance_cues and not _asking:
                 st.stance = stance_cues[0][1]
                 st.rejection_scope = scope if st.stance == REJECTED else None
                 if st.stance == REJECTED and scope == SCOPE_DURABLE:

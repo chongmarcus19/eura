@@ -119,9 +119,7 @@ class TestPurchaseLanguageCannotChangeOwnership:
             row = ItemState(name=name, key=_key(name), raised_by="eura")
             states[row.key] = row
         observe_user_turn(states, "what do i wear under it", turn=4, eura_proposed=list(states))
-        assert all(st.ownership == UNKNOWN for st in states.values()), {
-            st.name: st.ownership for st in states.values()
-        }
+        assert all(st.ownership == UNKNOWN for st in states.values()), {st.name: st.ownership for st in states.values()}
 
     def test_a_genuine_i_wear_statement_still_lands(self):
         """The other half — "i wear that all the time" is exactly the ownership claim
@@ -427,3 +425,141 @@ class TestSnapshotRoundTrip:
         one = next(iter(rebuilt.values()))
         assert one.ownership == OWNED and one.stance == REJECTED
         assert one.ownership != UNKNOWN
+
+
+# ---------------------------------------------------------------------------
+# THE INVARIANT THE ROUND SHOULD HAVE HAD (CD live validation, 2026-08-25)
+# ---------------------------------------------------------------------------
+class TestEveryAxisIsMeasured:
+    """T1's exit criterion was written as "zero transitions of any row's OWNERSHIP field
+    not traceable to an explicit ownership statement".
+
+    CD's probe found a false positive on `shopping_interest` — three owned garments in an
+    INVENTORY statement all marked as shopping interest — and pointed out that it could
+    not fail that criterion by construction. The round separated seven axes and then
+    measured one of them.
+
+    So this is the criterion generalised: an utterance that addresses ONE axis moves that
+    axis and leaves the other five alone. Four of the six are model-only
+    (`condition_issue`, `wants_replacement`, `wants_variant`, `shopping_interest`) and
+    had nothing but a sentence of prompt guarding them, which is why the hole was there.
+    """
+
+    AXES = (
+        "fit_concern",
+        "condition_issue",
+        "wants_replacement",
+        "wants_variant",
+        "general_dislike",
+        "shopping_interest",
+    )
+
+    @staticmethod
+    def _row(name, **kw):
+        return {"name": name, "ownership": "owned", **kw}
+
+    def _validate(self, utterance, rows):
+        from controller.item_extractor import validate
+
+        return validate(rows, turn=1, occasion=None, utterance=utterance)
+
+    def test_an_inventory_statement_sets_no_predicate_axis(self):
+        """CD's finding 1, verbatim. He listed what he owns; he raised nothing else."""
+        utterance = "all i really own is streetwear, baggy cargos, graphic tees, a couple bombers"
+        rows = [
+            self._row("baggy cargos", shopping_interest=True),
+            self._row("graphic tees", shopping_interest=True, wants_variant="bolder"),
+            self._row("couple bombers", condition_issue="worn", wants_replacement=True),
+        ]
+        for state in self._validate(utterance, rows):
+            for axis in self.AXES:
+                assert not getattr(state, axis), f"{state.name} got {axis} from an inventory statement"
+
+    def test_the_axes_still_land_when_he_actually_raises_them(self):
+        """The half that proves this is a floor against inference and not a mute button.
+        One sentence, four subjects raised, four axes set."""
+        utterance = "these chinos are shot, i need to buy a new pair, something slimmer"
+        rows = [
+            self._row(
+                "chinos",
+                condition_issue="worn out",
+                wants_replacement=True,
+                shopping_interest=True,
+                wants_variant="slimmer",
+            )
+        ]
+        state = self._validate(utterance, rows)[0]
+        assert state.condition_issue and state.wants_replacement
+        assert state.shopping_interest and state.wants_variant
+
+    def test_a_fit_sentence_does_not_set_a_shopping_axis(self):
+        utterance = "make sure the overshirt isn't too boxy on me"
+        rows = [self._row("overshirt", fit_concern="boxy", shopping_interest=True)]
+        state = self._validate(utterance, rows)[0]
+        assert state.fit_concern == "boxy"
+        assert not state.shopping_interest
+
+    def test_a_caller_that_passes_no_utterance_keeps_the_old_behaviour(self):
+        """The guard defaults open rather than closed. A caller that cannot supply the
+        utterance must not have every axis silently zeroed — a guard that eats data when
+        it is under-informed is the failure this file exists to catch, one layer up."""
+        rows = [self._row("chinos", shopping_interest=True, condition_issue="worn")]
+        state = self._validate("", rows)[0]
+        assert state.shopping_interest and state.condition_issue
+
+
+class TestAskingIsNotTelling:
+    """CD's finding 2 — the mirror image of the round's headline defect.
+
+        turn 1: she proposes a fitted tee (raised_by eura, ownership unknown)
+        turn 2 user: "you tell me, what do i already have that works with it"
+        turn 2 state: tee OWNED, accepted, evidence = the question verbatim
+
+    He never said he owns a tee. He asked what he has. The evidence field recording his
+    question as the grounding is the tell.
+
+    `_INTERROGATIVE_LEAD_RE` was anchored to the clause START and this question has a
+    lead-in ("you tell me,"), so the guard never fired; `already have` then matched as an
+    ownership cue and the bare-cue path bound it to her proposal.
+    """
+
+    @staticmethod
+    def _proposed(*names):
+        states = {}
+        for n in names:
+            row = ItemState(name=n, key=_key(n), raised_by="eura")
+            states[row.key] = row
+        return states
+
+    def test_asking_what_he_owns_does_not_make_him_own_it(self):
+        states = self._proposed("fitted tee")
+        observe_user_turn(
+            states, "you tell me, what do i already have that works with it", turn=2, eura_proposed=list(states)
+        )
+        tee = next(iter(states.values()))
+        assert tee.ownership != OWNED, tee.evidence
+
+    def test_the_question_does_not_settle_the_stance_either(self):
+        """ "that works" is in the clause and he is asking WHICH of his clothes work, not
+        accepting one. A question settles nothing on either axis."""
+        states = self._proposed("fitted tee")
+        observe_user_turn(
+            states, "you tell me, what do i already have that works with it", turn=2, eura_proposed=list(states)
+        )
+        assert next(iter(states.values())).stance != "accepted"
+
+    @pytest.mark.parametrize("said", ["yeah i already have that", "i already have one of those"])
+    def test_a_genuine_bare_ownership_claim_still_lands(self, said):
+        states = self._proposed("fitted tee")
+        observe_user_turn(states, said, turn=2, eura_proposed=list(states))
+        assert next(iter(states.values())).ownership == OWNED
+
+    def test_a_genuine_bare_acceptance_still_lands(self):
+        states = self._proposed("fitted tee")
+        observe_user_turn(states, "yeah that works", turn=2, eura_proposed=list(states))
+        assert next(iter(states.values())).stance == "accepted"
+
+    def test_a_question_about_whether_it_works_accepts_nothing(self):
+        states = self._proposed("fitted tee")
+        observe_user_turn(states, "does that work?", turn=2, eura_proposed=list(states))
+        assert next(iter(states.values())).stance != "accepted"

@@ -203,7 +203,7 @@ def _grounded(name: str) -> bool:
     return bool(extract_item_phrases(name or ""))
 
 
-def validate(rows, *, turn: int, occasion: str | None) -> list[ItemState]:
+def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> list[ItemState]:
     """Schema-check and ground `rows` into ItemState objects. Never raises.
 
     Guards 1 and 2. Anything that fails either is dropped, counted, and named —
@@ -257,11 +257,24 @@ def validate(rows, *, turn: int, occasion: str | None) -> list[ItemState]:
                 # have it render in the prompt as a garment property, so the free-text
                 # axes are trimmed to a short span and the flags are coerced to bool.
                 fit_concern=_short(row.get("fit_concern")),
-                condition_issue=_short(row.get("condition_issue")),
-                wants_replacement=bool(row.get("wants_replacement")),
-                wants_variant=_short(row.get("wants_variant"), limit=48),
+                # GROUNDED PER AXIS — see `_AXIS_GROUNDING`. `utterance` defaults to ""
+                # so a caller that does not pass it gets the old behaviour rather than
+                # every axis silently zeroed; the live path always passes it.
+                condition_issue=(
+                    _short(row.get("condition_issue"))
+                    if not utterance or _axis_grounded("condition_issue", utterance)
+                    else None
+                ),
+                wants_replacement=bool(row.get("wants_replacement"))
+                and (not utterance or _axis_grounded("wants_replacement", utterance)),
+                wants_variant=(
+                    _short(row.get("wants_variant"), limit=48)
+                    if not utterance or _axis_grounded("wants_variant", utterance)
+                    else None
+                ),
                 general_dislike=bool(row.get("general_dislike")),
-                shopping_interest=bool(row.get("shopping_interest")),
+                shopping_interest=bool(row.get("shopping_interest"))
+                and (not utterance or _axis_grounded("shopping_interest", utterance)),
             )
         )
     descriptor, unknown = _split_drops(dropped)
@@ -272,6 +285,66 @@ def validate(rows, *, turn: int, occasion: str | None) -> list[ItemState]:
     LAST_EXTRACTION["dropped_malformed"] = malformed
     LAST_EXTRACTION["kept"] = len(out)
     return out
+
+
+#: AN AXIS FIRES ONLY ON LANGUAGE THAT ADDRESSES THAT AXIS (CD live validation, 2026-08-25).
+#:
+#: FOUR OF THE SIX NEW AXES ARE MODEL-ONLY — `condition_issue`, `wants_replacement`,
+#: `wants_variant` and `shopping_interest` have no deterministic writer, so the prompt
+#: was their entire guard. Ownership and stance have accumulated a polarity check, a
+#: question guard, a shopping-frame split and a clause boundary; these four had a
+#: sentence apiece in a system message.
+#:
+#: CD's probe found the shape: an INVENTORY statement — "all i really own is streetwear,
+#: baggy cargos, graphic tees, a couple bombers" — came back with `shopping_interest`
+#: true on all three garments. He expressed no shopping interest. Ownership was correct,
+#: which is what makes it the old defect on a new axis rather than the old defect back.
+#:
+#: AND THE ROUND'S OWN CRITERION COULD NOT FAIL ON IT. T1's exit criterion is written as
+#: zero transitions of any row's OWNERSHIP field not traceable to an explicit ownership
+#: statement. A false positive on any of the other five axes cannot fail that by
+#: construction. The round separated the axes and then measured one of them.
+#:
+#: So each axis now has to find a word in the UTTERANCE that is about it, the same way
+#: `_grounded` requires a garment noun in the name. Deliberately generous — this is a
+#: floor against inference, not a vocabulary of every way to say a thing. What it stops
+#: is an axis set from a sentence that never raised the subject.
+_AXIS_GROUNDING: dict[str, str] = {
+    "shopping_interest": (
+        r"\b(?:buy|buying|bought|get|getting|pick\s+up|shop|shopping|purchase|invest"
+        r"|order|spend|budget|worth\s+it|need\s+(?:a|an|some|new)|looking\s+for"
+        r"|in\s+the\s+market|add\s+to)\b"
+    ),
+    "wants_replacement": (
+        r"\b(?:replace|replacing|new\s+(?:one|pair|set)|another\s+(?:one|pair)"
+        r"|fresh|upgrade|swap\s+(?:it|them)\s+out|due\s+for|time\s+for\s+a\s+new)\b"
+    ),
+    "condition_issue": (
+        r"\b(?:worn|wearing\s+out|old|beat\s+up|beaten|knackered|shot|trashed|ruined"
+        r"|stain|stained|scuff|scuffed|hole|holes|frayed|fading|faded|stretched|shrunk"
+        r"|bobbl|pill(?:ing|ed)?|falling\s+apart|past\s+it|had\s+it)\b"
+    ),
+    "wants_variant": (
+        r"\b(?:want|wants|wanting|like\s+(?:a|an|some)|different|another|bolder|louder"
+        r"|slimmer|wider|darker|lighter|heavier|nothing\s+(?:with|like)|not\s+this\s+kind"
+        r"|something\s+(?:more|less|with)|looking\s+for|prefer)\b"
+    ),
+}
+
+_AXIS_GROUNDING_RE = {axis: re.compile(pat, re.I) for axis, pat in _AXIS_GROUNDING.items()}
+
+
+#: Counted like every other drop in this module. An axis silently discarded is the same
+#: defect as one silently invented, and X6's rule is that a guard reports what it ate.
+def _axis_grounded(axis: str, utterance: str) -> bool:
+    """Did the utterance raise the subject this axis is about? Never raises."""
+    pattern = _AXIS_GROUNDING_RE.get(axis)
+    if pattern is None:
+        return True
+    try:
+        return bool(pattern.search(utterance or ""))
+    except Exception:
+        return True
 
 
 def _short(value, *, limit: int = 24) -> str | None:
@@ -359,7 +432,7 @@ async def extract_items(user_text: str, *, turn: int, occasion: str | None = Non
         if rows is None:
             raise ValueError(f"no `items` key in extraction payload (keys={list(payload)[:6]})")
         LAST_EXTRACTION["rows"] = len(rows) if isinstance(rows, list) else 0
-        states = validate(rows, turn=turn, occasion=occasion)
+        states = validate(rows, turn=turn, occasion=occasion, utterance=user_text)
         LAST_EXTRACTION["ok"] = True
         return states
     except Exception as e:
