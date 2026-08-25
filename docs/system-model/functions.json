@@ -579,7 +579,7 @@
 "controller/item_state.py::seed_from_wardrobe": "live|prod|coaching|1711",
 "controller/item_state.py::speech_tier": "live|prod|coaching|151",
 "controller/item_state.py::state_summary": "live|prod|coaching|2199",
-"controller/item_state.py::states_from_snapshot": "nonprod_only|prod|coaching|2275",
+"controller/item_state.py::states_from_snapshot": "nonprod_only|prod|coaching|2302",
 "controller/item_state.py::to_dict": "live|prod|coaching|187",
 "controller/item_state.py::wardrobe_garment": "live|prod|coaching|1201",
 "controller/local_segmenter.py::_attach_semantics": "live|prod|camera_cv|76",

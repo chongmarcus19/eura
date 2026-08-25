@@ -1350,3 +1350,81 @@ class TestKeyColourVocabulary:
 
         seeded = next(st for st in states.values() if st.name == "light blue oxford")
         assert seeded.ownership == OWNED
+
+
+class TestNotOwnedOutranksRejected:
+    """R2 defect 5, and it is the mechanism behind the harm CD named in finding 6 —
+    next session she still believes he owns a garment he told her he does not.
+
+    `state_summary` bucketed a rejection first and then `continue`d, which made
+    `not_owned` and `rejected` mutually exclusive BY CONSTRUCTION. Deny and decline the
+    same garment in one breath — ordinary English, and CD's own utterance — and the
+    denial stopped existing.
+
+    Not the filtered-view trap the handoff warns about, where a display hides a row
+    that is fine underneath. `state_summary`'s own docstring says it is the projection
+    THE PROMPT reads. She could not see it either.
+
+    Shape ratified by CD (board 18): not_owned wins. A rejection is session-scoped and
+    stops her suggesting a thing she could not have suggested anyway; not owning it is
+    durable.
+    """
+
+    def _summary(self, ownership, stance):
+        from controller.item_state import ItemState, state_summary
+
+        return state_summary(
+            {
+                "white:oxford:shirt": ItemState(
+                    name="white oxford",
+                    key="white:oxford:shirt",
+                    ownership=ownership,
+                    stance=stance,
+                    raised_by="user",
+                )
+            }
+        )
+
+    def test_a_denial_survives_a_decline(self):
+        """THE HEADLINE. Before the fix `not_owned` came back empty here."""
+        from controller.item_state import NOT_OWNED, REJECTED
+
+        summary = self._summary(NOT_OWNED, REJECTED)
+        assert summary["not_owned"] == ["white oxford"]
+        assert summary["rejected"] == ["white oxford"]
+
+    def test_the_prompt_is_told_both_and_they_agree(self):
+        """CD's check: no combination may produce an instruction the model cannot
+        follow. Both lines mean do not suggest this, so they are redundant rather than
+        contradictory — and redundant is the safe direction."""
+        from controller.item_state import NOT_OWNED, REJECTED
+        from prompts.eura_coaching_system import _format_item_state_for_prompt
+
+        rendered = _format_item_state_for_prompt(self._summary(NOT_OWNED, REJECTED))
+        assert "HE'S TOLD YOU HE DOESN'T HAVE: white oxford" in rendered
+        assert "HE'S SAID NO TO: white oxford" in rendered
+
+    def test_an_owned_rejection_is_still_a_rejection_only(self):
+        """The occasion-scoped decline, which was always correct and must not change:
+        he has it, he is not wearing it tonight."""
+        from controller.item_state import OWNED, REJECTED
+
+        summary = self._summary(OWNED, REJECTED)
+        assert summary["rejected"] == ["white oxford"]
+        assert summary["owns"] == []
+        assert summary["not_owned"] == []
+
+    def test_a_rejection_never_reaches_the_shopping_list(self):
+        """`needs_purchase` is `not_owned AND accepted`, so falling through to the buy
+        check is safe by construction — but it is the one bucket where a wrong answer
+        spends his money, so it is pinned rather than reasoned about."""
+        from controller.item_state import NOT_OWNED, REJECTED
+
+        assert self._summary(NOT_OWNED, REJECTED)["needs_purchase"] == []
+
+    def test_the_unengaged_bucket_is_unaffected(self):
+        """`unengaged` reads owned + unconsidered and sits below the short-circuit;
+        the fall-through must not put a declined garment into it."""
+        from controller.item_state import NOT_OWNED, REJECTED
+
+        assert self._summary(NOT_OWNED, REJECTED)["unengaged"] == []

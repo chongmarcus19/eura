@@ -2240,7 +2240,34 @@ def state_summary(states: dict[str, ItemState]) -> dict:
             dislikes.append(st.name)
         if st.stance == REJECTED:
             rejected.append(st.name)
-            continue
+            # R2 defect 5 — NOT_OWNED OUTRANKS REJECTED, and an unconditional `continue`
+            # here was how she went on believing he owns a garment he had just denied.
+            #
+            # The short-circuit made `not_owned` and `rejected` mutually exclusive by
+            # construction, so a garment he DENIES and DECLINES in one breath — ordinary
+            # English, and exactly CD's finding-6 utterance — reached this function as a
+            # correct row and left it as a rejection only:
+            #
+            #     not_owned + unconsidered  ->  not_owned=[white oxford]  rejected=[]
+            #     not_owned + REJECTED      ->  not_owned=[]              rejected=[white oxford]
+            #
+            # And this projection is what THE PROMPT reads, not only the transcript — so
+            # this is not the filtered-view trap where a good row hides behind a display.
+            # The row was fine underneath and she could not see it either. The moment he
+            # declined a garment he did not own, the fact that he did not own it stopped
+            # existing for her.
+            #
+            # A rejection is the LESS important fact: it is session-scoped, and it stops
+            # her suggesting something she could not have suggested anyway. Not owning it
+            # is durable. So a not-owned row falls through and appears in BOTH buckets,
+            # which is redundant rather than contradictory — both already mean do not
+            # suggest this. An OWNED row that is rejected still short-circuits, because
+            # that is the occasion-scoped decline and it is correctly a rejection only.
+            #
+            # `needs_purchase` below is safe to fall into: it requires `stance ACCEPTED`,
+            # which a rejected row cannot hold.
+            if st.ownership != NOT_OWNED:
+                continue
         if st.needs_purchase:
             buy.append(st.name)
         if st.ownership == NOT_OWNED:
