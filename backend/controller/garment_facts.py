@@ -77,11 +77,35 @@ _BARE_NECK_RE = re.compile(
 _COLLAR_RE = re.compile(r"\b(?:the\s+)?collar\b", re.I)
 
 
+#: A NECKLINE NAMED ON THE GARMENT BEATS THE GARMENT'S DEFAULT (2026-08-25).
+#:
+#: NOT a row in `_FACTS`, and the first draft of this made it one — which does not work,
+#: because the table is walked longest-key-first and the HEAD NOUN is usually the longer
+#: word. "v-neck sweater" matched `sweater` (7) before `v-neck` (6) and came back
+#: covers_neck=True, so "that neckline's a bit bare" produced a finding on a garment
+#: where the sentence is TRUE. Adding the row moved the bug rather than fixing it.
+#:
+#: The right shape is precedence, not length: a neckline is a MODIFIER, and naming one
+#: overrides whatever the category would have said. Checked before the walk for exactly
+#: that reason. `_FACTS`' own docstring already asserted the fact ("A v-neck does not")
+#: and had no way to act on it.
+_NECKLINE_OVERRIDE = (
+    (re.compile(r"\bv[\s-]?necks?\b", re.I), {"covers_neck": False, "has_collar": False}),
+    (re.compile(r"\bscoop[\s-]?necks?\b", re.I), {"covers_neck": False, "has_collar": False}),
+    (re.compile(r"\bopen[\s-]?necks?\b", re.I), {"covers_neck": False, "has_collar": False}),
+)
+
+
 def _facts_for(name: str) -> dict[str, bool]:
     """What we know about the garment `name` denotes. `{}` when we know nothing."""
     if not isinstance(name, str) or not name:
         return {}
     low = name.casefold()
+    # A NAMED NECKLINE FIRST. See `_NECKLINE_OVERRIDE`: this cannot be expressed as a
+    # table row, because the walk below is longest-key-first and the head noun wins.
+    for pat, facts in _NECKLINE_OVERRIDE:
+        if pat.search(low):
+            return facts
     # Longest key first so "overshirt" is not read as "shirt".
     for key in sorted(_FACTS, key=len, reverse=True):
         if re.search(rf"\b{re.escape(key)}s?\b", low):

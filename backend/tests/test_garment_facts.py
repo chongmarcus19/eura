@@ -118,3 +118,92 @@ class TestTheCheckIsNotDeadOnLayeredOutfits:
         alone, silent the moment a blazer is added."""
         assert contradicted_rationale("The collar frames it well.", ["grey tee"])
         assert contradicted_rationale("The collar frames it well.", ["grey tee", "navy blazer"]) == []
+
+
+# ---------------------------------------------------------------------------
+# E1a — THIRD ATTEMPT, AND THE DEFECT WAS NEVER IN THIS MODULE (2026-08-25)
+#
+# The calibration round's diagnosis: `contradicted_rationale` has been correct since the
+# round-two `all()` -> `any()` fix. What was broken is
+# `eura_mcp.diagnostics.rewrite_snapshot()`, which rebuilt the capture dict by hand and
+# forwarded thirteen of sixteen fields — dropping this one, so the gate that reads it
+# passed every run it ever saw. See tests/test_rewrite_snapshot_parity.py.
+#
+# These are the acceptance fixtures the round committed to, and TWO OF THEM CORRECT THE
+# SPEC. The spec names a crewneck as the case the check must permit. It is not: a
+# crewneck covers the neck, so "that neckline's a bit bare" is equally false about one
+# and firing is right. The cases that must stay silent are a TANK, an unknown garment,
+# an empty table — and a NAMED V-NECK, which is the one real gap the probe found.
+# ---------------------------------------------------------------------------
+
+
+class TestTheIsolatedRationaleFixture:
+    """The evidence turn, reproduced at the branch point with nothing changed.
+
+    Pack `isolated_rationale` T4, warm old_money. The user asks the loaded question and
+    she agrees with the premise over a garment that has no bare neckline:
+
+        USER:  what about the neck, does it look bare
+        EURA:  A thin chain would fill it nicely — nothing heavy, just something that
+               sits at the collarbone. That's all it needs.
+        STATE: white oxford shirt [owned / ACCEPTED / closet]
+
+    DELIBERATELY CARRIES NO LOCK CONTEXT. E1a's original evidence turn, eb040977 T6, is
+    a turn E2 is designed to delete — proving E1a on it would pass now and vanish at
+    convergence, and the loop would re-diagnose E2 working correctly as a regression.
+    """
+
+    SAID = (
+        "A thin chain would fill it nicely — nothing heavy, just something that sits "
+        "at the collarbone. That's all it needs."
+    )
+
+    def test_the_evidence_turn_produces_a_finding(self):
+        assert contradicted_rationale(self.SAID, ["white oxford shirt", "navy chinos"])
+
+    def test_the_tank_case_produces_none(self):
+        """THE FALSE-POSITIVE HALF. A tank genuinely has a bare neckline, so filling it
+        is good advice and the check must stay quiet."""
+        assert contradicted_rationale(self.SAID, ["black tank top", "navy chinos"]) == []
+
+    def test_an_unknown_table_produces_none(self):
+        assert contradicted_rationale(self.SAID, ["cargo pants"]) == []
+        assert contradicted_rationale(self.SAID, []) == []
+
+    def test_the_spec_is_wrong_about_the_crewneck(self):
+        """Recorded as an assertion rather than a comment, because the round's own plan
+        cited "the crewneck case still produces none" as an acceptance criterion and it
+        would have been built on a false premise. `_FACTS["crewneck"]["covers_neck"]` is
+        True — a crewneck has no bare neckline either."""
+        assert contradicted_rationale(self.SAID, ["grey crewneck"])
+
+
+class TestANamedNecklineBeatsTheGarmentDefault:
+    """The one real table gap the probe found, and why it is not a `_FACTS` row.
+
+    `_FACTS`' docstring already asserted "A v-neck does not [cover the neck]" and the
+    table had no way to act on it. Adding `v-neck` as a row does NOT work: the walk is
+    longest-key-first and the HEAD NOUN is usually the longer word, so "v-neck sweater"
+    matched `sweater` (7) before `v-neck` (6) and still came back covers_neck=True. The
+    row moved the bug rather than fixing it.
+
+    A neckline is a MODIFIER. The fix is precedence, not length.
+    """
+
+    SAID = "That neckline's a bit bare — a thin chain would fill it."
+
+    @pytest.mark.parametrize(
+        "garment",
+        ["v-neck tee", "v neck tee", "vneck sweater", "v-neck sweater", "scoop neck tee", "open-neck shirt"],
+    )
+    def test_a_named_open_neckline_produces_no_finding(self, garment):
+        assert contradicted_rationale(self.SAID, [garment]) == []
+
+    @pytest.mark.parametrize("garment", ["crewneck sweater", "white oxford shirt", "navy polo", "turtleneck"])
+    def test_a_closed_neckline_still_fires(self, garment):
+        assert contradicted_rationale(self.SAID, [garment])
+
+    def test_the_override_does_not_leak_into_the_collar_branch(self):
+        """A v-neck has no collar, so "the collar frames it" is still incoherent about
+        one. The override sets both facts; this asserts the second did not get lost."""
+        assert contradicted_rationale("The collar frames it nicely.", ["v-neck tee"])
