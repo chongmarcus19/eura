@@ -73,6 +73,8 @@ from controller.coaching_keywords import (
     is_lock_signal,
     states_purchase_restraint,
 )
+from controller.coaching_keywords import has_currency_qualification as _has_currency_qualification
+from controller.coaching_keywords import is_currency_query as _is_currency_query
 from controller import garment_facts as _garment_facts
 from controller import item_state as _items
 from controller import occasion_state as _occasions
@@ -1661,6 +1663,26 @@ class MiraController(
                 # is never user-facing, and "wardrobe knowledge" is our word for a table.
                 _rw.detect_memory_narration(final_response)
 
+                # C1 — A CURRENCY QUESTION ANSWERED FROM STATIC KNOWLEDGE, AS FACT.
+                #
+                # THE GATE IS A DISJUNCTION, not an enrichment flag. Measured on the
+                # `currency_required` pack: enrichment did NOT fire on "what's jacob
+                # elordi wearing these days" because a CURATED ENTRY COVERS it, which is
+                # `render_sourced_context_block`'s condition 2 working as designed. The
+                # curated entry is static, and the answer shipped as fact.
+                #
+                # So a run fails only when the query needs currency AND enrichment did
+                # not fire AND the answer carries no marker that the claim can move. A
+                # bare enrichment flag would turn a Tavily rate-limit into a red batch,
+                # and a batch that is red for infra reasons teaches everyone to ignore
+                # the colour.
+                if _is_currency_query(user_input) and not (_m or {}).get("enrichment_injected"):
+                    if not _has_currency_qualification(final_response):
+                        _rw.LAST_REWRITE_CAPTURE.setdefault("unqualified_currency", []).append(
+                            final_response.strip()[:160]
+                        )
+                        logger.warning("[UNQUALIFIED_CURRENCY] static answer to a currency question")
+
                 # E2 — SHE REOPENED A SETTLED OUTFIT. Measured on `endgame_combined`,
                 # visible only after the transport repair three commits ago:
                 #
@@ -3069,6 +3091,8 @@ class MiraController(
             # version and wants another, and his recap names it without saying which.
             # Read off `wants_variant` / `wants_replacement`, which were landing
             # correctly the whole time with nothing reading them at recap.
+            # C1 — this turn's answer has a shelf life.
+            "currency_query": _is_currency_query(user_input or ""),
             # E3 — he has told you he does not want to buy things.
             "purchase_restraint": bool(self.fsm and self.fsm.in_session_state.get("purchase_restraint")),
             "unresolved_rows": [

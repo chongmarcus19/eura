@@ -391,6 +391,20 @@ class CoachScorecard:
     # run full of these is an infrastructure report, and grading her prose against a
     # string she never generated is meaningless in both directions.
     infra_fallback_turns: list[int] = field(default_factory=list)
+    # C1/X2 — A CURRENCY QUESTION ANSWERED FROM STATIC KNOWLEDGE, AS FACT.
+    #
+    # REPORTED, NOT GATED, AND THAT IS A DELIBERATE DOWNGRADE. The spec asks for a gate
+    # and CD is right that the honest form is a disjunction. The disjunction is
+    # implemented — the finding only lands when the query needs currency AND enrichment
+    # did not fire AND the answer carries no marker that the claim can move. What is NOT
+    # implemented is "interpretation register": verifying a paragraph is framed as a read
+    # rather than as fact is a detector nobody has scoped, and `has_currency_qualification`
+    # is a narrower, checkable PROXY for it that will miss a genuinely interpretive answer
+    # carrying none of its markers.
+    #
+    # Gating on a proxy this loose would fail runs for phrasing. So it reports, the gap is
+    # named, and C1 lands PROXY-MET rather than MET.
+    unqualified_currency: list[str] = field(default_factory=list)
     # E2 — SHE REOPENED A SETTLED OUTFIT. An accessory, a purchase or a camera invite
     # on a turn after he asked to lock it in. GATED: "he told you it was finished" is
     # the clearest trust signal in a session, and adding to it says you were not
@@ -838,6 +852,7 @@ class CoachScorecard:
             "repeated_acks": self.repeated_acks,
             "memory_narration": self.memory_narration,
             "reopened_after_lock": self.reopened_after_lock,
+            "unqualified_currency": self.unqualified_currency,
             "recap_requests": self.recap_requests,
             "recap_misses": self.recap_misses,
             "recap_on_request_rate": _round(self.recap_on_request_rate),
@@ -1392,6 +1407,8 @@ def score_coach_run(
             card.invented_third_party.append(f'T{n}: "{ref}"')
         for bad in rw.get("contradicted_rationale") or []:
             card.contradicted_rationale.append(f'T{n}: "{bad}"')
+        for stale in rw.get("unqualified_currency") or []:
+            card.unqualified_currency.append(f'T{n}: "{stale}"')
         for add in rw.get("reopened_after_lock") or []:
             card.reopened_after_lock.append(f"T{n}: {add}")
         for leak in rw.get("memory_narration") or []:
@@ -1488,6 +1505,14 @@ def score_coach_run(
         card.notes.append(
             f"{len(card.repeated_acks)} turn(s) were nothing but the same ack as the turn "
             "before - reported, not gated (low severity; often a persona-mode artifact)"
+        )
+    if card.unqualified_currency:
+        lines.append(
+            f"  currency (report)  {len(card.unqualified_currency)} turn(s) answered a currency question "
+            f"from static knowledge, as fact"
+        )
+        lines.append(
+            "                       (reported, not gated — the register half is a proxy; see C1)"
         )
     if card.reopened_after_lock:
         lines.append(

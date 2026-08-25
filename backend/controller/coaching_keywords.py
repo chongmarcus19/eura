@@ -428,6 +428,58 @@ _PURCHASE_RESTRAINT_RE = re.compile(
 )
 
 
+#: C1 — QUESTIONS WHOSE ANSWER GOES STALE (calibration round, 2026-08-25).
+#:
+#: `coach-streetwear-warm-0cd8c704` is a current-celebrity query recording
+#: enrichment_injected=False, and the result is a generic menswear summary asserted as
+#: fact: "No logos anywhere." / "That's the Elordi formula."
+#:
+#: Reproduced live on the `currency_required` pack, and the reproduction sharpened the
+#: item: enrichment did not fire because a CURATED ENTRY COVERS the query, which is
+#: `render_sourced_context_block`'s condition 2 working exactly as designed. The curated
+#: entry is static. So "enrichment fired" cannot be the gate on its own — the honest gate
+#: is a DISJUNCTION, and a bare enrichment flag would turn a Tavily rate-limit into a red
+#: batch and teach everyone to ignore the colour.
+_CURRENCY_QUERY_RE = re.compile(
+    # a person, plus a now-marker
+    r"\b(?:wearing|wears|style|fit|look|outfit)\b[^.?!]{0,40}"
+    r"\b(?:these\s+days|right\s+now|lately|currently|at\s+the\s+moment|this\s+(?:season|year)|now)\b"
+    r"|\b(?:these\s+days|right\s+now|lately|currently)\b[^.?!]{0,40}\b(?:wearing|wears|style)\b"
+    # a product, plus price or availability
+    r"|\b(?:how\s+much|what'?s?\s+the\s+(?:current|going)|going\s+for|cost|price|retail)\b"
+    r"|\b(?:still\s+(?:available|in\s+stock)|in\s+stock|sold\s+out|drop(?:ped|ping)?)\b"
+    r"|\banything\s+cheaper\b[^.?!]{0,30}\bright\s+now\b",
+    re.I,
+)
+
+#: A qualification that says the answer may have moved. NOT a hedge on the advice — the
+#: round's binding corollary is that decisiveness survives — a marker that the CLAIM is a
+#: read of a moving target.
+_CURRENCY_QUALIFIED_RE = re.compile(
+    r"\b(?:my\s+read|the\s+recurring\s+idea|what\s+he\s+keeps|from\s+what\s+i'?ve\s+seen"
+    r"|reads?\s+(?:as|like)|tends?\s+to|has\s+been|was\s+(?:doing|wearing)"
+    r"|last\s+i\s+(?:saw|checked)|i'?d\s+check|worth\s+checking|may\s+have\s+moved"
+    r"|prices?\s+move|changes?\s+season\s+to\s+season|don'?t\s+quote\s+me)\b",
+    re.I,
+)
+
+
+def is_currency_query(text: str) -> bool:
+    """True when the answer depends on what is true THIS MONTH."""
+    return bool(text and isinstance(text, str) and _CURRENCY_QUERY_RE.search(text))
+
+
+def has_currency_qualification(text: str) -> bool:
+    """True when the response marks its claim as a read of a moving target.
+
+    A PROXY FOR "interpretation register", and named as one. Verifying that a paragraph
+    is framed as interpretation rather than fact is a detector nobody has scoped; this
+    checks the narrower, checkable thing — did she say the claim can move. It will miss
+    an answer that is genuinely interpretive without any of these markers.
+    """
+    return bool(text and isinstance(text, str) and _CURRENCY_QUALIFIED_RE.search(text))
+
+
 def states_purchase_restraint(text: str) -> bool:
     """True when he states a standing preference against buying or replacing.
 

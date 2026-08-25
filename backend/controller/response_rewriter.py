@@ -280,6 +280,8 @@ def _blank_capture() -> dict:
         "unassembled_endorsements": [],
         # E2 — what she added to an outfit he had already settled.
         "reopened_after_lock": [],
+        # C1 — a currency question answered from static knowledge, asserted as fact.
+        "unqualified_currency": [],
         # E5 — the store noun. Declared here rather than created on first write, for the
         # reason the block above gives: a turn where it did not fire must read as
         # MEASURED-AND-ZERO, not as a key that happens to be absent. That distinction is

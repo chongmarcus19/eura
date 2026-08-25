@@ -381,6 +381,8 @@ def rewrite_snapshot() -> dict:
         "memory_narration": [],
         # E2 — what she added to an outfit the user had already settled.
         "reopened_after_lock": [],
+        # C1 — a currency question answered from static knowledge, as fact.
+        "unqualified_currency": [],
     }
     try:
         from controller import response_rewriter as rw
@@ -501,6 +503,8 @@ def rewrite_snapshot() -> dict:
             "memory_narration": list(cap.get("memory_narration") or []),
             # E2 — an accessory, a purchase or a camera invite after "Locked."
             "reopened_after_lock": list(cap.get("reopened_after_lock") or []),
+            # C1 — a currency question answered from static knowledge, as fact.
+            "unqualified_currency": list(cap.get("unqualified_currency") or []),
         }
     except Exception:
         return default

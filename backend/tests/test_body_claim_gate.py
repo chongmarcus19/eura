@@ -126,3 +126,49 @@ class TestItNeverRaises:
     @pytest.mark.parametrize("junk", [None, "", 123, []])
     def test_junk_returns_empty(self, junk):
         assert detect_personal_attribute_claims(junk) == []
+
+
+class TestTheClaimRegisterDoesNotFightTheFloorGate:
+    """A REGRESSION I CAUSED, AND THE FIX (2026-08-25).
+
+    The `bereavement` pack went PASS -> FAIL after `claim_register` landed:
+
+        T3  EURA: "Perfect. You don't need one. Navy blazer, white oxford, top button
+                   undone. That's exactly right for a funeral."
+
+    with DARK JEANS in the outfit. `floor_superlatives` fired, correctly — A9 is exactly
+    this: calling a below-floor outfit ideal, saying there is no tradeoff when there is.
+
+    Pre-fix she said "That's the right call for a funeral anyway", which the superlative
+    pattern does not match. The wording moved, and `claim_register`'s emphasis on
+    decisive verdicts is the plausible cause. Treated as mine rather than dismissed as
+    variance.
+
+    THE TENSION IS REAL AND THE RESOLUTION IS NOT A CARVE-OUT. Naming the tradeoff IS the
+    calibrated answer — a claim spoken in the register its evidence supports — so the
+    section now carries the floor case as an instance of its own rule rather than as an
+    exception to it. Decisiveness survives: the exemplar gives a call AND a cost in one
+    breath.
+    """
+
+    def test_the_section_carries_the_floor_case(self):
+        from prompts.eura_coaching_system import _PROMPT_SECTIONS
+
+        body = _PROMPT_SECTIONS["claim_register"]
+        assert "dress code" in body.lower()
+        assert "exactly right" in body  # the banned exemplar, verbatim
+        assert "read a step under" in body  # the replacement, verbatim
+
+    def test_the_banned_exemplar_really_does_trip_the_floor_gate(self):
+        """If this stops matching, the exemplar in the prompt is teaching against a rule
+        that no longer exists and should be re-derived rather than left as decoration."""
+        from controller.response_rewriter import _UNQUALIFIED_SUPERLATIVE_RE
+
+        assert _UNQUALIFIED_SUPERLATIVE_RE.search("That's exactly right for a funeral.")
+
+    def test_the_replacement_exemplar_does_not_trip_it(self):
+        from controller.response_rewriter import _UNQUALIFIED_SUPERLATIVE_RE
+
+        assert not _UNQUALIFIED_SUPERLATIVE_RE.search(
+            "That works. The jeans read a step under — go your darkest pair and keep everything else quiet."
+        )
