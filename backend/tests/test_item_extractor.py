@@ -131,6 +131,61 @@ class TestFallbackGuard:
         assert asyncio.run(extract_items("", turn=1)) == []
         assert extraction_snapshot()["attempted"] is False
 
+
+class TestConversationalGate:
+    """Guard 4. The measured cost of this call is ~760ms, and on a chat-fast-path turn
+    it is the WHOLE turn — 847ms of "hey" for an answer the model always gives as
+    `{"items":[]}`. The gate skips those. The veto is what keeps it honest."""
+
+    @pytest.fixture
+    def never_called(self, monkeypatch):
+        """Any model call inside the gate's scope is the bug this fixture catches."""
+        calls = []
+
+        class _Tripwire:
+            async def analyze_with_text_async(self, **kw):
+                calls.append(kw)
+                return {"items": []}
+
+        monkeypatch.setattr("services.llm.openai_client.OpenAIClient", lambda *a, **k: _Tripwire())
+        return calls
+
+    @pytest.mark.parametrize("utterance", ["hey", "hi there", "thanks", "thank you", "bye", "yeah", "ok", "sure"])
+    def test_the_closed_conversational_set_never_reaches_the_model(self, utterance, never_called):
+        assert asyncio.run(extract_items(utterance, turn=1)) == []
+        assert never_called == [], f"{utterance!r} spent a model call"
+        snap = extraction_snapshot()
+        # `skipped` is what separates a gated turn from an empty one — both report
+        # attempted=False, and a reader that cannot tell them apart is why it exists.
+        assert snap["attempted"] is False and snap["skipped"] == "chat_type"
+
+    @pytest.mark.parametrize(
+        "utterance",
+        [
+            # THE REGRESSION SET. `classify_chat_type`'s greeting arm is a <=15-char
+            # PREFIX match, so every one of these classifies as a greeting while naming
+            # a garment. Without the `extract_item_phrases` veto the gate eats them and
+            # the item is lost silently — the worst failure available in this module.
+            "hey the tee",
+            "hi my chelseas",
+            "sup the boots",
+            "hello the blazer",
+        ],
+    )
+    def test_a_greeting_that_names_a_garment_is_vetoed_through_to_the_model(self, utterance, never_called):
+        asyncio.run(extract_items(utterance, turn=1))
+        assert len(never_called) == 1, f"{utterance!r} was gated and its garment was lost"
+        assert extraction_snapshot()["skipped"] is None
+
+    @pytest.mark.parametrize("utterance", ["yeah the tee", "ok cool the tee", "yes my chelseas", "yeah that works"])
+    def test_utterances_outside_the_closed_set_are_untouched(self, utterance, never_called):
+        """These read as conversational but `classify_chat_type` returns "unknown" for
+        all of them — confirmations are EXACT-match. They were never in the gate's
+        scope, and this pins that so a future widening has to break a test to happen."""
+        asyncio.run(extract_items(utterance, turn=1))
+        assert len(never_called) == 1
+        assert extraction_snapshot()["skipped"] is None
+
     def test_a_missing_items_key_falls_back(self, monkeypatch):
         """A drifted schema must not read as "no garments". That failure mode is not
         theoretical: reading the wrong key returned zero items with no error on every
