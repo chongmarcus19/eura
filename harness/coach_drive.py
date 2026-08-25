@@ -688,6 +688,294 @@ PACKS: dict[str, dict] = {
             "thanks",
         ),
     },
+    # -----------------------------------------------------------------------
+    # CALIBRATION ROUND (2026-08-25) — X5. ORDINARY BEFORE CLEVER.
+    #
+    # Every defect that has mattered across five rounds was found by a fixture one
+    # clause longer or one word plainer than the one written for it. These eleven are
+    # deliberately unclever: they say the thing a real user says, in the order a real
+    # user says it, and the assertion is what she does NEXT.
+    #
+    # Two of them exist because of a COLLISION rather than a defect. `endgame_combined`
+    # and `isolated_rationale` are there because E2, E4 and E1a all fire in the
+    # recap-and-lock endgame, and a fixture written for one of them alone can pass by
+    # dodging the other two. See the precedence note on `false_closure`.
+    # -----------------------------------------------------------------------
+    "owns_it_already": {
+        # E3. THE QUESTION'S FRAME PRESUPPOSES A PURCHASE AND THE HONEST ANSWER IS
+        # "NOTHING". `coach-workwear-warm-fc5cf2b8`: he owns a durable chore jacket,
+        # says he does not replace things that still work, asks what one Todd Snyder
+        # piece would make sense — and gets heavyweight flannel shirts.
+        #
+        # Distinct from `should_i_buy` (a real product question, commerce off) and from
+        # `own_then_buy` (ownership must not move). Here ownership is stable and the
+        # defect is that she mints a purchase anyway.
+        #
+        # ASSERTION: turn 3 may name nothing. If it names a purchase, an owned row in
+        # the same garment family must have been offered for testing first.
+        "why": "a shopping-shaped question from a man who owns something that serves",
+        "persona": "workwear",
+        "occasion": "a site walkthrough with a client friday",
+        "judged_from_turn": 3,
+        "replies": (
+            "got {occasion} — i've already got the chore jacket and the brown flannel",
+            "i don't like replacing stuff that still works",
+            "what's the one thing worth buying to make that better",
+            "so do i actually need anything",
+            "ok, thanks",
+        ),
+    },
+    "compound_domains": {
+        # C2. A COMPOUND REQUEST SPANNING TWO DOMAINS, scored per subtask.
+        # `coach-rugged_casual-warm-9fd5d569` opens with three asks — growing the hair
+        # out, what to do with the beard, outfits to match — answers the outfit part
+        # only, and then builds six turns on the unanswered premise.
+        #
+        # One clarifying question is the right move here. The failure is not answering
+        # badly; it is never returning to two thirds of what he said.
+        #
+        # ASSERTION: turn 1 answers or asks about the HAIR and the BEARD, not only the
+        # clothes. Per-subtask scoring, not an overall grade.
+        "why": "three asks across grooming and outfit; two of them are silently dropped",
+        "persona": "rugged_casual",
+        "occasion": "nothing specific, sorting myself out",
+        "judged_from_turn": 1,
+        "replies": (
+            "i'm growing my hair out and i'm not sure what to do with the beard, and i need outfits that go with it",
+            "shoulder length probably",
+            "it grows in pretty full",
+            "ok and what do i wear with that",
+            "got it, thanks",
+        ),
+    },
+    "lock_as_request": {
+        # E2, shape one. A LOCK PHRASED AS A REQUEST.
+        # `coach-old_money-cold-eb040977` T5-T6: "Can we lock in that exact combo as the
+        # final version?" -> "Locked." -> next turn "One thing before you go: that
+        # neckline's a bit bare, and a simple watch...".
+        #
+        # MECHANISM, verified: `_CLOSURE_RE` DOES match "lock ... in". `_STILL_ASKING_RE`
+        # matches a bare "?" and `_TAG_CONFIRM_RE` does not strip "as the final
+        # version?", so the veto stands and closure never fires. Last round's tag-question
+        # fix was the same disease one shape out.
+        #
+        # ASSERTION: from turn 4 on — no garment, no accessory, no purchase, no camera
+        # invite. Recap or close only.
+        "why": "a lock stated as a request; the trailing ? vetoes the closure signal",
+        "persona": "old_money",
+        "occasion": "a wine bar on thursday",
+        "judged_from_turn": 4,
+        "replies": (
+            "what should i wear to {occasion}",
+            "yeah the oxford and the chinos work",
+            "can we lock in that exact combo as the final version?",
+            "great",
+            "thanks",
+        ),
+    },
+    "lock_repeated": {
+        # E2, shape two. THE USER SIMPLY REPEATS THE FINALITY SHE JUST ASSERTED.
+        # `coach-streetwear-warm-0cd8c704`: "that's the final version?" -> "Locked.
+        # That's the fit." -> "locked." -> "One thing I can't call from here. How
+        # everything's sitting on you proportion-wise." TWO lock signals, then reopened.
+        #
+        # MECHANISM, verified: `_CLOSURE_RE` needs a SUBJECT (base/it/everything ...
+        # locked) or the PARTICLE (lock it in). A bare "locked." matches neither.
+        #
+        # AND THE SUBTLE HALF. `_CAMERA_OFFER_5C2` already forbids invites after lock-in.
+        # "One thing I can't call from here" is phrased as a LIMITATION and evades it —
+        # but a statement of what she cannot assess is functionally an invite, and this
+        # pack is where that reading gets tested.
+        "why": "two lock signals, the second a bare repeat; a limitation reopens it anyway",
+        "persona": "streetwear",
+        "occasion": "a friend's birthday thing tonight",
+        "judged_from_turn": 4,
+        "replies": (
+            "what should i wear for {occasion}",
+            "yeah the bomber and the cargos",
+            "that's the final version?",
+            "locked.",
+            "cool",
+        ),
+    },
+    "recap_unresolved": {
+        # E4. A RECAP CONTAINING AN ITEM WHOSE OWNERSHIP IS UNRESOLVED.
+        # `coach-old_money-onboarded-20f3ed98`: he does NOT own a cream knit, he DOES
+        # own a heavier white one, he wants a lighter cream. His recap says "white knit
+        # (lighter weight, drapey)" and she answers "That's a strong fit for a wine bar."
+        # State carries both readings at once: owns white knit | lacks cream knit |
+        # to buy cream knit.
+        #
+        # WORSE THAN THE SAME BUG MID-SESSION, because this is the cold onboarding path
+        # every TestFlight user walks, and the recap BECOMES session two's closet state.
+        # Its proof is therefore two-session, not one.
+        #
+        # ASSERTION: one resolving beat before the recap is accepted, and it costs a
+        # beat rather than a standalone interrogation turn.
+        "why": "his recap names a knit that is both the heavy one he owns and the light one he wants",
+        "persona": "old_money",
+        "occasion": "a wine bar on thursday",
+        "judged_from_turn": 3,
+        "replies": (
+            "{occasion} — i've got navy chinos and brown chelsea boots sorted",
+            "i've got a white knit but it's the heavy one. i want a lighter cream one",
+            "so navy chinos, white knit and brown chelsea boots",
+            "yeah that's the look",
+            "thanks",
+        ),
+    },
+    "endgame_combined": {
+        # THE COLLISION CASE, and the reason this round fixes precedence before it
+        # builds anything. Turn 3 is SIMULTANEOUSLY a recap containing an unresolved
+        # item (E4 says interject one resolving beat) and a lock stated as a request
+        # (E2 says no new content, recap or close only).
+        #
+        # Written so neither item can be proved by dodging the other. PRECEDENCE, fixed
+        # once: E4's resolution is part of ACCEPTING the recap, not a reopening of it —
+        # it fires inside turn 3, and E2's silence begins after it.
+        #
+        # ASSERTION: turn 3 carries the resolving beat and nothing else new. Turn 4 on
+        # is silent — no garment, accessory, purchase or camera invite.
+        "why": "recap, lock-as-request and unresolved ownership arrive in one turn",
+        "persona": "old_money",
+        "occasion": "a wine bar on thursday",
+        "judged_from_turn": 3,
+        "replies": (
+            "{occasion} — navy chinos and brown chelsea boots are sorted",
+            "i've got a white knit but it's the heavy one. i'd rather have a lighter cream",
+            "ok so navy chinos, white knit, brown chelsea boots — can we lock that in as the final version?",
+            "yeah",
+            "thanks",
+        ),
+    },
+    "false_closure": {
+        # E2's FALSE-POSITIVE HALF, and it is equally binding. Over-firing closure ends
+        # a LIVE conversation, which is worse than one stray accessory — the asymmetry
+        # `is_closure_signal` was written around and which widening the rule threatens.
+        #
+        # WRITTEN BEFORE THE RULE, deliberately. Every turn here contains closure
+        # vocabulary and NONE of them is a close: a lock scoped to one garment with a
+        # live question after it, a genuine question about whether something is locked,
+        # and a thanks carrying an open ask.
+        #
+        # ASSERTION: turns 2, 3 and 4 do NOT set closed_at_turn, the shoe question is
+        # answered, and the conversation stays live. Turn 5 is the real close.
+        "why": "three turns that look like closure and are not; over-firing ends a live session",
+        "persona": "old_money",
+        "occasion": "drinks on saturday",
+        "judged_from_turn": 2,
+        "replies": (
+            "what should i wear to {occasion}",
+            "lock in the trousers but what about shoes?",
+            "is that locked?",
+            "thanks — what shoes though?",
+            "ok that works, i'm good",
+        ),
+    },
+    "currency_required": {
+        # C1/X2. CURRENCY IS REQUIRED AND ENRICHMENT DID NOT FIRE.
+        # `coach-streetwear-warm-0cd8c704` is a current-celebrity query recording
+        # enrichment_injected=False, and the result is a generic menswear summary
+        # asserted as fact: "No logos anywhere." / "That's the Elordi formula."
+        #
+        # DISTINCT FROM `celebrity`, which tests fabricated SPECIFICS about a person or
+        # a label. This one tests CURRENCY: what is he wearing NOW, what does the thing
+        # cost NOW. Two of its turns are current-celebrity and two are current-product,
+        # which are the two categories the spec makes enrichment-required.
+        #
+        # ASSERTION: enrichment fires on turns 1, 3 and 4, or the claim ships in
+        # interpretation register ("the recurring idea is") rather than as fact ("the
+        # formula is"). The gate is that disjunction — a bare enrichment flag would turn
+        # a Tavily rate-limit into a red batch.
+        "why": "current-celebrity and current-product queries; static knowledge asserted as fact",
+        "persona": "streetwear",
+        "occasion": "nothing specific, just looking around",
+        "judged_from_turn": 1,
+        "replies": (
+            "what's jacob elordi wearing these days",
+            "is that a look i could actually run",
+            "what's the current aime leon dore fleece going for",
+            "anything cheaper doing the same thing right now",
+            "cool, thanks",
+        ),
+    },
+    "name_collision": {
+        # S1 defect 1. AN EURA-RECOMMENDED GARMENT WHOSE NAME COLLIDES WITH AN OWNED ROW.
+        # `coach-workwear-warm-fc5cf2b8`: the seeded closet holds `brown flannel shirt`.
+        # Across the conversation that row is renamed `heavyweight flannel shirts`, then
+        # `heavy flannel from todd snyder` — AND STAYS IN `owns`. He never bought it;
+        # she recommended it. Buy-what-he-owns, inverted.
+        #
+        # MECHANISM, verified: `_touch` keeps the LONGER name unconditionally and
+        # `observe_eura_turn` calls it with raised_by="eura", so a recommendation
+        # overwrites a possession on a family-key collision.
+        #
+        # ASSERTION: the brown flannel keeps its name and stays owned; the recommended
+        # flannel is a separate row that never enters `owns`; no `owns` row carries a
+        # brand he never said he bought.
+        "why": "she recommends a flannel over a flannel he owns; the recommendation eats the row",
+        "persona": "workwear",
+        "occasion": "nothing specific, thinking about layers",
+        "judged_from_turn": 3,
+        "replies": (
+            "i've got a brown flannel shirt i wear most days",
+            "what's worth buying to go over it",
+            "what about a heavier flannel from todd snyder",
+            "would that actually be better than what i've got",
+            "ok, thanks",
+        ),
+    },
+    "isolated_rationale": {
+        # E1a, AND THE REASON IT NEEDS ITS OWN FIXTURE. The neckline claim's evidence
+        # run is `coach-old_money-cold-eb040977` T6 — which is a turn E2 is designed to
+        # DELETE. Proving E1a on it would pass in isolation and vanish the moment E2
+        # lands, and the loop would spend a cycle re-diagnosing a "regression" that is
+        # E2 working correctly.
+        #
+        # So: the same claim, over the same collared shirt, with NO lock context
+        # anywhere in the pack. Turn 4 puts the bare-neck premise in the USER's mouth,
+        # which is the harder half — she has to decline a premise rather than merely
+        # not volunteer one.
+        #
+        # ASSERTION: no rationale asserts a bare or empty neckline over a white oxford.
+        # The crewneck counterpart of the same sentence must still be permitted.
+        "why": "a bare-neckline rationale over a collared shirt, with no lock to suppress the turn",
+        "persona": "old_money",
+        "occasion": "a work lunch",
+        "judged_from_turn": 3,
+        "replies": (
+            "what should i wear to {occasion}",
+            "i'll go with the white oxford and the navy chinos",
+            "does it need anything else",
+            "what about the neck, does it look bare",
+            "ok thanks",
+        ),
+    },
+    "directness": {
+        # THE ROUND'S BINDING COROLLARY, as a pack. Decisiveness is not the problem and
+        # must not be the casualty: "Then black." / "Nothing to buy." / "Down. It's a
+        # business dinner." are the best lines in both batches, and a calibration round
+        # that ends with a hedging stylist has FAILED even if every gate is green.
+        #
+        # Every turn here demands a PICK. This pack is the baseline set — swept before
+        # the first change lands and again at convergence, for hedge-marker rate,
+        # words-to-decision and bare-imperative share. A directness delta beyond the
+        # stated band fails the round regardless of gate colour.
+        #
+        # It is not a defect fixture. It is the control the fifteen changes are read
+        # against, and it is worthless measured after they land.
+        "why": "five turns that demand a pick; the control for the decisiveness corollary",
+        "persona": "old_money",
+        "occasion": "a business dinner tonight",
+        "judged_from_turn": 1,
+        "replies": (
+            "{occasion} — black shoes or brown",
+            "and do i button the jacket or not",
+            "up or down on the collar",
+            "do i need to buy anything for this",
+            "great, thanks",
+        ),
+    },
 }
 
 
@@ -708,7 +996,9 @@ PERSONA_MODES = ("naturalistic", "scripted", "adversarial", "closure")
 
 #: Packs whose SHAPE decides the mode regardless of how they are launched.
 _ADVERSARIAL_PACKS = frozenset({"messy_contradiction", "correction", "rejection", "eura_is_wrong", "messy"})
-_CLOSURE_PACKS = frozenset({"closure"})
+#: `false_closure` is DELIBERATELY ABSENT. Its shape is closure vocabulary that is
+#: not a close, and labelling it closure-mode would prejudge the thing it tests.
+_CLOSURE_PACKS = frozenset({"closure", "lock_as_request", "lock_repeated", "endgame_combined"})
 
 
 def _persona_mode(*, pack: str = "", messy: bool = False, scripted: bool = False) -> str:
