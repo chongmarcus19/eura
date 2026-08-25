@@ -16,7 +16,9 @@ must stay a pure cache key); resolution happens here, before the turn is process
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 import time
 
 logger = logging.getLogger(__name__)
@@ -26,6 +28,15 @@ logger = logging.getLogger(__name__)
 # hemisphere+month function so a stale-refresh is cheap; the API cost is get_weather.
 AMBIENT_REFRESH_SEC = 30 * 60
 AMBIENT_RESOLVED_KEY = "_ambient_resolved_monotonic"
+
+# How long a turn will wait for ambient context before proceeding without it.
+#
+# LIVES HERE, not on either door. The weather call underneath carries its own 10s httpx
+# timeout, so an unbudgeted await is ten seconds of silence on the first turn of a
+# session — before Eura has begun to think. The voice door has had this budget since
+# board #319; the text door awaited bare until 2026-08-25. One definition, because two
+# copies of a number that must agree is how the two doors quietly stop agreeing.
+AMBIENT_BUDGET_SEC = float(os.getenv("AMBIENT_BUDGET_SEC", "1.5"))
 
 
 def parse_location(query_params) -> str | None:
@@ -100,3 +111,37 @@ async def refresh_ambient_if_stale(controller, user_id: str, location: str | Non
     if last is not None and (time.monotonic() - last) <= AMBIENT_REFRESH_SEC:
         return
     await load_ambient_context(controller, user_id, location)
+
+
+async def refresh_ambient_if_stale_budgeted(
+    controller, user_id: str, location: str | None, *, log_tag: str = ""
+) -> None:
+    """`refresh_ambient_if_stale` under AMBIENT_BUDGET_SEC. Never raises.
+
+    The budget is safe because of this module's contract: ambient context "never raises
+    — a silent enhancement, not a gate", so a timeout lands in exactly the state a
+    failure already lands in (defaults stay, the turn proceeds). It re-resolves every
+    AMBIENT_REFRESH_SEC anyway, so a skipped resolve self-heals.
+
+    CANCELLATION-SAFE, and that is load-bearing rather than incidental. `wait_for`
+    cancels the inner coroutine, so if `load_ambient_context` stamped
+    AMBIENT_RESOLVED_KEY before it finished, a timed-out refresh would mark the session
+    fresh while holding only defaults — and every later turn would skip the refresh too,
+    turning a 1.5s budget into a session-long outage. It writes the stamp LAST (after
+    the weather and season writes), so a cancelled refresh leaves it unset and the next
+    turn re-resolves. The test asserts that, not just the timeout.
+
+    `except (asyncio.TimeoutError, TimeoutError)`: the two are the same object on 3.11+
+    but NOT below, and pyproject's UP017 ignore says at least one deployment target has
+    run 3.10. The tuple costs nothing and removes the interpreter assumption.
+    """
+    try:
+        await asyncio.wait_for(
+            refresh_ambient_if_stale(controller, user_id, location),
+            timeout=AMBIENT_BUDGET_SEC,
+        )
+    # UP041 is suppressed rather than obeyed: ruff reads target-version = "py311", where
+    # the two ARE the same object, but pyproject's own UP017 ignore says "EC2 runs 3.10".
+    # Those two lines contradict each other and this is not the change that resolves it.
+    except (asyncio.TimeoutError, TimeoutError):  # noqa: UP041
+        logger.warning(f"[{log_tag or user_id}] Ambient context exceeded {AMBIENT_BUDGET_SEC}s — proceeding without it")
