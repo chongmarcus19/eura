@@ -391,6 +391,33 @@ class CoachScorecard:
     # run full of these is an infrastructure report, and grading her prose against a
     # string she never generated is meaningless in both directions.
     infra_fallback_turns: list[int] = field(default_factory=list)
+    # X4 — ONBOARDING CARRYOVER, AND THE HALF THAT DOES NOT EXIST YET.
+    #
+    # The spec asks the report to show five things: facts saved -> facts relevant to the
+    # first request -> facts used -> incorrect assumptions -> corrections written back.
+    # CD board #29 note 7 is right that this is INSTRUMENTATION rather than reporting,
+    # and asked me to name the emit surface before building the report.
+    #
+    # NAMED. Two of the five already flow and three do not:
+    #
+    #   facts saved        EXISTS — `state_diff.known_facts_changed`, emitted per turn by
+    #                      `eura_mcp.server` via `diagnostics.known_facts_diff`. Nothing
+    #                      in the coach report read it.
+    #   facts used         DERIVABLE with no memory-path change — the seeded closet is
+    #                      known to the driver and her first substantive turn is in hand,
+    #                      so "did she reach for a piece she was handed" is a comparison
+    #                      over data already present. That is `proactive` below, and X4
+    #                      just needs it stated as carryover rather than as a rate.
+    #   facts relevant     NOT EMITTED. Requires knowing which known_facts the retrieval
+    #                      layer considered for THIS request.
+    #   wrong assumptions  NOT EMITTED. Requires a claim-vs-fact comparison the memory
+    #                      path does not expose.
+    #   corrections back   NOT EMITTED. Requires the write side of the memory path.
+    #
+    # SPLIT, as CD asked. The two that exist are reported here. The three that do not
+    # reach into `services/memory` and are a separate change; X4 lands PROXY-MET with
+    # exactly this list as the gap rather than a report built over absent data.
+    facts_saved: dict = field(default_factory=dict)
     # X3 — PER-SUBTASK COMPLETENESS. A compound request is two or three questions
     # wearing one sentence, and grading it as one verdict is how `9fd5d569` scored as
     # answered while two thirds of what he asked went untouched.
@@ -826,6 +853,7 @@ class CoachScorecard:
             "directness": self.directness.to_dict() if self.directness else None,
             "subtask_coverage": self.subtask_coverage or None,
             "subtask_coverage_asked": self.subtask_coverage_asked or None,
+            "facts_saved": self.facts_saved or None,
             "persona_id": self.persona_id,
             "closet": "onboarded"
             if self.onboarded
@@ -977,6 +1005,20 @@ class CoachScorecard:
             )
             for nm in self.extraction_dropped_names[:5]:
                 lines.append(f"                       - DROPPED: {nm}")
+        if self.onboarded or self.facts_saved:
+            lines.append(
+                f"  carryover          {len(self.facts_saved)} fact(s) saved this run"
+            )
+            for _k in list(self.facts_saved)[:5]:
+                lines.append(f"                       saved: {_k}")
+            if self.proactive:
+                lines.append(
+                    f"                       used unprompted: {', '.join(self.proactive[:4])}"
+                )
+            lines.append(
+                "                       (NOT SHOWN — not emitted anywhere: facts relevant to "
+                "this request, wrong assumptions, corrections written back. See X4.)"
+            )
         if self.subtask_coverage:
             _asked = self.subtask_coverage_asked or {}
             _now = sum(1 for v in _asked.values() if v)
@@ -1419,6 +1461,12 @@ def score_coach_run(
     # X3 — scored over the WHOLE conversation, not turn one. The defect is never
     # returning to a part, so a part answered at T4 counts; a part never answered does
     # not, and that is the finding.
+    # X4 — the "facts saved" half, which was flowing to the transcript and not to here.
+    for _t in getattr(run, "turns", []) or []:
+        _kf = ((getattr(_t, "state_diff", None) or {}).get("known_facts_changed")) or {}
+        for _k, _v in _kf.items():
+            card.facts_saved.setdefault(_k, _v)
+
     _subtasks = scenario.get("subtasks") or ()
     if _subtasks:
         _all = " ".join(said_all).lower()

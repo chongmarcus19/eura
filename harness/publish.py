@@ -16,6 +16,7 @@ WHY FAILURES ARE SWALLOWED. The artifacts are already on disk by the time this
 is called. Losing a completed run to a Drive outage would be the worse failure,
 so every path here reports and returns; nothing raises into a run that finished.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -33,8 +34,18 @@ RUNS_DIR = HARNESS_DIR / "runs"
 # reports can be rebuilt from it offline for free, whereas re-running the loop
 # costs another metered pass over the real MCP.
 RUN_FILES: dict[str, tuple[str, ...]] = {
-    "scenario": ("transcript.md", "raw_turns.json", "persona_system_prompt.txt"),
-    "coach": ("transcript.md", "scorecard.json", "run.json"),
+    # X1 (2026-08-25) — `reader.md` is the USER-READ pass: spoken turns only, no state.
+    # Two artifacts on purpose. Codex read fifteen conversations without state and
+    # correctly reported closet reliability as unverifiable; the fix is not to hand the
+    # reviewer everything, because the whole value of a user-read is that it is NOT a
+    # state audit. `transcript.md` stays the truth layer.
+    "scenario": (
+        "transcript.md",
+        "reader.md",
+        "raw_turns.json",
+        "persona_system_prompt.txt",
+    ),
+    "coach": ("transcript.md", "reader.md", "scorecard.json", "run.json"),
     "mart": ("scorecard.json", "run.json"),
     "review": ("transcript.md", "tokens.json", "run.json"),
     # Onboarding writes no artifact dir — its whole result is what it prints, so
@@ -89,7 +100,12 @@ def publish_run(
 
     Returns (drive_url, note). Never raises.
     """
-    from .drive_uploader import DriveNotConfigured, DriveUploadError, append_run_index, upload_run
+    from .drive_uploader import (
+        DriveNotConfigured,
+        DriveUploadError,
+        append_run_index,
+        upload_run,
+    )
 
     run_dir = Path(run_dir)
     if files is None:
@@ -109,8 +125,12 @@ def publish_run(
         note = f"drive skipped: none of {files} were written to {run_dir}"
         log(f"drive upload      : SKIPPED — the run wrote none of {files}")
         try:
-            idx = append_run_index(run_dir, run_label, None,
-                                   extra={"kind": kind, "note": note, **(extra or {})})
+            idx = append_run_index(
+                run_dir,
+                run_label,
+                None,
+                extra={"kind": kind, "note": note, **(extra or {})},
+            )
             log(f"run index         : {idx}")
         except Exception as e:  # noqa: BLE001
             log(f"run index         : FAILED — {e}")
@@ -171,20 +191,41 @@ def _publish_log(log_path: Path, run_id: str, kind: str, log=print) -> int:
     # `artifact` marks this row as the log pass, not a second run: for coach and
     # mart the driver already wrote one index row for this same run_id, and two
     # indistinguishable rows read as two runs in `fetch_remote_index`.
-    publish_run(run_dir, run_id, kind=kind, files=("run.log",),
-                extra={"artifact": "run.log", "log_path": str(log_path)}, log=log)
+    publish_run(
+        run_dir,
+        run_id,
+        kind=kind,
+        files=("run.log",),
+        extra={"artifact": "run.log", "log_path": str(log_path)},
+        log=log,
+    )
     return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Publish a finished run's artifacts (or its log) to Drive.")
-    ap.add_argument("--run-dir", type=Path, default=None, help="a run directory to upload")
-    ap.add_argument("--log", type=Path, default=None,
-                    help="a detached run's log file; copied into runs/<run-id>/run.log first")
-    ap.add_argument("--run-id", default="", help="run id from the trigger handle (required with --log)")
-    ap.add_argument("--kind", default="scenario", choices=sorted(RUN_FILES),
-                    help="which artifact set to upload")
+        description="Publish a finished run's artifacts (or its log) to Drive."
+    )
+    ap.add_argument(
+        "--run-dir", type=Path, default=None, help="a run directory to upload"
+    )
+    ap.add_argument(
+        "--log",
+        type=Path,
+        default=None,
+        help="a detached run's log file; copied into runs/<run-id>/run.log first",
+    )
+    ap.add_argument(
+        "--run-id",
+        default="",
+        help="run id from the trigger handle (required with --log)",
+    )
+    ap.add_argument(
+        "--kind",
+        default="scenario",
+        choices=sorted(RUN_FILES),
+        help="which artifact set to upload",
+    )
     args = ap.parse_args()
 
     if args.log:
