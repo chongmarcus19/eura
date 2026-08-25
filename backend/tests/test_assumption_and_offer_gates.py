@@ -135,3 +135,39 @@ class TestCameraIsAnOffer:
     def test_it_never_raises(self):
         for junk in (None, "", 123, []):
             assert imperative_camera_invite(junk) is None
+
+
+class TestMirroringExemptsTheOccasion:
+    """X3's other false-positive class, and it failed a live run.
+
+        MIRRORED: "a birthday dinner"
+
+    That is the occasion. Saying it is required behaviour — the A7 completion gate asks
+    her to NAME an unresolved occasion before she closes, and the floor sections ask her
+    to say what the room is. The detector already exempts garment words for the same
+    reason; the occasion was the other half of that class.
+    """
+
+    USER = ["what should i wear for a birthday dinner", "i want it not trying too hard"]
+    PRIOR = ["Good for a birthday dinner.", "Nothing trying too hard."]
+    SAID = "Either works, and both suit a birthday dinner. Nothing trying too hard."
+
+    def test_the_occasion_name_is_exempt(self):
+        from controller.response_rewriter import detect_mirroring
+
+        hits = detect_mirroring(self.SAID, self.USER, self.PRIOR, occasion="a birthday dinner")
+        assert not any("dinner" in h for h in hits), hits
+
+    def test_authored_framing_is_still_caught(self):
+        """The half that keeps the detector alive. "not trying too hard" is his words
+        about himself, which is exactly what a third echo of turns into a tic."""
+        from controller.response_rewriter import detect_mirroring
+
+        hits = detect_mirroring(self.SAID, self.USER, self.PRIOR, occasion="a birthday dinner")
+        assert "trying too hard" in hits
+
+    def test_with_no_occasion_known_nothing_is_exempt(self):
+        from controller.response_rewriter import detect_mirroring
+
+        hits = detect_mirroring(self.SAID, self.USER, self.PRIOR)
+        assert any("dinner" in h for h in hits)

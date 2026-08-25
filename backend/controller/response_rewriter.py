@@ -2244,12 +2244,29 @@ def detect_invented_third_party(response: str, user_text: str = "", *, sensitive
     return out
 
 
-def detect_mirroring(response: str, user_turns: list, prior_eura_turns: list) -> list[str]:
+def detect_mirroring(
+    response: str, user_turns: list, prior_eura_turns: list, *, occasion: str | None = None
+) -> list[str]:
     """User phrases she is quoting back for the SECOND time. Detect-only; never raises.
 
     Only the repeat is reported. The first echo is a deliberate register (explicit
     callback with `user_phrasing`, the ~20% case in the taste-identity coaching
     registers) and flagging it would be flagging the feature.
+
+    `occasion` — THE NAME OF THE EVENT IS NOT AUTHORED FRAMING. Found on the live
+    `contrastive_so` run, which failed on:
+
+        MIRRORED: "a birthday dinner"
+
+    That is the occasion. Saying it is required behaviour, not a tic: the A7 completion
+    gate asks her to NAME an unresolved occasion before closing, and the floor sections
+    ask her to say what the room is. This detector already exempts garment words for the
+    same reason — "the navy blazer" in both halves of a styling conversation is the
+    conversation working — and the occasion was the other half of that class.
+
+    What it is after is the STYLE FRAMING he authored: "not trying too hard", "no
+    costume", "baggy but not sloppy". Those are his words about himself. "A birthday
+    dinner" is the thing on his calendar.
     """
     if not response or not isinstance(response, str):
         return []
@@ -2263,6 +2280,12 @@ def detect_mirroring(response: str, user_turns: list, prior_eura_turns: list) ->
         for t in prior_eura_turns or []:
             already_echoed |= _mirror_ngrams(t if isinstance(t, str) else "") & user_grams
         now = _mirror_ngrams(response) & user_grams & already_echoed
+        if occasion and isinstance(occasion, str):
+            # Every n-gram that is part of the occasion's own name. Substring rather
+            # than equality: "a birthday dinner", "birthday dinner" and "the dinner"
+            # are all the same fact being restated.
+            low = occasion.casefold()
+            now = {g for g in now if g not in low}
         if not now:
             return []
         # Report only the LONGEST run in each nesting family — "no tie no pocket

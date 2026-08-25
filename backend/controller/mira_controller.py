@@ -1652,6 +1652,9 @@ class MiraController(
                     final_response,
                     [h.get("user", "") for h in (self.state.conversation_history or [])] + [user_input],
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                    # X3 — naming the occasion is required behaviour, not a tic. The A7
+                    # completion gate asks for it by name before she closes.
+                    occasion=self.fsm.occasion if self.fsm else None,
                 )
 
                 # A6 — SHE JUST TOLD HIM TO BUY SOMETHING HE OWNS. The one gate that
