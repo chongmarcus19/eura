@@ -122,3 +122,52 @@ class TestOneImplementationOfTheQuestion:
         has and the one that matters most on this one."""
         for junk in (None, "", 123, []):
             assert suppress_restatement(junk, PRIOR, direct_answer=True) == junk
+
+
+class TestTheRepetitionGateDoesNotUndoT4:
+    """Found on the live `own_then_buy` run — a false positive T4 CREATED.
+
+        USER: nothing i already own?
+        EURA: "You've got everything. Navy blazer, grey trousers, brown loafers."
+
+    T4 stopped `suppress_restatement` cutting that list, and `detect_self_repetition`
+    then failed the run for it. A gate firing on a turn that is correct, which is the
+    exact trade the escape was supposed to avoid — one hand giving back what the other
+    took.
+
+    The exemption is scoped to OUTFIT statements on licensed turns, not to the whole
+    turn, and the same run is why: "Everything else you've already got." repeated
+    verbatim on an equally licensed turn, names no garment, carries no answer, and is
+    precisely the template tic this detector exists for.
+    """
+
+    PRIOR = [
+        "Navy blazer, grey trousers, brown loafers. Honestly, just a white oxford shirt.",
+        "Everything else you've already got.",
+    ]
+
+    def test_the_outfit_is_the_answer_on_a_licensed_turn(self):
+        from controller.response_rewriter import detect_self_repetition
+
+        said = "You have got everything. Navy blazer, grey trousers, brown loafers."
+        assert detect_self_repetition(said, self.PRIOR, answer_licensed=True) == []
+
+    def test_the_same_outfit_unasked_for_is_still_a_repetition(self):
+        from controller.response_rewriter import detect_self_repetition
+
+        said = "You have got everything. Navy blazer, grey trousers, brown loafers."
+        assert detect_self_repetition(said, self.PRIOR, answer_licensed=False)
+
+    def test_a_repeated_phrase_that_names_no_garment_is_still_a_tic(self):
+        """The half that keeps the gate alive. Exempting the whole turn would have
+        disabled verbatim-repetition detection on every question in the session."""
+        from controller.response_rewriter import detect_self_repetition
+
+        said = "White oxford shirt. Everything else you've already got."
+        assert detect_self_repetition(said, self.PRIOR, answer_licensed=True)
+
+    def test_the_controller_passes_the_same_classification_to_both_passes(self):
+        """One act classification, two consumers. Two answers to this question is how
+        the escape and the gate would drift apart."""
+        src = (Path(__file__).parent.parent / "controller" / "mira_controller.py").read_text(encoding="utf-8")
+        assert src.count("_answer_must_survive(user_input)") >= 2

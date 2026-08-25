@@ -1690,13 +1690,31 @@ def _is_short_ack(key: str) -> bool:
     return key in _REPEATABLE_SHORT_ACK or len(re.findall(r"[\w']+", key)) <= _ACK_MAX_WORDS
 
 
-def detect_self_repetition(response: str, prior_eura_turns=None) -> list[str]:
+def detect_self_repetition(response: str, prior_eura_turns=None, *, answer_licensed: bool = False) -> list[str]:
     """Sentences in `response` that this conversation has already said verbatim.
 
     Case- and whitespace-insensitive. Acknowledgments of two words or fewer are
     exempt: "Anytime." twice is how a person talks, the closure section deliberately
     prescribes it, and a live run failed its gate on a repeated "Good." while every
     sentence in it was distinct. Pure; never raises.
+
+    `answer_licensed` — THE TURN'S ACT ALLOWS THE OUTFIT TO BE SAID AGAIN. Found on the
+    live `own_then_buy` run, and it is a false positive T4 CREATED:
+
+        USER: nothing i already own?
+        EURA: "You've got everything. Navy blazer, grey trousers, brown loafers."
+
+    That list is the answer to the question. T4 stopped `suppress_restatement` cutting
+    it, and this detector then failed the run for it — a gate firing on a turn that is
+    correct, which is exactly the trade the T4 escape was supposed to avoid.
+
+    EXEMPT ONLY THE OUTFIT STATEMENT, NOT THE WHOLE TURN, and that distinction is what
+    keeps the gate alive. On the same run: "Everything else you've already got." was
+    also repeated verbatim, on a turn that was equally licensed — and it names no
+    garment, carries no answer, and is exactly the tic this detector exists for. So the
+    exemption is scoped by `_outfit_key`, which already encodes "names two or more
+    garments": a repeated outfit on a licensed turn is the answer, a repeated phrase is
+    a template.
     """
     try:
         if not response or not isinstance(response, str):
@@ -1711,6 +1729,8 @@ def detect_self_repetition(response: str, prior_eura_turns=None) -> list[str]:
         for sent in re.split(r"(?<=[.!?])\s+", response):
             key = sent.strip().casefold()
             if not key or _is_short_ack(key):
+                continue
+            if answer_licensed and _outfit_key(sent):
                 continue
             if key in prior_sentences:
                 repeats.append(sent.strip())

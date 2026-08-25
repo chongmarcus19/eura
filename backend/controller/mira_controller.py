@@ -1625,7 +1625,13 @@ class MiraController(
                 )
 
                 detect_self_repetition(
-                    final_response, [h.get("mira", "") for h in (self.state.conversation_history or [])]
+                    final_response,
+                    [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                    # T4 — the same act classification the restatement pass reads. An
+                    # outfit repeated on a turn whose question asks for it is the answer;
+                    # letting this gate fail the run for it would give back with one hand
+                    # what T4 took with the other.
+                    answer_licensed=_answer_must_survive(user_input),
                 )
 
                 # V1 — the same one-word ack as the whole of two CONSECUTIVE turns.
