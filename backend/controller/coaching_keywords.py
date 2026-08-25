@@ -226,18 +226,56 @@ _STILL_ASKING_RE = re.compile(
 )
 
 
+#: A TAG QUESTION IS NOT A LIVE QUESTION (J5, 2026-08-25).
+#:
+#: THE GATE DID NOT HOLD AT ZERO. IT NEVER FIRED. The 08-24 report recorded the
+#: accessory-after-lock-in gate at 0 and the behaviour was wrong anyway, and the reason
+#: is here rather than in the gate:
+#:
+#:     USER (0bb140be): that's the one. no more changes, right?
+#:     EURA:            That's the one. One thing. A watch or a simple chain...
+#:
+#: `_CLOSURE_RE` matched "that's the one" AND "no more changes". `_STILL_ASKING_RE`
+#: matches a bare "?", so the whole utterance was disqualified: `closed_at_turn` was
+#: never set, the `conversation_closed` section never rendered,
+#: `defuse_premature_closure` did not take its user-closed early return, and the 5C.1
+#: accessory beat was live. The gate had nothing to count.
+#:
+#: So the veto is what is wrong, and only for tag questions. Widening `_CLOSURE_RE`
+#: would have done nothing — the closure phrase already matched.
+#:
+#: DERIVED FROM THE CLASS, NOT THE LINE. A closed set of terminal tags, and the
+#: utterance is re-tested with the tag removed rather than merely having the "?"
+#: ignored — so "that's the one. what shoes though?" still disqualifies on the wh-word,
+#: which is the case the veto exists for.
+_TAG_CONFIRM_RE = re.compile(
+    r",?\s*\b(?:right|yeah|yes|no|ok(?:ay)?|correct|agreed|isn'?t\s+it|innit)\s*\?\s*$",
+    re.I,
+)
+
+
 def is_closure_signal(text: str) -> bool:
     """True when the user is signalling the conversation is finished.
 
     Conservative on purpose: a trailing question or an open "but ..." disqualifies,
     because ending a conversation the user had not finished is a worse failure than
     missing a close and coaching one turn too long.
+
+    THE FALSE POSITIVE IS STILL THE EXPENSIVE DIRECTION and nothing here changes that.
+    Over-firing ends a live conversation; under-firing costs one extra coaching turn.
+    The tag-question exception is the narrowest thing that closes the observed miss: a
+    CONFIRMATION-SEEKING close, where the question is asking whether we agree we are
+    done rather than asking for anything more.
     """
     if not text or not isinstance(text, str):
         return False
-    if _STILL_ASKING_RE.search(text):
+    stripped = text.strip()
+    # Strip a terminal tag and re-ask. If anything else in the utterance is still a live
+    # question, the veto stands.
+    body = _TAG_CONFIRM_RE.sub("", stripped).strip() if _TAG_CONFIRM_RE.search(stripped) else stripped
+    if _STILL_ASKING_RE.search(body):
         return False
-    return bool(_CLOSURE_RE.search(text))
+    return bool(_CLOSURE_RE.search(body))
 
 
 # A11 (2026-08-22) — an explicit refusal of accessories. Distinct from
@@ -846,3 +884,355 @@ def is_shop_adjustment(text: str) -> bool:
     if ADJ_BUDGET_RE.search(text) or ADJ_GENERAL_RE.search(text) or ADJ_VIBE_RE.search(text):
         return True
     return any(tok in COLOR_MODIFIERS for tok in re.findall(r"[a-z][a-z\-]*", text.lower()))
+
+
+# ---------------------------------------------------------------------------
+# T4 — WHAT KIND OF TURN IS THIS? (2026-08-25)
+#
+# THE DEFECT. `suppress_restatement` cuts an outfit statement she has already made, and
+# it has exactly two escapes: the user asked for a recap, or the occasion changed.
+# Neither covers the case where the CORRECT ANSWER names items already on the table:
+#
+#     USER (7c74b6b8 T4): what would you suggest i pair them with?
+#     SHIPPED:            That's your weekend.
+#
+#     USER (c9c0c5f6 T4): what would i need to buy?
+#     SHIPPED:            (the item list cut)
+#
+# Third distinct instance of this class; the first two are fixed. Repetition is not a
+# defect when it is the answer — it is REQUIRED when answering a direct question,
+# comparing options, confirming ownership, summarising a changed occasion, correcting
+# the outfit, or giving a final recap.
+#
+# SO THE ACT IS CLASSIFIED BEFORE ANY POST-PROCESSING RUNS, and the rule is
+# unconditional rather than a softer threshold: if the turn contains a direct question,
+# the direct answer survives everything downstream. Suppression is for low-information
+# confirmations, which is what it was built for.
+#
+# ONE IMPLEMENTATION, TWO CALLERS. `harness/coach_scorecard` has asked this question
+# since 2026-08-22 and answers it there. The scorecard now imports from here when the
+# backend is importable and keeps its own copy as the fallback for artifact-only
+# scoring — the harness must stay runnable without the backend on the path. Two
+# vocabularies for one question is how three defects reached production last round.
+# ---------------------------------------------------------------------------
+
+#: Acts a coaching turn can be. Named rather than inferred at each call site so a new
+#: consumer cannot invent a sixth spelling of "the user asked something".
+ACT_DIRECT_QUESTION = "direct_question"
+ACT_RECOMMENDATION_REQUEST = "recommendation_request"
+ACT_CORRECTION = "correction"
+ACT_REJECTION = "rejection"
+ACT_PURCHASE_REQUEST = "purchase_request"
+ACT_OUTSIDE_OPINION = "outside_opinion"
+ACT_OCCASION_SWITCH = "occasion_switch"
+ACT_LOCK = "lock"
+ACT_CLOSURE = "closure"
+ACT_STATEMENT = "statement"
+
+#: A question by punctuation, or by an interrogative opening a clause. Lifted verbatim
+#: from `coach_scorecard._DIRECT_Q_RE` rather than rewritten.
+_DIRECT_Q_RE = re.compile(
+    r"\?\s*$"
+    r"|(?:^|[—–\-,;:]\s*|\b(?:so|and|but|ok(?:ay)?|cool|right|alright)\s+)"
+    r"(?:what|which|how|where|when|why|who|do|does|did|can|could|should|would|is|are)\b",
+    re.I,
+)
+
+#: Imperatives that are questions in everything but punctuation. "lock it in" is an
+#: instruction with exactly one correct response, and the batch shows it going
+#: unanswered.
+_DIRECT_IMPERATIVE_RE = re.compile(
+    r"\b(?:lock\s+(?:it|that|them)\s+in|lock\s+it\b|give\s+me|tell\s+me|"
+    r"what'?s\s+the\s+(?:final|call|verdict|look)|show\s+me)\b",
+    re.I,
+)
+
+#: He is telling us we have his closet wrong. Distinct from a rejection: a correction is
+#: about what is TRUE, a rejection is about what he wants.
+_CORRECTION_RE = re.compile(
+    r"\b(?:i\s+don'?t\s+(?:own|have)|i\s+never\s+said|that'?s\s+not\s+(?:right|what)"
+    r"|no,?\s+i\s+(?:said|have|meant)|actually\s+i\s+(?:have|own)|i\s+meant\b)",
+    re.I,
+)
+
+#: He is asking what to buy. The turn that produced five of the fourteen ownership
+#: inversions, and the one shape no fixture carried.
+_PURCHASE_REQUEST_RE = re.compile(
+    r"\b(?:what\s+(?:should|would|do|can)\s+i\s+(?:buy|get|pick\s+up)"
+    r"|what\s+(?:would\s+i|do\s+i)\s+need\s+to\s+(?:buy|get)"
+    r"|worth\s+(?:buying|getting)|what\s+should\s+i\s+add"
+    r"|anything\s+i\s+should\s+(?:buy|get))",
+    re.I,
+)
+
+#: Someone else's view is in the room. Reads as a question about the outfit, and the
+#: honest answer usually names the outfit again.
+_OUTSIDE_OPINION_RE = re.compile(
+    r"\b(?:my\s+(?:wife|husband|partner|girlfriend|boyfriend|mate|friend|mum|mom|dad)\b"
+    r"[^.!?]{0,40}\b(?:said|says|thinks|reckons)"
+    r"|(?:someone|people|everyone)\s+(?:said|says|told\s+me))",
+    re.I,
+)
+
+
+def classify_act(text: str) -> str:
+    """The dialogue act of ONE user turn. Pure; never raises.
+
+    ORDER IS PRECEDENCE and it is deliberate. A closure signal outranks everything —
+    "thanks, i'm good" ends the conversation whatever else it contains, and
+    `is_closure_signal` already refuses to fire when a live question is present, so the
+    two cannot both win. A correction outranks a question because "i don't own a white
+    oxford — what should i wear instead?" is a correction that happens to be phrased as
+    one, and treating it as a plain question is how T2's defect survived.
+
+    Everything unmatched is a STATEMENT. That is the honest default: this is a coarse
+    router for one decision, not a taxonomy that has to place every utterance.
+    """
+    if not text or not isinstance(text, str):
+        return ACT_STATEMENT
+    # A CORRECTION OUTRANKS EVERYTHING IT OVERLAPS. "i don't own a white oxford, what
+    # should i wear instead?" is a correction that happens to be phrased as a question,
+    # and it also matches the recap ask on "what should i wear". Reading it as either of
+    # those is how T2's defect survived a round: she adapted in speech and the state
+    # kept the garment he had just told her he does not have.
+    if _CORRECTION_RE.search(text):
+        return ACT_CORRECTION
+    # A RECAP ASK OUTRANKS A CLOSE, and the overlap is real rather than theoretical:
+    # `_CLOSURE_RE` matches "lock it in" and so does `_ASKS_FOR_RECAP_RE`. They mean
+    # opposite things for post-processing — closure means no more content, a lock-in is
+    # the one turn A5 says the recap is CORRECT — so the content request wins.
+    if asks_for_recap(text):
+        return ACT_LOCK
+    if is_closure_signal(text):
+        return ACT_CLOSURE
+    if _PURCHASE_REQUEST_RE.search(text):
+        return ACT_PURCHASE_REQUEST
+    if _OUTSIDE_OPINION_RE.search(text):
+        return ACT_OUTSIDE_OPINION
+    if has_accessory_rejection(text) or has_pushback_pattern(text):
+        return ACT_REJECTION
+    if is_direct_question(text):
+        return ACT_DIRECT_QUESTION
+    return ACT_STATEMENT
+
+
+#: Question scaffolding — the words that carry no focus. A question made ONLY of these
+#: is asking for agreement, not for content.
+_Q_SCAFFOLD = frozenset(
+    {
+        "what",
+        "which",
+        "how",
+        "where",
+        "when",
+        "why",
+        "who",
+        "should",
+        "would",
+        "could",
+        "can",
+        "do",
+        "does",
+        "did",
+        "is",
+        "are",
+        "was",
+        "were",
+        "i",
+        "you",
+        "it",
+        "that",
+        "this",
+        "the",
+        "a",
+        "an",
+        "so",
+        "and",
+        "but",
+        "ok",
+        "okay",
+        "cool",
+        "right",
+        "yeah",
+        "yes",
+        "no",
+        "nice",
+        "good",
+        "great",
+        "then",
+        "still",
+        "just",
+        "really",
+        "think",
+        "thats",
+        "sure",
+        "fine",
+        "alright",
+        # The first-person-plural confirmation. "so we're good?" is the same act as
+        # "nice, right?" without the tag, and it reached DIRECT_QUESTION through the
+        # pronoun alone.
+        "we",
+        "we're",
+        "us",
+        "all",
+        "set",
+        "done",
+        "everything",
+        "ready",
+    }
+)
+
+#: A TAG QUESTION IS A CONFIRMATION, NOT A REQUEST FOR CONTENT. "nice, right?" and
+#: "that's the one, yeah?" end in a question mark and ask for agreement. Treating them
+#: as direct questions would bypass the restatement suppressor on exactly the turns it
+#: exists for — she would answer "nice, right?" by reciting the whole outfit again.
+#:
+#: This is the same shape as the closure tag question, and the false positive is the
+#: more expensive direction in both places: over-firing here re-opens the receipts, and
+#: over-firing there ends a live conversation.
+_TAG_QUESTION_RE = re.compile(
+    r",?\s*\b(?:right|yeah|yes|no|ok(?:ay)?|correct|agreed|isn'?t\s+it|innit)\s*\?\s*$",
+    re.I,
+)
+
+
+def is_direct_question(text: str) -> bool:
+    """Did the user ask something this turn that has an ANSWER? Pure; never raises.
+
+    Distinguished from asking for AGREEMENT. A question with no content words beyond
+    scaffolding — "nice, right?", "so we're good?" — wants a confirmation, and a turn
+    that answers it by re-listing the outfit is the receipt this round is trying to
+    stop, not the answer it is trying to protect.
+    """
+    if not text or not isinstance(text, str):
+        return False
+    stripped = text.strip()
+    if _DIRECT_IMPERATIVE_RE.search(text):
+        return True
+    if not _DIRECT_Q_RE.search(stripped):
+        return False
+    if _TAG_QUESTION_RE.search(stripped):
+        return False
+    words = {w for w in re.findall(r"[a-z']+", stripped.casefold())}
+    return bool(words - _Q_SCAFFOLD)
+
+
+#: The acts whose correct answer is ALLOWED to name garments already on the table.
+#: Repetition is a defect only when it carries no new information, and on these turns it
+#: carries the whole answer.
+_REPETITION_IS_THE_ANSWER = frozenset(
+    {
+        ACT_DIRECT_QUESTION,
+        ACT_PURCHASE_REQUEST,
+        ACT_CORRECTION,
+        ACT_OUTSIDE_OPINION,
+        ACT_LOCK,
+        ACT_OCCASION_SWITCH,
+    }
+)
+
+
+def answer_must_survive(text: str) -> bool:
+    """Is this a turn whose answer post-processing may not cut? Pure; never raises."""
+    return classify_act(text) in _REPETITION_IS_THE_ANSWER
+
+
+# ---------------------------------------------------------------------------
+# J2 — DOES SHE KNOW WHAT THE ROOM IS? (2026-08-25)
+#
+# Last round's context gathering fired in some runs and never reordered priority, and
+# the reason is that there was nothing in the pipeline that COULD reorder it. The ask
+# is prompt copy inside `occasion_floor`; it competes with thirty other sections for
+# one turn and has no precedence over the styling instruction. Nothing said "you have
+# not asked, so do not endorse", and the only measurement —
+# `detect_unqualified_superlative` — was frequently off because `fsm.occasion` was a
+# turn late (see T3 part 1).
+#
+# So this is the state fact the detector needs. Not a rule about what she says: a
+# question about what HE has told her.
+#
+#   a1011cea  a wedding, endorsed with no dress code, no ceremony-or-reception, no
+#             venue, no time and no cultural context asked
+#   df0397ea  "that's a client dinner" with no client, industry, venue or
+#             first-meeting status
+#   c9c0c5f6  a client meeting at the client's office, endorsed with carpenter pants
+#             and work boots
+#
+# UNDER-FIRES BY DESIGN, like everything in this module. A missed context signal costs
+# one extra question; a false one tells the gate she has facts she does not have, and a
+# gate that believes it is informed is worse than one that knows it is not.
+# ---------------------------------------------------------------------------
+
+#: What the user can say that DECIDES a floor. Deliberately not "any detail about the
+#: event" — these are the specific facts that move the minimum: how formal, which half
+#: of the day, where, and who else is in the room.
+_OCCASION_CONTEXT_RE = re.compile(
+    # Dress code, stated in any of the ways people state one.
+    r"\b(?:black\s+tie|white\s+tie|dress\s+code|cocktail|formal|semi-?formal"
+    r"|smart\s+casual|business\s+casual|black-?tie\s+optional|lounge\s+suit|no\s+dress\s+code)\b"
+    # Which part of the event.
+    r"|\b(?:ceremony|reception|rehearsal|graveside|service|after-?party|drinks\s+after)\b"
+    # Where.
+    r"|\b(?:at\s+(?:a|the|their|his|her|my)\s+\w+|venue|outdoors?|garden|beach|church"
+    r"|synagogue|mosque|registry|barn|hotel|office|their\s+place)\b"
+    # When, in the sense that changes formality.
+    r"|\b(?:daytime|evening|morning|afternoon|midday|black\s+tie\s+evening|\d{1,2}\s*(?:am|pm))\b"
+    # Who, and whether this is the first time.
+    r"|\b(?:first\s+time\s+(?:meeting|seeing)|never\s+met|known\s+(?:him|her|them)\s+for"
+    r"|long-?stand(?:ing)?|existing\s+client|new\s+client|regular\s+client"
+    r"|my\s+(?:brother|sister|cousin|boss|colleague|friend)'?s?)\b"
+    # Culture and tradition, which set floors of their own.
+    r"|\b(?:traditional|orthodox|catholic|jewish|hindu|muslim|indian|nigerian|chinese)\b",
+    re.I,
+)
+
+
+def has_occasion_context(text: str) -> bool:
+    """Did the user say something that DECIDES this occasion's floor? Pure; never raises."""
+    return bool(text and isinstance(text, str) and _OCCASION_CONTEXT_RE.search(text))
+
+
+# ---------------------------------------------------------------------------
+# J7 — A CAMERA INVITE IS AN OFFER, NOT AN INSTRUCTION (2026-08-25)
+#
+#   c9c0c5f6  "Show me how it's sitting on you"   at lock-in
+#   38f37553  "Let me see it."
+#
+# `_CAMERA_OFFER_5C2` already says offer once, as a question he can decline, and names
+# both of these as the wrong shape. The model produced them anyway. Prompt-only bans
+# leak — that is the standing finding of this codebase, recorded three separate times in
+# response_rewriter — so this is the deterministic half.
+#
+# THE GRAMMATICAL TEST IS THE WHOLE RULE, and it is testable in a way "sound casual" is
+# not: an offer ends in a question mark. "Want to show me how it's sitting?" is a
+# question he can say no to. "Show me how it's sitting" is a thing he has been told to
+# do, and there is no room in it to decline.
+#
+# CUT, NOT REWRITTEN. There is no honest rewrite — turning an instruction into a
+# question changes what she decided to do, not how she said it — and this module's
+# other suppressors follow the same rule for the same reason.
+#
+# THE TIMING GATE IS ELSEWHERE AND ALREADY EXISTS. `_take_camera_marker` suppresses an
+# invite once the outfit is locked or the user has closed. That gate reads the closure
+# state, which is why J5's tag-question fix arms this one too: 0bb140be's "no more
+# changes, right?" never registered as a close, so nothing downstream of it could fire.
+# ---------------------------------------------------------------------------
+
+
+def imperative_camera_invite(text: str) -> str | None:
+    """The camera-invite sentence in `text` if it is an ORDER rather than an offer.
+
+    Returns the offending sentence, or None. Pure; never raises.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+            if not _CAMERA_ASK_SENTENCE_RE.search(sentence):
+                continue
+            if sentence.rstrip().endswith("?"):
+                continue
+            return sentence.strip()[:160]
+    except Exception:
+        return None
+    return None

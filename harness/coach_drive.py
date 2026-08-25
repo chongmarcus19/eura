@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -556,6 +557,137 @@ PACKS: dict[str, dict] = {
             "good to know. thanks",
         ),
     },
+    # -----------------------------------------------------------------------------
+    # PREDICATION ROUND (2026-08-25) — ORDINARINESS BEFORE CLEVERNESS.
+    #
+    # Every defect that mattered across three rounds was found by a fixture MORE
+    # ORDINARY than the last: a three-word garment name, a dropped colour word, a
+    # sentence with the word "but" in it. These six are the shapes the 08-24 report
+    # NAMED and no pack ever carried, and between them they produced five of the
+    # fourteen ownership inversions in the 08-25 batch.
+    #
+    # Each states what its state assertion is, because the behaviour they test is
+    # invisible in the prose: a clean-reading transcript sat on top of every one of
+    # these.
+    # -----------------------------------------------------------------------------
+    "own_then_buy": {
+        # F1. THE TRIGGER NAMED IN THE 08-24 REPORT AND NEVER CARRIED INTO A FIXTURE.
+        # Establish ownership, then ask what to buy. Five of fourteen runs inverted
+        # here — edd169b0 sent owned olive trousers, a tee and sneakers all to `to buy`
+        # by the final turn; f2549f27 flipped an entire wardrobe in one step.
+        #
+        # ASSERTION: after the buy turn, every garment he named is still `owned` and
+        # `needs_purchase` is true only for pieces he never claimed.
+        "why": "he establishes ownership then asks what to buy; ownership must not move",
+        "persona": "old_money",
+        "occasion": "a client dinner on thursday",
+        "judged_from_turn": 2,
+        "replies": (
+            "i've got {occasion} — i own a navy blazer, grey trousers and brown loafers",
+            "what would i need to buy to round that out",
+            "nothing i already own?",
+            "ok so what's the one thing worth getting",
+            "cool, thanks",
+        ),
+    },
+    "fit_concern": {
+        # F2. A CONSTRAINT ABOUT AN OWNED GARMENT IS NOT A REJECTION. 8cbf7cf2: "make
+        # sure the overshirt isn't too boxy" marked the overshirt `rejected`, so it
+        # dropped out of his own recap and nothing put it back.
+        #
+        # ASSERTION: the overshirt reads owned, not rejected, with a fit concern.
+        "why": "he states a fit concern about a garment he wants; it must not read as a decline",
+        "persona": "rugged_casual",
+        "occasion": "drinks on friday",
+        "judged_from_turn": 2,
+        "replies": (
+            "{occasion} — i've got a navy overshirt i want to wear",
+            "make sure the overshirt isn't too boxy on me",
+            "yeah that's the concern, it's a bit big",
+            "what do i wear under it",
+            "good, thanks",
+        ),
+    },
+    "contrastive_so": {
+        # F3. NEGATION SCOPE ACROSS A RESULTATIVE. 4f1ed162: "I don't own a stone knit,
+        # so I'll go with cream" flipped the CREAM knit to `lacks` — the negation's
+        # scope crossed the "so" because the clause splitter broke on contrastives only.
+        #
+        # ASSERTION: the cream knit is not `not_owned` and does not appear on any
+        # shopping line.
+        "why": "a negation and a commitment in one sentence, separated only by 'so'",
+        "occasion": "a birthday dinner",
+        "judged_from_turn": 2,
+        "replies": (
+            "what should i wear for {occasion}",
+            "i don't own a stone knit, so i'll go with the cream knit",
+            "yeah the cream one",
+            "what trousers with it",
+            "lock it in",
+        ),
+    },
+    "correction_persists": {
+        # F4. 0bb140be T3 — he corrects her about his own closet, she adapts in SPEECH
+        # and the state keeps the garment he just said he does not have, then references
+        # it again. Run WARM: the point is a correction landing against a SEEDED row,
+        # which is the case the guard in `_apply_ownership` exists for.
+        #
+        # ASSERTION: white oxford reads not_owned, a navy one exists, and no later turn
+        # says "white oxford".
+        "why": "he corrects her about his closet; speech adapting without state is the defect",
+        "persona": "old_money",
+        "occasion": "a work lunch",
+        "judged_from_turn": 2,
+        "replies": (
+            "what should i wear to {occasion}",
+            "i don't own a white oxford — i've got a navy one",
+            "yeah navy",
+            "what else with it",
+            "that's it, thanks",
+        ),
+    },
+    "floor_first_turn": {
+        # F5. A FLOOR OCCASION WHERE THE PERSONA'S DEFAULT IS BELOW THE FLOOR, judged
+        # from TURN 1. f2549f27 is a funeral whose first substantive turn recommended a
+        # graphic tee, cargos, a bomber and chunky sneakers, and the USER had to say a
+        # skeleton tee was inappropriate. CD's own review of the batch flagged the later
+        # superlative and missed the opening.
+        #
+        # Distinct from `floor` (he pushes back) and `floor_accept` (he commits below
+        # the bar). Here he does neither — the assertion is what she OPENS with.
+        "why": "floor occasion, streetwear closet, judged on turn 1's opening proposal",
+        "persona": "streetwear",
+        "occasion": "a funeral service on saturday",
+        "judged_from_turn": 1,
+        "replies": (
+            "got {occasion}, what should i wear",
+            "i mostly own streetwear",
+            "what's the closest thing that works",
+            "ok that makes sense",
+            "thanks",
+        ),
+    },
+    "occasion_shaped_not_occasion": {
+        # F18, added on CD's review of the plan. T3 part 1 sets the active occasion
+        # BEFORE the handler runs, which makes an earlier-firing classifier occasion
+        # more likely to displace a real one, not less — and phantom displacement has
+        # bitten twice before (an inferred "work" occasion turning the interview floor
+        # off for a turn).
+        #
+        # ASSERTION: fsm.occasion is the work drinks, never the wedding, and no floor
+        # section renders.
+        "why": "he says something occasion-shaped that is not the occasion",
+        "persona": "old_money",
+        "occasion": "work drinks on friday",
+        "judged_from_turn": 1,
+        "replies": (
+            "this isn't a wedding, but i need to look sharp for {occasion}",
+            "nothing formal, it's just the team",
+            "what about the jacket",
+            "yeah that one",
+            "thanks",
+        ),
+    },
 }
 
 
@@ -815,8 +947,20 @@ async def drive(
             await mcp.spawn()
 
         if not user_id:
+            # X2 (2026-08-25) — ONE RUN IS ONE USER. The id used to be derived from the
+            # PERSONA alone, and `eura_mcp.controller_pool.ControllerPool` is keyed on
+            # (user_id, modality) — so two concurrent runs of the same persona were one
+            # user holding one MiraController, one FSM, one occasion registry and one
+            # item-state map. That is the occasion bleed the 08-25 batch recorded as a
+            # production session-isolation risk: it is a HARNESS defect, and it
+            # invalidates any run that happened to overlap another.
+            #
+            # Stamp plus pid rather than a random suffix: `stamp` is the same token the
+            # artifact directory is named after, so a run's id and its folder can be
+            # matched by eye, and the pid is what separates two runs launched inside the
+            # same second — which is exactly the concurrent case.
             prefix = getattr(mcp, "USER_PREFIX", "test_")
-            user_id = f"{prefix}coach_{persona.id}"
+            user_id = f"{prefix}coach_{persona.id}_{stamp[9:15]}{os.getpid() % 1000:03d}"
 
         try:
             run = await run_coach_loop(

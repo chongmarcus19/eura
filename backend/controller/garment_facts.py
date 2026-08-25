@@ -108,7 +108,23 @@ def contradicted_rationale(response: str, garments) -> list[str]:
         return []
     out: list[str] = []
     for clause in re.split(r"(?<=[.!?;])\s+", response):
-        if _BARE_NECK_RE.search(clause) and all(f.get("covers_neck") for f in known):
+        # THE QUANTIFIER WAS THE BUG (2026-08-25). This read `all(...)`, so ONE garment
+        # on the table that does not close at the neck disarmed the whole check — and a
+        # blazer is such a garment, correctly. Run 0bb140be is a navy oxford, a navy
+        # blazer and indigo denim: `_FACTS["blazer"]["covers_neck"]` is False, `all(...)`
+        # was False, and "that neckline's a bit bare" shipped about a collared shirt.
+        # The check was dead on every LAYERED outfit, which is most floor outfits, which
+        # is most of what this round cares about.
+        #
+        # `any` is what the claim actually means. A neckline is bare only if NOTHING on
+        # the table covers the neck — a tee under an open blazer still has no bare
+        # neckline. The collar branch below asks the opposite question and is already
+        # correctly universal, which is how the two came to share a shape they should
+        # never have shared.
+        #
+        # This is a CORRECTION, not a widening. It was diagnosed before the table was
+        # touched, and the table is unchanged.
+        if _BARE_NECK_RE.search(clause) and any(f.get("covers_neck") for f in known):
             out.append(clause.strip()[:160])
             continue
         # Only fires when NOTHING on the table has a collar. If he is wearing a
@@ -116,3 +132,113 @@ def contradicted_rationale(response: str, garments) -> list[str]:
         if _COLLAR_RE.search(clause) and all(f.get("has_collar") is False for f in known):
             out.append(clause.strip()[:160])
     return out[:6]
+
+
+# ---------------------------------------------------------------------------
+# J4 part 2 — A CLAIM ABOUT THE OUTFIT'S OWN PALETTE (2026-08-25)
+#
+# Part 1 was a quantifier: the bare-neckline check required `all()` garments to cover
+# the neck, so one blazer disarmed it and it was dead on every layered outfit. That
+# landed and was measured alone before this was written.
+#
+# This is the second half, and it is a different KIND of claim. Part 1 checks a
+# rationale against a fact about a CATEGORY. This checks one against the outfit that is
+# actually on the table:
+#
+#     Run 0bb140be, about a navy oxford, a navy blazer and indigo denim:
+#     "you're not doubling up on blue tones at the top"
+#
+# Factually backwards. The outfit is explicitly tonal blue, top to bottom. That is worse
+# than a generic line, because it is a confident specific about something the user can
+# see for himself.
+#
+# THE FAMILY VOCABULARY IS IMPORTED, NOT RE-DERIVED. `services.fashion.color_vocab`
+# already owns COLOR_FAMILY and already maps denim and indigo into blue — asserted in
+# tests/test_mart_r5_pass_b.py. That module's own note carries the ruling this follows
+# ("CD #225: reuse COLOR_FAMILY, don't duplicate it"). The separate list in
+# `services.mart.garment_vocab` is for product-title matching and is a different job.
+#
+# SILENCE OVER INVENTION, unchanged. A garment whose colour we do not know contributes
+# nothing, and an outfit whose colours are entirely unknown produces no finding at all.
+# ---------------------------------------------------------------------------
+
+#: Claims that the outfit does NOT repeat a colour — "not doubling up", "breaks it up",
+#: "keeps them apart". Wrong when the outfit does repeat one.
+_NO_REPEAT_RE = re.compile(
+    r"\b(?:not\s+doubl(?:ing|e)\s+up|no\s+doubl(?:ing|e)\s+up|avoids?\s+doubling"
+    r"|breaks?\s+(?:it|them|that|the\s+\w+)\s+up|keeps?\s+(?:them|those)\s+apart"
+    r"|stops?\s+it\s+(?:from\s+)?(?:going|reading)\s+\w+-?on-?\w+"
+    r"|isn'?t\s+(?:too\s+)?matchy|not\s+matchy)\b",
+    re.I,
+)
+
+#: Claims that the outfit DOES repeat one — "tonal", "all one colour", "blue on blue".
+#: Wrong when it does not.
+_REPEAT_CLAIM_RE = re.compile(
+    r"\b(?:tonal|ton(?:e)?-on-ton(?:e)?|monochrome"
+    r"|(\w+)\s+on\s+\1\b"
+    r"|all\s+(?:one|the\s+same)\s+colou?r)\b",
+    re.I,
+)
+
+
+def _families(garments) -> list[str]:
+    """The colour family of each garment whose colour we recognise, in order.
+
+    Deliberately positional-free: what matters is how many DISTINCT garments land in one
+    family, not where they sit. A claim about doubling up is a claim about the set.
+    """
+    from services.fashion.color_vocab import COLOR_FAMILY
+
+    #: Reverse index, built here rather than cached, because this runs once per turn on
+    #: a fifteen-key dict and a module-level cache is a staleness surface for nothing.
+    member_to_family: dict[str, str] = {}
+    for family, members in COLOR_FAMILY.items():
+        for word in members:
+            member_to_family.setdefault(word, family)
+
+    out: list[str] = []
+    for name in garments or []:
+        if not isinstance(name, str):
+            continue
+        low = name.casefold()
+        for word, family in member_to_family.items():
+            if re.search(rf"\b{re.escape(word)}s?\b", low):
+                out.append(family)
+                break
+    return out
+
+
+def _repeats_a_colour(garments) -> bool | None:
+    """Does the assembled outfit put two garments in one colour family?
+
+    `None` when fewer than two garments carry a colour we recognise — that is not "no",
+    it is "we cannot say", and the caller must treat the two differently or this becomes
+    a generator of confident nonsense in the opposite direction.
+    """
+    families = _families(garments)
+    if len(families) < 2:
+        return None
+    return len(set(families)) < len(families)
+
+
+def contradicted_palette(response: str, garments) -> list[str]:
+    """Claims in `response` that contradict the assembled outfit's own palette.
+
+    Returns the offending clauses, or `[]`. Never raises.
+    """
+    if not isinstance(response, str) or not response:
+        return []
+    try:
+        repeats = _repeats_a_colour(garments)
+        if repeats is None:
+            return []
+        out: list[str] = []
+        for clause in re.split(r"(?<=[.!?;])\s+", response):
+            if repeats and _NO_REPEAT_RE.search(clause):
+                out.append(clause.strip()[:160])
+            elif not repeats and _REPEAT_CLAIM_RE.search(clause):
+                out.append(clause.strip()[:160])
+        return out[:6]
+    except Exception:
+        return []

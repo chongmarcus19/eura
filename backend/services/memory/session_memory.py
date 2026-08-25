@@ -43,6 +43,18 @@ def _shape_wardrobe(rows) -> list[dict]:
                 # already govern how assertively she names an item; brand is data she was
                 # already storing and could not see, not a new rule. NULL/blank stays absent.
                 "brand": (row.get("brand") or "").strip() or None,
+                # T1 — CARRIED, NOT DROPPED. `seed_from_wardrobe` folds these straight
+                # back onto the ItemState rows, so a session opens knowing the overshirt
+                # is boxy on him. Without this the axes are written at session end and
+                # never read again, which is a database column pretending to be memory.
+                #
+                # `.get` throughout because the row shape depends on which migration the
+                # database is on — see the fallback query above.
+                "fit_concern": row.get("fit_concern") or None,
+                "condition_issue": row.get("condition_issue") or None,
+                "wants_replacement": bool(row.get("wants_replacement")),
+                "wants_variant": row.get("wants_variant") or None,
+                "general_dislike": bool(row.get("general_dislike")),
             }
         )
     return shaped
@@ -82,27 +94,71 @@ def _sync_load_tier1(user_id: str, db) -> dict:
         # phrasing confidence off (source, confidence); confidence is decayed by recency at read
         # time below (no background job), so a long-unmentioned heard item goes stale.
         wardrobe = []
+        # T1 (mig 062) — WHICH COLUMNS EXIST, ASKED RATHER THAN GUESSED.
+        #
+        # The first version of this ran the full SELECT and caught the failure, on the
+        # reasoning that a database one migration behind should still coach. That is the
+        # right intent and the wrong mechanism: psycopg2 ABORTS THE TRANSACTION on
+        # UndefinedColumn, so every later query on the connection raises
+        # InFailedSqlTransaction — including the fallback. The wardrobe came back EMPTY
+        # rather than degraded.
+        #
+        # It cost a whole warm behaviour. `eura_mcp.server` does not run migrations (only
+        # api/main.py's lifespan does), so every harness run hit an un-migrated dev DB and
+        # every WARM run silently became a cold one: six seeded `closet_items` rows
+        # present, `wardrobe_knowledge` empty, `owns` empty on turn 1. CD's live probe
+        # caught it and I attributed it to the harness seeder, which had written the rows
+        # correctly all along.
+        #
+        # So ask the catalog first. One cheap query, no exception, no aborted transaction,
+        # and the degraded path is chosen deliberately instead of discovered by failure.
+        # TWO LITERAL QUERIES, NOT AN INTERPOLATED ONE. CLAUDE.md's rule is absolute —
+        # never an f-string in SQL — and while the interpolated value here would have
+        # been a constant I chose rather than anything user-supplied, a rule with an
+        # incident behind it does not want a judgement call at each call site.
+        _WARDROBE_SELECT_WITH_PREDICATION = """
+            SELECT
+                COALESCE(
+                    NULLIF(TRIM(name), ''),
+                    NULLIF(TRIM(category || ' ' || COALESCE(color, '')), ''),
+                    'unknown item'
+                ) AS text,
+                source, confidence, last_referenced_at, brand,
+                fit_concern, condition_issue, wants_replacement, wants_variant, general_dislike
+            FROM closet_items
+            WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
+            ORDER BY source, last_referenced_at DESC NULLS LAST
+            LIMIT 200
+        """
+        _WARDROBE_SELECT_BASE = """
+            SELECT
+                COALESCE(
+                    NULLIF(TRIM(name), ''),
+                    NULLIF(TRIM(category || ' ' || COALESCE(color, '')), ''),
+                    'unknown item'
+                ) AS text,
+                source, confidence, last_referenced_at, brand
+            FROM closet_items
+            WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
+            ORDER BY source, last_referenced_at DESC NULLS LAST
+            LIMIT 200
+        """
         try:
             cursor.execute(
                 """
-                SELECT
-                    COALESCE(
-                        NULLIF(TRIM(name), ''),
-                        NULLIF(TRIM(category || ' ' || COALESCE(color, '')), ''),
-                        'unknown item'
-                    ) AS text,
-                    source, confidence, last_referenced_at, brand
-                FROM closet_items
-                WHERE user_id = %s AND lifecycle_state = 'ACTIVE'
-                ORDER BY source, last_referenced_at DESC NULLS LAST
-                LIMIT 200
-                """,
-                (user_id,),
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'closet_items' AND column_name = 'fit_concern'
+                """
             )
+            _query = _WARDROBE_SELECT_WITH_PREDICATION if cursor.fetchone() else _WARDROBE_SELECT_BASE
+        except Exception:
+            _query = _WARDROBE_SELECT_BASE
+        try:
+            cursor.execute(_query, (user_id,))
             wardrobe = cursor.fetchall()
         except Exception:
             # closet_items may lack the D1 source/confidence columns on an unmigrated DB.
-            pass
+            logger.warning("[TIER1] wardrobe query failed; coaching without a closet this session")
 
     # Tolerant to pre-migration schema: users rows may lack style_dna/
     # gender_preference columns until migration 030 runs. Use .get() for

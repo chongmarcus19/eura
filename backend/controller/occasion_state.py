@@ -341,6 +341,17 @@ _INTRO_RE = re.compile(
     # frame list is the cheap half of the gate; `occasion_head` is the half that
     # actually decides, so a looser frame costs little.
     r"|\bmy\b|\bhave\b|\bis\s+(?:in|on|next|this)\b"
+    # T3 (2026-08-25) — THE SUBJECT-DROPPED OPENER. `i got` was here and a bare `got`
+    # was not, so "got a funeral service on saturday, what should i wear" carried no
+    # frame and registered NOTHING — on the opening turn of a floor occasion, which is
+    # the one turn the floor has to be known for. Spoken English drops the subject
+    # constantly and the harness packs happen to be written with "i've got", so every
+    # pack was blind to it.
+    #
+    # Safe to loosen because `occasion_head` is the gate that actually decides, as the
+    # note above already says: "i got rid of the boots" carries the frame and no
+    # occasion head, so it still registers nothing.
+    r"|\bgot\b"
     r"|what\s+about|\bfor\b)",
     re.I,
 )

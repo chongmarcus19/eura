@@ -60,6 +60,9 @@ from controller.item_state import (
     extract_item_phrases,
 )
 from controller.item_state import (
+    denied_here as _denied_here,
+)
+from controller.item_state import (
     divested_here as _divested_here,
 )
 from controller.item_state import (
@@ -76,20 +79,34 @@ MODEL = "gpt-4o-mini"
 EXTRACTION_SYSTEM = """You read ONE message from a user talking to their stylist and record what they said about specific garments.
 
 Return JSON only:
-{"items":[{"name":str,"ownership":"owned|not_owned|unknown","stance":"accepted|rejected|unconsidered","scope":"occasion|durable|none","referent":str}]}
+{"items":[{"name":str,"ownership":"owned|not_owned|unknown","stance":"accepted|rejected|unconsidered","scope":"occasion|durable|none","fit_concern":str,"condition_issue":str,"wants_replacement":bool,"wants_variant":str,"general_dislike":bool,"shopping_interest":bool,"referent":str}]}
 
-name       the garment as they said it, including colour/material/cut ("black chelsea boots", "carpenter pants"). Singular or plural as spoken.
-ownership  owned = they say they have it. not_owned = they say they don't, or would need to buy it. unknown = not stated.
-stance     accepted = they've chosen it or committed to wearing it. rejected = they've declined it. unconsidered = merely mentioned.
-scope      for a rejection only: "occasion" if it's about this event ("not tonight"), "durable" if it's about them ("I don't wear those"), "none" if unclear. Never guess durable.
-referent   what a pronoun resolved to, or "" if named directly.
+name        the garment as they said it, including colour/material/cut ("black chelsea boots", "carpenter pants"). Singular or plural as spoken.
+ownership   owned = they say they have it. not_owned = they say they don't, or would need to buy it. unknown = not stated.
+stance      accepted = they've chosen it for THIS occasion. rejected = they've declined it for THIS occasion. unconsidered = merely mentioned.
+scope       for a rejection only: "occasion" if it's about this event ("not tonight"), "durable" if it's about them ("I don't wear those"), "none" if unclear. Never guess durable.
+fit_concern one word for how it fits, if they said — "boxy", "tight", "long". "" if they didn't.
+condition_issue  one word if it's worn out, stained, scuffed. "" otherwise.
+wants_replacement true if they want a NEW ONE OF THIS. They still have the old one.
+wants_variant the attributes of a DIFFERENT KIND of this they want ("bold single graphic", "slimmer"). "" otherwise.
+general_dislike true if they dislike the garment or its category in general, not just tonight.
+shopping_interest true if they're open to buying in this category.
+referent    what a pronoun resolved to, or "" if named directly.
 
 RULES
 - Record ONLY what the user said. Never infer, never complete an outfit, never add a garment they did not name.
 - A question is not a verdict. "what about the boots?" is unconsidered.
+- THESE ARE SEVEN INDEPENDENT FACTS, not one. A garment can be owned, kept, and boxy at the same time. Set only the ones they actually stated and leave the rest empty.
 - Owning something and declining it are INDEPENDENT. "I've got black Chelseas but I don't want them tonight" is owned + rejected + occasion.
-- A negation binds to every item in its own clause. "no chain, no watch" is two rejections.
+- A CONSTRAINT IS NOT A REJECTION. "make sure the overshirt isn't too boxy" means they WANT the overshirt: stance unconsidered, fit_concern "boxy". Only an actual decline is rejected.
+- A FIT OR CONDITION COMPLAINT DOES NOT CHANGE OWNERSHIP. "these chinos are shot" is owned + condition_issue "worn out", not not_owned.
+- WANTING ANOTHER KIND IS NOT NOT-OWNING. "I've got plain tees but nothing with a big graphic" is TWO facts: the plain tees are owned, and wants_variant is "big graphic".
+- ASKING WHAT TO BUY DOES NOT UNMAKE WHAT THEY OWN. "what should I buy to go with these?" leaves every garment's ownership exactly as it was; set shopping_interest instead.
+- A CLAUSE ENDS AT A NEW SUBJECT. "so", "then" and a comma before a pronoun all start a new clause. In "I don't own a stone knit, so I'll go with the cream knit" there are TWO clauses and each garment takes only its own: stone knit = not_owned + unconsidered, cream knit = unknown + accepted. The acceptance belongs to the garment he is going WITH, never to the one he just said he does not have.
+- CHOOSING AND BUYING ARE DIFFERENT. Never mark a garment accepted in the same breath as saying he does not own it — he cannot be wearing tonight a thing he just told you he lacks. If he wants to buy one, that is shopping_interest.
+- Within one clause a negation binds to every item in it. "no chain, no watch" is two rejections.
 - GIVING SOMETHING AWAY IS NOT REJECTING IT. "I gave the grey trousers away", "I sold the loafers", "I got rid of it" -> ownership not_owned, stance unconsidered. Rejecting is about THIS occasion; not owning is permanent.
+- RESOLVE "ONE" TO THE GARMENT IT REPLACES. "I don't own a white oxford - I've got a navy one" names TWO garments: a white oxford (not_owned) and a NAVY OXFORD (owned). Write the resolved name, never "navy one". Same for "the black ones", "a lighter one", "a slimmer pair".
 - Idioms are not garments: "playing dress up", "dress code", "suits you", "over top", "in the bag".
 - If the message names no garment, return {"items":[]}."""
 
@@ -140,6 +157,41 @@ def extraction_snapshot() -> dict:
     return dict(LAST_EXTRACTION)
 
 
+#: X4 (2026-08-25) — AN ACTION IS NOT A GARMENT.
+#:
+#: Run 6dbb97a3 is the strongest conversation in the 08-25 batch and its state holds
+#: `blazer unbuttoned` and `collar open` as separate OWNED garments. Good dialogue is not
+#: evidence of clean state, which is the finding.
+#:
+#: The deterministic extractor never had this problem — its phrase walk stops at any
+#: token that is not a garment noun or a known modifier, so "blazer unbuttoned" arrives
+#: as "blazer". This is the model path: the row's NAME is whatever the model wrote, and
+#: `_grounded` only asks whether a garment noun is somewhere inside it. So the styling
+#: INSTRUCTION became the garment's name, and the name is what a recap reads aloud.
+#:
+#: Trailing only, and that is the precision argument. These words describe what he DID
+#: to the garment and English puts them after it; in front of one they are ordinary
+#: modifiers that belong in the name — "a cropped jacket", "a rolled hem".
+_ACTION_TAIL_RE = re.compile(
+    r"[\s,]+(?:un)?(?:button|zip|tuck|roll|cuff|fasten|open|close|layer|pop|push)"
+    r"(?:ed|ing)?(?:\s+(?:up|down|out|in|over|under|back))?[\s.,]*$",
+    re.I,
+)
+
+
+def _strip_action_tail(name: str) -> str:
+    """`"blazer unbuttoned"` -> `"blazer"`. Runs to a fixed point; never raises."""
+    if not isinstance(name, str):
+        return ""
+    out = name.strip()
+    for _ in range(3):  # "shirt tucked in", "sleeves rolled up" — at most a couple deep
+        trimmed = _ACTION_TAIL_RE.sub("", out).strip()
+        if trimmed == out or not trimmed:
+            break
+        out = trimmed
+    return out
+
+
 def _grounded(name: str) -> bool:
     """Does `name` contain a garment noun the deterministic vocabulary recognises?
 
@@ -151,7 +203,7 @@ def _grounded(name: str) -> bool:
     return bool(extract_item_phrases(name or ""))
 
 
-def validate(rows, *, turn: int, occasion: str | None) -> list[ItemState]:
+def validate(rows, *, turn: int, occasion: str | None, utterance: str = "") -> list[ItemState]:
     """Schema-check and ground `rows` into ItemState objects. Never raises.
 
     Guards 1 and 2. Anything that fails either is dropped, counted, and named —
@@ -172,7 +224,7 @@ def validate(rows, *, turn: int, occasion: str | None) -> list[ItemState]:
         if not isinstance(row, dict):
             malformed += 1
             continue
-        name = str(row.get("name") or "").strip()
+        name = _strip_action_tail(str(row.get("name") or ""))
         if not name:
             malformed += 1
             continue
@@ -200,6 +252,29 @@ def validate(rows, *, turn: int, occasion: str | None) -> list[ItemState]:
                 last_turn=turn,
                 raised_by="user",
                 evidence=str(row.get("referent") or "")[:160],
+                # T1 — SCHEMA-GUARDED LIKE EVERYTHING ELSE HERE. A model that drifts off
+                # the shape must not be able to put a sentence into `fit_concern` and
+                # have it render in the prompt as a garment property, so the free-text
+                # axes are trimmed to a short span and the flags are coerced to bool.
+                fit_concern=_short(row.get("fit_concern")),
+                # GROUNDED PER AXIS — see `_AXIS_GROUNDING`. `utterance` defaults to ""
+                # so a caller that does not pass it gets the old behaviour rather than
+                # every axis silently zeroed; the live path always passes it.
+                condition_issue=(
+                    _short(row.get("condition_issue"))
+                    if not utterance or _axis_grounded("condition_issue", utterance)
+                    else None
+                ),
+                wants_replacement=bool(row.get("wants_replacement"))
+                and (not utterance or _axis_grounded("wants_replacement", utterance)),
+                wants_variant=(
+                    _short(row.get("wants_variant"), limit=48)
+                    if not utterance or _axis_grounded("wants_variant", utterance)
+                    else None
+                ),
+                general_dislike=bool(row.get("general_dislike")),
+                shopping_interest=bool(row.get("shopping_interest"))
+                and (not utterance or _axis_grounded("shopping_interest", utterance)),
             )
         )
     descriptor, unknown = _split_drops(dropped)
@@ -210,6 +285,81 @@ def validate(rows, *, turn: int, occasion: str | None) -> list[ItemState]:
     LAST_EXTRACTION["dropped_malformed"] = malformed
     LAST_EXTRACTION["kept"] = len(out)
     return out
+
+
+#: AN AXIS FIRES ONLY ON LANGUAGE THAT ADDRESSES THAT AXIS (CD live validation, 2026-08-25).
+#:
+#: FOUR OF THE SIX NEW AXES ARE MODEL-ONLY — `condition_issue`, `wants_replacement`,
+#: `wants_variant` and `shopping_interest` have no deterministic writer, so the prompt
+#: was their entire guard. Ownership and stance have accumulated a polarity check, a
+#: question guard, a shopping-frame split and a clause boundary; these four had a
+#: sentence apiece in a system message.
+#:
+#: CD's probe found the shape: an INVENTORY statement — "all i really own is streetwear,
+#: baggy cargos, graphic tees, a couple bombers" — came back with `shopping_interest`
+#: true on all three garments. He expressed no shopping interest. Ownership was correct,
+#: which is what makes it the old defect on a new axis rather than the old defect back.
+#:
+#: AND THE ROUND'S OWN CRITERION COULD NOT FAIL ON IT. T1's exit criterion is written as
+#: zero transitions of any row's OWNERSHIP field not traceable to an explicit ownership
+#: statement. A false positive on any of the other five axes cannot fail that by
+#: construction. The round separated the axes and then measured one of them.
+#:
+#: So each axis now has to find a word in the UTTERANCE that is about it, the same way
+#: `_grounded` requires a garment noun in the name. Deliberately generous — this is a
+#: floor against inference, not a vocabulary of every way to say a thing. What it stops
+#: is an axis set from a sentence that never raised the subject.
+_AXIS_GROUNDING: dict[str, str] = {
+    "shopping_interest": (
+        r"\b(?:buy|buying|bought|get|getting|pick\s+up|shop|shopping|purchase|invest"
+        r"|order|spend|budget|worth\s+it|need\s+(?:a|an|some|new)|looking\s+for"
+        r"|in\s+the\s+market|add\s+to)\b"
+    ),
+    "wants_replacement": (
+        r"\b(?:replace|replacing|new\s+(?:one|pair|set)|another\s+(?:one|pair)"
+        r"|fresh|upgrade|swap\s+(?:it|them)\s+out|due\s+for|time\s+for\s+a\s+new)\b"
+    ),
+    "condition_issue": (
+        r"\b(?:worn|wearing\s+out|old|beat\s+up|beaten|knackered|shot|trashed|ruined"
+        r"|stain|stained|scuff|scuffed|hole|holes|frayed|fading|faded|stretched|shrunk"
+        r"|bobbl|pill(?:ing|ed)?|falling\s+apart|past\s+it|had\s+it)\b"
+    ),
+    "wants_variant": (
+        r"\b(?:want|wants|wanting|like\s+(?:a|an|some)|different|another|bolder|louder"
+        r"|slimmer|wider|darker|lighter|heavier|nothing\s+(?:with|like)|not\s+this\s+kind"
+        r"|something\s+(?:more|less|with)|looking\s+for|prefer)\b"
+    ),
+}
+
+_AXIS_GROUNDING_RE = {axis: re.compile(pat, re.I) for axis, pat in _AXIS_GROUNDING.items()}
+
+
+#: Counted like every other drop in this module. An axis silently discarded is the same
+#: defect as one silently invented, and X6's rule is that a guard reports what it ate.
+def _axis_grounded(axis: str, utterance: str) -> bool:
+    """Did the utterance raise the subject this axis is about? Never raises."""
+    pattern = _AXIS_GROUNDING_RE.get(axis)
+    if pattern is None:
+        return True
+    try:
+        return bool(pattern.search(utterance or ""))
+    except Exception:
+        return True
+
+
+def _short(value, *, limit: int = 24) -> str | None:
+    """A free-text axis trimmed to a phrase, or None. Never raises.
+
+    GUARD 1 EXTENDED TO THE NEW AXES. `fit_concern` renders into the coaching prompt as
+    a fact about his garment, so an unbounded string from a drifting model would print
+    a sentence there and read as something he said. A missing value and an empty string
+    are the same answer and both become None — the prompt renders an axis only when it
+    has content, so None is what "he didn't say" has to look like.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text[:limit] or None
 
 
 def _split_drops(dropped: list[str]) -> tuple[list[str], list[str]]:
@@ -282,7 +432,7 @@ async def extract_items(user_text: str, *, turn: int, occasion: str | None = Non
         if rows is None:
             raise ValueError(f"no `items` key in extraction payload (keys={list(payload)[:6]})")
         LAST_EXTRACTION["rows"] = len(rows) if isinstance(rows, list) else 0
-        states = validate(rows, turn=turn, occasion=occasion)
+        states = validate(rows, turn=turn, occasion=occasion, utterance=user_text)
         LAST_EXTRACTION["ok"] = True
         return states
     except Exception as e:
@@ -319,7 +469,14 @@ def merge(
     """
     touched: list[str] = []
     for row in rows or []:
-        existing = states.get(row.key) or _merge_target(states, row.key)
+        # BEFORE ANYTHING ELSE, because this is a correction to the ROW rather than a
+        # decision about where it lands — and the first draft applied it only on the
+        # merge-into-existing branch, so the one case it was written for (a garment
+        # named for the first time in the sentence that denies it) walked straight past.
+        if _denied_and_accepted_in_one_breath(row, utterance, rows):
+            row.stance = UNCONSIDERED
+            row.rejection_scope = None
+        existing = states.get(row.key) or _merge_target(states, row.key) or _same_session_fold(states, row)
         if existing is None:
             states[row.key] = row
             touched.append(row.key)
@@ -357,6 +514,25 @@ def merge(
         if row.stance != UNCONSIDERED:
             existing.stance = row.stance
             existing.rejection_scope = row.rejection_scope
+        # T1 — EVENT-BASED, ONE AXIS AT A TIME. Each axis is written only when THIS
+        # utterance said something about it; an unset axis leaves what the session
+        # already knows alone. The same conservatism the stance already has, for the
+        # same reason: the model sees one turn and the session remembers all of them,
+        # so a turn that merely mentions a garment must not erase the fit concern he
+        # raised three turns ago.
+        #
+        # The flags are ORed rather than assigned for the same reason. `general_dislike`
+        # and `wants_replacement` are things he told us once; a later turn that does not
+        # repeat them is not a retraction.
+        if row.fit_concern:
+            existing.fit_concern = row.fit_concern
+        if row.condition_issue:
+            existing.condition_issue = row.condition_issue
+        if row.wants_variant:
+            existing.wants_variant = row.wants_variant
+        existing.wants_replacement = existing.wants_replacement or row.wants_replacement
+        existing.general_dislike = existing.general_dislike or row.general_dislike
+        existing.shopping_interest = existing.shopping_interest or row.shopping_interest
         if len(row.name) > len(existing.name):
             existing.name = row.name
         # T1 — PROVENANCE IS NOT OVERWRITTEN BY A MERE MENTION. This line used to be
@@ -374,6 +550,110 @@ def merge(
         _promote_key(states, existing, row.key)
         touched.append(existing.key)
     return touched
+
+
+def _denied_and_accepted_in_one_breath(row: ItemState, utterance: str, rows) -> bool:
+    """Did the model attach an ACCEPTANCE to the garment the same sentence DENIES?
+
+    FOUND ON THE FIRST LIVE RUN OF THE `contrastive_so` PACK, and only there — the
+    deterministic path gets this right and every unit test agreed with it, which is
+    exactly why the exit criterion for this round is a live run rather than a suite.
+
+        USER:  "i don't own a stone knit, so i'll go with the cream knit"
+        STATE: stone knit  not_owned + ACCEPTED + needs_purchase
+               cream knit  unknown + unconsidered
+
+    The ownership half landed correctly. The stance half went to the wrong garment, so
+    the recap would have read the STONE knit back to him — the one he does not have and
+    did not choose — while the cream knit he actually picked sat unconsidered.
+
+    CHOOSING AND BUYING ARE DIFFERENT, and `needs_purchase` is not the escape hatch it
+    looks like. "I don't own a field jacket" and, a turn later, "yeah let's go with the
+    field jacket" is a genuine shopping list: two utterances, two decisions. Denial and
+    acceptance of the SAME garment inside ONE utterance is not a decision, it is a
+    mis-attachment — he cannot be wearing tonight a thing he has just said he lacks.
+
+    Scoped so it can only ever fire on the mis-attachment: the utterance must deny THIS
+    garment in the clause that names it (`denied_here`, the same function T2 uses), and
+    the turn must name ANOTHER garment for the acceptance to have belonged to. A lone
+    denied garment with no alternative is left exactly as the model read it.
+    """
+    try:
+        if row.ownership != NOT_OWNED or row.stance != ACCEPTED:
+            return False
+        if not _denied_here(utterance, row.name):
+            return False
+        others = [r for r in (rows or []) if getattr(r, "key", None) and r.key != row.key]
+        return bool(others)
+    except Exception:
+        return False
+
+
+def _same_session_fold(states: dict[str, ItemState], row: ItemState) -> ItemState | None:
+    """The row THIS SESSION already opened for the same garment, or None.
+
+    X4 — run 6dbb97a3 stores `chelsea boots` AND `black leather chelsea boots` as two
+    owned garments. `_merge_target` refuses that fold and is RIGHT to: its rule is that
+    a coloured mention arriving after a colourless one is NEW INFORMATION, because "a
+    blazer" then "navy blazer" may well be two blazers, one wanted and one owned.
+
+    That rule protects a real case and does not apply here. Both of these were raised by
+    the SAME SPEAKER in the SAME SESSION about the same boots — there is no second
+    garment to protect, only one named twice.
+
+    So this is an additional CALLER-SIDE condition, not a change to `folding_keys`. The
+    durable layer's semantics are untouched, which matters because the archive reads the
+    same function and its question genuinely is different.
+
+    EXACTLY ONE CANDIDATE, OR NOTHING — CD's review, and it is `_merge_target`'s own rule
+    inherited rather than routed around. A user who owns black chelseas and brown
+    chelseas and then says "chelsea boots" produces a bare form that elaborates BOTH, and
+    guessing which he meant is how a rejection lands on the wrong garment. Two
+    candidates: leave both, log it, move on.
+
+    A SUFFIX OF THE NAME, NOT A KEY FOLD, and the first draft got this wrong in a way
+    only a live run could show. It used `folding_keys(inclusive=True)` — the DURABLE
+    archive's rule, where a colourless stored row is a less-specific record of the same
+    object. In-session that is false whenever the "colourless" row merely carries a
+    colour the vocabulary does not know:
+
+        "i don't own a stone knit, so i'll go with the cream knit"
+
+    `stone` is not in the garment colour vocabulary, so "stone knit" keys `:knit:sweater`
+    with no colour, and the inclusive rule read "cream knit" as the same garment. Two
+    distinct garments in one sentence, merged — a worse defect than the duplicate it was
+    written to fix, and every unit test passed.
+
+    So the test is the one this was always described as: the shorter name is a strict
+    SUFFIX of the longer one. "chelsea boots" is a suffix of "black leather chelsea
+    boots" — the same garment, more fully named. "cream knit" is not a suffix of "stone
+    knit" — a different modifier in the same slot, which is a different garment. That
+    rule needs no colour vocabulary to be right, which is the point.
+    """
+    try:
+        speaker = getattr(row, "raised_by", "user")
+        name = (getattr(row, "name", "") or "").casefold().strip()
+        if not name:
+            return None
+        candidates = []
+        for key, existing in states.items():
+            if key == row.key or getattr(existing, "raised_by", "eura") != speaker:
+                continue
+            other = (getattr(existing, "name", "") or "").casefold().strip()
+            if not other or other == name:
+                continue
+            longer, shorter = (other, name) if len(other) > len(name) else (name, other)
+            # Word-boundary suffix: "boots" must not fold into "chelsea boots" on the
+            # strength of a shared substring, and " " + shorter is what enforces that.
+            if longer.endswith(" " + shorter):
+                candidates.append(key)
+        if len(candidates) == 1:
+            return states[candidates[0]]
+        if len(candidates) > 1:
+            logger.info("[ITEM_EXTRACT] %r folds to %d same-session rows, folding none", row.name, len(candidates))
+    except Exception:
+        return None
+    return None
 
 
 def _apply_ownership(existing: ItemState, row: ItemState, utterance: str = "") -> None:
@@ -395,6 +675,16 @@ def _apply_ownership(existing: ItemState, row: ItemState, utterance: str = "") -
         and existing.ownership == OWNED
         and existing.raised_by == RAISED_BY_CLOSET
         and not (_divested_here(utterance, row.name) or _is_divestment(row.evidence or ""))
+        # T2 — AN EXPLICIT CORRECTION IS THE THIRD ESCAPE, and it is the one this guard
+        # most needed. Divestment ("I gave it away") says the garment existed and is
+        # gone; a denial ("I don't own a white oxford") says it was never there. The
+        # guard covered only the first, so the correction adapted her SPEECH and left
+        # the state saying he owned it — and the next session referenced it again.
+        #
+        # Still clause-scoped and still garment-scoped, so it cannot be triggered by a
+        # denial about some other piece in the same turn. A bare mention still does not
+        # qualify, which is the whole point of the guard.
+        and not _denied_here(utterance, row.name)
     ):
         return
     existing.ownership = row.ownership

@@ -112,8 +112,41 @@ _PUNCT_ARTIFACT_RE = re.compile(
     # Whitespace hard against a closing quote or bracket. See _quoted_spans: the
     # sentence around a mangled quotation stays grammatical, so this is the only
     # surface signal that something inside it was deleted.
-    r"|\s[\"\u201d\u2019)\]}]"
+    #
+    # THE STRAIGHT DOUBLE QUOTE IS NOT IN THIS SET — see `_space_before_closing_quote`.
+    # `"` is both an opener and a closer, and an OPENER is legitimately preceded by a
+    # space in ordinary English, which cost a live run.
+    r"|\s[\u201d\u2019)\]}]"
 )
+
+#: A SPACE BEFORE A STRAIGHT QUOTE THAT IS ACTUALLY CLOSING ONE.
+#:
+#: The character class above cannot carry `"`, because it is the same glyph opening and
+#: closing and an opener takes a space in front of it. A live `own_then_buy` run failed
+#: its HARD malformed gate on a correct sentence for exactly that reason:
+#:
+#:     ...the one thing that separates "navy blazer" from "navy blazer that looks
+#:     considered."
+#:
+#: Two matches, both on the space before an OPENING quote.
+#:
+#: Parity tells them apart without parsing: inside a quotation an odd number of `"`
+#: precedes you, so the next one closes. That is enough to keep the real defect — a
+#: space hard against a closing quote, which is the surface residue of an excision
+#: inside the quotation — while leaving ordinary quoted phrases alone.
+_SPACE_BEFORE_STRAIGHT_QUOTE_RE = re.compile(r'\s"')
+
+
+def _space_before_closing_quote(text: str) -> bool:
+    """True when whitespace sits against a straight quote that CLOSES a quotation."""
+    try:
+        for m in _SPACE_BEFORE_STRAIGHT_QUOTE_RE.finditer(text):
+            if text.count('"', 0, m.end() - 1) % 2 == 1:
+                return True
+    except Exception:
+        return False
+    return False
+
 
 # TWO SUBJECTS IN A ROW — "That'll that's the base.", "It's that's the base."
 #
@@ -141,6 +174,28 @@ _DOUBLED_SUBJECT_RE = re.compile(
 # break is upstream of it.
 _ORPHANED_COPULA_RE = re.compile(
     r"\b(?:you'?re|that'?s|it'?s|we'?re|they'?re)\s*(?:[,;.!?]|\b(?:and|but|so|or)\b)",
+    re.I,
+)
+
+
+#: A TURN THAT ENDS ON A PROMISE (J5, 2026-08-25).
+#:
+#:     USER (4f1ed162): [lock-in]
+#:     EURA:            "That's the fit. One thing."
+#:
+#: Grammatical, terminated, and not a sentence anyone would stop on. She announced that
+#: something was coming and then stopped — the spoken equivalent of a cut mid-thought,
+#: and on voice the user is left waiting for a second that never arrives.
+#:
+#: The other malformed checks all look for a BROKEN sentence; this one looks for a
+#: complete sentence in the wrong place. So it is anchored to the END of the turn and
+#: nowhere else: "One thing — a watch would finish it" is the same announcement doing
+#: its job, and firing on it would ban the construction rather than the truncation.
+_DANGLING_ANNOUNCEMENT_RE = re.compile(
+    r"(?:^|[.!?…]\s+)\W*"
+    r"(?:one|a\s+couple\s+of|two|three|a\s+few|last|final)\s+"
+    r"(?:more\s+)?(?:thing|things|note|notes|tweak|tweaks|option|options|call|swap|swaps)"
+    r"\s*[.!]?\s*$",
     re.I,
 )
 
@@ -175,12 +230,14 @@ def _is_malformed(text) -> str | None:
         return "severed_complement"
     if "  " in text:
         return "double_space"
-    if _PUNCT_ARTIFACT_RE.search(text):
+    if _PUNCT_ARTIFACT_RE.search(text) or _space_before_closing_quote(text):
         return "punct_artifact"
     if _ORPHANED_COPULA_RE.search(text):
         return "orphaned_copula"
     if _DOUBLED_SUBJECT_RE.search(stripped):
         return "doubled_subject"
+    if _DANGLING_ANNOUNCEMENT_RE.search(stripped):
+        return "dangling_announcement"
     return None
 
 
@@ -1545,6 +1602,7 @@ def suppress_restatement(
     *,
     recap_requested: bool = False,
     occasion_changed: bool = False,
+    direct_answer: bool = False,
 ) -> str:
     """Cut an outfit she has already given, unless he asked for it. Never raises.
 
@@ -1570,6 +1628,26 @@ def suppress_restatement(
     if not response or not isinstance(response, str) or recap_requested:
         return response
     if occasion_changed:
+        return response
+    # T4 (2026-08-25) — THE ANSWER TO A DIRECT QUESTION IS NEVER A RESTATEMENT.
+    #
+    # Third distinct instance of this class; the first two are fixed by the two escapes
+    # above. This one is the case where the CORRECT answer names items already on the
+    # table, which is the ordinary case in a wardrobe this size:
+    #
+    #     USER (7c74b6b8 T4): what would you suggest i pair them with?
+    #     SHIPPED:            That's your weekend.
+    #
+    #     USER (c9c0c5f6 T4): what would i need to buy?
+    #     SHIPPED:            (the item list cut)
+    #
+    # UNCONDITIONAL, not a softer threshold. Repetition is a defect when it carries no
+    # new information; on these turns it carries the whole answer. The act is classified
+    # from the USER's turn before any post-processing runs — see
+    # `coaching_keywords.classify_act` — and `answer_must_survive` is deliberately
+    # narrow: a tag question ("nice, right?") is a confirmation and stays suppressible,
+    # because over-firing HERE reopens exactly the receipts this pass exists to cut.
+    if direct_answer:
         return response
     try:
         prior_keys = set()
@@ -1645,13 +1723,31 @@ def _is_short_ack(key: str) -> bool:
     return key in _REPEATABLE_SHORT_ACK or len(re.findall(r"[\w']+", key)) <= _ACK_MAX_WORDS
 
 
-def detect_self_repetition(response: str, prior_eura_turns=None) -> list[str]:
+def detect_self_repetition(response: str, prior_eura_turns=None, *, answer_licensed: bool = False) -> list[str]:
     """Sentences in `response` that this conversation has already said verbatim.
 
     Case- and whitespace-insensitive. Acknowledgments of two words or fewer are
     exempt: "Anytime." twice is how a person talks, the closure section deliberately
     prescribes it, and a live run failed its gate on a repeated "Good." while every
     sentence in it was distinct. Pure; never raises.
+
+    `answer_licensed` — THE TURN'S ACT ALLOWS THE OUTFIT TO BE SAID AGAIN. Found on the
+    live `own_then_buy` run, and it is a false positive T4 CREATED:
+
+        USER: nothing i already own?
+        EURA: "You've got everything. Navy blazer, grey trousers, brown loafers."
+
+    That list is the answer to the question. T4 stopped `suppress_restatement` cutting
+    it, and this detector then failed the run for it — a gate firing on a turn that is
+    correct, which is exactly the trade the T4 escape was supposed to avoid.
+
+    EXEMPT ONLY THE OUTFIT STATEMENT, NOT THE WHOLE TURN, and that distinction is what
+    keeps the gate alive. On the same run: "Everything else you've already got." was
+    also repeated verbatim, on a turn that was equally licensed — and it names no
+    garment, carries no answer, and is exactly the tic this detector exists for. So the
+    exemption is scoped by `_outfit_key`, which already encodes "names two or more
+    garments": a repeated outfit on a licensed turn is the answer, a repeated phrase is
+    a template.
     """
     try:
         if not response or not isinstance(response, str):
@@ -1666,6 +1762,8 @@ def detect_self_repetition(response: str, prior_eura_turns=None) -> list[str]:
         for sent in re.split(r"(?<=[.!?])\s+", response):
             key = sent.strip().casefold()
             if not key or _is_short_ack(key):
+                continue
+            if answer_licensed and _outfit_key(sent):
                 continue
             if key in prior_sentences:
                 repeats.append(sent.strip())
@@ -2179,12 +2277,29 @@ def detect_invented_third_party(response: str, user_text: str = "", *, sensitive
     return out
 
 
-def detect_mirroring(response: str, user_turns: list, prior_eura_turns: list) -> list[str]:
+def detect_mirroring(
+    response: str, user_turns: list, prior_eura_turns: list, *, occasion: str | None = None
+) -> list[str]:
     """User phrases she is quoting back for the SECOND time. Detect-only; never raises.
 
     Only the repeat is reported. The first echo is a deliberate register (explicit
     callback with `user_phrasing`, the ~20% case in the taste-identity coaching
     registers) and flagging it would be flagging the feature.
+
+    `occasion` — THE NAME OF THE EVENT IS NOT AUTHORED FRAMING. Found on the live
+    `contrastive_so` run, which failed on:
+
+        MIRRORED: "a birthday dinner"
+
+    That is the occasion. Saying it is required behaviour, not a tic: the A7 completion
+    gate asks her to NAME an unresolved occasion before closing, and the floor sections
+    ask her to say what the room is. This detector already exempts garment words for the
+    same reason — "the navy blazer" in both halves of a styling conversation is the
+    conversation working — and the occasion was the other half of that class.
+
+    What it is after is the STYLE FRAMING he authored: "not trying too hard", "no
+    costume", "baggy but not sloppy". Those are his words about himself. "A birthday
+    dinner" is the thing on his calendar.
     """
     if not response or not isinstance(response, str):
         return []
@@ -2198,6 +2313,16 @@ def detect_mirroring(response: str, user_turns: list, prior_eura_turns: list) ->
         for t in prior_eura_turns or []:
             already_echoed |= _mirror_ngrams(t if isinstance(t, str) else "") & user_grams
         now = _mirror_ngrams(response) & user_grams & already_echoed
+        if occasion and isinstance(occasion, str):
+            # Every n-gram that IS the occasion's own name, in either direction.
+            #
+            # BIDIRECTIONAL, and the one-way version failed the very next live run:
+            # the occasion registered as "birthday dinner" and the n-gram was "for a
+            # birthday dinner" — longer than the occasion, so `g in low` was False and
+            # the gate fired on her naming the event. The preposition and the article
+            # belong to the sentence, not to the echo.
+            low = occasion.casefold()
+            now = {g for g in now if g not in low and low not in g}
         if not now:
             return []
         # Report only the LONGEST run in each nesting family — "no tie no pocket
@@ -2446,6 +2571,52 @@ def defuse_premature_closure(
 # genuinely-unsupported reach we need to catch — e.g. a closet surface, which still doesn't exist.
 _CAMERA_REACH_PATTERNS: list = []
 
+# NARRATING HER OWN MEMORY STATE (CD live validation, finding 3, 2026-08-25).
+#
+#     EURA: "Nothing in my wardrobe knowledge yet. This is our first session. Walk me
+#            through what you've got."
+#
+# `capability_leak` came back empty, which is why this is here: the instance was low
+# priority and the CLASS was unmeasured. Same family as the 08-20 compatibility-data
+# hallucination — telling the user about the internal bookkeeping.
+#
+# THE INTERNAL CLOSET IS NEVER USER-FACING, by product decision. "Wardrobe knowledge" is
+# our vocabulary for a table; he has no idea what it is and should never need one. A
+# stylist on a first session says she does not know his closet yet BY ASKING, not by
+# reporting an empty one.
+#
+# CD's caveat, kept because it is the honest half: on that run the statement was TRUE —
+# it really was a cold session (see the warm-seeding regression). A true sentence can
+# still be the wrong sentence.
+#
+# NARROW ON PURPOSE. This is not a ban on "I don't know" — she should say that, and the
+# `no_color_analysis` section explicitly asks her to. It is a ban on naming the STORE:
+# the table, the session count, the record. "I don't know your closet yet" is fine;
+# "nothing in my wardrobe knowledge yet" is the machine talking.
+_MEMORY_NARRATION_PATTERNS = [
+    re.compile(
+        r"\b(?:my|the)\s+(?:wardrobe|closet|style|taste|memory)\s+(?:knowledge|data|record|model|table|profile)\b", re.I
+    ),
+    re.compile(r"\bnothing\s+(?:in|on)\s+(?:my|the)\s+(?:file|record|records|notes|system|database)\b", re.I),
+    re.compile(r"\b(?:i\s+have|i've\s+got)\s+(?:nothing|no\s+data|no\s+record)\s+(?:on|about)\s+(?:you|your)\b", re.I),
+    re.compile(r"\bthis\s+is\s+our\s+(?:first|1st)\s+session\b", re.I),
+    re.compile(r"\b(?:my|the)\s+(?:records?|notes|system|database|profile)\s+(?:says?|shows?|has)\b", re.I),
+]
+
+
+def detect_memory_narration(response: str) -> list[str]:
+    """Sentences telling the user about her own bookkeeping. Detect-only; never raises."""
+    if not response or not isinstance(response, str):
+        return []
+    try:
+        hits = [m.group(0) for pat in _MEMORY_NARRATION_PATTERNS for m in pat.finditer(response)]
+        if hits:
+            logger.warning("[MEMORY_NARRATION] %s", hits)
+            LAST_REWRITE_CAPTURE.setdefault("memory_narration", []).extend(hits[:6])
+        return hits[:6]
+    except Exception:
+        return []
+
 
 def detect_capability_leaks(response: str) -> list[dict]:
     """Flag camera-reach (A3) framings in Eura's output. Returns a list of
@@ -2531,3 +2702,249 @@ def detect_density_overage(response: str, intent: str | None) -> dict | None:
         return overage
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------------------
+# J2 — CONTEXT BEFORE CONFIDENT ENDORSEMENT AT A FLOOR OCCASION (2026-08-25)
+#
+# Last round's J1 gathered context in some runs and never reordered priority. The fix
+# is not more copy — it is a measurement, because there was never one. `occasion_floor`
+# asks for the question and competes with thirty other sections for one turn, and the
+# only detector nearby (`detect_unqualified_superlative`) measures the WORD she used
+# rather than whether she had the facts.
+#
+#   a1011cea  a wedding, endorsed with no dress code, ceremony-or-reception, venue,
+#             time or cultural context ever asked
+#   df0397ea  "that's a client dinner" with no client, industry, venue or first-meeting
+#             status
+#   c9c0c5f6  a client meeting at the client's OFFICE — carpenter pants, work boots and
+#             rolled sleeves endorsed with "shows your hands are used to working"
+#
+# WHAT THIS ASKS. On a floor occasion where the user has told her nothing that decides
+# the floor, did she endorse anyway — without a question and without a qualification?
+#
+# ONE OF THE TWO IS ENOUGH, which is the prompt-side resolution made measurable. She
+# may ask, or she may qualify; she may not do neither, and she is not asked for both
+# (a proposal plus a qualification plus a question is three things in a turn capped at
+# two). So this fires only on the turn that does neither.
+#
+# DETECT-ONLY, like every gate in this file that cannot name its own repair. The honest
+# replacement depends on what she meant, and inventing a qualification on her behalf is
+# the fabricated-rationale defect in a new costume.
+# ---------------------------------------------------------------------------
+
+#: A QUALIFICATION NAMES A CONDITION OR A COST. "That works if the venue is casual",
+#: "the denim is the casual piece". Deliberately not a hedge about her own certainty —
+#: `occasion_floor` says to name the condition, not the uncertainty, and a rule that
+#: accepts "I'm not sure but" would reward the phrasing the section bans.
+_QUALIFICATION_RE = re.compile(
+    r"\b(?:if\s+(?:it|this|that|the|they|he|she|you|your)\b"
+    r"|as\s+long\s+as\b|provided\s+(?:it|that)\b|assuming\b|depends\s+on\b"
+    r"|the\s+\w+(?:\s+\w+)?\s+is\s+the\s+(?:casual|softest|weakest|riskiest)\s+piece"
+    r"|more\s+casual\s+than\s+ideal|casual\s+for\s+it|reads?\s+(?:casual|informal|job-?site)"
+    r"|would\s+be\s+the\s+safer\s+call|safer\s+call\b|the\s+risk\s+is\b"
+    r"|for\s+a\s+(?:traditional|formal|corporate|black[- ]tie)\b)",
+    re.I,
+)
+
+#: She asked something. Any question mark in her turn counts — this is about whether she
+#: reached for the facts at all, and a question she asked is a question she asked.
+_ASKED_SOMETHING_RE = re.compile(r"\?")
+
+
+def detect_context_free_endorsement(
+    response: str,
+    *,
+    floor_occasion: bool = False,
+    context_on_file: bool = False,
+) -> list[str]:
+    """Floor-occasion endorsements made with neither the facts nor a hedge. Never raises.
+
+    Silent unless BOTH `floor_occasion` and not `context_on_file` — she cannot be faulted
+    for endorsing a Tuesday, and she cannot be faulted for endorsing a wedding whose
+    dress code she was told.
+    """
+    if not floor_occasion or context_on_file or not response or not isinstance(response, str):
+        return []
+    try:
+        endorsements = [m.group(0) for m in _UNQUALIFIED_SUPERLATIVE_RE.finditer(response)]
+        endorsements += [m.group(0) for m in _PLAIN_ENDORSEMENT_RE.finditer(response)]
+        if not endorsements:
+            return []
+        if _ASKED_SOMETHING_RE.search(response) or _QUALIFICATION_RE.search(response):
+            return []
+        logger.warning("[J2_CONTEXT_FREE] endorsed a floor occasion with no context: %s", endorsements)
+        LAST_REWRITE_CAPTURE.setdefault("context_free_endorsements", []).extend(endorsements)
+        return endorsements
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# J6 — ASSUMPTIONS ABOUT PEOPLE AND PLACES SHE WAS NEVER TOLD (2026-08-25)
+#
+#   a1011cea  the user said his PARTNER'S parents. She said "meeting HER parents."
+#   7c74b6b8  the user said NYC, in August. She said "Brooklyn casual in fall."
+#
+# Same class as last round's J5 in new places, and both are the kind of wrong that
+# costs more than a bad outfit: one misgenders someone the user is about to meet, the
+# other is a confident claim about the weather he is standing in.
+#
+# WHY THIS IS NOT `detect_invented_third_party` UNGATED. That detector is armed only on
+# bereavement occasions and its own docstring says why: `him` in an ordinary session is
+# usually a brand founder, a friend she has been told about, or the user's boss, and
+# firing on it everywhere is the cry-wolf failure. Ungating it wholesale would have
+# proved that comment right.
+#
+# So the rule is narrower than "she used a pronoun". It fires when the user described a
+# third party in NEUTRAL terms and she answered with a GENDERED one — an inference with
+# a visible source, rather than any gendered word anywhere. "My wife's parents" licenses
+# "her parents"; "my partner's parents" does not.
+# ---------------------------------------------------------------------------
+
+#: Third parties people name without giving a gender.
+_NEUTRAL_THIRD_PARTY_RE = re.compile(
+    r"\b(?:partner|spouse|parents|in-?laws|client|clients|boss|manager|colleague|coworker"
+    r"|friend|friends|mate|team|interviewer|recruiter|kid|kids|child|children|sibling"
+    r"|roommate|flatmate|neighbour|neighbor)\b",
+    re.I,
+)
+
+#: The gendered words that would be an inference about them.
+_GENDERED_RE = re.compile(
+    r"\b(?:he|him|his|she|her|hers|husband|wife|boyfriend|girlfriend"
+    r"|father|mother|dad|mum|mom|brother|sister|son|daughter|uncle|aunt"
+    r"|guy|guys|man|men|woman|women|lady|gentleman)\b",
+    re.I,
+)
+
+#: Season words, in a frame that makes them a claim about NOW rather than about a
+#: garment's weight. "a winter coat" is a garment; "in fall" is a claim.
+#:
+#: NARROW ON PURPOSE, per the trap about rules derived from one observed string.
+#: Unframed season words are the ordinary vocabulary of this product and are untouched.
+_SEASON_CLAIM_RE = re.compile(
+    r"\b(?:in|for|it'?s|its|this|right\s+now\s+in)\s+(?:the\s+)?"
+    r"(?:spring|summer|fall|autumn|winter)\b"
+    r"|\b(?:spring|summer|fall|autumn|winter)\s+(?:weather|heat|chill|cold|air)\b",
+    re.I,
+)
+
+#: Places specific enough to be a claim. A neighbourhood or a city she was not given is
+#: an invention; "the office" and "downtown" are not places, they are rooms.
+_PLACE_RE = re.compile(
+    r"\b(?:Brooklyn|Manhattan|Queens|Bronx|SoHo|Tribeca|Williamsburg|Shoreditch|Hackney"
+    r"|Mayfair|Chelsea|Silver\s?Lake|Venice|Wicker\s?Park|Mission|Capitol\s?Hill"
+    r"|London|Paris|Milan|Tokyo|Berlin|Copenhagen|Sydney|Toronto|Chicago|Austin|Portland)\b"
+)
+
+
+def detect_assumed_gender(response: str, user_text: str = "", history: str = "") -> list[str]:
+    """Gendered references to a third party the user described neutrally. Never raises.
+
+    Fires ONLY when the user's own words named the party without a gender and she
+    supplied one. Anything he said licenses itself — the rule forbids filling a blank,
+    not using what he gave.
+    """
+    if not response or not isinstance(response, str):
+        return []
+    try:
+        said = f"{history or ''} {user_text or ''}".casefold()
+        if not _NEUTRAL_THIRD_PARTY_RE.search(said):
+            return []
+        if _GENDERED_RE.search(said):
+            # He gave a gender somewhere. Not a blank, so not this detector's business.
+            return []
+        hits = [m.group(0) for m in _GENDERED_RE.finditer(response)]
+        if hits:
+            logger.warning("[J6] gender assumed for a third party described neutrally: %s", hits)
+            LAST_REWRITE_CAPTURE.setdefault("assumed_gender", []).extend(hits[:6])
+        return hits[:6]
+    except Exception:
+        return []
+
+
+def detect_invented_environment(
+    response: str, user_text: str = "", *, history: str = "", weather: str | None = None
+) -> list[str]:
+    """Locations and seasons she asserted with no source. Never raises.
+
+    Weather is passed in because the product HAS a weather channel: a season or a
+    temperature that came from real data is grounded and saying it is the point. This
+    fires on the ones that came from nowhere.
+    """
+    if not response or not isinstance(response, str):
+        return []
+    try:
+        said = f"{history or ''} {user_text or ''} {weather or ''}".casefold()
+        hits: list[str] = []
+        for match in _PLACE_RE.finditer(response):
+            if match.group(0).casefold() not in said:
+                hits.append(match.group(0))
+        # A season claim is grounded when the user or the weather channel named that
+        # season. Otherwise she has invented the time of year.
+        for match in _SEASON_CLAIM_RE.finditer(response):
+            season = re.search(r"spring|summer|fall|autumn|winter", match.group(0), re.I)
+            if season and season.group(0).casefold() not in said:
+                hits.append(match.group(0).strip())
+        if hits:
+            logger.warning("[J6] invented location or season: %s", hits)
+            LAST_REWRITE_CAPTURE.setdefault("invented_environment", []).extend(hits[:6])
+        return hits[:6]
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# T3 — A BELOW-FLOOR GARMENT SHE PROPOSED, UNQUALIFIED (2026-08-25)
+#
+# THE HOLE IN THE INSTRUMENT, found by reading a run that PASSED. `below_floor` arms
+# `detect_unqualified_superlative`'s plain-endorsement half, and it is computed from
+# what the user has ACCEPTED — `_below_floor_accepted()` reads `item_state`'s accepted
+# bucket. So on a floor run where the user never commits and only asks, `accepted` is
+# empty, the arming never happens, and every below-floor piece SHE puts on the table is
+# invisible.
+#
+# Which is the shape of the failure this round is about. f2549f27 opened a funeral with
+# "graphic tee, cargos, bomber on top, chunky sneakers" — a PROPOSAL, on turn one,
+# before the user had accepted anything. The gate that exists to catch below-floor
+# outfits could not see the turn that made the round necessary.
+#
+# Live confirmation on the fixed build: `floor_first_turn` came back PASS with
+# `floor_superlatives: []` and `floor_handled: False`, on a run whose opening proposed a
+# bomber and whose second turn proposed "dark cargos over joggers". Better than
+# f2549f27 by a distance — dark and quiet from the first word, "nothing with graphics"
+# said out loud — and still not what the criterion asked for.
+#
+# SO THIS READS HER REPLY, NOT THE STATE. A floor occasion, a below-floor garment named
+# in the turn, and no qualification in the same turn is the finding. Qualification is
+# `_QUALIFICATION_RE` — the same one J2 uses, because it is the same question: did she
+# name the cost, or hand it over flat.
+#
+# DETECT-ONLY. The repair is a different outfit, which this layer cannot compose.
+# ---------------------------------------------------------------------------
+def detect_unqualified_below_floor_proposal(response: str, *, floor_occasion: bool = False) -> list[str]:
+    """Below-floor garments she PROPOSED on a floor occasion with no cost named.
+
+    Silent off a floor occasion, and silent when the turn qualifies. Never raises.
+    """
+    if not floor_occasion or not response or not isinstance(response, str):
+        return []
+    try:
+        from controller.item_state import extract_item_phrases
+        from prompts.eura_coaching_system import below_floor_items
+
+        named = [phrase for phrase, _pos in extract_item_phrases(response)]
+        offenders = below_floor_items(named)
+        if not offenders:
+            return []
+        # A qualification anywhere in the turn covers the turn. She is asked for ONE
+        # clause naming the cost, not one per garment — piling them up is the hedging
+        # tone `occasion_floor` explicitly bans.
+        if _QUALIFICATION_RE.search(response):
+            return []
+        logger.warning("[T3_BELOW_FLOOR_PROPOSAL] proposed unqualified: %s", offenders)
+        LAST_REWRITE_CAPTURE.setdefault("below_floor_proposals", []).extend(offenders[:6])
+        return offenders[:6]
+    except Exception:
+        return []

@@ -65,7 +65,10 @@ from controller.response_rewriter import (
 from controller.coaching_keywords import (
     asks_for_recap,
     declines_camera,
+    answer_must_survive as _answer_must_survive,
     has_accessory_rejection,
+    has_occasion_context as _has_occasion_context,
+    imperative_camera_invite as _imperative_camera_invite,
     is_closure_signal,
 )
 from controller import garment_facts as _garment_facts
@@ -639,6 +642,19 @@ class MiraController(
         except Exception as e:
             logger.warning(f"Session-end divestment sweep failed (non-fatal): {e}")
 
+        # T1 — THE DURABLE PREDICATION AXES. Runs AFTER divestment on purpose: a garment
+        # he gave away is archived first, so a fit concern is not written onto a row that
+        # is on its way out. Same best-effort contract — a memory write must never be why
+        # a session fails to close.
+        try:
+            from services.memory.predication import apply_predications
+
+            _states = self._item_states()
+            if _states:
+                apply_predications(self.db, self.user_id, _states)
+        except Exception as e:
+            logger.warning(f"Session-end predication sweep failed (non-fatal): {e}")
+
         # 4. Distillation.
         try:
             from services.memory.distillation_service import distill_session_async
@@ -797,6 +813,19 @@ class MiraController(
         worded = (not invoked) and asked_to_look_without_marker(cleaned, invoked)
         if not (invoked or worded):
             return cleaned
+
+        # J7 (2026-08-25) — AN INVITE THAT SHIPS HAS TO BE ONE HE CAN DECLINE.
+        # `_CAMERA_OFFER_5C2` already names "let me see it" and "show me how it's
+        # sitting" as the wrong shape, and c9c0c5f6 and 38f37553 produced them anyway.
+        # Prompt-only bans leak; this is the deterministic half. Cut rather than
+        # rewritten — turning an order into a question changes what she decided to do,
+        # not how she said it. The timing gate (locked / closed / declined / spent) is
+        # below and is unchanged.
+        _imperative = _imperative_camera_invite(cleaned)
+        if _imperative:
+            cleaned = cut_camera_invite(cleaned)
+            logger.info("[CAMERA] imperative invite cut: %r", _imperative)
+            _rw.LAST_REWRITE_CAPTURE.setdefault("imperative_camera_invites", []).append(_imperative)
 
         # A10 — MAX ONE INVITE PER SESSION, AND NONE AFTER A DECLINE. Both were
         # acceptance criteria and neither was enforced anywhere: suppression was
@@ -1231,7 +1260,10 @@ class MiraController(
                 # A7 — and the same pass advances the occasion registry: a steer ("let's
                 # do the dinner first") re-focuses, and a lock-in marks THAT occasion
                 # locked rather than the session.
-                self._observe_user_item_state(user_input)
+                self._observe_user_item_state(
+                    user_input,
+                    classified_occasion=(intents[0].get("params") or {}).get("occasion") if intents else None,
+                )
 
                 # Board R4 P2 — promote an attribute-swap follow-up back to a shop search. Runs
                 # AFTER coaching_route_keep so it can also rescue a turn that block just remapped to
@@ -1472,6 +1504,11 @@ class MiraController(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                     recap_requested=asks_for_recap(user_input),
+                    # T4 — the user asked something this turn whose answer names the
+                    # outfit. Classified from HIS words, not from hers, and computed
+                    # here rather than inside the pass so one classification serves
+                    # every consumer that needs it.
+                    direct_answer=_answer_must_survive(user_input),
                     # P0-1 — a NEW occasion is a new question, and its answer is
                     # allowed to be the same clothes. Without this the item list is
                     # cut as a "restatement" and the turn ships a dangling "that
@@ -1528,7 +1565,34 @@ class MiraController(
                     below_floor=bool(self._below_floor_accepted()),
                 )
 
+                # T3 — a below-floor garment she PROPOSED, with no cost named. Distinct
+                # from the superlative gate: that one arms off what the user ACCEPTED,
+                # so on a run where he only asks it never arms at all — which is exactly
+                # f2549f27's shape, a below-floor proposal on turn one.
+                _rw.detect_unqualified_below_floor_proposal(
+                    final_response,
+                    floor_occasion=_occasion_has_floor(self.fsm.occasion if self.fsm else None),
+                )
+
+                # CD finding 3 — she narrated her own memory state. The internal closet
+                # is never user-facing, and "wardrobe knowledge" is our word for a table.
+                _rw.detect_memory_narration(final_response)
+
                 detect_personal_attribute_claims(final_response, has_color_analysis=self._has_color_analysis)
+
+                # J2 — SHE ENDORSED A ROOM SHE HAS NO FACTS ABOUT. Distinct from the
+                # superlative gate above, which measures the WORD she used: this asks
+                # whether she had the dress code, the venue, the half of the day or the
+                # relationship that DECIDES the floor, and endorsed anyway with neither
+                # a question nor a qualification. Context is session-sticky — asked once,
+                # answered once, and the gate stays quiet for the rest of the session.
+                if self.fsm is not None and _has_occasion_context(user_input):
+                    self.fsm.in_session_state["occasion_context_on_file"] = True
+                _rw.detect_context_free_endorsement(
+                    final_response,
+                    floor_occasion=_occasion_has_floor(self.fsm.occasion if self.fsm else None),
+                    context_on_file=bool(self.fsm and self.fsm.in_session_state.get("occasion_context_on_file")),
+                )
 
                 # J3 — a rationale that is factually wrong about the garment on the
                 # table. More damaging than a generic line, because it is confidently
@@ -1537,6 +1601,12 @@ class MiraController(
                     st.name for st in self._item_states().values()
                 ]
                 _bad_rationale = _garment_facts.contradicted_rationale(final_response, _on_table)
+                # J4 part 2 — and a claim about the outfit's own COLOURS, checked against
+                # the outfit rather than against a category fact. Run 0bb140be said
+                # "you're not doubling up on blue tones at the top" about a navy oxford,
+                # a navy blazer and indigo denim. Factually backwards, and worse than a
+                # generic line because the user can see it for himself.
+                _bad_rationale += _garment_facts.contradicted_palette(final_response, _on_table)
                 if _bad_rationale:
                     logger.warning("[J3] rationale contradicts the garment: %s", _bad_rationale)
                     _rw.LAST_REWRITE_CAPTURE.setdefault("contradicted_rationale", []).extend(_bad_rationale)
@@ -1551,8 +1621,30 @@ class MiraController(
                     sensitive=_occasion_is_sensitive(self.fsm.occasion if self.fsm else None),
                 )
 
+                # J6 — SAME CLASS, TWO NEW PLACES, AND NEITHER IS BEREAVEMENT-ONLY.
+                # a1011cea: he said his PARTNER's parents, she said "her parents".
+                # 7c74b6b8: he said NYC in August, she said "Brooklyn casual in fall".
+                # Deliberately NOT `detect_invented_third_party` ungated — that
+                # detector's own docstring explains why firing on any pronoun everywhere
+                # is the cry-wolf failure. These fire only when the user's words left
+                # the blank she filled.
+                _history_text = " ".join((h.get("user") or "") for h in (self.state.conversation_history or []))
+                _rw.detect_assumed_gender(final_response, user_input, _history_text)
+                _rw.detect_invented_environment(
+                    final_response,
+                    user_input,
+                    history=_history_text,
+                    weather=self.state.context.get("weather"),
+                )
+
                 detect_self_repetition(
-                    final_response, [h.get("mira", "") for h in (self.state.conversation_history or [])]
+                    final_response,
+                    [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                    # T4 — the same act classification the restatement pass reads. An
+                    # outfit repeated on a turn whose question asks for it is the answer;
+                    # letting this gate fail the run for it would give back with one hand
+                    # what T4 took with the other.
+                    answer_licensed=_answer_must_survive(user_input),
                 )
 
                 # V1 — the same one-word ack as the whole of two CONSECUTIVE turns.
@@ -1573,6 +1665,9 @@ class MiraController(
                     final_response,
                     [h.get("user", "") for h in (self.state.conversation_history or [])] + [user_input],
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
+                    # X3 — naming the occasion is required behaviour, not a tic. The A7
+                    # completion gate asks for it by name before she closes.
+                    occasion=self.fsm.occasion if self.fsm else None,
                 )
 
                 # A6 — SHE JUST TOLD HIM TO BUY SOMETHING HE OWNS. The one gate that
@@ -2014,8 +2109,13 @@ class MiraController(
                 logger.debug(f"[ITEM_STATE] closet seed skipped (non-fatal): {e}")
         return states
 
-    def _observe_user_item_state(self, user_input: str) -> None:
-        """Fold one user utterance into item state and the occasion registry."""
+    def _observe_user_item_state(self, user_input: str, classified_occasion: str | None = None) -> None:
+        """Fold one user utterance into item state and the occasion registry.
+
+        `classified_occasion` is `params["occasion"]` from THIS turn's classification.
+        See the T3 note below for why it has to arrive here rather than at the end of
+        the turn.
+        """
         if not self.fsm:
             return
         try:
@@ -2037,6 +2137,56 @@ class MiraController(
             if named:
                 iss["occasions"] = _occasions.register(iss.get("occasions") or [], named, turn)
             registry = iss.get("occasions") or []
+
+            # T3 (2026-08-25) — THE FLOOR WAS NOT OUT-RANKED BY THE PERSONA. IT WAS
+            # NOT IN THE PROMPT.
+            #
+            # Every floor reader keys on `fsm.occasion`: the `occasion_floor` and
+            # `sensitive_occasion` section gates, `floor_qualify`, the `below_floor`
+            # arming of `detect_unqualified_superlative`, the recap scope, and
+            # `knowledge_selector`'s directive anchor. The classifier extracts the
+            # occasion into `params` on the FIRST turn a user names one — and params
+            # reached the FSM only through `_update_fsm_from_handler_result`, which
+            # runs AFTER the handler has already built the coaching context and made
+            # the call. So on the turn a user says he has a funeral, `fsm.occasion`
+            # was None, the floor section did not render, and the superlative
+            # detector ran with floor_occasion=False.
+            #
+            # That is run f2549f27: a funeral whose first substantive turn proposed a
+            # graphic tee, cargos, a bomber and chunky sneakers, and the USER had to
+            # say a skeleton tee was wrong for it. Reordering `_PROMPT_SECTIONS` would
+            # have changed nothing on that turn, because the section was absent rather
+            # than out-ranked.
+            #
+            # TWO SOURCES, BOTH NEEDED, and the second is why this is not a one-liner.
+            # `mentioned_occasions` is the trustworthy path and is what registers the
+            # row — but it requires an introduction frame, and the commonest spoken
+            # opener drops the subject: "got a funeral service on saturday" carries no
+            # frame and registers NOTHING. The classifier reads that one correctly.
+            # So the registry keeps its own source, and the ACTIVE slot falls back to
+            # the classifier's extraction when the registry has nothing to offer.
+            #
+            # ROUTED THROUGH `update_in_session_state`, NEVER ASSIGNED DIRECTLY. That
+            # method already owns two protections this must inherit rather than
+            # re-answer: a floor occasion is not displaced by an inferred one, and an
+            # occasion does not rename itself mid-session. Assigning `fsm.occasion`
+            # here would bypass both, and the phantom-"work"-occasion defect those
+            # rules exist for is exactly what an earlier-firing classifier occasion
+            # would make more likely, not less.
+            _active_candidate = (named[0] if named else None) or (
+                classified_occasion if isinstance(classified_occasion, str) and classified_occasion.strip() else None
+            )
+            if _active_candidate:
+                self.fsm.update_in_session_state(occasion=_active_candidate)
+                if self.fsm.occasion != _occasion_before:
+                    logger.info(
+                        "[PIPELINE] stage=occasion_active_early | session=%s | to=%r | source=%s",
+                        self.state.session_id,
+                        self.fsm.occasion,
+                        "utterance" if named else "classifier",
+                    )
+            registry = iss.get("occasions") or []
+
             steered = _occasions.focus_target(user_input, registry)
             if steered:
                 self.fsm.occasion = steered
