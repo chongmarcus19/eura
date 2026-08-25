@@ -204,3 +204,11 @@ async def test_the_budget_never_raises_into_the_turn(monkeypatch):
     monkeypatch.setattr(agent_module, "load_proactive_context", _hang)
     monkeypatch.setattr(ac, "AMBIENT_BUDGET_SEC", 0.05)
     await ac.refresh_ambient_if_stale_budgeted(_FakeController(), "u1", "40,-74")  # must not raise
+
+
+def test_both_doors_read_one_budget():
+    """hume.py used to declare its own copy of this constant. Two definitions of a
+    number that must agree is how the two doors quietly stop agreeing."""
+    from api.routes import hume
+
+    assert hume.AMBIENT_BUDGET_SEC is ac.AMBIENT_BUDGET_SEC
