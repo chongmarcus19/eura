@@ -58,7 +58,6 @@ from controller.item_state import (
     _phrase_key,
     _promote_key,
     extract_item_phrases,
-    folding_keys,
 )
 from controller.item_state import (
     denied_here as _denied_here,
@@ -103,7 +102,8 @@ RULES
 - A FIT OR CONDITION COMPLAINT DOES NOT CHANGE OWNERSHIP. "these chinos are shot" is owned + condition_issue "worn out", not not_owned.
 - WANTING ANOTHER KIND IS NOT NOT-OWNING. "I've got plain tees but nothing with a big graphic" is TWO facts: the plain tees are owned, and wants_variant is "big graphic".
 - ASKING WHAT TO BUY DOES NOT UNMAKE WHAT THEY OWN. "what should I buy to go with these?" leaves every garment's ownership exactly as it was; set shopping_interest instead.
-- A CLAUSE ENDS AT A NEW SUBJECT. "so", "then" and a comma before a pronoun all start a new clause. In "I don't own a stone knit, so I'll go with the cream knit" the negation covers the stone knit ONLY: the cream knit is unknown ownership, accepted.
+- A CLAUSE ENDS AT A NEW SUBJECT. "so", "then" and a comma before a pronoun all start a new clause. In "I don't own a stone knit, so I'll go with the cream knit" there are TWO clauses and each garment takes only its own: stone knit = not_owned + unconsidered, cream knit = unknown + accepted. The acceptance belongs to the garment he is going WITH, never to the one he just said he does not have.
+- CHOOSING AND BUYING ARE DIFFERENT. Never mark a garment accepted in the same breath as saying he does not own it — he cannot be wearing tonight a thing he just told you he lacks. If he wants to buy one, that is shopping_interest.
 - Within one clause a negation binds to every item in it. "no chain, no watch" is two rejections.
 - GIVING SOMETHING AWAY IS NOT REJECTING IT. "I gave the grey trousers away", "I sold the loafers", "I got rid of it" -> ownership not_owned, stance unconsidered. Rejecting is about THIS occasion; not owning is permanent.
 - Idioms are not garments: "playing dress up", "dress code", "suits you", "over top", "in the bag".
@@ -395,6 +395,13 @@ def merge(
     """
     touched: list[str] = []
     for row in rows or []:
+        # BEFORE ANYTHING ELSE, because this is a correction to the ROW rather than a
+        # decision about where it lands — and the first draft applied it only on the
+        # merge-into-existing branch, so the one case it was written for (a garment
+        # named for the first time in the sentence that denies it) walked straight past.
+        if _denied_and_accepted_in_one_breath(row, utterance, rows):
+            row.stance = UNCONSIDERED
+            row.rejection_scope = None
         existing = states.get(row.key) or _merge_target(states, row.key) or _same_session_fold(states, row)
         if existing is None:
             states[row.key] = row
@@ -471,6 +478,43 @@ def merge(
     return touched
 
 
+def _denied_and_accepted_in_one_breath(row: ItemState, utterance: str, rows) -> bool:
+    """Did the model attach an ACCEPTANCE to the garment the same sentence DENIES?
+
+    FOUND ON THE FIRST LIVE RUN OF THE `contrastive_so` PACK, and only there — the
+    deterministic path gets this right and every unit test agreed with it, which is
+    exactly why the exit criterion for this round is a live run rather than a suite.
+
+        USER:  "i don't own a stone knit, so i'll go with the cream knit"
+        STATE: stone knit  not_owned + ACCEPTED + needs_purchase
+               cream knit  unknown + unconsidered
+
+    The ownership half landed correctly. The stance half went to the wrong garment, so
+    the recap would have read the STONE knit back to him — the one he does not have and
+    did not choose — while the cream knit he actually picked sat unconsidered.
+
+    CHOOSING AND BUYING ARE DIFFERENT, and `needs_purchase` is not the escape hatch it
+    looks like. "I don't own a field jacket" and, a turn later, "yeah let's go with the
+    field jacket" is a genuine shopping list: two utterances, two decisions. Denial and
+    acceptance of the SAME garment inside ONE utterance is not a decision, it is a
+    mis-attachment — he cannot be wearing tonight a thing he has just said he lacks.
+
+    Scoped so it can only ever fire on the mis-attachment: the utterance must deny THIS
+    garment in the clause that names it (`denied_here`, the same function T2 uses), and
+    the turn must name ANOTHER garment for the acceptance to have belonged to. A lone
+    denied garment with no alternative is left exactly as the model read it.
+    """
+    try:
+        if row.ownership != NOT_OWNED or row.stance != ACCEPTED:
+            return False
+        if not _denied_here(utterance, row.name):
+            return False
+        others = [r for r in (rows or []) if getattr(r, "key", None) and r.key != row.key]
+        return bool(others)
+    except Exception:
+        return False
+
+
 def _same_session_fold(states: dict[str, ItemState], row: ItemState) -> ItemState | None:
     """The row THIS SESSION already opened for the same garment, or None.
 
@@ -492,14 +536,43 @@ def _same_session_fold(states: dict[str, ItemState], row: ItemState) -> ItemStat
     chelseas and then says "chelsea boots" produces a bare form that elaborates BOTH, and
     guessing which he meant is how a rejection lands on the wrong garment. Two
     candidates: leave both, log it, move on.
+
+    A SUFFIX OF THE NAME, NOT A KEY FOLD, and the first draft got this wrong in a way
+    only a live run could show. It used `folding_keys(inclusive=True)` — the DURABLE
+    archive's rule, where a colourless stored row is a less-specific record of the same
+    object. In-session that is false whenever the "colourless" row merely carries a
+    colour the vocabulary does not know:
+
+        "i don't own a stone knit, so i'll go with the cream knit"
+
+    `stone` is not in the garment colour vocabulary, so "stone knit" keys `:knit:sweater`
+    with no colour, and the inclusive rule read "cream knit" as the same garment. Two
+    distinct garments in one sentence, merged — a worse defect than the duplicate it was
+    written to fix, and every unit test passed.
+
+    So the test is the one this was always described as: the shorter name is a strict
+    SUFFIX of the longer one. "chelsea boots" is a suffix of "black leather chelsea
+    boots" — the same garment, more fully named. "cream knit" is not a suffix of "stone
+    knit" — a different modifier in the same slot, which is a different garment. That
+    rule needs no colour vocabulary to be right, which is the point.
     """
     try:
         speaker = getattr(row, "raised_by", "user")
-        candidates = [
-            k
-            for k in folding_keys(list(states), row.key, inclusive=True)
-            if getattr(states[k], "raised_by", "eura") == speaker
-        ]
+        name = (getattr(row, "name", "") or "").casefold().strip()
+        if not name:
+            return None
+        candidates = []
+        for key, existing in states.items():
+            if key == row.key or getattr(existing, "raised_by", "eura") != speaker:
+                continue
+            other = (getattr(existing, "name", "") or "").casefold().strip()
+            if not other or other == name:
+                continue
+            longer, shorter = (other, name) if len(other) > len(name) else (name, other)
+            # Word-boundary suffix: "boots" must not fold into "chelsea boots" on the
+            # strength of a shared substring, and " " + shorter is what enforces that.
+            if longer.endswith(" " + shorter):
+                candidates.append(key)
         if len(candidates) == 1:
             return states[candidates[0]]
         if len(candidates) > 1:
