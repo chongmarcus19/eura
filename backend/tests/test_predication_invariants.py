@@ -103,6 +103,35 @@ class TestPurchaseLanguageCannotChangeOwnership:
         )
         assert all(st.ownership == OWNED for st in states.values()), {st.name: st.ownership for st in states.values()}
 
+    def test_a_question_containing_i_wear_is_not_an_ownership_claim(self):
+        """The same defect at the opposite polarity, found on the live `fit_concern` run.
+
+            EURA: navy overshirt, carpenter pants, tan boots  (proposed; "if you've got them")
+            USER: what do i wear under it
+            ->    all three OWNED
+
+        `_OWN_CUE_RE` carries `i wear`, the pronoun in "it" resolved the bare cue against
+        her proposal, and a question about what to put on became a claim about what he
+        has. Same interrogative-lead guard closes it.
+        """
+        states: dict = {}
+        for name in ("navy overshirt", "carpenter pants", "tan boots"):
+            row = ItemState(name=name, key=_key(name), raised_by="eura")
+            states[row.key] = row
+        observe_user_turn(states, "what do i wear under it", turn=4, eura_proposed=list(states))
+        assert all(st.ownership == UNKNOWN for st in states.values()), {
+            st.name: st.ownership for st in states.values()
+        }
+
+    def test_a_genuine_i_wear_statement_still_lands(self):
+        """The other half — "i wear that all the time" is exactly the ownership claim
+        `_OWN_CUE_RE` exists for."""
+        states: dict = {}
+        row = ItemState(name="navy overshirt", key=_key("navy overshirt"), raised_by="eura")
+        states[row.key] = row
+        observe_user_turn(states, "i wear that all the time", turn=4, eura_proposed=list(states))
+        assert row.ownership == OWNED
+
     def test_a_genuine_denial_against_her_proposal_still_lands(self):
         """The half that must not be lost. "I don't own any of that" IS a claim about
         his closet, and a fix that silenced it would trade one inversion for another."""
