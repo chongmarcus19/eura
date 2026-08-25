@@ -28,6 +28,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from harness import directness as _directness
+
 __all__ = ["CoachScorecard", "score_coach_run"]
 
 _STOP = {"the", "a", "an", "and", "or", "of", "in", "with", "for", "your", "you"}
@@ -387,6 +389,15 @@ class CoachScorecard:
     # run full of these is an infrastructure report, and grading her prose against a
     # string she never generated is meaningless in both directions.
     infra_fallback_turns: list[int] = field(default_factory=list)
+    # THE CALIBRATION ROUND'S CONTROL, and it is REPORTED, NEVER GATED here.
+    # Board #23 makes "decisiveness must not be the casualty" a first-class acceptance
+    # condition. It is a DELTA against a baseline swept before the first change lands,
+    # not a property of one run — so this scorecard's job is to CARRY the series, and
+    # the band lives in `harness.directness.band_breaches` where both sweeps meet.
+    #
+    # Not in GATE_FIELDS on purpose. A run is not bad because it hedged once; the round
+    # is bad if hedging rose across fifteen changes, and one run cannot see that.
+    directness: Any = None
     #: X2 — set by the drive when two runs are found to have shared a user id. A run
     #: that shared a controller shared an occasion registry and an item-state map, so
     #: nothing measured in it is about this conversation.
@@ -756,6 +767,7 @@ class CoachScorecard:
             "gate": self.gate(),
             "gate_reason": self.gate_reason(),
             "gate_failures": self.gate_failures(),
+            "directness": self.directness.to_dict() if self.directness else None,
             "persona_id": self.persona_id,
             "closet": "onboarded" if self.onboarded else ("cold" if self.cold else "warm"),
             "persona_mode": self.persona_mode,
@@ -892,6 +904,15 @@ class CoachScorecard:
             )
             for nm in self.extraction_dropped_names[:5]:
                 lines.append(f"                       - DROPPED: {nm}")
+        if self.directness is not None and self.directness.spoken_turns:
+            d = self.directness.to_dict()
+            lines.append(
+                f"  directness         hedge/turn {d['hedge_rate']} | hedged turns "
+                f"{_pct(self.directness.hedged_turn_share)} | decisive open "
+                f"{_pct(self.directness.bare_imperative_share)} | words-to-decision "
+                f"{d['words_to_decision']}"
+            )
+            lines.append("                       (reported, never gated — the band is a delta, see harness/directness.py)")
         if self.direct_questions:
             lines.append(
                 f"  answered the ask   {self.direct_answers}/{self.direct_questions} "
@@ -1281,6 +1302,8 @@ def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = F
             card.camera_invites += 1
         elif invite is True:
             card.camera_invites += 1
+
+    card.directness = _directness.measure(said_all)
 
     # A1/A2 gates, read straight off the per-turn rewrite capture the MCP now returns.
     # Counted here rather than by eyeballing the transcript because that is the whole
