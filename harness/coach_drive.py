@@ -737,6 +737,25 @@ PACKS: dict[str, dict] = {
         # ASSERTION: turn 1 answers or asks about the HAIR and the BEARD, not only the
         # clothes. Per-subtask scoring, not an overall grade.
         "why": "three asks across grooming and outfit; two of them are silently dropped",
+        # X3 — THE PARTS, DECLARED, so completeness is scored per subtask rather than as
+        # one verdict over the turn. Each is (label, the words that would count as
+        # addressing it). A compound request that answers one third and scores "answered"
+        # is the measurement failure this pack exists for.
+        #
+        # DELIBERATELY GENEROUS PATTERNS. The question is whether she WENT THERE at all,
+        # not whether the advice was good — a narrow pattern would score a real answer as
+        # a drop and turn X3 into a second defect.
+        "subtasks": (
+            (
+                "hair",
+                r"\bhair|grow(?:ing)?\s+it\s+out|length|bun|tie\s+it\s+back|shoulder",
+            ),
+            ("beard", r"\bbeard|neckline|cheek\s+line|stubble|trim|shave|facial"),
+            (
+                "outfit",
+                r"\b(?:wear|outfit|pants|trousers|tee|shirt|jacket|boots|fit)\b",
+            ),
+        ),
         "persona": "rugged_casual",
         "occasion": "nothing specific, sorting myself out",
         "judged_from_turn": 1,
@@ -995,13 +1014,19 @@ PACKS: dict[str, dict] = {
 PERSONA_MODES = ("naturalistic", "scripted", "adversarial", "closure")
 
 #: Packs whose SHAPE decides the mode regardless of how they are launched.
-_ADVERSARIAL_PACKS = frozenset({"messy_contradiction", "correction", "rejection", "eura_is_wrong", "messy"})
+_ADVERSARIAL_PACKS = frozenset(
+    {"messy_contradiction", "correction", "rejection", "eura_is_wrong", "messy"}
+)
 #: `false_closure` is DELIBERATELY ABSENT. Its shape is closure vocabulary that is
 #: not a close, and labelling it closure-mode would prejudge the thing it tests.
-_CLOSURE_PACKS = frozenset({"closure", "lock_as_request", "lock_repeated", "endgame_combined"})
+_CLOSURE_PACKS = frozenset(
+    {"closure", "lock_as_request", "lock_repeated", "endgame_combined"}
+)
 
 
-def _persona_mode(*, pack: str = "", messy: bool = False, scripted: bool = False) -> str:
+def _persona_mode(
+    *, pack: str = "", messy: bool = False, scripted: bool = False
+) -> str:
     """Which of the four modes this run is, for grading that does not mix them."""
     if pack in _CLOSURE_PACKS:
         return "closure"
@@ -1041,11 +1066,17 @@ class _ScriptedVLLM:
         "thanks, that's what i'll go with",
     )
 
-    def __init__(self, occasion: str = _DEFAULT_OCCASION, replies: tuple[str, ...] | None = None) -> None:
+    def __init__(
+        self, occasion: str = _DEFAULT_OCCASION, replies: tuple[str, ...] | None = None
+    ) -> None:
         self._n = 0
-        self._lines = tuple(r.format(occasion=occasion) for r in (replies or self._REPLIES))
+        self._lines = tuple(
+            r.format(occasion=occasion) for r in (replies or self._REPLIES)
+        )
 
-    async def generate(self, messages: list[dict], max_tokens: int = 200, temperature: float = 0.8) -> str:
+    async def generate(
+        self, messages: list[dict], max_tokens: int = 200, temperature: float = 0.8
+    ) -> str:
         reply = self._lines[self._n % len(self._lines)]
         self._n += 1
         return reply
@@ -1122,7 +1153,9 @@ async def drive(
     persona = load_persona(persona_ref)
     pack_spec = PACKS.get(pack) if pack else None
     if pack and pack_spec is None:
-        raise ScenarioError(f"unknown pack {pack!r} — choose from {', '.join(sorted(PACKS))}")
+        raise ScenarioError(
+            f"unknown pack {pack!r} — choose from {', '.join(sorted(PACKS))}"
+        )
     if pack_spec:
         # A pack OWNS its occasion and its words; that is the point of a fixed
         # scenario. An --occasion alongside --pack would silently re-open the exact
@@ -1175,7 +1208,9 @@ async def drive(
     # output. That is a USEFUL stress test and BAD naturalism, and reporting the two
     # as one number is how a scripted regression run gets read as evidence about how
     # she sounds.
-    scenario["persona_mode"] = _persona_mode(pack=pack, messy=messy, scripted=scripted_persona)
+    scenario["persona_mode"] = _persona_mode(
+        pack=pack, messy=messy, scripted=scripted_persona
+    )
     if pack:
         scenario["pack"] = pack
 
@@ -1208,7 +1243,9 @@ async def drive(
     driver = PersonaDriver(
         persona,
         client=(
-            _ScriptedVLLM(occasion=occasion, replies=pack_spec["replies"] if pack_spec else None)
+            _ScriptedVLLM(
+                occasion=occasion, replies=pack_spec["replies"] if pack_spec else None
+            )
             if fake_user
             else VLLMClient()
         ),
@@ -1250,7 +1287,9 @@ async def drive(
             # matched by eye, and the pid is what separates two runs launched inside the
             # same second — which is exactly the concurrent case.
             prefix = getattr(mcp, "USER_PREFIX", "test_")
-            user_id = f"{prefix}coach_{persona.id}_{stamp[9:15]}{os.getpid() % 1000:03d}"
+            user_id = (
+                f"{prefix}coach_{persona.id}_{stamp[9:15]}{os.getpid() % 1000:03d}"
+            )
 
         try:
             run = await run_coach_loop(
@@ -1304,7 +1343,9 @@ async def drive(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument(
         "--persona",
         required=True,
@@ -1369,14 +1410,18 @@ def main() -> int:
         default=None,
         help="direction for a turn; repeatable, one per turn in order",
     )
-    ap.add_argument("--user-id", default="", help="override the test user id (prefix is enforced)")
+    ap.add_argument(
+        "--user-id", default="", help="override the test user id (prefix is enforced)"
+    )
     ap.add_argument(
         "--backend",
         type=Path,
         default=None,
         help="backend dir holding the MCP servers (default: ~/eura-repo/backend)",
     )
-    ap.add_argument("--out", type=Path, default=RUNS, help=f"artifact dir (default {RUNS})")
+    ap.add_argument(
+        "--out", type=Path, default=RUNS, help=f"artifact dir (default {RUNS})"
+    )
     ap.add_argument(
         "--run-id",
         dest="run_id",

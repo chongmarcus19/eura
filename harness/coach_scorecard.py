@@ -391,6 +391,25 @@ class CoachScorecard:
     # run full of these is an infrastructure report, and grading her prose against a
     # string she never generated is meaningless in both directions.
     infra_fallback_turns: list[int] = field(default_factory=list)
+    # X3 — PER-SUBTASK COMPLETENESS. A compound request is two or three questions
+    # wearing one sentence, and grading it as one verdict is how `9fd5d569` scored as
+    # answered while two thirds of what he asked went untouched.
+    #
+    # THREE-VALUED, like everything else here: {} means the pack declared no subtasks and
+    # this run cannot be described, which is different from a run where every part landed.
+    #
+    # TWO WINDOWS, AND THE GAP BETWEEN THEM IS THE FINDING. The first draft of this scored
+    # the WHOLE conversation and reported 3/3 on every run — because the user RE-ASKS the
+    # dropped part at T4. She was getting credit for answering something only because he
+    # had to raise it twice, which is the exact measurement failure X3 exists to prevent,
+    # arriving inside X3. Found by replaying stored transcripts rather than trusting it.
+    #
+    #   subtask_coverage_asked   the turn the compound request was made. Did she go there
+    #                            UNPROMPTED? This is the one that matters.
+    #   subtask_coverage         the whole run. A part true here and false above was
+    #                            answered only after he asked again.
+    subtask_coverage: dict = field(default_factory=dict)
+    subtask_coverage_asked: dict = field(default_factory=dict)
     # C1/X2 — A CURRENCY QUESTION ANSWERED FROM STATIC KNOWLEDGE, AS FACT.
     #
     # REPORTED, NOT GATED, AND THAT IS A DELIBERATE DOWNGRADE. The spec asks for a gate
@@ -805,6 +824,8 @@ class CoachScorecard:
             "gate_reason": self.gate_reason(),
             "gate_failures": self.gate_failures(),
             "directness": self.directness.to_dict() if self.directness else None,
+            "subtask_coverage": self.subtask_coverage or None,
+            "subtask_coverage_asked": self.subtask_coverage_asked or None,
             "persona_id": self.persona_id,
             "closet": "onboarded"
             if self.onboarded
@@ -956,6 +977,26 @@ class CoachScorecard:
             )
             for nm in self.extraction_dropped_names[:5]:
                 lines.append(f"                       - DROPPED: {nm}")
+        if self.subtask_coverage:
+            _asked = self.subtask_coverage_asked or {}
+            _now = sum(1 for v in _asked.values() if v)
+            _ever = sum(1 for v in self.subtask_coverage.values() if v)
+            _total = len(self.subtask_coverage)
+            _verdict = "complete" if _now == _total else ("partial" if _now else "NONE")
+            lines.append(
+                f"  compound request   {_now}/{_total} addressed on the turn he asked — {_verdict} "
+                f"({_ever}/{_total} ever)"
+            )
+            for label, ever in self.subtask_coverage.items():
+                if _asked.get(label):
+                    mark = "answered"
+                elif ever:
+                    # The half a whole-run count hides: she went there, but only because
+                    # he raised it a second time.
+                    mark = "DROPPED — answered only after he asked again"
+                else:
+                    mark = "DROPPED — never answered"
+                lines.append(f"                       {label}: {mark}")
         if self.directness is not None and self.directness.spoken_turns:
             d = self.directness.to_dict()
             lines.append(
@@ -1375,6 +1416,19 @@ def score_coach_run(
             card.camera_invites += 1
 
     card.directness = _directness.measure(said_all)
+    # X3 — scored over the WHOLE conversation, not turn one. The defect is never
+    # returning to a part, so a part answered at T4 counts; a part never answered does
+    # not, and that is the finding.
+    _subtasks = scenario.get("subtasks") or ()
+    if _subtasks:
+        _all = " ".join(said_all).lower()
+        _asked = (said_all[0] if said_all else "").lower()
+        card.subtask_coverage = {
+            label: bool(re.search(pat, _all, re.I)) for label, pat in _subtasks
+        }
+        card.subtask_coverage_asked = {
+            label: bool(re.search(pat, _asked, re.I)) for label, pat in _subtasks
+        }
 
     # A1/A2 gates, read straight off the per-turn rewrite capture the MCP now returns.
     # Counted here rather than by eyeballing the transcript because that is the whole
