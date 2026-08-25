@@ -1231,7 +1231,10 @@ class MiraController(
                 # A7 — and the same pass advances the occasion registry: a steer ("let's
                 # do the dinner first") re-focuses, and a lock-in marks THAT occasion
                 # locked rather than the session.
-                self._observe_user_item_state(user_input)
+                self._observe_user_item_state(
+                    user_input,
+                    classified_occasion=(intents[0].get("params") or {}).get("occasion") if intents else None,
+                )
 
                 # Board R4 P2 — promote an attribute-swap follow-up back to a shop search. Runs
                 # AFTER coaching_route_keep so it can also rescue a turn that block just remapped to
@@ -2014,8 +2017,13 @@ class MiraController(
                 logger.debug(f"[ITEM_STATE] closet seed skipped (non-fatal): {e}")
         return states
 
-    def _observe_user_item_state(self, user_input: str) -> None:
-        """Fold one user utterance into item state and the occasion registry."""
+    def _observe_user_item_state(self, user_input: str, classified_occasion: str | None = None) -> None:
+        """Fold one user utterance into item state and the occasion registry.
+
+        `classified_occasion` is `params["occasion"]` from THIS turn's classification.
+        See the T3 note below for why it has to arrive here rather than at the end of
+        the turn.
+        """
         if not self.fsm:
             return
         try:
@@ -2037,6 +2045,56 @@ class MiraController(
             if named:
                 iss["occasions"] = _occasions.register(iss.get("occasions") or [], named, turn)
             registry = iss.get("occasions") or []
+
+            # T3 (2026-08-25) — THE FLOOR WAS NOT OUT-RANKED BY THE PERSONA. IT WAS
+            # NOT IN THE PROMPT.
+            #
+            # Every floor reader keys on `fsm.occasion`: the `occasion_floor` and
+            # `sensitive_occasion` section gates, `floor_qualify`, the `below_floor`
+            # arming of `detect_unqualified_superlative`, the recap scope, and
+            # `knowledge_selector`'s directive anchor. The classifier extracts the
+            # occasion into `params` on the FIRST turn a user names one — and params
+            # reached the FSM only through `_update_fsm_from_handler_result`, which
+            # runs AFTER the handler has already built the coaching context and made
+            # the call. So on the turn a user says he has a funeral, `fsm.occasion`
+            # was None, the floor section did not render, and the superlative
+            # detector ran with floor_occasion=False.
+            #
+            # That is run f2549f27: a funeral whose first substantive turn proposed a
+            # graphic tee, cargos, a bomber and chunky sneakers, and the USER had to
+            # say a skeleton tee was wrong for it. Reordering `_PROMPT_SECTIONS` would
+            # have changed nothing on that turn, because the section was absent rather
+            # than out-ranked.
+            #
+            # TWO SOURCES, BOTH NEEDED, and the second is why this is not a one-liner.
+            # `mentioned_occasions` is the trustworthy path and is what registers the
+            # row — but it requires an introduction frame, and the commonest spoken
+            # opener drops the subject: "got a funeral service on saturday" carries no
+            # frame and registers NOTHING. The classifier reads that one correctly.
+            # So the registry keeps its own source, and the ACTIVE slot falls back to
+            # the classifier's extraction when the registry has nothing to offer.
+            #
+            # ROUTED THROUGH `update_in_session_state`, NEVER ASSIGNED DIRECTLY. That
+            # method already owns two protections this must inherit rather than
+            # re-answer: a floor occasion is not displaced by an inferred one, and an
+            # occasion does not rename itself mid-session. Assigning `fsm.occasion`
+            # here would bypass both, and the phantom-"work"-occasion defect those
+            # rules exist for is exactly what an earlier-firing classifier occasion
+            # would make more likely, not less.
+            _active_candidate = (named[0] if named else None) or (
+                classified_occasion if isinstance(classified_occasion, str) and classified_occasion.strip() else None
+            )
+            if _active_candidate:
+                self.fsm.update_in_session_state(occasion=_active_candidate)
+                if self.fsm.occasion != _occasion_before:
+                    logger.info(
+                        "[PIPELINE] stage=occasion_active_early | session=%s | to=%r | source=%s",
+                        self.state.session_id,
+                        self.fsm.occasion,
+                        "utterance" if named else "classifier",
+                    )
+            registry = iss.get("occasions") or []
+
             steered = _occasions.focus_target(user_input, registry)
             if steered:
                 self.fsm.occasion = steered

@@ -41,8 +41,8 @@ class _Ctrl:
         self._observe_eura_item_state = MiraController._observe_eura_item_state.__get__(self)
         self._active_occasion_locked = MiraController._active_occasion_locked.__get__(self)
 
-    def turn(self, user, eura=""):
-        self._observe_user_item_state(user)
+    def turn(self, user, eura="", classified_occasion=None):
+        self._observe_user_item_state(user, classified_occasion=classified_occasion)
         if eura:
             self._observe_eura_item_state(eura)
         self.state.conversation_history.append({"user": user, "mira": eura})
@@ -295,3 +295,111 @@ class TestAccessorySuppressionOnLockIn:
         assert c._active_occasion_locked() is False
         c.fsm.in_session_state["occasions"] = "not a list"
         assert c._active_occasion_locked() is False
+
+
+class TestOccasionIsActiveOnTheTurnItIsNamed:
+    """T3 (2026-08-25) — the floor was absent, not out-ranked.
+
+    Every floor reader keys on `fsm.occasion`, and it used to be set by
+    `_update_fsm_from_handler_result` — which runs AFTER the coaching call. So on the
+    turn a user first names a funeral, the `occasion_floor` section did not render and
+    `detect_unqualified_superlative` ran with floor_occasion=False. Run f2549f27 opened
+    a funeral with a graphic tee, cargos and a bomber, and the user had to object.
+
+    These assert the occasion is live BEFORE the handler would run, from both sources.
+    """
+
+    def test_the_utterance_sets_the_active_occasion_on_turn_one(self):
+        c = _Ctrl()
+        c.turn("i've got a funeral service on saturday — what should i wear")
+        assert c.fsm.occasion and "funeral" in c.fsm.occasion.lower()
+
+    def test_the_subject_dropped_opener_also_sets_it(self):
+        """The commonest spoken shape, and the one every pack was blind to: the packs
+        are written with "i've got", and `_INTRO_RE` had `i got` but not a bare `got`.
+        """
+        c = _Ctrl()
+        c.turn("got a funeral service on saturday, what should i wear")
+        assert c.fsm.occasion and "funeral" in c.fsm.occasion.lower()
+
+    def test_the_classifier_is_the_fallback_when_the_utterance_registers_nothing(self):
+        """`mentioned_occasions` needs an introduction frame and an occasion head. When
+        it finds neither, the classifier's extraction is what the turn has — and it used
+        to arrive a turn late."""
+        c = _Ctrl()
+        c.turn("what do i put on saturday", classified_occasion="a funeral")
+        assert c.fsm.occasion == "a funeral"
+
+    def test_the_utterance_outranks_the_classifier(self):
+        """The registry's own source is trustworthy; the classifier's is inferred. When
+        both speak, the words the user actually said win."""
+        c = _Ctrl()
+        c.turn("i've got a job interview on monday", classified_occasion="work")
+        assert c.fsm.occasion and "interview" in c.fsm.occasion.lower()
+
+    def test_a_negated_mention_does_not_become_the_occasion(self):
+        """F18 — the phantom-displacement surface this change touches. "this isn't a
+        wedding" must not put a wedding on his calendar, and an early-firing classifier
+        occasion makes that failure MORE likely, not less."""
+        c = _Ctrl()
+        c.turn("this isn't a wedding, but i need to look sharp friday")
+        assert c.fsm.occasion is None or "wedding" not in (c.fsm.occasion or "").lower()
+
+    def test_a_floor_occasion_is_not_displaced_by_a_later_inferred_one(self):
+        """Inherited from `update_in_session_state` rather than re-answered here. On an
+        interview turn the classifier once inferred an occasion called "work" from
+        garment context and the interview floor went off for the length of it."""
+        c = _Ctrl()
+        c.turn("i've got a job interview on monday")
+        before = c.fsm.occasion
+        c.turn("i mostly wear workwear", classified_occasion="work")
+        assert c.fsm.occasion == before
+
+    def test_the_classifier_may_not_add_a_registry_row(self):
+        """The registry is what the A7 completion gate reads. A phantom in it makes her
+        close on an occasion the user never raised."""
+        c = _Ctrl()
+        c.turn("i've got a job interview on monday")
+        c.turn("i mostly wear workwear", classified_occasion="work")
+        names = [r.name.lower() for r in (c.fsm.in_session_state.get("occasions") or [])]
+        assert not any("work" == n for n in names), names
+
+
+class TestTheFloorSectionRendersOnTurnOne:
+    """T3's actual exit criterion. `fsm.occasion` being set is the mechanism; the
+    floor section reaching the prompt on the turn the occasion is named is the result.
+
+    A correct opening by luck is not the same result, so this asserts the SECTION is
+    present rather than reading the reply.
+    """
+
+    @staticmethod
+    def _prompt(occasion):
+        from prompts.eura_coaching_system import build_coaching_prompt
+
+        return build_coaching_prompt(
+            {
+                "occasion": occasion,
+                "current_state": "idle",
+                "modality": "voice",
+                "user_name": "Sam",
+            }
+        )
+
+    def test_a_floor_occasion_renders_the_floor_section(self):
+        p = self._prompt("a funeral service on saturday")
+        assert "ROOM WITH A DRESS CODE" in p or "OCCASION FLOOR" in p.upper()
+
+    def test_a_bereavement_renders_the_sensitive_section(self):
+        p = self._prompt("a funeral service on saturday")
+        assert "BEREAVEMENT" in p.upper()
+
+    def test_no_occasion_renders_neither(self):
+        """The old turn-1 condition, kept as the control: this is what f2549f27's
+        opening turn was actually built from."""
+        p = self._prompt(None)
+        assert "BEREAVEMENT" not in p.upper()
+
+    def test_a_non_floor_occasion_renders_neither(self):
+        p = self._prompt("drinks with friends tonight")
+        assert "BEREAVEMENT" not in p.upper()
