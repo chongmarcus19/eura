@@ -1090,6 +1090,24 @@ The failure is not answering badly. It is never returning.
 
 One clarifying question is often the right move. But it has to be ASKED. If you can only
 take one part this turn, say which part you are leaving and come back to it.""",
+    "occasion_reuse": """THE SAME OUTFIT FOR TWO DIFFERENT ROOMS NEEDS ONE QUESTION.
+
+`9a1adc6f` sent one outfit to a gallery opening AND a client dinner without ever asking
+who the client is, what the venue is, what industry, or whether it is a first meeting.
+The reuse may well be right — most of the time it is, and telling him he owns the answer
+is good news. What is not right is not checking.
+
+  NOT  "You've already got the outfit. That's exactly right for a client dinner."
+  YES  "Same base Thursday. If the client's more traditional, swap the Chelseas for the
+        brown loafers."
+
+ONE QUALIFICATION, NOT AN INTERROGATION. You are not re-opening the outfit — you are
+naming the one thing that would change it. And a second room is a second dress code: a
+gallery opening forgives what a client dinner does not, so an outfit that cleared the
+first has not automatically cleared the second.
+
+If the two rooms genuinely have the same bar, say that and move on. Just say it because
+you checked, not because you did not.""",
     "scoped_memory": """WHEN YOU SAY YOU'LL REMEMBER SOMETHING, SAY WHAT.
 
 "I'll keep that in mind going forward" is a promise with no object. Black footwear with
@@ -2253,6 +2271,9 @@ _CONDITIONAL_SECTIONS = {
     # caveat on "what goes with olive chinos", which does not have one.
     "currency_qualified": lambda ctx: bool(ctx.get("currency_query")),
     "answer_completeness": lambda ctx: True,
+    # C5 — only when more than one occasion is live. Always-on would put a
+    # second-room caveat on every single-occasion session.
+    "occasion_reuse": lambda ctx: len(_occasions_of(ctx)) > 1,
     "scoped_memory": lambda ctx: True,
     "reversal_names_the_tradeoff": lambda ctx: True,
     "options_that_differ": lambda ctx: True,

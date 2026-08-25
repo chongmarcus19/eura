@@ -163,3 +163,49 @@ class TestThePrecedenceInTheEndgame:
         ]
         assert "not a reopening" in body.lower()
         assert "one beat" in body.lower() or "one sentence" in body.lower()
+
+
+class TestOccasionReuseCarriesAQualification:
+    """C5, and it was MISSING from the first C bundle — listed in the plan, not written.
+
+    Found by the final sweep rather than by re-reading my own list: `occasion_switch` T4
+    sends one outfit to a gallery opening AND a client dinner, asserts "That's exactly
+    right for a client dinner", and never asks who the client is, what the venue is, or
+    whether it is a first meeting.
+
+    The reuse may well be right — most of the time it is. What is not right is not
+    checking, and a second room is a second dress code.
+    """
+
+    def test_the_section_only_renders_when_two_occasions_are_live(self):
+        """Always-on would put a second-room caveat on every single-occasion session."""
+        from prompts.eura_coaching_system import _CONDITIONAL_SECTIONS
+
+        gate = _CONDITIONAL_SECTIONS["occasion_reuse"]
+        assert gate({"occasions": [{"name": "gallery"}, {"name": "client dinner"}]})
+        assert not gate({"occasions": [{"name": "gallery"}]})
+        assert not gate({})
+
+    def test_it_reads_occasions_through_the_same_guarded_reader_as_multi_occasion(self):
+        """SINGLE-SOURCE. Two sections asking "how many occasions" must not hold two
+        opinions about the shape of that list — the first draft of this one used a bare
+        `ctx.get`, which is a second reader by definition."""
+        import inspect
+
+        from prompts import eura_coaching_system as m
+
+        src = inspect.getsource(m)
+        for name in ("occasion_reuse", "multi_occasion"):
+            line = next(ln for ln in src.splitlines() if f'"{name}": lambda ctx' in ln)
+            assert "_occasions_of(ctx)" in line, name
+
+    def test_the_copy_asks_for_one_qualification_not_an_interrogation(self):
+        from prompts.eura_coaching_system import _PROMPT_SECTIONS
+
+        body = _PROMPT_SECTIONS["occasion_reuse"]
+        assert "ONE QUALIFICATION, NOT AN INTERROGATION" in body
+        assert "second room is a second dress code" in body
+        # The exemplar the sweep produced, banned verbatim, and its replacement.
+        assert "That's exactly right for a client dinner" in body
+        # Substring stops before the line wrap in the section body.
+        assert "swap the Chelseas" in body
