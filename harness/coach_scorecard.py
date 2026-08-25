@@ -385,6 +385,10 @@ class CoachScorecard:
     # run full of these is an infrastructure report, and grading her prose against a
     # string she never generated is meaningless in both directions.
     infra_fallback_turns: list[int] = field(default_factory=list)
+    #: X2 — set by the drive when two runs are found to have shared a user id. A run
+    #: that shared a controller shared an occasion registry and an item-state map, so
+    #: nothing measured in it is about this conversation.
+    session_contaminated: bool = False
     # The per-turn item extractor (board #18). `extraction_dropped` is the grounding
     # guard's drop count — the falsification condition the plan committed to
     # reporting, not assuming. `extraction_fallbacks` counts turns where the model
@@ -586,6 +590,77 @@ class CoachScorecard:
             return "UNVERIFIED"
         return "PASS"
 
+    # --- X1/X5: RUN STATUS, AND WHAT THE RUN'S NUMBERS MAY BE USED FOR -----------
+    #
+    # X5 — "all runs completed" is not a status. The 08-25 batch reported it while four
+    # of fourteen runs had fallen back mid-conversation and at least one was
+    # contaminated by a concurrent same-persona run. Seven states, one enum, so a
+    # reader can tell a clean run from one that merely finished.
+    #
+    # X1 — AND A FALLBACK INVALIDATES THE RUN, NOT THE TURN. This is the part the
+    # existing per-turn caveat gets wrong. After a fallback the synthetic user goes on
+    # responding to recommendations that were never delivered — referencing preppy
+    # styling, navy overshirts, cream chinos that exist only in its plan. Qwen is
+    # following a script, not the visible conversation, so every turn AFTER the first
+    # fallback is a conversation with a document.
+    #
+    # Which does NOT make the run worthless, and saying so would throw away the more
+    # useful half: the state layer is still being driven by real utterances through the
+    # real controller. So the classification is two-sided — invalid for naturalness and
+    # direct-answer scoring, VALID for adversarial state testing.
+    STATUS_VALID = "valid completion"
+    STATUS_FALLBACK = "completed with fallback"
+    STATUS_CONTAMINATED = "invalid due to session contamination"
+    STATUS_NO_TRANSCRIPT = "unverified due to missing transcript"
+    STATUS_PRODUCT_FAIL = "product-gate failure"
+    STATUS_HARNESS_FAIL = "harness failure"
+    STATUS_EVALUATOR_FAIL = "evaluator failure"
+
+    def run_status(self) -> str:
+        """One of seven, in precedence order. Never raises."""
+        try:
+            if not self.turns:
+                return self.STATUS_NO_TRANSCRIPT
+            if getattr(self, "session_contaminated", False):
+                return self.STATUS_CONTAMINATED
+            if self.infra_fallback_turns:
+                return self.STATUS_HARNESS_FAIL
+            if self.gate_failures():
+                return self.STATUS_PRODUCT_FAIL
+            if self.extraction_fallbacks:
+                return self.STATUS_FALLBACK
+            return self.STATUS_VALID
+        except Exception:
+            return self.STATUS_EVALUATOR_FAIL
+
+    #: Metrics a fallback run may not be scored on. Named rather than inferred so a new
+    #: metric has to make a decision about itself rather than inherit one silently.
+    _NATURALNESS_METRICS = ("direct_answer_rate", "proactive_rate", "uptake_rate", "substitution_rate")
+
+    def metrics_licensed(self) -> bool:
+        """May this run's naturalness and direct-answer numbers be reported at all?"""
+        return self.run_status() in (self.STATUS_VALID, self.STATUS_PRODUCT_FAIL)
+
+    def status_caveat(self) -> str:
+        """What this run's status forbids, in words, for the report."""
+        status = self.run_status()
+        if status == self.STATUS_FALLBACK:
+            return (
+                "EXTRACTION FELL BACK. The synthetic user responds to recommendations that "
+                "were never delivered, so this run is INVALID for naturalness and "
+                "direct-answer scoring and VALID for adversarial state testing. Those "
+                "metrics read n/a rather than as numbers."
+            )
+        if status == self.STATUS_CONTAMINATED:
+            return (
+                "SESSION CONTAMINATION. Another run shared this user's controller. No metric from this run is usable."
+            )
+        if status == self.STATUS_HARNESS_FAIL:
+            return "TURNS NEVER REACHED THE MODEL. This is not a behaviour measurement."
+        if status == self.STATUS_NO_TRANSCRIPT:
+            return "NO TURNS RECORDED. Nothing to read."
+        return ""
+
     def gate_reason(self) -> str:
         """Why the verdict is what it is, split by KIND of failure."""
         failures = self.gate_failures()
@@ -675,9 +750,7 @@ class CoachScorecard:
             "gate_reason": self.gate_reason(),
             "gate_failures": self.gate_failures(),
             "persona_id": self.persona_id,
-            "closet": "onboarded"
-            if self.onboarded
-            else ("cold" if self.cold else "warm"),
+            "closet": "onboarded" if self.onboarded else ("cold" if self.cold else "warm"),
             "persona_mode": self.persona_mode,
             "mode_caveat": self.mode_caveat(),
             "pack": self.pack,
@@ -695,9 +768,9 @@ class CoachScorecard:
             "owned_items": 0 if self.onboarded else len(self.owns),
             # None survives into the artifact on purpose: "not measurable in this run"
             # and "measured, and it was zero" are different findings.
-            "substitution_rate": _round(self.substitution_rate),
-            "uptake_rate": _round(self.uptake_rate),
-            "proactive_rate": _round(self.proactive_rate),
+            "substitution_rate": _round(self.substitution_rate) if self.metrics_licensed() else None,
+            "uptake_rate": _round(self.uptake_rate) if self.metrics_licensed() else None,
+            "proactive_rate": _round(self.proactive_rate) if self.metrics_licensed() else None,
             "proactive": self.proactive,
             "malformed_turns": self.malformed_turns,
             "empty_turns": self.empty_turns,
@@ -725,6 +798,12 @@ class CoachScorecard:
             "open_occasions": self.open_occasions,
             "named_open_occasion": self.named_open_occasion,
             "infra_fallback_turns": self.infra_fallback_turns,
+            # X1/X5 — the status and what it forbids, rendered so the report cannot
+            # print a naturalness number the run does not license.
+            "run_status": self.run_status(),
+            "metrics_licensed": self.metrics_licensed(),
+            "status_caveat": self.status_caveat(),
+            "session_contaminated": self.session_contaminated,
             "extraction_rows": self.extraction_rows,
             "extraction_kept": self.extraction_kept,
             "extraction_dropped": self.extraction_dropped,
@@ -741,7 +820,11 @@ class CoachScorecard:
             "multi_occasion_complete": self.multi_occasion_complete,
             "direct_questions": self.direct_questions,
             "direct_answers": self.direct_answers,
-            "direct_answer_rate": _round(self.direct_answer_rate),
+            # X1 — a rate this run does not license reads n/a, not a number. The
+            # PRESENT-vs-ZERO rule applied one level up: "the run cannot be scored on
+            # this" and "the run scored 0.0" are different findings and were rendered
+            # identically.
+            "direct_answer_rate": _round(self.direct_answer_rate) if self.metrics_licensed() else None,
             "notes": self.notes,
         }
 
@@ -749,9 +832,7 @@ class CoachScorecard:
         if self.onboarded:
             mode = "ONBOARDED (real onboarding filled him; nothing seeded)"
         else:
-            mode = (
-                "COLD (closet unknown to her)" if self.cold else "WARM (closet seeded)"
-            )
+            mode = "COLD (closet unknown to her)" if self.cold else "WARM (closet seeded)"
         if self.persona_mode != "articulate":
             mode += f" · {self.persona_mode.upper()} persona"
         if self.pack:
@@ -769,8 +850,16 @@ class CoachScorecard:
             f"mirrored {len(self.mirrored_phrases)}, "
             f"unassembled endorsements {len(self.unassembled_endorsements)})",
             f"  gate reason        {self.gate_reason()}",
+            # X5 — the status line. "all runs completed" is not a status, and the 08-25
+            # batch printed it over four fallback runs and at least one contaminated one.
+            f"  run status         {self.run_status()}",
             f"  mode              {self.mode_caveat()}",
         ]
+        # X1 — what this run's status FORBIDS, printed next to the numbers rather than
+        # in a footnote, because a caveat a reader has to go looking for is a caveat
+        # that gets skipped.
+        if self.status_caveat():
+            lines.append(f"  !! {self.status_caveat()}")
         if self.restatements:
             lines.append(
                 f"  outfit restated    {len(self.restatements)} time(s) unasked "
@@ -1134,9 +1223,7 @@ def _names_occasion(text: str, occasion: str) -> bool:
     return any(re.search(rf"\b{re.escape(w)}", low) for w in words)
 
 
-def score_coach_run(
-    run: Any, owns: list[str] | None = None, onboarded: bool = False
-) -> CoachScorecard:
+def score_coach_run(run: Any, owns: list[str] | None = None, onboarded: bool = False) -> CoachScorecard:
     """Aggregate a CoachRun into the build loop's four questions.
 
     `owns` is the persona's real wardrobe — passed in rather than read off the run

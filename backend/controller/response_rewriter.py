@@ -145,6 +145,28 @@ _ORPHANED_COPULA_RE = re.compile(
 )
 
 
+#: A TURN THAT ENDS ON A PROMISE (J5, 2026-08-25).
+#:
+#:     USER (4f1ed162): [lock-in]
+#:     EURA:            "That's the fit. One thing."
+#:
+#: Grammatical, terminated, and not a sentence anyone would stop on. She announced that
+#: something was coming and then stopped — the spoken equivalent of a cut mid-thought,
+#: and on voice the user is left waiting for a second that never arrives.
+#:
+#: The other malformed checks all look for a BROKEN sentence; this one looks for a
+#: complete sentence in the wrong place. So it is anchored to the END of the turn and
+#: nowhere else: "One thing — a watch would finish it" is the same announcement doing
+#: its job, and firing on it would ban the construction rather than the truncation.
+_DANGLING_ANNOUNCEMENT_RE = re.compile(
+    r"(?:^|[.!?…]\s+)\W*"
+    r"(?:one|a\s+couple\s+of|two|three|a\s+few|last|final)\s+"
+    r"(?:more\s+)?(?:thing|things|note|notes|tweak|tweaks|option|options|call|swap|swaps)"
+    r"\s*[.!]?\s*$",
+    re.I,
+)
+
+
 def _is_malformed(text) -> str | None:
     """Return a short reason if `text` is not shippable, else None.
 
@@ -181,6 +203,8 @@ def _is_malformed(text) -> str | None:
         return "orphaned_copula"
     if _DOUBLED_SUBJECT_RE.search(stripped):
         return "doubled_subject"
+    if _DANGLING_ANNOUNCEMENT_RE.search(stripped):
+        return "dangling_announcement"
     return None
 
 

@@ -58,6 +58,7 @@ from controller.item_state import (
     _phrase_key,
     _promote_key,
     extract_item_phrases,
+    folding_keys,
 )
 from controller.item_state import (
     denied_here as _denied_here,
@@ -155,6 +156,41 @@ def extraction_snapshot() -> dict:
     return dict(LAST_EXTRACTION)
 
 
+#: X4 (2026-08-25) — AN ACTION IS NOT A GARMENT.
+#:
+#: Run 6dbb97a3 is the strongest conversation in the 08-25 batch and its state holds
+#: `blazer unbuttoned` and `collar open` as separate OWNED garments. Good dialogue is not
+#: evidence of clean state, which is the finding.
+#:
+#: The deterministic extractor never had this problem — its phrase walk stops at any
+#: token that is not a garment noun or a known modifier, so "blazer unbuttoned" arrives
+#: as "blazer". This is the model path: the row's NAME is whatever the model wrote, and
+#: `_grounded` only asks whether a garment noun is somewhere inside it. So the styling
+#: INSTRUCTION became the garment's name, and the name is what a recap reads aloud.
+#:
+#: Trailing only, and that is the precision argument. These words describe what he DID
+#: to the garment and English puts them after it; in front of one they are ordinary
+#: modifiers that belong in the name — "a cropped jacket", "a rolled hem".
+_ACTION_TAIL_RE = re.compile(
+    r"[\s,]+(?:un)?(?:button|zip|tuck|roll|cuff|fasten|open|close|layer|pop|push)"
+    r"(?:ed|ing)?(?:\s+(?:up|down|out|in|over|under|back))?[\s.,]*$",
+    re.I,
+)
+
+
+def _strip_action_tail(name: str) -> str:
+    """`"blazer unbuttoned"` -> `"blazer"`. Runs to a fixed point; never raises."""
+    if not isinstance(name, str):
+        return ""
+    out = name.strip()
+    for _ in range(3):  # "shirt tucked in", "sleeves rolled up" — at most a couple deep
+        trimmed = _ACTION_TAIL_RE.sub("", out).strip()
+        if trimmed == out or not trimmed:
+            break
+        out = trimmed
+    return out
+
+
 def _grounded(name: str) -> bool:
     """Does `name` contain a garment noun the deterministic vocabulary recognises?
 
@@ -187,7 +223,7 @@ def validate(rows, *, turn: int, occasion: str | None) -> list[ItemState]:
         if not isinstance(row, dict):
             malformed += 1
             continue
-        name = str(row.get("name") or "").strip()
+        name = _strip_action_tail(str(row.get("name") or ""))
         if not name:
             malformed += 1
             continue
@@ -359,7 +395,7 @@ def merge(
     """
     touched: list[str] = []
     for row in rows or []:
-        existing = states.get(row.key) or _merge_target(states, row.key)
+        existing = states.get(row.key) or _merge_target(states, row.key) or _same_session_fold(states, row)
         if existing is None:
             states[row.key] = row
             touched.append(row.key)
@@ -433,6 +469,44 @@ def merge(
         _promote_key(states, existing, row.key)
         touched.append(existing.key)
     return touched
+
+
+def _same_session_fold(states: dict[str, ItemState], row: ItemState) -> ItemState | None:
+    """The row THIS SESSION already opened for the same garment, or None.
+
+    X4 — run 6dbb97a3 stores `chelsea boots` AND `black leather chelsea boots` as two
+    owned garments. `_merge_target` refuses that fold and is RIGHT to: its rule is that
+    a coloured mention arriving after a colourless one is NEW INFORMATION, because "a
+    blazer" then "navy blazer" may well be two blazers, one wanted and one owned.
+
+    That rule protects a real case and does not apply here. Both of these were raised by
+    the SAME SPEAKER in the SAME SESSION about the same boots — there is no second
+    garment to protect, only one named twice.
+
+    So this is an additional CALLER-SIDE condition, not a change to `folding_keys`. The
+    durable layer's semantics are untouched, which matters because the archive reads the
+    same function and its question genuinely is different.
+
+    EXACTLY ONE CANDIDATE, OR NOTHING — CD's review, and it is `_merge_target`'s own rule
+    inherited rather than routed around. A user who owns black chelseas and brown
+    chelseas and then says "chelsea boots" produces a bare form that elaborates BOTH, and
+    guessing which he meant is how a rejection lands on the wrong garment. Two
+    candidates: leave both, log it, move on.
+    """
+    try:
+        speaker = getattr(row, "raised_by", "user")
+        candidates = [
+            k
+            for k in folding_keys(list(states), row.key, inclusive=True)
+            if getattr(states[k], "raised_by", "eura") == speaker
+        ]
+        if len(candidates) == 1:
+            return states[candidates[0]]
+        if len(candidates) > 1:
+            logger.info("[ITEM_EXTRACT] %r folds to %d same-session rows, folding none", row.name, len(candidates))
+    except Exception:
+        return None
+    return None
 
 
 def _apply_ownership(existing: ItemState, row: ItemState, utterance: str = "") -> None:
