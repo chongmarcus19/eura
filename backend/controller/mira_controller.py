@@ -67,6 +67,7 @@ from controller.coaching_keywords import (
     declines_camera,
     answer_must_survive as _answer_must_survive,
     has_accessory_rejection,
+    has_occasion_context as _has_occasion_context,
     is_closure_signal,
 )
 from controller import garment_facts as _garment_facts
@@ -1551,6 +1552,20 @@ class MiraController(
                 )
 
                 detect_personal_attribute_claims(final_response, has_color_analysis=self._has_color_analysis)
+
+                # J2 — SHE ENDORSED A ROOM SHE HAS NO FACTS ABOUT. Distinct from the
+                # superlative gate above, which measures the WORD she used: this asks
+                # whether she had the dress code, the venue, the half of the day or the
+                # relationship that DECIDES the floor, and endorsed anyway with neither
+                # a question nor a qualification. Context is session-sticky — asked once,
+                # answered once, and the gate stays quiet for the rest of the session.
+                if self.fsm is not None and _has_occasion_context(user_input):
+                    self.fsm.in_session_state["occasion_context_on_file"] = True
+                _rw.detect_context_free_endorsement(
+                    final_response,
+                    floor_occasion=_occasion_has_floor(self.fsm.occasion if self.fsm else None),
+                    context_on_file=bool(self.fsm and self.fsm.in_session_state.get("occasion_context_on_file")),
+                )
 
                 # J3 — a rationale that is factually wrong about the garment on the
                 # table. More damaging than a generic line, because it is confidently

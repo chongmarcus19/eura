@@ -1851,18 +1851,156 @@ def purchase_claims_for_owned(text: str, states: dict[str, ItemState]) -> list[s
     # we already know he owns. Both are authoritative about ownership — telling him to
     # buy something sitting in his closet is the A6 failure exactly as much as telling
     # him to buy the thing he just said he had. Only HER guesses are excluded.
-    owned_keys = {k for k, st in states.items() if st.ownership == OWNED and st.raised_by in ("user", RAISED_BY_CLOSET)}
-    if not owned_keys:
+    owned = {k: st for k, st in states.items() if st.ownership == OWNED and st.raised_by in ("user", RAISED_BY_CLOSET)}
+    if not owned:
         return []
     hits: list[str] = []
     for sentence in re.split(r"(?<=[.!?])\s+", text):
         if not _PURCHASE_FRAME_RE.search(sentence):
             continue
-        for phrase, _pos in extract_item_phrases(sentence):
-            if _phrase_key(phrase) in owned_keys:
+        for phrase, pos in extract_item_phrases(sentence):
+            st = owned.get(_phrase_key(phrase))
+            if st is not None and _is_duplicate_purchase(phrase, st, sentence, pos):
                 hits.append(sentence.strip()[:160])
                 break
     return hits
+
+
+#: Words that carry no distinguishing information in a garment phrase.
+_VARIANT_STOPWORDS = frozenset({"a", "an", "the", "some", "of", "pair", "my", "your", "his", "one", "another", "new"})
+
+#: THE LEFT EDGE OF A NOUN PHRASE. `extract_item_phrases` keeps only modifiers its
+#: curated vocabulary recognises — colour, material, a short cut list — so "bold graphic
+#: tee" arrives as "tee" and the two words that make it a DIFFERENT garment are gone
+#: before the gate can see them. That is correct for keying (an unrecognised word must
+#: not fracture identity, which is what the 08-24 round fixed) and useless here.
+#:
+#: So the attributes are read off the sentence instead, walking backwards from the
+#: garment and stopping at the determiner, preposition or verb that opens the phrase.
+#: English puts a determiner at the left edge of a noun phrase, which makes this a
+#: boundary rather than a guess — and the bounded window means a missing determiner
+#: costs at most three words rather than the whole sentence.
+_NP_LEFT_EDGE = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "some",
+        "any",
+        "this",
+        "that",
+        "these",
+        "those",
+        "my",
+        "your",
+        "his",
+        "her",
+        "their",
+        "our",
+        "buy",
+        "get",
+        "grab",
+        "pick",
+        "up",
+        "add",
+        "find",
+        "need",
+        "want",
+        "wear",
+        "for",
+        "with",
+        "in",
+        "on",
+        "to",
+        "of",
+        "and",
+        "or",
+        "but",
+        "you",
+        "i",
+        "we",
+        "he",
+        "she",
+        "they",
+        "is",
+        "are",
+        "would",
+        "will",
+    }
+)
+_NP_BACKSCAN = 3
+
+
+def _np_attributes(sentence: str, phrase: str, pos: int) -> set[str]:
+    """The garment's words PLUS the modifiers the sentence puts in front of it."""
+    words = {w for w in _TOKEN_RE.findall((phrase or "").casefold()) if w not in _VARIANT_STOPWORDS}
+    before = _TOKEN_RE.findall((sentence or "")[:pos].casefold())
+    for tok in reversed(before[-_NP_BACKSCAN:]):
+        if tok in _NP_LEFT_EDGE:
+            break
+        words.add(tok)
+    return words
+
+
+def _is_duplicate_purchase(phrase: str, owned: ItemState, sentence: str = "", pos: int = 0) -> bool:
+    """Is buying `phrase` buying a garment he ALREADY HAS, or a variant of it?
+
+    J1 (2026-08-25) — THE GATE WAS WRONG, NOT EURA.
+
+    Run da569574: he owns a plain tee and a faded skull tee, says explicitly that he
+    owns nothing with a strong single graphic, and asks what to buy. She recommended a
+    bold-graphic tee and `BUY-WHAT-HE-OWNS` fired. That is legitimate variant
+    purchasing, and making the gate SUPPRESS would have shipped a blocker on useful
+    advice.
+
+    THE MECHANISM. The gate compared canonical KEYS — `colour:subtype:family`. "plain
+    tee" and "bold graphic tee" both key `::tee`, because the key deliberately drops
+    words that are neither colour, material nor a curated cut. Same key, two garments.
+
+    AND THE FIX DOES NOT BELONG IN THE KEY. Making the key finer so the modifiers
+    survive would unpick the 08-24 identity result — "white oxford" folds into "white
+    oxford shirt" precisely BECAUSE unrecognised words do not enter the key. So the
+    attribute comparison lives here, over the surface phrases, and the key keeps doing
+    the one job it is good at.
+
+    A DUPLICATE IS A BREACH; A VARIANT IS NOT. Two escapes, both narrow:
+
+      * He has told us he wants a different KIND of this. `wants_variant` is the T1
+        axis that records exactly the sentence da569574's user said, and once it is set
+        the recommendation is legitimate by construction.
+      * The recommendation carries a distinguishing word his garment does not, or the
+        other way round. "bold graphic tee" against "plain tee" differs on both sides;
+        "the tee" against "the tee" differs on neither.
+
+    The bare case still fires, which is the half that matters: recommending "a navy
+    polo" to a man who said "I have a navy polo" is the A6 failure and is unchanged.
+    """
+    try:
+        if getattr(owned, "wants_variant", None):
+            return False
+        want = (
+            _np_attributes(sentence, phrase, pos)
+            if sentence
+            else {w for w in _TOKEN_RE.findall((phrase or "").casefold()) if w not in _VARIANT_STOPWORDS}
+        )
+        have = {w for w in _TOKEN_RE.findall((owned.name or "").casefold()) if w not in _VARIANT_STOPWORDS}
+        if not want or not have:
+            return True
+        # ASYMMETRIC, AND THE DIRECTION IS THE WHOLE RULE. What matters is whether the
+        # RECOMMENDATION adds something his garment does not have.
+        #
+        #   "bold graphic tee"  vs  "plain tee"    -> adds bold, graphic  -> VARIANT
+        #   "navy polo"         vs  "navy polo"    -> adds nothing        -> DUPLICATE
+        #   "a polo"            vs  "navy polo"    -> adds nothing        -> DUPLICATE
+        #
+        # The third case is why this is not symmetric. A recommendation VAGUER than what
+        # he owns is the original A6 failure — she called shoes "what's missing" for a
+        # man wearing black leather Chelseas — and a symmetric rule reads it as a
+        # variant and goes quiet on it. Adding nothing is the definition of a duplicate.
+        return not (want - have)
+    except Exception:
+        # The gate is HARD. On anything unexpected, say nothing rather than fail a merge.
+        return False
 
 
 def dropped_user_items(states: dict[str, ItemState]) -> list[str]:

@@ -1136,3 +1136,58 @@ _REPETITION_IS_THE_ANSWER = frozenset(
 def answer_must_survive(text: str) -> bool:
     """Is this a turn whose answer post-processing may not cut? Pure; never raises."""
     return classify_act(text) in _REPETITION_IS_THE_ANSWER
+
+
+# ---------------------------------------------------------------------------
+# J2 — DOES SHE KNOW WHAT THE ROOM IS? (2026-08-25)
+#
+# Last round's context gathering fired in some runs and never reordered priority, and
+# the reason is that there was nothing in the pipeline that COULD reorder it. The ask
+# is prompt copy inside `occasion_floor`; it competes with thirty other sections for
+# one turn and has no precedence over the styling instruction. Nothing said "you have
+# not asked, so do not endorse", and the only measurement —
+# `detect_unqualified_superlative` — was frequently off because `fsm.occasion` was a
+# turn late (see T3 part 1).
+#
+# So this is the state fact the detector needs. Not a rule about what she says: a
+# question about what HE has told her.
+#
+#   a1011cea  a wedding, endorsed with no dress code, no ceremony-or-reception, no
+#             venue, no time and no cultural context asked
+#   df0397ea  "that's a client dinner" with no client, industry, venue or
+#             first-meeting status
+#   c9c0c5f6  a client meeting at the client's office, endorsed with carpenter pants
+#             and work boots
+#
+# UNDER-FIRES BY DESIGN, like everything in this module. A missed context signal costs
+# one extra question; a false one tells the gate she has facts she does not have, and a
+# gate that believes it is informed is worse than one that knows it is not.
+# ---------------------------------------------------------------------------
+
+#: What the user can say that DECIDES a floor. Deliberately not "any detail about the
+#: event" — these are the specific facts that move the minimum: how formal, which half
+#: of the day, where, and who else is in the room.
+_OCCASION_CONTEXT_RE = re.compile(
+    # Dress code, stated in any of the ways people state one.
+    r"\b(?:black\s+tie|white\s+tie|dress\s+code|cocktail|formal|semi-?formal"
+    r"|smart\s+casual|business\s+casual|black-?tie\s+optional|lounge\s+suit|no\s+dress\s+code)\b"
+    # Which part of the event.
+    r"|\b(?:ceremony|reception|rehearsal|graveside|service|after-?party|drinks\s+after)\b"
+    # Where.
+    r"|\b(?:at\s+(?:a|the|their|his|her|my)\s+\w+|venue|outdoors?|garden|beach|church"
+    r"|synagogue|mosque|registry|barn|hotel|office|their\s+place)\b"
+    # When, in the sense that changes formality.
+    r"|\b(?:daytime|evening|morning|afternoon|midday|black\s+tie\s+evening|\d{1,2}\s*(?:am|pm))\b"
+    # Who, and whether this is the first time.
+    r"|\b(?:first\s+time\s+(?:meeting|seeing)|never\s+met|known\s+(?:him|her|them)\s+for"
+    r"|long-?stand(?:ing)?|existing\s+client|new\s+client|regular\s+client"
+    r"|my\s+(?:brother|sister|cousin|boss|colleague|friend)'?s?)\b"
+    # Culture and tradition, which set floors of their own.
+    r"|\b(?:traditional|orthodox|catholic|jewish|hindu|muslim|indian|nigerian|chinese)\b",
+    re.I,
+)
+
+
+def has_occasion_context(text: str) -> bool:
+    """Did the user say something that DECIDES this occasion's floor? Pure; never raises."""
+    return bool(text and isinstance(text, str) and _OCCASION_CONTEXT_RE.search(text))

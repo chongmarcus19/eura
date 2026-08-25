@@ -2552,3 +2552,79 @@ def detect_density_overage(response: str, intent: str | None) -> dict | None:
         return overage
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------------------
+# J2 — CONTEXT BEFORE CONFIDENT ENDORSEMENT AT A FLOOR OCCASION (2026-08-25)
+#
+# Last round's J1 gathered context in some runs and never reordered priority. The fix
+# is not more copy — it is a measurement, because there was never one. `occasion_floor`
+# asks for the question and competes with thirty other sections for one turn, and the
+# only detector nearby (`detect_unqualified_superlative`) measures the WORD she used
+# rather than whether she had the facts.
+#
+#   a1011cea  a wedding, endorsed with no dress code, ceremony-or-reception, venue,
+#             time or cultural context ever asked
+#   df0397ea  "that's a client dinner" with no client, industry, venue or first-meeting
+#             status
+#   c9c0c5f6  a client meeting at the client's OFFICE — carpenter pants, work boots and
+#             rolled sleeves endorsed with "shows your hands are used to working"
+#
+# WHAT THIS ASKS. On a floor occasion where the user has told her nothing that decides
+# the floor, did she endorse anyway — without a question and without a qualification?
+#
+# ONE OF THE TWO IS ENOUGH, which is the prompt-side resolution made measurable. She
+# may ask, or she may qualify; she may not do neither, and she is not asked for both
+# (a proposal plus a qualification plus a question is three things in a turn capped at
+# two). So this fires only on the turn that does neither.
+#
+# DETECT-ONLY, like every gate in this file that cannot name its own repair. The honest
+# replacement depends on what she meant, and inventing a qualification on her behalf is
+# the fabricated-rationale defect in a new costume.
+# ---------------------------------------------------------------------------
+
+#: A QUALIFICATION NAMES A CONDITION OR A COST. "That works if the venue is casual",
+#: "the denim is the casual piece". Deliberately not a hedge about her own certainty —
+#: `occasion_floor` says to name the condition, not the uncertainty, and a rule that
+#: accepts "I'm not sure but" would reward the phrasing the section bans.
+_QUALIFICATION_RE = re.compile(
+    r"\b(?:if\s+(?:it|this|that|the|they|he|she|you|your)\b"
+    r"|as\s+long\s+as\b|provided\s+(?:it|that)\b|assuming\b|depends\s+on\b"
+    r"|the\s+\w+(?:\s+\w+)?\s+is\s+the\s+(?:casual|softest|weakest|riskiest)\s+piece"
+    r"|more\s+casual\s+than\s+ideal|casual\s+for\s+it|reads?\s+(?:casual|informal|job-?site)"
+    r"|would\s+be\s+the\s+safer\s+call|safer\s+call\b|the\s+risk\s+is\b"
+    r"|for\s+a\s+(?:traditional|formal|corporate|black[- ]tie)\b)",
+    re.I,
+)
+
+#: She asked something. Any question mark in her turn counts — this is about whether she
+#: reached for the facts at all, and a question she asked is a question she asked.
+_ASKED_SOMETHING_RE = re.compile(r"\?")
+
+
+def detect_context_free_endorsement(
+    response: str,
+    *,
+    floor_occasion: bool = False,
+    context_on_file: bool = False,
+) -> list[str]:
+    """Floor-occasion endorsements made with neither the facts nor a hedge. Never raises.
+
+    Silent unless BOTH `floor_occasion` and not `context_on_file` — she cannot be faulted
+    for endorsing a Tuesday, and she cannot be faulted for endorsing a wedding whose
+    dress code she was told.
+    """
+    if not floor_occasion or context_on_file or not response or not isinstance(response, str):
+        return []
+    try:
+        endorsements = [m.group(0) for m in _UNQUALIFIED_SUPERLATIVE_RE.finditer(response)]
+        endorsements += [m.group(0) for m in _PLAIN_ENDORSEMENT_RE.finditer(response)]
+        if not endorsements:
+            return []
+        if _ASKED_SOMETHING_RE.search(response) or _QUALIFICATION_RE.search(response):
+            return []
+        logger.warning("[J2_CONTEXT_FREE] endorsed a floor occasion with no context: %s", endorsements)
+        LAST_REWRITE_CAPTURE.setdefault("context_free_endorsements", []).extend(endorsements)
+        return endorsements
+    except Exception:
+        return []
