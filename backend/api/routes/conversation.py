@@ -3,6 +3,7 @@ Conversation and AI routes for Mira API.
 Handles chat conversations, voice input, and style advice.
 """
 
+import asyncio
 import json
 import logging
 import sys
@@ -348,9 +349,21 @@ async def send_message(
     """
     Send a text message in a conversation.
     """
-    # Rate limiting: 100 requests per minute
-    is_limited, remaining, reset_time = rate_limiter.is_rate_limited(
-        f"message:{current_user['user_id']}", limit=100, window_seconds=60
+    # Rate limiting: 100 requests per minute.
+    #
+    # OFF THE EVENT LOOP. `is_rate_limited` tries PostgreSQL first: a three-query
+    # transaction behind a pg_advisory_xact_lock, synchronous, inside an async handler.
+    # It stalls the loop for EVERY concurrent request, not just this one —
+    # tests/test_turn_record.py caught exactly that on the voice path (a turn went from
+    # <0.3s to 1.05s), which is why hume.py refuses the DB path outright.
+    #
+    # DELIBERATELY NOT `_mem_check` (the voice door's answer). Voice's 30/min is a
+    # runaway-loop fuse and a per-process count is fine for it. This is 100/min on the
+    # user-facing text door, and going in-memory would make the limit per-worker —
+    # 100xN with N workers — which is a quota change wearing a latency fix's clothes.
+    # to_thread keeps the shared DB-backed count and costs one off-loop round-trip.
+    is_limited, remaining, reset_time = await asyncio.to_thread(
+        rate_limiter.is_rate_limited, f"message:{current_user['user_id']}", 100, 60
     )
     if is_limited:
         raise HTTPException(
