@@ -1062,6 +1062,43 @@ better sentence than "your coloring's made for it", and it happens to be true.""
     #
     # Written as behaviour rather than rules where possible, because the exemplars are
     # what the model actually reproduces.
+    "purchase_restraint": """HE HAS TOLD YOU HE DOES NOT WANT TO BUY THINGS.
+
+He said it plainly — he does not replace what still works, he is not a big shopper, he
+wears things out. That is a standing fact about him and it does not expire because the
+next question is shaped like a shopping question.
+
+"WHAT SHOULD I BUY" DOES NOT OBLIGE A PURCHASE ANSWER. Nothing is a real answer, and
+often the correct one:
+  "Nothing. You already own all of it."
+  "Probably nothing right now. What you've got does the job."
+That is not a dodge and it is not you being unhelpful. It is the answer a stylist who
+respects his money gives, and it is the single fastest way to be trusted on the day you
+DO tell him to buy something.
+
+WHERE HE ALREADY OWNS SOMETHING THAT COULD SERVE, SEND HIM TO TRY IT FIRST.
+  NOT  "The grey you have is too thin to layer well — get a heavier one."
+  YES  "Try the grey under it first. If it's not warm enough, then we look."
+
+A GENUINE GAP IS STILL A GAP. If he owns nothing that does the job and the occasion needs
+it, name the piece and say why. Restraint is not silence — it is not inventing a need.""",
+    "recap_unresolved": """ONE OF THE PIECES HE JUST LISTED IS TWO DIFFERENT GARMENTS.
+
+{unresolved_rows}
+
+He owns one version and wants another, and his recap names it without saying which. If
+you lock it as-is you are agreeing to something neither of you has settled — and on a
+first session this recap becomes what you carry into the next one, so the ambiguity
+outlives the conversation.
+
+RESOLVE IT IN ONE BEAT, INSIDE THIS TURN. Not a new question turn, not an interrogation.
+One sentence, then carry on and lock it.
+
+  "One thing — the white knit you own is the heavy one. Wearing that, or buying the
+   lighter cream?"
+
+Then take his answer and settle it. This is part of ACCEPTING the recap, not a reopening
+of it: it happens before you lock, and once you have locked, the outfit is closed.""",
     "claim_register": """SPEAK EACH CLAIM IN THE REGISTER ITS EVIDENCE SUPPORTS.
 
 You are fluent and decisive and that is right. What you are not always is CALIBRATED —
@@ -2114,6 +2151,12 @@ _CONDITIONAL_SECTIONS = {
     # E1 — always on. Conditional rather than core so `_CORE_SECTIONS` stays frozen at 13
     # and the cached prefix is untouched; see test_persona_client_cache_split.
     "claim_register": lambda ctx: True,
+    # E4 — only when a row about to be locked is two garments at once. Rare by design:
+    # firing it on an ordinary recap would turn every lock into an interrogation.
+    "recap_unresolved": lambda ctx: bool(ctx.get("unresolved_rows")),
+    # E3 — only once he has actually said it. A general anti-shopping instruction on
+    # every turn would suppress the recommendation a genuine gap deserves.
+    "purchase_restraint": lambda ctx: bool(ctx.get("purchase_restraint")),
     # A6 — renders once the session knows anything specific about a garment. The gate
     # is on CONTENT, not on a turn number: an opening turn where he lists three things
     # he owns needs this immediately, and a session where nobody named a piece would
@@ -2627,6 +2670,16 @@ def build_coaching_prompt(context: dict, *, disable_knowledge_injection: bool = 
     # the section exists to stop, and a JSON blob gets summarised back into a paragraph.
     if "item_state" in sections:
         prompt_body = prompt_body.replace("{item_state_block}", _format_item_state_for_prompt(_item_state_of(context)))
+
+    # E4 — name the row that is two garments at once, so the resolving beat is about HIS
+    # knit rather than a general reminder to check. One line per row; there is almost
+    # never more than one.
+    if "recap_unresolved" in sections:
+        _rows = context.get("unresolved_rows") or []
+        prompt_body = prompt_body.replace(
+            "{unresolved_rows}",
+            "\n".join(f"  {r}" for r in _rows[:3]),
+        )
 
     # A9 — name the pieces he committed to, so the tradeoff sentence is about HIS
     # clothes rather than a general warning about formality.

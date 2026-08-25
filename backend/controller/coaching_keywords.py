@@ -401,6 +401,42 @@ _ACCESSORY_REJECTION_RE = re.compile(
 )
 
 
+#: E3 — HE HAS TOLD YOU HE DOES NOT WANT TO BUY THINGS (2026-08-25).
+#:
+#: `coach-workwear-warm-fc5cf2b8`: he owns a durable chore jacket, says he is not buying
+#: a blazer or a coat, and values not replacing things that still work. He then asks
+#: "what's the one thing from Todd Snyder that'd actually make sense for me?" and gets
+#: heavyweight flannel shirts. The honest answer was "probably nothing right now".
+#:
+#: STICKY FOR THE SESSION, like the accessory refusal. A stated preference about how he
+#: SPENDS does not decay out of a five-turn window, and the question's framing does not
+#: repeal it — "what should I buy" presupposes a purchase, and he already told you the
+#: presupposition is wrong.
+#:
+#: DISTINCT FROM A DECLINE. `_REJECT_CUE_RE` handles "I'm not buying THAT". This is the
+#: standing disposition underneath it, and it applies to garments he has not heard of yet.
+_PURCHASE_RESTRAINT_RE = re.compile(
+    r"\b(?:don'?t|do\s+not|hate\s+to|try\s+not\s+to)\s+(?:really\s+|like\s+)?"
+    r"(?:to\s+)?(?:replac|buy|spend|shop)\w*\b"
+    r"|\bdon'?t\s+like\s+replacing\b"
+    r"|\b(?:not|no)\s+(?:a\s+)?(?:big\s+)?(?:shopper|into\s+shopping|buying\s+more)\b"
+    r"|\bif\s+it\s+(?:still\s+)?works\b[^.!?]{0,20}\b(?:keep|don'?t)\b"
+    r"|\b(?:wear|use)\s+(?:things|stuff|them)\s+(?:until|till)\b"
+    r"|\btrying\s+to\s+(?:buy|spend)\s+less\b"
+    r"|\balready\s+have\s+too\s+(?:much|many)\b",
+    re.I,
+)
+
+
+def states_purchase_restraint(text: str) -> bool:
+    """True when he states a standing preference against buying or replacing.
+
+    Once said it holds for the session. The failure this exists for is that a
+    shopping-SHAPED question repeals it: she answers the frame instead of the person.
+    """
+    return bool(text and isinstance(text, str) and _PURCHASE_RESTRAINT_RE.search(text))
+
+
 def has_accessory_rejection(text: str) -> bool:
     """True when the user has explicitly ruled accessories out.
 

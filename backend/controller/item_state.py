@@ -2224,6 +2224,34 @@ def recap_items(states: dict[str, ItemState], occasion: str | None = None) -> li
     return sorted(out, key=lambda s: (s.last_turn, s.first_turn))
 
 
+def unresolved_recap_items(states: dict[str, ItemState], occasion: str | None = None) -> list[ItemState]:
+    """E4 — rows about to be locked whose IDENTITY is unresolved.
+
+    `coach-old_money-onboarded-20f3ed98`, reproduced on `recap_unresolved` and
+    `endgame_combined`. Established across the conversation: he does NOT own a cream
+    knit, he DOES own a heavier white one, he wants a lighter cream. His recap says
+    "navy chinos, white knit, brown Chelsea boots" and she answers "That's a strong fit
+    for a wine bar."
+
+    Which white knit? The heavy one he owns, or the light one he intends to buy? The
+    state carries both readings at once:
+
+        white knit   owned + ACCEPTED + wants_variant="lighter cream"
+
+    NO TEXT ANALYSIS. The contradiction is already in the row — a garment cannot be both
+    the thing being worn tonight and the thing he still needs a different version of.
+    `wants_variant` and `wants_replacement` are the T1 axes that record it, and both were
+    landing correctly the whole time; nothing read them at recap.
+
+    WHY THIS IS WORSE THAN THE SAME BUG MID-SESSION. On a cold onboarding run — the path
+    every TestFlight user walks — the recap BECOMES the closet state carried into session
+    two. An ambiguity locked here is an ambiguity she inherits.
+
+    Returns the rows needing one resolving beat. Empty is the ordinary case.
+    """
+    return [st for st in recap_items(states, occasion) if st.wants_variant or st.wants_replacement]
+
+
 def render_recap(states: dict[str, ItemState], occasion: str | None = None) -> str:
     """A5 — the recap as a spoken sentence, or '' if there is nothing settled yet.
 

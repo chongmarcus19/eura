@@ -71,6 +71,7 @@ from controller.coaching_keywords import (
     imperative_camera_invite as _imperative_camera_invite,
     is_closure_signal,
     is_lock_signal,
+    states_purchase_restraint,
 )
 from controller import garment_facts as _garment_facts
 from controller import item_state as _items
@@ -1268,6 +1269,15 @@ class MiraController(
                     except Exception:
                         pass
                     logger.info(f"[CAMERA] spoken decline | session={self.state.session_id}")
+
+                # E3 — A STATED RESTRAINT OUTLIVES THE QUESTION THAT IGNORES IT. Sticky
+                # for the session, like the accessory refusal: "I don't like replacing
+                # stuff that still works" is a standing disposition, and a
+                # shopping-SHAPED question two turns later does not repeal it.
+                if self.fsm is not None and states_purchase_restraint(user_input):
+                    if not self.fsm.in_session_state.get("purchase_restraint"):
+                        self.fsm.in_session_state["purchase_restraint"] = True
+                        logger.info(f"[PIPELINE] stage=purchase_restraint | session={self.state.session_id}")
 
                 if self.fsm is not None and has_accessory_rejection(user_input):
                     if not self.fsm.in_session_state.get("accessory_rejected"):
@@ -3055,6 +3065,16 @@ class MiraController(
             # E2 — the outfit is settled. Distinct from `user_closed`: no new garment,
             # accessory, purchase or camera invite, but the conversation stays open.
             "outfit_locked": bool(self.fsm and self.fsm.in_session_state.get("locked_at_turn")),
+            # E4 — rows about to be locked whose identity is unresolved: he owns one
+            # version and wants another, and his recap names it without saying which.
+            # Read off `wants_variant` / `wants_replacement`, which were landing
+            # correctly the whole time with nothing reading them at recap.
+            # E3 — he has told you he does not want to buy things.
+            "purchase_restraint": bool(self.fsm and self.fsm.in_session_state.get("purchase_restraint")),
+            "unresolved_rows": [
+                f"{st.name} — he owns this one; he wants {st.wants_variant or 'a replacement'}"
+                for st in _items.unresolved_recap_items(self._item_states(), self.fsm.occasion if self.fsm else None)
+            ],
             # A11 — sticky, so a refusal outlives the 5-turn recent-conversation window.
             "accessory_rejected": bool(self.fsm and self.fsm.in_session_state.get("accessory_rejected")),
             # A12 — has she already put an outfit on the table, and did he ask to hear
