@@ -467,6 +467,12 @@ class CoachScorecard:
     # false positive left in it. Reported through the packs first; the promotion is the last
     # thing this round does, once `brand_comparison` and `trend_literacy` have run clean.
     durability_promises: list[str] = field(default_factory=list)
+    # GOAL 4 (2026-08-26) — questions after the first, in ONE turn, cut. Distinct from
+    # `repaired_repeat_questions`, which is the cross-turn pass: a run can have zero of those
+    # and still ask three fresh questions in a single reply, which is what the batch found.
+    # REPORTED: a cut question is the rule WORKING, so a non-zero number is a finding about
+    # the generator rather than a failure of the run.
+    repaired_extra_questions: list[str] = field(default_factory=list)
     # E2 — SHE REOPENED A SETTLED OUTFIT. An accessory, a purchase or a camera invite
     # on a turn after he asked to lock it in. GATED: "he told you it was finished" is
     # the clearest trust signal in a session, and adding to it says you were not
@@ -947,6 +953,7 @@ class CoachScorecard:
             "reopened_after_lock": self.reopened_after_lock,
             "unqualified_currency": self.unqualified_currency,
             "durability_promises": self.durability_promises,
+            "repaired_extra_questions": self.repaired_extra_questions,
             "recap_requests": self.recap_requests,
             "recap_misses": self.recap_misses,
             "recap_on_request_rate": _round(self.recap_on_request_rate),
@@ -1049,6 +1056,13 @@ class CoachScorecard:
             )
             for r in self.restatements:
                 lines.append(f"                       - {r}")
+        if self.repaired_extra_questions:
+            lines.append(
+                f"  extra asks cut     {len(self.repaired_extra_questions)} "
+                "(one question per turn; the prompt's prose rule did not hold)"
+            )
+            for q in self.repaired_extra_questions:
+                lines.append(f"                       - {q}")
         if self.repaired_repeat_questions:
             lines.append(
                 f"  repeat asks cut    {len(self.repaired_repeat_questions)} "
@@ -1559,6 +1573,18 @@ def score_coach_run(
     # Counted here rather than by eyeballing the transcript because that is the whole
     # lesson of the batch this fixes: six malformed lines sat in an artifact nobody
     # could attribute, because the only record was a span count in a process log.
+    #
+    # THE LOOP VARIABLE IS `t`, AND SIX METRICS USED TO READ `turn` (fixed 2026-08-26).
+    # `turn` is the loop variable of the pass fifty lines above, which Python leaves bound to
+    # its LAST value — so every metric below that read `turn` scored the final turn of the run,
+    # once per turn, and reported the answer as if it were the whole run.
+    #
+    # Found by reading a run against its own transcript rather than by any test: shop_live
+    # 362ba125 shows two [CARD] lines on T4 and the scorecard said `reference_cards: 0`, while
+    # `card_gate_outcomes` said `not_novel: 5` — T5's single outcome, counted five times. The
+    # numbers were plausible, which is why nothing caught it: `recap_requests`, `recap_misses`,
+    # `floor_context_asked` and `floor_qualified` were wrong the same way and had been for as
+    # long as they have existed.
     for t in run.turns:
         eura = getattr(t, "eura", "") or ""
         n = getattr(t, "n", 0)
@@ -1600,30 +1626,30 @@ def score_coach_run(
         # coaching_keywords is the production licence signal; this mirrors its shape
         # rather than importing it, for the same no-backend-imports reason as the
         # floor tokens, and is drift-checked by a test.
-        if _ASKS_FOR_RECAP_RE.search(getattr(turn, "said", "") or ""):
+        if _ASKS_FOR_RECAP_RE.search(getattr(t, "said", "") or ""):
             card.recap_requests.append(n)
-            if not _names_an_outfit(getattr(turn, "eura", "") or ""):
-                card.recap_misses.append(
-                    f"T{n}: {(getattr(turn, 'eura', '') or '')[:80]}"
-                )
-        cards = getattr(turn, "reference_cards", None) or []
+            if not _names_an_outfit(getattr(t, "eura", "") or ""):
+                card.recap_misses.append(f"T{n}: {(getattr(t, 'eura', '') or '')[:80]}")
+        cards = getattr(t, "reference_cards", None) or []
         if isinstance(cards, list) and cards:
             card.reference_cards += len(cards)
             card.card_turns.append(n)
-        for oc in getattr(turn, "reference_card_outcomes", None) or []:
+        for oc in getattr(t, "reference_card_outcomes", None) or []:
             if isinstance(oc, dict):
                 tok = str(oc.get("outcome") or "?")
                 card.card_gate_outcomes[tok] = card.card_gate_outcomes.get(tok, 0) + 1
         # J1 — read off the turn's own prose rather than a rewriter signal, because
         # what is being measured is a BEHAVIOUR she performed, not a string a
         # detector removed. Both branches count: the criterion is asked OR stated.
-        eura_text = getattr(turn, "eura", "") or ""
+        eura_text = getattr(t, "eura", "") or ""
         if _FLOOR_CONTEXT_Q_RE.search(eura_text):
             card.floor_context_asked.append(f"T{n}")
         if _FLOOR_QUALIFIER_RE.search(eura_text):
             card.floor_qualified.append(f"T{n}")
         for q in rw.get("repeat_questions") or []:
             card.repaired_repeat_questions.append(f"T{n}: {q}")
+        for q in rw.get("extra_questions") or []:
+            card.repaired_extra_questions.append(f"T{n}: {q}")
         for r in rw.get("restatements") or []:
             card.restatements.append(f"T{n}: {r}")
         for e in rw.get("unassembled_endorsements") or []:

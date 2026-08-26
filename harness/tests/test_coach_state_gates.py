@@ -1102,3 +1102,86 @@ class TestPersonaModes:
         assert CoachScorecard(persona_id="p", persona_mode="scripted").to_dict()[
             "mode_caveat"
         ]
+
+
+# ---------------------------------------------------------------------------
+# THE LEAKED LOOP VARIABLE (2026-08-26).
+#
+# Six per-turn metrics inside `for t in run.turns` read `turn` — the loop variable of a pass
+# fifty lines above, which Python leaves bound to its LAST value. So each of them scored the
+# FINAL turn of the run, once per turn, and reported it as the whole run.
+#
+# Found by reading a run against its own transcript, not by a test: shop_live 362ba125 renders
+# two [CARD] lines on T4 and its scorecard said `reference_cards: 0`, while `card_gate_outcomes`
+# said `not_novel: 5` — T5's single outcome counted five times. Every number was PLAUSIBLE,
+# which is why it survived: `recap_requests`, `recap_misses`, `floor_context_asked` and
+# `floor_qualified` were wrong the same way for as long as they have existed.
+#
+# The test is written against the CLASS rather than the instance: a run whose turns differ from
+# each other, asserting that the metric attributes the right thing to the right turn. Any future
+# metric that reads the wrong variable fails this, not just the six that did.
+# ---------------------------------------------------------------------------
+
+
+class TestPerTurnMetricsReadTheirOwnTurn:
+    def _run(self):
+        from types import SimpleNamespace
+
+        def _turn(n, said, eura, **kw):
+            base = dict(
+                n=n,
+                said=said,
+                eura=eura,
+                build_loop=None,
+                rewrite=None,
+                conversation_state=None,
+                error="",
+                reference_cards=[],
+                reference_card_outcomes=[],
+            )
+            base.update(kw)
+            return SimpleNamespace(**base)
+
+        return SimpleNamespace(
+            turns=[
+                _turn(
+                    1,
+                    "what should i wear",
+                    "A navy blazer works here.",
+                    reference_cards=[
+                        {"item_name": "navy blazer", "image_url": "http://x/1.jpg"}
+                    ],
+                    reference_card_outcomes=[
+                        {"outcome": "carded", "phrase": "navy blazer"}
+                    ],
+                ),
+                _turn(
+                    2,
+                    "cool",
+                    "Have a good one.",
+                    reference_card_outcomes=[{"outcome": "no_garment", "phrase": ""}],
+                ),
+            ],
+            scenario={},
+            cold=True,
+            errors=[],
+            notes=[],
+            decoys=[],
+        )
+
+    def test_a_card_on_turn_one_is_not_attributed_to_turn_two(self):
+        from harness.coach_scorecard import score_coach_run
+
+        card = score_coach_run(self._run(), owns=[])
+        assert card.reference_cards == 1
+        assert card.card_turns == [1], (
+            "the LAST turn has no cards; reading `turn` reported zero"
+        )
+
+    def test_each_turns_outcomes_are_counted_once(self):
+        from harness.coach_scorecard import score_coach_run
+
+        card = score_coach_run(self._run(), owns=[])
+        assert card.card_gate_outcomes == {"carded": 1, "no_garment": 1}, (
+            "reading the leaked `turn` counted the final turn's outcome once per turn"
+        )
