@@ -264,3 +264,53 @@ def test_unmapped_need_category_stamps_rather_than_flagging_everything():
     verdict, evidence = classify("Merino Wool Crew Sweater", "some_new_category_the_generator_invented")
     assert verdict == STAMPED
     assert "not in compat map" in evidence
+
+
+# ---------------------------------------------------------------------------
+# A NON-GARMENT IS NOT AN UNRESOLVABLE ONE (2026-08-26, found in self-review).
+#
+# `_resolve_category` returns None for two different facts, and `classify` read them as one:
+# a title that will not RESOLVE (Schott's "370", 3sixteen's "RS-203x") and a title whose head
+# noun is on the deliberate non-garment denylist (gift card, sock, pin, mug). The first
+# correctly stamps — no garment noun to disagree with, so the need's category stands. The
+# second stamped too, which put a gift card into ANY need category.
+#
+# THIS IS A SIDE EFFECT OF THIS ROUND'S OWN SYNC-SIDE FIX, not a hole someone else left.
+# Measured on "Rowing Blazers Gift Card" across six need categories:
+#
+#     before D12   flag_silhouette x5, stamped_confirmed x1
+#     after D12    stamped x6
+#
+# The card used to resolve to `blazer` — via the brand name, which is the D12 defect — and
+# disagreeing with the need is what dropped it. Fixing the resolution removed the accident
+# that was protecting this path. The whole denylist family was stamping through for the same
+# reason, so this closes the class.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Rowing Blazers Gift Card",
+        "Gift Card",
+        "Filson Gift Certificate",
+        "Merino Hiking Sock",
+        "Enamel Pin ~ Type 3s Jacket",
+    ],
+)
+def test_a_non_garment_is_dropped_rather_than_stamped(title):
+    verdict, evidence = classify(title, "boots")
+    assert verdict == FLAG_HARD_WRONG, f"{title} -> {verdict} ({evidence})"
+
+
+@pytest.mark.parametrize("title", ["370", "RS-203x"])
+def test_a_title_that_merely_will_not_resolve_still_stamps(title):
+    """The 24% case, and the whole reason stamping exists. A model number is not a claim that
+    the product is the wrong thing — it is no claim at all."""
+    verdict, _ = classify(title, "boots")
+    assert verdict == STAMPED
+
+
+def test_real_garments_are_unaffected_in_both_directions():
+    assert classify("Service Boot", "boots")[0] == STAMPED_CONFIRMED
+    assert classify("Croquet Blazer", "boots")[0] == FLAG_SILHOUETTE

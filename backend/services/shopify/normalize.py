@@ -307,6 +307,33 @@ _DROP_HEADS: frozenset[str] = frozenset(
 _KIDS_RE = re.compile(r"\b(?:kids|youth|juniors?)\b", re.IGNORECASE)
 
 
+def is_non_garment_title(title: str) -> bool:
+    """True when the title's head noun is a KNOWN non-garment — a gift card, a sock, a mug.
+
+    `_resolve_category` returns None for two different facts and this separates them: a title
+    that will not RESOLVE ("Schott's 370", 3sixteen's "RS-203x") and a title that resolves to
+    something we have deliberately dropped. The sync path treats both as "not for the feed",
+    which is correct there; `retrieval.guard.classify` treats a None as "no garment noun, so
+    the need's category stands" and STAMPS it, which is correct for the first and wrong for
+    the second.
+
+    Found in self-review, and it is a side effect of this round's own D12 fix rather than a
+    pre-existing hole widened by accident. Measured, "Rowing Blazers Gift Card" against six
+    need categories:
+
+        before D12   flag_silhouette x5, stamped_confirmed x1   (it resolved to `blazer`,
+                                                                 and disagreeing with the
+                                                                 need is what dropped it)
+        after D12    stamped x6                                 (resolves to None now)
+
+    So the wrong resolution had been accidentally protecting the retrieval path, and fixing it
+    at the sync layer let gift cards through at the retrieval one. The whole `_DROP_HEADS`
+    family — socks, pins, mugs, candles, stickers — was already stamping through for the same
+    reason; this closes the class rather than the instance.
+    """
+    return _head_noun(title or "") in _DROP_HEADS
+
+
 def _strip_brand(title: str, brand_name: str) -> str:
     """The title with a leading brand name removed. "" when nothing is left.
 
