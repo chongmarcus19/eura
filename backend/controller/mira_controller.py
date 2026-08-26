@@ -1277,10 +1277,13 @@ class MiraController(
                 # for the session, like the accessory refusal: "I don't like replacing
                 # stuff that still works" is a standing disposition, and a
                 # shopping-SHAPED question two turns later does not repeal it.
-                if self.fsm is not None and states_purchase_restraint(user_input):
-                    if not self.fsm.in_session_state.get("purchase_restraint"):
-                        self.fsm.in_session_state["purchase_restraint"] = True
-                        logger.info(f"[PIPELINE] stage=purchase_restraint | session={self.state.session_id}")
+                if (
+                    self.fsm is not None
+                    and states_purchase_restraint(user_input)
+                    and not self.fsm.in_session_state.get("purchase_restraint")
+                ):
+                    self.fsm.in_session_state["purchase_restraint"] = True
+                    logger.info(f"[PIPELINE] stage=purchase_restraint | session={self.state.session_id}")
 
                 if self.fsm is not None and has_accessory_rejection(user_input):
                     if not self.fsm.in_session_state.get("accessory_rejected"):
@@ -1691,13 +1694,26 @@ class MiraController(
                 # entry. Corpus grounding is not currency grounding: the corpus is durable
                 # content and "having a moment right now" is a present-tense claim about a
                 # moving target. Durable-bold, perishable-hedge.
+                # READ THE METRICS THE SAME WAY THE SUMMARY LINE DOES. The first version
+                # of this referenced `_m`, which is bound 223 lines BELOW — an
+                # UnboundLocalError inside a try/except Exception spanning the whole
+                # method, so every currency turn silently discarded its generated response
+                # and shipped "Something unexpected happened. Can you try that again?"
+                #
+                # It passed 8,839 unit tests and three live sweeps. The unit tests never
+                # call `process_user_request`, and the sweeps scored it PASS because the
+                # harness's `_is_infra_fallback` does not recognise that string — so a
+                # broken turn read as a clean one. Caught in self-review by asking where
+                # each new local is bound, not by anything that was already running.
+                _pm = getattr(self, "_pipeline_metrics", None) or {}
                 _currency_turn = _is_currency_query(user_input) or _has_perishable_claim(final_response)
-                if _currency_turn and not (_m or {}).get("enrichment_injected"):
-                    if not _has_currency_qualification(final_response):
-                        _rw.LAST_REWRITE_CAPTURE.setdefault("unqualified_currency", []).append(
-                            final_response.strip()[:160]
-                        )
-                        logger.warning("[UNQUALIFIED_CURRENCY] static answer to a currency question")
+                if (
+                    _currency_turn
+                    and not _pm.get("enrichment_injected")
+                    and not _has_currency_qualification(final_response)
+                ):
+                    _rw.LAST_REWRITE_CAPTURE.setdefault("unqualified_currency", []).append(final_response.strip()[:160])
+                    logger.warning("[UNQUALIFIED_CURRENCY] static answer to a currency question")
 
                 # E2 — SHE REOPENED A SETTLED OUTFIT. Measured on `endgame_combined`,
                 # visible only after the transport repair three commits ago:

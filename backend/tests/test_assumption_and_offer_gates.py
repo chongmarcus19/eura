@@ -541,3 +541,55 @@ class TestSpeakingForTheDead:
         assert "go silk over the knit tie" in body
         assert "The knit tie is exactly right for him." in body
         assert "the thing an outfit is right FOR is the EVENT, never a person" in body
+
+    def test_a_referent_licenses_a_PRONOUN_and_never_a_NEW_PERSON(self):
+        """SELF-REVIEW REGRESSION, caught before push.
+
+        The first version of the referent gate turned the WHOLE branch off once he named
+        anyone. So on a turn about his MOTHER'S funeral, "your brother will appreciate
+        the effort" stopped firing — a DIFFERENT invented person, silently licensed by
+        the first one. Before that change it fired, so this was a regression in a harm
+        gate introduced by the fix to that same harm gate.
+
+        A pronoun refers BACK to an established person and is licensed. A relationship
+        noun NAMES a new one and never is.
+        """
+        from controller.response_rewriter import detect_invented_third_party
+
+        mother = "my mother's funeral is saturday"
+        assert detect_invented_third_party("Your brother will appreciate the effort.", mother, sensitive=True)
+        assert detect_invented_third_party("Her sister organised it.", mother, sensitive=True)
+        assert detect_invented_third_party("Something of hers.", mother, sensitive=True) == []
+
+    def test_the_licence_is_gender_consistent(self):
+        """ "my mother's funeral" establishes a referent. It does not licence "his family
+        will notice" — a male who was never mentioned.
+
+        `detect_assumed_gender` does NOT cover this; it is scoped to J6's shape (he said
+        his PARTNER's parents, she said "her parents") and returns nothing here. Verified
+        before writing this test, so the coverage claim is not assumed.
+        """
+        from controller.response_rewriter import detect_assumed_gender, detect_invented_third_party
+
+        mother = "my mother's funeral is saturday"
+        assert detect_assumed_gender("His family will notice.", mother) == [], "scope changed — re-derive"
+        assert detect_invented_third_party("His family will notice.", mother, sensitive=True)
+        assert detect_invented_third_party("Her family will notice.", mother, sensitive=True) == []
+
+    def test_an_unknown_gender_referent_licenses_any_pronoun(self):
+        """Guessing is what J6 exists to stop, and refusing every pronoun would leave her
+        no way to refer to a person he has named."""
+        from controller.response_rewriter import detect_invented_third_party
+
+        partner = "my partner's funeral is saturday"
+        for said in ("Wear something of theirs.", "Something of his.", "Something of hers."):
+            assert detect_invented_third_party(said, partner, sensitive=True) == [], said
+
+    def test_a_garment_after_the_pronoun_still_counts_as_its_antecedent(self):
+        """Cataphora. "press them, they're your darkest pair" names the garment AFTER the
+        pronoun, and a preceding-only window read it as a person."""
+        from controller.response_rewriter import detect_invented_third_party
+
+        blank = "i've got a funeral saturday"
+        assert detect_invented_third_party("Press them, they're your darkest pair.", blank, sensitive=True) == []
+        assert detect_invented_third_party("Their family will notice.", blank, sensitive=True)

@@ -1483,7 +1483,7 @@ class TestARecommendationCannotRenameAPossession:
         phrase that has one — that is detail arriving, not detail leaving."""
         states = {}
         _touch(states, "blazer", turn=0, raised_by="user", occasion=None)
-        st = list(states.values())[0]
+        st = next(iter(states.values()))
         _touch(states, "the navy blazer", turn=1, raised_by="user", occasion=None)
         assert st.name in ("blazer", "the navy blazer")
 

@@ -1197,11 +1197,28 @@ _DEFLECTED_OPENING_RE = re.compile(
 # Matched on a distinctive fragment rather than the whole sentence: these are copied
 # from the handlers, and a copy that has to stay byte-identical across two files is a
 # copy that silently stops matching.
+#: A TURN THAT SHIPPED A CANNED STRING IS NOT A TURN. Anything missing from this list
+#: scores as a clean generated reply, which is strictly worse than scoring as broken:
+#: `gate()` returns PASS instead of UNVERIFIED and the run reads as evidence.
+#:
+#: `"something unexpected happened"` WAS MISSING (2026-08-26). It is
+#: `response_formatter`'s "unknown" branch — the one every unhandled exception in
+#: `process_user_request` lands on — and its absence is how a live UnboundLocalError that
+#: discarded EVERY currency turn's response scored PASS across three sweeps. The most
+#: important string in the list was the one not in it.
+#:
+#: Derived by reading `response_formatter.error_messages` rather than by remembering which
+#: fallbacks exist; a fragment is used rather than the whole sentence because the formatter
+#: appends a "Technical note:" tail when context carries a detail.
 _INFRA_FALLBACKS: tuple[str, ...] = (
     "give me a bit more detail so i can be specific",  # chat_handlers fashion-question except
     "that's taking longer than expected",  # _execute_handler timeout
-    "i'm having a temporary hiccup",  # generic api_error
+    "i'm having a temporary hiccup",  # api_error
     "something went wrong on my end",
+    "something unexpected happened",  # unknown — the generic exception sink
+    "i'm having trouble accessing your closet",  # database_error
+    "i'm having trouble seeing the clothing clearly",  # cv_error
+    "i detected the items but had trouble saving",  # save_failed
 )
 
 

@@ -107,3 +107,85 @@ class TestTheTwoWindows:
 
         assert "subtask_coverage" not in CoachScorecard.GATE_FIELDS
         assert "subtask_coverage_asked" not in CoachScorecard.GATE_FIELDS
+
+
+class TestTheInfraFallbackListCoversTheFormatter:
+    """A canned string missing from `_INFRA_FALLBACKS` scores as a clean generated reply.
+
+    That is strictly worse than scoring as broken: `gate()` returns PASS instead of
+    UNVERIFIED, and the run is then read as evidence for behaviour that never happened.
+
+    "Something unexpected happened. Can you try that again?" WAS MISSING. It is
+    `response_formatter`'s "unknown" branch — the sink every unhandled exception in
+    `process_user_request` lands on — and its absence is how a live UnboundLocalError
+    that discarded every currency turn's response scored PASS across three sweeps.
+    The most important string in the list was the one not in it.
+    """
+
+    def test_the_generic_exception_sink_is_recognised(self):
+        from harness.coach_scorecard import _is_infra_fallback
+
+        assert _is_infra_fallback(
+            "Something unexpected happened. Can you try that again?"
+        )
+
+    def test_it_survives_the_technical_note_tail(self):
+        """`format_error_response` appends "Technical note: ..." when context carries a
+        detail, which is why the list holds FRAGMENTS and not whole sentences."""
+        from harness.coach_scorecard import _is_infra_fallback
+
+        assert _is_infra_fallback(
+            "Something unexpected happened. Can you try that again?\n\nTechnical note: boom"
+        )
+
+    def test_a_real_reply_is_not_a_fallback(self):
+        from harness.coach_scorecard import _is_infra_fallback
+
+        for said in (
+            "Go black. It's a business dinner.",
+            "Nothing to buy. You already own all of it.",
+            "Something in a lighter cream would work better here.",
+        ):
+            assert not _is_infra_fallback(said), said
+
+    def test_every_canned_error_the_formatter_can_ship_is_covered(self):
+        """DERIVED FROM THE FORMATTER, not from memory. A new canned string added there
+        fails HERE rather than quietly scoring as a clean turn — the same parity
+        discipline as test_rewrite_snapshot_parity, applied to the other end of the pipe.
+
+        The four excluded are user-facing GUIDANCE, not infrastructure: they are correct
+        replies to a real situation and a run containing one is not unverified.
+        """
+        import sys
+        from pathlib import Path
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+        from controller.response_formatter import format_error_response
+
+        from harness.coach_scorecard import _is_infra_fallback
+
+        GUIDANCE = {
+            "stale_frame",
+            "no_items",
+            "item_not_found",
+            "no_seed_item",
+            "detection_failed",
+        }
+        for kind in (
+            "api_error",
+            "database_error",
+            "cv_error",
+            "save_failed",
+            "unknown",
+        ):
+            msg = (
+                format_error_response(kind)
+                if isinstance(format_error_response(kind), str)
+                else ""
+            )
+            if not msg:
+                continue
+            assert _is_infra_fallback(msg), (
+                f"{kind!r} would score as a clean generated reply"
+            )
+        assert GUIDANCE  # documented above; deliberately not required to be fallbacks

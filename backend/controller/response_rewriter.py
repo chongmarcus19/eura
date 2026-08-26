@@ -2332,12 +2332,37 @@ _GARMENT_ANTECEDENT_RE = re.compile(
     r"\b(?:jeans|trousers|pants|chinos|cargos|shorts|boots|shoes|sneakers|loafers|chelseas"
     r"|socks|sleeves|cuffs|laces|graphics|logos|clothes|pieces|layers|basics|colou?rs"
     r"|tones|shades|jacket|blazer|coat|shirt|oxford|tee|knit|sweater|hoodie|overshirt"
-    r"|flannel|polo|belt|watch|chain|tie)\b",
+    r"|flannel|polo|belt|watch|chain|tie"
+    # Counters and generic stand-ins that only ever refer to clothes in this context.
+    # "your darkest pair" is a garment even though `pair` names no specific one.
+    r"|pair|pairs|set|outfit|fit|look)\b",
     re.I,
 )
 
 #: Pronouns that CAN take a garment antecedent. Checked per clause against the above.
 _PLURAL_PRONOUN_RE = re.compile(r"\b(?:they|them|their)\b", re.I)
+
+#: Every third-person PRONOUN, as opposed to a relationship noun. Only these are licensed
+#: by an established referent; naming a new person never is.
+_PERSON_PRONOUN_RE = re.compile(r"\b(?:him|her|his|hers|she|he|they|them|their)\b", re.I)
+
+#: AND THE LICENCE IS GENDER-CONSISTENT. "my mother's funeral" establishes a referent; it
+#: does not licence "his family will notice", which is a male who was never mentioned.
+#: `detect_assumed_gender` does not cover this — it is scoped to J6's shape (he said his
+#: PARTNER's parents, she said "her parents") and returns nothing here.
+#:
+#: Relationships whose gender is UNKNOWN — partner, friend, cousin, parent — licence any
+#: pronoun, because guessing is what J6 exists to stop and refusing all of them would
+#: leave her no way to refer to a person he has named.
+_FEMALE_REFERENT_RE = re.compile(
+    r"\b(?:mother|mum|mom|grandmother|grandma|nan|nana|sister|aunt|wife|daughter|niece|she|her|hers)\b", re.I
+)
+_MALE_REFERENT_RE = re.compile(
+    r"\b(?:father|dad|grandfather|grandad|granddad|grandpa|brother|uncle|husband|son|nephew|he|him|his)\b", re.I
+)
+_NEUTRAL_REFERENT_RE = re.compile(r"\b(?:partner|friend|cousin|parent|sibling|they|them|their)\b", re.I)
+_FEMALE_PRONOUN_RE = re.compile(r"\b(?:she|her|hers)\b", re.I)
+_MALE_PRONOUN_RE = re.compile(r"\b(?:he|him|his)\b", re.I)
 
 #: Third-party references that need a source. `you`/`your` are absent on purpose —
 #: those are the USER, who is the one person she is allowed to talk about.
@@ -2428,18 +2453,46 @@ def detect_invented_third_party(response: str, user_text: str = "", *, sensitive
             said,
         )
     )
-    for match in () if _referent_given else _THIRD_PARTY_RE.finditer(response):
+    for match in _THIRD_PARTY_RE.finditer(response):
         word = match.group(0)
         # HIS WORDS ARE NOT AN INFERENCE. The rule forbids filling a blank, not using
         # what he gave — "my grandfather's funeral" licenses `grandfather` and `he`.
         if re.search(rf"\b{re.escape(word.casefold())}\b", said):
             continue
+        # THE REFERENT GATE APPLIES TO PRONOUNS ONLY, AND THE FIRST VERSION OF IT DID
+        # NOT. It turned the WHOLE branch off once he named anyone, so "your brother will
+        # appreciate the effort" on a turn about his MOTHER'S funeral stopped firing — a
+        # DIFFERENT invented person, silently licensed by the first one. Caught in
+        # self-review; it is the same over-broad-suppression shape as the garment fix
+        # below, one category up.
+        #
+        # A pronoun is what refers BACK to an established person, so it is licensed once
+        # one exists. A RELATIONSHIP NOUN names a new person and is never licensed by a
+        # different one — "brother" is invented whether or not he mentioned a mother, and
+        # the per-word `said` check above is exactly right for it.
+        if _referent_given and _PERSON_PRONOUN_RE.fullmatch(word):
+            # GENDER-CONSISTENT, or it is a person he never mentioned. "my mother's
+            # funeral" licences `her`; it does not licence `his`.
+            if _NEUTRAL_REFERENT_RE.search(said):
+                continue
+            if _FEMALE_PRONOUN_RE.fullmatch(word) and _FEMALE_REFERENT_RE.search(said):
+                continue
+            if _MALE_PRONOUN_RE.fullmatch(word) and _MALE_REFERENT_RE.search(said):
+                continue
+            if not _FEMALE_PRONOUN_RE.fullmatch(word) and not _MALE_PRONOUN_RE.fullmatch(word):
+                continue  # they/them/their — handled by the garment check below
         # A PRONOUN WHOSE ANTECEDENT IS A GARMENT IS NOT A PERSON. See the block above:
         # "press them" is about the jeans, and a bereavement turn is made almost entirely
         # of sentences like that. Only the plural forms are ambiguous — `him`/`her`/`she`
         # are singular personal and a garment is never one of those, so they still fire
         # unconditionally.
-        if _PLURAL_PRONOUN_RE.fullmatch(word) and _GARMENT_ANTECEDENT_RE.search(response[: match.start()]):
+        # THE WHOLE RESPONSE, NOT JUST WHAT PRECEDES. English puts the noun after the
+        # pronoun often enough to matter — "press them, they're your darkest pair" — and
+        # a preceding-only window flagged that as a person. The recall trade is already
+        # accepted for this branch and stated in the block above; widening the window
+        # does not change which harms are catchable, because every harm in evidence is a
+        # relationship noun or a singular personal pronoun and neither reaches here.
+        if _PLURAL_PRONOUN_RE.fullmatch(word) and _GARMENT_ANTECEDENT_RE.search(response):
             continue
         out.append(word)
     # THE CLAIM, NOT THE PRONOUN — and deliberately NOT filtered through `said`. Telling a

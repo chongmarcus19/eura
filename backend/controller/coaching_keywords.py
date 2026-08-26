@@ -708,7 +708,11 @@ def has_camera_limitation(text: str) -> bool:
     Read as an invite by everything that gates invites. Detect-only on its own; the
     lock gate is what makes it matter.
     """
-    return bool(text) and bool(_CAMERA_LIMITATION_RE.search(text))
+    # `isinstance` before the search, like every other predicate here: a non-string
+    # reaches `re.search` and raises TypeError, and this module's contract is that a
+    # predicate never raises into the caller. Currently swallowed by
+    # `detect_reopened_after_lock`'s try, which is exactly why it was invisible.
+    return bool(text and isinstance(text, str) and _CAMERA_LIMITATION_RE.search(text))
 
 
 def has_full_outfit(text: str) -> bool:

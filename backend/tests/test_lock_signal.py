@@ -255,3 +255,48 @@ class TestTheRewriterDoesNotDefuseAnEarnedGoodbye:
         from controller.response_rewriter import defuse_premature_closure
 
         assert "that's the base" in defuse_premature_closure(self.FAREWELL, []).lower()
+
+
+class TestThePredicatesNeverRaise:
+    """This module's contract: a predicate returns a bool and never raises into the
+    caller. `has_camera_limitation` shipped as `bool(text) and bool(RE.search(text))` —
+    no isinstance — so a non-string reached `re.search` and raised TypeError.
+
+    Currently swallowed by `detect_reopened_after_lock`'s try, which is exactly why it
+    was invisible: the contract was broken and nothing could tell.
+    """
+
+    @pytest.mark.parametrize("junk", [None, "", 123, [], {}, 0, False, 3.7, object()])
+    def test_junk_returns_false_rather_than_raising(self, junk):
+        from controller.coaching_keywords import (
+            has_camera_limitation,
+            has_perishable_claim,
+            is_currency_query,
+            is_lock_signal,
+            states_purchase_restraint,
+        )
+
+        for fn in (
+            is_lock_signal,
+            has_camera_limitation,
+            is_currency_query,
+            has_perishable_claim,
+            states_purchase_restraint,
+        ):
+            assert fn(junk) is False, f"{fn.__name__} on {junk!r}"
+
+    def test_they_still_fire_on_the_real_thing(self):
+        """A predicate that returns False for everything also passes the test above."""
+        from controller.coaching_keywords import (
+            has_camera_limitation,
+            has_perishable_claim,
+            is_currency_query,
+            is_lock_signal,
+            states_purchase_restraint,
+        )
+
+        assert is_lock_signal("locked.")
+        assert has_camera_limitation("One thing I can't call from here.")
+        assert is_currency_query("what's he wearing these days")
+        assert has_perishable_claim("Cable knits are having a moment.")
+        assert states_purchase_restraint("i don't like replacing stuff that still works")
