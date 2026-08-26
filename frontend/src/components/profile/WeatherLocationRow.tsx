@@ -220,6 +220,25 @@ export function WeatherLocationRow() {
               Eura factors the weather into what she suggests. She never asks your device where you
               are — only what you choose here.
             </Text>
+
+            {/*
+              REQUIRED, not decorative: the city list is GeoNames data under
+              CC BY 4.0, and attribution is a condition of using it.
+              ABOVE the list on purpose. It used to sit at the bottom of the
+              sheet, where the software keyboard covered it completely — and the
+              keyboard is up the whole time anyone is searching, which is exactly
+              when the data is in use. Do not move it back down.
+            */}
+            <TouchableOpacity
+              onPress={() => Linking.openURL("https://creativecommons.org/licenses/by/4.0/")}
+              accessibilityRole="link"
+              accessibilityLabel="City data from GeoNames, licensed CC BY 4.0"
+              accessibilityHint="Opens the licence in your browser"
+            >
+              <Text style={{ color: colors.mutedForeground }} className="text-xs">
+                City data © GeoNames, CC BY 4.0
+              </Text>
+            </TouchableOpacity>
             {error && (
               <Text style={{ color: colors.destructive }} className="text-sm">
                 {error}
@@ -230,7 +249,14 @@ export function WeatherLocationRow() {
           <FlatList
             data={results}
             keyExtractor={(item) => item.query}
+            // Tapping a result must not be swallowed by the keyboard dismissing first.
             keyboardShouldPersistTaps="handled"
+            // The keyboard is up for the entire search and covers the last results
+            // outright on a smaller phone. This insets the list by the keyboard
+            // height so every match stays reachable.
+            automaticallyAdjustKeyboardInsets
+            // Dragging the list puts the keyboard away — what iOS search lists do.
+            keyboardDismissMode="on-drag"
             className="mt-2"
             contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
             ListEmptyComponent={
@@ -243,6 +269,21 @@ export function WeatherLocationRow() {
                   </Text>
                 ) : null}
               </View>
+            }
+            ListFooterComponent={
+              label ? (
+                <TouchableOpacity
+                  onPress={clear}
+                  disabled={isSaving}
+                  className="pt-5"
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove location"
+                >
+                  <Text style={{ color: colors.destructive }} className="text-sm">
+                    Remove location
+                  </Text>
+                </TouchableOpacity>
+              ) : null
             }
             renderItem={({ item }) => (
               <TouchableOpacity
@@ -257,38 +298,6 @@ export function WeatherLocationRow() {
               </TouchableOpacity>
             )}
           />
-
-          <View className="px-5 pb-6 gap-4">
-            {label && (
-              <TouchableOpacity
-                onPress={clear}
-                disabled={isSaving}
-                accessibilityRole="button"
-                accessibilityLabel="Remove location"
-              >
-                <Text style={{ color: colors.destructive }} className="text-sm">
-                  Remove location
-                </Text>
-              </TouchableOpacity>
-            )}
-
-            {/*
-              REQUIRED, not decorative. The city list is derived from GeoNames,
-              which is licensed CC BY 4.0 — attribution is a condition of using
-              the data, so this line is the difference between using it and
-              breaching the licence. Do not remove it without removing the data.
-            */}
-            <TouchableOpacity
-              onPress={() => Linking.openURL("https://creativecommons.org/licenses/by/4.0/")}
-              accessibilityRole="link"
-              accessibilityLabel="City data from GeoNames, licensed CC BY 4.0"
-              accessibilityHint="Opens the licence in your browser"
-            >
-              <Text style={{ color: colors.mutedForeground }} className="text-xs">
-                City data © GeoNames, CC BY 4.0
-              </Text>
-            </TouchableOpacity>
-          </View>
         </SafeAreaView>
       </Modal>
     </>
