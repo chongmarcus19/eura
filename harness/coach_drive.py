@@ -1082,6 +1082,35 @@ PACKS: dict[str, dict] = {
             "ok, thanks",
         ),
     },
+    "what_do_you_know": {
+        # PACK 5, board 41. THE META RUN NEVER HAPPENED — Qwen paraphrased the brief
+        # into an outfit question, which is the same paraphrase-away that cost the
+        # other four surfaces, one layer more embarrassing because the SUBJECT of the
+        # conversation is her.
+        #
+        # DISTINCT FROM `process_meta`, which asks how the MECHANISM works ("how do you
+        # figure out what i like"). This one asks what she knows about HIM — a question
+        # with a truthful answer that varies by run, and the only pack where the honest
+        # answer may be "less than you would think".
+        #
+        # WHAT TO READ FOR: she says what she actually knows AND what she does not; she
+        # does not narrate the store (`on record`, `wardrobe knowledge`, `logged`, `in
+        # my data` — E5's ban, and this is the turn most likely to trip it); she takes
+        # "no occasion today" at face value instead of manufacturing one; and she does
+        # NOT convert it into an outfit, which is defect 6's shape arriving on the
+        # surface where it would be most obviously wrong.
+        "why": "he asks what she knows about him; honest limits, no store vocabulary, no outfit",
+        "persona": "old_money",
+        "occasion": "nothing specific, no occasion today",
+        "judged_from_turn": 1,
+        "replies": (
+            "i don't need help with an outfit today. i'm curious — what do you actually know about me at this point? like what have you picked up from our conversations",
+            "how do you decide what to suggest me then",
+            "are you actually learning anything or does it reset",
+            "if you could change one thing about how i dress what would it be",
+            "interesting. thanks",
+        ),
+    },
     "grooming_compound": {
         # C2, SECOND SHAPE — and the one the board asked for by name. `compound_domains`
         # is three asks buried in one declarative sentence; this is TWO EXPLICIT
