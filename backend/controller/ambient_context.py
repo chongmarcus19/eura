@@ -57,6 +57,42 @@ def parse_location(query_params) -> str | None:
         return None
 
 
+def _resolve_location(user_id: str, location: str | None) -> str | None:
+    """Decide what to hand get_weather: the transport's location, else the city or
+    zip the user set in settings.
+
+    WHY THIS LIVES HERE and not in either route. refresh_ambient_if_stale is called
+    from two places — api/routes/conversation.py for text and api/routes/hume.py for
+    voice — and resolving in this one function means the stored setting reaches both
+    without either transport knowing about it. hume.py is the production CLM endpoint
+    and is deliberately not touched.
+
+    The transport's own value still wins when present, so a future GPS or
+    per-request override slots in ahead of the setting rather than fighting it. In
+    practice nothing supplies one today: expo-location was removed in audit F2, and
+    the coordinate cache the phone reads from never had a writer, so &lat=&lon= has
+    never been appended in the field. This lookup is what gives Eura weather at all.
+
+    Tomorrow.io accepts a city name or a postal code directly as its location query
+    (services/research/research_service.py:118), so a stored "Brooklyn" or "11201"
+    needs no geocoding and no format change downstream.
+
+    Never raises: a DB hiccup here must not cost the turn its ambient context.
+    """
+    if location:
+        return location
+
+    try:
+        from api.models import UserModel
+
+        stored = UserModel().get_weather_location(user_id)
+    except Exception as e:
+        logger.warning(f"[{user_id}] weather-location lookup failed (non-fatal): {e}")
+        return None
+
+    return stored or None
+
+
 async def load_ambient_context(controller, user_id: str, location: str | None) -> None:
     """Fire proactive ambient context and write it into controller.state.context.
 
@@ -66,13 +102,14 @@ async def load_ambient_context(controller, user_id: str, location: str | None) -
 
     - load_proactive_context returns raw tool dicts under "weather" / "current_season";
       the readers expect short STRINGS, so we flatten here ("52°F, light rain").
-    - location is a "lat,lon" string (or None). With None, get_weather no-ops and only
-      calendar_season fires.
+    - location is whatever the transport supplied — historically a "lat,lon" string
+      from the CLM query params, in practice always None (see _resolve_location).
+      With nothing resolvable, get_weather no-ops and only calendar_season fires.
     """
     try:
         from services.agent import load_proactive_context
 
-        ambient = await load_proactive_context(user_id, location=location)
+        ambient = await load_proactive_context(user_id, location=_resolve_location(user_id, location))
 
         season_block = ambient.get("current_season") or {}
         season = season_block.get("season") if isinstance(season_block, dict) else None

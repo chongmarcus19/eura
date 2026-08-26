@@ -292,6 +292,33 @@ class UserModel:
                 return self._row_to_user_dict(row)
             return None
 
+    def get_weather_location(self, user_id: str) -> str | None:
+        """The user's stated city or zip, or None if they have not set one.
+
+        Read on every ambient-context resolve, so it stays a single indexed-PK
+        lookup rather than anything cleverer.
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT weather_location FROM users WHERE user_id = %s", (user_id,))
+            row = cursor.fetchone()
+            return row["weather_location"] if row else None
+
+    def set_weather_location(self, user_id: str, location: str | None) -> bool:
+        """Store (or clear) the user's weather location. Returns False if no such user.
+
+        None clears it — that is how the settings field's "remove" works, and it
+        puts Eura back to season-only coaching rather than stale weather.
+        """
+        cleaned = location.strip() if isinstance(location, str) else None
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE users SET weather_location = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s",
+                (cleaned or None, user_id),
+            )
+            return cursor.rowcount > 0
+
     def set_apple_refresh_token(self, user_id: str, refresh_token: str) -> None:
         """Store the Apple refresh token so deletion can revoke it (audit F5)."""
         with self.db.get_connection() as conn:

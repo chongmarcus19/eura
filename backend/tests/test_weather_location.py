@@ -1,0 +1,191 @@
+"""User-set weather location — the replacement for GPS (audit F2 follow-through).
+
+expo-location was removed because it injected two boilerplate "Always" purpose
+strings into the Info.plist for a permission the app never actually requested.
+It was also never wired: the coordinate cache the voice and chat paths read from
+had no writer, so parse_location has always returned None in the field and Eura
+has never had real weather.
+
+A typed city or zip replaces it. Tomorrow.io accepts either directly as its
+location query (research_service.py:118), so nothing downstream changes — the
+only question is where the string comes from, which is what these tests pin.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from api.routes import profile as profile_routes
+from controller import ambient_context as ac
+
+# --- the endpoints ----------------------------------------------------------
+
+
+@pytest.fixture
+def client(monkeypatch):
+    app = FastAPI()
+    app.include_router(profile_routes.router)
+
+    users = MagicMock()
+    users.get_weather_location.return_value = None
+    users.set_weather_location.return_value = True
+    monkeypatch.setattr(profile_routes, "user_model", users)
+    monkeypatch.setattr(profile_routes, "rate_limiter", MagicMock(is_rate_limited=lambda *a, **k: (False, 30, 0)))
+
+    from api.auth import get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "u-1", "email": "a@b.com"}
+    return TestClient(app), users
+
+
+def test_get_returns_null_when_unset(client):
+    c, _ = client
+
+    r = c.get("/profile/weather-location")
+
+    assert r.status_code == 200
+    assert r.json()["data"] == {"location": None}
+
+
+def test_get_returns_the_stored_value(client):
+    c, users = client
+    users.get_weather_location.return_value = "Brooklyn"
+
+    assert c.get("/profile/weather-location").json()["data"] == {"location": "Brooklyn"}
+
+
+def test_put_stores_a_city(client):
+    c, users = client
+
+    r = c.put("/profile/weather-location", json={"location": "Brooklyn"})
+
+    assert r.status_code == 200
+    assert r.json()["data"] == {"location": "Brooklyn"}
+    users.set_weather_location.assert_called_once_with("u-1", "Brooklyn")
+
+
+def test_put_accepts_a_zip(client):
+    c, users = client
+
+    assert c.put("/profile/weather-location", json={"location": "11201"}).status_code == 200
+    users.set_weather_location.assert_called_once_with("u-1", "11201")
+
+
+def test_whitespace_is_trimmed(client):
+    c, users = client
+
+    c.put("/profile/weather-location", json={"location": "  Brooklyn  "})
+
+    users.set_weather_location.assert_called_once_with("u-1", "Brooklyn")
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_empty_values_clear_the_setting(client, value):
+    """How "remove it" works from the settings field. Clearing puts Eura back to
+    season-only coaching rather than leaving stale weather behind."""
+    c, users = client
+
+    r = c.put("/profile/weather-location", json={"location": value})
+
+    assert r.json()["data"] == {"location": None}
+    users.set_weather_location.assert_called_once_with("u-1", None)
+
+
+def test_an_absurdly_long_value_is_rejected(client):
+    c, users = client
+
+    r = c.put("/profile/weather-location", json={"location": "x" * 121})
+
+    assert r.status_code == 400
+    assert r.headers["X-Error-Code"] == "WEATHER_LOCATION_TOO_LONG"
+    users.set_weather_location.assert_not_called()
+
+
+def test_a_missing_user_is_a_404(client):
+    c, users = client
+    users.set_weather_location.return_value = False
+
+    assert c.put("/profile/weather-location", json={"location": "Brooklyn"}).status_code == 404
+
+
+# --- resolution into ambient context ----------------------------------------
+
+
+def _stub_user_model(monkeypatch, stored):
+    import api.models as models
+
+    m = MagicMock()
+    m.get_weather_location.return_value = stored
+    monkeypatch.setattr(models, "UserModel", lambda *a, **k: m)
+    return m
+
+
+def test_the_stored_setting_is_used_when_the_transport_has_none(monkeypatch):
+    """The case that matters: nothing supplies lat/lon in the field, so this
+    lookup is what gives Eura weather at all."""
+    _stub_user_model(monkeypatch, "Brooklyn")
+
+    assert ac._resolve_location("u-1", None) == "Brooklyn"
+
+
+def test_the_transport_value_still_wins(monkeypatch):
+    """Leaves room for a future GPS or per-request override to slot in ahead of
+    the setting rather than fight it."""
+    m = _stub_user_model(monkeypatch, "Brooklyn")
+
+    assert ac._resolve_location("u-1", "40.7,-74.0") == "40.7,-74.0"
+    m.get_weather_location.assert_not_called()
+
+
+def test_no_setting_and_no_transport_resolves_to_none(monkeypatch):
+    """get_weather no-ops on None; calendar_season still fires."""
+    _stub_user_model(monkeypatch, None)
+
+    assert ac._resolve_location("u-1", None) is None
+
+
+def test_a_blank_stored_value_is_treated_as_unset(monkeypatch):
+    _stub_user_model(monkeypatch, "")
+
+    assert ac._resolve_location("u-1", None) is None
+
+
+def test_a_database_failure_never_costs_the_turn_its_context(monkeypatch):
+    import api.models as models
+
+    def _boom(*a, **k):
+        raise RuntimeError("pool exhausted")
+
+    monkeypatch.setattr(models, "UserModel", _boom)
+
+    assert ac._resolve_location("u-1", None) is None
+
+
+def test_load_ambient_context_passes_the_resolved_location(monkeypatch):
+    """End to end through the function both transports call: a stored city
+    reaches get_weather even though neither route knows about the setting."""
+    _stub_user_model(monkeypatch, "Brooklyn")
+    seen = {}
+
+    async def _load(user_id, location=None):
+        seen["location"] = location
+        return {}
+
+    import services.agent as agent
+
+    monkeypatch.setattr(agent, "load_proactive_context", _load)
+
+    ctrl = MagicMock()
+    ctrl.state.context = {}
+    asyncio.run(ac.load_ambient_context(ctrl, "u-1", None))
+
+    assert seen["location"] == "Brooklyn"

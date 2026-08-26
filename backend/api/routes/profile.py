@@ -24,6 +24,19 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/profile", tags=["Styling Profile"])
 
+
+class UpdateWeatherLocationRequest(BaseModel):
+    """The city or zip Eura should use for weather.
+
+    Free text, deliberately. We do not geocode or validate — Tomorrow.io accepts
+    a city name or a postal code directly, and rejecting an unrecognised string
+    would be a worse experience than letting the weather quietly not resolve.
+    Empty or null clears the setting.
+    """
+
+    location: str | None = None
+
+
 # Initialize model
 user_model = UserModel()
 
@@ -127,3 +140,84 @@ async def update_color_palette(
     except Exception as e:
         logger.error(f"Error updating color palette: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update color palette")
+
+
+# --- weather location -------------------------------------------------------
+#
+# Replaces GPS. expo-location was removed in audit F2 (two boilerplate "Always"
+# purpose strings for a permission the app never requested), and the coordinate
+# cache it was meant to fill never had a writer — so this is the first time Eura
+# can actually resolve weather.
+#
+# The stored value is read by controller/ambient_context.py on every ambient
+# resolve, which is what makes it reach BOTH transports (the voice CLM and the
+# text conversation route) without either of them having to pass it.
+
+
+@router.get("/weather-location", response_model=ApiResponse)
+async def get_weather_location(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
+    """Return the user's stored city or zip, or null if unset."""
+    try:
+        location = user_model.get_weather_location(current_user["user_id"])
+        return {
+            "success": True,
+            "data": {"location": location},
+            "error": None,
+        }
+    except Exception as e:
+        logger.error(f"Error getting weather location: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to retrieve weather location"
+        )
+
+
+@router.put("/weather-location", response_model=ApiResponse)
+async def update_weather_location(
+    request: UpdateWeatherLocationRequest, current_user: dict = Depends(get_current_user)
+) -> dict[str, Any]:
+    """Set or clear the user's weather location.
+
+    Persists until they edit it — there is no expiry here, unlike the 30-day
+    staleness the old GPS cache carried. A typed city does not go stale.
+    """
+    user_id = current_user["user_id"]
+
+    is_limited, _remaining, reset_time = rate_limiter.is_rate_limited(
+        f"profile_update:{user_id}", limit=30, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many profile update requests",
+            headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset_time)},
+        )
+
+    # Length is capped rather than validated: no city or postal code is 120
+    # characters, and the cap is about not storing an essay, not about deciding
+    # whether the place exists.
+    location = (request.location or "").strip()
+    if len(location) > 120:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Location is too long",
+            headers={"X-Error-Code": "WEATHER_LOCATION_TOO_LONG"},
+        )
+
+    try:
+        updated = user_model.set_weather_location(user_id, location or None)
+        if not updated:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+        logger.info(f"Weather location {'set' if location else 'cleared'} for user {user_id}")
+        return {
+            "success": True,
+            "data": {"location": location or None},
+            "error": None,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating weather location: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update weather location"
+        )
