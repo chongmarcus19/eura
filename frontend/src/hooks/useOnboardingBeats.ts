@@ -112,11 +112,6 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     // settle. Await that chain before asking Mart for the first drop.
     if (lanePersistenceRef.current) await lanePersistenceRef.current;
     void prefetchFeed();
-    // Fire-and-forget, not awaited: the entrance cue should play UNDER the
-    // overlay's exit fade (board first-session-coaching #3), not gate it —
-    // awaiting here would hold the overlay up an extra ~0.7s before the live
-    // screen is even allowed to start appearing.
-    void playOrDwell(EURA_AUDIO.onboarding.entrance());
     // The mic has been suppressed since Beat 5; Beat 6 is where she starts listening.
     setMicPaused(false);
     try {
@@ -140,7 +135,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
       setBeat(6);
       setCompleted(true);
     }
-  }, [setMicPaused, playOrDwell]);
+  }, [setMicPaused]);
 
   // EuraArrival calls this at the exact moment its visual clock starts. Starting
   // on component mount ran the sound up to ~200ms ahead while the component was
@@ -220,6 +215,11 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     // Reversed, there is a live window where it hears Eura's own clips.
     setMicPaused(true);
     (async () => {
+      // Fully release expo-audio before Hume opens the native PCM input/output
+      // session. Keeping the short entrance cue alive during this handoff caused
+      // AVPlayer to stall on physical iPhones and could leave Hume with a silent
+      // output route even though its socket connected successfully.
+      await stop();
       try {
         await connectVoice();
       } catch (err) {
@@ -230,7 +230,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
       if (cancelledRef.current) return;
       await finish();
     })();
-  }, [active, isDone, beat, setMicPaused, connectVoice, finish]);
+  }, [active, isDone, beat, setMicPaused, stop, connectVoice, finish]);
 
   useEffect(() => {
     return () => {

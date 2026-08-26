@@ -55,9 +55,8 @@ interface Message {
  * in the transcript as the user's line — which is honest, since they did just show her something.
  */
 const SHOW_EURA_PROMPT = "Here — take a look at this.";
-// Exact-match private turn intercepted by the CLM before the controller. Hume
-// voices the signed-off Q1 through the same native path as every live response.
-const FIRST_SESSION_OPENER_MARKER = "[[eura:first-session-opener]]";
+const FIRST_SESSION_OPENER =
+  "Let's get to know your style a little better. What do you usually throw on most days?";
 
 export function LiveScreen() {
   const { colors, colorScheme } = useTheme();
@@ -125,6 +124,7 @@ export function LiveScreen() {
     connect: connectVoice,
     disconnect: disconnectVoice,
     sendUserInput,
+    sendAssistantInput,
     chatId,
   } = useHumeEVI();
 
@@ -449,16 +449,26 @@ export function LiveScreen() {
       !firstSessionStageActive ||
       connectionStatus !== "connected" ||
       !chatId ||
+      agentState !== "listening" ||
       firstSessionOpenerSentRef.current
     ) {
       return;
     }
 
     firstSessionOpenerSentRef.current = true;
-    if (!sendUserInput(FIRST_SESSION_OPENER_MARKER)) {
+    if (!sendAssistantInput(FIRST_SESSION_OPENER)) {
       firstSessionOpenerSentRef.current = false;
+    } else {
+      console.log("[onboarding] first_session_opener_sent=true");
     }
-  }, [areBeatsActive, firstSessionStageActive, connectionStatus, chatId, sendUserInput]);
+  }, [
+    areBeatsActive,
+    firstSessionStageActive,
+    connectionStatus,
+    chatId,
+    agentState,
+    sendAssistantInput,
+  ]);
 
   // Eura goes blind whenever the user leaves the Live screen, switches to text, or drops the voice
   // session — the camera must never outlive the invocation that opened it.

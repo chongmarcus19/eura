@@ -91,6 +91,12 @@ interface UseHumeEVIReturn {
    */
   sendUserInput: (text: string) => boolean;
 
+  /**
+   * Speak exact assistant copy through Hume's live TTS path without starting a CLM turn.
+   * Returns false when the socket isn't open.
+   */
+  sendAssistantInput: (text: string) => boolean;
+
   // Emotion data from user's voice (bonus feature from Hume)
   userEmotions: Record<string, number> | null;
 
@@ -587,6 +593,13 @@ export function useHumeEVI(): UseHumeEVIReturn {
     return true;
   }, []);
 
+  const sendAssistantInput = useCallback((text: string): boolean => {
+    const ws = wsRef.current;
+    if (ws?.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify({ type: "assistant_input", text }));
+    return true;
+  }, []);
+
   const toggleAudio = useCallback(() => {
     const newState = !isAudioEnabled;
     setIsAudioEnabled(newState);
@@ -711,6 +724,7 @@ export function useHumeEVI(): UseHumeEVIReturn {
     connect,
     disconnect,
     sendUserInput,
+    sendAssistantInput,
     userEmotions,
     chatId,
     chatGroupId,
