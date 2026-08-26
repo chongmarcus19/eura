@@ -55,6 +55,9 @@ interface Message {
  * in the transcript as the user's line — which is honest, since they did just show her something.
  */
 const SHOW_EURA_PROMPT = "Here — take a look at this.";
+// Exact-match private turn intercepted by the CLM before the controller. Hume
+// voices the signed-off Q1 through the same native path as every live response.
+const FIRST_SESSION_OPENER_MARKER = "[[eura:first-session-opener]]";
 
 export function LiveScreen() {
   const { colors, colorScheme } = useTheme();
@@ -145,6 +148,7 @@ export function LiveScreen() {
   const [firstSessionStageActive, setFirstSessionStageActive] = useState(
     !!liveParams.onboardingBeats,
   );
+  const firstSessionOpenerSentRef = useRef(false);
   useEffect(() => {
     (async () => {
       try {
@@ -429,13 +433,32 @@ export function LiveScreen() {
     setMicPaused(!isEuraOnScreen || areBeatsActive);
   }, [isEuraOnScreen, areBeatsActive, setMicPaused]);
 
-  // The beats own the speaker for exactly as long as their overlay is up. Hume
-  // fires its greeting the moment the socket opens at Beat 5, so without this the
-  // backend greeting talks over session_opener.mp3. Releasing it flushes anything
-  // Hume queued meanwhile, so the greeting cannot surface late on top of Beat 6.
+  // The beats own the speaker for exactly as long as their overlay is up. Hume's
+  // automatic greeting stays suppressed; once this releases, the private opener
+  // turn below delivers Q1 through Hume's reliable native live-audio path.
   useEffect(() => {
     setAudioOutputSuppressed(areBeatsActive);
   }, [areBeatsActive, setAudioOutputSuppressed]);
+
+  useEffect(() => {
+    if (areBeatsActive) {
+      firstSessionOpenerSentRef.current = false;
+      return;
+    }
+    if (
+      !firstSessionStageActive ||
+      connectionStatus !== "connected" ||
+      !chatId ||
+      firstSessionOpenerSentRef.current
+    ) {
+      return;
+    }
+
+    firstSessionOpenerSentRef.current = true;
+    if (!sendUserInput(FIRST_SESSION_OPENER_MARKER)) {
+      firstSessionOpenerSentRef.current = false;
+    }
+  }, [areBeatsActive, firstSessionStageActive, connectionStatus, chatId, sendUserInput]);
 
   // Eura goes blind whenever the user leaves the Live screen, switches to text, or drops the voice
   // session — the camera must never outlive the invocation that opened it.

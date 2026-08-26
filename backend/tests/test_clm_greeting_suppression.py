@@ -87,6 +87,24 @@ async def test_without_the_hint_the_greeting_is_also_silent():
     assert _spoken(raw) == ""
 
 
+@pytest.mark.asyncio
+async def test_first_session_opener_marker_voices_exact_copy_without_controller(monkeypatch):
+    monkeypatch.setattr(
+        hume,
+        "_get_or_create_controller",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("opener must bypass controller")),
+    )
+
+    raw = await _drain(
+        hume.generate_live_response(
+            [{"role": "user", "content": hume._FIRST_SESSION_OPENER_MARKER}],
+            "sess-first-opener",
+        )
+    )
+
+    assert _spoken(raw) == hume._FIRST_SESSION_OPENER_TEXT
+
+
 @pytest.mark.parametrize(
     "content",
     [

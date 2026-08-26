@@ -192,13 +192,12 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     })();
   }, [active, isDone, beat, playOrDwell]);
 
-  // --- Beat 5: play the session opener, then connect Hume. ---
+  // --- Beat 5: connect Hume for the first live opener. ---
   //
   // No personalized readback anymore (board first-session-coaching #6: none of
   // the seven lines landed, and the call was to cut the beat rather than find
   // replacement copy). This still exists as a state — the orb still needs a
-  // moment on screen while Hume connects and she asks Q1 — it just says one
-  // less thing than it used to.
+  // moment on screen while Hume connects and she asks Q1.
   //
   // The connect happens HERE and not on entering Beat 4, which is where the
   // design spec suggested it (it allows "Beat 4 or 5"). Beat 4 is Pinterest, and
@@ -207,11 +206,10 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   // connecting at Beat 4 would tear itself down for every user who actually
   // connects, which is precisely the group we most want to keep.
   //
-  // On a physical iPhone, starting Hume first lets its AudioHub take over the
-  // shared AVAudioSession while expo-audio is playing session_opener.mp3. The
-  // Simulator does not reproduce that contention, but the phone loses the
-  // opener. Let the bundled line finish before Hume takes the session. The
-  // first-session stage remains visible during the short connection handshake.
+  // The final opener used to be another bundled clip. Unlike the short beats,
+  // it repeatedly stalled AVPlayer on physical iPhones. LiveScreen now injects
+  // a private opener marker after this overlay releases the speaker, so Hume's
+  // native live-audio path voices the exact line instead.
   useEffect(() => {
     if (!active || isDone || beat !== 5 || enteredRef.current.has(5)) return;
     enteredRef.current.add(5);
@@ -222,8 +220,6 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     // Reversed, there is a live window where it hears Eura's own clips.
     setMicPaused(true);
     (async () => {
-      await playOrDwell(EURA_AUDIO.onboarding.sessionOpener(), ONBOARDING_TIMELINES.sessionOpener);
-      if (cancelledRef.current) return;
       try {
         await connectVoice();
       } catch (err) {
@@ -234,7 +230,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
       if (cancelledRef.current) return;
       await finish();
     })();
-  }, [active, isDone, beat, setMicPaused, connectVoice, playOrDwell, finish]);
+  }, [active, isDone, beat, setMicPaused, connectVoice, finish]);
 
   useEffect(() => {
     return () => {

@@ -658,6 +658,15 @@ _HUME_GREETING_PATTERNS = (
     "say hello to the user",
 )
 
+# Private client turn used after the prerecorded onboarding beats hand off to
+# the first live Hume session. Keeping the exact copy here makes Hume synthesize
+# it through the same reliable native voice path as every later response, while
+# bypassing the controller so it cannot reinterpret or rephrase Q1.
+_FIRST_SESSION_OPENER_MARKER = "[[eura:first-session-opener]]"
+_FIRST_SESSION_OPENER_TEXT = (
+    "Let's get to know your style a little better. What do you usually throw on most days?"
+)
+
 
 def _client_owns_opener(query_params) -> bool:
     """Is the phone already speaking an opener of its own on this connect?
@@ -836,6 +845,24 @@ async def generate_live_response(
 
     # Strip Hume emotion annotations before any processing
     user_text = _strip_hume_emotions(user_text)
+
+    # The iOS bundled player is reliable for the short onboarding beats but
+    # repeatedly stalls on the final opener on physical devices. Deliver that
+    # one line through Hume's live TTS path after the beat overlay releases the
+    # speaker. This marker is exact-match and never reaches the controller.
+    if user_text.strip().lower() == _FIRST_SESSION_OPENER_MARKER:
+        _t_first_chunk = time.monotonic()
+        yield make_chunk(_FIRST_SESSION_OPENER_TEXT, finish_reason="stop")
+        yield "data: [DONE]\n\n"
+        _log_turn_latency(
+            session_id=custom_session_id,
+            path="first_session_opener",
+            t_start=_t_start,
+            t_controller=None,
+            t_first_chunk=_t_first_chunk,
+            words=len(_FIRST_SESSION_OPENER_TEXT.split()),
+        )
+        return
 
     # Fast path: intercept Hume's greeting instruction. Hume sends
     # "Speak your greeting to the user" on chat start — skip the full
