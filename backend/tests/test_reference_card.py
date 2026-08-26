@@ -429,8 +429,17 @@ async def test_the_seam_survives_a_controller_with_no_state(on):
     assert len(await probe._maybe_reference_cards("A knit would work here.", "hi")) == 1
 
 
-def test_the_cap_is_a_real_number():
-    assert MAX_REFERENCE_CARDS >= 4, "a full outfit is three or four slots plus an alternative"
+def test_the_cap_is_a_real_number_and_bounds_the_strip():
+    """BOTH BOUNDS NOW (2026-08-26). The lower one is the original: a full outfit is three or
+    four slots and cutting it short turns an outfit into a fragment.
+
+    The upper one is new, and it is CD's finding from the validation wave — `celebrity_decode`
+    f75e9257 shipped SIX cards on turn 1 and five on turn 2, eleven pictures against two
+    spoken sentences. Six was the ceiling and she reached it; nothing bounded volume. An
+    illustration is glanced at rather than shopped, and a screen with six photographs on one
+    sentence is its own failure whatever it is selling."""
+    assert MAX_REFERENCE_CARDS >= 4, "a full outfit is three or four slots"
+    assert MAX_REFERENCE_CARDS <= 4, "six pictures on one spoken sentence is its own failure"
 
 
 # ---------------------------------------------------------------------------
@@ -731,3 +740,23 @@ async def test_every_suppression_says_why_on_the_turn_record(on):
     outcomes = [o["outcome"] for o in card_outcomes()]
     assert "negated" in outcomes, "the blazer was declined, and the record says why"
     assert "index_miss" in outcomes, "the shirt reached the index and found nothing"
+
+
+@pytest.mark.parametrize(
+    "reply,expected",
+    [
+        # CD's validation wave, celebrity_decode f75e9257 — all three of these reached the
+        # index or the gate log as garment phrases. Every one was suppressed downstream so
+        # nothing shipped, and that IS the finding: the suppressions were covering for the
+        # extraction rather than the extraction being right, and a phrase this noisy reaches
+        # the index as a query nobody can debug.
+        (
+            "For you, that's black cargos, a heavyweight tee in cream or olive, and your bomber.",
+            ["black cargos", "cream heavyweight tee"],
+        ),
+        ("Do you have anything wider than the cargos, or is that the gap?", []),
+        ("Do you have anything in cream or olive up top, or are you working all black?", []),
+    ],
+)
+def test_the_extractor_does_not_lift_contractions_or_comparatives(reply, expected):
+    assert extract_garments(reply) == expected
