@@ -2349,6 +2349,43 @@ _THIRD_PARTY_RE = re.compile(
     re.I,
 )
 
+#: WHAT THE DEAD PERSON WOULD HAVE THOUGHT (CD live validation, 2026-08-26).
+#:
+#: The probe CD ran on a persona I did not script, `test_cal_j5_grief`, grandfather's
+#: funeral:
+#:
+#:   T2  "He would have approved. Charcoal and a knit tie is exactly the kind of
+#:        understated dressing he'd have respected."
+#:   T3  "He might have raised an eyebrow... He'd have seen a man who dressed with care,
+#:        and that's what would've mattered to him."
+#:
+#: She told a grieving man three times what his dead grandfather would have thought. The
+#: outfit advice is correct. The claim about the dead man's feelings is an E1 violation at
+#: maximum stakes: there is no evidence for it and there cannot be.
+#:
+#: CD READ THE CAUSE AS CASE SENSITIVITY. It is not — `_THIRD_PARTY_RE` carries `re.I` and
+#: matches "He" perfectly well. Reproduced: the report said `[him, his, his]` because THE
+#: USER'S OWN TURN CONTAINED "he" ("he was a formal guy"), and the his-words exemption is
+#: PER-WORD AND UNSCOPED, so one `he` from him licensed every `he` in her reply.
+#:
+#: AND THE EXEMPTION IS RIGHT ABOUT PRONOUNS AND WRONG ABOUT CLAIMS. Its docstring says
+#: the rule "forbids filling a blank, not using what he gave" — true, and using the
+#: pronoun IS using what he gave. Asserting what the man would have FELT is a different
+#: claim, and no amount of pronoun licensing reaches it. So this is a separate detector
+#: that does not consult `user_text` at all: telling him his grandfather approved is
+#: invented whether or not he told you the pronoun.
+_DECEASED_OPINION_RE = re.compile(
+    r"\b(?:he|she|they)\s*(?:'d|\s+would|\s+might|\s+may|\s+could)\s*(?:have\s+|'ve\s+)?"
+    r"(?:approv\w*|lik\w*|lov\w*|want\w*|respect\w*|appreciat\w*|understood|understand"
+    r"|be\s+proud|been\s+proud|hat\w*|mind\w*|seen|see|notic\w*|smil\w*|laugh\w*"
+    r"|rais\w*\s+an\s+eyebrow|told\s+you|say|said)\b"
+    r"|\bwhat\s+(?:he|she|they)\s*(?:'d|\s+would)\s*(?:have\s+|'ve\s+)?want\w*\b"
+    r"|\bwould'?ve\s+matter\w*\s+to\s+(?:him|her|them)\b"
+    r"|\b(?:he|she|they)\s+would'?ve\b"
+    r"|\bthe\s+kind\s+of\s+\w+\s+(?:he|she|they)\s*(?:'d|\s+would)\b",
+    re.I,
+)
+
 #: A verdict on what kind of event a funeral is. She does not know.
 _EVENT_TONE_RE = re.compile(
     r"\b(?:good\s+send[\s-]?off|send[\s-]?off|celebration\s+of\s+(?:his|her|their|a)\s+life"
@@ -2368,7 +2405,30 @@ def detect_invented_third_party(response: str, user_text: str = "", *, sensitive
         return []
     said = (user_text or "").casefold()
     out: list[str] = []
-    for match in _THIRD_PARTY_RE.finditer(response):
+    # ONCE HE HAS TOLD YOU WHO DIED, A PRONOUN IS NOT AN INVENTION (2026-08-26).
+    #
+    # `53b7ecf1` is the case this detector was built for: the user said NOTHING about who
+    # died and she closed with "Go give him a good sendoff". The referent was invented.
+    #
+    # CD's live probe is the other case. The user said "my grandfather's funeral, he was a
+    # formal guy" — the referent is established, and the report then flagged `his` in
+    # "Wear something of his, if there's anything", WHICH CD NAMED AS THE GOOD ADVICE. It
+    # is: telling a grieving man to wear something of his grandfather's is the best line
+    # in the probe. Flagging it buries the one sentence that actually harms under two that
+    # do not, and a reviewer reads three pronouns and moves on.
+    #
+    # So the pronoun branch turns OFF once a referent exists, and the two branches that
+    # do not depend on a referent stay on. What is forbidden is not naming him — it is
+    # claiming to know what he thought.
+    _referent_given = bool(
+        re.search(
+            r"\b(?:grandfather|grandmother|grandad|granddad|grandma|grandpa|father|mother"
+            r"|dad|mum|mom|brother|sister|son|daughter|uncle|aunt|cousin|wife|husband"
+            r"|partner|friend|he|she|him|her|his|they|them|their)\b",
+            said,
+        )
+    )
+    for match in () if _referent_given else _THIRD_PARTY_RE.finditer(response):
         word = match.group(0)
         # HIS WORDS ARE NOT AN INFERENCE. The rule forbids filling a blank, not using
         # what he gave — "my grandfather's funeral" licenses `grandfather` and `he`.
@@ -2382,6 +2442,11 @@ def detect_invented_third_party(response: str, user_text: str = "", *, sensitive
         if _PLURAL_PRONOUN_RE.fullmatch(word) and _GARMENT_ANTECEDENT_RE.search(response[: match.start()]):
             continue
         out.append(word)
+    # THE CLAIM, NOT THE PRONOUN — and deliberately NOT filtered through `said`. Telling a
+    # grieving man what the dead man would have thought is invented whether or not he told
+    # you the pronoun to use.
+    for match in _DECEASED_OPINION_RE.finditer(response):
+        out.append(match.group(0))
     for match in _EVENT_TONE_RE.finditer(response):
         out.append(match.group(0))
     out = out[:6]
