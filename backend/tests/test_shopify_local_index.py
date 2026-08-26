@@ -1390,9 +1390,66 @@ def test_gender_falls_back_to_the_title_before_the_brand_default(title, expected
     assert _extract_gender({"title": title, "tags": []}, BRANDS_BY_KEY["filson"]) == expected
 
 
-def test_an_explicit_tag_still_beats_the_title():
-    """The title is better evidence than a per-store fallback, and worse evidence than a real tag."""
+def test_a_womens_title_now_beats_a_mens_tag():
+    """INVERTED ON 2026-08-26, and the measurement is why.
+
+    This asserted that a real tag is better evidence than the merchant's prose. On the live
+    19,551-row index, 239 rows are tagged `men` and say "women" in their own title — Rowing
+    Blazers ships "Women's Striped Polo Maxi Dress" tagged men, because the store tags its
+    whole catalogue one way. A store-wide tag is not a fact about the product.
+
+    The old behaviour is what put a womenswear jean in front of a man (P1-6), and the plan's
+    diagnosis pointed at `brand.default_gender` — which is a real weakness but not this one.
+    The tag beat the title before the fallback was ever consulted.
+    """
     from services.shopify.brand_config import BRANDS_BY_KEY
     from services.shopify.normalize import _extract_gender
 
-    assert _extract_gender({"title": "Womens Coat", "tags": ["mens"]}, BRANDS_BY_KEY["filson"]) == "men"
+    assert _extract_gender({"title": "Womens Coat", "tags": ["mens"]}, BRANDS_BY_KEY["filson"]) == "women"
+
+
+def test_the_override_runs_one_way_only():
+    """A men's title does NOT beat a women tag. The failure that matters is a man shown
+    womenswear; the reverse costs a row."""
+    from services.shopify.brand_config import BRANDS_BY_KEY
+    from services.shopify.normalize import _extract_gender
+
+    assert _extract_gender({"title": "Mens Coat", "tags": ["womens"]}, BRANDS_BY_KEY["filson"]) == "women"
+
+
+def test_the_title_check_no_longer_requires_the_possessive():
+    """ "Kith Women Convertible Scarf Top" has no apostrophe-s and was missed by every pattern.
+    Kith is the largest brand in the index at 5,708 rows."""
+    from services.shopify.brand_config import BRANDS_BY_KEY
+    from services.shopify.normalize import _extract_gender
+
+    for title in ("Kith Women Convertible Scarf Top - Black", "Woman Cotton Cardigan"):
+        assert _extract_gender({"title": title, "tags": ["men"]}, BRANDS_BY_KEY["kith"]) == "women", title
+
+
+def test_a_brand_name_cannot_supply_the_garment_noun():
+    """D12. Measured before the fix:
+
+        canonical_garment("Rowing Blazers Gift Card") -> 'blazer'
+        canonical_garment("Gift Card")                -> ''
+
+    The head-final scan found nothing in "gift card", walked left and hit the BRAND — so the
+    row keyed `blazer`, passed the apparel gate, and could be shown to a man asking for one.
+    Fourth instance of the "non-garment token wins canonical_category" class, new cause."""
+    from services.shopify.normalize import _resolve_category
+
+    assert _resolve_category("Rowing Blazers Gift Card", "", "Rowing Blazers") is None
+    assert _resolve_category("Gift Card", "", "Taylor Stitch") is None
+    # And the brand's real garments are untouched.
+    assert _resolve_category("Rowing Blazers Croquet Blazer", "", "Rowing Blazers") == "blazer"
+    assert _resolve_category("Rowing Blazers Rugby Shirt", "", "Rowing Blazers") == "shirt"
+
+
+def test_the_brand_strip_is_leading_only():
+    """A brand name mid-title is usually a collaboration, where the garment noun after it is
+    real. A bare substring strip would eat the word "blazer" out of a genuine blazer."""
+    from services.shopify.normalize import _strip_brand
+
+    assert _strip_brand("Rowing Blazers Gift Card", "Rowing Blazers") == "Gift Card"
+    assert _strip_brand("Noah x Rowing Blazers Rugby", "Noah") == "x Rowing Blazers Rugby"
+    assert _strip_brand("Croquet Blazer", "Rowing Blazers") == "Croquet Blazer"
