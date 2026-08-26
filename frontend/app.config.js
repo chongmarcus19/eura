@@ -84,6 +84,110 @@ export default {
       buildNumber: process.env.BUILD_NUMBER || "1",
       googleServicesFile,
       usesAppleSignIn: true,
+
+      // Privacy manifest (audit S1).
+      //
+      // Declared here rather than in a bespoke config plugin: Expo supports
+      // ios.privacyManifests natively and applies it through
+      // IOSConfig.PrivacyInfo.withPrivacyInfo, which is already in the default
+      // prebuild chain. NOTE that plugin is a no-op when this key is absent —
+      // without it NO app-target PrivacyInfo.xcprivacy is generated at all. The
+      // required-reason (NSPrivacyAccessedAPITypes) declarations live in the
+      // dependency manifests, which ship their own: react-native, expo,
+      // expo-asset, expo-file-system, expo-linking and
+      // @react-native-async-storage. Our own target code calls none of those
+      // APIs, so it declares none.
+      //
+      // Every entry below is traced to the code that collects it. Do not add a
+      // type speculatively — an over-broad manifest is a false statement in the
+      // binary just as an empty one was.
+      privacyManifests: {
+        // No ATT prompt, no IDFA, no NSUserTrackingUsageDescription anywhere in
+        // the project. Nothing here is shared with a data broker.
+        NSPrivacyTracking: false,
+        NSPrivacyTrackingDomains: [],
+        NSPrivacyAccessedAPITypes: [],
+        NSPrivacyCollectedDataTypes: [
+          {
+            // RegisterRequest.email; the address is the account identifier.
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeEmailAddress",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            ],
+          },
+          {
+            // RegisterRequest.name, and credential.fullName.givenName from Sign
+            // in with Apple (OnboardingScreen.tsx:202). Eura uses it to address
+            // the user by name.
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeName",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            ],
+          },
+          {
+            // Camera frames on explicit invocation, and photos attached to a
+            // chat turn (LiveScreen.tsx:519). Segmented crops persist server-side.
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypePhotosorVideos",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            ],
+          },
+          {
+            // Microphone audio streamed to Hume EVI while the orb is held.
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeAudioData",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            ],
+          },
+          {
+            // Conversation transcripts and stated style preferences — the taste
+            // profile is built from them and persists.
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeOtherUserContent",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            ],
+          },
+          {
+            // user_id scopes every request and every stored row.
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeUserID",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            ],
+          },
+          {
+            // Mart impressions/taps via tracking.service and
+            // mart-analytics.service, recorded against the user.
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeProductInteraction",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+              "NSPrivacyCollectedDataTypePurposeAnalytics",
+            ],
+          },
+          // NOT DECLARED, deliberately:
+          //   Location — expo-location was removed in F2 and nothing populates
+          //     the cache, so the app collects none.
+          //   Crash/Performance Data — Sentry is wired but INERT:
+          //     App.tsx:27 gates Sentry.init on EXPO_PUBLIC_SENTRY_DSN, which is
+          //     set neither in .env nor in EAS. Setting that DSN makes this
+          //     manifest false — add NSPrivacyCollectedDataTypeCrashData and
+          //     NSPrivacyCollectedDataTypePerformanceData at the same time.
+          //   Device ID / Advertising Data — no ATT, no IDFA.
+        ],
+      },
       infoPlist: {
         NSCameraUsageDescription:
           "Eura needs access to your camera to help you visualize and analyze your outfits.",
