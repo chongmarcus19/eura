@@ -61,6 +61,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# No auth on this dev-only demo, so there is no real user to key temp uploads by.
+DEMO_USER_ID = "demo-script"
+
 # Global services (lazy loaded)
 primary_segmentor = None
 fallback_segmentor = None
@@ -323,7 +326,10 @@ async def reverse_search_endpoint(
             rs = get_reverse_search()
 
             # Use the cropped item for reverse search with detected category
-            search_results = rs.search_from_image(shoe_crop, category=shoe_info["category"])
+            # This demo has no authenticated user. The id is explicit rather than
+            # absent so the temp object still lands under a sweepable prefix —
+            # `reverse-search/demo-script/` — instead of loose at the root.
+            search_results = rs.search_from_image(shoe_crop, DEMO_USER_ID, category=shoe_info["category"])
 
             logger.info(
                 f"Search complete. Found {len(search_results['matches'])} matches. "

@@ -6,8 +6,12 @@ gone. 5.1.1(v) requires deletion of the account *and* its data, and migration
 057:15-20 rests its indefinite-retention ruling on "account deletion purging
 them like crops and embeddings" — a promise the code did not keep.
 
-Two things are pinned here: the sweep actually targets the prefix crops are
+Two things are pinned here: the sweep actually targets the prefixes objects are
 written under, and a failing sweep does not trap the user in their account.
+
+The reverse-search prefix joined the sweep later, when the privacy policy draft
+would otherwise have had to publish "account deletion cannot find these images".
+Making the claim true beat admitting the hole.
 """
 
 from __future__ import annotations
@@ -24,13 +28,19 @@ from services.storage import s3_storage
 
 
 class _FakePaginator:
+    """Returns `pages` for the first paginate() call and nothing after it.
+
+    The sweep now walks two prefixes, and every test below cares about exactly
+    one of them; handing the same pages to both would double every count.
+    """
+
     def __init__(self, pages):
         self.pages = pages
         self.calls = []
 
     def paginate(self, **kwargs):
         self.calls.append(kwargs)
-        return iter(self.pages)
+        return iter(self.pages if len(self.calls) == 1 else [])
 
 
 class _FakeS3Client:
@@ -58,6 +68,10 @@ class _FakeUploader:
 def _install(monkeypatch, pages, errors=None) -> _FakeS3Client:
     client = _FakeS3Client(pages, errors)
     monkeypatch.setattr(s3_storage, "_get_uploader", lambda: _FakeUploader(client))
+    # deletion_targets reads the env directly; pin it so the test does not depend
+    # on whatever the developer happens to have in backend/.env.
+    monkeypatch.setenv("S3_BUCKET_NAME", "eura-test-bucket")
+    monkeypatch.delenv("AWS_S3_BUCKET", raising=False)
     return client
 
 
@@ -65,6 +79,54 @@ def test_prefix_matches_where_crops_are_actually_written():
     """upload_image keys on closet/{user_id}/{item_id}/{variant}.jpg. A sweep on
     "{user_id}/" — which is what the audit suggested — would match nothing."""
     assert s3_storage.user_prefix("u-123") == "closet/u-123/"
+
+
+def test_reverse_search_prefix_matches_where_temp_images_are_written():
+    """The temp uploader builds `reverse-search/{user_id}/{ts}_{uuid}.jpg`. If these
+    two ever disagree the sweep silently misses every temp image — and the privacy
+    policy's deletion claim goes quietly false."""
+    from utils.s3_uploader import reverse_search_user_prefix
+
+    assert s3_storage.reverse_search_prefix("u-123") == "reverse-search/u-123/"
+    assert reverse_search_user_prefix("u-123") == "reverse-search/u-123/"
+
+
+def test_both_prefixes_are_swept(monkeypatch):
+    """Closet crops AND leftover reverse-search temps. A lookup that crashes before
+    its `finally` leaves a temp object behind, so the sweep cannot assume they are
+    already gone."""
+    client = _install(monkeypatch, [])
+
+    s3_storage.delete_user_objects("u-7")
+
+    assert client.paginator.calls == [
+        {"Bucket": "eura-test-bucket", "Prefix": "closet/u-7/"},
+        {"Bucket": "eura-test-bucket", "Prefix": "reverse-search/u-7/"},
+    ]
+
+
+def test_separate_temp_bucket_is_swept_too(monkeypatch):
+    """S3_BUCKET_NAME and AWS_S3_BUCKET can name different buckets — closet crops go
+    to the first, temp images to the second."""
+    _install(monkeypatch, [])
+    monkeypatch.setenv("AWS_S3_BUCKET", "eura-temp-bucket")
+
+    assert s3_storage.deletion_targets("u-8") == [
+        ("eura-test-bucket", "closet/u-8/"),
+        ("eura-temp-bucket", "reverse-search/u-8/"),
+    ]
+
+
+def test_single_bucket_deployment_is_not_scanned_twice(monkeypatch):
+    """The usual case: one bucket, two prefixes. Two targets, not four."""
+    _install(monkeypatch, [])
+    monkeypatch.setenv("AWS_S3_BUCKET", "eura-test-bucket")
+
+    targets = s3_storage.deletion_targets("u-8")
+    assert targets == [
+        ("eura-test-bucket", "closet/u-8/"),
+        ("eura-test-bucket", "reverse-search/u-8/"),
+    ]
 
 
 def test_deletes_every_page_and_reports_the_count(monkeypatch):
@@ -76,7 +138,7 @@ def test_deletes_every_page_and_reports_the_count(monkeypatch):
     client = _install(monkeypatch, pages)
 
     assert s3_storage.delete_user_objects("u-1") == 4
-    assert client.paginator.calls == [{"Bucket": "eura-test-bucket", "Prefix": "closet/u-1/"}]
+    assert client.paginator.calls[0] == {"Bucket": "eura-test-bucket", "Prefix": "closet/u-1/"}
     assert [len(b) for b in client.deleted_batches] == [3, 1]
 
 
