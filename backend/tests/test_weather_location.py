@@ -189,3 +189,96 @@ def test_load_ambient_context_passes_the_resolved_location(monkeypatch):
     asyncio.run(ac.load_ambient_context(ctrl, "u-1", None))
 
     assert seen["location"] == "Brooklyn"
+
+
+# --- a changed location beats the 30-minute timer ----------------------------
+#
+# The window exists so we do not pay a Tomorrow.io call every turn. It must not
+# apply to the user editing their own setting: cached weather for the old city is
+# not stale, it is WRONG, and a half-hour delay on your own edit is
+# indistinguishable from the feature being broken.
+
+
+def _controller_with_context(context):
+    ctrl = MagicMock()
+    ctrl.state.context = context
+    return ctrl
+
+
+def _patch_load(monkeypatch):
+    """Record what load_ambient_context would resolve, without calling the tool."""
+    calls = []
+
+    async def _load(controller, user_id, location):
+        calls.append(location)
+        controller.state.context[ac.AMBIENT_LOCATION_KEY] = location
+        controller.state.context[ac.AMBIENT_RESOLVED_KEY] = 1000.0
+
+    monkeypatch.setattr(ac, "load_ambient_context", _load)
+    return calls
+
+
+def test_a_fresh_unchanged_location_still_skips(monkeypatch):
+    """The whole point of the window — no weather call per turn."""
+    _stub_user_model(monkeypatch, "Brooklyn")
+    calls = _patch_load(monkeypatch)
+    monkeypatch.setattr(ac.time, "monotonic", lambda: 1000.0)
+
+    ctrl = _controller_with_context({ac.AMBIENT_RESOLVED_KEY: 999.0, ac.AMBIENT_LOCATION_KEY: "Brooklyn"})
+    asyncio.run(ac.refresh_ambient_if_stale(ctrl, "u-1", None))
+
+    assert calls == []
+
+
+def test_a_changed_location_re_resolves_immediately(monkeypatch):
+    """Saved a new city one second ago — the next turn must use it."""
+    _stub_user_model(monkeypatch, "Lisbon")
+    calls = _patch_load(monkeypatch)
+    monkeypatch.setattr(ac.time, "monotonic", lambda: 1000.0)
+
+    ctrl = _controller_with_context({ac.AMBIENT_RESOLVED_KEY: 999.0, ac.AMBIENT_LOCATION_KEY: "Brooklyn"})
+    asyncio.run(ac.refresh_ambient_if_stale(ctrl, "u-1", None))
+
+    assert calls == ["Lisbon"], "a changed location must beat the refresh window"
+
+
+def test_clearing_the_location_also_re_resolves(monkeypatch):
+    """Removing it should drop Eura back to season-only now, not in 30 minutes."""
+    _stub_user_model(monkeypatch, None)
+    calls = _patch_load(monkeypatch)
+    monkeypatch.setattr(ac.time, "monotonic", lambda: 1000.0)
+
+    ctrl = _controller_with_context({ac.AMBIENT_RESOLVED_KEY: 999.0, ac.AMBIENT_LOCATION_KEY: "Brooklyn"})
+    asyncio.run(ac.refresh_ambient_if_stale(ctrl, "u-1", None))
+
+    assert calls == [None]
+
+
+def test_the_window_still_applies_once_past_it(monkeypatch):
+    """Weather drifts over a long session, so the timer keeps its job."""
+    _stub_user_model(monkeypatch, "Brooklyn")
+    calls = _patch_load(monkeypatch)
+    monkeypatch.setattr(ac.time, "monotonic", lambda: 999.0 + ac.AMBIENT_REFRESH_SEC + 1)
+
+    ctrl = _controller_with_context({ac.AMBIENT_RESOLVED_KEY: 999.0, ac.AMBIENT_LOCATION_KEY: "Brooklyn"})
+    asyncio.run(ac.refresh_ambient_if_stale(ctrl, "u-1", None))
+
+    assert calls == ["Brooklyn"]
+
+
+def test_load_stamps_the_location_it_used(monkeypatch):
+    """The comparison is only as good as the stamp it compares against."""
+    _stub_user_model(monkeypatch, "Brooklyn")
+
+    async def _load(user_id, location=None):
+        return {}
+
+    import services.agent as agent
+
+    monkeypatch.setattr(agent, "load_proactive_context", _load)
+
+    ctrl = _controller_with_context({})
+    asyncio.run(ac.load_ambient_context(ctrl, "u-1", None))
+
+    assert ctrl.state.context[ac.AMBIENT_LOCATION_KEY] == "Brooklyn"
+    assert ac.AMBIENT_RESOLVED_KEY in ctrl.state.context

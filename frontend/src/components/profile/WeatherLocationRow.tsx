@@ -1,35 +1,39 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, TextInput, TouchableOpacity, View } from "react-native";
-import { MapPin } from "lucide-react-native";
+import { ActivityIndicator, Modal, TextInput, TouchableOpacity, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { ChevronRight, MapPin } from "lucide-react-native";
 
 import { AppText as Text } from "../ui/AppText";
 import * as userService from "../../services/api/user.service";
 import { useTheme } from "../../theme/ThemeContext";
 
 /**
- * Where Eura thinks you are, for weather.
+ * Where Eura thinks you are, for weather. One row, editable in a sheet.
  *
- * This is the whole location surface now. expo-location came out in audit F2: it
- * injected two boilerplate "Always" purpose strings into the Info.plist for a
- * permission the app never actually requested, which is exactly the shape App
- * Review reads as background tracking. And it was never wired anyway — the
- * coordinate cache the voice and chat paths read from had no writer, so Eura has
- * never once had real weather.
+ * expo-location came out in audit F2: it injected two boilerplate "Always"
+ * purpose strings into the Info.plist for a permission the app never actually
+ * requested — the shape App Review reads as background tracking — and it was
+ * never wired anyway, so Eura has never once had real weather.
  *
- * A typed city or zip is strictly better here: no permission prompt, nothing to
- * deny, no 30-day staleness (a city does not move), and Tomorrow.io takes either
- * string directly so nothing downstream has to change.
+ * A stated city beats a coordinate here: no permission prompt, nothing to deny,
+ * no staleness (a city does not move), and Tomorrow.io takes the string directly.
  *
- * The value persists until the user edits it. Saving is explicit rather than
- * on-blur — a half-typed city silently becoming your weather setting is the kind
- * of thing that is annoying precisely because it is invisible.
+ * WHY A ROW AND NOT A FIELD. The first cut was a card with the input inline, and
+ * it was the heaviest element on the screen — heavier than Delete Account — in a
+ * list that is otherwise single-line rows. It also asked the user to fill in a
+ * blank, which is the most form-like thing in an app whose whole principle is
+ * that Eura learns by talking. Showing "Location — Brooklyn" instead reads as
+ * knowledge she already holds, and makes editing the secondary act. That is the
+ * right posture for when onboarding asks conversationally and this becomes only
+ * the place you correct her.
  */
 export function WeatherLocationRow() {
   const { colors } = useTheme();
 
   const [saved, setSaved] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+  const [isOpen, setIsOpen] = useState(false);
+  const [draft, setDraft] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,12 +42,9 @@ export function WeatherLocationRow() {
     (async () => {
       try {
         const result = await userService.getWeatherLocation();
-        if (cancelled) return;
-        setSaved(result.location);
-        setDraft(result.location ?? "");
+        if (!cancelled) setSaved(result.location);
       } catch {
-        // Unreadable setting is not worth an error state on a settings screen —
-        // the field simply starts empty and saving still works.
+        // Unreadable setting reads as "Not set" — saving still works.
       } finally {
         if (!cancelled) setIsLoading(false);
       }
@@ -53,85 +54,115 @@ export function WeatherLocationRow() {
     };
   }, []);
 
-  const trimmed = draft.trim();
-  const isDirty = trimmed !== (saved ?? "");
+  const open = useCallback(() => {
+    setDraft(saved ?? "");
+    setError(null);
+    setIsOpen(true);
+  }, [saved]);
 
   const handleSave = useCallback(async () => {
-    if (!isDirty || isSaving) return;
+    const trimmed = draft.trim();
     setIsSaving(true);
     setError(null);
     try {
       const result = await userService.updateWeatherLocation(trimmed || null);
       setSaved(result.location);
-      setDraft(result.location ?? "");
+      setIsOpen(false);
     } catch (err: any) {
       setError(err?.message || "Could not save. Try again.");
     } finally {
       setIsSaving(false);
     }
-  }, [isDirty, isSaving, trimmed]);
+  }, [draft]);
 
   return (
-    <View style={{ backgroundColor: colors.secondary }} className="p-4 rounded-xl gap-3">
-      <View className="flex-row items-center gap-2">
-        <MapPin size={18} color={colors.foreground} />
-        <Text style={{ color: colors.foreground }} className="font-medium">
-          Location
-        </Text>
-      </View>
-
-      <Text style={{ color: colors.mutedForeground }} className="text-sm">
-        Your city or zip, so Eura factors in the weather. She never asks your device for it.
-      </Text>
-
-      {isLoading ? (
-        <ActivityIndicator color={colors.mutedForeground} />
-      ) : (
+    <>
+      <TouchableOpacity
+        onPress={open}
+        disabled={isLoading}
+        style={{ backgroundColor: colors.secondary }}
+        className="flex-row items-center justify-between p-4 rounded-xl"
+        accessibilityRole="button"
+        accessibilityLabel="Location"
+        accessibilityHint="Set the city or zip Eura uses for weather"
+      >
         <View className="flex-row items-center gap-2">
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            placeholder="Brooklyn, or 11201"
-            placeholderTextColor={colors.mutedForeground}
-            autoCapitalize="words"
-            autoCorrect={false}
-            returnKeyType="done"
-            onSubmitEditing={handleSave}
-            editable={!isSaving}
-            maxLength={120}
-            accessibilityLabel="Weather location"
-            accessibilityHint="Enter a city or zip code for weather"
-            style={{
-              backgroundColor: colors.background,
-              color: colors.foreground,
-              borderColor: colors.border,
-            }}
-            className="flex-1 border rounded-lg px-3 py-2"
-          />
-          <TouchableOpacity
-            onPress={handleSave}
-            disabled={!isDirty || isSaving}
-            style={{
-              backgroundColor: colors.primary,
-              opacity: !isDirty || isSaving ? 0.4 : 1,
-            }}
-            className="px-4 py-2 rounded-lg"
-            accessibilityRole="button"
-            accessibilityLabel="Save location"
-            accessibilityState={{ disabled: !isDirty || isSaving }}
-          >
-            <Text style={{ color: colors.primaryForeground }} className="font-medium">
-              {isSaving ? "Saving" : "Save"}
-            </Text>
-          </TouchableOpacity>
+          <MapPin size={18} color={colors.foreground} />
+          <Text style={{ color: colors.foreground }} className="font-medium">
+            Location
+          </Text>
         </View>
-      )}
+        <View className="flex-row items-center gap-1">
+          {isLoading ? (
+            <ActivityIndicator size="small" color={colors.mutedForeground} />
+          ) : (
+            <Text style={{ color: colors.mutedForeground }}>{saved || "Not set"}</Text>
+          )}
+          <ChevronRight size={18} color={colors.mutedForeground} />
+        </View>
+      </TouchableOpacity>
 
-      {error && (
-        <Text style={{ color: colors.destructive }} className="text-sm">
-          {error}
-        </Text>
-      )}
-    </View>
+      <Modal
+        visible={isOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setIsOpen(false)}
+      >
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={["top"]}>
+          <View className="flex-row items-center justify-between px-5 py-4">
+            <TouchableOpacity onPress={() => setIsOpen(false)} accessibilityRole="button">
+              <Text style={{ color: colors.mutedForeground }}>Cancel</Text>
+            </TouchableOpacity>
+            <Text style={{ color: colors.foreground }} className="font-semibold">
+              Location
+            </Text>
+            <TouchableOpacity
+              onPress={handleSave}
+              disabled={isSaving}
+              accessibilityRole="button"
+              accessibilityLabel="Save location"
+            >
+              <Text
+                style={{ color: colors.primary, opacity: isSaving ? 0.4 : 1 }}
+                className="font-semibold"
+              >
+                {isSaving ? "Saving" : "Save"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <View className="px-5 gap-3">
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              placeholder="Brooklyn, or 11201"
+              placeholderTextColor={colors.mutedForeground}
+              autoCapitalize="words"
+              autoCorrect={false}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={handleSave}
+              editable={!isSaving}
+              maxLength={120}
+              style={{
+                backgroundColor: colors.secondary,
+                color: colors.foreground,
+                borderColor: colors.border,
+              }}
+              className="border rounded-xl px-4 py-3 text-base"
+            />
+            <Text style={{ color: colors.mutedForeground }} className="text-sm">
+              Eura factors the weather into what she suggests. She never asks your device for your
+              location — only what you type here.
+            </Text>
+            {error && (
+              <Text style={{ color: colors.destructive }} className="text-sm">
+                {error}
+              </Text>
+            )}
+          </View>
+        </SafeAreaView>
+      </Modal>
+    </>
   );
 }
