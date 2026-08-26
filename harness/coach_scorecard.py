@@ -1625,27 +1625,30 @@ def score_coach_run(
             f"{len(card.repeated_acks)} turn(s) were nothing but the same ack as the turn "
             "before - reported, not gated (low severity; often a persona-mode artifact)"
         )
+    # These three were written against `lines` — the local of ScoreCard.render, not of
+    # this function — so any run that reached them died with NameError instead of
+    # reporting. Two of eight runs in the 08-25 EC2 batch crashed here, and both were
+    # surfaces the calibration round was built to measure. They are notes like every
+    # other finding in this function; render() prints notes.
     if card.unqualified_currency:
-        lines.append(
-            f"  currency (report)  {len(card.unqualified_currency)} turn(s) answered a currency question "
-            f"from static knowledge, as fact"
-        )
-        lines.append(
-            "                       (reported, not gated — the register half is a proxy; see C1)"
+        card.notes.append(
+            f"currency (report) {len(card.unqualified_currency)} turn(s) answered a currency "
+            "question from static knowledge, as fact "
+            "(reported, not gated — the register half is a proxy; see C1)"
         )
     if card.reopened_after_lock:
-        lines.append(
-            f"  !! REOPENED         {len(card.reopened_after_lock)} addition(s) to an outfit he had locked"
+        adds = "; ".join(str(a) for a in card.reopened_after_lock[:4])
+        card.notes.append(
+            f"!! REOPENED {len(card.reopened_after_lock)} addition(s) to an outfit he had locked"
+            + (f" - {adds}" if adds else "")
         )
-        for add in card.reopened_after_lock[:4]:
-            lines.append(f"                       {add}")
     if card.memory_narration:
-        lines.append(
-            f"  !! STORE NAMED      {len(card.memory_narration)} turn(s) told him where she keeps it "
-            f"(on record / on file / logged / in my data)"
+        leaks = "; ".join(str(x) for x in card.memory_narration[:4])
+        card.notes.append(
+            f"!! STORE NAMED {len(card.memory_narration)} turn(s) told him where she keeps it "
+            "(on record / on file / logged / in my data)"
+            + (f" - {leaks}" if leaks else "")
         )
-        for leak in card.memory_narration[:4]:
-            lines.append(f"                       {leak}")
     if card.contradicted_rationale:
         card.notes.append(
             f"{len(card.contradicted_rationale)} rationale(s) factually wrong about the garment "
