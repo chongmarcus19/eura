@@ -177,9 +177,26 @@ export default {
               "NSPrivacyCollectedDataTypePurposeAnalytics",
             ],
           },
+          {
+            // The city or zip the user states in settings (audit F2's
+            // replacement for GPS). Declared even though we never touch Core
+            // Location: Apple's Coarse Location is "lower resolution than a
+            // latitude and longitude with three or more decimal places", which
+            // a stated city is, and it is stored against their account.
+            //
+            // Note this needs NO purpose string and NO permission — nothing in
+            // the app asks the device where it is. F2's win stands; this is a
+            // disclosure, not a capability.
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeCoarseLocation",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            ],
+          },
           // NOT DECLARED, deliberately:
-          //   Location — expo-location was removed in F2 and nothing populates
-          //     the cache, so the app collects none.
+          //   Precise Location — never collected. No Core Location, no
+          //     expo-location (removed in F2), no device query of any kind.
           //   Crash/Performance Data — Sentry is wired but INERT:
           //     App.tsx:27 gates Sentry.init on EXPO_PUBLIC_SENTRY_DSN, which is
           //     set neither in .env nor in EAS. Setting that DSN makes this
