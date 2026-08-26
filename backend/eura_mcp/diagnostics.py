@@ -384,6 +384,7 @@ def rewrite_snapshot() -> dict:
         # C1 — a currency question answered from static knowledge, as fact.
         "unqualified_currency": [],
         "durability_promises": [],
+        "extra_questions": [],
     }
     try:
         from controller import response_rewriter as rw
@@ -507,6 +508,7 @@ def rewrite_snapshot() -> dict:
             # C1 — a currency question answered from static knowledge, as fact.
             "unqualified_currency": list(cap.get("unqualified_currency") or []),
             "durability_promises": list(cap.get("durability_promises") or []),
+            "extra_questions": list(cap.get("extra_questions") or []),
         }
     except Exception:
         return default

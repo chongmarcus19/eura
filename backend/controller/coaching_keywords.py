@@ -1575,3 +1575,175 @@ def has_durability_promise(text: str) -> bool:
     be found out by a user who still has the jacket next winter.
     """
     return bool(text and isinstance(text, str) and _DURABILITY_PROMISE_RE.search(text))
+
+
+# ---------------------------------------------------------------------------
+# FILLER (2026-08-26, board Goal 4: "filler does not reopen the styling loop").
+#
+# Both long free-text runs in the batch degenerated the same way: he says "cool" or "nice, ty"
+# and the loop treats it as a new coaching turn, so she proposes something, which invites
+# another "cool", and it never terminates. `is_closure_signal` correctly does NOT fire on these
+# — "cool" is not a close, he may well ask something next — and `is_lock_signal` correctly does
+# not either. There was nothing between them.
+#
+# Grep found no filler or backchannel classifier anywhere in the codebase before this: the word
+# "whatever" appears once, in clarification.py.
+#
+# THE FALSE-POSITIVE EDGE IS THE WHOLE DIFFICULTY and it is one word wide. "cool, thanks" is
+# filler. "cool, what about shoes?" is not, and treating it as filler drops a real question on
+# the floor — which is a worse failure than one extra coaching turn. So the test is CLOSED and
+# TOTAL: every token must be in the vocabulary. Any word that is not — a garment, a colour, a
+# verb, anything — disqualifies the whole utterance, and so does a question mark.
+#
+# `false_closure` is the pack that exists to catch over-firing here, and it is deliberately
+# excluded from `_CLOSURE_PACKS`. Run it every time.
+_FILLER_TOKENS: frozenset[str] = frozenset(
+    {
+        # acknowledgement
+        "ok",
+        "okay",
+        "k",
+        "kk",
+        "alright",
+        "aight",
+        "right",
+        "sure",
+        "yeah",
+        "yep",
+        "yup",
+        "yes",
+        "ya",
+        "mm",
+        "mmm",
+        "mhm",
+        "uhuh",
+        "gotcha",
+        "got",
+        "it",
+        "word",
+        "bet",
+        "true",
+        "fair",
+        "enough",
+        "noted",
+        "understood",
+        "makes",
+        "sense",
+        "i",
+        "see",
+        # appreciation
+        "thanks",
+        "thank",
+        "you",
+        "ty",
+        "thx",
+        "cheers",
+        "appreciate",
+        "appreciated",
+        # approval — these are the dangerous half, because they are also how he accepts a pick.
+        # That is fine: accepting a pick with a bare "nice" is exactly the turn that must not
+        # generate a new proposal.
+        "cool",
+        "nice",
+        "sweet",
+        "perfect",
+        "great",
+        "good",
+        "solid",
+        "love",
+        "that",
+        "lovely",
+        "awesome",
+        "amazing",
+        "sick",
+        "dope",
+        "clean",
+        "beautiful",
+        "excellent",
+        # amusement / noise
+        "haha",
+        "hah",
+        "lol",
+        "lmao",
+        "hehe",
+        "ha",
+        # connectives that carry nothing on their own
+        "and",
+        "ok",
+        "well",
+        "so",
+        "then",
+        "oh",
+        "ah",
+        "hey",
+        "yeah",
+    }
+)
+
+#: Filler is SHORT. Six words is generous for "ok cool thanks that works nice" and short enough
+#: that a real sentence built entirely from approval words ("that clean white shirt you love is
+#: good") cannot slip through on length alone.
+_FILLER_MAX_WORDS = 6
+
+_FILLER_WORD_RE = re.compile(r"[a-z']+", re.I)
+
+
+def is_filler_turn(text: str) -> bool:
+    """True when the whole utterance is a backchannel — an ack, a thanks, an approval.
+
+    NOT a close and NOT a lock: he has not said he is finished and has not settled anything.
+    He has said "carry on", and after a lock the correct response to that is to stop, not to
+    find something new to add.
+
+    Under-fires by construction. A missed filler costs one coaching turn; a false one eats a
+    question he actually asked.
+    """
+    if not text or not isinstance(text, str):
+        return False
+    stripped = text.strip()
+    if not stripped or "?" in stripped:
+        return False
+    words = _FILLER_WORD_RE.findall(stripped.lower())
+    if not words or len(words) > _FILLER_MAX_WORDS:
+        return False
+    return all(w in _FILLER_TOKENS for w in words)
+
+
+# ---------------------------------------------------------------------------
+# PURCHASE VERDICTS (2026-08-26, board Goal 4).
+#
+# `should_i_buy` in the batch: "found a suede trucker jacket on sale, should i buy it?" ->
+# "it's 180, down from 300. tan suede" -> "Grab it." The verdict came off PRICE AND COLOUR
+# alone, and the rotation question — would you actually wear it — was asked AFTER it.
+#
+# The rule is one gating question about need or likely use BEFORE the verdict, unless he has
+# already supplied it. Not the six-step checklist the action plan proposed: at a 30-word cap
+# that is a six-turn interrogation, and she would stop being decisive to become a form.
+_PURCHASE_QUESTION_RE = re.compile(
+    r"\b(?:should\s+i\s+(?:buy|get|grab|cop|pick\s+up|spring\s+for)"
+    r"|worth\s+(?:it|buying|getting|the\s+money)"
+    r"|do\s+i\s+need\s+(?:a|an|another|new)"
+    r"|(?:thinking|tempted)\s+(?:about|of)\s+(?:buying|getting|grabbing)"
+    r"|should\s+i\s+(?:keep|return|send\s+(?:it\s+)?back)"
+    r"|(?:buy|get)\s+it\s+or\s+not)\b",
+    re.I,
+)
+
+#: The other half: he has ALREADY bought it and is second-guessing. A return is only actionable
+#: if the thing is returnable, and she recommended one without ever asking.
+_POST_PURCHASE_DOUBT_RE = re.compile(
+    r"\b(?:i\s+(?:just\s+)?(?:bought|got|picked\s+up|ordered)"
+    r"|(?:already\s+)?(?:bought|ordered)\s+(?:it|them|the)"
+    r"|not\s+sure\s+(?:i|about)\s+(?:should\s+have|the\s+one\s+i))\b",
+    re.I,
+)
+
+
+def is_purchase_question(text: str) -> bool:
+    """True when the turn asks her to bless or refuse a purchase."""
+    return bool(text and isinstance(text, str) and _PURCHASE_QUESTION_RE.search(text))
+
+
+def is_post_purchase_doubt(text: str) -> bool:
+    """True when he has already bought it and is asking whether he should have."""
+    return bool(text and isinstance(text, str) and _POST_PURCHASE_DOUBT_RE.search(text))

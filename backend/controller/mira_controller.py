@@ -58,6 +58,7 @@ from controller.response_rewriter import (
     reduce_em_dash_density,
     rewrite_assertive_conversational,
     suppress_repeat_farewell,
+    suppress_extra_questions,
     suppress_repeat_question,
     suppress_restatement,
     scrub_phrase_tics,
@@ -76,6 +77,9 @@ from controller.coaching_keywords import (
 )
 from controller.coaching_keywords import has_currency_qualification as _has_currency_qualification
 from controller.coaching_keywords import has_durability_promise as _has_durability_promise
+from controller.coaching_keywords import is_filler_turn as _is_filler_turn
+from controller.coaching_keywords import is_post_purchase_doubt as _is_post_purchase_doubt
+from controller.coaching_keywords import is_purchase_question as _is_purchase_question
 from controller.coaching_keywords import has_perishable_claim as _has_perishable_claim
 from controller.coaching_keywords import is_currency_query as _is_currency_query
 from controller import garment_facts as _garment_facts
@@ -1600,6 +1604,13 @@ class MiraController(
                     final_response,
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                 )
+
+                # GOAL 4 (2026-08-26) — ONE QUESTION PER TURN. The pass above is cross-turn
+                # de-duplication and is blind to a turn that asks three fresh questions; there
+                # was no per-turn counter anywhere. Runs AFTER it, so a turn whose first
+                # question is a repeat has that one cut and the second promoted, rather than
+                # keeping the repeat and cutting the fresh one.
+                final_response = suppress_extra_questions(final_response)
 
                 # A12 — the outfit she already gave, recited back on a turn he did not
                 # ask for it. Gated on the RECAP ASK rather than on the words: the same
@@ -3150,6 +3161,13 @@ class MiraController(
             # E2 — the outfit is settled. Distinct from `user_closed`: no new garment,
             # accessory, purchase or camera invite, but the conversation stays open.
             "outfit_locked": bool(self.fsm and self.fsm.in_session_state.get("locked_at_turn")),
+            # GOAL 4 — this turn is a backchannel. Read off the utterance rather than off
+            # session state, because it is a property of THIS turn and nothing about it
+            # carries forward: the turn after "cool" may be a real question.
+            "filler_turn": _is_filler_turn(user_input or ""),
+            # GOAL 4 — a purchase verdict is being asked for. Both arms of it.
+            "purchase_question": _is_purchase_question(user_input or ""),
+            "post_purchase_doubt": _is_post_purchase_doubt(user_input or ""),
             # E4 — rows about to be locked whose identity is unresolved: he owns one
             # version and wants another, and his recap names it without saying which.
             # Read off `wants_variant` / `wants_replacement`, which were landing
