@@ -199,8 +199,9 @@ def _card_html(card_t: string.Template, it: dict[str, Any]) -> str:
     # commerce (EURA_VISUAL_CARDS_ENABLED is deliberately independent of EURA_SHOP_ENABLED).
     # Badging it "google (unresolved)" would report a broken link resolution on a card that
     # never asked for one.
-    if it.get("card_kind") == "reference":
-        badge = " · reference card"
+    is_reference = it.get("card_kind") == "reference"
+    if is_reference:
+        badge = " · reference card · illustration, not an offer"
         src = str(it.get("source") or "")
     else:
         src = str(it.get("source") or "?")
@@ -219,12 +220,17 @@ def _card_html(card_t: string.Template, it: dict[str, Any]) -> str:
     # leave it to be inferred from a missing thing.
     if not img and (it.get("image_url") or it.get("image_b64")):
         badge += " · ⚠️ image failed to load"
+    # A REFERENCE CARD HAS NO BRAND, PRICE OR LINK TO RENDER (2026-08-26). Rendering "?" for
+    # each of the three, as the shop path does, told a reviewer that three fields were MISSING
+    # from a card whose whole contract is that they do not exist — and a "?" price beside a
+    # picture is exactly the storefront reading this round removed. The absence is stated
+    # instead, in the badge, and the slots go empty.
     return card_t.substitute(
         img=img_tag,
-        url=_html.escape(str(it.get("product_url") or "#")),
+        url=_html.escape("" if is_reference else str(it.get("product_url") or "#")),
         title=_html.escape(str(it.get("title") or it.get("item_name") or "")),
-        brand=_html.escape(str(it.get("brand") or "?")),
-        price=_html.escape(str(it.get("price") or "?")),
+        brand=_html.escape("" if is_reference else str(it.get("brand") or "?")),
+        price=_html.escape("" if is_reference else str(it.get("price") or "?")),
         source=_html.escape(src + badge),
     )
 

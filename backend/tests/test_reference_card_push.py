@@ -21,10 +21,8 @@ from api.routes import hume
 from api.routes.hume import Session, push_reference_cards
 
 CARD = {
-    "item_name": "Camp Collar Shirt in Sea Salt",
+    "item_name": "camp collar shirt",
     "image_url": "https://cdn.example.com/camp-collar.jpg",
-    "product_url": "https://www.taylorstitch.com/products/camp-collar",
-    "brand": "Taylor Stitch",
 }
 
 
@@ -157,19 +155,27 @@ async def test_no_card_means_no_message(wired, data):
 async def test_the_payload_is_whitelisted_not_passed_through():
     ws = FakeWebSocket()
     session = Session(session_id="s", websocket=ws, user_id="u")
-    assert await push_reference_cards(session, [{**CARD, "price": "$128", "immersive_token": "tok"}])
+    assert await push_reference_cards(
+        session,
+        [{**CARD, "price": "$128", "immersive_token": "tok", "product_url": "https://x/y", "brand": "Taylor Stitch"}],
+    )
     payload = ws.sent[0]["cards"][0]
     assert set(payload) == set(CARD)
     assert "price" not in payload and "immersive_token" not in payload
+    # THE OFFER FIELDS ARE FILTERED AT THE WIRE, not merely absent upstream (2026-08-26). The
+    # whitelist is the last thing standing between an engine that still has a `product_url` in
+    # hand and a card that would read as a storefront, so a row carrying both is pushed here on
+    # purpose and the assertion is that neither survives.
+    assert "product_url" not in payload, "the card is a picture, never an offer"
+    assert "brand" not in payload
 
 
-@pytest.mark.asyncio
-async def test_missing_fields_become_empty_strings_not_nulls():
-    ws = FakeWebSocket()
-    session = Session(session_id="s", websocket=ws, user_id="u")
-    assert await push_reference_cards(session, [{"item_name": "Shirt", "image_url": "https://x/y.jpg"}])
-    assert ws.sent[0]["cards"][0]["brand"] == ""
-    assert ws.sent[0]["cards"][0]["product_url"] == ""
+# `test_missing_fields_become_empty_strings_not_nulls` lived here and was DELETED on 2026-08-26,
+# not silently: it asserted that an absent `brand` / `product_url` reached the wire as "" rather
+# than null, and both fields are gone. The coercion it guarded has no optional field left to act
+# on — `item_name` and `image_url` are the whole contract and a card missing either is rejected
+# outright by `test_an_unrenderable_card_sends_nothing` below. Restoring a third field is what
+# would make this test meaningful again, and that is the thing this round exists to prevent.
 
 
 @pytest.mark.asyncio

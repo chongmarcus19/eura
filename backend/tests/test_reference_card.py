@@ -11,6 +11,7 @@ defects (a card is only as good as the phrase behind it).
 
 from __future__ import annotations
 
+import re
 import sys
 import types
 from pathlib import Path
@@ -40,8 +41,24 @@ ROW = {
 }
 
 
+def _img(title: str) -> str:
+    """A row's image url derived from its title.
+
+    THE CARD NO LONGER CARRIES `title` OR `brand` (2026-08-26): the label is Eura's own phrase,
+    and the brand went entirely, so `item_name` can no longer tell you WHICH ROW selection
+    picked. Every row-selection test below still needs to say that — gender, age, lane, the
+    constraint fallback — so the picture, which is the one field left, carries the identity.
+    """
+    return "https://cdn.example.com/" + re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") + ".jpg"
+
+
 def _row(title="Item", brand="Brand"):
-    return {**ROW, "title": title, "brand": brand}
+    return {**ROW, "title": title, "brand": brand, "image_url": _img(title)}
+
+
+def _picked(cards) -> list[str]:
+    """The titles of the rows that won, read back off the pictures. See `_img`."""
+    return [c["image_url"] for c in cards]
 
 
 @pytest.fixture
@@ -276,10 +293,14 @@ async def test_one_failing_lookup_does_not_cost_the_others(on):
 @pytest.mark.asyncio
 async def test_the_card_carries_exactly_the_whitelisted_fields(on):
     cards = await resolve_reference_cards("A camp collar shirt would work here.", "drinks")
-    assert set(cards[0]) == {"item_name", "image_url", "product_url", "brand"}, (
-        "the internal slot key must not survive onto the card"
-    )
+    assert set(cards[0]) == {"item_name", "image_url"}, "the internal slot key must not survive onto the card"
     assert "price" not in cards[0] and "source" not in cards[0]
+    # THE OFFER FIELDS, asserted absent by name rather than only by the set equality above, so
+    # a future field addition cannot quietly re-open the storefront (2026-08-26, CD board 13).
+    assert "product_url" not in cards[0], "the card is a picture, never an offer"
+    assert "brand" not in cards[0], "a visible brand on every card is a mismatch waiting to happen"
+    # And the label is HER phrase, not the SKU title — the title is where the brand lives.
+    assert cards[0]["item_name"] == "camp collar shirt"
 
 
 @pytest.mark.asyncio
@@ -434,7 +455,7 @@ async def test_the_wide_fallback_keeps_a_partial_modifier_match(on):
     card to a title that says black but not fitted, which is a perfectly good illustration."""
     on(lambda spec, **kw: [] if kw.get("title_tokens") else [_row(title="Pocket T-Shirt ~ Black")])
     cards = await resolve_reference_cards("A black fitted tee works.", "drinks")
-    assert [c["item_name"] for c in cards] == ["Pocket T-Shirt ~ Black"]
+    assert _picked(cards) == [_img("Pocket T-Shirt ~ Black")]
 
 
 @pytest.mark.asyncio
@@ -451,7 +472,7 @@ async def test_a_womens_product_never_reaches_a_mens_profile(on):
     Cruiser Coat" is the most obviously wrong card this feature can produce."""
     on(lambda spec, **kw: [_row(title="Women's Wool Long Cruiser Coat"), _row(title="Mariner Coat")])
     cards = await resolve_reference_cards("A wool coat would work.", "cold out")
-    assert [c["item_name"] for c in cards] == ["Mariner Coat"]
+    assert _picked(cards) == [_img("Mariner Coat")]
 
 
 @pytest.mark.asyncio
@@ -466,7 +487,7 @@ async def test_the_gender_guard_runs_the_other_way_too(on):
     row from a women's profile."""
     on(lambda spec, **kw: [_row(title="Women's Wool Cruiser Coat"), _row(title="Men's Mackinaw")])
     cards = await resolve_reference_cards("A wool coat would work.", "cold out", gender="women")
-    assert [c["item_name"] for c in cards] == ["Women's Wool Cruiser Coat"]
+    assert _picked(cards) == [_img("Women's Wool Cruiser Coat")]
 
 
 # ---------------------------------------------------------------------------
@@ -500,7 +521,7 @@ def test_a_constraint_is_not_a_silhouette(mods, must):
 async def test_a_silhouette_modifier_still_falls_back_to_the_family(on):
     on(lambda spec, **kw: [] if kw.get("title_tokens") else [_row(title="Basketball Sneaker")])
     cards = await resolve_reference_cards("A chunky sneaker finishes it.", "streetwear fit")
-    assert [c["item_name"] for c in cards] == ["Basketball Sneaker"]
+    assert _picked(cards) == [_img("Basketball Sneaker")]
 
 
 @pytest.mark.asyncio
@@ -515,32 +536,32 @@ async def test_the_shelf_follows_the_stated_aesthetic(on):
     streetwear shelf, and that is the half the user actually noticed."""
     on(
         lambda spec, **kw: [
-            {**ROW, "title": "Competition Momentum Graphic Tee", "brand": "Belstaff"},
-            {**ROW, "title": "Classic Logo Graphic Tee", "brand": "Kith"},
+            _row(title="Competition Momentum Graphic Tee", brand="Belstaff"),
+            _row(title="Classic Logo Graphic Tee", brand="Kith"),
         ]
     )
     cards = await resolve_reference_cards("A graphic tee works.", "make me a streetwear outfit")
-    assert cards[0]["brand"] == "Kith"
+    assert _picked(cards) == [_img("Classic Logo Graphic Tee")], "the Kith row, on the streetwear shelf"
 
 
 @pytest.mark.asyncio
 async def test_the_shelf_follows_the_occasion_when_no_aesthetic_is_stated(on):
     on(
         lambda spec, **kw: [
-            {**ROW, "title": "Cargo Pant", "brand": "Stüssy"},
-            {**ROW, "title": "Officer Trouser", "brand": "Drake's"},
+            _row(title="Cargo Pant", brand="Stüssy"),
+            _row(title="Officer Trouser", brand="Drake's"),
         ]
     )
     cards = await resolve_reference_cards("Dark trousers would work.", "what do I wear to a wedding")
-    assert cards[0]["brand"] == "Drake's"
+    assert _picked(cards) == [_img("Officer Trouser")], "the Drake's row, for a wedding"
 
 
 @pytest.mark.asyncio
 async def test_a_turn_with_no_lane_keeps_the_querys_own_order(on):
     """Stating no lane must not invent one — the first row stands."""
-    on(lambda spec, **kw: [{**ROW, "title": "A", "brand": "Belstaff"}, {**ROW, "title": "B", "brand": "Kith"}])
+    on(lambda spec, **kw: [_row(title="A", brand="Belstaff"), _row(title="B", brand="Kith")])
     cards = await resolve_reference_cards("A tee works.", "what should I wear tonight")
-    assert cards[0]["item_name"] == "A"
+    assert _picked(cards) == [_img("A")], "the first row stands"
 
 
 @pytest.mark.asyncio
@@ -557,7 +578,7 @@ async def test_a_childrens_product_never_reaches_an_adult(on):
     """Prod served a "Kith Baby Sunset Palm Graphic Tee" to an adult asking for streetwear."""
     on(lambda spec, **kw: [_row(title="Kith Baby Sunset Palm Graphic Tee"), _row(title="Classic Tee")])
     cards = await resolve_reference_cards("A graphic tee works.", "streetwear fit")
-    assert [c["item_name"] for c in cards] == ["Classic Tee"]
+    assert _picked(cards) == [_img("Classic Tee")]
 
 
 def test_cargos_are_a_garment():

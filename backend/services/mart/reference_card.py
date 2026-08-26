@@ -70,11 +70,21 @@ logger = logging.getLogger(__name__)
 # frontend/src/services/api/types.ts — keep the two in step.
 #
 # NO price, NO source, NO source_type. See the module docstring: the omission is the contract.
+#
+# `product_url` AND `brand` LEFT ON 2026-08-26, and the module docstring's fear turned out to be
+# right: the card drifted into a storefront one field at a time anyway, because the two it kept
+# were the two that make a picture an OFFER. A 20-run batch found it selling users clothes they
+# had just been told they already owned, a $1,500 boot to a user with $40, and a womenswear jean
+# to a man. Under illustration-only none of those are defects of the picture — they are defects
+# of the offer, and removing the offer dissolves them.
+#
+# The brand goes for a second reason (CD, board 13): a visible brand on every card reveals that
+# the same twenty houses recur across every conversation, and it manufactures a contradiction
+# out of nothing when she says "Uniqlo" over a picture sourced from Stan Ray. With no label
+# there is nothing to mismatch.
 REFERENCE_CARD_FIELDS: tuple[str, ...] = (
     "item_name",
     "image_url",
-    "product_url",
-    "brand",
 )
 
 # How many of the user's own recent turns count as "just said" for the novelty test. Five is
@@ -1009,11 +1019,15 @@ async def _lookup(phrase: str, gender: str, ctx: Any = None) -> dict | None:
         _log(Outcome.NO_IMAGE, phrase, extra=f" rows={len(rows)}")
         return None
 
+    # THE LABEL IS HER PHRASE, NOT THE SKU TITLE. The title is where the brand lives —
+    # "Stan Ray Painter Pant", "Rowing Blazers Gift Card" — so dropping the `brand` field while
+    # keeping the title would have moved the brand name one line up rather than removed it.
+    # Her phrase is also the only label that cannot contradict what she just said, which is the
+    # whole job of a comprehension aid: the card now reads "Example: camp collar shirt" because
+    # that is the thing she asked him to picture.
     card = {
-        "item_name": str(row.get("title") or "").strip(),
+        "item_name": phrase.strip(),
         "image_url": str(row.get("image_url") or "").strip(),
-        "product_url": str(row.get("product_url") or "").strip(),
-        "brand": str(row.get("brand") or "").strip(),
     }
     if not card["item_name"] or not card["image_url"]:
         _log(Outcome.NO_IMAGE, phrase, extra=" reason=unrenderable")

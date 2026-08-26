@@ -1167,7 +1167,7 @@ export function LiveScreen() {
                   {displayedReferenceCards.map((card, index) => (
                     // Backend order is head-to-toe with alternatives adjacent — render as given.
                     <ReferenceCard
-                      key={`${card.product_url || card.item_name}-${index}`}
+                      key={`${card.image_url || card.item_name}-${index}`}
                       card={card}
                     />
                   ))}

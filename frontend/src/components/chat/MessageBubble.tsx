@@ -351,7 +351,7 @@ export function MessageBubble({ message, onSuggestionPress, onActionPress }: Mes
               contentContainerStyle={{ gap: 10, paddingRight: 4, alignItems: "flex-start" }}
             >
               {referenceCards.map((card, index) => (
-                <ReferenceCard key={`${card.product_url || card.item_name}-${index}`} card={card} />
+                <ReferenceCard key={`${card.image_url || card.item_name}-${index}`} card={card} />
               ))}
             </ScrollView>
           </View>
