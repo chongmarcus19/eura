@@ -1511,3 +1511,67 @@ def imperative_camera_invite(text: str) -> str | None:
     except Exception:
         return None
     return None
+
+
+# ---------------------------------------------------------------------------
+# DURABILITY PROMISES (2026-08-26, board Goal 3).
+#
+# `claim_register` (prompts/eura_coaching_system.py) has eight rules and each one is enforced by
+# a separately-named detector — except this one. BRAND DURABILITY IS THE ONLY RULE IN THE
+# SECTION WITH NO DETECTOR AT ALL, and its NOT-exemplar is almost verbatim the line that
+# shipped: the prompt bans "The construction holds up in a way Uniqlo's outerwear doesn't" and
+# Eura said "the duck canvas holds up in a way Dickies won't over a full season."
+#
+# Prompt-only bans leak. This is the deterministic half.
+#
+# DETECT-ONLY, AND FOR A MECHANICAL REASON RATHER THAN A CAUTIOUS ONE. Cutting the span out of
+# "The duck canvas holds up in a way Dickies won't over a full season." leaves "The duck
+# canvas."; cutting it from a copular frame leaves "It's." -> `orphaned_copula` -> `_guard`
+# silently rolls the WHOLE STAGE back and the banned claim ships anyway, at the cost of a
+# `validity_fires` (which is a hard gate). Attribution is not repair.
+#
+# THE SCOPE RULE (CD, board 14): could a knowledgeable person verify this claim by EXAMINING
+# the garment, or does it require PREDICTING THE FUTURE for this specific user? Material
+# properties are examinable. Longevity for a person is not.
+#
+# That line is where all the difficulty is, and it is why the false-positive list below is
+# longer than the true-positive one. "Linen wrinkles" and "raw denim will bleed onto light
+# shoes for the first few months" are FUTURE-TENSE and must still pass: they are properties of
+# the material, true of every instance, not predictions about his garment.
+#
+# And board 15 generalises it: the failure case for this round is making Eura sound like a
+# frontier model. She keeps full authority on trend calls, styling principles, occasion
+# calibration and brand positioning. A durability detector that fires on "Slim dates you" is
+# exactly the failure post 15 forbids — which is why the styling/trend/brand/occasion corpus is
+# in this detector's false-positive suite and not only in Goal 3's.
+_DURABILITY_PROMISE_RE = re.compile(
+    # Future tense in front of a SURVIVAL verb. The verb list is the load-bearing narrowing:
+    # "will bleed", "will wrinkle", "will soften", "will fade" are all material behaviour and
+    # none of them is here.
+    r"\b(?:will|'ll|’ll|gonna|going\s+to)\s+(?:\w+\s+){0,2}?"
+    r"(?:outlast|outlive|last|hold\s+up|survive|take\s+a\s+beating|still\s+look)\b"
+    # A comparison of LIFESPANS, which needs no future tense to be a prediction.
+    r"|\b(?:outlast|outlive)s?\b"
+    r"|\blasts?\s+(?:\w+\s+){0,2}?(?:longer|forever|a\s+lifetime|years|decades|seasons)\b"
+    r"|\blast\s+you\s+(?:years|forever|a\s+lifetime|decades)\b"
+    # "holds up" IS allowed to describe a material — "duck canvas holds up to abrasion" is
+    # examinable — so only the comparative and absolute frames fire. This is the prompt's own
+    # NOT-exemplar shape.
+    r"|\bhold(?:s|ing)?\s+up\s+(?:in\s+a\s+way|through|against|better\s+than|over\s+|for\s+)"
+    # The promise with the horizon attached but the verb left implicit.
+    r"|\b(?:feel|notice)\s+the\s+difference\s+(?:by|in|after|come)\b"
+    # Cost-per-wear and buy-it-once are durability promises in economic clothing.
+    r"|\bcost\s+per\s+wear\b"
+    r"|\bbuy\s+(?:it\s+)?once,?\s+cry\s+once\b",
+    re.I,
+)
+
+
+def has_durability_promise(text: str) -> bool:
+    """True when she promises how a garment will SURVIVE, rather than what it IS.
+
+    "Get the Carhartt." stays. "It will outlast yours by a season." goes. The difference is not
+    decisiveness — it is that the second is falsifiable by a future she cannot see, and she will
+    be found out by a user who still has the jacket next winter.
+    """
+    return bool(text and isinstance(text, str) and _DURABILITY_PROMISE_RE.search(text))

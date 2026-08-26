@@ -282,6 +282,11 @@ def _blank_capture() -> dict:
         "reopened_after_lock": [],
         # C1 — a currency question answered from static knowledge, asserted as fact.
         "unqualified_currency": [],
+        # GOAL 3 (2026-08-26) — a promise about how a garment will SURVIVE. The only rule in
+        # the prompt's `claim_register` section with no detector, and its NOT-exemplar is
+        # almost verbatim the line that shipped. Declared here rather than created on first
+        # write so a turn that did not fire reads as MEASURED-AND-ZERO.
+        "durability_promises": [],
         # E5 — the store noun. Declared here rather than created on first write, for the
         # reason the block above gives: a turn where it did not fire must read as
         # MEASURED-AND-ZERO, not as a key that happens to be absent. That distinction is

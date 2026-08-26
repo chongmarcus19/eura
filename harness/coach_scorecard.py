@@ -461,6 +461,12 @@ class CoachScorecard:
     # Gating on a proxy this loose would fail runs for phrasing. So it reports, the gap is
     # named, and C1 lands PROXY-MET rather than MET.
     unqualified_currency: list[str] = field(default_factory=list)
+    # GOAL 3 (2026-08-26) — she promised how a garment will SURVIVE. Not in GATE_FIELDS YET,
+    # and that is a staged decision rather than a soft one: a brand-new detector promoted
+    # straight to a hard gate poisons the corpus re-run this round depends on if it has one
+    # false positive left in it. Reported through the packs first; the promotion is the last
+    # thing this round does, once `brand_comparison` and `trend_literacy` have run clean.
+    durability_promises: list[str] = field(default_factory=list)
     # E2 — SHE REOPENED A SETTLED OUTFIT. An accessory, a purchase or a camera invite
     # on a turn after he asked to lock it in. GATED: "he told you it was finished" is
     # the clearest trust signal in a session, and adding to it says you were not
@@ -940,6 +946,7 @@ class CoachScorecard:
             "memory_narration": self.memory_narration,
             "reopened_after_lock": self.reopened_after_lock,
             "unqualified_currency": self.unqualified_currency,
+            "durability_promises": self.durability_promises,
             "recap_requests": self.recap_requests,
             "recap_misses": self.recap_misses,
             "recap_on_request_rate": _round(self.recap_on_request_rate),
@@ -1581,6 +1588,8 @@ def score_coach_run(
             card.contradicted_rationale.append(f'T{n}: "{bad}"')
         for stale in rw.get("unqualified_currency") or []:
             card.unqualified_currency.append(f'T{n}: "{stale}"')
+        for promise in rw.get("durability_promises") or []:
+            card.durability_promises.append(f'T{n}: "{promise}"')
         for add in rw.get("reopened_after_lock") or []:
             card.reopened_after_lock.append(f"T{n}: {add}")
         for leak in rw.get("memory_narration") or []:
@@ -1692,6 +1701,12 @@ def score_coach_run(
             f"currency (report) {len(card.unqualified_currency)} turn(s) answered a currency "
             "question from static knowledge, as fact "
             "(reported, not gated — the register half is a proxy; see C1)"
+        )
+    if card.durability_promises:
+        card.notes.append(
+            f"durability (report) {len(card.durability_promises)} turn(s) promised how a garment "
+            "will survive — falsifiable by a future she cannot see "
+            "(reported this round, gate promotion pending a clean pack run; see Goal 3)"
         )
     if card.reopened_after_lock:
         adds = "; ".join(str(a) for a in card.reopened_after_lock[:4])
