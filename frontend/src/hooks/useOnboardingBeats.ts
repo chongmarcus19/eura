@@ -136,15 +136,27 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     }
   }, [setMicPaused, playOrDwell]);
 
-  // The selected Precision Lock cue starts with the arrival, then the same
-  // player hands cleanly into the intro when EuraArrival completes. It is a
-  // fixed A-major asset generated in-repo, not runtime synthesis.
-  useEffect(() => {
-    if (!active || isDone || beat !== 2 || arrivalReady || arrivalSoundStartedRef.current) return;
-    arrivalSoundStartedRef.current = true;
-    const asset = EURA_AUDIO.onboarding.precisionLock();
-    if (asset != null) void playBundled(asset);
-  }, [active, arrivalReady, beat, isDone, playBundled]);
+  // EuraArrival calls this at the exact moment its visual clock starts. Starting
+  // on component mount ran the sound up to ~200ms ahead while the component was
+  // still resolving the system Reduce Motion preference.
+  const startArrival = useCallback(
+    (onAudioStart: () => void) => {
+      if (arrivalSoundStartedRef.current) {
+        onAudioStart();
+        return;
+      }
+      arrivalSoundStartedRef.current = true;
+      const asset = EURA_AUDIO.onboarding.precisionLock();
+      if (asset == null) {
+        onAudioStart();
+        return;
+      }
+      void playBundled(asset, { onPlaybackStart: onAudioStart }).then((played) => {
+        if (!played) onAudioStart();
+      });
+    },
+    [playBundled],
+  );
 
   // --- Beat 2: intro. Plays after the arrival and advances to the chips on its own. ---
   useEffect(() => {
@@ -289,6 +301,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     toggleChip,
     confirmLane,
     leavePinterest,
+    startArrival,
     markArrivalComplete,
   };
 }

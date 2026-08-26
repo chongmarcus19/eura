@@ -32,6 +32,7 @@ interface OnboardingBeatsProps {
   onToggleChip: (id: string) => void;
   onConfirmLane: () => void;
   onLeavePinterest: () => void;
+  onArrivalStart: (onAudioStart: () => void) => void;
   onArrivalComplete: () => void;
 }
 
@@ -74,6 +75,7 @@ export function OnboardingBeats({
   onToggleChip,
   onConfirmLane,
   onLeavePinterest,
+  onArrivalStart,
   onArrivalComplete,
 }: OnboardingBeatsProps) {
   const { colors } = useTheme();
@@ -101,7 +103,7 @@ export function OnboardingBeats({
               <CaptionRail subtitle={subtitle} />
             </View>
           ) : (
-            <EuraArrival onComplete={onArrivalComplete} />
+            <EuraArrival onStart={onArrivalStart} onComplete={onArrivalComplete} />
           ))}
 
         {/* Beats 3 and 4 are the two beats the user DOES something on, and they were
@@ -137,10 +139,9 @@ export function OnboardingBeats({
             first-session-coaching #6, the readback lines didn't land) — she
             just settles in while Hume connects, then asks the opener. */}
         {beat === 5 && (
-          <View className="flex-1">
-            <View className="flex-1 items-center justify-center px-8">
-              <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
-            </View>
+          <View className="flex-1 items-center justify-center px-8">
+            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
+            <View className="h-3" />
             <CaptionRail subtitle={subtitle} />
           </View>
         )}

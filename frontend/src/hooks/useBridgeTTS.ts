@@ -23,6 +23,7 @@ type SequenceItem = { bundled: EuraAudioAsset } | { text: string };
 interface BundledPlaybackOptions {
   timeline?: EuraAudioTimeline;
   onCaptionChange?: (caption: string | null) => void;
+  onPlaybackStart?: () => void;
 }
 
 // Safety net for a dropped/delayed native `didJustFinish` event. The longest
@@ -30,6 +31,10 @@ interface BundledPlaybackOptions {
 // past any legitimate clip length so a lost event can never hang onboarding
 // indefinitely (observed: a stall of ~26s with no native event ever arriving).
 const PLAYBACK_TIMEOUT_MS = 15000;
+// A short visual hold keeps the card from vanishing on the speaker's final
+// consonant. Current phrase gaps are at least 260ms, so this cannot clear the
+// following phrase after it has appeared.
+const CAPTION_LINGER_MS = 225;
 
 export function useBridgeTTS() {
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -84,7 +89,7 @@ export function useBridgeTTS() {
 
       timeline.captions.forEach((cue) => {
         schedule(cue.startMs, () => captionCallbackRef.current?.(cue.text));
-        schedule(cue.endMs, () => captionCallbackRef.current?.(null));
+        schedule(cue.endMs + CAPTION_LINGER_MS, () => captionCallbackRef.current?.(null));
       });
     },
     [audioLevel, clearPlaybackTimeline],
@@ -215,6 +220,7 @@ export function useBridgeTTS() {
           resolve();
         };
         startPlaybackTimeline(options);
+        options?.onPlaybackStart?.();
         player.play();
       });
       return true;

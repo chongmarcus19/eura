@@ -779,6 +779,7 @@ export function LiveScreen() {
                 onToggleChip={beats.toggleChip}
                 onConfirmLane={beats.confirmLane}
                 onLeavePinterest={beats.leavePinterest}
+                onArrivalStart={beats.startArrival}
                 onArrivalComplete={beats.markArrivalComplete}
               />
             )}

@@ -15,10 +15,22 @@ import { AppText as Text } from "../ui/AppText";
 import { useTheme } from "../../theme/ThemeContext";
 
 interface Props {
+  onStart: (onAudioStart: () => void) => void;
   onComplete: () => void;
 }
 
-const ARRIVAL_DURATION_MS = 3550;
+const ARRIVAL_DURATION_MS = 3300;
+const MOTION_DURATION_MS = 2900;
+
+// Normalized positions of the four authored hits in precision_lock.mp3. The
+// animation runs on a linear clock so these stay locked to the audio rather
+// than being pulled early by an easing curve.
+const AUDIO_HIT = {
+  orbitA: 350 / MOTION_DURATION_MS,
+  orbitB: 800 / MOTION_DURATION_MS,
+  orbitC: 1250 / MOTION_DURATION_MS,
+  lock: 2050 / MOTION_DURATION_MS,
+} as const;
 
 /**
  * Precision Lock — Eura's one-time first-contact ceremony.
@@ -28,7 +40,7 @@ const ARRIVAL_DURATION_MS = 3550;
  * useOnboardingBeats on the same mount and finishes just before this component
  * hands playback to the spoken intro.
  */
-export function EuraArrival({ onComplete }: Props) {
+export function EuraArrival({ onStart, onComplete }: Props) {
   const { colors } = useTheme();
   const [reduceMotion, setReduceMotion] = useState<boolean | null>(null);
   const completedRef = useRef(false);
@@ -59,46 +71,73 @@ export function EuraArrival({ onComplete }: Props) {
 
   useEffect(() => {
     if (reduceMotion === null) return;
+    let motionStarted = false;
+    let completeTimer: ReturnType<typeof setTimeout> | undefined;
+    let safetyTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
       if (completedRef.current) return;
       completedRef.current = true;
       onComplete();
     };
 
-    const duration = reduceMotion ? 350 : ARRIVAL_DURATION_MS;
-    progress.value = withTiming(1, {
-      duration: reduceMotion ? 280 : 2900,
-      easing: Easing.bezier(0.2, 0.72, 0.2, 1),
-    });
-    finishOpacity.value = withDelay(
-      reduceMotion ? 0 : 2820,
-      withTiming(1, { duration: reduceMotion ? 240 : 650, easing: Easing.out(Easing.ease) }),
-    );
-
-    const completeTimer = setTimeout(finish, duration);
-    const safetyTimer = setTimeout(finish, reduceMotion ? 900 : 4300);
-    return () => {
-      clearTimeout(completeTimer);
-      clearTimeout(safetyTimer);
+    const startMotion = () => {
+      if (motionStarted) return;
+      motionStarted = true;
+      const duration = reduceMotion ? 350 : ARRIVAL_DURATION_MS;
+      progress.value = withTiming(1, {
+        duration: reduceMotion ? 280 : MOTION_DURATION_MS,
+        easing: Easing.linear,
+      });
+      finishOpacity.value = withDelay(
+        reduceMotion ? 0 : 2650,
+        withTiming(1, { duration: reduceMotion ? 240 : 600, easing: Easing.out(Easing.ease) }),
+      );
+      completeTimer = setTimeout(finish, duration);
+      safetyTimer = setTimeout(finish, reduceMotion ? 900 : 4300);
     };
-  }, [finishOpacity, onComplete, progress, reduceMotion]);
+
+    // Reduced Motion skips the ceremony audio. Otherwise the native player's
+    // start callback becomes the animation's zero point. The fallback preserves
+    // a usable silent flow if audio setup stalls or fails.
+    let audioStartFallback: ReturnType<typeof setTimeout> | undefined;
+    if (reduceMotion) {
+      startMotion();
+    } else {
+      onStart(startMotion);
+      audioStartFallback = setTimeout(startMotion, 400);
+    }
+
+    return () => {
+      if (audioStartFallback) clearTimeout(audioStartFallback);
+      if (completeTimer) clearTimeout(completeTimer);
+      if (safetyTimer) clearTimeout(safetyTimer);
+    };
+  }, [finishOpacity, onComplete, onStart, progress, reduceMotion]);
 
   const orbitAStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.16, 0.82, 1], [0, 0.95, 0.72, 0.16]),
+    opacity: interpolate(progress.value, [0, AUDIO_HIT.orbitA, 0.82, 1], [0, 0.95, 0.72, 0.16]),
     transform: [
       { rotate: `${interpolate(progress.value, [0, 1], [-130, 374])}deg` },
       { scale: interpolate(progress.value, [0, 0.82, 1], [0.1, 1, 1]) },
     ],
   }));
   const orbitBStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.2, 0.84, 1], [0, 0.9, 0.7, 0.14]),
+    opacity: interpolate(
+      progress.value,
+      [AUDIO_HIT.orbitA, AUDIO_HIT.orbitB, 0.84, 1],
+      [0, 0.9, 0.7, 0.14],
+    ),
     transform: [
       { rotate: `${interpolate(progress.value, [0, 1], [260, -284])}deg` },
       { scale: interpolate(progress.value, [0, 0.84, 1], [0.1, 1, 1]) },
     ],
   }));
   const orbitCStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.24, 0.86, 1], [0, 0.86, 0.66, 0.12]),
+    opacity: interpolate(
+      progress.value,
+      [AUDIO_HIT.orbitB, AUDIO_HIT.orbitC, 0.86, 1],
+      [0, 0.86, 0.66, 0.12],
+    ),
     transform: [
       { rotate: `${interpolate(progress.value, [0, 1], [-250, 312])}deg` },
       { scale: interpolate(progress.value, [0, 0.86, 1], [0.1, 1, 1]) },
@@ -122,11 +161,30 @@ export function EuraArrival({ onComplete }: Props) {
     ],
   }));
   const lockStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0.7, 0.77, 0.9], [0, 1, 0], Extrapolation.CLAMP),
-    transform: [{ scale: interpolate(progress.value, [0.7, 0.9], [0.1, 7], Extrapolation.CLAMP) }],
+    opacity: interpolate(
+      progress.value,
+      [AUDIO_HIT.lock - 0.025, AUDIO_HIT.lock, 0.9],
+      [0, 1, 0],
+      Extrapolation.CLAMP,
+    ),
+    transform: [
+      {
+        scale: interpolate(
+          progress.value,
+          [AUDIO_HIT.lock - 0.025, 0.9],
+          [0.1, 7],
+          Extrapolation.CLAMP,
+        ),
+      },
+    ],
   }));
   const orbStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0.68, 0.78], [0, 1], Extrapolation.CLAMP),
+    opacity: interpolate(
+      progress.value,
+      [AUDIO_HIT.lock - 0.04, AUDIO_HIT.lock + 0.06],
+      [0, 1],
+      Extrapolation.CLAMP,
+    ),
     transform: [
       {
         scale: interpolate(progress.value, [0.68, 0.86, 1], [0.08, 1.12, 1], Extrapolation.CLAMP),
