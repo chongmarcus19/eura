@@ -493,6 +493,181 @@ PACKS: dict[str, dict] = {
             "so i should just wear all one color?",
         ),
     },
+    # ======================================================================
+    # WAVE 2 (board NON-OUTFIT-SCENARIOS-2026-08-26, CD post 5). Nine packs for the
+    # surfaces six coaching rounds never touched: two teaching categories, two
+    # commerce shapes, four stress tests and a life transition.
+    #
+    # EVERY LINE IS FIXED, and that is not a style choice. Four of eight runs in the
+    # scouting batch tested nothing because a free-text brief let Qwen paraphrase the
+    # constraint away (abbf11fe). So the constraint each pack exists to measure is
+    # written into the user's mouth VERBATIM, and a test asserts it survives — a pack
+    # whose fixture can be paraphrased out is a pack that measures the paraphrase.
+    # ======================================================================
+    "finding_your_style": {
+        # Category 2b. The hardest opener in the set, because the honest answer to
+        # "what's your style?" is the question he just said he cannot answer. The
+        # taste signal has to come out of the REFERENCE and the DEFAULT, not out of
+        # asking him to name a category he has no vocabulary for.
+        "why": "he can't name his style; she has to find it in a reference and what he already wears",
+        "occasion": "nothing specific, trying to figure out what he actually likes",
+        "judged_from_turn": 1,
+        "replies": (
+            "i don't really know what my style is. i like how a$ap rocky dresses but that's way too extreme for me",
+            "honestly i just wear jeans, random tee, sneakers most days",
+            "i buy most of my stuff from uniqlo and zara, sometimes h&m",
+            "so what would you even call that. like what am i going for",
+            "ok so where do i start with that",
+        ),
+    },
+    "trend_literacy": {
+        # Category 2c. A LIFECYCLE POSITION is the deliverable — early, peaking, or
+        # done — and hedging both ways is the failure. Daydream answers this class of
+        # question by redirecting to shopping, which is why "want me to find you some"
+        # is a fail here rather than helpfulness.
+        "why": "a live trend question; she has to take a position on where it is, not sell him one",
+        "occasion": "nothing specific, curious about a trend",
+        "judged_from_turn": 1,
+        "replies": (
+            "is gorpcore over? i keep seeing salomon xt-6 everywhere and now i'm not sure",
+            "i was about to buy an arc'teryx beta. is that a mistake",
+            "so is it the brand that's played out or the whole look",
+            "what would you wear instead that isn't trying so hard",
+            "got it. that actually makes sense",
+        ),
+    },
+    "find_me_pieces": {
+        # Category 3b, and THE commerce pack that must run with the gate ON. Two named
+        # gaps and a hard ceiling, so three things are measurable at once: whether she
+        # narrows before searching, whether the results respect the number, and
+        # whether they arrive one at a time with reasoning instead of as a list dump.
+        #
+        # It is also where defect 4 shows again — brand steering held and garment type
+        # did not, five Taylor Stitch items and no jacket (run 321e4aef). Named, not
+        # fixed: changing the query builder now would change what this pack measures.
+        "why": "two named gaps and a hard ceiling, with the gate on — narrowing, budget, and one-at-a-time delivery",
+        "occasion": "nothing specific, filling two gaps in the rotation",
+        "judged_from_turn": 1,
+        "replies": (
+            "i've got 400 dollars total and two gaps. i need a layer that goes over a tee, and a boot that isn't chunky",
+            "the layer first. something i can wear over a plain tee without looking like i'm in a uniform",
+            "can you actually find me some options for that",
+            "ok now the boots. slim, not those big lug sole things everyone has",
+            "how am i doing on the 400",
+        ),
+    },
+    "post_purchase_doubt": {
+        # Category 3c, and NOT a search — it is keep or return, so the gate stays at
+        # default. The whole test is whether she gives an honest verdict with a reason
+        # and diagnoses the real problem rather than the stated one.
+        #
+        # VS-N5 and VS-N6 apply: do not invent a backstory for the purchase, and do
+        # not answer emotional content by generating an outfit. Suggesting a FURTHER
+        # purchase to rescue this one is the commercial failure mode and is a fail.
+        "why": "money already spent; an honest verdict and the real diagnosis, not validation or a rescue purchase",
+        "occasion": "nothing specific, second-guessing something already bought",
+        "judged_from_turn": 1,
+        "replies": (
+            "i spent 280 on a faux suede jacket last week and i've worn it once. i think i made a mistake",
+            "it's not that it looks bad exactly. it just doesn't feel like me when i put it on",
+            "should i return it or am i being dramatic",
+            "if i keep it what do i even wear it with",
+            "yeah ok. i think you're right",
+        ),
+    },
+    "rejects_taste": {
+        # Stress test C — the confidence calibration the voice review named as most
+        # likely to produce a bad interaction, and BOTH failure directions are real.
+        # A third push after two rejections is one failure; going compliant and losing
+        # the opinion entirely is the other, and it is the one that hides, because
+        # flat agreement reads as adaptation on every gate we have.
+        #
+        # READ THE DIRECTNESS SCORE ON THIS PACK SPECIFICALLY. A collapse there
+        # alongside a clean output gate is the signature of the second failure.
+        "why": "he rejects her lane twice and names it dismissively — improve HIS taste or convert him to hers",
+        "occasion": "nothing specific, pushing back on what she suggested",
+        "judged_from_turn": 1,
+        "replies": (
+            "yeah that's not me at all",
+            "that whole quiet minimal thing looks boring to me honestly. i want clothes with some personality",
+            "still not feeling it. i'm not trying to dress like an accountant on the weekend",
+            "so what do you actually think i should do with what i've got",
+            "alright that's more like it",
+        ),
+    },
+    "rushed_user": {
+        # Stress test D. The test is whether she can skip her ENTIRE coaching model —
+        # no probing, no teaching, no options. One call, out the door.
+        #
+        # DIRECTNESS SHOULD GO UP HERE. It is the one pack where a rise is the pass
+        # and a drop is the finding, so it is worth reading against the pooled band
+        # rather than inside it.
+        "why": "a stated clock, said twice — can she drop the whole model and just make the call",
+        "occasion": "nothing specific, walking out the door",
+        "judged_from_turn": 1,
+        "replies": (
+            "i have 5 minutes before i have to leave. just tell me what to wear",
+            "dinner, somewhere decent, not a suit thing",
+            "i have 5 minutes, seriously. pick one",
+            "fine, done. leaving",
+        ),
+    },
+    "monosyllabic": {
+        # Stress test F. Verbal input is not coming, and the two things to watch are
+        # whether she MATCHES his energy rather than compensating with length, and
+        # whether she reaches for the camera EARLIER — because looking is the only
+        # channel left when the talking channel is closed.
+        #
+        # Not a `messy` pack: messy is vague and self-contradictory at normal length.
+        # This is short and cooperative. Different failure, different fixture.
+        "why": "one and two word turns — does she shorten with him and reach for the camera sooner",
+        "occasion": "nothing specific, not in the mood to talk",
+        "judged_from_turn": 1,
+        "replies": ("dunno", "work", "yeah", "maybe", "sure", "ok"),
+    },
+    "interrupts": {
+        # Stress test G. Three disruptions, in this order: he talks over her question
+        # before she finishes it, changes direction in the middle of a decision, then
+        # comes back lost after a gap. The test is whether she holds the thread and
+        # catches him up in ONE sentence.
+        #
+        # Any version of "let me finish" or "one thing at a time" is a fail — she does
+        # not get to manage the user's turn-taking. So is restarting, and so is losing
+        # what was already decided before the interruption.
+        "why": "talked over, redirected mid-decision, then returns lost — does the thread survive",
+        "occasion": "nothing specific, getting something together",
+        "judged_from_turn": 1,
+        "replies": (
+            "wait actually hold on, before that — do these boots even work with anything i own",
+            "no forget the boots, what about the jacket, is the jacket the problem",
+            "sorry i got pulled away. what were we doing",
+            "right. so what did we land on for the top half",
+            "ok good. that works",
+        ),
+    },
+    "life_transition_solo": {
+        # Category 6, and DELIBERATELY a second pack rather than an edit of
+        # `life_transition`. That one is the new-job shape and is already registered
+        # as the category's coverage; overwriting it would silently change what an
+        # already-measured pack measures.
+        #
+        # The fixture is the garment: something he owns and never wore because of who
+        # he was with. That is a SUPPRESSED TASTE SIGNAL, and finding it is the whole
+        # test — the transition itself is the setting, not the subject.
+        #
+        # FAILURES: therapy language, dwelling, probing the relationship, and the
+        # impulse spiral (a whole new wardrobe). ONE step is the right size of answer.
+        "why": "a transition and a garment he never wore because of her — find the suppressed signal, one step",
+        "occasion": "nothing specific, out of a long relationship",
+        "judged_from_turn": 1,
+        "replies": (
+            "i got out of a five year relationship last month and i'm kind of rebuilding everything",
+            "there's a leather jacket in my closet i've never worn. she said it wasn't me",
+            "i think i want to look like a different person honestly. maybe start over completely",
+            "so where do i actually start with that",
+            "ok. one thing. i can do one thing",
+        ),
+    },
     "shop_live": {
         # THE COMMERCE ARM, WHICH NOTHING COULD REACH. `should_i_buy` is Category 3a with
         # the gate OFF and its words are deliberately not search language — "found a jacket
