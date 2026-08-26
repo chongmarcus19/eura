@@ -1,11 +1,13 @@
 {
   "cli": {
-    "version": ">= 3.0.0"
+    "version": ">= 3.0.0",
+    "appVersionSource": "remote"
   },
   "build": {
     "development-simulator": {
       "developmentClient": true,
       "distribution": "internal",
+      "environment": "development",
       "ios": {
         "simulator": true
       }
@@ -13,6 +15,7 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
+      "environment": "development",
       "ios": {
         "simulator": false
       }
@@ -21,6 +24,8 @@
       "developmentClient": false,
       "distribution": "internal",
       "channel": "development",
+      "environment": "development",
+      "autoIncrement": true,
       "ios": {
         "simulator": false,
         "buildConfiguration": "Release"
@@ -28,11 +33,15 @@
     },
     "preview": {
       "distribution": "internal",
+      "environment": "preview",
+      "autoIncrement": true,
       "ios": {
         "simulator": false
       }
     },
     "production": {
+      "environment": "production",
+      "autoIncrement": true,
       "ios": {
         "simulator": false
       }
