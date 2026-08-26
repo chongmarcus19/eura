@@ -383,6 +383,116 @@ def _guard(stage: str, before: str, after: str, fired: list) -> str:
     return result
 
 
+# --------------------------------------------------------------------------- #
+# THE TRUNCATION GUARD (post-calibration defect 2)                             #
+#                                                                             #
+# The workwear run shipped this, to a user, on voice:                          #
+#                                                                             #
+#     "...tell me what is missing or worn out and we"                          #
+#                                                                             #
+# The 150-token model ceiling cut the sentence and every gate downstream was   #
+# silent, because `_guard` classifies an INHERITED malformation as "not the    #
+# rewriter's fault" — correctly, for attribution — and then ships it anyway.   #
+# Attribution is not repair. Nothing in the chain trimmed it.                  #
+#                                                                             #
+# WHAT THIS IS AND IS NOT. It is a REPAIR of the model's own output, run       #
+# before any other stage so every stage below sees a finished sentence. It is  #
+# not a rewrite: it only ever DELETES a trailing fragment, back to the last    #
+# sentence that terminated. It never edits words, never reorders, and never    #
+# returns empty — a turn that is nothing BUT a fragment is left exactly as it  #
+# was for the malformed gate to fail, because silence is worse than a fragment #
+# and the honest repair for that turn is a regeneration, not an amputation.    #
+#                                                                             #
+# PRECISION OVER COVERAGE, the same doctrine as `_is_malformed` above, and     #
+# here it has a sharper edge: this stage DELETES SHIPPED TEXT. A false         #
+# positive costs the user a real sentence. So the whole guard is conditioned   #
+# on THE MISSING TERMINAL PUNCTUATION — a token-ceiling cut takes the rest of  #
+# the clause and the full stop with it, so the residue ends mid-air. That one  #
+# condition is what keeps "Jacket and boots. That is the fit." intact: it ends #
+# on a period, so nothing here even looks at it. The lone exception is the     #
+# dangling ANNOUNCEMENT ("That's the fit. One thing."), which is a complete    #
+# sentence in the wrong place rather than a severed one, and is already        #
+# spelled out by `_DANGLING_ANNOUNCEMENT_RE`.                                  #
+# --------------------------------------------------------------------------- #
+
+# A coordinator or subordinator left holding nothing. "and we", "but I",
+# "before I", "because", "so", "if", "when", "which", "that".
+#
+# The optional trailing pronoun/determiner is what catches the observed shape:
+# the cut landed one word PAST the conjunction ("...and we"), so anchoring on the
+# conjunction alone would have missed the very response this exists for.
+#
+# THE RELATIVE PRONOUNS ARE NOT IN THE BARE GROUP, and that split cost a test case.
+# "That's the base with that" is the documented-correct output of the A1 repair —
+# see `_NAKED_FUNCTION_TAIL_RE` — and a bare trailing `that` would have deleted it.
+# A relative pronoun only reads as severed once a subject has landed behind it
+# ("...the one which I"), so it fires only with the pronoun group present.
+_TRUNCATED_CONNECTIVE_RE = re.compile(
+    r"\b(?:"
+    r"(?:and|but|or|nor|so|because|if|when|while|before|after|since|unless|until"
+    r"|although|though)"
+    r"(?:\s+(?:i|we|they|he|she|you|it|the|an?|my|your|that|this))?"
+    r"|(?:which|that|whether|who)\s+(?:i|we|they|he|she|you|it)"
+    r")\s*[,;:]?\s*$",
+    re.I,
+)
+
+# Sentence terminator, followed by whitespace/closing punctuation or end of string.
+# The lookahead keeps "3.5 inches" and "J.Crew" from reading as sentence ends.
+_SENTENCE_END_RE = re.compile(r"[.!?\u2026](?=[\s\"\')\]]|$)")
+
+
+def _truncated_tail(text: str):
+    """Return (reason, fragment_start) when `text` ends mid-thought, else None."""
+    stripped = (text or "").rstrip()
+    if not stripped:
+        return None
+    # An announcement that announced nothing. Punctuation-tolerant on purpose —
+    # see the section note; this one is a whole sentence, not a severed one.
+    m = _DANGLING_ANNOUNCEMENT_RE.search(stripped)
+    if m:
+        return "dangling_announcement", m.start()
+    # Everything below requires the missing full stop. That is the whole precision
+    # argument for a stage that deletes text.
+    if stripped[-1] in ".!?\u2026":
+        return None
+    for reason, pattern in (
+        ("dangling_connective", _TRUNCATED_CONNECTIVE_RE),
+        ("dangling_preposition", _DANGLING_PREP_RE),
+        ("severed_complement", _NAKED_FUNCTION_TAIL_RE),
+    ):
+        m = pattern.search(stripped)
+        if m:
+            return reason, m.start()
+    return None
+
+
+def trim_incomplete_tail(response: str) -> str:
+    """Trim a response that was cut mid-clause back to its last complete sentence.
+
+    Pure, never raises, and never returns empty or longer than it was given.
+    """
+    if not isinstance(response, str) or not response.strip():
+        return response
+    stripped = response.rstrip()
+    found = _truncated_tail(stripped)
+    if not found:
+        return response
+    reason, frag_start = found
+    ends = [m.end() for m in _SENTENCE_END_RE.finditer(stripped) if m.end() <= frag_start + 1]
+    if not ends:
+        # Nothing finished to fall back to. Leave it whole: the malformed gate is
+        # the right place for a turn with no complete sentence in it, and an empty
+        # response is the one outcome worse than a fragment.
+        logger.warning("[TRUNCATION] %s with no complete sentence to keep: %r", reason, stripped[-60:])
+        return response
+    trimmed = stripped[: ends[-1]].rstrip()
+    if not trimmed:
+        return response
+    logger.warning("[TRUNCATION] trimmed %s: dropped %r", reason, stripped[ends[-1] :].strip()[:80])
+    return _guard("truncation", response, trimmed, [reason])
+
+
 # Context window around a match: if "you mentioned" / "you talked about" /
 # "if you have" / "didn't you say" appears within this many characters of
 # the "your X" match, treat the reference as already hedged and skip.

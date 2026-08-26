@@ -61,6 +61,7 @@ from controller.response_rewriter import (
     suppress_repeat_question,
     suppress_restatement,
     scrub_phrase_tics,
+    trim_incomplete_tail,
 )
 from controller.coaching_keywords import (
     asks_for_recap,
@@ -1535,6 +1536,15 @@ class MiraController(
                 _outfit_locked = bool(self.fsm is not None and (self.fsm.in_session_state or {}).get("locked_at_turn"))
 
                 begin_rewrite_capture(final_response)
+
+                # 3b-0b. THE TRUNCATION GUARD — first, because every stage below assumes
+                # it is reading finished sentences. The workwear run shipped "...tell me
+                # what is missing or worn out and we" to a user: the 150-token ceiling cut
+                # the clause, `_guard` attributed the malformation to the model (correctly)
+                # and then shipped it, and nothing in the chain trimmed it. Deletes a
+                # severed trailing fragment back to the last complete sentence; never
+                # empties a turn. See trim_incomplete_tail.
+                final_response = trim_incomplete_tail(final_response)
 
                 final_response = rewrite_assertive_conversational(
                     final_response,
