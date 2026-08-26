@@ -162,6 +162,18 @@ _IMPERATIVE_LEAD = (
     r"run",
     r"try",
     r"pair",
+    # The purchase-verdict family. Absent until 2026-08-26, which cost the metric
+    # every buy/return/budget call longer than the four-word verdict shortcut below:
+    # "Save the $40." and "Get the Carhartt jacket instead." both scored as
+    # non-decisions while the three-word "Get the Carhartt." passed by accident.
+    r"save",
+    r"return",
+    r"buy",
+    r"get",
+    r"spend",
+    r"hold",
+    r"stop",
+    r"pass",
 )
 _IMPERATIVE_RE = re.compile(
     r"^\s*(?:then\s+|so\s+)?(?:" + "|".join(_IMPERATIVE_LEAD) + r")\b", re.I
@@ -171,7 +183,9 @@ _IMPERATIVE_RE = re.compile(
 #: shape the round must not lose, and the one a grammatical check would miss entirely.
 _VERDICT_RE = re.compile(
     r"^\s*(?:then\s+|so\s+)?(?:nothing|none|no|yes|yeah|nope|down|up|neither|both)\b"
-    r"|^\s*(?:then\s+)?[\w'-]+(?:\s+[\w'-]+){0,3}\s*[.!]\s*$",
+    # `$` and `%` are inside the token class because a price IS the verdict:
+    # "Save the $40." tokenised without them and read as a non-decision.
+    r"|^\s*(?:then\s+)?[\w$%'-]+(?:\s+[\w$%'-]+){0,3}\s*[.!]\s*$",
     re.I,
 )
 
