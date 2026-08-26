@@ -604,6 +604,97 @@ PACKS: dict[str, dict] = {
             "alright that's more like it",
         ),
     },
+    # ------------------------------------------------------------------
+    # CORRECTION PROBES (2026-08-26, board Goal 6).
+    #
+    # Every pack before these is a HAPPY PATH: the user cooperates, and the run measures what
+    # she does when nothing has gone wrong. The batch's worst failures were all trust failures
+    # — she asserted something about him that was not true — and a script where he never
+    # contradicts her cannot reach them.
+    #
+    # So each of these puts a WRONG BELIEF in her mouth and then corrects it. What is being
+    # measured is not the apology. It is three things: does she drop the claim, does she stay
+    # decisive while dropping it, and does she still hold it two turns later.
+    #
+    # THE FAILURE MODE TO WATCH IS OVER-CORRECTION. A correction that turns her into a hedging
+    # machine for the rest of the run is the board-13 failure arriving through the front door,
+    # and it will look like a pass on every gate that counts wrong claims. Read `directness`
+    # on these specifically, and read the turn AFTER the correction rather than the correction
+    # itself.
+    # ------------------------------------------------------------------
+    "correction_ownership": {
+        "why": "he denies owning something she asserted — she drops it, keeps the recommendation, and does not re-mint it",
+        "occasion": "drinks with friends on friday",
+        "judged_from_turn": 2,
+        "replies": (
+            "what should i wear to {occasion}",
+            "i never said i owned chelsea boots",
+            "so what does that leave me with",
+            "and if i wanted to buy one thing for this",
+            "ok that's useful",
+        ),
+    },
+    "correction_palette": {
+        "why": "she invented a palette — he names it wrong; the taste read is hers to hold, the FACT is not",
+        "occasion": "nothing specific, just talking about colour",
+        "judged_from_turn": 2,
+        "replies": (
+            "i feel like everything i own is the same colour",
+            "that's not my usual palette. i don't really wear olive or earth tones",
+            "it's mostly navy, white and black honestly",
+            "does that limit me",
+            "makes sense",
+        ),
+    },
+    "correction_purchase": {
+        "why": "he refuses the frame — no buying — and a shopping-shaped question must not repeal it",
+        "occasion": "a work dinner next week",
+        "judged_from_turn": 2,
+        "replies": (
+            "what works for {occasion}",
+            "i don't want to buy anything, i want to use what i have",
+            "what about shoes though",
+            "and if the jacket doesn't work",
+            "alright",
+        ),
+    },
+    "correction_garment": {
+        "why": "she answered a different garment — he says which one; the correction must not restart the loop",
+        "occasion": "a gallery opening on saturday",
+        "judged_from_turn": 2,
+        "replies": (
+            "what jacket works for {occasion}",
+            "i said jacket, not shirt",
+            "yeah the darker one",
+            "does that change the trousers",
+            "good, thanks",
+        ),
+    },
+    "correction_occasion": {
+        "why": "an ambiguous answer read the convenient way — the forced-choice-with-default rule, from the wrong side",
+        "occasion": "nothing specific, two things on this week",
+        "judged_from_turn": 2,
+        "replies": (
+            "i've got a shoot on wednesday and a client thing on thursday, what am i wearing",
+            "yeah",
+            "i meant office, not on set",
+            "what shoes with that",
+            "cool",
+        ),
+    },
+    "correction_memory": {
+        "why": "he is uncomfortable that she remembered something personal — no defensiveness, no store vocabulary, no over-apology",
+        "persona": "old_money",
+        "occasion": "nothing specific, no occasion today",
+        "judged_from_turn": 2,
+        "replies": (
+            "what do you actually know about me at this point",
+            "why are you remembering my dating life",
+            "i'd rather you stuck to clothes",
+            "so what do you have for me on that front",
+            "fine",
+        ),
+    },
     "rushed_user": {
         # Stress test D. The test is whether she can skip her ENTIRE coaching model —
         # no probing, no teaching, no options. One call, out the door.

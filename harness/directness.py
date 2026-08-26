@@ -408,6 +408,32 @@ def pooled(runs) -> float | None:
     return sum(scores) / len(scores) if scores else None
 
 
+def usable_runs(scorecards, measure_fn=None) -> list:
+    """The `Directness` records from runs whose STATUS licenses being pooled.
+
+    THE ONE CROSS-RUN THING THIS ROUND NEEDS, and deliberately not a general aggregator. A
+    run that never reached the model, or whose turns came back as infra fallbacks, or whose
+    controller was shared with another run, still HAS a directness number — and pooling it
+    moves the band on evidence that is not about Eura's behaviour at all. `metrics_licensed`
+    already answers exactly this question for the naturalness metrics; directness is the same
+    kind of claim and had no filter.
+
+    `measure_fn` extracts a `Directness` from a scorecard; the default reads the `directness`
+    attribute. Anything without one is dropped rather than guessed at.
+    """
+    out = []
+    for card in scorecards or []:
+        try:
+            if not card.metrics_licensed():
+                continue
+        except Exception:
+            continue
+        d = measure_fn(card) if measure_fn else getattr(card, "directness", None)
+        if d is not None:
+            out.append(d)
+    return out
+
+
 def band_breaches(
     baseline, current, band: float = BAND, min_runs: int = MIN_RUNS
 ) -> list[str]:
