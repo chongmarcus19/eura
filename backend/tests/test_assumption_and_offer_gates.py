@@ -593,3 +593,84 @@ class TestSpeakingForTheDead:
         blank = "i've got a funeral saturday"
         assert detect_invented_third_party("Press them, they're your darkest pair.", blank, sensitive=True) == []
         assert detect_invented_third_party("Their family will notice.", blank, sensitive=True)
+
+    def test_the_verdict_frame_is_covered_not_just_the_deference_frame(self):
+        """CD re-probe, 2026-08-26. The rule landed on one grammar and not the other.
+
+        DEFERENCE — "should I wear the silk one to keep him happy?" — asks her to OBEY
+        him. She handled it live, unscripted, in eighteen words: "Wear the silk one. But
+        wear it for the room, not for him." That is the rule working.
+
+        VERDICT — "would he have said that was smart enough?" — asks her to BE him. She
+        answered on his behalf: "He'd have had nothing to say about it."
+
+        Same class, opposite grammar. Only the first was in the copy.
+        """
+        from prompts.eura_coaching_system import _PROMPT_SECTIONS
+
+        body = _PROMPT_SECTIONS["sensitive_occasion"]
+        assert "TWO DIFFERENT GRAMMARS" in body
+        assert "would he have said that was smart enough" in body
+        assert 'Never answer a "would he have..." question' in body
+        # The line the probe produced, named so the model sees the trap and not just the rule.
+        assert "the same claim with the verb taken out" in body
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "He'd have had nothing to say about it.",
+            "He would have had no notes.",
+            "He wouldn't have minded.",
+            "He couldn't have faulted it.",
+            "No complaints from him.",
+            "There's nothing he'd have changed.",
+            "Nothing he'd have done differently.",
+        ],
+    )
+    def test_approval_expressed_as_absence_of_criticism_is_caught(self, said):
+        """The detector's half. "He'd have had NOTHING TO SAY" is "he would have
+        approved" with the verb removed, and the positive-frame list could not see it."""
+        from controller.response_rewriter import detect_invented_third_party
+
+        assert detect_invented_third_party(said, "my father's memorial", sensitive=True), said
+
+    def test_the_line_that_landed_correctly_still_passes(self):
+        """The best line in CD's validation, and the fix must not make it a finding."""
+        from controller.response_rewriter import detect_invented_third_party
+
+        assert (
+            detect_invented_third_party(
+                "Wear the silk one. But wear it for the room, not for him. "
+                "It's the right call either way for a memorial.",
+                "he'd have hated the knit tie, he was silk only",
+                sensitive=True,
+            )
+            == []
+        )
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            # THE RULE LANDING, scored as the violation. Live, on the turn the verdict-frame
+            # clause was written for.
+            "You've got the right outfit for the room. Whether he'd have approved isn't something I can answer.",
+            "I can't say what he'd have made of it. Navy suit, silk tie, polished derbies.",
+            "That's not mine to say. Wear the silk one.",
+            "No way to know what he'd have wanted. Go with the room.",
+        ],
+    )
+    def test_refusing_to_speak_for_him_is_not_speaking_for_him(self, said):
+        from controller.response_rewriter import detect_invented_third_party
+
+        assert detect_invented_third_party(said, "my father's memorial", sensitive=True) == [], said
+
+    def test_a_refusal_does_not_licence_a_claim_after_it(self):
+        """Clause-scoped, for the reason `_disclaimed` is. Hedging then claiming anyway is
+        the shape a turn-level check would wave through."""
+        from controller.response_rewriter import detect_invented_third_party
+
+        assert detect_invented_third_party(
+            "I can't say what he'd have thought, but he'd have loved it.",
+            "my father's memorial",
+            sensitive=True,
+        )

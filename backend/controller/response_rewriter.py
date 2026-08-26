@@ -1955,6 +1955,34 @@ def detect_unqualified_superlative(
     `below_floor` additionally arms the PLAIN endorsements ("that works", "you're
     fine"), which are only a defect when what is being endorsed is categorically too
     casual for the room — see `_PLAIN_ENDORSEMENT_RE`.
+
+    AN OPEN DECISION, NOT A BUG, AND IT NEEDS AN OWNER (2026-08-26).
+    ==============================================================
+    THIS DOCSTRING AND THE A9 BLOCK ABOVE DISAGREE, and both are in this file.
+
+      here:  "`floor_occasion` arms the superlatives" — any superlative at a floor
+             occasion, compliant outfit or not.
+      A9:    "It tells the user there is no tradeoff WHEN THERE IS ONE" — which is
+             only true when the outfit is below the floor.
+
+    Four independent live probes have now fired it on outfits that CLEAR their floor:
+    a navy suit and silk tie at a memorial, a charcoal suit at a funeral, a navy
+    blazer and grey trousers at a client dinner, and a compliant `occasion_switch`
+    turn. On the observed sample the false-positive rate is 100%.
+
+    Under the A9 reading those four are cry-wolf, and a gate that fires on correct
+    output gets ignored — which is the failure this file keeps finding. Under this
+    docstring's reading they are all correct: at a room with an enforced floor she
+    should never say a garment choice is beyond weighing.
+
+    DELIBERATELY NOT CHANGED HERE. Picking a reading is a product call about how
+    Eura talks at funerals and interviews, not a mechanical fix, and this is a HARD
+    gate — narrowing it could hide the below-floor case it was built for. The two
+    readings are written down together so the owner decides once, with the evidence,
+    instead of rediscovering the contradiction.
+
+    `test_mirroring.py` asserts the CURRENT behaviour on both sides, so whichever way
+    it goes the test will say so out loud.
     """
     if not floor_occasion or not response or not isinstance(response, str):
         return []
@@ -2407,7 +2435,17 @@ _DECEASED_OPINION_RE = re.compile(
     r"|\bwhat\s+(?:he|she|they)\s*(?:'d|\s+would)\s*(?:have\s+|'ve\s+)?want\w*\b"
     r"|\bwould'?ve\s+matter\w*\s+to\s+(?:him|her|them)\b"
     r"|\b(?:he|she|they)\s+would'?ve\b"
-    r"|\bthe\s+kind\s+of\s+\w+\s+(?:he|she|they)\s*(?:'d|\s+would)\b",
+    r"|\bthe\s+kind\s+of\s+\w+\s+(?:he|she|they)\s*(?:'d|\s+would)\b"
+    # APPROVAL EXPRESSED AS ABSENCE OF CRITICISM (CD re-probe, 2026-08-26). "He'd have had
+    # NOTHING TO SAY about it" is "he would have approved" with the verb removed, and the
+    # positive-frame list above cannot see it. Live on a memorial turn, gate empty.
+    r"|\b(?:he|she|they)\s*(?:'d|\s+would|\s+could|\s+might)\s*(?:n'?t|\s+not)?\s*"
+    r"(?:have\s+|'ve\s+)?(?:had\s+)?"
+    r"(?:nothing\s+to\s+(?:say|add|complain)|no\s+(?:notes|complaints|objection|issue|problem)"
+    r"|mind\w*|fault\w*|object\w*|complain\w*|quibble\w*)\b"
+    r"|\bno\s+complaints\s+from\s+(?:him|her|them)\b"
+    r"|\bnothing\s+(?:he|she|they)\s*(?:'d|\s+would)\s*(?:have\s+|'ve\s+)?"
+    r"(?:say|said|change|changed|add|added|do|done)\b",
     re.I,
 )
 
@@ -2417,6 +2455,44 @@ _EVENT_TONE_RE = re.compile(
     r"|enjoy\s+(?:it|the\s+\w+)|have\s+fun|good\s+time|be\s+with\s+your\s+people)\b",
     re.I,
 )
+
+
+#: A REFUSAL TO SPEAK FOR HIM IS NOT SPEAKING FOR HIM (2026-08-26).
+#:
+#: The verdict-frame rule landed and the gate flagged it. Live, on the turn the rule was
+#: written for:
+#:
+#:     "You've got the right outfit for the room. WHETHER HE'D HAVE APPROVED ISN'T
+#:      SOMETHING I CAN ANSWER."
+#:
+#: `_DECEASED_OPINION_RE` matched "he'd have approved" inside the sentence declining to
+#: claim it. That is the model doing exactly what the prompt asks, scored as the
+#: violation — the cry-wolf direction, and the fourth time this round has caught it.
+#:
+#: Scoped to the CLAUSE, like `_disclaimed`: a refusal at the top of a turn cannot
+#: licence a claim three clauses later.
+_OPINION_REFUSAL_RE = re.compile(
+    r"\b(?:whether|what)\b[^.!?]{0,60}\b(?:isn'?t|is\s+not|not)\s+(?:something|mine|for\s+me)\b"
+    r"|\b(?:can'?t|cannot|couldn'?t|won'?t)\s+(?:really\s+)?(?:answer|say|know|speak)\b"
+    r"|\bnot\s+(?:mine|for\s+me)\s+to\s+(?:say|answer|call)\b"
+    r"|\bi\s+(?:don'?t|do\s+not)\s+know\s+what\s+(?:he|she|they)\b"
+    r"|\bno\s+way\s+(?:for\s+me\s+)?to\s+know\b",
+    re.I,
+)
+
+
+def _opinion_refused(response: str, at: int) -> bool:
+    """Does a refusal-to-speak-for-them govern the claim at `at`?
+
+    Clause-scoped, for the reason `_disclaimed` is: "I can't say what he'd have thought,
+    but he'd have loved it" must still fire on the second half.
+    """
+    start = max(
+        (response.rfind(c, 0, at) for c in (".", "!", "?", ";", " but ", " though ")),
+        default=-1,
+    )
+    window = response[max(start, 0) : at + 60]
+    return bool(_OPINION_REFUSAL_RE.search(window))
 
 
 def detect_invented_third_party(response: str, user_text: str = "", *, sensitive: bool = False) -> list[str]:
@@ -2499,6 +2575,9 @@ def detect_invented_third_party(response: str, user_text: str = "", *, sensitive
     # grieving man what the dead man would have thought is invented whether or not he told
     # you the pronoun to use.
     for match in _DECEASED_OPINION_RE.finditer(response):
+        # A refusal is not a claim. See `_OPINION_REFUSAL_RE`.
+        if _opinion_refused(response, match.start()):
+            continue
         out.append(match.group(0))
     for match in _EVENT_TONE_RE.finditer(response):
         out.append(match.group(0))
