@@ -23,6 +23,8 @@ interface FirstSessionStageProps {
   isMicPermissionDenied: boolean;
   error: string | null;
   isShowingEura: boolean;
+  openerState: "pending" | "playing" | "done";
+  openerText: string;
   onOrbPress: () => void;
   onToggleAudio: () => void;
   onOpenCamera: () => void;
@@ -48,6 +50,8 @@ export function FirstSessionStage({
   isMicPermissionDenied,
   error,
   isShowingEura,
+  openerState,
+  openerText,
   onOrbPress,
   onToggleAudio,
   onOpenCamera,
@@ -68,21 +72,29 @@ export function FirstSessionStage({
   const orbState =
     connectionStatus === "connecting"
       ? "thinking"
-      : agentState === "speaking"
-        ? "speaking"
-        : agentState === "thinking"
+      : connectionStatus === "error" || connectionStatus === "disconnected"
+        ? "idle"
+        : openerState === "pending"
           ? "thinking"
-          : agentState === "listening"
-            ? "listening"
-            : "idle";
+          : openerState === "playing"
+            ? "speaking"
+            : agentState === "speaking"
+              ? "speaking"
+              : agentState === "thinking"
+                ? "thinking"
+                : agentState === "listening"
+                  ? "listening"
+                  : "idle";
+
+  const visibleSubtitle = openerState === "playing" ? openerText : subtitle;
 
   const statusText =
-    connectionStatus === "connecting"
-      ? "Eura is joining..."
-      : connectionStatus === "error"
-        ? "Tap the orb to try again"
-        : connectionStatus === "disconnected"
-          ? "Tap the orb to reconnect"
+    connectionStatus === "error"
+      ? "Tap the orb to try again"
+      : connectionStatus === "disconnected"
+        ? "Tap the orb to reconnect"
+        : openerState === "pending" || connectionStatus === "connecting"
+          ? "Eura is getting ready..."
           : agentState === "listening"
             ? "I'm listening..."
             : agentState === "thinking"
@@ -104,9 +116,9 @@ export function FirstSessionStage({
           <MiraOrb state={orbState} size="lg" onPress={onOrbPress} audioLevel={audioLevel} />
 
           <View className="relative h-28 w-full items-center justify-center mt-8">
-            {subtitle ? (
+            {visibleSubtitle ? (
               <Animated.View
-                key={subtitle}
+                key={visibleSubtitle}
                 entering={FadeIn.duration(150)}
                 exiting={FadeOut.duration(150)}
                 className="absolute items-center"
@@ -123,7 +135,7 @@ export function FirstSessionStage({
                     className="text-center text-base leading-6"
                     style={{ color: colors.foreground }}
                   >
-                    {subtitle}
+                    {visibleSubtitle}
                   </Text>
                 </View>
               </Animated.View>

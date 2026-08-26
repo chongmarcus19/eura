@@ -114,6 +114,9 @@ const ONBOARDING_SINGLES: Record<string, EuraAudioAsset> = {
   reaction: require("../../assets/audio/eura/onboarding/reaction.mp3"),
   pinterestAsk: require("../../assets/audio/eura/onboarding/pinterest_ask.mp3"),
   sessionOpener: require("../../assets/audio/eura/onboarding/session_opener.mp3"),
+  // Linear PCM copy of the signed-off opener. The live audio module consumes
+  // 48 kHz mono PCM directly, avoiding AVPlayer's physical-device stalls.
+  sessionOpenerPcm: require("../../assets/audio/eura/onboarding/session_opener.wav"),
   precisionLock: require("../../assets/audio/eura/onboarding/precision_lock.mp3"),
   // Not a voice line — a short sound-design cue (source + license in COPY.md).
   entrance: require("../../assets/audio/eura/onboarding/entrance.mp3"),
@@ -128,6 +131,7 @@ export const EURA_AUDIO = {
     intro: (): EuraAudioAsset | null => ONBOARDING_SINGLES.intro ?? null,
     pinterestAsk: (): EuraAudioAsset | null => ONBOARDING_SINGLES.pinterestAsk ?? null,
     sessionOpener: (): EuraAudioAsset | null => ONBOARDING_SINGLES.sessionOpener ?? null,
+    sessionOpenerPcm: (): EuraAudioAsset | null => ONBOARDING_SINGLES.sessionOpenerPcm ?? null,
     precisionLock: (): EuraAudioAsset | null => ONBOARDING_SINGLES.precisionLock ?? null,
     // One reaction, not one per lane: chips cross lanes constantly, so a
     // lane-specific reaction was mostly firing the "mixed" variant anyway.

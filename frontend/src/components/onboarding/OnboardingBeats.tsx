@@ -170,9 +170,11 @@ export function OnboardingBeats({
             just settles in while Hume connects, then asks the opener. */}
         {beat === 5 && (
           <View className="flex-1 items-center justify-center px-8">
-            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
+            <MiraOrb state="thinking" size="lg" audioLevel={audioLevel} />
             <View className="h-8" />
-            <CaptionRail subtitle={subtitle} />
+            <Text className="text-sm" style={{ color: colors.mutedForeground, opacity: 0.8 }}>
+              Eura is getting ready...
+            </Text>
           </View>
         )}
       </SafeAreaView>

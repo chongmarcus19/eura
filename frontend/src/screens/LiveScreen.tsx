@@ -44,6 +44,7 @@ import { FirstSessionStage } from "../components/onboarding/FirstSessionStage";
 import { OutfitCarousel } from "../components/live/OutfitCarousel";
 import { ShopProductStrip } from "../components/live/ShopProductStrip";
 import { ReferenceCard } from "../components/ui/ReferenceCard";
+import { EURA_AUDIO } from "../assets/euraAudio";
 
 interface Message {
   role: "user" | "mira";
@@ -57,6 +58,7 @@ interface Message {
 const SHOW_EURA_PROMPT = "Here — take a look at this.";
 const FIRST_SESSION_OPENER =
   "Let's get to know your style a little better. What do you usually throw on most days?";
+const FIRST_SESSION_OPENER_MS = 4_824;
 
 export function LiveScreen() {
   const { colors, colorScheme } = useTheme();
@@ -125,6 +127,8 @@ export function LiveScreen() {
     disconnect: disconnectVoice,
     sendUserInput,
     sendAssistantInput,
+    prepareBundledPcmWav,
+    playBundledPcmWav,
     chatId,
   } = useHumeEVI();
 
@@ -149,6 +153,10 @@ export function LiveScreen() {
     !!liveParams.onboardingBeats,
   );
   const firstSessionOpenerSentRef = useRef(false);
+  const [firstSessionOpenerState, setFirstSessionOpenerState] = useState<
+    "pending" | "playing" | "done"
+  >("pending");
+  const openerDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     (async () => {
       try {
@@ -178,6 +186,11 @@ export function LiveScreen() {
       }
     })();
   }, [liveParams.onboardingBeats]);
+
+  useEffect(() => {
+    const asset = EURA_AUDIO.onboarding.sessionOpenerPcm();
+    if (beatsEligible && asset != null) void prepareBundledPcmWav(asset);
+  }, [beatsEligible, prepareBundledPcmWav]);
 
   const beats = useOnboardingBeats({
     active: beatsEligible,
@@ -443,24 +456,42 @@ export function LiveScreen() {
   useEffect(() => {
     if (areBeatsActive) {
       firstSessionOpenerSentRef.current = false;
+      setFirstSessionOpenerState("pending");
       return;
     }
     if (
       !firstSessionStageActive ||
       connectionStatus !== "connected" ||
       !chatId ||
-      agentState !== "listening" ||
       firstSessionOpenerSentRef.current
     ) {
       return;
     }
 
     firstSessionOpenerSentRef.current = true;
-    if (!sendAssistantInput(FIRST_SESSION_OPENER)) {
-      firstSessionOpenerSentRef.current = false;
-    } else {
-      console.log("[onboarding] first_session_opener_sent=true");
-    }
+    setFirstSessionOpenerState("playing");
+    void (async () => {
+      const asset = EURA_AUDIO.onboarding.sessionOpenerPcm();
+      const recorded = asset != null && (await playBundledPcmWav(asset));
+      // assistant_input cannot be sent while Hume is still closing its automatic
+      // greeting turn. Native recorded playback has no such restriction and can
+      // begin immediately; only its emergency fallback waits for listening.
+      const liveFallback =
+        recorded || agentState !== "listening" ? false : sendAssistantInput(FIRST_SESSION_OPENER);
+      if (!recorded && !liveFallback) {
+        firstSessionOpenerSentRef.current = false;
+        setFirstSessionOpenerState("pending");
+        return;
+      }
+      console.log(
+        `[onboarding] first_session_opener_sent=true source=${recorded ? "recorded_native" : "hume_fallback"}`,
+      );
+      if (openerDoneTimerRef.current) clearTimeout(openerDoneTimerRef.current);
+      openerDoneTimerRef.current = setTimeout(() => {
+        openerDoneTimerRef.current = null;
+        setFirstSessionOpenerState("done");
+      }, FIRST_SESSION_OPENER_MS);
+    })();
   }, [
     areBeatsActive,
     firstSessionStageActive,
@@ -468,7 +499,15 @@ export function LiveScreen() {
     chatId,
     agentState,
     sendAssistantInput,
+    playBundledPcmWav,
   ]);
+
+  useEffect(
+    () => () => {
+      if (openerDoneTimerRef.current) clearTimeout(openerDoneTimerRef.current);
+    },
+    [],
+  );
 
   // Eura goes blind whenever the user leaves the Live screen, switches to text, or drops the voice
   // session — the camera must never outlive the invocation that opened it.
@@ -853,6 +892,8 @@ export function LiveScreen() {
                 isMicPermissionDenied={isMicPermissionDenied}
                 error={error}
                 isShowingEura={isShowingEura}
+                openerState={firstSessionOpenerState}
+                openerText={FIRST_SESSION_OPENER}
                 onOrbPress={handleConnect}
                 onToggleAudio={toggleAudio}
                 onOpenCamera={handleOpenCamera}

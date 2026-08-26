@@ -13,6 +13,8 @@
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import { AppState, AppStateStatus } from "react-native";
+import { Asset } from "expo-asset";
+import * as FileSystem from "expo-file-system/legacy";
 import NativeAudio, {
   type AudioEventPayload,
   type AudioOutputLevelPayload,
@@ -42,6 +44,37 @@ const HUME_EVI_WS_URL = "wss://api.hume.ai/v0/evi/chat";
  * controller — and with it the whole conversation — alive across the gap. See suspend().
  */
 const MIC_IDLE_SUSPEND_MS = 45_000;
+
+const bundledPcmCache = new Map<number, string>();
+
+function readUint32LE(value: string, offset: number): number {
+  return (
+    (value.charCodeAt(offset) |
+      (value.charCodeAt(offset + 1) << 8) |
+      (value.charCodeAt(offset + 2) << 16) |
+      (value.charCodeAt(offset + 3) << 24)) >>>
+    0
+  );
+}
+
+function extractPcmFromWavBase64(wavBase64: string): string {
+  const wav = globalThis.atob(wavBase64);
+  if (wav.slice(0, 4) !== "RIFF" || wav.slice(8, 12) !== "WAVE") {
+    throw new Error("Recorded opener is not a WAV file");
+  }
+
+  let offset = 12;
+  while (offset + 8 <= wav.length) {
+    const chunkId = wav.slice(offset, offset + 4);
+    const chunkSize = readUint32LE(wav, offset + 4);
+    const chunkStart = offset + 8;
+    if (chunkId === "data") {
+      return globalThis.btoa(wav.slice(chunkStart, chunkStart + chunkSize));
+    }
+    offset = chunkStart + chunkSize + (chunkSize % 2);
+  }
+  throw new Error("Recorded opener WAV has no PCM data chunk");
+}
 
 interface UseHumeEVIReturn {
   connectionStatus: ConnectionStatus;
@@ -96,6 +129,10 @@ interface UseHumeEVIReturn {
    * Returns false when the socket isn't open.
    */
   sendAssistantInput: (text: string) => boolean;
+
+  /** Prepare/play a bundled 48 kHz mono PCM WAV through the native live-audio graph. */
+  prepareBundledPcmWav: (assetModule: number) => Promise<boolean>;
+  playBundledPcmWav: (assetModule: number) => Promise<boolean>;
 
   // Emotion data from user's voice (bonus feature from Hume)
   userEmotions: Record<string, number> | null;
@@ -403,9 +440,6 @@ export function useHumeEVI(): UseHumeEVIReturn {
       const ws = new WebSocket(wsUrl);
 
       ws.onopen = async () => {
-        console.log("[HumeEVI] Connected");
-        setConnectionStatus("connected");
-
         await NativeAudio.startRecording();
         // startRecording opens the mic wide. Re-derive from the user's mute and the on-screen
         // pause so a session never comes up hot against either of them.
@@ -424,6 +458,12 @@ export function useHumeEVI(): UseHumeEVIReturn {
             }),
           );
         }
+
+        // "Connected" means the native audio graph is ready, not merely that
+        // the socket handshake completed. UI-triggered playback can begin the
+        // instant this state becomes visible without racing AudioHub.prepare().
+        console.log("[HumeEVI] Connected");
+        setConnectionStatus("connected");
       };
 
       ws.onmessage = (event) => {
@@ -600,6 +640,39 @@ export function useHumeEVI(): UseHumeEVIReturn {
     return true;
   }, []);
 
+  const prepareBundledPcmWav = useCallback(async (assetModule: number): Promise<boolean> => {
+    if (bundledPcmCache.has(assetModule)) return true;
+    try {
+      const asset = Asset.fromModule(assetModule);
+      await asset.downloadAsync();
+      const uri = asset.localUri ?? asset.uri;
+      const wavBase64 = await FileSystem.readAsStringAsync(uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      bundledPcmCache.set(assetModule, extractPcmFromWavBase64(wavBase64));
+      return true;
+    } catch (err) {
+      console.warn("[HumeEVI] Could not prepare recorded native audio:", err);
+      return false;
+    }
+  }, []);
+
+  const playBundledPcmWav = useCallback(
+    async (assetModule: number): Promise<boolean> => {
+      if (!(await prepareBundledPcmWav(assetModule))) return false;
+      const pcm = bundledPcmCache.get(assetModule);
+      if (!pcm) return false;
+      try {
+        await NativeAudio.enqueueAudio(pcm);
+        return true;
+      } catch (err) {
+        console.warn("[HumeEVI] Could not play recorded native audio:", err);
+        return false;
+      }
+    },
+    [prepareBundledPcmWav],
+  );
+
   const toggleAudio = useCallback(() => {
     const newState = !isAudioEnabled;
     setIsAudioEnabled(newState);
@@ -725,6 +798,8 @@ export function useHumeEVI(): UseHumeEVIReturn {
     disconnect,
     sendUserInput,
     sendAssistantInput,
+    prepareBundledPcmWav,
+    playBundledPcmWav,
     userEmotions,
     chatId,
     chatGroupId,
