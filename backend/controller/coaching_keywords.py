@@ -1562,7 +1562,11 @@ def imperative_camera_invite(text: str) -> str | None:
 # knowledgeable person verify this by examining the garment, or does it need the future?
 _SURVIVAL_VERB = (
     r"(?:outlast(?:s|ed|ing)?|outliv(?:e|es|ed|ing)|lasts?|hold(?:s|ing)?\s+up"
-    r"|surviv(?:e|es|ed|ing)|break(?:s|ing)?\s+down|wear(?:s|ing)?\s+out"
+    r"|surviv(?:e|es|ed|ing)|break(?:s|ing)?\s+down"
+    # `wear through` alongside `wear out` — CD's check on brand_comparison 571a8779, where T2
+    # fired and T1 did not. T1: "it'll wear through faster if you're on a real job site every
+    # day." Same claim, one preposition apart.
+    r"|wear(?:s|ing)?\s+(?:out|through)"
     r"|fall(?:s|ing)?\s+apart|give(?:s|ing)?\s+out|blow(?:s|ing)?\s+out"
     r"|take\s+a\s+beating|stay(?:s|ing)?\s+intact"
     r"|hold(?:s|ing)?\s+(?:its\s+|the\s+)?shape|still\s+look)"
@@ -1577,7 +1581,11 @@ _FUTURE_TENSE = r"(?:will|won'?t|will\s+not|would\s*n'?t|'ll|\u2019ll|gonna|goin
 #: deliberately NOT here: both compare FABRICS, which is examinable, and both appear in
 #: must-pass sentences on CD's own list.
 _HORIZON = (
-    r"(?:longer|forever|a\s+lifetime|over\s+time|through\s+anything"
+    # A COMPARATIVE RATE IS A HORIZON FROM THE OTHER SIDE. "lasts longer" and "wears through
+    # faster" are the same claim about the same future; only `longer` was here, so the
+    # positive half fired and the negative half did not. CD's second hypothesis on the same
+    # sentence, and both of his were right.
+    r"(?:longer|faster|sooner|quicker|forever|a\s+lifetime|over\s+time|through\s+anything"
     r"|for\s+(?:years|seasons|a\s+decade)"
     r"|after\s+[^.!?]{0,24}?(?:use|wear|abuse|season|year|winter|summer|month|week)"
     r"|by\s+(?:winter|summer|spring|fall|autumn|next\s+\w+))"
