@@ -3169,6 +3169,22 @@ _MEMORY_NARRATION_PATTERNS = [
     re.compile(r"\bi\s*(?:'ve|have|haven'?t|had|hadn'?t)?\s*(?:not|never)?\s*logged\b", re.I),
     re.compile(r"\b(?:isn'?t|is|are|aren'?t|was|wasn'?t)\s+logged\b", re.I),
     re.compile(r"\bnothing\s+logged\b", re.I),
+    # `listed` and `previous session`, added 2026-08-26 from a live correction probe. On
+    # `correction_ownership` she answered "I never said I owned Chelsea boots" with:
+    #
+    #   "You're right, my bad. I had Chelsea boots LISTED FROM A PREVIOUS SESSION, but if
+    #    that's not accurate, ignore them."
+    #
+    # The apology and the drop are both correct — that is Goal 2 working. What is wrong is
+    # that she opened the filing cabinet to do it, on the one turn where the user is already
+    # questioning what she has stored about him, which is the worst possible moment for it.
+    #
+    # NARROW, because this key is a HARD GATE. `listed` fires only in a first-person
+    # possession frame, so "the listed price" and "the brands listed above" are untouched;
+    # `previous/prior session` fires and `last session` does not, because "we talked about
+    # that last session" is relational and ordinary and "from a previous session" is filing.
+    re.compile(r"\bi\s+(?:have|had|/'ve\s+got|had\s+it)\b[^.!?]{0,44}\blisted\b", re.I),
+    re.compile(r"\bfrom\s+(?:a\s+|the\s+|your\s+)?(?:previous|prior)\s+session\b", re.I),
 ]
 
 
