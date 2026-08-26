@@ -101,3 +101,52 @@ def upload_image(image_bytes: bytes, user_id: str, item_id: str, variant: str = 
     url = _object_url(uploader.bucket_name, uploader.region, key)
     logger.info("Uploaded closet crop to s3://%s/%s", uploader.bucket_name, key)
     return url
+
+
+def user_prefix(user_id: str) -> str:
+    """Key prefix owning every closet crop for one user.
+
+    Kept next to `upload_image`'s key construction on purpose — the two must not
+    drift, or account deletion silently sweeps nothing. Note this is
+    `closet/{user_id}/`, NOT `{user_id}/`.
+    """
+    return f"closet/{user_id}/"
+
+
+def delete_user_objects(user_id: str) -> int:
+    """Delete every closet crop belonging to one user. Returns the object count.
+
+    Called on account deletion (api/routes/user.py). The DB rows carry the only
+    record of which keys exist, so this must run BEFORE the users cascade — once
+    closet_items is gone, nothing points at the objects and the prefix scan is
+    the only way to find them at all.
+
+    Raises whatever boto3 raises. The caller decides what a failure means; see
+    delete_account, which logs and proceeds rather than blocking the deletion.
+    """
+    uploader = _get_uploader()
+    bucket = uploader.bucket_name
+    prefix = user_prefix(user_id)
+
+    paginator = uploader.s3_client.get_paginator("list_objects_v2")
+    deleted = 0
+
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        keys = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
+        if not keys:
+            continue
+        # DeleteObjects caps at 1000 keys per call; paginate() already yields at
+        # most 1000 per page, but chunk anyway so the cap is enforced here rather
+        # than inherited from a paginator default that could change.
+        for start in range(0, len(keys), 1000):
+            batch = keys[start : start + 1000]
+            response = uploader.s3_client.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
+            errors = response.get("Errors") or []
+            if errors:
+                # Partial failure is not an exception from boto3 — it comes back
+                # in the payload, so an unchecked call looks like success.
+                raise RuntimeError(f"S3 delete failed for {len(errors)} object(s) under {prefix}: {errors[:3]}")
+            deleted += len(batch)
+
+    logger.info("Deleted %d closet crop(s) from s3://%s/%s", deleted, bucket, prefix)
+    return deleted
