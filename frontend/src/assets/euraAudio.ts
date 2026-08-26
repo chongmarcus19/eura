@@ -56,8 +56,11 @@ export const ONBOARDING_TIMELINES = {
     ],
     captions: [
       { startMs: 0, endMs: 1850, text: "Hey — I’m Eura, your stylist." },
-      { startMs: 2125, endMs: 3590, text: "I can help you put outfits together," },
-      { startMs: 3950, endMs: 4775, text: "find new pieces," },
+      {
+        startMs: 2125,
+        endMs: 4775,
+        text: "I can help you put outfits together, find new pieces,",
+      },
       { startMs: 5035, endMs: 6990, text: "or answer pretty much anything about style." },
       { startMs: 7480, endMs: 8750, text: "Let me see what you’re drawn to." },
     ],
@@ -66,8 +69,7 @@ export const ONBOARDING_TIMELINES = {
     envelopeStepMs: 50,
     envelope: [
       0, 0.48, 0.52, 0, 0.1, 0.42, 0.53, 0.44, 0.36, 0.21, 0, 0, 0.21, 0.46, 0.14, 0.1, 0.51, 0.49,
-      0.5, 0.52, 0.09, 0, 0.22, 0.21, 0, 0.46, 0.47, 0.41, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      0, 0, 0, 0, 0, 0,
+      0.5, 0.52, 0.09, 0, 0.22, 0.21, 0, 0.46, 0.47, 0.41, 0, 0, 0, 0, 0, 0,
     ],
     captions: [{ startMs: 0, endMs: 1410, text: "Okay, I can work with that." }],
   },
@@ -85,12 +87,9 @@ export const ONBOARDING_TIMELINES = {
       0, 0, 0.13, 0.62, 0.73, 0.73, 0.6, 0.22, 0, 0, 0, 0, 0, 0, 0, 0.49, 0.76, 0.47, 0, 0.47, 0.74,
       0.73, 0.62, 0.56, 0.57, 0.54, 0.34, 0.22, 0.35, 0.47, 0.32, 0, 0.27, 0.57, 0.62, 0.51, 0.53,
       0.51, 0.45, 0.45, 0.41, 0.35, 0.32, 0.04, 0, 0, 0.4, 0.35, 0.31, 0.31, 0.18, 0, 0.01, 0, 0, 0,
-      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0,
     ],
-    captions: [
-      { startMs: 0, endMs: 400, text: "So —" },
-      { startMs: 770, endMs: 2660, text: "what do you usually throw on most days?" },
-    ],
+    captions: [{ startMs: 0, endMs: 2690, text: "So — what do you usually throw on most days?" }],
   },
 } as const satisfies Record<string, EuraAudioTimeline>;
 

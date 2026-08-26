@@ -44,19 +44,23 @@ function CaptionRail({ subtitle }: { subtitle: string | null }) {
       pointerEvents="none"
       accessibilityLiveRegion="polite"
       accessibilityRole="text"
-      className="h-16 justify-center items-center px-6"
+      className="relative h-16 justify-center items-center"
     >
       {subtitle && (
         <Animated.View
           key={subtitle}
-          entering={FadeIn.duration(140)}
-          exiting={FadeOut.duration(100)}
-          className="rounded-xl px-4 py-2"
-          style={{ backgroundColor: colors.secondary + "D9", maxWidth: 560 }}
+          entering={FadeIn.duration(150)}
+          exiting={FadeOut.duration(150)}
+          className="absolute inset-x-6 items-center"
         >
-          <Text className="text-center text-base leading-6" style={{ color: colors.foreground }}>
-            {subtitle}
-          </Text>
+          <View
+            className="rounded-xl px-4 py-2"
+            style={{ backgroundColor: colors.secondary + "D9", maxWidth: 560 }}
+          >
+            <Text className="text-center text-base leading-6" style={{ color: colors.foreground }}>
+              {subtitle}
+            </Text>
+          </View>
         </Animated.View>
       )}
     </View>

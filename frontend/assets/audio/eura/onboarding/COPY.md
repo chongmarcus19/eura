@@ -16,7 +16,7 @@ Beat 5's readback removed the same round), registered in `src/assets/euraAudio.t
 Measured durations below.
 
 A single user now hears Eura across a shorter flow: a 3.3s Precision Lock cue +
-intro 9.3s + reaction 2.4s + Pinterest ask 1.3s + opener 3.7s + a 0.7s entrance
+intro 9.3s + reaction 1.7s + Pinterest ask 1.3s + opener 2.9s + a 0.7s entrance
 cue on the handoff — 20.7s of voice/sound. No readback — Beat 5 was cut rather
 than rewritten.
 
@@ -35,16 +35,16 @@ asking). Accepted with the number visible. If it has to come down, the frame get
 shorter — the take pool does not.
 
 ⚠️ **The pick now decides the criterion.** Everything outside these two clips is
-~30s, so intro + opener has to land under ~15s. The shipped pair is 13.0s. Longer
+~30s, so intro + opener has to land under ~15s. The shipped pair is 12.2s. Longer
 takes of both would have totalled 15.1s and missed. Re-measure the pair, not each
 clip alone, after any re-record.
 
 | # | File | Beat | Rendered |
 |---|---|---|---|
 | 1 | `intro.mp3` | 2 | 9.3s |
-| 1 | `reaction.mp3` | 3 | 2.4s |
+| 1 | `reaction.mp3` | 3 | 1.7s |
 | 1 | `pinterest_ask.mp3` | 4 | 1.3s |
-| 1 | `session_opener.mp3` | 6 | 3.7s |
+| 1 | `session_opener.mp3` | 6 | 2.9s |
 | 1 | `entrance.mp3` | 6 (handoff cue) | 0.7s |
 | 1 | `precision_lock.mp3` | Before Beat 2 | 3.3s |
 
@@ -109,7 +109,7 @@ Short, confident, moves forward. This clip is what makes Beat 3 feel like a
 conversation instead of a form — it should not sound like an acknowledgement
 receipt.
 
-**2.4s (take 4 of four)** — picked at first-session-coaching #6/#7 from the
+**1.7s (take 4 of four, trailing silence trimmed)** — picked at first-session-coaching #6/#7 from the
 energy-direction re-render batch, replacing the original take.
 
 ## Beat 4 — Pinterest ask
@@ -170,7 +170,7 @@ together. The readback is gone now (see Beat 5 above), but the word still earns
 its place: it reads fine as a bridge off Beat 4's Pinterest ask too, and
 re-testing that specifically is worth doing before assuming it still lands.
 
-**3.7s** (take 4 of five), down from 8.5s. The coaching model picks up from the
+**2.9s** (take 4 of five, post-sentence breath trimmed), down from 8.5s. The coaching model picks up from the
 user's answer: it is told never to re-ask this and never to repeat the capability
 sentence from the intro. **Re-record this line and the prompt block changes in the
 same commit** — it quotes this string verbatim, and a test fails the build if the
