@@ -131,7 +131,6 @@ export default {
       "expo-font",
       "expo-audio",
       "expo-image",
-      "expo-location",
       "expo-secure-store",
       "expo-web-browser",
       "expo-apple-authentication",

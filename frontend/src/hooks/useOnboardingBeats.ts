@@ -143,11 +143,13 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   // --- Beat 4: the Pinterest line. ---
   //
   // NO LOCATION PROMPT HERE. An earlier pass relocated the bridge's
-  // useEuraLocation.requestAndFetch() into this beat, since deleting the bridge
-  // had removed the app's only location ask. That was cut on review (board #775):
-  // location permission ships when weather coaching ships, not before. Until
-  // then useHumeEVI simply builds its WS URL without &lat=&lon=, which
-  // readCachedLocation() already handles by returning null.
+  // location request into this beat, since deleting the bridge had removed the
+  // app's only location ask. That was cut on review (board #775): location
+  // permission ships when weather coaching ships, not before. Audit F2 then
+  // removed expo-location outright — there is no GPS ask left anywhere in the
+  // app, and location is moving to a user-set city/zip in settings. useHumeEVI
+  // simply builds its WS URL without &lat=&lon=, which readCachedLocation()
+  // already handles by returning null.
   useEffect(() => {
     if (!active || isDone || beat !== 4 || enteredRef.current.has(4)) return;
     enteredRef.current.add(4);

@@ -52,7 +52,6 @@
     "expo-image-picker": "~55.0.18",
     "expo-linear-gradient": "~55.0.13",
     "expo-linking": "~55.0.12",
-    "expo-location": "~55.1.8",
     "expo-native-photo": "file:./modules/expo-native-photo",
     "expo-secure-store": "~55.0.13",
     "expo-speech": "~55.0.13",
