@@ -464,8 +464,42 @@ class CoachRun:
             # turn with nothing recorded doesn't add noise to every transcript.
             cs = t.conversation_state or {}
             summary = cs.get("summary") or {}
+
+            # HOW LOUDLY SHE MAY SAY EACH ONE, on the same line as the fact itself
+            # (2026-08-26). `owns` is the flat list and it was the only thing printed, so the
+            # artifact could not show what the PROMPT was already suppressing: a heard item at
+            # 0.6 renders here identically to a bought item at 0.95, and Goal 2's whole subject
+            # is the gap between those two. `owns_hedged` and `owns_unspoken` were computed by
+            # `state_summary` the entire time with no reader on this side.
+            #
+            # The marks are inline rather than three separate buckets because the reviewer's
+            # question is per garment — "may she assert this one" — and splitting the line
+            # would make him cross-reference three lists to answer it.
+            _hedged = {
+                str(i).strip()
+                for i in (summary.get("owns_hedged") or [])
+                if isinstance(i, str)
+            }
+            _unspoken = {
+                str(i).strip()
+                for i in (summary.get("owns_unspoken") or [])
+                if isinstance(i, str)
+            }
+
+            def _owned_line() -> str:
+                marked = []
+                for name in summary.get("owns") or []:
+                    key = str(name).strip()
+                    if key in _unspoken:
+                        marked.append(f"{name} (silent)")
+                    elif key in _hedged:
+                        marked.append(f"{name} (hedged)")
+                    else:
+                        marked.append(str(name))
+                return ", ".join(marked)
+
             bits = [
-                f"{label} {', '.join(summary.get(key) or [])}"
+                f"{label} {_owned_line() if key == 'owns' else ', '.join(summary.get(key) or [])}"
                 for label, key in (
                     ("owns", "owns"),
                     ("lacks", "not_owned"),

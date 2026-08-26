@@ -12,6 +12,8 @@ confidence tiers driven by the internal closet's `source` + recency-decayed `con
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from prompts.eura_coaching_system import _HEARD_PROACTIVE_MIN, _format_wardrobe_for_prompt
@@ -179,3 +181,81 @@ def test_the_seen_and_heard_tiers_are_untouched_by_that_change():
     )
     assert _SEEN in out
     assert "hedge" in out.lower()
+
+
+# ---------------------------------------------------------------------------
+# ONE RULE, TWO READERS (2026-08-26, board Goal 2).
+#
+# `_format_wardrobe_for_prompt` and `ItemState.speech_tier` both answer "how assertively may
+# she speak this garment", about the same garment, on the same turn, in the same prompt — and
+# they answered it differently. This file bucketed on RAW SOURCE, so a `heard` row rendered
+# under "Mentioned in conversation (hedge)". `seed_from_wardrobe` floored the same row's
+# confidence to CLOSET_FLOOR, which `speech_tier` reads as `natural` — assert plainly.
+#
+# It is not a tuning disagreement, it is two contradictory instructions in one prompt, and the
+# model resolves it by picking one. In this round's own directness re-baseline it picked
+# assert, and said "You've got the white oxford, the navy polo, brown loafers."
+#
+# The resolution keeps P1-2's arbitration — a row that persisted into `closet_items` ACTIVE
+# survived a session and asserts — and moves this file to agree with it, because keying the
+# tier on provenance alone hedges every seeded row and produces the hedge cascade P1-2 exists
+# to prevent. Board 13: Goal 2 must not become a softening pass.
+# ---------------------------------------------------------------------------
+
+
+class TestTheTwoRenderersAgree:
+    @pytest.mark.parametrize(
+        "source,confidence",
+        [
+            ("heard", 0.6),
+            ("heard", 0.95),
+            ("heard", 0.4),
+            ("seen", 0.85),
+            ("bought", 0.95),
+            ("seen", None),
+        ],
+    )
+    def test_the_prompt_bucket_matches_the_speech_tier(self, source, confidence):
+        """Whatever bucket a row renders in, `speech_tier` must agree it can be spoken that
+        loudly. A row in the assertive buckets may not be `hedged` or `silent`."""
+        import sys as _sys
+        from pathlib import Path as _P
+
+        _sys.path.insert(0, str(_P(__file__).parent.parent))
+        from controller.item_state import wardrobe_speech_tier
+
+        rendered = _format_wardrobe_for_prompt([{"text": "navy blazer", "source": source, "confidence": confidence}])
+        tier = wardrobe_speech_tier(source, confidence)
+        if tier == "silent":
+            assert "navy blazer" not in rendered, "a silent row must not be surfaced at all"
+        elif tier == "hedged":
+            assert _HEARD in rendered, "a hedged row must render in the hedge bucket"
+        else:
+            assert _HEARD not in rendered, "an assertable row must not be told to hedge"
+            assert "navy blazer" in rendered
+
+    def test_a_fresh_heard_row_is_asserted_rather_than_hedged(self):
+        """The one behaviour this change moves, stated outright. A declared closet row at the
+        heard anchor used to render "I think you have..." while the projection beside it said
+        assert. It now asserts in both."""
+        rendered = _format_wardrobe_for_prompt([{"text": "navy polo", "source": "heard", "confidence": 0.9}])
+        assert _HEARD not in rendered
+        assert "navy polo" in rendered
+
+    def test_a_decayed_row_still_hedges(self):
+        """What DOES hedge is a row whose confidence has genuinely decayed — CLAUDE.md's
+        "not proactively referenced, but available for matching" tier, unchanged."""
+        rendered = _format_wardrobe_for_prompt([{"text": "old parka", "source": "heard", "confidence": 0.6}])
+        assert _HEARD in rendered and "old parka" in rendered
+
+    def test_the_stale_threshold_is_one_number_not_two(self):
+        """It was 0.5 here and `SILENT_ABOVE` 0.55 in item_state — one concept, five hundredths
+        apart, and a row in the gap was surfaced by this file and marked silent by the
+        projection the same prompt carries."""
+        import sys as _sys
+        from pathlib import Path as _P
+
+        _sys.path.insert(0, str(_P(__file__).parent.parent))
+        from controller.item_state import SILENT_ABOVE
+
+        assert _HEARD_PROACTIVE_MIN == SILENT_ABOVE
