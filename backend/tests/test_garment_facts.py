@@ -301,3 +301,71 @@ class TestANegatedBareNeckClaimIsTheOppositeClaim:
     )
     def test_the_real_claim_still_fires(self, said):
         assert contradicted_rationale(said, ["white oxford shirt"]), said
+
+
+class TestNecklineNeedsFinishing:
+    """Post-calibration defect 5 — the same claim, made with a verb.
+
+    The occasion-switch run, over a navy blazer, a white oxford, grey trousers and
+    Chelseas — a collared shirt:
+
+        "A watch or a simple chain would finish the neckline."
+
+    Fifth live instance in four rounds, and the detector was silent because it was
+    looking for the ADJECTIVE (bare / empty / open / exposed) or for "fill". Codex's
+    diagnosis is why the wording keeps moving: she chooses the accessory first and
+    writes the justification afterwards, so the rationale mutates every time and only
+    the CLAIM underneath it is stable.
+
+    Saying an accessory would FINISH a neckline asserts the neckline is unfinished.
+    On a collared shirt it is not.
+    """
+
+    COLLARED = ["navy blazer", "white oxford", "grey trousers", "chelsea boots"]
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "A watch or a simple chain would finish the neckline.",
+            "A simple chain would finish off the neckline.",
+            "A chain would break up the neckline a bit.",
+            "A chain would soften the neckline.",
+        ],
+    )
+    def test_the_claim_fires_over_a_collared_shirt(self, said):
+        assert contradicted_rationale(said, self.COLLARED), said
+
+    @pytest.mark.parametrize(
+        "said,garments",
+        [
+            # Where the neckline IS open, the sentence is simply true. The
+            # _NECKLINE_OVERRIDE path, not the table's head noun.
+            ("A chain would finish the neckline.", ["v-neck sweater", "dark jeans"]),
+            ("A chain would finish the neckline.", ["scoop-neck tee", "chinos"]),
+            ("A chain would finish the neckline.", ["black tank", "shorts"]),
+            # No claim about the garment at all — that one is the prompt's problem,
+            # not the table's. Silence over invention.
+            ("A watch would finish it.", ["navy blazer", "white oxford"]),
+            ("That's a good look — the chain finishes it off.", ["white oxford"]),
+            ("Finish with the brown boots.", ["white oxford"]),
+            # Unknown garment: no row, no finding.
+            ("A chain would finish the neckline.", ["that thing you wore Tuesday"]),
+            ("A chain would finish the neckline.", []),
+            # The negation still wins, as it does for the adjective form.
+            ("Keep the neckline clean — nothing to finish there.", ["white oxford"]),
+        ],
+    )
+    def test_false_positives(self, said, garments):
+        assert contradicted_rationale(said, garments) == [], said
+
+    def test_known_miss_the_verb_after_the_noun(self):
+        """Stated rather than papered over, per this module's docstring.
+
+        "Something at the neck would complete it" makes the same claim with the verb
+        on the other side of the noun. Catching it means matching neck-then-verb, and
+        that window swallows "The collar frames your neck well, and the boots complete
+        it" — a correct sentence, failed. A gate that fires on correct output gets
+        ignored, so the miss is the cheaper of the two.
+        """
+        said = "Something at the neck would complete it — a chain, nothing loud."
+        assert contradicted_rationale(said, self.COLLARED) == []

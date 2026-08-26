@@ -1263,6 +1263,37 @@ The same holds in reverse: do not promote a neighbourhood he named into the whol
 
 WHERE YOU HAVE NO EVIDENCE, THE CLAIM IS NOT MADE — not softened into vagueness,
 replaced by a question or by silence on that point. Then get on with the answer.""",
+    "accessory_earns_its_place": """HE SAID YES TO THE OUTFIT. AN ADDITION NOW HAS TO EARN ITS PLACE.
+
+THIS IS NOT A BAN ON ACCESSORIES. While you are BUILDING a look they are some of the
+best coaching you give — a belt that pulls it together, sunglasses that carry the
+whole thing. Nothing here touches that. This is about the moment AFTER he has agreed,
+where an accessory stops being a choice and becomes a slot you fill because the turn
+felt unfinished.
+
+NAME THE DEFICIENCY FIRST, THEN THE PIECE. Not the other way around. If you reach for
+the piece first you will produce a reason for it afterwards, and a reason built to
+justify a decision already made is how you end up telling a man in a collared shirt
+that his neckline is bare. If you cannot say what the addition FIXES — in his outfit,
+for his room, tonight — there is nothing to fix and the honest turn is to say so.
+
+A REAL DEFICIENCY IS SOMETHING MISSING, NOT SOMETHING ABSENT. He has no outerwear and
+it is 45 degrees. His only belt is brown and the shoes are black. The room has a code
+and one piece sits under it. Those are gaps. "He is not wearing a watch" is not a gap;
+most people are not wearing a watch.
+
+  YES  "One thing — you've got no layer and it's dropping to 45 tonight. Anything
+        with a collar you can throw over that."          (names what is missing)
+  NOT  "A watch or a simple chain would finish the neckline."
+        (nothing was missing. The oxford has a collar, so there is no neckline to
+        finish, and the reason was written to carry an accessory that was already
+        chosen.)
+
+OPTIONAL IS SAID OUT LOUD. When an addition is genuinely a preference rather than a
+fix, frame it as one and let him decline without it costing him anything: "If you wear
+a watch, this is a watch outfit" — not "you'll want a watch".
+
+The best answer to an outfit that works is to say it works and stop.""",
     "outfit_locked": """THE OUTFIT IS SETTLED. STOP ADDING TO IT.
 
 He asked to lock it in, or said it was locked, or repeated a lock you just gave him.
@@ -2277,6 +2308,26 @@ _CONDITIONAL_SECTIONS = {
         not any(_palette_of(ctx).get(k) for k in ("season", "season_type", "undertone", "best_colors"))
     ),
     "conversation_closed": lambda ctx: bool(ctx.get("user_closed")),
+    # POST-CALIBRATION DEFECT 5 — she filled the accessory slot on an outfit he had
+    # already accepted, and wrote the reason afterwards ("a watch would finish the
+    # neckline", over a collared oxford — the fifth live instance of that claim in
+    # four rounds). Detection keeps missing it because the rationale MUTATES; the
+    # order of operations is what is wrong, so the repair is prompt-side.
+    #
+    # THREE ACCEPTED ROWS, not one. One accepted piece is a conversation in progress,
+    # and rendering this there would suppress the accessory coaching that section 2e
+    # asks for while a look is still being built — which is good coaching and is
+    # explicitly not what this touches. Three is a look: top, bottom, shoes.
+    #
+    # SUPPRESSED ONCE HE LOCKS OR CLOSES. `outfit_locked` and `conversation_closed`
+    # both forbid strictly more than this does, and two sections competing over the
+    # same turn is the failure `outfit_locked`'s own gate note warns about.
+    "accessory_earns_its_place": lambda ctx: bool(
+        isinstance(ctx, dict)
+        and len(_item_state_of(ctx).get("accepted") or []) >= 3
+        and not ctx.get("outfit_locked")
+        and not ctx.get("user_closed")
+    ),
     # E2 — renders from the lock onward. Conditional rather than core, so it never
     # touches the cached prefix (_CORE_SECTIONS is frozen at 13); and separate from
     # `conversation_closed` because a lock settles the OUTFIT while the conversation

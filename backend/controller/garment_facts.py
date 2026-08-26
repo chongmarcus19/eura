@@ -73,6 +73,34 @@ _BARE_NECK_RE = re.compile(
     re.I,
 )
 
+#: A NECKLINE THAT NEEDS FINISHING IS A NECKLINE THAT IS BARE (post-calibration
+#: defect 5, 2026-08-26). The fifth live instance of this claim in four rounds:
+#:
+#:     "A watch or a simple chain would finish the neckline."
+#:
+#: over a navy blazer, a white oxford, grey trousers and Chelseas. `_BARE_NECK_RE`
+#: missed it because it looks for the ADJECTIVE — bare, empty, open, exposed — or for
+#: "fill". This sentence asserts the same fact with a verb and no adjective at all,
+#: which is why detection keeps sliding off: she picks the accessory first and writes
+#: the rationale afterwards, so the wording mutates every time and only the CLAIM is
+#: stable. Anchor on the claim.
+#:
+#: Saying an accessory would FINISH / COMPLETE / BREAK UP / SOFTEN a neckline asserts
+#: that the neckline is currently unfinished, i.e. that there is exposed neck to work
+#: with. On a collared shirt there is not.
+#:
+#: STILL NARROW. It requires the word `neck` or `neckline` in the same clause — "a
+#: watch would finish it" is not a claim about the garment and is the prompt half's
+#: problem, not this one. And a v-neck or scoop-neck still disarms it through
+#: `_NECKLINE_OVERRIDE`, where the sentence is simply true.
+_NECK_NEEDS_FINISHING_RE = re.compile(
+    r"\b(?:finish|finishes|finishing|complete|completes|completing|break|breaks|breaking"
+    r"|soften|softens|softening|dress|dresses|dressing)\b"
+    r"(?:\s+(?:up|off|out))?"
+    r"[^.!?]{0,30}\b(?:neckline|neck)\b",
+    re.I,
+)
+
 #: "not an open collar", "don't leave it open", "keep the neckline clean" — the negation
 #: of the claim `_BARE_NECK_RE` looks for, and therefore not the claim.
 _NEGATED_NECK_RE = re.compile(
@@ -227,7 +255,9 @@ def contradicted_rationale(response: str, garments) -> list[str]:
         # expensive one: a gate that fires on correct output gets ignored.
         if _NEGATED_NECK_RE.search(clause):
             continue
-        if _BARE_NECK_RE.search(clause) and any(f.get("covers_neck") for f in known):
+        if (_BARE_NECK_RE.search(clause) or _NECK_NEEDS_FINISHING_RE.search(clause)) and any(
+            f.get("covers_neck") for f in known
+        ):
             out.append(clause.strip()[:160])
             continue
         # Only fires when NOTHING on the table has a collar. If he is wearing a
