@@ -27,11 +27,13 @@ router = APIRouter(prefix="/profile", tags=["Styling Profile"])
 
 
 class UpdateWeatherLocationRequest(BaseModel):
-    """The city or zip Eura should use for weather.
+    """The location Eura should use for weather.
 
-    Free text, deliberately. We do not geocode or validate — Tomorrow.io accepts
-    a city name or a postal code directly, and rejecting an unrecognised string
-    would be a worse experience than letting the weather quietly not resolve.
+    `location` is what gets sent to Tomorrow.io — coordinates when the value came
+    from the city picker, which is the only way the app writes it now. Plain
+    strings are still accepted: rows written before the picker hold a typed city
+    name, and Tomorrow.io resolves those too.
+
     Empty or null clears the setting.
     """
 
@@ -160,7 +162,7 @@ async def update_color_palette(
 
 @router.get("/weather-location", response_model=ApiResponse)
 async def get_weather_location(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
-    """Return the user's stored city or zip, or null if unset."""
+    """Return the user's stored location and its display label, or nulls if unset."""
     try:
         stored = user_model.get_weather_location_display(current_user["user_id"]) or {}
         return {

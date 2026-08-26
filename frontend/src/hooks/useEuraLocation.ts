@@ -12,11 +12,11 @@
  * strings into the Info.plist for a permission the app never asked for, which
  * is exactly the kind of thing App Review reads as background tracking.
  *
- * The cache is deliberately left standing, because it is the seam the
- * replacement fills. Location is moving to a user-set city or zip code in
- * settings (Hinge-style) — Tomorrow.io accepts either directly as its location
- * query, so no geocoding is needed. That feature writes here; nothing else
- * about the plumbing has to move.
+ * The cache is deliberately left standing as the transport-supplied override.
+ * The replacement shipped: the user picks a city in settings, and it is stored
+ * server-side on users.weather_location as coordinates, resolved in
+ * controller/ambient_context._resolve_location. That reaches BOTH transports
+ * without either of them knowing, which is why nothing here had to change.
  *
  * NOTE for whoever builds that: the wire format is lat/lon on BOTH sides today.
  * readCachedLocation() returns {latitude, longitude}, useHumeEVI appends

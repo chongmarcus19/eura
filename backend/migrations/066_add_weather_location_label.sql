@@ -18,3 +18,11 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS weather_location_label TEXT;
 
 COMMENT ON COLUMN users.weather_location_label IS
     'Display name for weather_location, e.g. "Brooklyn, New York, United States". Null for values typed before the city picker.';
+
+-- 065 described this column as "city or zip", which was true of the free-text
+-- field it shipped with. The picker replaced that: the app now writes
+-- coordinates, and postal codes are not supported at all because the city index
+-- carries no postal data. Restate it so the schema does not advertise something
+-- the product cannot do.
+COMMENT ON COLUMN users.weather_location IS
+    'What to send Tomorrow.io: "lat,lon" from the city picker, or a city name typed before the picker existed. Not a postal code.';

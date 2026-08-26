@@ -33,11 +33,15 @@ export const getUserStats = async (): Promise<UserStats> => {
 
 // --- weather location -------------------------------------------------------
 //
-// The city or zip Eura uses to resolve weather. Replaces GPS: expo-location was
-// removed in audit F2 because it injected two boilerplate "Always" purpose
-// strings for a permission the app never actually requested. A typed place needs
-// no permission prompt, never goes stale, and Tomorrow.io accepts a city name or
-// postal code directly — so the backend passes it straight through.
+// The city Eura uses to resolve weather. Replaces GPS: expo-location was removed
+// in audit F2 because it injected two boilerplate "Always" purpose strings for a
+// permission the app never actually requested. A chosen city needs no permission
+// prompt and never goes stale.
+//
+// The user PICKS from a searchable list rather than typing, so what is stored is
+// the chosen city's coordinates — a typed name stays ambiguous forever, and
+// roughly thirty US towns are called Springfield. Postal codes are not supported:
+// the city index carries no postal data.
 
 export interface WeatherLocation {
   /** What gets sent to the weather API — coordinates from the picker. */
