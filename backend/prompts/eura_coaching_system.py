@@ -2937,9 +2937,12 @@ def _format_wardrobe_for_prompt(wardrobe) -> str:
         # whose confidence has genuinely DECAYED hedges, which is the tier CLAUDE.md defines as
         # "not proactively referenced, but available for matching". The bucket a row lands in
         # is now what it will actually be spoken as.
-        from controller.item_state import wardrobe_speech_tier
+        from controller.item_state import closet_confidence, wardrobe_speech_tier
 
-        tier = wardrobe_speech_tier(source, conf)
+        # `closet_confidence` is the INPUT half and it is why this line passes a floored value
+        # rather than the row's raw one: sharing the rule without sharing its input left the
+        # two readers disagreeing about a fresh heard row, which is the whole defect.
+        tier = wardrobe_speech_tier(source, closet_confidence(conf))
         if tier == "silent":
             # Stale. Kept in the closet for matching, never surfaced proactively.
             continue

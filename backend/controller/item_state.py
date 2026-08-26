@@ -244,6 +244,28 @@ CLOSET_FLOOR = 0.9
 STALE_BELOW = 0.5
 
 
+def closet_confidence(confidence: float | None) -> float | None:
+    """A CLOSET row's confidence, floored. The INPUT half of the one-rule fix.
+
+    Unifying `wardrobe_speech_tier` was not enough, and self-review caught why: the two readers
+    shared the rule and did not share its input. `seed_from_wardrobe` applied `CLOSET_FLOOR`
+    before asking, and `_format_wardrobe_for_prompt` asked with the row's raw value — so a
+    fresh heard row got `natural` from the projection and "hedge — 'I think you have...'" from
+    the prompt block. The same contradiction the unification was meant to end, one layer down,
+    on the commonest case there is: `HEARD_DEFAULT` is 0.6, so that is EVERY declared row.
+
+    SCOPED TO CLOSET ROWS, deliberately. The floor is P1-2's rule about rows that PERSISTED —
+    it is not a statement about confidence in general, and pushing it into `speech_tier`
+    itself would make a directly-constructed 0.6 row assert too, which is a different and
+    larger change than the defect calls for. Four tests said so when I tried it.
+    """
+    if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
+        return CLOSET_FLOOR
+    if STALE_BELOW <= confidence < CLOSET_FLOOR:
+        return CLOSET_FLOOR
+    return confidence
+
+
 def wardrobe_speech_tier(source: str | None, confidence: float | None) -> str:
     """How assertively a CLOSET row may be spoken: `natural` | `hedged` | `silent`.
 
@@ -273,7 +295,15 @@ def wardrobe_speech_tier(source: str | None, confidence: float | None) -> str:
     and is a product call rather than an engineering one, and it would move directness. Flagged
     rather than taken.
     """
-    if confidence is None:
+    # COERCED, NOT ASSUMED. Both readers hand this whatever their source held: the prompt
+    # formatter passes `entry.get("confidence")` straight off a wardrobe row, and
+    # `states_from_snapshot` passes `row.get("confidence")` straight off a replay fixture —
+    # neither coerces, and only `seed_from_wardrobe` does. A string in that field used to raise
+    # a TypeError inside a @property that `to_dict`, `state_summary` and the prompt block all
+    # read, so one bad row took out the whole projection and the controller turned it into a
+    # generic api_error. Pre-existing in both readers; centralising the rule is what made it
+    # fixable in one place, so it is fixed here rather than noted.
+    if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
         return "natural"
     if confidence >= HEDGE_ABOVE:
         return "natural"
@@ -1904,8 +1934,8 @@ def seed_from_wardrobe(states: dict, wardrobe, *, turn: int = 0) -> list[str]:
         conf = float(conf) if isinstance(conf, (int, float)) else None
         brand = row.get("brand") if isinstance(row, dict) else None
         # See CLOSET_FLOOR. The closet asserts unless it has genuinely gone stale.
-        if conf is None or STALE_BELOW <= conf < CLOSET_FLOOR:
-            conf = CLOSET_FLOOR
+        #
+        conf = closet_confidence(conf)
         # ONE ROW IS ONE GARMENT, so `wardrobe_garment` resolves it — including the
         # unknown-head fallback, which the plain extractor cannot do because in free
         # text the same rule would mint "yesterday" as a garment.

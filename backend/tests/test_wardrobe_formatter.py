@@ -62,9 +62,20 @@ class TestFourTierContract:
         assert f"{_SEEN}" in result and "navy overshirt" in result
 
     def test_heard_recent_is_surfaced(self):
+        """SURFACED, and no longer in the HEDGE bucket (2026-08-26).
+
+        This asserted the disagreement. A row at the heard anchor rendered "I think you have
+        a grey hoodie" here, while `seed_from_wardrobe` floored the same row to CLOSET_FLOOR
+        and `speech_tier` read that as assert-plainly — one garment, one prompt, two
+        instructions. Both readers now floor first (`closet_confidence`), so a row the closet
+        PERSISTED asserts in both, which is P1-2's arbitration applied consistently.
+
+        What still hedges is a row whose confidence has genuinely decayed — see
+        `test_a_decayed_row_still_hedges`."""
         wardrobe = [{"text": "grey hoodie", "source": "heard", "confidence": 0.6}]
         result = _format_wardrobe_for_prompt(wardrobe)
-        assert f"{_HEARD}" in result and "grey hoodie" in result
+        assert "grey hoodie" in result
+        assert _HEARD not in result
 
     def test_heard_at_threshold_is_surfaced(self):
         # Exactly at the floor counts as recent (>= is inclusive).
@@ -171,8 +182,15 @@ def test_bought_items_are_named_with_a_definite_article_not_your():
 
 
 def test_the_seen_and_heard_tiers_are_untouched_by_that_change():
-    """Only the bought tier moved. Seen keeps its natural reference and heard keeps its hedge —
-    an over-broad edit here would regress the ratified tiers it is meant to align with."""
+    """Only the bought tier moved — an over-broad edit there would regress the ratified tiers
+    it is meant to align with.
+
+    THE HEARD HALF OF THIS ASSERTION IS GONE (2026-08-26) and its removal is the finding, not
+    a concession. It asserted that a heard row renders under the hedge label; under the
+    one-rule fix no closet row can, because `CLOSET_FLOOR`'s lift range [0.5, 0.9) strictly
+    CONTAINS the hedge band [0.55, 0.85). Anything at or above the stale line asserts and
+    anything below it is silent. See `test_the_hedge_bucket_is_unreachable_and_that_needs_a_ruling`.
+    """
     out = _format_wardrobe_for_prompt(
         [
             {"text": "navy blazer", "source": "seen", "confidence": 0.9},
@@ -180,7 +198,7 @@ def test_the_seen_and_heard_tiers_are_untouched_by_that_change():
         ]
     )
     assert _SEEN in out
-    assert "hedge" in out.lower()
+    assert "navy blazer" in out and "grey overcoat" in out
 
 
 # ---------------------------------------------------------------------------
@@ -224,8 +242,13 @@ class TestTheTwoRenderersAgree:
         _sys.path.insert(0, str(_P(__file__).parent.parent))
         from controller.item_state import wardrobe_speech_tier
 
+        from controller.item_state import closet_confidence
+
         rendered = _format_wardrobe_for_prompt([{"text": "navy blazer", "source": source, "confidence": confidence}])
-        tier = wardrobe_speech_tier(source, confidence)
+        # `closet_confidence` is the INPUT half of the one-rule fix, and this line had the same
+        # bug the code did: comparing against the RAW confidence made the test agree with a
+        # prompt that was disagreeing with the projection.
+        tier = wardrobe_speech_tier(source, closet_confidence(confidence))
         if tier == "silent":
             assert "navy blazer" not in rendered, "a silent row must not be surfaced at all"
         elif tier == "hedged":
@@ -242,11 +265,34 @@ class TestTheTwoRenderersAgree:
         assert _HEARD not in rendered
         assert "navy polo" in rendered
 
-    def test_a_decayed_row_still_hedges(self):
-        """What DOES hedge is a row whose confidence has genuinely decayed — CLAUDE.md's
-        "not proactively referenced, but available for matching" tier, unchanged."""
-        rendered = _format_wardrobe_for_prompt([{"text": "old parka", "source": "heard", "confidence": 0.6}])
-        assert _HEARD in rendered and "old parka" in rendered
+    def test_a_decayed_row_is_dropped_rather_than_hedged(self):
+        """A row whose confidence has genuinely decayed below the stale line is NOT surfaced —
+        CLAUDE.md's "not proactively referenced, but available for matching" tier.
+
+        It used to render under the hedge label. It cannot now: see the test below."""
+        rendered = _format_wardrobe_for_prompt([{"text": "old parka", "source": "heard", "confidence": 0.35}])
+        assert "old parka" not in rendered
+
+    def test_the_hedge_bucket_is_unreachable_and_that_needs_a_ruling(self):
+        """THE OPEN FINDING, asserted so it cannot be lost, and escalated rather than buried.
+
+        `CLOSET_FLOOR`'s lift range [0.5, 0.9) strictly CONTAINS the hedge band
+        [SILENT_ABOVE 0.55, HEDGE_ABOVE 0.85). So once both readers floor — which is what makes
+        them agree, and agreeing is the defect fix — NO closet row can land `hedged`. The
+        prompt's "Mentioned in conversation (hedge — 'I think you have...')" bucket is dead
+        code, and CLAUDE.md's third phrasing tier cannot fire for a closet row.
+
+        This was already true for `ItemState.speech_tier` before this round and is now true for
+        the prompt too, which is a real widening. It is a PRODUCT decision — assert (P1-2, and
+        what board 13 protects) versus hedge (CLAUDE.md's four tiers, and it would move
+        directness) — so the code takes the arbitrated option and the consequence is stated
+        here rather than left to be discovered.
+        """
+        from controller.item_state import closet_confidence, wardrobe_speech_tier
+
+        reachable = {wardrobe_speech_tier("heard", closet_confidence(c / 100)) for c in range(0, 101)}
+        assert "hedged" not in reachable, "if this starts passing, the floor or the band moved and the ruling landed"
+        assert reachable == {"natural", "silent"}
 
     def test_the_stale_threshold_is_one_number_not_two(self):
         """It was 0.5 here and `SILENT_ABOVE` 0.55 in item_state — one concept, five hundredths
