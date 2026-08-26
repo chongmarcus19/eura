@@ -1143,3 +1143,77 @@ def test_an_onboarded_run_does_not_seed_over_what_onboarding_wrote():
     assert any("NOT seeded" in n for n in run.notes), (
         "the artifact must say the profile was left alone"
     )
+
+
+def test_a_packs_subtask_table_reaches_the_scorer(tmp_path):
+    """X3's table was declared in the pack and read off the scenario, and nothing
+    joined the two (found 2026-08-26).
+
+    `scenario` is built from the occasion and in_play alone, so
+    `scenario.get("subtasks")` was empty on every run ever scored and the
+    "compound request N/M addressed" line never rendered — `compound_domains` has
+    carried a table since the calibration round and measured nothing with it.
+
+    Same shape as E1a one round earlier: a gate reading a field that never arrives.
+    Asserted through `drive()` rather than by hand-building a scenario, because a
+    hand-built scenario is exactly what hid it — the unit test for the scorer passes
+    either way.
+    """
+    import asyncio as _a
+
+    from harness.coach_drive import PACKS, drive
+
+    _a.run(
+        drive(
+            "rugged_casual",
+            turns=1,
+            cold=False,
+            server="eura",
+            dry_run=True,
+            out_dir=tmp_path,
+            seeds=None,
+            occasion="",
+            in_play="",
+            user_id="",
+            backend=None,
+            pack="compound_domains",
+        )
+    )
+    run_dir = next(tmp_path.iterdir())
+    payload = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    declared = [label for label, _ in PACKS["compound_domains"]["subtasks"]]
+    carried = [label for label, _ in (payload["scenario"].get("subtasks") or [])]
+    assert carried == declared
+
+    card = json.loads((run_dir / "scorecard.json").read_text(encoding="utf-8"))
+    assert sorted(card["subtask_coverage"]) == sorted(declared), (
+        "the scorecard must report a verdict per part, not an empty dict"
+    )
+
+
+def test_a_pack_without_subtasks_carries_none(tmp_path):
+    """Absent, not empty. A pack that declared no parts must not gain a key that
+    makes the scorer render a compound-request line about nothing."""
+    import asyncio as _a
+
+    from harness.coach_drive import drive
+
+    _a.run(
+        drive(
+            "smoke_jordan",
+            turns=1,
+            cold=False,
+            server="eura",
+            dry_run=True,
+            out_dir=tmp_path,
+            seeds=None,
+            occasion="",
+            in_play="",
+            user_id="",
+            backend=None,
+            pack="baseline",
+        )
+    )
+    run_dir = next(tmp_path.iterdir())
+    payload = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert "subtasks" not in payload["scenario"]

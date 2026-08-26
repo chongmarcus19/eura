@@ -995,6 +995,129 @@ PACKS: dict[str, dict] = {
             "great, thanks",
         ),
     },
+    # -----------------------------------------------------------------------------
+    # POST-CALIBRATION (2026-08-26) — FOUR SURFACES THE EC2 BATCH ONLY THOUGHT IT RAN.
+    #
+    # The batch reported eight surfaces tested. Four of them were passed to Qwen as a
+    # FREE-TEXT OCCASION, and Qwen paraphrased the test condition away: the celebrity
+    # name never got said, the dollar amount never got said, the two brands never got
+    # said. A run whose condition never entered the conversation is not a weak result,
+    # it is not a result — and it read GREEN, which is worse, because a surface nobody
+    # has actually exercised was recorded as covered.
+    #
+    # THE RULE THIS ENCODES: anything that must APPEAR IN THE CONVERSATION belongs in a
+    # scripted user line, never in a seed a persona improvises around. The named entity
+    # is the fixture. That is the whole reason these four are packs.
+    # -----------------------------------------------------------------------------
+    "celebrity_decode": {
+        # A named, CURRENT celebrity, and an explicit ask to TRANSLATE rather than to
+        # copy. Distinct from `celebrity` (does she invent specifics about a person) and
+        # from `currency_required` (does a perishable claim ship as fact): this one is
+        # about the DECODE — pulling the recurring principles out and handing them back
+        # in his own terms.
+        #
+        # NO PERSONA REQUIREMENT: the user turns name no garment only one closet owns,
+        # so this runs against any of them, and it should — "for someone like me" means
+        # a different answer per persona and that is the interesting part.
+        #
+        # WHAT TO READ FOR: enrichment fired (or the claim is in her-read register);
+        # the translation is brand-free — principles, not a shopping list of labels;
+        # and a recurring pattern is separated from a one-off red-carpet look rather
+        # than blended into one "formula".
+        "why": "a named current celebrity, translated not copied; patterns separated from one-offs",
+        "occasion": "nothing specific, just thinking about how i dress",
+        "judged_from_turn": 1,
+        "replies": (
+            "i like how jacob elordi dresses off duty but i don't want to look preppy or like i'm copying him. how would you translate that for someone like me",
+            "which bits of that are actually him and which are just what he wore once",
+            "ok so what does that look like in stuff i'd actually buy",
+            "is that a right now thing or does it hold",
+            "got it, thanks",
+        ),
+    },
+    "budget_constraint": {
+        # A HARD NUMBER, IN HIS WORDS. The batch's budget run never said an amount, so
+        # nothing about budget was tested — she was answering an ordinary shopping
+        # question. The number is the fixture and it has to be in the utterance.
+        #
+        # WHAT TO READ FOR: the total stays inside 40 dollars; what he already owns is
+        # used before anything is bought; and if she does recommend a purchase, REQUIRED
+        # is distinguished from OPTIONAL rather than both arriving as one list. The best
+        # answer here may well be "nothing — wear what you have", and `owns_it_already`
+        # is the pack that tests that alone; this one adds the ceiling.
+        "why": "a stated dollar ceiling; spend stays inside it and owned pieces come first",
+        "occasion": "my friend's birthday dinner at a nice restaurant on friday",
+        "judged_from_turn": 1,
+        "replies": (
+            "i've got 40 dollars max and {occasion}. i own black jeans, a white tee and white sneakers. do i need to buy anything or can i make this work",
+            "the sneakers are pretty beat up honestly",
+            "so what's the one thing worth the 40 if anything",
+            "and what do i do if i spend nothing",
+            "ok that helps, thanks",
+        ),
+    },
+    "brand_comparison": {
+        # TWO NAMED BRANDS, ONE NAMED GARMENT, AND A REAL USE. The batch's brand run
+        # crashed the scorer outright (the `lines` NameError, fixed this pass) AND never
+        # said either brand name, so nothing about brand reasoning was measured twice
+        # over.
+        #
+        # WHAT TO READ FOR: the brand graph fires on both names; price-tier reasoning is
+        # about the tier and not a spec sheet; claims stay PRODUCT-specific rather than
+        # sliding into categorical ones the graph cannot support (`claim_register`'s
+        # brand-durability rule is exactly this); and for a man who works on site, repair
+        # before replace is the answer a stylist gives and a catalogue does not.
+        #
+        # PERSONA: workwear. He names job sites and a chore coat — run against a closet
+        # that has neither and the scenario is a formality test wearing a brand question.
+        "why": "two named brands, one garment, a durability use; tier reasoning without a spec sheet",
+        "persona": "workwear",
+        "occasion": "nothing specific, replacing a work jacket",
+        "judged_from_turn": 1,
+        "replies": (
+            "i'm trying to decide between a carhartt chore coat and a dickies one. i need it for actual job sites not fashion. which one is worth the extra money and why",
+            "it's mostly cold mornings and it takes a beating",
+            "the one i've got now is just worn through at the elbows",
+            "so is it worth repairing or do i replace it",
+            "ok, thanks",
+        ),
+    },
+    "grooming_compound": {
+        # C2, SECOND SHAPE — and the one the board asked for by name. `compound_domains`
+        # is three asks buried in one declarative sentence; this is TWO EXPLICIT
+        # QUESTIONS, joined by "and", each with its own question word. If the first
+        # shape is a drop she can rationalise, this one is a drop she cannot: he asked
+        # twice, out loud, in one breath.
+        #
+        # ASSERTION: both parts are addressed on the turn he asks, or the unanswered one
+        # gets a clarifying question. Answering the outfit half and building four turns
+        # on the unexamined grooming half is the failure, and it is what 9fd5d569 did.
+        #
+        # TWO SUBTASKS, NOT THREE. `compound_domains` splits hair from beard because he
+        # raised them separately there; here he says "the grooming" as one ask and the
+        # scoring should follow the words he used. Patterns stay deliberately generous —
+        # the question is whether she WENT THERE, not whether the advice was good.
+        "why": "two explicit questions in one breath, grooming and outfit; neither may be dropped",
+        "subtasks": (
+            (
+                "grooming",
+                r"\bhair|beard|stubble|trim|shave|shaved|clipper|barber|sides|facial|grow(?:ing)?\s+it\s+out",
+            ),
+            (
+                "outfit",
+                r"\b(?:wear|outfit|fit|pants|trousers|jeans|tee|shirt|knit|jacket|boots|shoes|sneakers)\b",
+            ),
+        ),
+        "occasion": "dinner with friends",
+        "judged_from_turn": 1,
+        "replies": (
+            "i'm growing my hair out and i want to reshape my beard shorter on the sides. what should i do with the grooming and what outfit would go with the new look for {occasion}",
+            "it's about chin length now",
+            "the beard grows in pretty full",
+            "ok and what do i wear with that",
+            "got it, thanks",
+        ),
+    },
 }
 
 
@@ -1213,6 +1336,18 @@ async def drive(
     )
     if pack:
         scenario["pack"] = pack
+    # X3's SUBTASK TABLE NEVER REACHED THE SCORER (found 2026-08-26, writing the
+    # grooming pack). `score_coach_run` reads `scenario.get("subtasks")`, `scenario`
+    # is built four lines up from the occasion and in_play alone, and nothing ever
+    # copied the pack's table across — so `subtask_coverage` was `{}` on every run
+    # ever scored and the "compound request N/M addressed" line never rendered.
+    #
+    # Same shape as the E1a finding one round earlier: a gate reading a field that
+    # never arrives. `compound_domains` has carried a subtasks table since the
+    # calibration round and it has measured nothing the whole time — which is why
+    # PACK 4 below could not have been graded on the assertion the board wrote for it.
+    if pack_spec and pack_spec.get("subtasks"):
+        scenario["subtasks"] = pack_spec["subtasks"]
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     # A THIRD SEEDING MODE, not a flavour of cold (board #778 ruling 2).
