@@ -51,16 +51,43 @@ def test_a_reference_card_renders_from_its_url_too():
     assert sr.card_img_src({"image_url": "U"}) == ""  # unmarked stays a grey box
 
 
-def test_a_resolved_retailer_link_is_badged_and_an_unresolved_one_is_flagged():
-    """A Google Shopping interstitial and a real store page look identical as a URL; the
-    difference is whether the link converts. `retailer_url` is the only signal."""
+@pytest.mark.parametrize(
+    "prod,expected",
+    [
+        ({"product_url": "https://www.taylorstitch.com/products/x"}, "direct"),
+        ({"product_url": "https://x.com/p", "retailer_url": "https://x.com/p"}, "resolved"),
+        ({"product_url": "https://www.google.com/shopping/product/1"}, "interstitial"),
+        ({"product_url": "https://googleadservices.com/aclk?x=1"}, "interstitial"),
+        ({}, "none"),
+    ],
+)
+def test_link_status_asks_whether_the_url_goes_to_a_shop(prod, expected):
+    """It used to ask whether `retailer_url` was set, and that was wrong in the direction
+    that does damage. That field is stamped only on the Google-Shopping lane, so under
+    EURA_SHOP_OPENWEB_PRIMARY a direct `taylorstitch.com/products/...` link has no token,
+    no retailer_url, and was badged "google (unresolved)" — which is the opposite of true.
+    The first live commerce run badged all fifteen of its products that way.
+
+    harness/tests/test_commerce_capture.py runs this SAME table against the harness's own
+    copy of the predicate, which exists because the harness never imports the backend."""
+    assert sr.link_status(prod)[0] == expected
+
+
+def test_a_direct_store_link_is_badged_by_host_not_flagged_as_broken():
     html = sr.shop_html({"query": "jacket", "products": [PRODUCT]})
-    assert "nordstrom.com" in html and "unresolved" not in html
+    assert "nordstrom.com" in html and "interstitial" not in html
 
     bare = {**PRODUCT}
-    bare.pop("retailer_url")
+    bare.pop("retailer_url")  # the open-web shape: direct link, nothing to resolve
     html2 = sr.shop_html({"query": "jacket", "products": [bare]})
-    assert "google (unresolved)" in html2
+    assert "nordstrom.com" in html2 and "interstitial" not in html2
+
+
+def test_a_real_google_interstitial_is_still_flagged():
+    """The failure the badge exists for, and the only one it should now report."""
+    bad = {**PRODUCT, "product_url": "https://www.google.com/shopping/product/1"}
+    bad.pop("retailer_url")
+    assert "google interstitial" in sr.shop_html({"query": "q", "products": [bad]})
 
 
 def test_a_reference_card_is_not_badged_as_a_broken_retailer_link():
@@ -71,7 +98,7 @@ def test_a_reference_card_is_not_badged_as_a_broken_retailer_link():
         "run",
         [{"n": 1, "user": "u", "eura": "e", "reference_cards": [{"item_name": "camp collar shirt"}]}],
     )
-    assert "reference card" in html and "unresolved" not in html
+    assert "reference card" in html and "interstitial" not in html
 
 
 def test_the_run_report_renders_every_turn_in_order_including_the_empty_ones():

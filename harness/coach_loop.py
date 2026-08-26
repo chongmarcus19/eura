@@ -180,6 +180,37 @@ REASONED_TURN_FIELDS: tuple[str, ...] = (
 )
 
 
+#: THE SECOND COPY, DELIBERATELY. The canonical one is
+#: `services/mart/harness/shop_report.link_status`, which the HTML report uses. The harness
+#: speaks to the backend over stdio and never imports it, so this predicate cannot be shared
+#: across that boundary — and the transcript is the artifact most people actually open, so it
+#: cannot go without. Kept to eight lines and gated on the same cases in both suites
+#: (harness/tests/test_commerce_capture.py and backend/tests/test_shop_report.py); if the two
+#: ever disagree about what a store link is, those tests are where it shows.
+_GOOGLE_HOSTS = ("google.com", "google.co.uk", "googleadservices.com")
+
+
+def _link_status(prod: dict[str, Any]) -> tuple[str, str]:
+    """Does this product's buy link go to a shop? -> (resolved|direct|interstitial|none, host).
+
+    NOT keyed on `retailer_url` alone, which is what it was and which was wrong in the
+    damaging direction: that field is stamped only on the Google-Shopping lane, so with
+    EURA_SHOP_OPENWEB_PRIMARY on, fifteen direct `taylorstitch.com/products/...` links all
+    read as "unresolved" in the first live commerce run. A reviewer told the links are broken
+    stops reading the cards.
+    """
+    from urllib.parse import urlparse
+
+    url = str(prod.get("product_url") or prod.get("url") or "").strip()
+    if not url:
+        return "none", ""
+    host = urlparse(url).netloc.lower()
+    host = host[4:] if host.startswith("www.") else host
+    if any(host == g or host.endswith("." + g) for g in _GOOGLE_HOSTS):
+        return "interstitial", host
+    return ("resolved" if prod.get("retailer_url") else "direct"), host
+
+
 @dataclass
 class CoachTurn:
     n: int
@@ -330,10 +361,15 @@ class CoachRun:
                 out.append(
                     f"  [PRODUCT {i}] {str(prod.get('title') or '?')[:70]}  ({' · '.join(bits)})"
                 )
-                resolved = prod.get("retailer_url")
+                kind, host = _link_status(prod)
                 out.append(
                     f"         buy: {prod.get('product_url') or '?'}"
-                    + ("  [retailer resolved]" if resolved else "  [GOOGLE INTERSTITIAL — unresolved]")
+                    + {
+                        "resolved": f"  [store: {host}]",
+                        "direct": f"  [store: {host}]",
+                        "interstitial": "  [!! GOOGLE INTERSTITIAL — no store link]",
+                        "none": "  [!! NO LINK]",
+                    }[kind]
                 )
                 if prod.get("image_url"):
                     out.append(f"         img: {prod['image_url']}")

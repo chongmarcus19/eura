@@ -119,7 +119,7 @@ def test_a_turn_with_no_commerce_keeps_empty_containers_not_none():
 # --------------------------------------------------------------------------- #
 
 
-def test_the_transcript_prints_the_products_and_marks_a_resolved_link():
+def test_the_transcript_prints_the_products_and_names_the_store():
     run = CoachRun(persona_id="p", user_id="test_x")
     run.turns.append(_capture(_result()))
     run.turns[0].said = "find me a jacket"
@@ -127,19 +127,54 @@ def test_the_transcript_prints_the_products_and_marks_a_resolved_link():
     text = run.transcript()
     assert "Tan Suede Trucker" in text
     assert "https://www.nordstrom.com/s/x" in text
-    assert "[retailer resolved]" in text
+    assert "[store: nordstrom.com]" in text
 
 
-def test_an_unresolved_google_link_is_called_out_not_shown_as_a_normal_link():
-    """A Google Shopping interstitial and a real store page look identical as text, and the
-    difference is whether the link converts. services/mart/retailer_links.py stamps
-    `retailer_url` only on a resolved one, so absence is the signal."""
+def test_an_interstitial_is_called_out_and_a_direct_store_link_is_not():
+    """THE BADGE THAT WAS WRONG IN THE DAMAGING DIRECTION. It keyed on `retailer_url`, which
+    services/mart/retailer_links.py stamps ONLY on the Google-Shopping lane. Run
+    coach-shop_live-warm-321e4aef (2026-08-26) came back with fifteen products under
+    EURA_SHOP_OPENWEB_PRIMARY, every one a direct `taylorstitch.com/products/...` page with
+    no token to resolve — and all fifteen were badged "google (unresolved)". A reviewer told
+    the links are broken stops reading the cards, and "100% of commerce links dead" is the
+    opposite of what happened."""
     r = _result()
     r["products"][0].pop("retailer_url")
     r["products"][0]["product_url"] = "https://www.google.com/shopping/product/1"
     run = CoachRun(persona_id="p", user_id="test_x")
     run.turns.append(_capture(r))
     assert "GOOGLE INTERSTITIAL" in run.transcript()
+
+    # The open-web shape: a direct store page, no retailer_url, and NOT a failure.
+    r2 = _result()
+    r2["products"][0].pop("retailer_url")
+    r2["products"][0]["product_url"] = "https://www.taylorstitch.com/products/emlen-pant"
+    run2 = CoachRun(persona_id="p", user_id="test_x")
+    run2.turns.append(_capture(r2))
+    text = run2.transcript()
+    assert "store: taylorstitch.com" in text
+    assert "INTERSTITIAL" not in text
+
+
+@pytest.mark.parametrize(
+    "prod,expected",
+    [
+        ({"product_url": "https://www.taylorstitch.com/products/x"}, "direct"),
+        ({"product_url": "https://x.com/p", "retailer_url": "https://x.com/p"}, "resolved"),
+        ({"product_url": "https://www.google.com/shopping/product/1"}, "interstitial"),
+        ({"product_url": "https://googleadservices.com/aclk?x=1"}, "interstitial"),
+        ({}, "none"),
+    ],
+)
+def test_the_two_copies_of_link_status_agree(prod, expected):
+    """This predicate exists twice — here in the harness and canonically in
+    services/mart/harness/shop_report.py — because the harness never imports the backend and
+    the transcript is the artifact most people open. backend/tests/test_shop_report.py runs
+    the SAME table against the other copy. If they ever disagree about what a store link is,
+    one of these two tests fails."""
+    from harness.coach_loop import _link_status
+
+    assert _link_status(prod)[0] == expected
 
 
 def test_a_shop_turn_with_the_gate_off_says_so_in_the_transcript():

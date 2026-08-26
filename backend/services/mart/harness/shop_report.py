@@ -30,6 +30,7 @@ from typing import Any
 __all__ = [
     "card_img_src",
     "host_of",
+    "link_status",
     "load_run_template",
     "load_shop_template",
     "run_shop_html",
@@ -53,6 +54,43 @@ def host_of(url: Any) -> str:
         return host[4:] if host.startswith("www.") else host
     except Exception:
         return ""
+
+
+#: Hosts that mean "Google sent you to a comparison page, not to a store". `product_link`
+#: from SerpAPI's google_shopping engine is one of these; `aclk` is its ad redirector.
+GOOGLE_HOSTS = ("google.com", "google.co.uk", "googleadservices.com")
+
+
+def link_status(it: dict[str, Any]) -> tuple[str, str]:
+    """Is this card's buy link a real store page? Returns (kind, host).
+
+    kind is "resolved" | "direct" | "interstitial" | "none".
+
+    WHY THIS IS NOT JUST `retailer_url`. It was, and it was WRONG in the direction that
+    does damage. `retailer_url` is stamped by services/mart/retailer_links.py only when an
+    `immersive_product_page_token` was resolved — which happens on the GOOGLE SHOPPING lane
+    and nowhere else. With EURA_SHOP_OPENWEB_PRIMARY on, results arrive from the open web
+    with `taylorstitch.com/products/...` already on the row: no token, so nothing to
+    resolve, so no `retailer_url`. The first live commerce run (coach-shop_live-warm-321e4aef,
+    2026-08-26) returned fifteen products, every one a direct store page, and a badge keyed
+    on `retailer_url` alone called all fifteen "google (unresolved)".
+
+    That is worse than no badge. A reviewer told the links are broken stops reading the
+    cards, and the number they would have reported — "100% of commerce links dead" — is the
+    opposite of the truth. So the question asked here is the one that actually matters to a
+    user: does this URL go to a shop. "resolved" and "direct" both do; only "interstitial"
+    is the failure the badge was built to catch.
+    """
+    url = str(it.get("product_url") or it.get("url") or "").strip()
+    if not url:
+        return "none", ""
+    host = host_of(url)
+    if any(host == g or host.endswith("." + g) for g in GOOGLE_HOSTS):
+        return "interstitial", host
+    # A resolved token and a natively-direct link both land on a store; keeping them
+    # distinct lets a report show WHICH lane produced the link without implying the
+    # open-web one is broken.
+    return ("resolved" if it.get("retailer_url") else "direct"), host
 
 
 def card_img_src(it: dict[str, Any]) -> str:
@@ -138,7 +176,13 @@ def _card_html(card_t: string.Template, it: dict[str, Any]) -> str:
         src = str(it.get("source") or "")
     else:
         src = str(it.get("source") or "?")
-        badge = f" · 🔗 {host_of(it.get('retailer_url'))}" if it.get("retailer_url") else " · 🔗 google (unresolved)"
+        kind, host = link_status(it)
+        badge = {
+            "resolved": f" · 🔗 {host}",
+            "direct": f" · 🔗 {host}",
+            "interstitial": " · ⚠️ google interstitial (no store link)",
+            "none": " · ⚠️ no link",
+        }[kind]
     return card_t.substitute(
         img=img_tag,
         url=_html.escape(str(it.get("product_url") or "#")),
