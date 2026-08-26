@@ -1,50 +1,72 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Modal, TextInput, TouchableOpacity, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  Modal,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { ChevronRight, MapPin } from "lucide-react-native";
+import { ChevronRight, MapPin, X } from "lucide-react-native";
 
 import { AppText as Text } from "../ui/AppText";
 import * as userService from "../../services/api/user.service";
+import type { CitySearchResult } from "../../services/api/user.service";
 import { useTheme } from "../../theme/ThemeContext";
 
 /**
- * Where Eura thinks you are, for weather. One row, editable in a sheet.
+ * Where Eura thinks you are, for weather. One row, edited by picking a city.
  *
  * expo-location came out in audit F2: it injected two boilerplate "Always"
  * purpose strings into the Info.plist for a permission the app never actually
  * requested — the shape App Review reads as background tracking — and it was
- * never wired anyway, so Eura has never once had real weather.
+ * never wired anyway, so Eura had never once had real weather.
  *
- * A stated city beats a coordinate here: no permission prompt, nothing to deny,
- * no staleness (a city does not move), and Tomorrow.io takes the string directly.
+ * WHY PICK RATHER THAN TYPE. A typed place name stays ambiguous forever: about
+ * thirty US towns are called Springfield, and the weather API silently picks
+ * one. Picking resolves it ONCE — the row stores the chosen city's coordinates
+ * and only ever displays the name. Nothing downstream has to guess.
  *
- * WHY A ROW AND NOT A FIELD. The first cut was a card with the input inline, and
- * it was the heaviest element on the screen — heavier than Delete Account — in a
- * list that is otherwise single-line rows. It also asked the user to fill in a
- * blank, which is the most form-like thing in an app whose whole principle is
- * that Eura learns by talking. Showing "Location — Brooklyn" instead reads as
- * knowledge she already holds, and makes editing the secondary act. That is the
- * right posture for when onboarding asks conversationally and this becomes only
- * the place you correct her.
+ * WHY A ROW AND NOT A FIELD. The first cut put the input inline and was the
+ * heaviest element on the screen, heavier than Delete Account, in a list that is
+ * otherwise single-line rows. It also asked the user to fill in a blank, which
+ * is the most form-like thing in an app whose principle is that Eura learns by
+ * talking. "Location — Brooklyn" reads as knowledge she already holds, and makes
+ * editing secondary. That is the right posture for when onboarding asks
+ * conversationally and this becomes only where you correct her.
  */
+
+/** Long enough that a keystroke burst is one request, short enough to feel live. */
+const SEARCH_DEBOUNCE_MS = 220;
+
+/** Matches the server's floor; below this a query matches thousands of places. */
+const MIN_QUERY_LENGTH = 2;
+
 export function WeatherLocationRow() {
   const { colors } = useTheme();
 
-  const [saved, setSaved] = useState<string | null>(null);
+  const [label, setLabel] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+
   const [isOpen, setIsOpen] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<CitySearchResult[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const searchSeq = useRef(0);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const result = await userService.getWeatherLocation();
-        if (!cancelled) setSaved(result.location);
+        const stored = await userService.getWeatherLocation();
+        if (!cancelled) setLabel(stored.label);
       } catch {
-        // Unreadable setting reads as "Not set" — saving still works.
+        // Unreadable setting reads as "Not set" — picking still works.
       } finally {
         if (!cancelled) setIsLoading(false);
       }
@@ -54,26 +76,71 @@ export function WeatherLocationRow() {
     };
   }, []);
 
+  // Debounced search. The sequence guard drops results from a query the user has
+  // already typed past — without it, a slow early request can land after a fast
+  // later one and repopulate the list with stale matches.
+  useEffect(() => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+
+    const trimmed = query.trim();
+    if (trimmed.length < MIN_QUERY_LENGTH) {
+      setResults([]);
+      setIsSearching(false);
+      return;
+    }
+
+    setIsSearching(true);
+    const seq = ++searchSeq.current;
+    debounceRef.current = setTimeout(async () => {
+      try {
+        const found = await userService.searchWeatherLocations(trimmed);
+        if (seq === searchSeq.current) setResults(found);
+      } catch {
+        if (seq === searchSeq.current) setResults([]);
+      } finally {
+        if (seq === searchSeq.current) setIsSearching(false);
+      }
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, [query]);
+
   const open = useCallback(() => {
-    setDraft(saved ?? "");
+    setQuery("");
+    setResults([]);
     setError(null);
     setIsOpen(true);
-  }, [saved]);
+  }, []);
 
-  const handleSave = useCallback(async () => {
-    const trimmed = draft.trim();
+  const choose = useCallback(async (city: CitySearchResult) => {
     setIsSaving(true);
     setError(null);
     try {
-      const result = await userService.updateWeatherLocation(trimmed || null);
-      setSaved(result.location);
+      const saved = await userService.updateWeatherLocation(city.query, city.label);
+      setLabel(saved.label);
       setIsOpen(false);
     } catch (err: any) {
       setError(err?.message || "Could not save. Try again.");
     } finally {
       setIsSaving(false);
     }
-  }, [draft]);
+  }, []);
+
+  const clear = useCallback(async () => {
+    setIsSaving(true);
+    setError(null);
+    try {
+      await userService.updateWeatherLocation(null, null);
+      setLabel(null);
+      setIsOpen(false);
+    } catch (err: any) {
+      setError(err?.message || "Could not save. Try again.");
+    } finally {
+      setIsSaving(false);
+    }
+  }, []);
 
   return (
     <>
@@ -84,7 +151,7 @@ export function WeatherLocationRow() {
         className="flex-row items-center justify-between p-4 rounded-xl"
         accessibilityRole="button"
         accessibilityLabel="Location"
-        accessibilityHint="Set the city or zip Eura uses for weather"
+        accessibilityHint="Choose the city Eura uses for weather"
       >
         <View className="flex-row items-center gap-2">
           <MapPin size={18} color={colors.foreground} />
@@ -92,11 +159,17 @@ export function WeatherLocationRow() {
             Location
           </Text>
         </View>
-        <View className="flex-row items-center gap-1">
+        <View className="flex-row items-center gap-1 flex-shrink ml-3">
           {isLoading ? (
             <ActivityIndicator size="small" color={colors.mutedForeground} />
           ) : (
-            <Text style={{ color: colors.mutedForeground }}>{saved || "Not set"}</Text>
+            <Text
+              style={{ color: colors.mutedForeground }}
+              numberOfLines={1}
+              className="flex-shrink text-right"
+            >
+              {label || "Not set"}
+            </Text>
           )}
           <ChevronRight size={18} color={colors.mutedForeground} />
         </View>
@@ -110,40 +183,31 @@ export function WeatherLocationRow() {
       >
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={["top"]}>
           <View className="flex-row items-center justify-between px-5 py-4">
-            <TouchableOpacity onPress={() => setIsOpen(false)} accessibilityRole="button">
-              <Text style={{ color: colors.mutedForeground }}>Cancel</Text>
+            <TouchableOpacity
+              onPress={() => setIsOpen(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
+              <X size={22} color={colors.mutedForeground} />
             </TouchableOpacity>
             <Text style={{ color: colors.foreground }} className="font-semibold">
-              Location
+              Your location
             </Text>
-            <TouchableOpacity
-              onPress={handleSave}
-              disabled={isSaving}
-              accessibilityRole="button"
-              accessibilityLabel="Save location"
-            >
-              <Text
-                style={{ color: colors.primary, opacity: isSaving ? 0.4 : 1 }}
-                className="font-semibold"
-              >
-                {isSaving ? "Saving" : "Save"}
-              </Text>
-            </TouchableOpacity>
+            {/* Spacer keeps the title centred without a second control. */}
+            <View style={{ width: 22 }} />
           </View>
 
           <View className="px-5 gap-3">
             <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              placeholder="Brooklyn, or 11201"
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search for a city"
               placeholderTextColor={colors.mutedForeground}
               autoCapitalize="words"
               autoCorrect={false}
               autoFocus
-              returnKeyType="done"
-              onSubmitEditing={handleSave}
               editable={!isSaving}
-              maxLength={120}
+              accessibilityLabel="Search for a city"
               style={{
                 backgroundColor: colors.secondary,
                 color: colors.foreground,
@@ -152,8 +216,8 @@ export function WeatherLocationRow() {
               className="border rounded-xl px-4 py-3 text-base"
             />
             <Text style={{ color: colors.mutedForeground }} className="text-sm">
-              Eura factors the weather into what she suggests. She never asks your device for your
-              location — only what you type here.
+              Eura factors the weather into what she suggests. She never asks your device where you
+              are — only what you choose here.
             </Text>
             {error && (
               <Text style={{ color: colors.destructive }} className="text-sm">
@@ -161,6 +225,52 @@ export function WeatherLocationRow() {
               </Text>
             )}
           </View>
+
+          <FlatList
+            data={results}
+            keyExtractor={(item) => item.query}
+            keyboardShouldPersistTaps="handled"
+            className="mt-2"
+            contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
+            ListEmptyComponent={
+              <View className="py-6 items-center">
+                {isSearching ? (
+                  <ActivityIndicator color={colors.mutedForeground} />
+                ) : query.trim().length >= MIN_QUERY_LENGTH ? (
+                  <Text style={{ color: colors.mutedForeground }} className="text-sm">
+                    No cities match that.
+                  </Text>
+                ) : null}
+              </View>
+            }
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                onPress={() => choose(item)}
+                disabled={isSaving}
+                style={{ borderBottomColor: colors.border }}
+                className="py-3 border-b"
+                accessibilityRole="button"
+                accessibilityLabel={item.label}
+              >
+                <Text style={{ color: colors.foreground }}>{item.label}</Text>
+              </TouchableOpacity>
+            )}
+          />
+
+          {label && (
+            <View className="px-5 pb-6">
+              <TouchableOpacity
+                onPress={clear}
+                disabled={isSaving}
+                accessibilityRole="button"
+                accessibilityLabel="Remove location"
+              >
+                <Text style={{ color: colors.destructive }} className="text-sm">
+                  Remove location
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </SafeAreaView>
       </Modal>
     </>

@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from api.auth import get_current_user, rate_limiter
 from api.models import UserModel
 from api.schemas import ApiResponse
+from services.weather import city_index
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,9 @@ class UpdateWeatherLocationRequest(BaseModel):
     """
 
     location: str | None = None
+    # Human-readable name for `location`, supplied by the picker alongside the
+    # coordinates it resolved. Optional so a plain string still works.
+    label: str | None = None
 
 
 # Initialize model
@@ -158,10 +162,10 @@ async def update_color_palette(
 async def get_weather_location(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
     """Return the user's stored city or zip, or null if unset."""
     try:
-        location = user_model.get_weather_location(current_user["user_id"])
+        stored = user_model.get_weather_location_display(current_user["user_id"]) or {}
         return {
             "success": True,
-            "data": {"location": location},
+            "data": {"location": stored.get("location"), "label": stored.get("label")},
             "error": None,
         }
     except Exception as e:
@@ -203,15 +207,22 @@ async def update_weather_location(
             headers={"X-Error-Code": "WEATHER_LOCATION_TOO_LONG"},
         )
 
+    # A label without a location would name a place we cannot resolve. The model
+    # guards this too; nulling it here keeps the call site honest rather than
+    # relying on a correction one layer down.
+    label = ((request.label or "").strip() or None) if location else None
+
     try:
-        updated = user_model.set_weather_location(user_id, location or None)
+        updated = user_model.set_weather_location(user_id, location or None, label)
         if not updated:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
         logger.info(f"Weather location {'set' if location else 'cleared'} for user {user_id}")
         return {
             "success": True,
-            "data": {"location": location or None},
+            # Echo the label the row will actually display, so the client does not
+            # have to guess what happens when one is absent.
+            "data": {"location": location or None, "label": (label or location) if location else None},
             "error": None,
         }
     except HTTPException:
@@ -221,3 +232,37 @@ async def update_weather_location(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update weather location"
         )
+
+
+@router.get("/weather-location/search", response_model=ApiResponse)
+async def search_weather_locations(q: str = "", current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
+    """Cities matching `q`, best first, for the settings picker.
+
+    Exists so the user PICKS a place rather than typing one. Typing carries
+    ambiguity we cannot resolve later — about thirty US towns are called
+    Springfield — so each result carries the coordinates to store, and the name
+    is only ever a label.
+
+    Authenticated to match the rest of this router; the data is public, but an
+    open endpoint is a free CPU sink.
+    """
+    user_id = current_user["user_id"]
+
+    is_limited, _remaining, reset_time = rate_limiter.is_rate_limited(
+        f"city_search:{user_id}", limit=120, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many searches",
+            headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset_time)},
+        )
+
+    try:
+        results = city_index.search(q)
+        return {"success": True, "data": {"results": results}, "error": None}
+    except Exception as e:
+        logger.error(f"City search failed for {q!r}: {e}")
+        # An empty list is a better failure than a 500 here: the sheet shows "no
+        # matches" and the user can try another spelling.
+        return {"success": True, "data": {"results": []}, "error": None}

@@ -37,6 +37,7 @@ def client(monkeypatch):
 
     users = MagicMock()
     users.get_weather_location.return_value = None
+    users.get_weather_location_display.return_value = None
     users.set_weather_location.return_value = True
     monkeypatch.setattr(profile_routes, "user_model", users)
     monkeypatch.setattr(profile_routes, "rate_limiter", MagicMock(is_rate_limited=lambda *a, **k: (False, 30, 0)))
@@ -53,14 +54,21 @@ def test_get_returns_null_when_unset(client):
     r = c.get("/profile/weather-location")
 
     assert r.status_code == 200
-    assert r.json()["data"] == {"location": None}
+    assert r.json()["data"] == {"location": None, "label": None}
 
 
-def test_get_returns_the_stored_value(client):
+def test_get_returns_the_query_and_its_label(client):
+    """The row displays the label; only the query is ever sent to the weather API."""
     c, users = client
-    users.get_weather_location.return_value = "Brooklyn"
+    users.get_weather_location_display.return_value = {
+        "location": "40.6501,-73.9496",
+        "label": "Brooklyn, New York, United States",
+    }
 
-    assert c.get("/profile/weather-location").json()["data"] == {"location": "Brooklyn"}
+    assert c.get("/profile/weather-location").json()["data"] == {
+        "location": "40.6501,-73.9496",
+        "label": "Brooklyn, New York, United States",
+    }
 
 
 def test_put_stores_a_city(client):
@@ -69,15 +77,15 @@ def test_put_stores_a_city(client):
     r = c.put("/profile/weather-location", json={"location": "Brooklyn"})
 
     assert r.status_code == 200
-    assert r.json()["data"] == {"location": "Brooklyn"}
-    users.set_weather_location.assert_called_once_with("u-1", "Brooklyn")
+    assert r.json()["data"] == {"location": "Brooklyn", "label": "Brooklyn"}
+    users.set_weather_location.assert_called_once_with("u-1", "Brooklyn", None)
 
 
 def test_put_accepts_a_zip(client):
     c, users = client
 
     assert c.put("/profile/weather-location", json={"location": "11201"}).status_code == 200
-    users.set_weather_location.assert_called_once_with("u-1", "11201")
+    users.set_weather_location.assert_called_once_with("u-1", "11201", None)
 
 
 def test_whitespace_is_trimmed(client):
@@ -85,7 +93,7 @@ def test_whitespace_is_trimmed(client):
 
     c.put("/profile/weather-location", json={"location": "  Brooklyn  "})
 
-    users.set_weather_location.assert_called_once_with("u-1", "Brooklyn")
+    users.set_weather_location.assert_called_once_with("u-1", "Brooklyn", None)
 
 
 @pytest.mark.parametrize("value", [None, "", "   "])
@@ -96,8 +104,8 @@ def test_empty_values_clear_the_setting(client, value):
 
     r = c.put("/profile/weather-location", json={"location": value})
 
-    assert r.json()["data"] == {"location": None}
-    users.set_weather_location.assert_called_once_with("u-1", None)
+    assert r.json()["data"] == {"location": None, "label": None}
+    users.set_weather_location.assert_called_once_with("u-1", None, None)
 
 
 def test_an_absurdly_long_value_is_rejected(client):
@@ -282,3 +290,100 @@ def test_load_stamps_the_location_it_used(monkeypatch):
 
     assert ctrl.state.context[ac.AMBIENT_LOCATION_KEY] == "Brooklyn"
     assert ac.AMBIENT_RESOLVED_KEY in ctrl.state.context
+
+
+# --- the city picker --------------------------------------------------------
+#
+# Typing a place name leaves ambiguity nobody can resolve later: about thirty US
+# towns are called Springfield and the weather API silently picks one. The picker
+# resolves it once, at selection time, by storing COORDINATES and keeping the name
+# as a label. These tests pin that contract.
+
+from services.weather import city_index  # noqa: E402
+
+
+def test_search_ranks_the_intended_city_first():
+    results = city_index.search("new y", limit=3)
+
+    assert results, "expected matches for 'new y'"
+    assert results[0]["label"].startswith("New York City")
+
+
+def test_search_disambiguates_rather_than_guessing():
+    """The whole reason the picker exists — the user chooses which Springfield."""
+    labels = [r["label"] for r in city_index.search("springfield", limit=5)]
+
+    assert len(labels) >= 3
+    assert len({label for label in labels}) == len(labels), "results must be distinguishable"
+    assert all(label.startswith("Springfield") for label in labels[:3])
+    assert "Missouri" in labels[0]
+
+
+def test_results_carry_coordinates_not_names():
+    result = city_index.search("brooklyn", limit=1)[0]
+
+    lat, _, lon = result["query"].partition(",")
+    assert float(lat) and float(lon), "query must be a lat,lon pair"
+    assert "Brooklyn" in result["label"]
+
+
+def test_accents_are_folded_so_plain_typing_works():
+    labels = [r["label"] for r in city_index.search("sao paulo", limit=3)]
+
+    assert any("São Paulo" in label for label in labels)
+
+
+def test_a_too_short_query_returns_nothing():
+    """Below two characters the ranking is meaningless — do not pretend."""
+    assert city_index.search("b") == []
+    assert city_index.search("") == []
+
+
+def test_labels_name_the_region_that_makes_them_distinct():
+    result = city_index.search("springfield", limit=1)[0]
+
+    parts = result["label"].split(", ")
+    assert len(parts) >= 3, f"expected city, region, country — got {result['label']!r}"
+
+
+def test_search_endpoint_returns_results(client):
+    c, _ = client
+
+    r = c.get("/profile/weather-location/search", params={"q": "brooklyn"})
+
+    assert r.status_code == 200
+    results = r.json()["data"]["results"]
+    assert results and "Brooklyn" in results[0]["label"]
+    assert "," in results[0]["query"]
+
+
+def test_search_endpoint_is_quiet_on_a_short_query(client):
+    c, _ = client
+
+    r = c.get("/profile/weather-location/search", params={"q": "b"})
+
+    assert r.status_code == 200
+    assert r.json()["data"]["results"] == []
+
+
+def test_a_picked_city_stores_coordinates_and_label(client):
+    c, users = client
+
+    r = c.put(
+        "/profile/weather-location",
+        json={"location": "40.6501,-73.9496", "label": "Brooklyn, New York, United States"},
+    )
+
+    assert r.status_code == 200
+    users.set_weather_location.assert_called_once_with("u-1", "40.6501,-73.9496", "Brooklyn, New York, United States")
+    assert r.json()["data"]["label"] == "Brooklyn, New York, United States"
+
+
+def test_clearing_drops_the_label_too(client):
+    """A label with no location would display a place we cannot resolve."""
+    c, users = client
+
+    r = c.put("/profile/weather-location", json={"location": None, "label": "Brooklyn"})
+
+    assert r.json()["data"] == {"location": None, "label": None}
+    users.set_weather_location.assert_called_once_with("u-1", None, None)

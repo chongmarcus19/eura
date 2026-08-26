@@ -311,6 +311,7 @@ async def lifespan(app: FastAPI):
                 "063_add_mart_profile_version.sql",
                 "064_add_apple_refresh_token.sql",
                 "065_add_weather_location.sql",
+                "066_add_weather_location_label.sql",
             ]
 
             with db.get_connection() as conn:
