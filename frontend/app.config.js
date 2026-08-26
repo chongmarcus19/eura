@@ -64,7 +64,7 @@ if (IS_EAS_BUILD && PROFILE_SHIPS_A_BUNDLE) {
 
 export default {
   expo: {
-    name: "Mira",
+    name: "Eura",
     slug: "mira-ios",
     version: "1.0.0",
     orientation: "portrait",
@@ -86,14 +86,13 @@ export default {
       infoPlist: {
         NSCameraUsageDescription:
           "Eura needs access to your camera to help you visualize and analyze your outfits.",
-        NSMicrophoneUsageDescription: "Eura uses your microphone for voice interaction.",
-        NSSpeechRecognitionUsageDescription:
-          "Eura uses speech recognition to understand your styling requests and questions.",
+        NSMicrophoneUsageDescription:
+          "Eura listens while you hold the orb so she can hear your styling questions and " +
+          "answer out loud. The mic is off the rest of the time.",
         NSPhotoLibraryUsageDescription:
-          "Eura needs access to your photo library to add clothing items to your closet.",
+          "Eura reads a photo you pick so she can style what you're wearing in it.",
         NSLocationWhenInUseUsageDescription:
           "Eura uses your location to factor in the weather — so she never suggests a linen blazer on a 40-degree day.",
-        UIBackgroundModes: ["audio"],
         ITSAppUsesNonExemptEncryption: false,
         NSAppTransportSecurity: {
           NSAllowsLocalNetworking: true,
@@ -130,10 +129,9 @@ export default {
     plugins: [
       "expo-camera",
       "expo-font",
-      "expo-audio",
+      ["expo-audio", { enableBackgroundPlayback: false }],
       "expo-image",
-      "expo-location",
-      "expo-secure-store",
+      ["expo-secure-store", { faceIDPermission: false }],
       "expo-web-browser",
       "expo-apple-authentication",
       [
