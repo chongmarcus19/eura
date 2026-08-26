@@ -187,3 +187,55 @@ class TestTheProjectionShowsWhatThePromptSuppresses:
             seed_from_wardrobe(states, [{"text": "navy polo", "source": "heard", "confidence": conf}], turn=0)
             assert next(iter(states.values())).speech_tier == "natural", conf
         assert state_summary(states)["owns_hedged"] == []
+
+
+class TestReplacementIntentBindsWithoutTheModel:
+    """CD's local probe, 2026-08-26: "i'm replacing my work jacket" left
+    `wants_replacement` False.
+
+    It was MODEL-ONLY BY DESIGN — `item_extractor` documents it as one of four axes whose
+    entire guard is the prompt, with no deterministic writer. So when the extractor misses
+    the sentence, or falls back, the axis is lost silently and nothing downstream can tell
+    that from "he never said it".
+
+    The floor can only ADD: `item_extractor.merge` folds this axis with
+    `existing.wants_replacement or row.wants_replacement`, so it cannot un-set what the model
+    found. And it is first-person INTENT rather than the bare verb, because "I'd replace the
+    tie with a knit" is a styling swap.
+    """
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "i am replacing my work jacket",
+            "i'm replacing my work jacket",
+            "i need to replace my work jacket",
+            "i want to replace my work jacket",
+            "looking to replace my work jacket",
+            "my work jacket needs replacing",
+            "time to replace the work jacket",
+            "the work jacket is due for a new one",
+        ],
+    )
+    def test_stated_replacement_intent_binds(self, said):
+        states: dict = {}
+        observe_user_turn(states, said, turn=1)
+        assert any(st.wants_replacement for st in states.values()), said
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            # A QUESTION SETTLES NOTHING, which this inherits for free — `_cues` returns
+            # before the replacement scan on an interrogative, the same rule ownership and
+            # stance already follow.
+            "should i replace my work jacket?",
+            "do i need to replace the work jacket",
+            # And an ordinary statement about the same garment is not an intent.
+            "i love my work jacket",
+            "my work jacket is navy",
+        ],
+    )
+    def test_it_does_not_fire_on_a_question_or_a_plain_statement(self, said):
+        states: dict = {}
+        observe_user_turn(states, said, turn=1)
+        assert not any(st.wants_replacement for st in states.values()), said

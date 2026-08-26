@@ -1494,8 +1494,39 @@ def _nearest_cue(
     return val
 
 
-def _cues(clause: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]], list[tuple[int, str]]]:
-    """(ownership cues, stance cues, fit-concern cues) in one clause, each as (offset, value).
+#: HE IS REPLACING IT (2026-08-26, CD's local probe). `wants_replacement` was MODEL-ONLY by
+#: design — `item_extractor` documents it as one of four axes whose entire guard is the prompt —
+#: so when the extractor misses the sentence, or falls back, the axis is silently lost and
+#: nothing downstream can tell that from "he never said it".
+#:
+#: Measured on the deterministic path before this: every phrasing came back False.
+#:
+#:     "i am replacing my work jacket"     -> wants_replacement False
+#:     "my work jacket needs replacing"    -> False
+#:     "i need to replace my work jacket"  -> False
+#:
+#: The deterministic path can only ADD — `item_extractor.merge` already folds this axis with
+#: `existing.wants_replacement or row.wants_replacement`, so a floor here cannot un-set what
+#: the model found, only catch what it missed.
+#:
+#: FIRST-PERSON INTENT ONLY, not the bare verb. "I'd replace the tie with a knit" is a styling
+#: swap and "replace the battery" is not about clothes; what fires is him saying HE is doing
+#: it, or that the garment needs it. The interrogative guard in `_cues` returns before this
+#: runs, so "should i replace it?" settles nothing — the same rule ownership and stance follow.
+_REPLACE_CUE_RE = re.compile(
+    r"\b(?:i'?m\s+replacing|i\s+am\s+replacing|replacing\s+(?:my|the|these|those|it|them)"
+    r"|need(?:s)?\s+replacing|needs?\s+(?:to\s+be\s+)?replaced"
+    r"|(?:need|want|have|looking|gonna|going)\s+(?:to\s+)?replace"
+    r"|time\s+(?:to\s+replace|for\s+a\s+new)|due\s+for\s+a\s+new"
+    r"|ready\s+for\s+a\s+new)\b",
+    re.I,
+)
+
+
+def _cues(
+    clause: str,
+) -> tuple[list[tuple[int, str]], list[tuple[int, str]], list[tuple[int, str]], list[int]]:
+    """(ownership cues, stance cues, fit-concern cues, replacement-cue offsets) in one clause.
 
     NOT_OWN is matched first and its spans mask the OWN scan, so "i don't own a
     field jacket" cannot also register the bare "own".
@@ -1535,7 +1566,7 @@ def _cues(clause: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]], li
     # named after — surviving the round because the fixture that would have caught it
     # had punctuation and the user did not.
     if clause.rstrip().endswith("?") or _INTERROGATIVE_LEAD_RE.match(clause.strip()):
-        return [], stance, fit
+        return [], stance, fit, []
 
     # T1 — the fit pass runs FIRST and masks what it claims, so the stance scan below
     # never sees a negated constraint. A bare `too X` is deliberately NOT masked: it is
@@ -1555,7 +1586,8 @@ def _cues(clause: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]], li
         stance.append((m.start(), REJECTED))
     for m in _ACCEPT_CUE_RE.finditer(stance_input):
         stance.append((m.start(), ACCEPTED))
-    return own, stance, fit
+    replace = [m.start() for m in _REPLACE_CUE_RE.finditer(clause)]
+    return own, stance, fit, replace
 
 
 def _scope(clause: str) -> str | None:
@@ -1943,7 +1975,7 @@ def observe_user_turn(
     for clause in _CLAUSE_SPLIT_RE.split(user_text):
         if not clause or not clause.strip():
             continue
-        own_cues, stance_cues, fit_cues = _cues(clause)
+        own_cues, stance_cues, fit_cues, replace_cues = _cues(clause)
         scope = _scope(clause)
         phrases = extract_item_phrases(clause)
 
@@ -1982,6 +2014,14 @@ def observe_user_turn(
                 fit = _nearest_cue(pos, fit_cues, clause, end)
                 if fit:
                     st.fit_concern = fit
+                    st.evidence = clause.strip()[:160]
+                # T1 — HE IS REPLACING IT. See `_REPLACE_CUE_RE`: a floor under the
+                # model-only axis, never a veto. Clause-scoped rather than
+                # position-scoped, because "I'm replacing my work jacket" puts the cue
+                # before the garment and "my work jacket needs replacing" puts it after,
+                # and both are the same statement about the same piece.
+                if replace_cues:
+                    st.wants_replacement = True
                     st.evidence = clause.strip()[:160]
                 touched.append(st)
             if touched:
