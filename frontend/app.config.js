@@ -93,7 +93,6 @@ export default {
           "Eura needs access to your photo library to add clothing items to your closet.",
         NSLocationWhenInUseUsageDescription:
           "Eura uses your location to factor in the weather — so she never suggests a linen blazer on a 40-degree day.",
-        UIBackgroundModes: ["audio"],
         ITSAppUsesNonExemptEncryption: false,
         NSAppTransportSecurity: {
           NSAllowsLocalNetworking: true,
