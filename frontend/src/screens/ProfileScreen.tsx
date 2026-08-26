@@ -1,63 +1,35 @@
 import { AppText as Text } from "../components/ui/AppText";
 import React, { useState, useEffect } from "react";
-import { View, ScrollView, TouchableOpacity, RefreshControl, Alert, AppState } from "react-native";
+import { View, ScrollView, TouchableOpacity, RefreshControl, Alert } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useNavigation } from "@react-navigation/native";
-import { ChevronRight, LogOut, Trash2 } from "lucide-react-native";
+import { LogOut, Trash2 } from "lucide-react-native";
 import { Switch } from "../components/ui/Switch";
 import { useTheme } from "../theme/ThemeContext";
 import { useSidebar } from "../contexts/SidebarContext";
 import { useAuth } from "../contexts/AuthContext";
-import { onboardingService } from "../services/api/onboarding.service";
-import type { OnboardingStatus } from "../services/api/types";
-import { withAlpha } from "../utils/withAlpha";
 import { FeatureFlags } from "../config/featureFlags";
 import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
+import { PinterestConnectionRow } from "../components/profile/PinterestConnectionRow";
 
 export function ProfileScreen() {
   const { toggleTheme, colorScheme, colors } = useTheme();
   const { setActiveScreen } = useSidebar();
   const { user, logout, deleteAccount, refreshUser } = useAuth();
-  const navigation = useNavigation<any>();
   const [notifications, setNotifications] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
-  // Onboarding completion state
-  const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null>(null);
-
   useEffect(() => {
     setActiveScreen("Profile");
-    fetchOnboardingStatus();
-
-    // Refresh when returning from browser (Pinterest OAuth)
-    const appStateSub = AppState.addEventListener("change", (nextState) => {
-      if (nextState === "active") {
-        fetchOnboardingStatus();
-      }
-    });
-
-    return () => appStateSub.remove();
   }, []);
 
-  const fetchOnboardingStatus = async () => {
-    try {
-      const status = await onboardingService.getOnboardingStatus();
-      setOnboardingStatus(status);
-    } catch (error) {
-      console.error("Error fetching onboarding status:", error);
-    }
-  };
-
+  // Onboarding status was fetched here only to decide whether to show the Pinterest prompt, and
+  // an AppState listener re-fetched it on return from the OAuth browser. PinterestConnectionRow
+  // owns both concerns now, so neither is this screen's business.
   const handleRefresh = async () => {
     setIsRefreshing(true);
-    await Promise.all([refreshUser(), fetchOnboardingStatus()]);
+    await refreshUser();
     setIsRefreshing(false);
-  };
-
-  const handleConnectPinterest = () => {
-    // Navigate to TasteProfile which handles the full OAuth + board picker flow
-    (navigation as any).navigate("TasteProfile", { autoConnect: true });
   };
 
   const handleLogout = async () => {
@@ -172,47 +144,13 @@ export function ProfileScreen() {
               {user?.name || "Guest User"}
             </Text>
 
-            {/* Complete Your Profile Prompts */}
-            {onboardingStatus && !onboardingStatus.steps.pinterest.completed && (
-              <View className="mb-6">
-                <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
-                  Complete Your Profile
-                </Text>
-                <View className="gap-2">
-                  {!onboardingStatus?.steps.pinterest.completed && (
-                    <TouchableOpacity
-                      onPress={handleConnectPinterest}
-                      style={{
-                        backgroundColor: withAlpha(colors.primary, 0.08),
-                        borderWidth: 1,
-                        borderColor: withAlpha(colors.primary, 0.19),
-                      }}
-                      className="flex-row items-center p-4 rounded-xl"
-                      accessibilityRole="button"
-                      accessibilityLabel="Connect Pinterest"
-                      accessibilityHint="Jumpstart your style profile from your pins"
-                    >
-                      <View className="flex-1">
-                        <Text style={{ color: colors.foreground }} className="font-medium">
-                          Connect Pinterest
-                        </Text>
-                        <Text style={{ color: colors.mutedForeground }} className="text-sm mt-0.5">
-                          Jumpstart your style profile from your pins
-                        </Text>
-                      </View>
-                      <ChevronRight size={20} color={colors.primary} />
-                    </TouchableOpacity>
-                  )}
-                </View>
-              </View>
-            )}
-
             {/* App Settings */}
             <View className="mb-6">
               <Text style={{ color: colors.foreground }} className="font-semibold mb-3">
                 App Settings
               </Text>
               <View className="gap-2">
+                <PinterestConnectionRow />
                 <View
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"

@@ -477,11 +477,38 @@ export function MartScreen() {
 
       setFeedbackError(null);
       setReactingIds((previous) => new Set(previous).add(item.product_id));
+
+      // OPTIMISTIC: the control flips the instant it is tapped, and the request runs behind it.
+      // A taste signal is cheap and idempotent — the only thing a round-trip bought us was a
+      // spinner where a colour should be. On failure or an unresolved item we put `previous`
+      // back verbatim, so a rejected tap un-flips rather than lying.
+      const previousReaction = reactionsByProductId[item.product_id];
+      setReactionsByProductId((previous) => {
+        const next = { ...previous };
+        if (isUndo) {
+          delete next[item.product_id];
+        } else {
+          next[item.product_id] = signal;
+        }
+        return next;
+      });
+      const revert = () =>
+        setReactionsByProductId((previous) => {
+          const next = { ...previous };
+          if (previousReaction) {
+            next[item.product_id] = previousReaction;
+          } else {
+            delete next[item.product_id];
+          }
+          return next;
+        });
+
       try {
         const response = isUndo
           ? await martService.undoSignal(item.product_id)
           : await martService.recordSignal(item.product_id, signal);
         if (response.unresolved) {
+          revert();
           setFeedbackError(
             isUndo
               ? "That reaction is no longer on record. Refresh to see the latest picks."
@@ -489,15 +516,6 @@ export function MartScreen() {
           );
           return;
         }
-        setReactionsByProductId((previous) => {
-          const next = { ...previous };
-          if (isUndo) {
-            delete next[item.product_id];
-          } else {
-            next[item.product_id] = signal;
-          }
-          return next;
-        });
         // AN UNDO SAYS NOTHING (board id 23). It is a toggle: the control flips back and that is
         // the whole feedback. Rendering a bubble would have Eura narrating a button press, and
         // the backend returns an empty reply for exactly this reason. Anything it did return, we
@@ -511,6 +529,7 @@ export function MartScreen() {
           );
         }
       } catch {
+        revert();
         setFeedbackError(
           isUndo
             ? "Eura couldn't undo that. Please try again."
@@ -703,7 +722,7 @@ export function MartScreen() {
                     style={{
                       backgroundColor: selected
                         ? isPositive
-                          ? colors.cosmicPlum
+                          ? colors.primary
                           : colors.destructive
                         : colors.secondary,
                       borderWidth: selected ? 0 : 1,
@@ -723,13 +742,11 @@ export function MartScreen() {
                       selected,
                     }}
                   >
-                    {isReacting ? (
-                      <HangerLoader size={15} color={colors.foreground} />
-                    ) : isPositive ? (
+                    {isPositive ? (
                       <ThumbsUp
                         size={15}
-                        color={selected ? colors.cosmicPlumForeground : colors.foreground}
-                        fill={selected ? colors.cosmicPlumForeground : "transparent"}
+                        color={selected ? colors.primaryForeground : colors.foreground}
+                        fill={selected ? colors.primaryForeground : "transparent"}
                       />
                     ) : (
                       <ThumbsDown
@@ -1242,7 +1259,7 @@ export function MartScreen() {
         )}
 
         {/* Loading State — also while Eura assembles the first drop in the background */}
-        {isBuilding && !showSaved && <FirstMartBuildScreen message={feedData?.message} />}
+        {isBuilding && !showSaved && <FirstMartBuildScreen />}
 
         {(isLoading || (showSaved && isSavedLoading)) && !isBuilding && (
           <>
@@ -1566,9 +1583,7 @@ export function MartScreen() {
                               selected,
                             }}
                           >
-                            {isReacting ? (
-                              <HangerLoader size={16} color={colors.foreground} />
-                            ) : isPositive ? (
+                            {isPositive ? (
                               <ThumbsUp
                                 size={16}
                                 color={selected ? colors.primaryForeground : colors.foreground}

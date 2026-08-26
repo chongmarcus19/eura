@@ -24,13 +24,7 @@ import { ONBOARDING_KEYS } from "../services/api/config";
 import { HangerLoader } from "../components/ui/HangerLoader";
 
 // Import screens
-import {
-  LiveScreen,
-  MartScreen,
-  ProfileScreen,
-  OnboardingScreen,
-  TasteProfileScreen,
-} from "../screens";
+import { LiveScreen, MartScreen, ProfileScreen, OnboardingScreen } from "../screens";
 
 const Tab = createMaterialTopTabNavigator<MainTabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -352,7 +346,6 @@ export function RootNavigator() {
     >
       <Stack.Screen name="Onboarding" component={OnboardingScreen} />
       <Stack.Screen name="Main" component={MainNavigator} />
-      <Stack.Screen name="TasteProfile" component={TasteProfileScreen} />
     </Stack.Navigator>
   );
 }
