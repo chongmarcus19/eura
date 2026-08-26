@@ -93,6 +93,17 @@ DIRECTION = (
     "Never flat or recited, and never performed, salesy, or overly enthusiastic."
 )
 
+INTRO_DIRECTION = (
+    DIRECTION + " Take your time with this introduction. Speak at an easy conversational pace, "
+    "with a real pause after your name and another breath of space before the final sentence. "
+    "Clear and unhurried, but still natural — never slow-motion or solemn."
+)
+
+SESSION_OPENER_DIRECTION = (
+    DIRECTION + " This begins a real conversation after a visual onboarding flow. Let the first sentence "
+    "land as a warm transition, pause briefly, then ask the question with relaxed curiosity."
+)
+
 
 # -----------------------------------------------------------------------------
 # Onboarding beat lines — MUST match frontend/assets/audio/eura/onboarding/COPY.md
@@ -120,9 +131,8 @@ LINES: dict[tuple[str, str], str] = {
     ("", "reaction"): "Okay, I can work with that.",
     # Beat 4 — the Pinterest ask. No location ask: that ships with weather coaching.
     ("", "pinterest_ask"): "Got Pinterest? Connect it — helps me get you faster.",
-    # Beat 6 — the last pre-recorded line: a transition word and Q1 of the guided
-    # flow, nothing else. The readback already ends on a forward beat, so "So —" is
-    # the whole bridge this needs.
+    # Beat 6 — the last pre-recorded line: a short contextual bridge and Q1 of
+    # the guided flow. The first-session stage now has a reason to begin asking.
     #
     # COUPLED TO THE COACHING PROMPT. prompts/eura_coaching_system.py quotes this
     # string verbatim as the thing the user has already heard; if the two drift she
@@ -131,7 +141,7 @@ LINES: dict[tuple[str, str], str] = {
     (
         "",
         "session_opener",
-    ): "So — what do you usually throw on most days?",
+    ): "Let's get to know your style a little better. What do you usually throw on most days?",
     # Beat 5 — readbacks. Exhaustive: all 92 chip combinations resolve into these
     # seven. Filenames match readbackClipKeyFor()'s return values exactly.
     (
@@ -167,14 +177,20 @@ LINES: dict[tuple[str, str], str] = {
 # -----------------------------------------------------------------------------
 
 
-async def render_one(text: str, out_path: Path, force: bool, sem: asyncio.Semaphore) -> bool:
+async def render_one(
+    text: str,
+    out_path: Path,
+    force: bool,
+    sem: asyncio.Semaphore,
+    direction: str = DIRECTION,
+) -> bool:
     """Synthesize one line and write to disk. Returns True if written."""
     if out_path.exists() and not force:
         logger.info(f"  SKIP (exists) {out_path.relative_to(_project_root)}")
         return False
 
     async with sem:
-        audio = await synthesize_speech(text, description=DIRECTION)
+        audio = await synthesize_speech(text, description=direction)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(audio)
     logger.info(f"  WROTE {out_path.relative_to(_project_root)} ({len(audio):,} bytes, {len(text)} chars)")
@@ -207,7 +223,10 @@ async def main(force: bool = False, only: list[str] | None = None) -> int:
     logger.info(f"Queuing {len(selected)} onboarding clips...")
     for (subdir, name), text in selected.items():
         out = AUDIO_ROOT / subdir / f"{name}.mp3" if subdir else AUDIO_ROOT / f"{name}.mp3"
-        tasks.append(render_one(text, out, force, sem))
+        direction = (
+            INTRO_DIRECTION if name == "intro" else SESSION_OPENER_DIRECTION if name == "session_opener" else DIRECTION
+        )
+        tasks.append(render_one(text, out, force, sem, direction))
 
     logger.info(f"Rendering {len(tasks)} clips in parallel...")
     results = await asyncio.gather(*tasks, return_exceptions=True)

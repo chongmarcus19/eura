@@ -19,7 +19,11 @@ interface Props {
   onComplete: () => void;
 }
 
-const ARRIVAL_DURATION_MS = 3300;
+// Motion and audio resolve by 3.3s, then the completed orb + name get a quiet
+// two-second hold. Without it, the first spoken word arrives while the user is
+// still registering who just appeared.
+const ARRIVAL_DURATION_MS = 5300;
+const REDUCED_MOTION_DURATION_MS = 2350;
 const MOTION_DURATION_MS = 2900;
 // The intro groups a 128px orb, 12px gap, and 64px caption rail around
 // vertical center. Its orb center therefore sits 38px above that center.
@@ -86,7 +90,7 @@ export function EuraArrival({ onStart, onComplete }: Props) {
     const startMotion = () => {
       if (motionStarted) return;
       motionStarted = true;
-      const duration = reduceMotion ? 350 : ARRIVAL_DURATION_MS;
+      const duration = reduceMotion ? REDUCED_MOTION_DURATION_MS : ARRIVAL_DURATION_MS;
       progress.value = withTiming(1, {
         duration: reduceMotion ? 280 : MOTION_DURATION_MS,
         easing: Easing.linear,
@@ -96,7 +100,7 @@ export function EuraArrival({ onStart, onComplete }: Props) {
         withTiming(1, { duration: reduceMotion ? 240 : 600, easing: Easing.out(Easing.ease) }),
       );
       completeTimer = setTimeout(finish, duration);
-      safetyTimer = setTimeout(finish, reduceMotion ? 900 : 4300);
+      safetyTimer = setTimeout(finish, reduceMotion ? 3500 : 6500);
     };
 
     // Reduced Motion skips the ceremony audio. Otherwise the native player's
