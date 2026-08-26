@@ -290,3 +290,95 @@ class TestRouteCSecondHalfTheMergeRestamp:
 
     def test_an_existing_user_row_stays_his(self):
         assert self._merged("user", "yeah those work").raised_by == "user"
+
+
+class TestTheFifthShapeAnInventedAdjectiveOnARealRow:
+    """CD's validation wave, `celebrity_decode` f75e9257:
+
+        T1  OWNS: a heavyweight tee                  (seeded closet)
+        T2  EURA: "the consistent through-line is a RELAXED heavyweight tee"
+            OWNS: relaxed heavyweight tee            <- SAME ROW, still `closet`
+
+    Provenance held — the row never became `user`, so the four routes this round closed all
+    did their job — and the NAME still took an adjective he never said, from her own prose, on
+    a garment he really does own. A recap reads the name. The row is real and the adjective is
+    invented, which is a different shape from any of the four.
+
+    THE COMPONENT TEST DOES NOT CATCH IT, and that is worth pinning: "heavyweight tee" and
+    "relaxed heavyweight tee" are BOTH `::tee`, because "relaxed" is neither a colour nor a
+    subtype. The adjective is invisible to `_phrase_key`, which is the only thing `may_rename`
+    can compare. So the rule is about who owns the words, not about which component moved.
+    """
+
+    def _rename(self, row_by: str, existing: str, incoming: str, by: str) -> list[str]:
+        from controller.item_state import _touch
+
+        states: dict = {}
+        _touch(states, existing, turn=1, raised_by=row_by, occasion=None)
+        _touch(states, incoming, turn=2, raised_by=by, occasion=None)
+        return [st.name for st in states.values()]
+
+    def test_her_prose_does_not_put_an_adjective_on_a_closet_row(self):
+        assert self._rename("closet", "heavyweight tee", "relaxed heavyweight tee", "eura") == ["heavyweight tee"]
+
+    def test_the_same_adjective_from_him_is_kept(self):
+        """Under-firing here would be the opposite failure: he refines his own garment and she
+        forgets the refinement."""
+        assert self._rename("closet", "heavyweight tee", "relaxed heavyweight tee", "user") == [
+            "relaxed heavyweight tee"
+        ]
+
+    def test_she_may_still_elaborate_her_own_proposal(self):
+        """ "chelseas" to "black chelsea boots" on a row SHE raised is her sentence getting more
+        specific, and there is no claim about him in it."""
+        assert self._rename("eura", "chelseas", "black chelsea boots", "eura") == [
+            "chelseas",
+            "black chelsea boots",
+        ]
+
+    def test_the_component_rule_it_was_added_beside_still_holds(self):
+        """S1 defect 1: a rename may add an identifying component and may never delete one."""
+        from controller.item_state import _phrase_key, may_rename
+
+        old, new = "brown flannel shirt", "heavier flannel from todd snyder"
+        assert not may_rename(_phrase_key(old), old, _phrase_key(new), new)
+
+    def test_the_key_cannot_see_the_adjective_which_is_why_the_rule_is_about_provenance(self):
+        """Pinned so nobody re-derives the component test I tried first and had to throw away."""
+        from controller.item_state import _phrase_key
+
+        assert _phrase_key("heavyweight tee") == _phrase_key("relaxed heavyweight tee")
+
+
+class TestTheExtractorStopsBakingArticlesIntoNames:
+    """`celebrity_decode` f75e9257 filed a seeded row as "a heavyweight tee".
+
+    The KEY was always fine — `_phrase_key` ignores articles — but a recap reads the NAME, and
+    "you own a heavyweight tee, the navy blazer, an overshirt" is a list nobody wrote. It also
+    decides renames: the articled form is LONGER, so it wins `may_rename` on length and the
+    article sticks for the rest of the session.
+    """
+
+    @pytest.mark.parametrize(
+        "emitted,expected",
+        [
+            ("a heavyweight tee", "heavyweight tee"),
+            ("the navy blazer", "navy blazer"),
+            ("an overshirt", "overshirt"),
+            ("those chelsea boots", "chelsea boots"),
+            # NOT an article, and the hyphen is why it is worth a case: a naive prefix strip
+            # takes the "a" off "a-line" and leaves "-line skirt".
+            ("a-line skirt", "a-line skirt"),
+            ("thermal top", "thermal top"),
+        ],
+    )
+    def test_the_leading_article_is_dropped_and_nothing_else_is(self, emitted, expected):
+        from controller.item_extractor import validate
+
+        rows = validate(
+            [{"name": emitted, "ownership": "owned"}],
+            turn=1,
+            occasion=None,
+            utterance=f"i have {emitted}",
+        )
+        assert [r.name for r in rows] == [expected]
