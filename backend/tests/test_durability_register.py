@@ -108,6 +108,14 @@ class TestSheKeepsEverythingSheKnows:
             "Get the elbows patched.",
             "A leather or canvas patch on a chore jacket looks right, not like a repair.",
             "Repair it. Elbows are a quick patch job.",
+            # THE FALSE-POSITIVE HALF OF THE CONTRACTION FIX. Negated futures are ordinary
+            # English about materials and about taste, and widening the tense must not take
+            # any of them: the SURVIVAL VERB is still what decides, not the negation.
+            "Linen won't hold a crease.",
+            "Raw denim won't fade evenly at first.",
+            "Suede won't take the rain.",
+            "That colour won't work with your skin tone.",
+            "A slim cut won't read current.",
         ],
     )
     def test_the_hardest_line_in_the_detector(self, line):
@@ -137,6 +145,15 @@ class TestShePromisedAFutureSheCannotSee:
             "The fit stays intact after a season of hard use.",
             "It'll break in without breaking down.",
             "Seams hold up after years of wear.",
+            # THE CONTRACTED NEGATIVE (CD's local probe, 2026-08-26). `will not last` fired
+            # and `won't last` did not, because "won't" is a single token that is not "will" —
+            # so the detector caught the phrasing nobody uses and missed the one everybody
+            # does. A comparative durability claim is usually the negative half: brand A holds
+            # up, brand B won't.
+            "Dickies is solid but it won't hold up the same way over time.",
+            "It won't last as long.",
+            "Dickies won't survive a winter on site.",
+            "That wouldn't hold up through a season.",
         ],
     )
     def test_a_survival_claim_fires(self, line):

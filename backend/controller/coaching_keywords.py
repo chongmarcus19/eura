@@ -1548,7 +1548,17 @@ _DURABILITY_PROMISE_RE = re.compile(
     # Future tense in front of a SURVIVAL verb. The verb list is the load-bearing narrowing:
     # "will bleed", "will wrinkle", "will soften", "will fade" are all material behaviour and
     # none of them is here.
-    r"\b(?:will|'ll|’ll|gonna|going\s+to)\s+(?:\w+\s+){0,2}?"
+    # THE CONTRACTED NEGATIVE WAS MISSING, and it is how people actually speak (CD's local
+    # probe, 2026-08-26). `will not last` fired — "will" matches and the optional words absorb
+    # "not" — while `won't last` never matched anything, because "won't" is a single token that
+    # is not "will". So the detector caught the durability promise nobody makes and missed the
+    # one everybody makes:
+    #
+    #   "Dickies is solid but it won't hold up the same way over time."
+    #
+    # A comparative durability claim is USUALLY phrased as the negative half — brand A holds
+    # up, brand B won't — so the contraction was hiding the commonest shape of the defect.
+    r"\b(?:will|won'?t|will\s+not|would\s*n'?t|'ll|’ll|gonna|going\s+to)\s+(?:\w+\s+){0,2}?"
     r"(?:outlast|outlive|last|hold\s+up|survive|take\s+a\s+beating|still\s+look)\b"
     # A comparison of LIFESPANS, which needs no future tense to be a prediction.
     r"|\b(?:outlast|outlive)s?\b"
