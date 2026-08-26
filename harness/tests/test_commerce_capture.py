@@ -251,3 +251,59 @@ def test_the_remote_trigger_rejects_a_bad_gate_before_booting_the_box(bad):
 
     out = run_coach(shop=bad)
     assert "error" in out and "shop" in out["error"]
+
+
+# --------------------------------------------------------------------------- #
+# what the first live run caught                                              #
+# --------------------------------------------------------------------------- #
+
+
+def test_the_report_is_rendered_before_the_mcp_session_is_closed():
+    """Run coach-should_i_buy-warm-bed762a5, 2026-08-26: the run completed, the scorecard
+    was clean, and the commerce artifact was silently absent — `_write_shop_report` sat
+    after the `finally` that calls `mcp.close()`, so it asked a closed session and logged
+    "MCPClient.spawn() must be awaited before calling tools" into the run notes.
+
+    The worst shape of failure: nothing fails, the thing just is not there. Asserted on
+    source order because the alternative is standing up a whole `drive()` run, and the
+    defect is precisely an ordering one.
+    """
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "coach_drive.py").read_text(encoding="utf-8")
+    render = src.index("await _write_shop_report(")
+    close = src.index("await close()")
+    assert render < close, "the shop report is rendered against an already-closed MCP session"
+
+
+def test_a_dead_session_leaves_a_note_rather_than_killing_the_run():
+    """Belt to the braces above. The transcript and scorecard are the run's primary
+    artifacts; losing a finished run to a rendering error would be the worse trade."""
+    import asyncio
+    from pathlib import Path
+    import tempfile
+
+    from harness.coach_drive import _write_shop_report
+
+    class _Dead:
+        async def _call(self, tool, args):
+            raise RuntimeError("MCPClient.spawn() must be awaited before calling tools")
+
+    run = CoachRun(persona_id="p", user_id="test_x")
+    run.turns.append(CoachTurn(n=1, said="hi", eura="hello"))
+    with tempfile.TemporaryDirectory() as d:
+        out = asyncio.run(_write_shop_report(Path(d), run, _Dead()))
+    assert out is None
+    assert any("shop_report" in n for n in run.notes)
+
+
+def test_the_commerce_pack_uses_explicit_search_language():
+    """`should_i_buy` cannot reach shop_for_item and is not meant to — intent_classifier.py
+    routes desire-without-a-search-verb to suggest_improvements on purpose. The live run
+    proved the consequence: gate on, shop_enabled True on all five turns, zero turns
+    routed to the shop handler. A commerce pack has to say the verb."""
+    from harness.coach_drive import PACKS
+
+    verbs = ("look for", "find ", "pull up", "show me options", "where can i get", "search for")
+    opener = PACKS["shop_live"]["replies"][0].lower()
+    assert any(v in opener for v in verbs), "shop_live's opener has no explicit search verb"

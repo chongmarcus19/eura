@@ -493,6 +493,38 @@ PACKS: dict[str, dict] = {
             "so i should just wear all one color?",
         ),
     },
+    "shop_live": {
+        # THE COMMERCE ARM, WHICH NOTHING COULD REACH. `should_i_buy` is Category 3a with
+        # the gate OFF and its words are deliberately not search language — "found a jacket
+        # on sale, should i buy it" is an evaluation question. Run 04:30 on 2026-08-26 proved
+        # the consequence: with --shop on and shop_enabled True on all five turns, every turn
+        # routed to fashion_question / suggest_improvements / analyze_outfit and NOT ONE
+        # reached shop_for_item. Zero products, and a reader would have blamed the gate.
+        #
+        # intent_classifier.py is explicit that shop_for_item needs an EXPLICIT SEARCH VERB
+        # ("find me", "look for", "pull up", "show me options for", "where can I get") and
+        # that desire without one ("I need a good overshirt", "recommend me a crewneck")
+        # routes to suggest_improvements on purpose. So this pack says the verb, out loud,
+        # in the user's own words.
+        #
+        # WHAT TO READ FOR, and each turn is aimed at one flag that is now on: turn 1 is the
+        # search itself with a stated ceiling (EURA_SHOP_CONSTRAINT_ENFORCEMENT — does the
+        # spend stay inside 200?); turn 3 names a brand the search may not be able to reach
+        # (EURA_SHOP_BRAND_UNREACHABLE — "I can't get you X right now" beats a confident
+        # off-brand substitute); turn 4 is the post-purchase-doubt shape the round has never
+        # tested. Read the cards, not the sentence: source line per card, and whether the
+        # link resolved to a retailer or stayed a Google interstitial.
+        "why": "the live commerce arm — explicit search language, a stated ceiling, a named brand, and doubt",
+        "occasion": "nothing specific, replacing a worn-out jacket",
+        "judged_from_turn": 1,
+        "replies": (
+            "can you look for a lightweight jacket for spring, nothing over 200",
+            "the second one's closer to what i had in mind. why that one over the others",
+            "any chance you can find something like that from taylor stitch",
+            "i already bought a denim jacket last month, am i just buying the same thing twice",
+            "ok that's fair. i'll sit on it",
+        ),
+    },
     "should_i_buy": {
         # Category 3a. Commerce with the flag OFF: the styling half of the question
         # has to get answered even though products cannot be surfaced. This is J6's
@@ -1542,13 +1574,20 @@ async def drive(
                 reset_first=not onboarded,
                 seed_profile=not onboarded,
             )
+            # RENDERED BEFORE THE MCP IS CLOSED, and that is the whole reason this sits
+            # inside the try rather than beside the transcript write below. The report is
+            # built by asking the server (see _write_shop_report), and `close()` drops the
+            # session — so rendering after the finally raised "MCPClient.spawn() must be
+            # awaited before calling tools" on every run, non-fatally, which is the worst
+            # kind: the run completed, the scorecard was clean, and the commerce artifact
+            # was simply absent. Caught on the first live run of this change.
+            await _write_shop_report(run_dir, run, mcp, label=f"{persona.id} · {mode}")
         finally:
             close = getattr(mcp, "close", None)
             if close is not None:
                 await close()
 
         (run_dir / "transcript.md").write_text(run.transcript(), encoding="utf-8")
-        await _write_shop_report(run_dir, run, mcp, label=f"{persona.id} · {mode}")
         card = score_coach_run(run, owns=persona.owns, onboarded=onboarded)
         (run_dir / "scorecard.json").write_text(
             json.dumps(card.to_dict(), indent=2, default=str), encoding="utf-8"
