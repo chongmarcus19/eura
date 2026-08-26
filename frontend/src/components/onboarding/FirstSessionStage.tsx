@@ -103,7 +103,7 @@ export function FirstSessionStage({
         <View className="flex-1 items-center justify-center pb-20">
           <MiraOrb state={orbState} size="lg" onPress={onOrbPress} audioLevel={audioLevel} />
 
-          <View className="relative h-28 w-full items-center justify-center mt-5">
+          <View className="relative h-28 w-full items-center justify-center mt-8">
             {subtitle ? (
               <Animated.View
                 key={subtitle}

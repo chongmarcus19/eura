@@ -114,7 +114,9 @@ export function OnboardingBeats({
                   size="lg"
                   audioLevel={audioLevel}
                 />
-                <View className="h-3" />
+                {/* Long intro captions grow beyond the fixed rail; reserve enough
+                    space that their top edge never crowds the orb. */}
+                <View className="h-8" />
                 <CaptionRail subtitle={subtitle} />
               </Animated.View>
             )}
@@ -169,7 +171,7 @@ export function OnboardingBeats({
         {beat === 5 && (
           <View className="flex-1 items-center justify-center px-8">
             <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
-            <View className="h-3" />
+            <View className="h-8" />
             <CaptionRail subtitle={subtitle} />
           </View>
         )}
