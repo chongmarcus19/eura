@@ -1,0 +1,189 @@
+"""Goal 2 — she only claims what she knows.
+
+THE TAXONOMY WAS ALREADY BUILT AND IT LEAKED. `ItemState.raised_by` ∈ {user, eura, closet} IS
+the Known / Inferred / Proposed split the action plan proposed adding, and `speech_tier` already
+fuses it with confidence and already states the rule in its own docstring: "a row EURA proposed
+is never spoken as owned, however confident she feels about it." No migration was needed. This
+is repair, not construction.
+
+FOUR LAUNDERING ROUTES WERE NAMED IN THE PLAN. Two were real, and I am recording the other two
+as wrong because the round's own working rule asks for it.
+
+  ROUTE C — REAL, and the mechanism for the black-Chelsea case. `item_extractor.validate`
+  stamped `raised_by="user"` on EVERY row it emitted, and `merge` re-stamped existing rows
+  while exempting `closet` and not `eura`. The model cannot tell "the boots" (hers, from last
+  turn) from "my boots", and nothing downstream could tell either.
+
+  ROUTE A — REAL, and stranger than the plan describes. The bare-cue branch wrote
+  `ownership = OWNED` and left `raised_by` alone, so the row was OWNED for every reader asking
+  "does he have it" and `silent` for the one asking "may she say so". That is not a state the
+  model means. Board Goal 2 says a bare "yeah I already have that" IS evidence, so the fix
+  RECORDS the promotion rather than suppressing it.
+
+  ROUTE B — NOT A DEFECT ON INSPECTION. `observe_user_turn` only reaches that line when a
+  garment phrase was found in the clause, so he did name it; and ownership is written only on
+  an explicit cue, so a question settles nothing.
+
+  ROUTE D — NOT A DEFECT ON INSPECTION, and it is write-order dependent in the SAFE direction.
+  Measured both ways below: a fold never turns `eura` into `user`. What order changes is
+  whether two rows collapse into one, which `_merge_target` refuses on purpose in one
+  direction ("navy blazer" after a bare "blazer" is new information). That is duplication, not
+  laundering, and it is a different finding.
+"""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from controller.item_extractor import validate
+from controller.item_state import (
+    OWNED,
+    _touch,
+    observe_user_turn,
+    seed_from_wardrobe,
+    state_summary,
+    wardrobe_speech_tier,
+)
+
+
+class TestRouteCTheExtractorStopsLaunderingHerOwnProposal:
+    ROWS = [{"name": "black chelsea boots", "ownership": "owned", "stance": "accepted"}]
+
+    @pytest.mark.parametrize("said", ["yeah those work", "i like that", "sure, go with it"])
+    def test_a_referent_to_her_proposal_is_not_his_statement(self, said):
+        """The black-Chelsea case. He named no garment; the row came from her last turn."""
+        rows = validate(self.ROWS, turn=2, occasion=None, utterance=said)
+        assert [r.raised_by for r in rows] == ["eura"], said
+        assert [r.speech_tier for r in rows] == ["silent"], "never spoken as owned"
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "yeah i have black chelsea boots",
+            "my boots are black",
+            # THE UNDER-FIRE IS DELIBERATE. Any garment word from the name appearing anywhere
+            # in the utterance counts, so a definite article still reads as his. Downgrading a
+            # real statement would make her hedge something he plainly said, which board 13
+            # forbids; leaving a genuine referent `eura` costs one hedge.
+            "the boots work",
+        ],
+    )
+    def test_a_garment_he_actually_named_is_still_his(self, said):
+        rows = validate(self.ROWS, turn=2, occasion=None, utterance=said)
+        assert [r.raised_by for r in rows] == ["user"], said
+        assert [r.speech_tier for r in rows] == ["natural"], said
+
+    def test_a_caller_with_no_utterance_keeps_the_old_behaviour(self):
+        """The argument is optional and predates this guard. A path that cannot answer the
+        question must not answer it with the harsher option."""
+        rows = validate(self.ROWS, turn=2, occasion=None)
+        assert [r.raised_by for r in rows] == ["user"]
+
+
+class TestRouteATheBareCuePromotionIsRecorded:
+    def test_a_bare_ownership_claim_marks_the_row_his(self):
+        """He confirmed it, so it is his and she may say so. What must not happen is the row
+        sitting OWNED and `eura` — owned for one reader, unspeakable for the other."""
+        states = {}
+        _touch(states, "navy blazer", turn=1, raised_by="eura", occasion=None)
+        observe_user_turn(states, "yeah i already have that", turn=2, eura_proposed=["navy::blazer"])
+        st = states["navy::blazer"]
+        assert st.ownership == OWNED
+        assert st.raised_by == "user", "the promotion is recorded, not implicit"
+        assert st.evidence, "and the clause that did it is on the row"
+
+    def test_a_bare_stance_does_not_promote_provenance(self):
+        """ "yeah that works" settles nothing about who owns what."""
+        states = {}
+        _touch(states, "navy blazer", turn=1, raised_by="eura", occasion=None)
+        observe_user_turn(states, "yeah that works", turn=2, eura_proposed=["navy::blazer"])
+        assert states["navy::blazer"].raised_by == "eura"
+
+
+class TestRouteDIsWriteOrderDependentInTheSafeDirection:
+    """The plan called this a laundering route with no test. It is neither — but it had no
+    test, so here is one, written against what it actually does."""
+
+    def test_her_proposal_first_leaves_two_rows_and_neither_is_laundered(self):
+        states = {}
+        _touch(states, "chelsea boots", turn=1, raised_by="eura", occasion=None)
+        _touch(states, "black chelsea boots", turn=2, raised_by="user", occasion=None)
+        by_name = {st.name: st.raised_by for st in states.values()}
+        assert by_name == {"chelsea boots": "eura", "black chelsea boots": "user"}
+
+    def test_his_statement_first_folds_and_keeps_his_provenance(self):
+        states = {}
+        _touch(states, "black chelsea boots", turn=1, raised_by="user", occasion=None)
+        _touch(states, "chelsea boots", turn=2, raised_by="eura", occasion=None)
+        assert len(states) == 1
+        assert next(iter(states.values())).raised_by == "user", "a fold never downgrades him"
+
+
+class TestTheTwoRenderersAgreeAboutOneGarment:
+    """The finding I would land first, and did. `seed_from_wardrobe` read `confidence` and
+    `brand` off the wardrobe row and DROPPED `source`, so `speech_tier` had nothing to read
+    but a floored number while the prompt's own wardrobe block bucketed the same garment by
+    its raw source and told her to hedge it. One garment, one prompt, opposite instructions."""
+
+    def test_the_source_survives_the_seed(self):
+        states = {}
+        seed_from_wardrobe(states, [{"text": "navy polo", "source": "heard", "confidence": 0.6}], turn=0)
+        st = next(iter(states.values()))
+        assert st.source == "heard", "the field the seed used to drop"
+
+    def test_the_tier_a_seeded_row_gets_is_the_tier_the_prompt_renders(self):
+        for source, conf in (("heard", 0.6), ("heard", 0.4), ("bought", 0.95), ("seen", 0.85)):
+            states = {}
+            seed_from_wardrobe(states, [{"text": "navy polo", "source": source, "confidence": conf}], turn=0)
+            st = next(iter(states.values()))
+            assert st.speech_tier == wardrobe_speech_tier(st.source, st.confidence), (source, conf)
+
+    def test_a_genuinely_decayed_row_is_never_asserted(self):
+        """CLAUDE.md's bottom tier: not proactively referenced, but available for matching."""
+        states = {}
+        seed_from_wardrobe(states, [{"text": "old parka", "source": "heard", "confidence": 0.35}], turn=0)
+        st = next(iter(states.values()))
+        assert st.speech_tier != "natural"
+
+
+class TestTheProjectionShowsWhatThePromptSuppresses:
+    def test_owns_is_split_by_how_loudly_she_may_speak_it(self):
+        """`state_summary()["owns"]` is a flat list, and the harness printed only that — so a
+        heard item at 0.6 read identically to a bought item at 0.95 in the artifact, which is
+        the exact gap Goal 2 is about. The transcript's [STATE] line now marks each one."""
+        states = {}
+        seed_from_wardrobe(
+            states,
+            [
+                {"text": "navy polo", "source": "bought", "confidence": 0.95},
+                {"text": "ancient tee", "source": "heard", "confidence": 0.35},
+            ],
+            turn=0,
+        )
+        s = state_summary(states)
+        assert "navy polo" in s["owns"]
+        assert "tee" in s["owns_unspoken"]
+
+    def test_the_hedge_tier_is_unreachable_from_the_closet_and_that_is_a_finding(self):
+        """FOR CD, and stated as a test so it cannot be forgotten.
+
+        `CLOSET_FLOOR` lifts any confidence in [0.5, 0.9) to 0.9, and `speech_tier` hedges
+        [0.55, 0.85). The lift range strictly CONTAINS the hedge range, so no seeded row can
+        ever land hedged: a closet row either asserts or is silent, and "I think you have a
+        navy blazer…" — the third of CLAUDE.md's four tiers — cannot fire for a closet row at
+        all. `seed_from_wardrobe` is the only writer of `confidence`, so `owns_hedged` is a
+        sixth field with no live writer, of exactly the class the round wanted a standing gate
+        for.
+
+        This is a CONSEQUENCE of P1-2, not a regression from it, and it predates this round.
+        Whether the four-tier discipline should survive contact with it is a product call.
+        """
+        states = {}
+        for conf in (0.55, 0.6, 0.7, 0.8, 0.84):
+            states.clear()
+            seed_from_wardrobe(states, [{"text": "navy polo", "source": "heard", "confidence": conf}], turn=0)
+            assert next(iter(states.values())).speech_tier == "natural", conf
+        assert state_summary(states)["owns_hedged"] == []
