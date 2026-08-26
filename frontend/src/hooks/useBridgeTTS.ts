@@ -16,10 +16,14 @@
 
 import { useRef, useCallback, useState } from "react";
 import { useSharedValue, withTiming } from "react-native-reanimated";
-import type { EuraAudioAsset } from "../assets/euraAudio";
+import type { EuraAudioAsset, EuraAudioTimeline } from "../assets/euraAudio";
 import { synthesizeBridgeTTS } from "../services/api/bridge.service";
 
 type SequenceItem = { bundled: EuraAudioAsset } | { text: string };
+interface BundledPlaybackOptions {
+  timeline?: EuraAudioTimeline;
+  onCaptionChange?: (caption: string | null) => void;
+}
 
 // Safety net for a dropped/delayed native `didJustFinish` event. The longest
 // bundled clip today is ~9.3s (intro.mp3) — this gives a generous grace window
@@ -37,10 +41,54 @@ export function useBridgeTTS() {
   const audioUnavailableRef = useRef(false);
   const subscriptionRef = useRef<any>(null);
   const sampleSubscriptionRef = useRef<any>(null);
+  const timelineTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const timelineDrivenRef = useRef(false);
+  const captionCallbackRef = useRef<((caption: string | null) => void) | null>(null);
   // Resolver for the currently-awaited playback Promise.
   const finishResolverRef = useRef<(() => void) | null>(null);
   // Cancellation token — incremented on stop() to abort in-flight sequences.
   const runTokenRef = useRef(0);
+
+  const clearPlaybackTimeline = useCallback(() => {
+    timelineTimersRef.current.forEach(clearTimeout);
+    timelineTimersRef.current.clear();
+    timelineDrivenRef.current = false;
+    captionCallbackRef.current?.(null);
+    captionCallbackRef.current = null;
+  }, []);
+
+  const startPlaybackTimeline = useCallback(
+    (options?: BundledPlaybackOptions) => {
+      clearPlaybackTimeline();
+      const timeline = options?.timeline;
+      if (!timeline) return;
+
+      timelineDrivenRef.current = true;
+      captionCallbackRef.current = options.onCaptionChange ?? null;
+
+      const schedule = (atMs: number, callback: () => void) => {
+        const timer = setTimeout(() => {
+          timelineTimersRef.current.delete(timer);
+          callback();
+        }, atMs);
+        timelineTimersRef.current.add(timer);
+      };
+
+      timeline.envelope.forEach((level, index) => {
+        schedule(index * timeline.envelopeStepMs, () => {
+          audioLevel.value = withTiming(level, {
+            duration: Math.min(40, timeline.envelopeStepMs),
+          });
+        });
+      });
+
+      timeline.captions.forEach((cue) => {
+        schedule(cue.startMs, () => captionCallbackRef.current?.(cue.text));
+        schedule(cue.endMs, () => captionCallbackRef.current?.(null));
+      });
+    },
+    [audioLevel, clearPlaybackTimeline],
+  );
 
   const getPlayer = useCallback(async () => {
     if (playerRef.current) return playerRef.current;
@@ -87,6 +135,7 @@ export function useBridgeTTS() {
       // Fires on finish AND on pause. Only resolve when playback actually ended.
       if (status.didJustFinish) {
         setIsSpeaking(false);
+        clearPlaybackTimeline();
         audioLevel.value = withTiming(0, { duration: 90 });
         const resolve = finishResolverRef.current;
         finishResolverRef.current = null;
@@ -100,6 +149,9 @@ export function useBridgeTTS() {
     if (player.isAudioSamplingSupported) {
       player.setAudioSamplingEnabled(true);
       sampleSubscriptionRef.current = player.addListener("audioSampleUpdate", (sample: any) => {
+        // Fixed clips use a precomputed envelope tied to the exact asset. Do not
+        // let a device-dependent sampling callback overwrite that clock.
+        if (timelineDrivenRef.current) return;
         const frames: number[] = sample?.channels?.[0]?.frames ?? [];
         if (!frames.length) return;
         let sum = 0;
@@ -117,19 +169,20 @@ export function useBridgeTTS() {
     }
 
     return player;
-  }, [audioLevel]);
+  }, [audioLevel, clearPlaybackTimeline]);
 
   // Play a source and return a Promise that resolves when it finishes naturally.
   // If another play is triggered or stop() is called, the Promise resolves
   // early (the sequence will be aborted by the token check).
   const playAndWait = useCallback(
-    async (source: any, token: number): Promise<boolean> => {
+    async (source: any, token: number, options?: BundledPlaybackOptions): Promise<boolean> => {
       const player = await getPlayer();
       if (!player) return false;
       // If a previous play is pending resolution, resolve it now (we're moving on).
       const prevResolve = finishResolverRef.current;
       finishResolverRef.current = null;
       if (prevResolve) prevResolve();
+      clearPlaybackTimeline();
 
       player.pause();
       player.replace(source);
@@ -150,6 +203,7 @@ export function useBridgeTTS() {
               "didJustFinish — advancing anyway so onboarding never hangs on a dropped native event.",
           );
           setIsSpeaking(false);
+          clearPlaybackTimeline();
           audioLevel.value = withTiming(0, { duration: 90 });
           finishResolverRef.current = null;
           resolve();
@@ -160,11 +214,12 @@ export function useBridgeTTS() {
           clearTimeout(timeoutId);
           resolve();
         };
+        startPlaybackTimeline(options);
         player.play();
       });
       return true;
     },
-    [audioLevel, getPlayer],
+    [audioLevel, clearPlaybackTimeline, getPlayer, startPlaybackTimeline],
   );
 
   const speak = useCallback(
@@ -187,18 +242,19 @@ export function useBridgeTTS() {
 
   /** Resolves true if audio actually played, false if it could not. */
   const playBundled = useCallback(
-    async (asset: EuraAudioAsset): Promise<boolean> => {
+    async (asset: EuraAudioAsset, options?: BundledPlaybackOptions): Promise<boolean> => {
       const token = ++runTokenRef.current;
       try {
-        return await playAndWait(asset, token);
+        return await playAndWait(asset, token, options);
       } catch (error) {
         console.warn("[BridgeTTS] playBundled failed:", error);
         setIsSpeaking(false);
+        clearPlaybackTimeline();
         audioLevel.value = withTiming(0, { duration: 90 });
         return false;
       }
     },
-    [audioLevel, playAndWait],
+    [audioLevel, clearPlaybackTimeline, playAndWait],
   );
 
   const playSequence = useCallback(
@@ -233,9 +289,10 @@ export function useBridgeTTS() {
     if (playerRef.current) {
       playerRef.current.pause();
     }
+    clearPlaybackTimeline();
     setIsSpeaking(false);
     audioLevel.value = withTiming(0, { duration: 90 });
-  }, [audioLevel]);
+  }, [audioLevel, clearPlaybackTimeline]);
 
   return { speak, playBundled, playSequence, stop, isSpeaking, audioLevel };
 }

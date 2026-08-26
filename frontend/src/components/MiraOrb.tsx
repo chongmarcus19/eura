@@ -7,7 +7,6 @@ import Animated, {
   withRepeat,
   withTiming,
   withSpring,
-  interpolate,
   Easing,
 } from "react-native-reanimated";
 import { LinearGradient } from "expo-linear-gradient";
@@ -29,6 +28,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
   const rippleOpacity = useSharedValue(0);
   const numericAudioLevel = useSharedValue(typeof audioLevel === "number" ? audioLevel : 0);
   const outputLevel = typeof audioLevel === "number" ? numericAudioLevel : audioLevel;
+  const hasReactiveAudioLevel = typeof audioLevel !== "number";
 
   const sizes = {
     sm: 48,
@@ -40,6 +40,16 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
 
   // Pulsation animation based on state
   useEffect(() => {
+    // A measured output level owns the speaking motion. Layering the old fixed
+    // 700ms pulse on top made genuine phoneme-level changes read as an unrelated
+    // metronome. Numeric callers retain the legacy fallback; SharedValue callers
+    // (onboarding envelopes and live Hume output) get audio-only movement.
+    if (state === "speaking" && hasReactiveAudioLevel) {
+      pulseScale.value = withTiming(1, { duration: 100 });
+      pulseOpacity.value = withTiming(1, { duration: 100 });
+      return;
+    }
+
     // "speaking" gets its own rhythm, distinct from "listening": quicker and a
     // touch punchier — she's producing sound, not waiting on it — and with no
     // ripple ring (the ripple means "I'm hearing you", which would be backwards
@@ -67,7 +77,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
       -1,
       true,
     );
-  }, [state]);
+  }, [hasReactiveAudioLevel, pulseOpacity, pulseScale, state]);
 
   // Rotation animation
   useEffect(() => {
@@ -79,7 +89,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
       -1,
       false,
     );
-  }, []);
+  }, [rotation]);
 
   // Listening ripple effect
   useEffect(() => {
@@ -101,7 +111,7 @@ export function MiraOrb({ state = "idle", size = "md", onPress, audioLevel = 0 }
         false,
       );
     }
-  }, [state]);
+  }, [rippleOpacity, rippleScale, state]);
 
   // Keep numeric callers compatible; sampled output uses a SharedValue and
   // never re-renders the orb tree per PCM frame.

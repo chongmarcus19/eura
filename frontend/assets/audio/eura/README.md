@@ -8,9 +8,13 @@ Pre-rendered audio clips in Eura's voice. Bundled with the app for:
 
 ## Voice
 
-All files in this tree are generated using **Hume Octave TTS** with voice ID
+All voice files in this tree are generated using **Hume Octave TTS** with voice ID
 `5add9038-28df-40a6-900c-2f736d008ab3` ("English Casual Conversationalist").
 This is the same voice bound to the Hume EVI config for Live mode.
+
+The two explicitly labeled sound-design cues are exceptions: `entrance.mp3`
+and `precision_lock.mp3` contain no voice. Precision Lock is generated in-repo
+from `frontend/scripts/generate-precision-lock-audio.js`.
 
 If the Eura voice changes, all files in this tree must be regenerated.
 
@@ -23,6 +27,7 @@ eura/
 │   ├── intro.mp3        # Beat 2
 │   ├── reaction.mp3     # Beat 3
 │   ├── pinterest_ask.mp3 # Beat 4
+│   ├── precision_lock.mp3 # Pre-Beat-2 arrival cue — generated in-repo
 │   ├── entrance.mp3     # Beat 6 handoff cue — sound design, not a voice line
 │   └── session_opener.mp3 # Beat 6, the last pre-recorded voice line
 │   # (Beat 5, the personalized readback, was cut — board first-session-coaching #6)

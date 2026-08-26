@@ -35,6 +35,33 @@ interface OnboardingBeatsProps {
   onArrivalComplete: () => void;
 }
 
+/** A stable two-line rail: captions change inside it without covering the beat. */
+function CaptionRail({ subtitle }: { subtitle: string | null }) {
+  const { colors } = useTheme();
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityLiveRegion="polite"
+      accessibilityRole="text"
+      className="h-16 justify-center items-center px-6"
+    >
+      {subtitle && (
+        <Animated.View
+          key={subtitle}
+          entering={FadeIn.duration(140)}
+          exiting={FadeOut.duration(100)}
+          className="rounded-xl px-4 py-2"
+          style={{ backgroundColor: colors.secondary + "D9", maxWidth: 560 }}
+        >
+          <Text className="text-center text-base leading-6" style={{ color: colors.foreground }}>
+            {subtitle}
+          </Text>
+        </Animated.View>
+      )}
+    </View>
+  );
+}
+
 export function OnboardingBeats({
   beat,
   isSpeaking,
@@ -61,15 +88,21 @@ export function OnboardingBeats({
       <SafeAreaView className="flex-1">
         {/* Beat 2 — meeting her. She talks, the user watches. No controls on
             purpose: the first thing that happens is a person showing up. */}
-        {beat === 2 && (
-          <View className="flex-1 items-center justify-center px-8">
-            {arrivalReady ? (
-              <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
-            ) : (
-              <EuraArrival onComplete={onArrivalComplete} />
-            )}
-          </View>
-        )}
+        {beat === 2 &&
+          (arrivalReady ? (
+            <View className="flex-1">
+              <View className="flex-1 items-center justify-center px-8">
+                <MiraOrb
+                  state={isSpeaking ? "speaking" : "idle"}
+                  size="lg"
+                  audioLevel={audioLevel}
+                />
+              </View>
+              <CaptionRail subtitle={subtitle} />
+            </View>
+          ) : (
+            <EuraArrival onComplete={onArrivalComplete} />
+          ))}
 
         {/* Beats 3 and 4 are the two beats the user DOES something on, and they were
             the two with no orb — the clips played over a form and a Pinterest button,
@@ -78,9 +111,12 @@ export function OnboardingBeats({
             their own scrolling layout, and neither should have to know it is being
             hosted by the beats. Small size — she is presiding, not performing. */}
         {(beat === 3 || beat === 4) && (
-          <View className="items-center pt-2 pb-3">
-            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="sm" audioLevel={audioLevel} />
-          </View>
+          <>
+            <View className="items-center pt-2 pb-1">
+              <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="sm" audioLevel={audioLevel} />
+            </View>
+            <CaptionRail subtitle={subtitle} />
+          </>
         )}
 
         {beat === 3 && (
@@ -101,30 +137,11 @@ export function OnboardingBeats({
             first-session-coaching #6, the readback lines didn't land) — she
             just settles in while Hume connects, then asks the opener. */}
         {beat === 5 && (
-          <View className="flex-1 items-center justify-center px-8">
-            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
-          </View>
-        )}
-
-        {subtitle && (
-          <View
-            pointerEvents="none"
-            accessibilityLiveRegion="polite"
-            accessibilityRole="text"
-            className="absolute left-6 right-6 items-center"
-            style={{ bottom: beat === 3 || beat === 4 ? 92 : 28 }}
-          >
-            <View
-              className="rounded-2xl px-4 py-3"
-              style={{ backgroundColor: colors.foreground + "E8", maxWidth: 560 }}
-            >
-              <Text
-                className="text-center text-base leading-6"
-                style={{ color: colors.background }}
-              >
-                {subtitle}
-              </Text>
+          <View className="flex-1">
+            <View className="flex-1 items-center justify-center px-8">
+              <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
             </View>
+            <CaptionRail subtitle={subtitle} />
           </View>
         )}
       </SafeAreaView>

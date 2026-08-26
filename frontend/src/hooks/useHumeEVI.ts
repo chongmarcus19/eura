@@ -17,8 +17,6 @@ import NativeAudio, {
   type AudioEventPayload,
   type AudioOutputLevelPayload,
 } from "../../modules/audio";
-import { ensureValidToken } from "../services/api/auth.service";
-import { API_BASE_URL } from "../services/api/config";
 import { readCachedLocation } from "./useEuraLocation";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ONBOARDING_KEYS } from "../services/api/config";
@@ -346,6 +344,12 @@ export function useHumeEVI(): UseHumeEVIReturn {
     setError(null);
 
     try {
+      if (!HUME_API_KEY || !HUME_CONFIG_ID) {
+        throw new Error(
+          "Hume EVI is not configured. Set EXPO_PUBLIC_HUME_API_KEY and EXPO_PUBLIC_HUME_CONFIG_ID, then restart Metro.",
+        );
+      }
+
       // getPermissions() prompts when the state is undetermined and resolves false when it is
       // denied — so this is both the ask and the gate. It has to stay AHEAD of startRecording():
       // that is what keeps a denied mic a handled state instead of something the native layer has

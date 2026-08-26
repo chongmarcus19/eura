@@ -110,12 +110,9 @@ export function StyleStep({
           <Text className="font-display text-3xl mb-2" style={{ color: colors.foreground }}>
             Pick your lane
           </Text>
-          <Text className="text-base mb-8" style={{ color: colors.mutedForeground, opacity: 0.8 }}>
-            Tap what you&apos;re drawn to. Up to three — or none, and I&apos;ll figure it out.
-          </Text>
         </Animated.View>
 
-        <Animated.View entering={FadeInUp.duration(400).delay(100)}>
+        <Animated.View entering={FadeInUp.duration(400).delay(100)} className="mt-8">
           <Text className="text-lg font-semibold mb-3" style={{ color: colors.foreground }}>
             I want to be styled in...
           </Text>

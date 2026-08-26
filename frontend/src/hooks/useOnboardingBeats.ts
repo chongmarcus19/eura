@@ -21,7 +21,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useBridgeTTS } from "./useBridgeTTS";
-import { EURA_AUDIO, ONBOARDING_CAPTIONS } from "../assets/euraAudio";
+import { EURA_AUDIO, ONBOARDING_TIMELINES, type EuraAudioTimeline } from "../assets/euraAudio";
 import { persistWithRetry } from "../utils/persistWithRetry";
 import * as onboardingService from "../services/api/onboarding.service";
 import * as authService from "../services/api/auth.service";
@@ -70,6 +70,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   // One-shot guards. Effects below are keyed on `beat`, and a re-render mid-clip
   // must not restart it.
   const enteredRef = useRef<Set<Beat>>(new Set());
+  const arrivalSoundStartedRef = useRef(false);
   const cancelledRef = useRef(false);
   // Beat 3 advances only when its reaction clip ENDS (~2s), so Continue stays
   // live and re-tappable that whole time. Without this, a double-tap fires the
@@ -86,15 +87,20 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
    * rather than a silent-but-correctly-paced onboarding.
    */
   const playOrDwell = useCallback(
-    async (asset: number | null, caption?: string) => {
-      if (caption) setSubtitle(caption);
+    async (asset: number | null, timeline?: EuraAudioTimeline) => {
       try {
-        const played = asset == null ? false : await playBundled(asset);
+        const played =
+          asset == null
+            ? false
+            : await playBundled(asset, {
+                timeline,
+                onCaptionChange: setSubtitle,
+              });
         if (!played) {
           await new Promise((r) => setTimeout(r, SILENT_DWELL_MS));
         }
       } finally {
-        if (caption) setSubtitle(null);
+        setSubtitle(null);
       }
     },
     [playBundled],
@@ -130,12 +136,22 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     }
   }, [setMicPaused, playOrDwell]);
 
-  // --- Beat 2: intro. Plays on mount, advances to the chips on its own. ---
+  // The selected Precision Lock cue starts with the arrival, then the same
+  // player hands cleanly into the intro when EuraArrival completes. It is a
+  // fixed A-major asset generated in-repo, not runtime synthesis.
+  useEffect(() => {
+    if (!active || isDone || beat !== 2 || arrivalReady || arrivalSoundStartedRef.current) return;
+    arrivalSoundStartedRef.current = true;
+    const asset = EURA_AUDIO.onboarding.precisionLock();
+    if (asset != null) void playBundled(asset);
+  }, [active, arrivalReady, beat, isDone, playBundled]);
+
+  // --- Beat 2: intro. Plays after the arrival and advances to the chips on its own. ---
   useEffect(() => {
     if (!active || isDone || beat !== 2 || !arrivalReady || enteredRef.current.has(2)) return;
     enteredRef.current.add(2);
     (async () => {
-      await playOrDwell(EURA_AUDIO.onboarding.intro(), ONBOARDING_CAPTIONS.intro);
+      await playOrDwell(EURA_AUDIO.onboarding.intro(), ONBOARDING_TIMELINES.intro);
       if (!cancelledRef.current) setBeat(3);
     })();
   }, [active, isDone, beat, arrivalReady, playOrDwell]);
@@ -152,7 +168,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     if (!active || isDone || beat !== 4 || enteredRef.current.has(4)) return;
     enteredRef.current.add(4);
     (async () => {
-      await playOrDwell(EURA_AUDIO.onboarding.pinterestAsk(), ONBOARDING_CAPTIONS.pinterestAsk);
+      await playOrDwell(EURA_AUDIO.onboarding.pinterestAsk(), ONBOARDING_TIMELINES.pinterestAsk);
     })();
   }, [active, isDone, beat, playOrDwell]);
 
@@ -188,7 +204,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     });
 
     (async () => {
-      await playOrDwell(EURA_AUDIO.onboarding.sessionOpener(), ONBOARDING_CAPTIONS.sessionOpener);
+      await playOrDwell(EURA_AUDIO.onboarding.sessionOpener(), ONBOARDING_TIMELINES.sessionOpener);
       if (cancelledRef.current) return;
       await finish();
     })();
@@ -228,7 +244,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     const pickedChips = [...chips];
 
     void (async () => {
-      await playOrDwell(EURA_AUDIO.onboarding.reaction(), ONBOARDING_CAPTIONS.reaction);
+      await playOrDwell(EURA_AUDIO.onboarding.reaction(), ONBOARDING_TIMELINES.reaction);
       if (!cancelledRef.current) setBeat(4);
     })();
 
@@ -258,6 +274,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
 
   // --- Beat 4 actions (both land on Beat 5; skipping costs no data) ---
   const leavePinterest = useCallback(() => setBeat(5), []);
+  const markArrivalComplete = useCallback(() => setArrivalReady(true), []);
 
   return {
     beat,
@@ -272,6 +289,6 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     toggleChip,
     confirmLane,
     leavePinterest,
-    markArrivalComplete: () => setArrivalReady(true),
+    markArrivalComplete,
   };
 }

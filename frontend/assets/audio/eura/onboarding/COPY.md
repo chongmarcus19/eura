@@ -15,10 +15,10 @@ and Pinterest ask rewritten + entrance cue added at first-session-coaching #6-7;
 Beat 5's readback removed the same round), registered in `src/assets/euraAudio.ts`.
 Measured durations below.
 
-A single user now hears Eura across a shorter flow: intro 9.3s + reaction 2.4s +
-Pinterest ask 1.3s + opener 3.7s + a 0.7s entrance cue on the handoff — 17.4s of
-her own voice/sound, down from ~22.3–24.0s before this round even with the
-readback (3.7–5.4s) included. No readback — Beat 5 was cut rather than rewritten.
+A single user now hears Eura across a shorter flow: a 3.3s Precision Lock cue +
+intro 9.3s + reaction 2.4s + Pinterest ask 1.3s + opener 3.7s + a 0.7s entrance
+cue on the handoff — 20.7s of voice/sound. No readback — Beat 5 was cut rather
+than rewritten.
 
 **Time-to-first-live-exchange:** the ≤45s criterion predates the Beat 5 cut and
 this round's picks. All clips are now final — worth a real device timing pass
@@ -46,8 +46,15 @@ clip alone, after any re-record.
 | 1 | `pinterest_ask.mp3` | 4 | 1.3s |
 | 1 | `session_opener.mp3` | 6 | 3.7s |
 | 1 | `entrance.mp3` | 6 (handoff cue) | 0.7s |
+| 1 | `precision_lock.mp3` | Before Beat 2 | 3.3s |
 
 Beat 5 (readback) removed — no file, no row.
+
+`precision_lock.mp3` is the original, in-house A-major sound design selected
+with the Precision Lock arrival: A4 → C#5 → E5, followed by an E2/E4 lock.
+It contains no samples or third-party audio. Reproduce it with
+`frontend/scripts/generate-precision-lock-audio.js` and the ffmpeg command in
+that file.
 
 ## Standing constraints
 
