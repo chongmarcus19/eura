@@ -94,14 +94,16 @@ DIRECTION = (
 )
 
 INTRO_DIRECTION = (
-    "Warm, conversational, and easy. A touch slower than normal speech, with smooth "
-    "sentence-to-sentence flow and subtle pauses. Keep the delivery concise and natural."
+    "Bright, warm, and genuinely enthusiastic to meet someone new. Keep the delivery smooth "
+    "and connected at an easy conversational pace, with subtle sentence breaks. Energetic and "
+    "inviting, but concise and natural rather than theatrical or breathy."
 )
 
 SESSION_OPENER_DIRECTION = (
     "Bright, warm, and genuinely excited to get started together. Give the opening statement "
-    "an enthusiastic lift, then ask the question with lively curiosity. Conversational and "
-    "confident, never salesy or overperformed. Deliver the exact written words once."
+    "an enthusiastic lift, then ask the question with lively curiosity. Say 'most days' as an "
+    "easy, unstressed conversational tail — do not punch or emphasize the word 'most'. Put the "
+    "gentle emphasis on 'usually throw on' instead. Confident, never salesy or overperformed."
 )
 
 
