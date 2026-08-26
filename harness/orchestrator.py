@@ -12,6 +12,7 @@ Sequencing rules encoded here, from the MCP's own source/docstrings:
     string. The controller caches responses by transcript, and a repeat would
     null out the knowledge diagnostics as a cache artifact.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -24,7 +25,12 @@ from pathlib import Path
 from .mcp_client import MCPClient, MCPToolError
 from .persona_prompt import build_persona_prompt, build_turn_instruction
 from .scenario import Scenario, ScenarioError, load_scenario
-from .transcript import create_run_dir, write_raw_turns, write_transcript
+from .transcript import (
+    create_run_dir,
+    write_raw_turns,
+    write_reader_transcript,
+    write_transcript,
+)
 from .vllm_client import VLLMClient, VLLMError
 
 
@@ -76,7 +82,9 @@ async def run_scenario(scenario_path: Path, keep_user: bool = False) -> Path:
     cold_start = None
 
     if not await vllm.health():
-        raise VLLMError("vLLM is not healthy on 127.0.0.1:8001 — check `systemctl status vllm-qwen3`")
+        raise VLLMError(
+            "vLLM is not healthy on 127.0.0.1:8001 — check `systemctl status vllm-qwen3`"
+        )
 
     _mark_active()
 
@@ -149,7 +157,7 @@ async def run_scenario(scenario_path: Path, keep_user: bool = False) -> Path:
             _log(
                 f"  turn {turn_num}: {persona_msg[:60]!r}... -> "
                 f"{eura_reply[:60]!r}...  [{response.get('intent')}, "
-                f"{(response.get('latency_ms') or 0)/1000:.1f}s]"
+                f"{(response.get('latency_ms') or 0) / 1000:.1f}s]"
             )
 
         final_state = await mcp.inspect_state(user_id)
@@ -193,6 +201,9 @@ async def run_scenario(scenario_path: Path, keep_user: bool = False) -> Path:
     }
 
     tp = write_transcript(run_dir, scenario, turns, final_state, meta)
+    # X1 — the SECOND artifact, and it deliberately has less in it. A reviewer reading as
+    # a user must not be holding the state map; that is what `transcript.md` is for.
+    write_reader_transcript(run_dir, scenario, turns)
     jp = write_raw_turns(run_dir, scenario, turns, final_state, meta)
 
     drive_url, drive_note = _publish_to_drive(run_dir, scenario.id)

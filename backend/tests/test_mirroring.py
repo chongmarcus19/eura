@@ -292,8 +292,37 @@ class TestFloorPlainEndorsement:
 
     def test_it_is_silent_when_the_outfit_is_not_below_floor(self):
         """ "That works" is a perfectly good sentence about a compliant outfit, and
-        about most outfits on most occasions. `below_floor` is the whole gate."""
+        about most outfits on most occasions.
+
+        CORRECTED 2026-08-26. The old docstring said "`below_floor` is the whole gate."
+        IT IS NOT, and this test passed anyway because it picked the one sentence family
+        that IS gated on it. `_PLAIN_ENDORSEMENT_RE` is added only when `below_floor`;
+        `_UNQUALIFIED_SUPERLATIVE_RE` fires on ANY superlative at a floor occasion,
+        compliant outfit or not.
+
+        Third instance of the class CD named in board #34: a test whose chosen sentence
+        makes the behaviour look right. The other two asserted that telling a grieving
+        man his grandfather approved was correct output. This one is milder — it hides a
+        GAP rather than a harm — but it is the reason the gap went unnoticed for rounds:
+        the suite said the gate was conditional and it is half unconditional.
+
+        Both halves are now asserted, so the property is documented as it actually is.
+        """
         assert detect_unqualified_superlative("That works.", floor_occasion=True, below_floor=False) == []
+
+    def test_a_SUPERLATIVE_fires_even_when_the_outfit_clears_the_floor(self):
+        """THE HALF THE OLD DOCSTRING DENIED, and CD's owed item, now in the suite
+        instead of only on the board.
+
+        Confirmed on two independent live probes: `occasion_switch` T4 and a funeral
+        turn about a charcoal suit — both outfits CLEAR their floor, both flagged.
+
+        Whether that is right is a product question and not this round's: the module's
+        own docstring frames A9 as "a below-floor outfit called ideal", which this is
+        not. Asserted as the CURRENT behaviour so the next person sees the real shape
+        rather than the shape the suite used to claim.
+        """
+        assert detect_unqualified_superlative("That's exactly right", floor_occasion=True, below_floor=False)
 
     def test_it_is_silent_off_a_floor_occasion(self):
         assert detect_unqualified_superlative("That works.", floor_occasion=False, below_floor=True) == []

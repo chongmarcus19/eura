@@ -70,7 +70,12 @@ from controller.coaching_keywords import (
     has_occasion_context as _has_occasion_context,
     imperative_camera_invite as _imperative_camera_invite,
     is_closure_signal,
+    is_lock_signal,
+    states_purchase_restraint,
 )
+from controller.coaching_keywords import has_currency_qualification as _has_currency_qualification
+from controller.coaching_keywords import has_perishable_claim as _has_perishable_claim
+from controller.coaching_keywords import is_currency_query as _is_currency_query
 from controller import garment_facts as _garment_facts
 from controller import item_state as _items
 from controller import occasion_state as _occasions
@@ -1268,6 +1273,18 @@ class MiraController(
                         pass
                     logger.info(f"[CAMERA] spoken decline | session={self.state.session_id}")
 
+                # E3 — A STATED RESTRAINT OUTLIVES THE QUESTION THAT IGNORES IT. Sticky
+                # for the session, like the accessory refusal: "I don't like replacing
+                # stuff that still works" is a standing disposition, and a
+                # shopping-SHAPED question two turns later does not repeal it.
+                if (
+                    self.fsm is not None
+                    and states_purchase_restraint(user_input)
+                    and not self.fsm.in_session_state.get("purchase_restraint")
+                ):
+                    self.fsm.in_session_state["purchase_restraint"] = True
+                    logger.info(f"[PIPELINE] stage=purchase_restraint | session={self.state.session_id}")
+
                 if self.fsm is not None and has_accessory_rejection(user_input):
                     if not self.fsm.in_session_state.get("accessory_rejected"):
                         self.fsm.in_session_state["accessory_rejected"] = True
@@ -1280,6 +1297,40 @@ class MiraController(
                         logger.info(
                             f"[PIPELINE] stage=closure_detected | session={self.state.session_id} | "
                             f"turn={iss['closed_at_turn']}"
+                        )
+
+                # E2 — A LOCK IS NOT A CLOSE, AND IT STOPS NEW CONTENT ALL THE SAME
+                # (calibration round, 2026-08-25).
+                #
+                # Measured on `endgame_combined`, three turns after the transport repair
+                # made it visible:
+                #
+                #   T3  USER: ...can we lock that in as the final version?
+                #       EURA: Locked. Navy chinos, white knit, brown Chelsea boots.
+                #   T4  USER: yeah
+                #       EURA: A watch or a simple chain would finish it nicely. That
+                #             neckline's a bit bare for a wine bar. You wear either?
+                #
+                # She locked it and then reopened it with an accessory, a rationale and
+                # a question. `0bb140be` verbatim in kind.
+                #
+                # SEPARATE FROM `closed_at_turn` BECAUSE THEY MEAN DIFFERENT THINGS. A
+                # close ends the conversation and earns a farewell; a lock settles the
+                # OUTFIT while the conversation may still be alive — he can lock the fit
+                # and then ask about grooming, and `conversation_closed` would wrongly
+                # send him away. What a lock forbids is NEW CONTENT on the outfit: no
+                # garments, no accessories, no purchases, no camera invites. Recap or
+                # answer what he asks.
+                #
+                # STICKY, like the close. Once settled it stays settled unless he
+                # reopens it himself, and he reopens it by asking for something.
+                if self.fsm is not None and is_lock_signal(user_input):
+                    iss = self.fsm.in_session_state
+                    if not iss.get("locked_at_turn"):
+                        iss["locked_at_turn"] = len(self.state.conversation_history or []) + 1
+                        logger.info(
+                            f"[PIPELINE] stage=lock_detected | session={self.state.session_id} | "
+                            f"turn={iss['locked_at_turn']}"
                         )
 
                 # A6 — FOLD THIS UTTERANCE INTO PER-ITEM STATE, before the prompt is
@@ -1481,6 +1532,7 @@ class MiraController(
                 # makes a turn that never reached the rewriter read as captured=False
                 # instead of silently replaying the previous turn's stages.
                 _user_closed = bool(self.fsm is not None and (self.fsm.in_session_state or {}).get("closed_at_turn"))
+                _outfit_locked = bool(self.fsm is not None and (self.fsm.in_session_state or {}).get("locked_at_turn"))
 
                 begin_rewrite_capture(final_response)
 
@@ -1512,6 +1564,10 @@ class MiraController(
                     [h.get("mira", "") for h in (self.state.conversation_history or [])],
                     camera_active=self.camera_active,
                     user_closed=_user_closed,
+                    # V2 — a lock earns a goodbye exactly as a close does. Without this
+                    # the stage swapped "Have fun tonight." for "That's the base." on six
+                    # of six locked runs, manufacturing the very defect V2 names.
+                    outfit_locked=_outfit_locked,
                 )
 
                 # A3 — one send-off per conversation. The prompt asks for it; this makes
@@ -1615,7 +1671,75 @@ class MiraController(
                 # is never user-facing, and "wardrobe knowledge" is our word for a table.
                 _rw.detect_memory_narration(final_response)
 
-                detect_personal_attribute_claims(final_response, has_color_analysis=self._has_color_analysis)
+                # C1 — A CURRENCY QUESTION ANSWERED FROM STATIC KNOWLEDGE, AS FACT.
+                #
+                # THE GATE IS A DISJUNCTION, not an enrichment flag. Measured on the
+                # `currency_required` pack: enrichment did NOT fire on "what's jacob
+                # elordi wearing these days" because a CURATED ENTRY COVERS it, which is
+                # `render_sourced_context_block`'s condition 2 working as designed. The
+                # curated entry is static, and the answer shipped as fact.
+                #
+                # So a run fails only when the query needs currency AND enrichment did
+                # not fire AND the answer carries no marker that the claim can move. A
+                # bare enrichment flag would turn a Tavily rate-limit into a red batch,
+                # and a batch that is red for infra reasons teaches everyone to ignore
+                # the colour.
+                # ARMS FROM EITHER SIDE (CD live validation 3). The first version armed
+                # only off the QUERY, and the probe found the hole from the other side:
+                # he asked an ordinary shopping question and she volunteered "cable knits
+                # are having a real moment right now". `is_currency_query` was correctly
+                # False, so nothing looked at the sentence.
+                #
+                # And the claim WAS corpus-grounded — the knowledge layer fired a cable-knit
+                # entry. Corpus grounding is not currency grounding: the corpus is durable
+                # content and "having a moment right now" is a present-tense claim about a
+                # moving target. Durable-bold, perishable-hedge.
+                # READ THE METRICS THE SAME WAY THE SUMMARY LINE DOES. The first version
+                # of this referenced `_m`, which is bound 223 lines BELOW — an
+                # UnboundLocalError inside a try/except Exception spanning the whole
+                # method, so every currency turn silently discarded its generated response
+                # and shipped "Something unexpected happened. Can you try that again?"
+                #
+                # It passed 8,839 unit tests and three live sweeps. The unit tests never
+                # call `process_user_request`, and the sweeps scored it PASS because the
+                # harness's `_is_infra_fallback` does not recognise that string — so a
+                # broken turn read as a clean one. Caught in self-review by asking where
+                # each new local is bound, not by anything that was already running.
+                _pm = getattr(self, "_pipeline_metrics", None) or {}
+                _currency_turn = _is_currency_query(user_input) or _has_perishable_claim(final_response)
+                if (
+                    _currency_turn
+                    and not _pm.get("enrichment_injected")
+                    and not _has_currency_qualification(final_response)
+                ):
+                    _rw.LAST_REWRITE_CAPTURE.setdefault("unqualified_currency", []).append(final_response.strip()[:160])
+                    logger.warning("[UNQUALIFIED_CURRENCY] static answer to a currency question")
+
+                # E2 — SHE REOPENED A SETTLED OUTFIT. Measured on `endgame_combined`,
+                # visible only after the transport repair three commits ago:
+                #
+                #   T3  USER: ...can we lock that in as the final version?
+                #       EURA: Locked. Navy chinos, white knit, brown Chelsea boots.
+                #   T4  EURA: A watch or a simple chain would finish it nicely. That
+                #             neckline's a bit bare for a wine bar. You wear either?
+                #
+                # Counts an accessory, a purchase or a camera invite on a turn after the
+                # lock — including the SIDEWAYS invite, a limitation scoped to her own
+                # vantage point ("one thing I can't call from here"), which reads as an
+                # opening and evades every invite pattern by having no ask in it.
+                #
+                # DETECT-ONLY HERE. The repair is the `outfit_locked` prompt section; a
+                # rewriter that amputated the tail of a turn would be the exact class of
+                # damage response_rewriter's own docstring warns about, and the honest
+                # version of the turn is a different sentence rather than a shorter one.
+                if _outfit_locked:
+                    _rw.detect_reopened_after_lock(final_response)
+
+                detect_personal_attribute_claims(
+                    final_response,
+                    has_color_analysis=self._has_color_analysis,
+                    has_body_facts=self._has_body_facts,
+                )
 
                 # J2 — SHE ENDORSED A ROOM SHE HAS NO FACTS ABOUT. Distinct from the
                 # superlative gate above, which measures the WORD she used: this asks
@@ -1644,6 +1768,11 @@ class MiraController(
                 # a navy blazer and indigo denim. Factually backwards, and worse than a
                 # generic line because the user can see it for himself.
                 _bad_rationale += _garment_facts.contradicted_palette(final_response, _on_table)
+                # E1.3 — and a claim whose PHYSICS runs backwards, which needs no garment
+                # at all. "too thin to layer well under the denim jacket" is wrong about
+                # every garment: a thin piece layers MORE easily, not less. On 9fd5d569
+                # the false rationale then justified a purchase he did not need.
+                _bad_rationale += _garment_facts.contradicted_mechanics(final_response)
                 if _bad_rationale:
                     logger.warning("[J3] rationale contradicts the garment: %s", _bad_rationale)
                     _rw.LAST_REWRITE_CAPTURE.setdefault("contradicted_rationale", []).extend(_bad_rationale)
@@ -2784,6 +2913,8 @@ class MiraController(
     #: default: it makes the detector NOISIER, never silent, so a missing profile
     #: cannot quietly disable the check.
     _has_color_analysis: bool = False
+    #: E1.1 — state that grounds a claim about his BODY. Distinct from the palette.
+    _has_body_facts: bool = False
 
     #: P0-1 — did THIS turn change which occasion we are talking about? Class-level
     #: default so every path that never reaches `_observe_user_item_state` (canned
@@ -2867,6 +2998,25 @@ class MiraController(
         # dict. The detector reads the attribute, not this return value.
         _palette = profile.get("color_palette") if isinstance(profile.get("color_palette"), dict) else {}
         self._has_color_analysis = any(_palette.get(k) for k in ("season", "season_type", "undertone", "best_colors"))
+        # E1.1 — DOES ANY STATE SUPPORT A CLAIM ABOUT HIS BODY? A separate question from
+        # the palette, and conflating them is how a gate stops gating: knowing his season
+        # says nothing about his build.
+        #
+        # `body_notes` is a FLAT key on known_facts, not nested under identity — the same
+        # shape as `occupation`, and reading it from the wrong level would silently make
+        # every warm run look ungrounded.
+        #
+        # DISTILLED PRIOR SESSIONS COUNT, per CD board #29 on Tier 1. She has coached him
+        # before; refusing to let her cite it is the opposite of the compounding
+        # relationship. `taste_identity` deliberately does NOT count: a taste anchor is
+        # evidence about what he LIKES, never about his frame, and admitting it would
+        # licence "you've got the tall lean frame for it" from a style label.
+        _kf = profile.get("known_facts") if isinstance(profile.get("known_facts"), dict) else {}
+        self._has_body_facts = bool(
+            _kf.get("body_notes")
+            or (self._tier1_memory or {}).get("recent_sessions")
+            or getattr(self.state, "camera_frames_seen", 0)
+        )
         return {
             # Reasoner verdict for the outfit in play, or None (board #381). Session-lived; set by
             # the harness seam / later the Visual-QA MMS reroute via state.set_verdict. None on every
@@ -2966,6 +3116,21 @@ class MiraController(
             # closed, every later turn stays closed unless he asks something real, which
             # the section itself handles ("if they ask something real, they've reopened").
             "user_closed": bool(self.fsm and self.fsm.in_session_state.get("closed_at_turn")),
+            # E2 — the outfit is settled. Distinct from `user_closed`: no new garment,
+            # accessory, purchase or camera invite, but the conversation stays open.
+            "outfit_locked": bool(self.fsm and self.fsm.in_session_state.get("locked_at_turn")),
+            # E4 — rows about to be locked whose identity is unresolved: he owns one
+            # version and wants another, and his recap names it without saying which.
+            # Read off `wants_variant` / `wants_replacement`, which were landing
+            # correctly the whole time with nothing reading them at recap.
+            # C1 — this turn's answer has a shelf life.
+            "currency_query": _is_currency_query(user_input or ""),
+            # E3 — he has told you he does not want to buy things.
+            "purchase_restraint": bool(self.fsm and self.fsm.in_session_state.get("purchase_restraint")),
+            "unresolved_rows": [
+                f"{st.name} — he owns this one; he wants {st.wants_variant or 'a replacement'}"
+                for st in _items.unresolved_recap_items(self._item_states(), self.fsm.occasion if self.fsm else None)
+            ],
             # A11 — sticky, so a refusal outlives the 5-turn recent-conversation window.
             "accessory_rejected": bool(self.fsm and self.fsm.in_session_state.get("accessory_rejected")),
             # A12 — has she already put an outfit on the table, and did he ask to hear

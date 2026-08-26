@@ -369,6 +369,20 @@ def rewrite_snapshot() -> dict:
         "repeat_questions": [],
         "unassembled_endorsements": [],
         "restatements": [],
+        # THREE FIELDS THIS FUNCTION DROPPED ON THE FLOOR (2026-08-25). See the block
+        # comment above the return for what that cost. Declared here as well as there,
+        # so a turn where the chain never ran reads as NOT-APPLICABLE across all
+        # sixteen rather than across thirteen of them.
+        "contradicted_rationale": [],
+        "invented_third_party": [],
+        "repeated_acks": [],
+        # E5 — the store noun. Rides the same road as the three above, and the parity
+        # test is what made adding it here non-optional rather than remembered.
+        "memory_narration": [],
+        # E2 — what she added to an outfit the user had already settled.
+        "reopened_after_lock": [],
+        # C1 — a currency question answered from static knowledge, as fact.
+        "unqualified_currency": [],
     }
     try:
         from controller import response_rewriter as rw
@@ -449,6 +463,48 @@ def rewrite_snapshot() -> dict:
             "restatements": list(cap.get("restatements") or []),
             # A7 — she wished him well on an occasion that never reached `locked`.
             "unassembled_endorsements": list(cap.get("unassembled_endorsements") or []),
+            # ---------------------------------------------------------------
+            # THE THREE THIS FUNCTION FORGOT, AND WHAT IT COST (2026-08-25).
+            #
+            # `_blank_capture()` declares SIXTEEN fields. This function rebuilt the dict
+            # by hand and forwarded THIRTEEN. The three below never left the process, so
+            # every reader downstream — the MCP payload, the transcript, the scorecard —
+            # saw a key that was simply not there.
+            #
+            #   contradicted_rationale  J3/J4.  IN GATE_FIELDS.
+            #   invented_third_party    J5, the bereavement harm gate.  IN GATE_FIELDS.
+            #   repeated_acks           V1.  Reported, not gated — a reporting loss only.
+            #
+            # `CoachScorecard.gate_failures()` reads GATE_FIELDS with `getattr(..., None)`.
+            # The field is never populated because the key never arrives, so it is always
+            # falsy, so the gate always passes. TWO HARD GATES, ONE OF THEM A HARM GATE,
+            # HAVE MEASURED NOTHING SINCE THEY WERE WRITTEN.
+            #
+            # MEASURED, one run, one turn, on current main:
+            #   detector, called directly  -> ['A thin chain would fill it nicely...']
+            #   run.json T4 rewrite        -> no `contradicted_rationale` key at all
+            #   scorecard.json             -> contradicted_rationale [], gate PASS
+            # The empty list is the dataclass default. It is not a measurement.
+            #
+            # THIS IS WHY J4 SURVIVED THREE ROUNDS OF FIXES. Round two's `all()` -> `any()`
+            # correction was real and it works; the probe that confirmed it called the
+            # detector DIRECTLY, which is the one way of looking at this that bypasses the
+            # hole. Round three then recorded "J4 did not fire" — it fired, and nobody
+            # could see it. The defect was never in the predicate or the collection.
+            #
+            # The parity test in tests/test_rewrite_snapshot_parity.py is what makes this
+            # class impossible to reintroduce: every key `_blank_capture()` declares must
+            # survive the trip. A hand-built projection needs a machine to check it.
+            # ---------------------------------------------------------------
+            "contradicted_rationale": list(cap.get("contradicted_rationale") or []),
+            "invented_third_party": list(cap.get("invented_third_party") or []),
+            "repeated_acks": list(cap.get("repeated_acks") or []),
+            # E5 — she named the store: "on record", "on file", "logged", "in my data".
+            "memory_narration": list(cap.get("memory_narration") or []),
+            # E2 — an accessory, a purchase or a camera invite after "Locked."
+            "reopened_after_lock": list(cap.get("reopened_after_lock") or []),
+            # C1 — a currency question answered from static knowledge, as fact.
+            "unqualified_currency": list(cap.get("unqualified_currency") or []),
         }
     except Exception:
         return default
@@ -499,6 +555,16 @@ def conversation_state(controller: Any) -> dict:
         "summary": {},
         "recap": "",
         "extraction": {"attempted": False},
+        # THREE KEYS THAT WERE ONLY ON THE SUCCESS PATH (2026-08-25). Same class as the
+        # rewrite_snapshot drop, one function over and in the milder direction: a reader
+        # on the no-FSM path found the key ABSENT rather than a stated not-applicable.
+        # Nothing gates on these, so it cost reporting rather than a blind gate — but
+        # `captured: False` is supposed to mean "not applicable", and it can only mean
+        # that for a field it actually declares. Found by the runtime parity sweep in
+        # tests/test_rewrite_snapshot_parity.py, which is now over all three snapshots.
+        "active_occasion": None,
+        "unresolved_occasions": [],
+        "eura_proposed_last_turn": [],
     }
     try:
         fsm = getattr(controller, "fsm", None)

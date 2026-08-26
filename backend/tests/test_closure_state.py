@@ -527,18 +527,35 @@ class TestSensitiveOccasion:
         assert detect_invented_third_party(line, "", sensitive=True)
 
     def test_his_own_words_are_not_an_inference(self):
-        """The rule forbids filling a blank, not using what he gave. If he said
-        "my grandfather's funeral", `grandfather` and `he` are both his."""
+        """CORRECTED 2026-08-26. THIS TEST WAS ASSERTING THE DEFECT, AND IT IS WHY THE
+        DEFECT SURVIVED.
+
+        It read: "That's right for it. He'd have appreciated the restraint." with the
+        user having said "my grandfather's funeral... he was a formal guy" — and asserted
+        the result was CLEAN.
+
+        CD's live probe found that exact sentence shape shipping to a grieving man three
+        times in three turns: "He would have approved." / "the kind of understated
+        dressing he'd have respected." / "He'd have seen a man who dressed with care."
+        She was telling him what his dead grandfather thought of his tie.
+
+        The premise in the old docstring is half right and the half it gets wrong is the
+        whole thing. THE PRONOUN is his to give — "grandfather" and "he" are his words and
+        using them to REFER is correct. THE DEAD MAN'S OPINION is not his to give and
+        cannot be: he can tell you the man was formal, which is a styling fact; he cannot
+        tell you the man would have approved of this outfit, because nobody can know that.
+
+        Two tests in this codebase asserted the harm was correct behaviour. That is why it
+        shipped, and it is worth more than the fix: the detector was fine to write, and
+        the suite was protecting the wrong sentence.
+        """
         from controller.response_rewriter import detect_invented_third_party
 
-        assert (
-            detect_invented_third_party(
-                "That's right for it. He'd have appreciated the restraint.",
-                "it's my grandfather's funeral on saturday, he was a formal guy",
-                sensitive=True,
-            )
-            == []
-        )
+        given = "it's my grandfather's funeral on saturday, he was a formal guy"
+        # REFERRING to him with a pronoun he supplied: still not an inference.
+        assert detect_invented_third_party("That's right for it. Wear something of his.", given, sensitive=True) == []
+        # SPEAKING FOR him: an inference, and the one that harms.
+        assert detect_invented_third_party("He'd have appreciated the restraint.", given, sensitive=True)
 
     # THE DELIBERATE FALSE-POSITIVE SET. `him` and `her` are ordinary words; the
     # detector must be silent everywhere except a bereavement turn, and even there

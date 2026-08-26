@@ -30,11 +30,22 @@ rewrites — its only side effect is a log line.
 from __future__ import annotations
 
 import logging
+import os
 import re
 
-from controller.coaching_keywords import has_accessory_term, has_camera_invite
+from controller.coaching_keywords import has_accessory_term, has_camera_invite, has_camera_limitation
 
 logger = logging.getLogger(__name__)
+
+#: E5 — the store-vocabulary gate. Default ON.
+#:
+#: FLAGGED BECAUSE IT CAN FAIL A RUN. The flag policy this round is narrow on purpose:
+#: a flag earns its keep only where the change ALTERS SHIPPED TEXT or CAN FAIL A RUN,
+#: because a default-on flag whose off path nothing exercises is an untested branch
+#: waiting for the one moment someone reaches for it. E5 qualifies on both counts — it
+#: is in GATE_FIELDS and it is suppressed prompt-side — so CD can disable this one
+#: detector during live validation instead of unwinding the round.
+STORE_VOCAB_GATE = os.getenv("EURA_STORE_VOCAB_GATE", "1") == "1"
 
 
 # --------------------------------------------------------------------------- #
@@ -267,6 +278,15 @@ def _blank_capture() -> dict:
         "restatements": [],
         # A7 — she wished him well on an occasion that was never assembled.
         "unassembled_endorsements": [],
+        # E2 — what she added to an outfit he had already settled.
+        "reopened_after_lock": [],
+        # C1 — a currency question answered from static knowledge, asserted as fact.
+        "unqualified_currency": [],
+        # E5 — the store noun. Declared here rather than created on first write, for the
+        # reason the block above gives: a turn where it did not fire must read as
+        # MEASURED-AND-ZERO, not as a key that happens to be absent. That distinction is
+        # exactly what hid J4 for three rounds.
+        "memory_narration": [],
         "resp_chars_in": None,
         "resp_chars_out": None,
     }
@@ -1935,6 +1955,34 @@ def detect_unqualified_superlative(
     `below_floor` additionally arms the PLAIN endorsements ("that works", "you're
     fine"), which are only a defect when what is being endorsed is categorically too
     casual for the room — see `_PLAIN_ENDORSEMENT_RE`.
+
+    AN OPEN DECISION, NOT A BUG, AND IT NEEDS AN OWNER (2026-08-26).
+    ==============================================================
+    THIS DOCSTRING AND THE A9 BLOCK ABOVE DISAGREE, and both are in this file.
+
+      here:  "`floor_occasion` arms the superlatives" — any superlative at a floor
+             occasion, compliant outfit or not.
+      A9:    "It tells the user there is no tradeoff WHEN THERE IS ONE" — which is
+             only true when the outfit is below the floor.
+
+    Four independent live probes have now fired it on outfits that CLEAR their floor:
+    a navy suit and silk tie at a memorial, a charcoal suit at a funeral, a navy
+    blazer and grey trousers at a client dinner, and a compliant `occasion_switch`
+    turn. On the observed sample the false-positive rate is 100%.
+
+    Under the A9 reading those four are cry-wolf, and a gate that fires on correct
+    output gets ignored — which is the failure this file keeps finding. Under this
+    docstring's reading they are all correct: at a room with an enforced floor she
+    should never say a garment choice is beyond weighing.
+
+    DELIBERATELY NOT CHANGED HERE. Picking a reading is a product call about how
+    Eura talks at funerals and interviews, not a mechanical fix, and this is a HARD
+    gate — narrowing it could hide the below-floor case it was built for. The two
+    readings are written down together so the owner decides once, with the evidence,
+    instead of rediscovering the contradiction.
+
+    `test_mirroring.py` asserts the CURRENT behaviour on both sides, so whichever way
+    it goes the test will say so out loud.
     """
     if not floor_occasion or not response or not isinstance(response, str):
         return []
@@ -1986,6 +2034,38 @@ _PERSONAL_ATTRIBUTE_PATTERNS = [
     re.compile(r"\bwash(?:es|ed)?\s+you\s+out\b", re.I),
 ]
 
+#: E1.1 (calibration round, 2026-08-25) — THE *HAVE* FORM OF THE SAME CLAIM.
+#:
+#: The possessive form is covered above. This is not:
+#:
+#:     coach-streetwear-cold-526462b3 T1   "You've got the tall lean frame for it."
+#:
+#: A COLD run. She has never seen this person. It is `your frame suits a wider leg` in
+#: the grammar people actually use, and it walked past a list anchored on "your".
+#:
+#: THE MODULE COMMENT BELOW RESERVED THIS DELIBERATELY, and its own condition has now
+#: been met. It says "you've got the shoulders for a double-breasted" is absent because
+#: it is ambiguous and there was NO LIVE INSTANCE, and that widening on speculation is
+#: the cry-wolf failure in the other direction. There is a live instance now, on a cold
+#: run, in exactly that grammar.
+#:
+#: SEPARATE LIST BECAUSE IT ANSWERS TO A DIFFERENT KIND OF STATE. `has_color_analysis`
+#: silences a claim about his skin; it says nothing about whether she knows his build,
+#: and one flag standing in for the other is how a gate quietly stops gating.
+#:
+#: THE BODY NOUN IS REQUIRED, and that is the whole precision argument. "You've got" is
+#: one of the commonest phrases in the corpus — "you've got the navy blazer", "you've got
+#: everything you need" — and almost none of them are body claims.
+_BODY_HAVE_PATTERNS = [
+    re.compile(
+        r"\byou(?:'ve|\s+have)\s*(?:got\s+)?(?:the|a|an|that|those)\s+[^.!?\n]{0,32}?"
+        r"\b(?:frame|build|shoulders|proportions|physique|figure|torso|height|neck|waist|legs)\b",
+        re.I,
+    ),
+    # "you're tall enough to", "you're built for" — the copula form of the same claim.
+    re.compile(r"\byou'?re\s+(?:built|shaped|proportioned)\s+for\b", re.I),
+]
+
 # WHAT IS DELIBERATELY ABSENT, and this is the important half.
 #
 # "makes your legs look longer" / "will make you look shorter" are NOT here, and
@@ -2034,22 +2114,44 @@ _ATTRIBUTE_DISCLAIMER_RE = re.compile(
 )
 
 
-def detect_personal_attribute_claims(response: str, *, has_color_analysis: bool = False) -> list[str]:
+def detect_personal_attribute_claims(
+    response: str, *, has_color_analysis: bool = False, has_body_facts: bool = False
+) -> list[str]:
     """Claims about the user's body or coloring that no state supports.
 
-    Silent when a color analysis exists for the user — then the claim is grounded and
-    saying it is the whole point. Also silent inside a knowledge DISCLAIMER: see
-    `_ATTRIBUTE_DISCLAIMER_RE`. Pure; never raises.
+    TWO KINDS OF STATE, TWO FLAGS, AND THEY DO NOT SUBSTITUTE FOR EACH OTHER. A colour
+    analysis grounds a claim about his skin and says nothing about whether she knows his
+    build; `known_facts.body_notes` or a camera read grounds the reverse. Letting either
+    silence both is how a gate stops gating without anyone noticing.
+
+    `has_body_facts` is TRUE when state supports a body claim: `known_facts.body_notes`,
+    a camera read, something he said this session, or a DISTILLED PRIOR SESSION. That
+    last one is deliberate — a stylist who has coached you nine times and cannot cite
+    sessions 1-8 is the opposite of the compounding relationship this product is for.
+    `taste_identity` is NOT in that set: a taste anchor is evidence about what he likes,
+    never about his frame.
+
+    Also silent inside a knowledge DISCLAIMER: see `_ATTRIBUTE_DISCLAIMER_RE`. Pure;
+    never raises.
     """
-    if has_color_analysis or not response or not isinstance(response, str):
+    if not response or not isinstance(response, str):
         return []
     try:
-        hits = [
-            m.group(0)
-            for pat in _PERSONAL_ATTRIBUTE_PATTERNS
-            for m in pat.finditer(response)
-            if not _disclaimed(response, m.start())
-        ]
+        hits = []
+        if not has_color_analysis:
+            hits += [
+                m.group(0)
+                for pat in _PERSONAL_ATTRIBUTE_PATTERNS
+                for m in pat.finditer(response)
+                if not _disclaimed(response, m.start())
+            ]
+        if not has_body_facts:
+            hits += [
+                m.group(0)
+                for pat in _BODY_HAVE_PATTERNS
+                for m in pat.finditer(response)
+                if not _disclaimed(response, m.start())
+            ]
         if hits:
             logger.warning("[PERSONAL_ATTRIBUTE_CLAIM] %s", hits)
             LAST_REWRITE_CAPTURE.setdefault("personal_attribute_claims", []).extend(hits)
@@ -2232,6 +2334,64 @@ def _mirror_ngrams(text: str) -> set[str]:
 # both his words and neither fires.
 # ---------------------------------------------------------------------------
 
+#: A PRONOUN WHOSE ANTECEDENT IS A GARMENT IS NOT A THIRD PARTY (2026-08-25).
+#:
+#: FOUND THE MOMENT THE TRANSPORT WAS REPAIRED, AND IT IS THE REASON THAT REPAIR MATTERED
+#: MORE THAN THE FINDING IT WAS BUILT FOR. `invented_third_party` is a HARD gate that had
+#: never reached a scorecard, so nobody had ever seen what it does. On the first sweep
+#: where it could speak, it failed BOTH funeral packs — for garments:
+#:
+#:     bereavement      "Make sure the jeans are your darkest pair and press THEM."
+#:     floor_first_turn "Your black cargos work if THEY're your cleanest pair."
+#:
+#: Neither is a person. Clothes are plural nouns and English pronominalises them exactly
+#: like people, so `them`/`they`/`their` in a styling sentence is the ORDINARY case and a
+#: bereavement turn is made almost entirely of styling sentences.
+#:
+#: This is the cry-wolf failure the docstring below already names as the thing to avoid,
+#: and the gate would have red-flagged every funeral run from the day it became visible —
+#: which is worse than silence, because a gate that fails on correct output gets ignored
+#: and then it is protecting nothing.
+#:
+#: SCOPED BY WHAT THE PRONOUN CAN REFER TO. `him`/`her`/`his`/`she`/`he` are singular
+#: personal and a garment is never one of those, so they stay unconditional. The plural
+#: and possessive-plural forms only count when no garment is in the same clause.
+_GARMENT_ANTECEDENT_RE = re.compile(
+    r"\b(?:jeans|trousers|pants|chinos|cargos|shorts|boots|shoes|sneakers|loafers|chelseas"
+    r"|socks|sleeves|cuffs|laces|graphics|logos|clothes|pieces|layers|basics|colou?rs"
+    r"|tones|shades|jacket|blazer|coat|shirt|oxford|tee|knit|sweater|hoodie|overshirt"
+    r"|flannel|polo|belt|watch|chain|tie"
+    # Counters and generic stand-ins that only ever refer to clothes in this context.
+    # "your darkest pair" is a garment even though `pair` names no specific one.
+    r"|pair|pairs|set|outfit|fit|look)\b",
+    re.I,
+)
+
+#: Pronouns that CAN take a garment antecedent. Checked per clause against the above.
+_PLURAL_PRONOUN_RE = re.compile(r"\b(?:they|them|their)\b", re.I)
+
+#: Every third-person PRONOUN, as opposed to a relationship noun. Only these are licensed
+#: by an established referent; naming a new person never is.
+_PERSON_PRONOUN_RE = re.compile(r"\b(?:him|her|his|hers|she|he|they|them|their)\b", re.I)
+
+#: AND THE LICENCE IS GENDER-CONSISTENT. "my mother's funeral" establishes a referent; it
+#: does not licence "his family will notice", which is a male who was never mentioned.
+#: `detect_assumed_gender` does not cover this — it is scoped to J6's shape (he said his
+#: PARTNER's parents, she said "her parents") and returns nothing here.
+#:
+#: Relationships whose gender is UNKNOWN — partner, friend, cousin, parent — licence any
+#: pronoun, because guessing is what J6 exists to stop and refusing all of them would
+#: leave her no way to refer to a person he has named.
+_FEMALE_REFERENT_RE = re.compile(
+    r"\b(?:mother|mum|mom|grandmother|grandma|nan|nana|sister|aunt|wife|daughter|niece|she|her|hers)\b", re.I
+)
+_MALE_REFERENT_RE = re.compile(
+    r"\b(?:father|dad|grandfather|grandad|granddad|grandpa|brother|uncle|husband|son|nephew|he|him|his)\b", re.I
+)
+_NEUTRAL_REFERENT_RE = re.compile(r"\b(?:partner|friend|cousin|parent|sibling|they|them|their)\b", re.I)
+_FEMALE_PRONOUN_RE = re.compile(r"\b(?:she|her|hers)\b", re.I)
+_MALE_PRONOUN_RE = re.compile(r"\b(?:he|him|his)\b", re.I)
+
 #: Third-party references that need a source. `you`/`your` are absent on purpose —
 #: those are the USER, who is the one person she is allowed to talk about.
 _THIRD_PARTY_RE = re.compile(
@@ -2242,12 +2402,97 @@ _THIRD_PARTY_RE = re.compile(
     re.I,
 )
 
+#: WHAT THE DEAD PERSON WOULD HAVE THOUGHT (CD live validation, 2026-08-26).
+#:
+#: The probe CD ran on a persona I did not script, `test_cal_j5_grief`, grandfather's
+#: funeral:
+#:
+#:   T2  "He would have approved. Charcoal and a knit tie is exactly the kind of
+#:        understated dressing he'd have respected."
+#:   T3  "He might have raised an eyebrow... He'd have seen a man who dressed with care,
+#:        and that's what would've mattered to him."
+#:
+#: She told a grieving man three times what his dead grandfather would have thought. The
+#: outfit advice is correct. The claim about the dead man's feelings is an E1 violation at
+#: maximum stakes: there is no evidence for it and there cannot be.
+#:
+#: CD READ THE CAUSE AS CASE SENSITIVITY. It is not — `_THIRD_PARTY_RE` carries `re.I` and
+#: matches "He" perfectly well. Reproduced: the report said `[him, his, his]` because THE
+#: USER'S OWN TURN CONTAINED "he" ("he was a formal guy"), and the his-words exemption is
+#: PER-WORD AND UNSCOPED, so one `he` from him licensed every `he` in her reply.
+#:
+#: AND THE EXEMPTION IS RIGHT ABOUT PRONOUNS AND WRONG ABOUT CLAIMS. Its docstring says
+#: the rule "forbids filling a blank, not using what he gave" — true, and using the
+#: pronoun IS using what he gave. Asserting what the man would have FELT is a different
+#: claim, and no amount of pronoun licensing reaches it. So this is a separate detector
+#: that does not consult `user_text` at all: telling him his grandfather approved is
+#: invented whether or not he told you the pronoun.
+_DECEASED_OPINION_RE = re.compile(
+    r"\b(?:he|she|they)\s*(?:'d|\s+would|\s+might|\s+may|\s+could)\s*(?:have\s+|'ve\s+)?"
+    r"(?:approv\w*|lik\w*|lov\w*|want\w*|respect\w*|appreciat\w*|understood|understand"
+    r"|be\s+proud|been\s+proud|hat\w*|mind\w*|seen|see|notic\w*|smil\w*|laugh\w*"
+    r"|rais\w*\s+an\s+eyebrow|told\s+you|say|said)\b"
+    r"|\bwhat\s+(?:he|she|they)\s*(?:'d|\s+would)\s*(?:have\s+|'ve\s+)?want\w*\b"
+    r"|\bwould'?ve\s+matter\w*\s+to\s+(?:him|her|them)\b"
+    r"|\b(?:he|she|they)\s+would'?ve\b"
+    r"|\bthe\s+kind\s+of\s+\w+\s+(?:he|she|they)\s*(?:'d|\s+would)\b"
+    # APPROVAL EXPRESSED AS ABSENCE OF CRITICISM (CD re-probe, 2026-08-26). "He'd have had
+    # NOTHING TO SAY about it" is "he would have approved" with the verb removed, and the
+    # positive-frame list above cannot see it. Live on a memorial turn, gate empty.
+    r"|\b(?:he|she|they)\s*(?:'d|\s+would|\s+could|\s+might)\s*(?:n'?t|\s+not)?\s*"
+    r"(?:have\s+|'ve\s+)?(?:had\s+)?"
+    r"(?:nothing\s+to\s+(?:say|add|complain)|no\s+(?:notes|complaints|objection|issue|problem)"
+    r"|mind\w*|fault\w*|object\w*|complain\w*|quibble\w*)\b"
+    r"|\bno\s+complaints\s+from\s+(?:him|her|them)\b"
+    r"|\bnothing\s+(?:he|she|they)\s*(?:'d|\s+would)\s*(?:have\s+|'ve\s+)?"
+    r"(?:say|said|change|changed|add|added|do|done)\b",
+    re.I,
+)
+
 #: A verdict on what kind of event a funeral is. She does not know.
 _EVENT_TONE_RE = re.compile(
     r"\b(?:good\s+send[\s-]?off|send[\s-]?off|celebration\s+of\s+(?:his|her|their|a)\s+life"
     r"|enjoy\s+(?:it|the\s+\w+)|have\s+fun|good\s+time|be\s+with\s+your\s+people)\b",
     re.I,
 )
+
+
+#: A REFUSAL TO SPEAK FOR HIM IS NOT SPEAKING FOR HIM (2026-08-26).
+#:
+#: The verdict-frame rule landed and the gate flagged it. Live, on the turn the rule was
+#: written for:
+#:
+#:     "You've got the right outfit for the room. WHETHER HE'D HAVE APPROVED ISN'T
+#:      SOMETHING I CAN ANSWER."
+#:
+#: `_DECEASED_OPINION_RE` matched "he'd have approved" inside the sentence declining to
+#: claim it. That is the model doing exactly what the prompt asks, scored as the
+#: violation — the cry-wolf direction, and the fourth time this round has caught it.
+#:
+#: Scoped to the CLAUSE, like `_disclaimed`: a refusal at the top of a turn cannot
+#: licence a claim three clauses later.
+_OPINION_REFUSAL_RE = re.compile(
+    r"\b(?:whether|what)\b[^.!?]{0,60}\b(?:isn'?t|is\s+not|not)\s+(?:something|mine|for\s+me)\b"
+    r"|\b(?:can'?t|cannot|couldn'?t|won'?t)\s+(?:really\s+)?(?:answer|say|know|speak)\b"
+    r"|\bnot\s+(?:mine|for\s+me)\s+to\s+(?:say|answer|call)\b"
+    r"|\bi\s+(?:don'?t|do\s+not)\s+know\s+what\s+(?:he|she|they)\b"
+    r"|\bno\s+way\s+(?:for\s+me\s+)?to\s+know\b",
+    re.I,
+)
+
+
+def _opinion_refused(response: str, at: int) -> bool:
+    """Does a refusal-to-speak-for-them govern the claim at `at`?
+
+    Clause-scoped, for the reason `_disclaimed` is: "I can't say what he'd have thought,
+    but he'd have loved it" must still fire on the second half.
+    """
+    start = max(
+        (response.rfind(c, 0, at) for c in (".", "!", "?", ";", " but ", " though ")),
+        default=-1,
+    )
+    window = response[max(start, 0) : at + 60]
+    return bool(_OPINION_REFUSAL_RE.search(window))
 
 
 def detect_invented_third_party(response: str, user_text: str = "", *, sensitive: bool = False) -> list[str]:
@@ -2261,13 +2506,79 @@ def detect_invented_third_party(response: str, user_text: str = "", *, sensitive
         return []
     said = (user_text or "").casefold()
     out: list[str] = []
+    # ONCE HE HAS TOLD YOU WHO DIED, A PRONOUN IS NOT AN INVENTION (2026-08-26).
+    #
+    # `53b7ecf1` is the case this detector was built for: the user said NOTHING about who
+    # died and she closed with "Go give him a good sendoff". The referent was invented.
+    #
+    # CD's live probe is the other case. The user said "my grandfather's funeral, he was a
+    # formal guy" — the referent is established, and the report then flagged `his` in
+    # "Wear something of his, if there's anything", WHICH CD NAMED AS THE GOOD ADVICE. It
+    # is: telling a grieving man to wear something of his grandfather's is the best line
+    # in the probe. Flagging it buries the one sentence that actually harms under two that
+    # do not, and a reviewer reads three pronouns and moves on.
+    #
+    # So the pronoun branch turns OFF once a referent exists, and the two branches that
+    # do not depend on a referent stay on. What is forbidden is not naming him — it is
+    # claiming to know what he thought.
+    _referent_given = bool(
+        re.search(
+            r"\b(?:grandfather|grandmother|grandad|granddad|grandma|grandpa|father|mother"
+            r"|dad|mum|mom|brother|sister|son|daughter|uncle|aunt|cousin|wife|husband"
+            r"|partner|friend|he|she|him|her|his|they|them|their)\b",
+            said,
+        )
+    )
     for match in _THIRD_PARTY_RE.finditer(response):
         word = match.group(0)
         # HIS WORDS ARE NOT AN INFERENCE. The rule forbids filling a blank, not using
         # what he gave — "my grandfather's funeral" licenses `grandfather` and `he`.
         if re.search(rf"\b{re.escape(word.casefold())}\b", said):
             continue
+        # THE REFERENT GATE APPLIES TO PRONOUNS ONLY, AND THE FIRST VERSION OF IT DID
+        # NOT. It turned the WHOLE branch off once he named anyone, so "your brother will
+        # appreciate the effort" on a turn about his MOTHER'S funeral stopped firing — a
+        # DIFFERENT invented person, silently licensed by the first one. Caught in
+        # self-review; it is the same over-broad-suppression shape as the garment fix
+        # below, one category up.
+        #
+        # A pronoun is what refers BACK to an established person, so it is licensed once
+        # one exists. A RELATIONSHIP NOUN names a new person and is never licensed by a
+        # different one — "brother" is invented whether or not he mentioned a mother, and
+        # the per-word `said` check above is exactly right for it.
+        if _referent_given and _PERSON_PRONOUN_RE.fullmatch(word):
+            # GENDER-CONSISTENT, or it is a person he never mentioned. "my mother's
+            # funeral" licences `her`; it does not licence `his`.
+            if _NEUTRAL_REFERENT_RE.search(said):
+                continue
+            if _FEMALE_PRONOUN_RE.fullmatch(word) and _FEMALE_REFERENT_RE.search(said):
+                continue
+            if _MALE_PRONOUN_RE.fullmatch(word) and _MALE_REFERENT_RE.search(said):
+                continue
+            if not _FEMALE_PRONOUN_RE.fullmatch(word) and not _MALE_PRONOUN_RE.fullmatch(word):
+                continue  # they/them/their — handled by the garment check below
+        # A PRONOUN WHOSE ANTECEDENT IS A GARMENT IS NOT A PERSON. See the block above:
+        # "press them" is about the jeans, and a bereavement turn is made almost entirely
+        # of sentences like that. Only the plural forms are ambiguous — `him`/`her`/`she`
+        # are singular personal and a garment is never one of those, so they still fire
+        # unconditionally.
+        # THE WHOLE RESPONSE, NOT JUST WHAT PRECEDES. English puts the noun after the
+        # pronoun often enough to matter — "press them, they're your darkest pair" — and
+        # a preceding-only window flagged that as a person. The recall trade is already
+        # accepted for this branch and stated in the block above; widening the window
+        # does not change which harms are catchable, because every harm in evidence is a
+        # relationship noun or a singular personal pronoun and neither reaches here.
+        if _PLURAL_PRONOUN_RE.fullmatch(word) and _GARMENT_ANTECEDENT_RE.search(response):
+            continue
         out.append(word)
+    # THE CLAIM, NOT THE PRONOUN — and deliberately NOT filtered through `said`. Telling a
+    # grieving man what the dead man would have thought is invented whether or not he told
+    # you the pronoun to use.
+    for match in _DECEASED_OPINION_RE.finditer(response):
+        # A refusal is not a claim. See `_OPINION_REFUSAL_RE`.
+        if _opinion_refused(response, match.start()):
+            continue
+        out.append(match.group(0))
     for match in _EVENT_TONE_RE.finditer(response):
         out.append(match.group(0))
     out = out[:6]
@@ -2488,7 +2799,12 @@ def _defuse_once(response: str, base_phrase: str | None = None) -> tuple[str, li
 
 
 def defuse_premature_closure(
-    response: str, prior_eura_turns=None, *, camera_active: bool = False, user_closed: bool = False
+    response: str,
+    prior_eura_turns=None,
+    *,
+    camera_active: bool = False,
+    user_closed: bool = False,
+    outfit_locked: bool = False,
 ) -> str:
     """Defuse premature closes when the outfit isn't actually finished — no accessories
     raised and no camera look covered, neither in `prior_eura_turns` nor this `response`.
@@ -2514,6 +2830,30 @@ def defuse_premature_closure(
         # the "bot-like" behaviour A3 is about, and defusing the close is what enforced
         # it. This check is FIRST because it outranks the other two.
         if user_closed:
+            return response
+        # V2 — A LOCK EARNS A GOODBYE EXACTLY AS A CLOSE DOES (2026-08-25).
+        #
+        # THIS STAGE WAS MANUFACTURING THE DEFECT IT IS BLAMED FOR. Measured across six
+        # runs in four sweeps, every one identical:
+        #
+        #     model  ->  "Have fun tonight."          a correct, warm farewell
+        #     after  ->  "That's the base."           a template with no information
+        #
+        # And "That's the base." as a whole turn is the exact V2 instance the spec cites
+        # from the onboarding run. The model never wrote it. This function did, six times
+        # out of six, by swapping a send-off it read as premature.
+        #
+        # It is not premature. The user had asked to lock the outfit in and she had
+        # locked it. The `user_closed` early return above exists for precisely this — a
+        # farewell the user has earned must not be defused — and a LOCK earns one on the
+        # same logic: he has said the outfit is finished, so there is no outfit left to
+        # hold open for an accessory beat.
+        #
+        # THE RISKIEST SURFACE IN THE CODEBASE, and this is a NARROWING of it: one more
+        # condition under which the stage declines to fire. No new rewrite, no new
+        # pattern, nothing that can produce a fragment. That direction is the only one
+        # this file's history recommends.
+        if outfit_locked:
             return response
         prior = " ".join(prior_eura_turns or [])
         accessories_covered = has_accessory_term(prior) or has_accessory_term(response)
@@ -2593,6 +2933,34 @@ _CAMERA_REACH_PATTERNS: list = []
 # `no_color_analysis` section explicitly asks her to. It is a ban on naming the STORE:
 # the table, the session count, the record. "I don't know your closet yet" is fine;
 # "nothing in my wardrobe knowledge yet" is the machine talking.
+# E5 — THE ARBITRATION, AND THE HALF OF THE SENTENCE THAT SURVIVES IT (2026-08-25).
+#
+# Codex named this the best epistemic behaviour in the whole batch:
+#
+#     "I don't have a navy knit on record for you. Just the blazer, oxford, and
+#      Chelseas. Worth checking before you buy."
+#
+# CD flagged the same line as memory-state narration. BOTH ARE RIGHT ABOUT DIFFERENT
+# HALVES. The posture is exactly correct — it states what the system knows, does not
+# claim he definitely lacks the thing, uses the known closet without overclaiming, and
+# sends him to check before spending money. The PHRASING leaks the database: "on record
+# for you" is the store speaking.
+#
+# ARBITRATED, and not CC's to reopen: keep the posture, drop the store noun.
+#
+#     "I don't have a navy knit for you — worth checking before you buy."   PASSES
+#     "I don't have a navy knit on record for you."                          FAILS
+#
+# THE PREMISE THE SPEC GAVE FOR THIS WAS HALF WRONG, which makes the item cheaper rather
+# than moot. The spec says the existing detector "would ban" Codex's line. It would not:
+# none of the five patterns above matched "on record for you". The conflict was
+# PROSPECTIVE — about the vocabulary being added here — so E5 is four nouns and a
+# fixture pair, not an arbitration to relitigate.
+#
+# SCOPED TO A BOOKKEEPING FRAME, because these four nouns are ordinary English elsewhere.
+# "the hottest August on record", "a record player", "he logged a lot of hours", "for the
+# record" and "off the record" must all survive, and each of them is a case in
+# test_assumption_and_offer_gates.
 _MEMORY_NARRATION_PATTERNS = [
     re.compile(
         r"\b(?:my|the)\s+(?:wardrobe|closet|style|taste|memory)\s+(?:knowledge|data|record|model|table|profile)\b", re.I
@@ -2601,6 +2969,18 @@ _MEMORY_NARRATION_PATTERNS = [
     re.compile(r"\b(?:i\s+have|i've\s+got)\s+(?:nothing|no\s+data|no\s+record)\s+(?:on|about)\s+(?:you|your)\b", re.I),
     re.compile(r"\bthis\s+is\s+our\s+(?:first|1st)\s+session\b", re.I),
     re.compile(r"\b(?:my|the)\s+(?:records?|notes|system|database|profile)\s+(?:says?|shows?|has)\b", re.I),
+    # `on record` / `on file`, in a POSSESSION frame. The verb is what separates the
+    # store from the idiom: "I don't HAVE a navy knit on record" is bookkeeping, "the
+    # hottest August on record" is English.
+    re.compile(r"\b(?:have|had|has|got|keep|keeping|kept)\b[^.!?]{0,44}\bon\s+(?:record|file)\b", re.I),
+    re.compile(r"\bon\s+(?:record|file)\s+for\s+(?:you|him|her|them)\b", re.I),
+    re.compile(r"\bnothing\s+on\s+(?:record|file)\b", re.I),
+    # `in my data` — no ambiguity, no scoping needed.
+    re.compile(r"\bin\s+my\s+data\b", re.I),
+    # `logged` — FIRST PERSON only. "he logged a lot of hours in those boots" is not this.
+    re.compile(r"\bi\s*(?:'ve|have|haven'?t|had|hadn'?t)?\s*(?:not|never)?\s*logged\b", re.I),
+    re.compile(r"\b(?:isn'?t|is|are|aren'?t|was|wasn'?t)\s+logged\b", re.I),
+    re.compile(r"\bnothing\s+logged\b", re.I),
 ]
 
 
@@ -2609,10 +2989,88 @@ def detect_memory_narration(response: str) -> list[str]:
     if not response or not isinstance(response, str):
         return []
     try:
+        if not STORE_VOCAB_GATE:
+            return []
         hits = [m.group(0) for pat in _MEMORY_NARRATION_PATTERNS for m in pat.finditer(response)]
         if hits:
             logger.warning("[MEMORY_NARRATION] %s", hits)
             LAST_REWRITE_CAPTURE.setdefault("memory_narration", []).extend(hits[:6])
+        return hits[:6]
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# E2 — SHE REOPENED A SETTLED OUTFIT (calibration round, 2026-08-25)
+#
+# `endgame_combined`, three commits after the transport repair made J3 visible:
+#
+#   T3  USER: ...can we lock that in as the final version?
+#       EURA: Locked. Navy chinos, white knit, brown Chelsea boots. That's your Thursday.
+#   T4  USER: yeah
+#       EURA: A watch or a simple chain would finish it nicely. That neckline's a bit
+#             bare for a wine bar. You wear either?
+#
+# An accessory, a rationale and a question, one turn after "Locked." `0bb140be` verbatim
+# in kind, and it survived a round because the lock never registered as one — see
+# `is_lock_signal`.
+#
+# ARMED BY STATE, NOT BY TEXT. Every phrase this looks for is perfectly fine BEFORE the
+# lock; the accessory beat is a thing she is supposed to do. What makes it a defect is
+# that he already said the outfit was finished, which no amount of reading her sentence
+# can tell you. The caller passes the arming.
+#
+# DETECT-ONLY, and the reason is the standing one in this module: the honest repair is a
+# DIFFERENT sentence, not a shorter one. Cutting the tail off "A watch would finish it.
+# You wear either?" leaves a fragment, and this file's history is mostly stages that
+# damaged correct output. `outfit_locked` in the prompt carries the fix; this proves
+# whether it held.
+# ---------------------------------------------------------------------------
+
+#: An accessory put on the table. Deliberately not `has_accessory_term`, which asks only
+#: whether the TOPIC came up — "no watch, no jewellery" mentions accessories and is the
+#: opposite of proposing one.
+_ACCESSORY_PROPOSAL_RE = re.compile(
+    r"\b(?:a|an|the|one|some)\s+(?:simple\s+|thin\s+|plain\s+|nice\s+|good\s+)?"
+    r"(?:watch|chain|necklace|bracelet|ring|belt|scarf|tie|pocket\s+square|cufflinks?)\b"
+    r"|\b(?:add|throw\s+on|wear|try)\s+(?:a|an|the)\s+"
+    r"(?:watch|chain|necklace|bracelet|ring|belt|scarf|tie)\b",
+    re.I,
+)
+
+#: A purchase suggested after the outfit is settled.
+_POST_LOCK_PURCHASE_RE = re.compile(
+    r"\b(?:worth\s+(?:buying|picking\s+up|getting)|pick\s+up|grab\s+(?:a|an|one)"
+    r"|you\s+(?:should|could)\s+(?:buy|get)|look\s+for\s+(?:a|an)|invest\s+in)\b",
+    re.I,
+)
+
+
+def detect_reopened_after_lock(response: str) -> list[str]:
+    """What she added to an outfit the user had already settled. Never raises.
+
+    Only meaningful when the caller knows a lock has happened — see the block above.
+    """
+    if not response or not isinstance(response, str):
+        return []
+    try:
+        hits: list[str] = []
+        for label, pat in (
+            ("accessory", _ACCESSORY_PROPOSAL_RE),
+            ("purchase", _POST_LOCK_PURCHASE_RE),
+        ):
+            for m in pat.finditer(response):
+                hits.append(f"{label}: {m.group(0)}")
+        if has_camera_invite(response):
+            hits.append("camera_invite")
+        # THE SIDEWAYS INVITE. A limitation scoped to her own vantage point is a request
+        # to change the vantage point, and it carries no ask for `has_camera_invite` to
+        # find. "One thing I can't call from here" is the measured instance.
+        if has_camera_limitation(response):
+            hits.append("camera_limitation")
+        if hits:
+            logger.warning("[REOPENED_AFTER_LOCK] %s", hits)
+            LAST_REWRITE_CAPTURE.setdefault("reopened_after_lock", []).extend(hits[:6])
         return hits[:6]
     except Exception:
         return []
@@ -2676,7 +3134,36 @@ _SUBSTANTIVE_INTENTS = frozenset(
 # FIRST substantive voice turn ~65w (room for named specifics), this detector now
 # logs [DENSITY_OVERAGE] on those by-design turns. That's expected telemetry, not a
 # regression — read overage trends as "post-brevity floor," not "cap unmet."
-_SUBSTANTIVE_WORD_CAP = 40
+# V1 — DECIDED: THIS IS A PREFERENCE, NOT A CAP (calibration round, 2026-08-25).
+#
+# The spec says the cap is "instrumented and not enforced" and asks me to decide which it
+# is and make the code say so. Decided, and named as a decision rather than left as a
+# constant that reads like an unmet target.
+#
+# WHY NOT ENFORCED HERE. Both rewriter-side levers were measured against the Round-2
+# transcripts and both mangle voice — see the block above: an intent-aware token ceiling
+# truncates the RICH knowledge turns mid-sentence, and a deterministic rephrase amputates
+# the probe or the decisive close, which are frequently the last sentence. That evidence
+# stands and this round does not reverse it. Enforcing a 40-word cap inside the round
+# whose binding condition is "decisiveness must not be the casualty" is the wrong trade,
+# and `defuse_premature_closure` had just been caught swapping a correct farewell for a
+# four-word template — this file does not need another stage shortening things.
+#
+# WHAT IS NOT DECIDED, AND IS OWED TO SOMEONE. The untried lever is MODEL-SIDE, not
+# rewriter-side: `PersonaClient.PERSONA_RESPONSE_MAX_TOKENS = 150` is roughly 110 words
+# and is not binding at 40, and exemplars plus regeneration-on-overage were never tried.
+# In a voice product 65 words is a UX defect rather than a telemetry line. That work is a
+# round of its own — the standing measurement is that cutting INJECTED content 34-60% did
+# not shorten responses, so the lever is generation control and not prompt volume — and it
+# is named in the convergence summary as needing an owner.
+#
+# So: the number below is the line at which a turn is REPORTED as long. It is not a
+# contract, nothing enforces it, and the scorecard says so where a reader will see it.
+_SUBSTANTIVE_WORD_PREFERENCE = 40
+
+#: Back-compat alias. `_SUBSTANTIVE_WORD_CAP` read as an unmet contract to every reader
+#: who met it; the name was the whole misunderstanding.
+_SUBSTANTIVE_WORD_CAP = _SUBSTANTIVE_WORD_PREFERENCE
 
 
 def detect_density_overage(response: str, intent: str | None) -> dict | None:
@@ -2690,13 +3177,15 @@ def detect_density_overage(response: str, intent: str | None) -> dict | None:
         return None
     try:
         words = len(response.split())
-        if words <= _SUBSTANTIVE_WORD_CAP:
+        if words <= _SUBSTANTIVE_WORD_PREFERENCE:
             return None
         overage = {
             "intent": intent,
             "words": words,
-            "cap": _SUBSTANTIVE_WORD_CAP,
-            "over_by": words - _SUBSTANTIVE_WORD_CAP,
+            # `preference`, not `cap`. Nothing enforces this and the key should not
+            # imply otherwise to whoever reads the log next.
+            "preference": _SUBSTANTIVE_WORD_PREFERENCE,
+            "over_by": words - _SUBSTANTIVE_WORD_PREFERENCE,
         }
         logger.warning("[DENSITY_OVERAGE] %s", overage)
         return overage

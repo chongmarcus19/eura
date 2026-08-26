@@ -276,7 +276,10 @@ class TestDensityOverageDetector:
         over = detect_density_overage(self._words(60), "fashion_question")
         assert over is not None
         assert over["words"] == 60
-        assert over["cap"] == 40
+        # V1 (2026-08-25) — `cap` became `preference`, and the rename IS the deliverable.
+        # The spec asked whether this is a cap or a preference and for the code to say
+        # so; nothing enforces it, and a key called `cap` told every reader otherwise.
+        assert over["preference"] == 40
         assert over["over_by"] == 20
         assert over["intent"] == "fashion_question"
 

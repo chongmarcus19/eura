@@ -17,11 +17,13 @@ from controller.item_state import (
     ACCEPTED,
     NOT_OWNED,
     OWNED,
+    RAISED_BY_CLOSET,
     REJECTED,
     SCOPE_DURABLE,
     SCOPE_OCCASION,
     UNCONSIDERED,
     UNKNOWN,
+    _touch,
     extract_item_phrases,
     observe_eura_turn,
     observe_user_turn,
@@ -1428,3 +1430,153 @@ class TestNotOwnedOutranksRejected:
         from controller.item_state import NOT_OWNED, REJECTED
 
         assert self._summary(NOT_OWNED, REJECTED)["unengaged"] == []
+
+
+# ---------------------------------------------------------------------------
+# S1 — THREE STATE DEFECTS FROM THE BROAD BATCH (calibration round, 2026-08-25)
+#
+# All three are in the key-collision family the predication round closed, in shapes its
+# fixture set did not cover. Two are real and fixed here. The THIRD WAS ALREADY FIXED
+# and is recorded rather than patched over — see TestADescriptorNeverBecameAGarment.
+# ---------------------------------------------------------------------------
+
+
+class TestARecommendationCannotRenameAPossession:
+    """S1 defect 1, measured on the `name_collision` pack.
+
+        T1  OWNS: brown flannel shirt              (seeded closet)
+        T3  USER: what about a heavier flannel from todd snyder
+            OWNS: heavier flannel from todd snyder   <- SAME ROW, still `owned`
+
+    The row kept its key, its provenance and its evidence ("seeded closet") and lost its
+    NAME to a garment he was asking whether to BUY. A recap reads the name, so she now
+    believes he owns a Todd Snyder flannel because he asked about one.
+
+    THE PLAN'S PROPOSED FIX WAS THE WRONG AXIS. It assumed a `raised_by` guard — that an
+    Eura-raised phrase must not rename a user- or closet-raised row. But the rename here
+    arrives in the USER's own turn, so provenance cannot see it. The axis that can is
+    DETAIL: a rename may ADD it and may not DELETE it.
+    """
+
+    def _fold(self, seeded, then, raised="user"):
+        states = {}
+        _touch(states, seeded, turn=0, raised_by=RAISED_BY_CLOSET, occasion=None)
+        _touch(states, then, turn=1, raised_by=raised, occasion=None)
+        return [st.name for st in states.values()]
+
+    def test_the_flannel_keeps_its_name(self):
+        assert self._fold("brown flannel shirt", "heavier flannel from todd snyder") == ["brown flannel shirt"]
+
+    def test_it_holds_when_eura_is_the_one_naming_it(self):
+        assert self._fold("brown flannel shirt", "heavier flannel from todd snyder", raised="eura") == [
+            "brown flannel shirt"
+        ]
+
+    def test_a_rename_that_ADDS_detail_is_still_allowed(self):
+        """THE FALSE-POSITIVE HALF. "navy blazer" -> "navy wool blazer" is the case the
+        longer-name rule exists for and it must survive: people name a piece fully once
+        and refer to it short afterwards."""
+        assert self._fold("navy blazer", "navy wool blazer") == ["navy wool blazer"]
+
+    def test_a_colourless_row_still_gains_a_colour(self):
+        """The guard is one-directional. A row with no colour may still be refined by a
+        phrase that has one — that is detail arriving, not detail leaving."""
+        states = {}
+        _touch(states, "blazer", turn=0, raised_by="user", occasion=None)
+        st = next(iter(states.values()))
+        _touch(states, "the navy blazer", turn=1, raised_by="user", occasion=None)
+        assert st.name in ("blazer", "the navy blazer")
+
+    def test_a_shorter_name_never_wins(self):
+        assert self._fold("black chelsea boots", "chelseas") == ["black chelsea boots"]
+
+
+class TestAHedgedPurchaseDeclineIsADecline:
+    """S1 defect 3. `to buy leather jacket` set at T2, declined at T3, still on the
+    shopping list at T6 through lock-in.
+
+    NOT A `needs_purchase` WRITE, which is what the spec asked for: `needs_purchase` is
+    DERIVED (`not_owned AND stance == ACCEPTED`), so nothing sets it and nothing can
+    clear it. The row was still ACCEPTED because the cue list had no word for a soft no.
+    """
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "i'm not sure i want to buy one just for this",
+            "i don't think i want to buy one",
+            "not looking to spend on that right now",
+            "i'm not buying a whole new jacket for one night",
+            "i don't want to buy anything new",
+        ],
+    )
+    def test_a_soft_no_to_a_purchase_reads_as_a_decline(self, said):
+        from controller.item_state import _REJECT_CUE_RE
+
+        assert _REJECT_CUE_RE.search(said), said
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            # FALSE POSITIVES ARE THE EXPENSIVE DIRECTION. Each of these is uncertainty
+            # about WHICH, not a refusal to buy, and reading them as declines would drop
+            # a garment out of a live conversation.
+            "not sure which one",
+            "not sure what you mean",
+            "i'm not sure about the colour",
+            "not sure if the brown works",
+            "i'm not sure yet",
+        ],
+    )
+    def test_uncertainty_is_not_a_decline(self, said):
+        from controller.item_state import _REJECT_CUE_RE
+
+        assert not _REJECT_CUE_RE.search(said), said
+
+
+class TestADescriptorNeverBecameAGarment:
+    """S1 defect 2 — ALREADY FIXED BEFORE THIS ROUND, and recorded rather than patched.
+
+    The spec reports `all-black` as an `owns` row on `coach-streetwear-warm-0cd8c704`
+    and asks for the X4 action-phrase mask to be widened to colour-scheme descriptors.
+    IT DOES NOT NEED WIDENING. Probed on current main, both entry paths already refuse:
+
+        extract_item_phrases("all-black")   ->  []          (deterministic path)
+        _grounded("all-black")              ->  False       (model path's guard)
+
+    and `item_extractor` drops any model row failing `_grounded`. `plain tee` normalises
+    to `tee` rather than opening a second row. The guard landed in 935feea7 — "J5 / X4 /
+    X1 / X5: actions that became garments" — on 2026-08-25, and the evidence batch
+    predates it.
+
+    So this is the shape CD's board #25 item 4 exists to catch: a defect that would read
+    as fixed by this round's work when an earlier merge fixed it. Struck from the
+    acceptance set, named as pre-fixed, and NOT given a speculative regex — writing one
+    over an unproven mechanism is the E1a pattern in miniature.
+
+    These assertions protect the closure. They are not a fix.
+    """
+
+    @pytest.mark.parametrize("descriptor", ["all-black", "all black", "tonal", "monochrome"])
+    def test_the_deterministic_path_never_yields_a_descriptor(self, descriptor):
+        assert extract_item_phrases(descriptor) == []
+
+    @pytest.mark.parametrize("descriptor", ["all-black", "all black", "tonal", "monochrome"])
+    def test_the_model_paths_grounding_guard_refuses_it(self, descriptor):
+        from controller.item_extractor import _grounded
+
+        assert _grounded(descriptor) is False
+
+    def test_a_descriptor_in_a_sentence_yields_only_the_garments(self):
+        assert [p for p, _ in extract_item_phrases("Keep it all black — bomber, tee, cargos.")] == [
+            "bomber",
+            "tee",
+            "cargos",
+        ]
+
+    def test_plain_tee_folds_into_tee_rather_than_opening_a_row(self):
+        assert [p for p, _ in extract_item_phrases("a plain tee")] == ["tee"]
+
+    def test_a_colour_MODIFYING_a_garment_is_a_name_not_a_descriptor(self):
+        """The distinction that keeps the above from being over-broad."""
+        assert [p for p, _ in extract_item_phrases("black jeans")] == ["black jeans"]
