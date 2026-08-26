@@ -42,7 +42,7 @@ with contextlib.redirect_stdout(sys.stderr):
     # above, and for the same reason: this renderer and `app_feed` must not drift on what a
     # card is called.
     from services.mart.display_title import display_title
-    from services.mart.harness import runner
+    from services.mart.harness import runner, shop_report
     from services.mart.harness.specs import (
         ProductSpec,
         count_by_category,
@@ -351,15 +351,12 @@ def _need_funnel(pn: dict[str, Any]) -> str:
     return "funnel: " + " → ".join(bits)
 
 
-def _host_of(url: Any) -> str:
-    """Bare hostname for the retailer-link badge (board #133), e.g. 'nordstromrack.com'."""
-    from urllib.parse import urlparse
-
-    try:
-        host = urlparse(str(url or "")).netloc.lower()
-        return host[4:] if host.startswith("www.") else host
-    except Exception:
-        return ""
+# Card rendering lives in services/mart/harness/shop_report.py — ONE implementation, because
+# the coaching harness now renders the same product card for its per-run commerce report and
+# the alternative was a second copy that could disagree with this one about what a resolved
+# retailer link looks like. These names stay as module-local aliases so the ~20 existing call
+# sites in this file are untouched.
+_host_of = shop_report.host_of
 
 
 def _feed_board(result: dict[str, Any]) -> list:
@@ -450,31 +447,7 @@ def _blend_board(result: dict[str, Any]) -> list:
 REPORT_IMG_PX = 200  # compact thumbnail size for report base64 (emittable as an artifact)
 
 
-def _card_img_src(it: dict[str, Any]) -> str:
-    """The `src` a report card should render, or "" for the grey placeholder.
-
-    R4 Pass B (N4). Catalog rows are deliberately never base64'd — Shopify's usage guidelines say
-    images "must be rendered in real-time (not downloaded to servers)", and baking base64 into a
-    saved report is exactly downloading to a server. `_embed_images` honours that by skipping them.
-    But the card renderers only ever read `image_b64`, so every Catalog-served row rendered as a
-    blank grey box — the compliance decision silently became a rendering bug, and after tier 2 most
-    of the feed is Catalog.
-
-    A LIVE URL IS THE COMPLIANT ANSWER, not a workaround. The browser fetches the CDN image at
-    render time and nothing is stored server-side, which is what the rule asks for. The URL is
-    already on the row from the Catalog response.
-
-    THE FALLBACK IS SCOPED TO ROWS THAT HAVE NO BASE64, WHICH IS THE POINT. It is not a universal
-    "use the URL if you have one": the SerpAPI thumbnails are Google-CDN hotlink-protected and
-    render as a 403 broken image when linked directly — that 403 is the entire reason
-    `_embed_images` exists (board #69). So base64 wins wherever it exists, and the raw URL is used
-    only where the base64 was deliberately withheld."""
-    b64 = str(it.get("image_b64") or "")
-    if b64:
-        return b64
-    if (it.get("engine") or "") == "catalog":
-        return str(it.get("image_url") or "")
-    return ""
+_card_img_src = shop_report.card_img_src
 
 
 def _embed_images(items: list[dict[str, Any]], *, max_px: int | None = None, quality: int = 55) -> None:
@@ -3331,26 +3304,10 @@ def view_report(name: str) -> list:
 
 _SHOP_DIR = _BACKEND.parent / "evals" / "shop"
 
-# The report FORMAT lives in a template (templates/shop_report.html), not in code: a run
-# just fills the slots. Edit the template to restyle the card grid without touching Python.
-# The markup between <!--CARD-->...<!--/CARD--> is the per-product sub-template.
-_SHOP_TEMPLATE_PATH = Path(__file__).parent / "templates" / "shop_report.html"
-_shop_template_cache: tuple[Any, Any] | None = None
-
-
-def _load_shop_template() -> tuple[Any, Any]:
-    """Load + cache the report template as (document, card) string.Templates. Uses
-    string.Template ($-substitution) so the CSS braces pass through untouched, and reads
-    the file ONCE (cached) — the format isn't rebuilt per run, only its data slots."""
-    global _shop_template_cache
-    if _shop_template_cache is None:
-        import string
-
-        raw = _SHOP_TEMPLATE_PATH.read_text(encoding="utf-8")
-        doc, _, card = raw.partition("<!--CARD-->")
-        card = card.replace("<!--/CARD-->", "").strip()
-        _shop_template_cache = (string.Template(doc), string.Template(card))
-    return _shop_template_cache
+# The report FORMAT lives in a template, not in code: a run just fills the slots. The template
+# and the loader moved to services/mart/harness/templates/ when the coach harness needed the
+# same card renderer — edit the template there to restyle the grid without touching Python.
+_load_shop_template = shop_report.load_shop_template
 
 
 def _resolve_shop(name: str | None) -> Path | None:
@@ -3367,46 +3324,7 @@ def _resolve_shop(name: str | None) -> Path | None:
     return files[0] if files else None
 
 
-def _shop_html(stash: dict[str, Any]) -> str:
-    """Fill the shop report template with ONE stash's data (images already base64-baked).
-    Format/CSS live in templates/shop_report.html — this only injects values into the slots
-    ($query/$budget/$ts/$grade/$response/$cards, and per card $img/$url/$title/$brand/
-    $price/$source)."""
-    import html as _html
-
-    doc_t, card_t = _load_shop_template()
-    g = stash.get("shop_grade") or {}
-    grade = (
-        f"grade: count {g.get('count')} · all_image {g.get('all_have_image')} · "
-        f"all_url {g.get('all_have_url')} · in_budget {g.get('all_in_budget')} · "
-        f"brands {_html.escape(', '.join(g.get('brands') or []))}"
-    )
-    cards = []
-    for it in stash.get("products", []):
-        img = _card_img_src(it)
-        img_tag = f"<img src='{img}' alt=''>" if img else "<div style='height:230px;background:#f4f2ef'></div>"
-        # Board #133 verification: fold the resolved-retailer badge into the source slot
-        # (no template change needed). retailer_url present => link resolved.
-        src = str(it.get("source") or "?")
-        badge = f" · 🔗 {_host_of(it.get('retailer_url'))}" if it.get("retailer_url") else " · 🔗 google (unresolved)"
-        cards.append(
-            card_t.substitute(
-                img=img_tag,
-                url=_html.escape(str(it.get("product_url") or "#")),
-                title=_html.escape(str(it.get("title") or "")),
-                brand=_html.escape(str(it.get("brand") or "?")),
-                price=_html.escape(str(it.get("price") or "?")),
-                source=_html.escape(src + badge),
-            )
-        )
-    return doc_t.substitute(
-        query=_html.escape(str(stash.get("query") or "?")),
-        budget=_html.escape(str(stash.get("budget_max"))),
-        ts=_html.escape(str(stash.get("ts") or "")),
-        grade=grade,
-        response=_html.escape(str(stash.get("response") or "")),
-        cards="".join(cards),
-    )
+_shop_html = shop_report.shop_html
 
 
 @mcp.tool()

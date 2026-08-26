@@ -91,10 +91,21 @@ class SandboxMCP(MCPClient):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.dropped_profile_keys: list[str] = []
+        self.dropped_turn_keys: list[str] = []
+
+    #: `sandbox_coach` takes `shop` and `camera_result`, and NOT `shop_async` — the sandbox
+    #: owns its own job lifecycle, so the immediate/deferred choice is not its to make. Same
+    #: class of mismatch as `_CREATE_KEYS` above and handled the same way: filter and report,
+    #: because an unknown kwarg is a SCHEMA ERROR that kills the turn, and a run that dies on
+    #: turn 1 because the caller forwarded a flag this server never had is a harness defect
+    #: wearing a server error's clothes.
+    _COACH_KEYS = ("shop", "camera_result", "wait")
 
     async def send_message(self, user_id: str, text: str, **kwargs: Any) -> dict:
+        args = {k: v for k, v in kwargs.items() if k in self._COACH_KEYS}
+        self.dropped_turn_keys = sorted(k for k in kwargs if k not in self._COACH_KEYS)
         first = await self._call(
-            "sandbox_coach", {"user_id": user_id, "text": text, **kwargs}
+            "sandbox_coach", {"user_id": user_id, "text": text, **args}
         )
         job_id = first.get("job_id")
         if first.get("status") != "building" or not job_id:
@@ -210,6 +221,55 @@ class CoachTurn:
     # T5" and "she never recorded the polo at all" read identically in prose, and they
     # are a behaviour bug and a state bug respectively.
     conversation_state: dict[str, Any] = field(default_factory=dict)
+    # THE COMMERCE CHANNEL (2026-08-26). `send_message` has returned these since the shop
+    # handler landed — `products` carries title/brand/price/source/image_url/product_url/
+    # retailer_url, `shop_stash` names the file where the images were baked at capture — and
+    # this loop copied an explicit key list that did not include any of them. So every review
+    # packet the harness has ever produced was transcript prose: a commerce run graded the
+    # SENTENCE and was blind to what was actually returned, which is the half that matters
+    # commercially. "She named three jackets" and "she named three jackets and two links were
+    # dead" are the same artifact without this.
+    #
+    # `shop_enabled` is recorded on EVERY turn, including the ones that returned nothing, and
+    # that is the point: with the gate off there are no products by construction, and without
+    # the flag on the record "the search was never run" is indistinguishable from "the search
+    # came back empty" — a config fact read as a product finding.
+    products: list[Any] = field(default_factory=list)
+    shop_grade: dict[str, Any] = field(default_factory=dict)
+    shop_stash: str = ""
+    shop_enabled: Any = None
+    # (a) — THE FULL PAYLOAD, once. Every key send_message returned that is not already
+    # promoted to a named field above. Named fields stay the interface the scorecards and
+    # gates read; this is the backstop for the next channel someone adds to the MCP and
+    # forgets to add here, which is exactly how the commerce keys above went missing for
+    # months. Prompt excerpts and the assembled user message are excluded by name — they
+    # would bloat every artifact and bury the signal.
+    payload: dict[str, Any] = field(default_factory=dict)
+
+
+#: Keys `payload` does NOT keep: already promoted to a named field, or big enough to bury
+#: the artifact. `prompt`/`user_message` run to tens of thousands of characters per turn.
+PAYLOAD_SKIP: frozenset[str] = frozenset(
+    {
+        "response",
+        "build_loop",
+        "intent",
+        "knowledge_fired",
+        "latency_ms",
+        "rewrite",
+        "reference_cards",
+        "conversation_state",
+        "products",
+        "shop_grade",
+        "shop_stash",
+        "shop_enabled",
+        "prompt",
+        "user_message",
+        "system_prompt",
+        "coaching_prompt",
+        *REASONED_TURN_FIELDS,
+    }
+)
 
 
 @dataclass
@@ -254,6 +314,41 @@ class CoachRun:
                         url = card.get(key)
                         if isinstance(url, str) and url.strip():
                             out.append(f"         {label}: {url.strip()}")
+            # THE PRODUCTS SHE ACTUALLY RETURNED, in the artifact a reviewer opens.
+            # Same argument as the [CARD] block above and a wider one: a commerce turn's
+            # whole content is the list, and the transcript rendered only the sentence
+            # about it. `retailer` is printed rather than a bare url because a Google
+            # Shopping interstitial and a real store page are the difference between a
+            # link that converts and one that dead-ends, and they look identical as text
+            # (services/mart/retailer_links.py stamps `retailer_url` only on a resolved one).
+            for i, prod in enumerate(t.products or [], 1):
+                if not isinstance(prod, dict):
+                    continue
+                bits = [str(prod.get("brand") or "?"), str(prod.get("price") or "?")]
+                if prod.get("source"):
+                    bits.append(str(prod["source"]))
+                out.append(
+                    f"  [PRODUCT {i}] {str(prod.get('title') or '?')[:70]}  ({' · '.join(bits)})"
+                )
+                resolved = prod.get("retailer_url")
+                out.append(
+                    f"         buy: {prod.get('product_url') or '?'}"
+                    + ("  [retailer resolved]" if resolved else "  [GOOGLE INTERSTITIAL — unresolved]")
+                )
+                if prod.get("image_url"):
+                    out.append(f"         img: {prod['image_url']}")
+            g = t.shop_grade or {}
+            if g:
+                out.append(
+                    f"  [SHOP] count {g.get('count')} · all_image {g.get('all_have_image')} · "
+                    f"all_url {g.get('all_have_url')} · in_budget {g.get('all_in_budget')}"
+                    + (f" · stash {t.shop_stash}" if t.shop_stash else "")
+                )
+            # A commerce turn that ran with the gate OFF returned nothing BY CONSTRUCTION.
+            # Saying so in the transcript is what stops a reviewer reading a config fact as
+            # a product finding — the failure this whole channel exists to prevent.
+            if t.shop_enabled is False and (t.intent or "").startswith("shop"):
+                out.append("  [SHOP] gate OFF — no search ran; a deflection here is the flag, not her judgement")
             # A1/A2 — surfaced only when something is wrong, so a clean transcript stays
             # readable and a broken turn cannot be read past.
             rw = t.rewrite or {}
@@ -395,6 +490,8 @@ async def run_coach_loop(
     cold: bool = False,
     reset_first: bool = True,
     seed_profile: bool = True,
+    shop: str = "default",
+    shop_async: str = "immediate",
     out_path: Path | None = None,
 ) -> CoachRun:
     """Seed the persona, then let Qwen carry a conversation for N turns.
@@ -407,6 +504,19 @@ async def run_coach_loop(
     `reset_first` defaults on because the controller is cached per user — a second
     run against a live controller answers from the previous seed, and the
     transcript reads like a stylist with a memory rather than a stale fixture.
+
+    `shop` is the build-loop commerce gate, forwarded to `send_message` — "default"
+    inherits EURA_SHOP_ENABLED (OFF in main), "on" runs the real product search for the
+    whole run, "off" forces the deflection. It is STICKY per test user on the server side
+    and cleared by `reset`, so passing it on every turn (rather than once) costs nothing
+    and survives a mid-run server restart. Until this argument existed there was no path
+    from a run trigger to that gate at all: every EC2 coaching run inherited the env
+    default, so a scripted commerce pack measured a deflection and the scorecard read clean.
+
+    `shop_async` stays "immediate" — the server then awaits the background search and
+    narrates the products INSIDE the turn, so `response` is the narration and not the
+    canned bridge. "deferred" is the production-shaped path (narrate on a later turn) and
+    makes a five-turn pack unscoreable, because the run usually ends first.
     """
     scenario = scenario or {}
     run = CoachRun(persona_id=persona.id, user_id=user_id, cold=cold, scenario=scenario)
@@ -485,7 +595,9 @@ async def run_coach_loop(
             break  # no user turn means nothing to send; carrying on would fake it
 
         try:
-            result = await mcp.send_message(user_id, turn.said)
+            result = await mcp.send_message(
+                user_id, turn.said, shop=shop, shop_async=shop_async
+            )
             turn.eura = eura_text(result)
             if isinstance(result, dict):
                 bl = result.get("build_loop")
@@ -507,6 +619,15 @@ async def run_coach_loop(
                 turn.reference_cards = cards if isinstance(cards, list) else []
                 cstate = result.get("conversation_state")
                 turn.conversation_state = cstate if isinstance(cstate, dict) else {}
+                prods = result.get("products")
+                turn.products = prods if isinstance(prods, list) else []
+                grade = result.get("shop_grade")
+                turn.shop_grade = grade if isinstance(grade, dict) else {}
+                turn.shop_stash = str(result.get("shop_stash") or "")
+                turn.shop_enabled = result.get("shop_enabled")
+                turn.payload = {
+                    k: v for k, v in result.items() if k not in PAYLOAD_SKIP
+                }
             if not turn.eura:
                 # Not fatal, but never silent: an empty reply is what an unread
                 # job handle looks like, and from the transcript alone it is
@@ -524,6 +645,15 @@ async def run_coach_loop(
             turn.error = f"eura: {type(e).__name__}: {e}"
             run.errors.append(f"turn {i}: {turn.error}")
         run.turns.append(turn)
+
+    # Said ONCE for the run rather than per turn: a forwarded flag this server does not
+    # have is a wiring fact, and repeating it six times buries the notes it sits in.
+    dropped_turn = getattr(mcp, "dropped_turn_keys", None)
+    if dropped_turn:
+        run.notes.append(
+            f"server ignored turn args: {', '.join(dropped_turn)} "
+            f"(not in {type(mcp).__name__}'s send_message)"
+        )
 
     # The pooled controller holds ONE fixed session_id and distill uses ON
     # CONFLICT DO NOTHING, so without eviction only the first session of a batch

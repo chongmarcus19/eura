@@ -36,7 +36,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .coach_loop import EuraMCP, SandboxMCP, run_coach_loop
+from .coach_loop import CoachRun, EuraMCP, SandboxMCP, run_coach_loop
 from .coach_scorecard import score_coach_run
 from .persona_driver import PersonaDriver
 from .publish import publish_run, run_dir_name
@@ -1283,6 +1283,73 @@ class _DryEura:
         return None
 
 
+async def _write_shop_report(
+    run_dir: Path, run: CoachRun, mcp: object, label: str = ""
+) -> Path | None:
+    """Write `shop_report.html` — the run as a reviewer has to see it: every turn's words
+    with the product cards and reference cards that shipped beside them, images baked in.
+
+    WHY THIS IS AN MCP CALL AND NOT LOCAL RENDERING. The card renderer and the image-baking
+    helpers live in `backend/`, which the harness deliberately does not import — it speaks to
+    the backend over stdio and nothing else. Asking the server that already holds those
+    modules keeps that boundary AND satisfies "reuse the renderer rather than write a second
+    one": the HTML here comes off the same `services/mart/harness/shop_report.py` behind the
+    mart harness's own shop views.
+
+    WRITTEN EVEN WHEN THE RUN RETURNED NOTHING. An empty report says "this batch surfaced no
+    products", which is a finding — a MISSING report says nothing at all, and after a
+    commerce batch the two get read the same way.
+
+    Never fatal: the transcript and scorecard are the run's primary artifacts, and losing a
+    finished run to a rendering error would be the worse trade.
+    """
+    call = getattr(mcp, "_call", None)
+    if call is None:
+        return None  # --dry-run: nothing real to render
+    turns = [
+        {
+            "n": t.n,
+            "user": t.said,
+            "eura": t.eura,
+            "stash": t.shop_stash,
+            "products": t.products,
+            "reference_cards": t.reference_cards,
+            # The one thing a picture cannot show: whether a turn returned nothing because
+            # nothing matched, or because the gate was never opened.
+            "note": (
+                "shop gate OFF for this turn — no search ran"
+                if t.shop_enabled is False and not t.products
+                else (t.error or "")
+            ),
+        }
+        for t in run.turns
+    ]
+    n_products = sum(len(t["products"] or []) for t in turns)
+    n_cards = sum(len(t["reference_cards"] or []) for t in turns)
+    try:
+        res = await call(
+            "shop_report_html",
+            {
+                "turns": turns,
+                "title": f"Coach run — {label or run.persona_id}",
+                "meta": (
+                    f"{run.user_id} · {len(run.turns)} turns · "
+                    f"{n_products} product(s) · {n_cards} reference card(s)"
+                ),
+            },
+        )
+    except Exception as e:  # noqa: BLE001 — see the docstring
+        run.notes.append(f"shop_report: {type(e).__name__}: {e}")
+        return None
+    html = res.get("html") if isinstance(res, dict) else None
+    if not isinstance(html, str) or not html.strip():
+        run.notes.append("shop_report: the server returned no html")
+        return None
+    out = run_dir / "shop_report.html"
+    out.write_text(html, encoding="utf-8")
+    return out
+
+
 async def drive(
     persona_ref: str,
     turns: int,
@@ -1301,6 +1368,8 @@ async def drive(
     messy: bool = False,
     decoys: list[str] | None = None,
     onboarded: bool = False,
+    shop: str = "default",
+    shop_async: str = "immediate",
 ) -> int:
     persona = load_persona(persona_ref)
     pack_spec = PACKS.get(pack) if pack else None
@@ -1466,6 +1535,8 @@ async def drive(
                 decoys=decoys,
                 scenario=scenario,
                 cold=cold,
+                shop=shop,
+                shop_async=shop_async,
                 out_path=run_dir / "run.json",
                 # The point of the mode: preserve what onboarding produced.
                 reset_first=not onboarded,
@@ -1477,6 +1548,7 @@ async def drive(
                 await close()
 
         (run_dir / "transcript.md").write_text(run.transcript(), encoding="utf-8")
+        await _write_shop_report(run_dir, run, mcp, label=f"{persona.id} · {mode}")
         card = score_coach_run(run, owns=persona.owns, onboarded=onboarded)
         (run_dir / "scorecard.json").write_text(
             json.dumps(card.to_dict(), indent=2, default=str), encoding="utf-8"
@@ -1603,6 +1675,28 @@ def main() -> int:
         help="REAL MCP, canned user turns — proves the live seam without a GPU. "
         "Every turn still costs a real coaching call.",
     )
+    # X3 (2026-08-26) — THE COMMERCE GATE HAD NO PATH TO A RUN. `EURA_SHOP_ENABLED` is
+    # OFF in main and on the harness box, so every coaching run ever fired inherited the
+    # deflection: `should_i_buy` is written explicitly for the flag-off shape, and there
+    # was no way to run the other arm at all. A commerce batch without this measures the
+    # config, not the product.
+    ap.add_argument(
+        "--shop",
+        choices=("default", "on", "off"),
+        default="default",
+        help="commerce gate for the whole run. 'default' inherits EURA_SHOP_ENABLED "
+        "(OFF), 'on' runs the real product search — REAL SerpAPI CALLS, one per shop "
+        "turn — and 'off' forces the deflection arm.",
+    )
+    ap.add_argument(
+        "--shop-async",
+        dest="shop_async",
+        choices=("immediate", "deferred"),
+        default="immediate",
+        help="'immediate' (default) awaits the background search and narrates INSIDE the "
+        "turn, so the products are in the run. 'deferred' is the prod-shaped later-turn "
+        "narration and usually ends the run before anything is observed.",
+    )
     ap.add_argument(
         "--messy",
         action="store_true",
@@ -1633,6 +1727,8 @@ def main() -> int:
                 args.messy,
                 None,  # decoys: programmatic only, no CLI flag on main
                 args.onboarded,
+                args.shop,
+                args.shop_async,
             )
         )
     except ScenarioError as e:
