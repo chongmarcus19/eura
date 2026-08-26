@@ -131,7 +131,7 @@ export default {
       "expo-font",
       "expo-audio",
       "expo-image",
-      "expo-secure-store",
+      ["expo-secure-store", { faceIDPermission: false }],
       "expo-web-browser",
       "expo-apple-authentication",
       [
