@@ -64,7 +64,7 @@ if (IS_EAS_BUILD && PROFILE_SHIPS_A_BUNDLE) {
 
 export default {
   expo: {
-    name: "Mira",
+    name: "Eura",
     slug: "mira-ios",
     version: "1.0.0",
     orientation: "portrait",
