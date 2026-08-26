@@ -116,6 +116,13 @@ class TestSheKeepsEverythingSheKnows:
             "Suede won't take the rain.",
             "That colour won't work with your skin tone.",
             "A slim cut won't read current.",
+            # ORDINARY USES OF THE SURVIVAL VERBS. `last` is the dangerous one — it is a
+            # durability verb and an everyday adjective, and the horizon requirement is what
+            # separates them.
+            "Last season the cut was slimmer.",
+            "That was the last thing he mentioned.",
+            "Wear the navy last.",
+            "Dickies is fine for casual wear.",
         ],
     )
     def test_the_hardest_line_in_the_detector(self, line):
@@ -154,6 +161,13 @@ class TestShePromisedAFutureSheCannotSee:
             "It won't last as long.",
             "Dickies won't survive a winter on site.",
             "That wouldn't hold up through a season.",
+            # THE THIRD LIVE RUN, verbatim (brand_comparison 5a538f7f). Three more misses of
+            # the same shape, which is what forced the detector to be rebuilt from the shape
+            # instead of patched a fourth time: a SURVIVAL VERB plus either a future tense or
+            # a temporal horizon.
+            "The duck canvas holds up longer.",
+            "The fit stays intact after real use.",
+            "It won't break down at the seams after a few months of real use.",
         ],
     )
     def test_a_survival_claim_fires(self, line):

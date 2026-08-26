@@ -1544,50 +1544,69 @@ def imperative_camera_invite(text: str) -> str | None:
 # calibration and brand positioning. A durability detector that fires on "Slim dates you" is
 # exactly the failure post 15 forbids — which is why the styling/trend/brand/occasion corpus is
 # in this detector's false-positive suite and not only in Goal 3's.
+# THE SHAPE, DECOMPOSED — third rewrite, and the third one is the honest one (2026-08-26).
+#
+# The first two versions enumerated surface forms and were patched twice from live runs: once
+# for "stays intact after a season", once for the contracted negative. The third live run
+# produced three more misses of the same shape — "the duck canvas holds up LONGER", "the fit
+# stays intact AFTER REAL USE", "it WON'T BREAK DOWN at the seams after a few months" — and
+# three patches in a row on one detector means the decomposition is wrong, not the coverage.
+#
+# CD named the shape in one line: brand A survives, brand B does not, over time. So it is
+# built from that: a SURVIVAL VERB, plus either a FUTURE TENSE or a TEMPORAL HORIZON. Nothing
+# fires on a survival verb alone, which is what keeps the fabric claims on the pass side.
+#
+# WHY THE VERB LIST IS THE LOAD-BEARING PART. "will bleed", "will soften", "will fade", "will
+# wrinkle", "won't hold a crease", "won't take the rain" are all material behaviour in a
+# future tense, and none of those verbs is here. Board 14's rule decides membership: could a
+# knowledgeable person verify this by examining the garment, or does it need the future?
+_SURVIVAL_VERB = (
+    r"(?:outlast(?:s|ed|ing)?|outliv(?:e|es|ed|ing)|lasts?|hold(?:s|ing)?\s+up"
+    r"|surviv(?:e|es|ed|ing)|break(?:s|ing)?\s+down|wear(?:s|ing)?\s+out"
+    r"|fall(?:s|ing)?\s+apart|give(?:s|ing)?\s+out|blow(?:s|ing)?\s+out"
+    r"|take\s+a\s+beating|stay(?:s|ing)?\s+intact"
+    r"|hold(?:s|ing)?\s+(?:its\s+|the\s+)?shape|still\s+look)"
+)
+
+#: Future tense, including the contracted negative. `will not last` fired and `won't last` did
+#: not until CD's probe found it, and a comparative durability claim is almost always the
+#: negative half — brand A holds up, brand B won't.
+_FUTURE_TENSE = r"(?:will|won'?t|will\s+not|would\s*n'?t|'ll|\u2019ll|gonna|going\s+to)"
+
+#: A stretch of time she cannot see the end of. "better than twill" and "under real abuse" are
+#: deliberately NOT here: both compare FABRICS, which is examinable, and both appear in
+#: must-pass sentences on CD's own list.
+_HORIZON = (
+    r"(?:longer|forever|a\s+lifetime|over\s+time|through\s+anything"
+    r"|for\s+(?:years|seasons|a\s+decade)"
+    r"|after\s+[^.!?]{0,24}?(?:use|wear|abuse|season|year|winter|summer|month|week)"
+    r"|by\s+(?:winter|summer|spring|fall|autumn|next\s+\w+))"
+)
+
 _DURABILITY_PROMISE_RE = re.compile(
-    # Future tense in front of a SURVIVAL verb. The verb list is the load-bearing narrowing:
-    # "will bleed", "will wrinkle", "will soften", "will fade" are all material behaviour and
-    # none of them is here.
-    # THE CONTRACTED NEGATIVE WAS MISSING, and it is how people actually speak (CD's local
-    # probe, 2026-08-26). `will not last` fired — "will" matches and the optional words absorb
-    # "not" — while `won't last` never matched anything, because "won't" is a single token that
-    # is not "will". So the detector caught the durability promise nobody makes and missed the
-    # one everybody makes:
-    #
-    #   "Dickies is solid but it won't hold up the same way over time."
-    #
-    # A comparative durability claim is USUALLY phrased as the negative half — brand A holds
-    # up, brand B won't — so the contraction was hiding the commonest shape of the defect.
-    r"\b(?:will|won'?t|will\s+not|would\s*n'?t|'ll|’ll|gonna|going\s+to)\s+(?:\w+\s+){0,2}?"
-    r"(?:outlast|outlive|last|hold\s+up|survive|take\s+a\s+beating|still\s+look)\b"
-    # A comparison of LIFESPANS, which needs no future tense to be a prediction.
-    r"|\b(?:outlast|outlive)s?\b"
-    r"|\blasts?\s+(?:\w+\s+){0,2}?(?:longer|forever|a\s+lifetime|years|decades|seasons)\b"
-    r"|\blast\s+you\s+(?:years|forever|a\s+lifetime|decades)\b"
-    # "holds up" IS allowed to describe a material — "duck canvas holds up to abrasion" is
-    # examinable — so only the comparative and absolute frames fire. This is the prompt's own
-    # NOT-exemplar shape.
-    r"|\bhold(?:s|ing)?\s+up\s+(?:in\s+a\s+way|through|against|better\s+than|over\s+|for\s+)"
-    # The promise with the horizon attached but the verb left implicit.
-    r"|\b(?:feel|notice)\s+the\s+difference\s+(?:by|in|after|come)\b"
-    # Cost-per-wear and buy-it-once are durability promises in economic clothing.
-    r"|\bcost\s+per\s+wear\b"
-    r"|\bbuy\s+(?:it\s+)?once,?\s+cry\s+once\b"
-    # A SURVIVAL CLAIM WITH A TIME HORIZON ON IT (added after the first live run).
-    # `brand_comparison` bc4497aa produced three durability sentences and this detector caught
-    # none of them, which is exactly the "suspiciously clean" the round's working rules warn
-    # about — the exit criterion was being met by a blind gate. Two of the three are real:
-    #
-    #   "the fit stays intact after a season of hard use"   <- a horizon she cannot see
-    #   "It'll break in without breaking down."             <- a promise about his jacket
-    #
-    # The third is NOT, and the judgement is worth stating: "the duck canvas holds up better
-    # under real abuse" is a claim about DUCK CANVAS, examinable by anyone holding both
-    # fabrics, and board 14's rule puts it on the pass side. Widening to catch it would take
-    # "duck canvas holds up to abrasion better than twill" with it — a must-pass sentence.
-    r"|\b(?:stays?|holds?|keeps?)\s+(?:its\s+|the\s+)?(?:shape|intact|together|up)\b"
-    r"[^.!?]{0,40}\bafter\s+(?:a\s+)?(?:season|year|winter|summer|decade|month|week)s?\b"
-    r"|\bwithout\s+(?:ever\s+)?(?:breaking|wearing|falling)\s+(?:down|out|apart|through)\b",
+    # (a) FUTURE + SURVIVAL. "It'll outlast yours", "it won't hold up", "will hold up".
+    r"\b"
+    + _FUTURE_TENSE
+    + r"\s+(?:\w+\s+){0,2}?"
+    + _SURVIVAL_VERB
+    + r"\b"
+    # (b) SURVIVAL + HORIZON. Present tense is still a prediction when a horizon is attached:
+    # "holds up longer", "lasts years longer", "stays intact after real use".
+    + r"|\b"
+    + _SURVIVAL_VERB
+    + r"\b[^.!?]{0,30}?\b"
+    + _HORIZON
+    + r"\b"
+    # (c) THE COMPARATIVE FRAME, which is the prompt's own NOT-exemplar: "holds up in a way
+    # Uniqlo's outerwear doesn't". No horizon word in it, and it is a claim about how one
+    # brand's product will fare against another's.
+    + r"|\bhold(?:s|ing)?\s+up\s+(?:in\s+a\s+way|against|better\s+than\s+(?:it|they|the)\b)"
+    # (d) The promise with the horizon attached and the verb left implicit.
+    + r"|\b(?:feel|notice)\s+the\s+difference\s+(?:by|in|after|come)\b"
+    # (e) Durability promises in economic clothing.
+    + r"|\bcost\s+per\s+wear\b"
+    + r"|\bbuy\s+(?:it\s+)?once,?\s+cry\s+once\b"
+    + r"|\bwithout\s+(?:ever\s+)?(?:breaking|wearing|falling)\s+(?:down|out|apart|through)\b",
     re.I,
 )
 
