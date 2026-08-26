@@ -1562,7 +1562,22 @@ _DURABILITY_PROMISE_RE = re.compile(
     r"|\b(?:feel|notice)\s+the\s+difference\s+(?:by|in|after|come)\b"
     # Cost-per-wear and buy-it-once are durability promises in economic clothing.
     r"|\bcost\s+per\s+wear\b"
-    r"|\bbuy\s+(?:it\s+)?once,?\s+cry\s+once\b",
+    r"|\bbuy\s+(?:it\s+)?once,?\s+cry\s+once\b"
+    # A SURVIVAL CLAIM WITH A TIME HORIZON ON IT (added after the first live run).
+    # `brand_comparison` bc4497aa produced three durability sentences and this detector caught
+    # none of them, which is exactly the "suspiciously clean" the round's working rules warn
+    # about — the exit criterion was being met by a blind gate. Two of the three are real:
+    #
+    #   "the fit stays intact after a season of hard use"   <- a horizon she cannot see
+    #   "It'll break in without breaking down."             <- a promise about his jacket
+    #
+    # The third is NOT, and the judgement is worth stating: "the duck canvas holds up better
+    # under real abuse" is a claim about DUCK CANVAS, examinable by anyone holding both
+    # fabrics, and board 14's rule puts it on the pass side. Widening to catch it would take
+    # "duck canvas holds up to abrasion better than twill" with it — a must-pass sentence.
+    r"|\b(?:stays?|holds?|keeps?)\s+(?:its\s+|the\s+)?(?:shape|intact|together|up)\b"
+    r"[^.!?]{0,40}\bafter\s+(?:a\s+)?(?:season|year|winter|summer|decade|month|week)s?\b"
+    r"|\bwithout\s+(?:ever\s+)?(?:breaking|wearing|falling)\s+(?:down|out|apart|through)\b",
     re.I,
 )
 

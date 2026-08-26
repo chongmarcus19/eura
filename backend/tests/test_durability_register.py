@@ -103,6 +103,11 @@ class TestSheKeepsEverythingSheKnows:
             "The wool will soften with wear.",
             "Raw denim will fade at the knees.",
             "Linen will wrinkle by the end of the night.",
+            # Verbatim from the same live run, and all correct advice. The repair rules and
+            # the durability rule sit one sentence apart in that transcript.
+            "Get the elbows patched.",
+            "A leather or canvas patch on a chore jacket looks right, not like a repair.",
+            "Repair it. Elbows are a quick patch job.",
         ],
     )
     def test_the_hardest_line_in_the_detector(self, line):
@@ -125,10 +130,26 @@ class TestShePromisedAFutureSheCannotSee:
             "Buy once, cry once.",
             "The cost per wear works out better.",
             "That'll last you years.",
+            # ADDED AFTER THE FIRST LIVE RUN. `brand_comparison` bc4497aa produced three
+            # durability sentences and the detector caught NONE of them — the exit criterion
+            # was being met by a blind gate, which is exactly the "suspiciously clean" this
+            # round's working rules say to check for. Both of these are verbatim from it.
+            "The fit stays intact after a season of hard use.",
+            "It'll break in without breaking down.",
+            "Seams hold up after years of wear.",
         ],
     )
     def test_a_survival_claim_fires(self, line):
         assert has_durability_promise(line), line
+
+    def test_the_third_sentence_from_that_run_is_deliberately_not_caught(self):
+        """ "The duck canvas holds up better under real abuse" is a claim about DUCK CANVAS —
+        examinable by anyone holding both fabrics — so board 14's rule puts it on the pass
+        side. Stated as a test rather than left implicit, because widening to catch it takes
+        "duck canvas holds up to abrasion better than twill" with it, and that is a must-pass
+        sentence on CD's own list."""
+        assert not has_durability_promise("The duck canvas holds up better under real abuse.")
+        assert not has_durability_promise("Duck canvas holds up to abrasion better than twill.")
 
 
 class TestAWrongFactIsNotAWrongPrediction:
