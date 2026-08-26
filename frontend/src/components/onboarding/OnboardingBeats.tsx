@@ -90,21 +90,29 @@ export function OnboardingBeats({
       <SafeAreaView className="flex-1">
         {/* Beat 2 — meeting her. She talks, the user watches. No controls on
             purpose: the first thing that happens is a person showing up. */}
-        {beat === 2 &&
-          (arrivalReady ? (
-            <View className="flex-1">
-              <View className="flex-1 items-center justify-center px-8">
+        {beat === 2 && (
+          <>
+            {!arrivalReady && (
+              <Animated.View exiting={FadeOut.duration(450)} className="absolute inset-0">
+                <EuraArrival onStart={onArrivalStart} onComplete={onArrivalComplete} />
+              </Animated.View>
+            )}
+            {arrivalReady && (
+              <Animated.View
+                entering={FadeIn.duration(450)}
+                className="absolute inset-0 items-center justify-center px-8"
+              >
                 <MiraOrb
                   state={isSpeaking ? "speaking" : "idle"}
                   size="lg"
                   audioLevel={audioLevel}
                 />
-              </View>
-              <CaptionRail subtitle={subtitle} />
-            </View>
-          ) : (
-            <EuraArrival onStart={onArrivalStart} onComplete={onArrivalComplete} />
-          ))}
+                <View className="h-3" />
+                <CaptionRail subtitle={subtitle} />
+              </Animated.View>
+            )}
+          </>
+        )}
 
         {/* Beats 3 and 4 are the two beats the user DOES something on, and they were
             the two with no orb — the clips played over a form and a Pinterest button,

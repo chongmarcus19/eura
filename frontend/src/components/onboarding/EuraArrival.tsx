@@ -21,6 +21,9 @@ interface Props {
 
 const ARRIVAL_DURATION_MS = 3300;
 const MOTION_DURATION_MS = 2900;
+// The intro groups a 128px orb, 12px gap, and 64px caption rail around
+// vertical center. Its orb center therefore sits 38px above that center.
+const ORB_CENTER_OFFSET_Y = -38;
 
 // Normalized positions of the four authored hits in precision_lock.mp3. The
 // animation runs on a linear clock so these stay locked to the audio rather
@@ -143,23 +146,6 @@ export function EuraArrival({ onStart, onComplete }: Props) {
       { scale: interpolate(progress.value, [0, 0.86, 1], [0.1, 1, 1]) },
     ],
   }));
-  const nodeStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.16, 0.72, 0.9], [0, 1, 1, 0]),
-    transform: [
-      {
-        translateX: interpolate(
-          progress.value,
-          [0, 0.72, 0.9],
-          [-172, 147, 0],
-          Extrapolation.CLAMP,
-        ),
-      },
-      {
-        translateY: interpolate(progress.value, [0, 0.72, 0.9], [-32, 39, 0], Extrapolation.CLAMP),
-      },
-      { scale: interpolate(progress.value, [0, 0.72, 0.9], [0.4, 1.25, 2.2]) },
-    ],
-  }));
   const lockStyle = useAnimatedStyle(() => ({
     opacity: interpolate(
       progress.value,
@@ -206,11 +192,11 @@ export function EuraArrival({ onStart, onComplete }: Props) {
         {
           position: "absolute",
           left: "50%",
-          top: "42%",
+          top: "50%",
           width,
           height,
           marginLeft: -width / 2,
-          marginTop: -height / 2,
+          marginTop: -height / 2 + ORB_CENTER_OFFSET_Y,
           borderRadius: Math.max(width, height) / 2,
           borderWidth: 1,
           borderColor,
@@ -243,30 +229,11 @@ export function EuraArrival({ onStart, onComplete }: Props) {
               {
                 position: "absolute",
                 left: "50%",
-                top: "42%",
-                width: 9,
-                height: 9,
-                marginLeft: -4.5,
-                marginTop: -4.5,
-                borderRadius: 5,
-                backgroundColor: "#F9EDFF",
-                shadowColor: "#E5C1F4",
-                shadowOpacity: 0.95,
-                shadowRadius: 10,
-              },
-              nodeStyle,
-            ]}
-          />
-          <Animated.View
-            style={[
-              {
-                position: "absolute",
-                left: "50%",
-                top: "42%",
+                top: "50%",
                 width: 34,
                 height: 34,
                 marginLeft: -17,
-                marginTop: -17,
+                marginTop: -17 + ORB_CENTER_OFFSET_Y,
                 borderRadius: 17,
                 backgroundColor: "#FFFBEF",
                 shadowColor: "#D39CE5",
@@ -288,9 +255,9 @@ export function EuraArrival({ onStart, onComplete }: Props) {
           {
             position: "absolute",
             left: "50%",
-            top: "42%",
+            top: "50%",
             marginLeft: -64,
-            marginTop: -64,
+            marginTop: -64 + ORB_CENTER_OFFSET_Y,
           },
           orbStyle,
         ]}
