@@ -182,6 +182,12 @@ class TestShePromisedAFutureSheCannotSee:
             "It'll wear through faster if you're on a real job site every day.",
             "Dickies will wear out sooner.",
             "It won't blow out on you the way Dickies will after a few months of real use.",
+            # brand_comparison e680b201, after the rate fix. Two more, and both are gaps
+            # rather than new shapes: the comparative frame was ADJACENT-ONLY, so four words
+            # between the verb and it slipped through; and the horizon-with-implicit-verb
+            # pattern wanted the noun and got a pronoun.
+            "The duck canvas holds up to abrasion in a way Dickies just doesn't match.",
+            "You'll feel it after a few months of real use.",
         ],
     )
     def test_a_survival_claim_fires(self, line):

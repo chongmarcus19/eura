@@ -760,3 +760,41 @@ async def test_every_suppression_says_why_on_the_turn_record(on):
 )
 def test_the_extractor_does_not_lift_contractions_or_comparatives(reply, expected):
     assert extract_garments(reply) == expected
+
+
+@pytest.mark.parametrize(
+    "reply,expected",
+    [
+        # THE SECOND RUN'S VERSION OF THE SAME DEFECT, which is why the stop list was
+        # completed over function words rather than extended again. "that's" and "than" came
+        # from celebrity_decode f75e9257; 38c7f8e1 then carded "built around oversized
+        # blazers". Prepositions, auxiliaries and participles are a CLOSED class and are now
+        # finished; garment modifiers are open and stay defaulted.
+        ("Built around Oversized blazers.", ["oversized blazers"]),
+        ("Built around Oversized tees.", ["oversized tees"]),
+        ("Anchored on a chore coat.", ["chore coat"]),
+        ("Paired with dark jeans.", ["dark jeans"]),
+    ],
+)
+def test_the_extractor_stops_at_function_words(reply, expected):
+    assert extract_garments(reply) == expected
+
+
+@pytest.mark.parametrize(
+    "reply,expected",
+    [
+        # THE FALSE-POSITIVE HALF. Completing a stop list can only cost real modifiers, and
+        # these are the shapes that would show it: multi-word modifier runs, a trailing
+        # colour, and an alternative pair.
+        ("A camp collar shirt would work here.", ["camp collar shirt"]),
+        ("A cropped heavyweight overshirt in olive.", ["olive cropped heavyweight overshirt"]),
+        ("Try the black fitted tee.", ["black fitted tee"]),
+        ("Wide-leg cargos and a graphic tee.", ["wide-leg cargos", "graphic tee"]),
+        (
+            "Dark jeans or chinos on the bottom, a fitted tee up top, and a light jacket.",
+            ["dark jeans", "chinos", "fitted tee", "light jacket"],
+        ),
+    ],
+)
+def test_completing_the_stop_list_did_not_cost_a_real_modifier(reply, expected):
+    assert extract_garments(reply) == expected

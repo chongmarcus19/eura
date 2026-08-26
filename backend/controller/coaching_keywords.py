@@ -1608,9 +1608,16 @@ _DURABILITY_PROMISE_RE = re.compile(
     # (c) THE COMPARATIVE FRAME, which is the prompt's own NOT-exemplar: "holds up in a way
     # Uniqlo's outerwear doesn't". No horizon word in it, and it is a claim about how one
     # brand's product will fare against another's.
-    + r"|\bhold(?:s|ing)?\s+up\s+(?:in\s+a\s+way|against|better\s+than\s+(?:it|they|the)\b)"
+    # The gap is load-bearing: "holds up TO ABRASION in a way Dickies just doesn't match"
+    # (brand_comparison e680b201) put four words between the verb and the frame and slipped an
+    # adjacent-only pattern. `in a way` is still the discriminator — it is what separates a
+    # BRAND comparison from a FABRIC one, so "duck canvas holds up to abrasion better than
+    # twill" stays on the pass side where board 14 put it.
+    + r"|\bhold(?:s|ing)?\s+up\b[^.!?]{0,32}?\b(?:in\s+a\s+way|against\b|better\s+than\s+(?:it|they|the)\b)"
     # (d) The promise with the horizon attached and the verb left implicit.
-    + r"|\b(?:feel|notice)\s+the\s+difference\s+(?:by|in|after|come)\b"
+    # "You'll feel IT after a few months of real use" is the same promise as "you'll feel the
+    # difference by winter" with a pronoun in place of the noun. Same run.
+    + r"|\b(?:feel|notice)\s+(?:it|that|the\s+difference)\s+(?:by|in|after|come|once)\b"
     # (e) Durability promises in economic clothing.
     + r"|\bcost\s+per\s+wear\b"
     + r"|\bbuy\s+(?:it\s+)?once,?\s+cry\s+once\b"
