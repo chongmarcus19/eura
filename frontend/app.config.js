@@ -90,7 +90,7 @@ export default {
         NSSpeechRecognitionUsageDescription:
           "Eura uses speech recognition to understand your styling requests and questions.",
         NSPhotoLibraryUsageDescription:
-          "Eura needs access to your photo library to add clothing items to your closet.",
+          "Eura reads a photo you pick so she can style what you're wearing in it.",
         NSLocationWhenInUseUsageDescription:
           "Eura uses your location to factor in the weather — so she never suggests a linen blazer on a 40-degree day.",
         ITSAppUsesNonExemptEncryption: false,
