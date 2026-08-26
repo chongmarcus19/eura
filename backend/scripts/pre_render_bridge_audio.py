@@ -94,14 +94,14 @@ DIRECTION = (
 )
 
 INTRO_DIRECTION = (
-    DIRECTION + " Take your time with this introduction. Speak at an easy conversational pace, "
-    "with a real pause after your name and another breath of space before the final sentence. "
-    "Clear and unhurried, but still natural — never slow-motion or solemn."
+    "Warm, conversational, and easy. A touch slower than normal speech, with smooth "
+    "sentence-to-sentence flow and subtle pauses. Keep the delivery concise and natural."
 )
 
 SESSION_OPENER_DIRECTION = (
-    DIRECTION + " This begins a real conversation after a visual onboarding flow. Let the first sentence "
-    "land as a warm transition, pause briefly, then ask the question with relaxed curiosity."
+    "Bright, warm, and genuinely excited to get started together. Give the opening statement "
+    "an enthusiastic lift, then ask the question with lively curiosity. Conversational and "
+    "confident, never salesy or overperformed. Deliver the exact written words once."
 )
 
 

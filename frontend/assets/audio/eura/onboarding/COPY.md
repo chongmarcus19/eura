@@ -16,7 +16,7 @@ Beat 5's readback removed the same round), registered in `src/assets/euraAudio.t
 Measured durations below.
 
 A single user now hears Eura across a shorter flow: a 3.3s Precision Lock cue +
-intro 10.5s + reaction 1.7s + Pinterest ask 1.3s + opener 4.3s + a 0.7s entrance
+intro 9.4s + reaction 1.7s + Pinterest ask 1.3s + opener 4.5s + a 0.7s entrance
 cue on the handoff. No readback — Beat 5 was cut rather
 than rewritten.
 
@@ -26,9 +26,10 @@ rather than computing it from clip durations alone, since the criterion also
 counted StyleStep/Pinterest interaction time this doc never measured.
 
 ⚠️ **Beat 2 is over its ~8s budget again, knowingly.** The capability frame costs
-about five and a half seconds and is not compressible by re-rolling. The relaxed
-10.5s take is deliberate: the previous 9.3s delivery felt rushed on-device. It was
-trimmed under that budget at #789 for a real
+about five and a half seconds and is not compressible by re-rolling. The selected
+take uses a transparent 10% tempo reduction: enough to relax its spoken pace
+without asking Octave to manufacture breathy pauses. It was trimmed under that
+budget at #789 for a real
 reason (nothing has happened yet and the user cannot act) and the frame was moved
 back onto it at #799 for a different real reason (she should introduce herself and
 what she does in one breath, not hand out a menu at the moment she should be
@@ -36,16 +37,16 @@ asking). Accepted with the number visible. If it has to come down, the frame get
 shorter — the take pool does not.
 
 ⚠️ **The pick now decides the criterion.** Everything outside these two clips is
-~30s, so intro + opener has to land under ~15s. The shipped pair is 14.8s. Longer
+~30s, so intro + opener has to land under ~15s. The shipped pair is 13.9s. Longer
 takes of both could miss. Re-measure the pair, not each
 clip alone, after any re-record.
 
 | # | File | Beat | Rendered |
 |---|---|---|---|
-| 1 | `intro.mp3` | 2 | 10.5s |
+| 1 | `intro.mp3` | 2 | 9.4s |
 | 1 | `reaction.mp3` | 3 | 1.7s |
 | 1 | `pinterest_ask.mp3` | 4 | 1.3s |
-| 1 | `session_opener.mp3` | 6 | 4.3s |
+| 1 | `session_opener.mp3` | 6 | 4.5s |
 | 1 | `entrance.mp3` | 6 (handoff cue) | 0.7s |
 | 1 | `precision_lock.mp3` | Before Beat 2 | 3.3s |
 
@@ -89,7 +90,7 @@ The first impression. It needs to sound like a person showed up, not like an app
 loaded — and since #799 it is also where she says what she does, in the same breath
 as her name.
 
-**10.5s** (relaxed-direction take). See the Beat 2 budget note above: this is knowingly over
+**9.4s** (clean conversational take, slowed 10% without changing pitch). See the Beat 2 budget note above: this is knowingly over
 the ~8s guideline, and the frame is what costs it.
 
 **The coaching prompt quotes this line verbatim** as one of the two things the user
@@ -170,7 +171,7 @@ before they could answer.
 arrive. Without it, the dedicated first-session stage opened directly on a
 personal question and felt like an interview starting mid-sentence.
 
-**4.3s** (prefaced, relaxed-direction take). The coaching model picks up from the
+**4.5s** (prefaced, enthusiastic-direction take). The coaching model picks up from the
 user's answer: it is told never to re-ask this and never to repeat the capability
 sentence from the intro. **Re-record this line and the prompt block changes in the
 same commit** — it quotes this string verbatim, and a test fails the build if the

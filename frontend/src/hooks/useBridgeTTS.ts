@@ -27,7 +27,7 @@ interface BundledPlaybackOptions {
 }
 
 // Safety net for a dropped/delayed native `didJustFinish` event. The longest
-// bundled clip today is ~10.5s (intro.mp3) — this gives a generous grace window
+// bundled clip today is ~9.4s (intro.mp3) — this gives a generous grace window
 // past any legitimate clip length so a lost event can never hang onboarding
 // indefinitely (observed: a stall of ~26s with no native event ever arriving).
 const PLAYBACK_TIMEOUT_MS = 15000;
