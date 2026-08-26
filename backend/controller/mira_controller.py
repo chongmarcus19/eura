@@ -2985,9 +2985,25 @@ class MiraController(
         # multiple network calls. Read via `LAST_CONTEXT_TIMINGS`.
         _t_ctx = time.monotonic()
         LAST_CONTEXT_TIMINGS.clear()
+        _t_stage = [_t_ctx]
 
         def _mark(stage: str) -> None:
-            LAST_CONTEXT_TIMINGS[stage] = round((time.monotonic() - _t_ctx) * 1000, 1)
+            """Milliseconds THIS STAGE took, plus a running `total`.
+
+            IT USED TO RECORD CUMULATIVE-FROM-START and call that a per-stage number, which
+            is what `diagnostics.context_timings` has always promised in its docstring and
+            never delivered. CD read `enrichment_await 487.4` off a live probe as a stalled
+            background task; it was 487ms of EVERYTHING BEFORE IT plus the await, on a turn
+            that took 5.8s. The name said one thing, the value meant another, and the only
+            way to get the stage's own cost was to subtract its neighbour by hand.
+
+            `total` carries the cumulative figure the old values were, so nothing that wanted
+            the wall-clock has to reconstruct it.
+            """
+            now = time.monotonic()
+            LAST_CONTEXT_TIMINGS[stage] = round((now - _t_stage[0]) * 1000, 1)
+            LAST_CONTEXT_TIMINGS["total"] = round((now - _t_ctx) * 1000, 1)
+            _t_stage[0] = now
 
         await self._ensure_tier1_loaded()
         _mark("tier1_await")
