@@ -28,6 +28,7 @@ interface OnboardingBeatsProps {
   subtitle: string | null;
   gender: string | null;
   chips: string[];
+  laneConfirmed: boolean;
   onSelectGender: (id: string) => void;
   onToggleChip: (id: string) => void;
   onConfirmLane: () => void;
@@ -76,6 +77,7 @@ export function OnboardingBeats({
   subtitle,
   gender,
   chips,
+  laneConfirmed,
   onSelectGender,
   onToggleChip,
   onConfirmLane,
@@ -125,7 +127,7 @@ export function OnboardingBeats({
             here in the shell rather than inside StyleStep / PinterestStep: both own
             their own scrolling layout, and neither should have to know it is being
             hosted by the beats. Small size — she is presiding, not performing. */}
-        {(beat === 3 || beat === 4) && (
+        {((beat === 3 && !laneConfirmed) || beat === 4) && (
           <>
             <View className="items-center pt-2 pb-1">
               <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="sm" audioLevel={audioLevel} />
@@ -134,7 +136,7 @@ export function OnboardingBeats({
           </>
         )}
 
-        {beat === 3 && (
+        {beat === 3 && !laneConfirmed && (
           <StyleStep
             gender={gender}
             chips={chips}
@@ -142,6 +144,19 @@ export function OnboardingBeats({
             onToggleChip={onToggleChip}
             onConfirm={onConfirmLane}
           />
+        )}
+
+        {/* The form leaves on tap, before audio or persistence can introduce a
+            silent pause. Eura owns the short reaction beat on a clean stage. */}
+        {beat === 3 && laneConfirmed && (
+          <Animated.View
+            entering={FadeIn.duration(220)}
+            className="absolute inset-0 items-center justify-center px-8"
+          >
+            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
+            <View className="h-3" />
+            <CaptionRail subtitle={subtitle} />
+          </Animated.View>
         )}
 
         {/* Both paths land on Beat 5. Skipping costs no data — the flow past

@@ -9,9 +9,9 @@ export interface SidebarContextType {
   martGap: { label: string; examples: string } | null;
   setMartGap: (gap: { label: string; examples: string } | null) => void;
   /**
-   * True while onboarding beats are running (LiveScreen's areBeatsActive).
-   * Consumed by the tab bar (board first-session-coaching #1 issue 4) so the
-   * user can't navigate away mid-onboarding — beats own the whole screen.
+   * True while the onboarding beats or dedicated first session are running.
+   * Consumed by the tab bar so the user can't navigate away while that
+   * full-screen experience owns the conversation.
    */
   beatsActive: boolean;
   setBeatsActive: (active: boolean) => void;

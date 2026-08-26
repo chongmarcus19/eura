@@ -50,9 +50,10 @@ clip alone, after any re-record.
 
 Beat 5 (readback) removed — no file, no row.
 
-`precision_lock.mp3` is the original, in-house A-major sound design selected
-with the Precision Lock arrival: A4 → C#5 → E5, followed by an E2/E4 lock.
-It contains no samples or third-party audio. Reproduce it with
+`precision_lock.mp3` is the in-house **Warm Bloom** sound design selected for
+the Precision Lock arrival: one continuous A-major expansion with an A5 reveal
+at exactly 2.05s, aligned to the animation's lock frame. It contains no samples
+or third-party audio. Reproduce it with
 `frontend/scripts/generate-precision-lock-audio.js` and the ffmpeg command in
 that file.
 

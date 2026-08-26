@@ -19,7 +19,7 @@ import { AppText as Text } from "../ui/AppText";
  * .clothing_gender. New ids would break knowledge routing.
  */
 
-import React, { useState } from "react";
+import React from "react";
 import { View, TouchableOpacity, ScrollView } from "react-native";
 import Animated, { FadeIn, FadeInUp } from "react-native-reanimated";
 import { useTheme } from "../../theme/ThemeContext";
@@ -94,11 +94,10 @@ export function StyleStep({
   onConfirm,
 }: StyleStepProps) {
   const { colors } = useTheme();
-  const [isConfirming, setIsConfirming] = useState(false);
 
   // Gender is the only requirement — it routes menswear/womenswear knowledge
   // from session 1. Chips are optional by design.
-  const canContinue = !!gender && !isConfirming;
+  const canContinue = !!gender;
 
   return (
     <View className="flex-1">
@@ -124,7 +123,6 @@ export function StyleStep({
                 <TouchableOpacity
                   key={option.id}
                   onPress={() => onSelectGender(option.id)}
-                  disabled={isConfirming}
                   className="rounded-xl px-4 py-3.5"
                   style={{
                     backgroundColor: isSelected ? colors.primary + "18" : colors.secondary,
@@ -133,7 +131,7 @@ export function StyleStep({
                   }}
                   activeOpacity={0.7}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: isSelected, disabled: isConfirming }}
+                  accessibilityState={{ selected: isSelected }}
                 >
                   <Text
                     className="text-base font-medium"
@@ -165,7 +163,7 @@ export function StyleStep({
               {AESTHETICS.map((option) => {
                 const isSelected = chips.includes(option.id);
                 const atLimit = !isSelected && chips.length >= 3;
-                const isDisabled = isConfirming || atLimit;
+                const isDisabled = atLimit;
                 return (
                   <TouchableOpacity
                     key={option.id}
@@ -199,12 +197,9 @@ export function StyleStep({
       <View className="px-6 pb-4 pt-3" style={{ borderTopWidth: 1, borderTopColor: colors.border }}>
         <TouchableOpacity
           onPress={() => {
-            if (canContinue) {
-              setIsConfirming(true);
-              onConfirm();
-            }
+            if (canContinue) onConfirm();
           }}
-          disabled={!gender || isConfirming}
+          disabled={!gender}
           className="w-full rounded-full h-12 items-center justify-center"
           style={{
             backgroundColor: gender ? colors.primary : colors.secondary,
@@ -217,7 +212,7 @@ export function StyleStep({
             className="font-semibold text-base"
             style={{ color: gender ? colors.primaryForeground : colors.mutedForeground }}
           >
-            {isConfirming ? "Locked in" : "Continue"}
+            Continue
           </Text>
         </TouchableOpacity>
       </View>

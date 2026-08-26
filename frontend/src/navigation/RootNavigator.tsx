@@ -182,9 +182,9 @@ function IconTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) 
   const insets = useSafeAreaInsets();
   const { beatsActive } = useSidebar();
 
-  // Onboarding beats own the whole screen — no navigating away mid-flow.
-  // OnboardingBeats already covers the screen full-bleed, so hiding rather
-  // than disabling costs nothing visually and removes the tap target outright.
+  // Onboarding and the dedicated first conversation own the whole screen.
+  // Their overlays already render full-bleed, so hiding the tab bar removes
+  // navigation targets that would otherwise sit outside those overlays.
   if (beatsActive) return null;
 
   return (

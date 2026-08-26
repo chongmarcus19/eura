@@ -25,9 +25,9 @@ const MOTION_DURATION_MS = 2900;
 // vertical center. Its orb center therefore sits 38px above that center.
 const ORB_CENTER_OFFSET_Y = -38;
 
-// Normalized positions of the four authored hits in precision_lock.mp3. The
-// animation runs on a linear clock so these stay locked to the audio rather
-// than being pulled early by an easing curve.
+// Authored visual milestones. Warm Bloom is continuous rather than scoring
+// every orbit; its A5 reveal starts at the lock milestone (2.05s). The animation
+// runs on a linear clock so that note cannot be pulled early by an easing curve.
 const AUDIO_HIT = {
   orbitA: 350 / MOTION_DURATION_MS,
   orbitB: 800 / MOTION_DURATION_MS,
@@ -39,7 +39,7 @@ const AUDIO_HIT = {
  * Precision Lock — Eura's one-time first-contact ceremony.
  *
  * Three differently angled orbital planes resolve into one center point, flash,
- * and reveal the production orb. The A-major cue is started by
+ * and reveal the production orb. The A-major Warm Bloom cue is started by
  * useOnboardingBeats on the same mount and finishes just before this component
  * hands playback to the spoken intro.
  */

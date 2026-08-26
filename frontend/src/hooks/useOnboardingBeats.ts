@@ -62,6 +62,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   const isDone = !active || completed;
   const [gender, setGender] = useState<string | null>(null);
   const [chips, setChips] = useState<string[]>([]);
+  const [laneConfirmed, setLaneConfirmed] = useState(false);
   const [arrivalReady, setArrivalReady] = useState(false);
   const [subtitle, setSubtitle] = useState<string | null>(null);
 
@@ -118,8 +119,6 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     void playOrDwell(EURA_AUDIO.onboarding.entrance());
     // The mic has been suppressed since Beat 5; Beat 6 is where she starts listening.
     setMicPaused(false);
-    setBeat(6);
-    setCompleted(true);
     try {
       // GREETING_SEEN rides along because sitting through the beats IS meeting her.
       // Without it, LiveScreen's first-run welcome card ("Hi, I'm Eura / Tap the orb
@@ -127,12 +126,19 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
       // top of the question she just asked.
       await AsyncStorage.multiSet([
         [BEATS_COMPLETED_KEY, "true"],
+        [ONBOARDING_KEYS.FIRST_SESSION_PENDING, "true"],
         [ONBOARDING_KEYS.GREETING_SEEN, "true"],
       ]);
       await AsyncStorage.removeItem(ONBOARDING_KEYS.BEATS_PENDING);
     } catch (err) {
       // A lost flag means the beats replay once on next launch — annoying, not broken.
       console.warn("[onboarding] could not persist beats-completed flag", err);
+    } finally {
+      // Do not reveal the live stage until its pending marker has settled. An
+      // immediate hang-up could otherwise remove the marker just before this
+      // function raced in and recreated it.
+      setBeat(6);
+      setCompleted(true);
     }
   }, [setMicPaused, playOrDwell]);
 
@@ -251,6 +257,10 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   const confirmLane = useCallback(() => {
     if (laneConfirmedRef.current) return;
     laneConfirmedRef.current = true;
+    // Replace the completed form immediately. The spoken reaction may take a
+    // beat to start (or be inaudible on a muted phone); the visual transition is
+    // the acknowledgement, so that time never reads as network latency.
+    setLaneConfirmed(true);
 
     const pickedGender = gender;
     const pickedChips = [...chips];
@@ -297,6 +307,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     subtitle,
     gender,
     chips,
+    laneConfirmed,
     selectGender,
     toggleChip,
     confirmLane,
