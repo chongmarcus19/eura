@@ -129,7 +129,7 @@ export default {
     plugins: [
       "expo-camera",
       "expo-font",
-      "expo-audio",
+      ["expo-audio", { enableBackgroundPlayback: false }],
       "expo-image",
       ["expo-secure-store", { faceIDPermission: false }],
       "expo-web-browser",
