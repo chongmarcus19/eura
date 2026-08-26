@@ -44,14 +44,15 @@ function CaptionRail({ subtitle }: { subtitle: string | null }) {
       pointerEvents="none"
       accessibilityLiveRegion="polite"
       accessibilityRole="text"
-      className="relative h-16 justify-center items-center"
+      className="relative h-16 w-full justify-center items-center"
     >
       {subtitle && (
         <Animated.View
           key={subtitle}
           entering={FadeIn.duration(150)}
           exiting={FadeOut.duration(150)}
-          className="absolute inset-x-6 items-center"
+          className="absolute items-center"
+          style={{ left: 24, right: 24 }}
         >
           <View
             className="rounded-xl px-4 py-2"
