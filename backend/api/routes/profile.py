@@ -19,10 +19,29 @@ from pydantic import BaseModel
 from api.auth import get_current_user, rate_limiter
 from api.models import UserModel
 from api.schemas import ApiResponse
+from services.weather import city_index
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/profile", tags=["Styling Profile"])
+
+
+class UpdateWeatherLocationRequest(BaseModel):
+    """The location Eura should use for weather.
+
+    `location` is what gets sent to Tomorrow.io — coordinates when the value came
+    from the city picker, which is the only way the app writes it now. Plain
+    strings are still accepted: rows written before the picker hold a typed city
+    name, and Tomorrow.io resolves those too.
+
+    Empty or null clears the setting.
+    """
+
+    location: str | None = None
+    # Human-readable name for `location`, supplied by the picker alongside the
+    # coordinates it resolved. Optional so a plain string still works.
+    label: str | None = None
+
 
 # Initialize model
 user_model = UserModel()
@@ -127,3 +146,125 @@ async def update_color_palette(
     except Exception as e:
         logger.error(f"Error updating color palette: {e}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update color palette")
+
+
+# --- weather location -------------------------------------------------------
+#
+# Replaces GPS. expo-location was removed in audit F2 (two boilerplate "Always"
+# purpose strings for a permission the app never requested), and the coordinate
+# cache it was meant to fill never had a writer — so this is the first time Eura
+# can actually resolve weather.
+#
+# The stored value is read by controller/ambient_context.py on every ambient
+# resolve, which is what makes it reach BOTH transports (the voice CLM and the
+# text conversation route) without either of them having to pass it.
+
+
+@router.get("/weather-location", response_model=ApiResponse)
+async def get_weather_location(current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
+    """Return the user's stored location and its display label, or nulls if unset."""
+    try:
+        stored = user_model.get_weather_location_display(current_user["user_id"]) or {}
+        return {
+            "success": True,
+            "data": {"location": stored.get("location"), "label": stored.get("label")},
+            "error": None,
+        }
+    except Exception as e:
+        logger.error(f"Error getting weather location: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to retrieve weather location"
+        )
+
+
+@router.put("/weather-location", response_model=ApiResponse)
+async def update_weather_location(
+    request: UpdateWeatherLocationRequest, current_user: dict = Depends(get_current_user)
+) -> dict[str, Any]:
+    """Set or clear the user's weather location.
+
+    Persists until they edit it — there is no expiry here, unlike the 30-day
+    staleness the old GPS cache carried. A typed city does not go stale.
+    """
+    user_id = current_user["user_id"]
+
+    is_limited, _remaining, reset_time = rate_limiter.is_rate_limited(
+        f"profile_update:{user_id}", limit=30, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many profile update requests",
+            headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset_time)},
+        )
+
+    # Length is capped rather than validated: no city or postal code is 120
+    # characters, and the cap is about not storing an essay, not about deciding
+    # whether the place exists.
+    location = (request.location or "").strip()
+    if len(location) > 120:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Location is too long",
+            headers={"X-Error-Code": "WEATHER_LOCATION_TOO_LONG"},
+        )
+
+    # A label without a location would name a place we cannot resolve. The model
+    # guards this too; nulling it here keeps the call site honest rather than
+    # relying on a correction one layer down.
+    label = ((request.label or "").strip() or None) if location else None
+
+    try:
+        updated = user_model.set_weather_location(user_id, location or None, label)
+        if not updated:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+        logger.info(f"Weather location {'set' if location else 'cleared'} for user {user_id}")
+        return {
+            "success": True,
+            # Echo the label the row will actually display, so the client does not
+            # have to guess what happens when one is absent.
+            "data": {"location": location or None, "label": (label or location) if location else None},
+            "error": None,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating weather location: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update weather location"
+        )
+
+
+@router.get("/weather-location/search", response_model=ApiResponse)
+async def search_weather_locations(q: str = "", current_user: dict = Depends(get_current_user)) -> dict[str, Any]:
+    """Cities matching `q`, best first, for the settings picker.
+
+    Exists so the user PICKS a place rather than typing one. Typing carries
+    ambiguity we cannot resolve later — about thirty US towns are called
+    Springfield — so each result carries the coordinates to store, and the name
+    is only ever a label.
+
+    Authenticated to match the rest of this router; the data is public, but an
+    open endpoint is a free CPU sink.
+    """
+    user_id = current_user["user_id"]
+
+    is_limited, _remaining, reset_time = rate_limiter.is_rate_limited(
+        f"city_search:{user_id}", limit=120, window_seconds=60
+    )
+    if is_limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many searches",
+            headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset_time)},
+        )
+
+    try:
+        results = city_index.search(q)
+        return {"success": True, "data": {"results": results}, "error": None}
+    except Exception as e:
+        logger.error(f"City search failed for {q!r}: {e}")
+        # An empty list is a better failure than a 500 here: the sheet shows "no
+        # matches" and the user can try another spelling.
+        return {"success": True, "data": {"results": []}, "error": None}

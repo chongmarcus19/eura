@@ -30,3 +30,57 @@ export const getStyleSummary = async (): Promise<StyleSummary> => {
 export const getUserStats = async (): Promise<UserStats> => {
   return await http.get<UserStats>("/user/stats");
 };
+
+// --- weather location -------------------------------------------------------
+//
+// The city Eura uses to resolve weather. Replaces GPS: expo-location was removed
+// in audit F2 because it injected two boilerplate "Always" purpose strings for a
+// permission the app never actually requested. A chosen city needs no permission
+// prompt and never goes stale.
+//
+// The user PICKS from a searchable list rather than typing, so what is stored is
+// the chosen city's coordinates — a typed name stays ambiguous forever, and
+// roughly thirty US towns are called Springfield. Postal codes are not supported:
+// the city index carries no postal data.
+
+export interface WeatherLocation {
+  /** What gets sent to the weather API — coordinates from the picker. */
+  location: string | null;
+  /** What the user sees, e.g. "Brooklyn, New York, United States". */
+  label: string | null;
+}
+
+export interface CitySearchResult {
+  label: string;
+  /** "lat,lon" — stored verbatim, so the choice can never be re-interpreted. */
+  query: string;
+  country_code: string;
+}
+
+/** The user's stored location. Both fields are null when they have not set one. */
+export async function getWeatherLocation(): Promise<WeatherLocation> {
+  return http.get<WeatherLocation>("/profile/weather-location");
+}
+
+/**
+ * Cities matching `q`, best first. The user picks one rather than typing a place
+ * name, because a typed name stays ambiguous forever — roughly thirty US towns
+ * are called Springfield — while a picked one resolves to coordinates once.
+ */
+export async function searchWeatherLocations(q: string): Promise<CitySearchResult[]> {
+  const result = await http.get<{ results: CitySearchResult[] }>(
+    "/profile/weather-location/search",
+    { q },
+  );
+  return result?.results ?? [];
+}
+
+/**
+ * Store a picked city, or clear it by passing nulls. Persists until edited.
+ */
+export async function updateWeatherLocation(
+  location: string | null,
+  label?: string | null,
+): Promise<WeatherLocation> {
+  return http.put<WeatherLocation>("/profile/weather-location", { location, label });
+}

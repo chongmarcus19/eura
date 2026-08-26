@@ -292,6 +292,61 @@ class UserModel:
                 return self._row_to_user_dict(row)
             return None
 
+    def get_weather_location(self, user_id: str) -> str | None:
+        """What to send Tomorrow.io: coordinates from the picker, or a city typed
+        before it existed. None if unset.
+
+        Read on every ambient-context resolve, so it stays a single indexed-PK
+        lookup rather than anything cleverer.
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT weather_location FROM users WHERE user_id = %s", (user_id,))
+            row = cursor.fetchone()
+            return row["weather_location"] if row else None
+
+    def get_weather_location_display(self, user_id: str) -> dict | None:
+        """Both halves, for the settings row: the stored query and its label.
+
+        Falls back to showing the raw query when there is no label — rows written
+        before the picker hold a typed city name, which is perfectly displayable.
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT weather_location, weather_location_label FROM users WHERE user_id = %s",
+                (user_id,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            return {
+                "location": row["weather_location"],
+                "label": row["weather_location_label"] or row["weather_location"],
+            }
+
+    def set_weather_location(self, user_id: str, location: str | None, label: str | None = None) -> bool:
+        """Store (or clear) the user's weather location. Returns False if no such user.
+
+        None clears BOTH columns — that is how "remove" works, and it puts Eura
+        back to season-only coaching rather than leaving stale weather behind. A
+        label without a location would be a row that displays a place we cannot
+        resolve, so the two always move together.
+        """
+        cleaned = location.strip() if isinstance(location, str) else None
+        cleaned_label = label.strip() if isinstance(label, str) else None
+        if not cleaned:
+            cleaned, cleaned_label = None, None
+
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE users SET weather_location = %s, weather_location_label = %s, "
+                "updated_at = CURRENT_TIMESTAMP WHERE user_id = %s",
+                (cleaned, cleaned_label, user_id),
+            )
+            return cursor.rowcount > 0
+
     def set_apple_refresh_token(self, user_id: str, refresh_token: str) -> None:
         """Store the Apple refresh token so deletion can revoke it (audit F5)."""
         with self.db.get_connection() as conn:

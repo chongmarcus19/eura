@@ -10,6 +10,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { FeatureFlags } from "../config/featureFlags";
 import { ConstellationBackdrop } from "../components/ui/ConstellationBackdrop";
 import { PinterestConnectionRow } from "../components/profile/PinterestConnectionRow";
+import { WeatherLocationRow } from "../components/profile/WeatherLocationRow";
 
 export function ProfileScreen() {
   const { toggleTheme, colorScheme, colors } = useTheme();
@@ -151,6 +152,7 @@ export function ProfileScreen() {
               </Text>
               <View className="gap-2">
                 <PinterestConnectionRow />
+                <WeatherLocationRow />
                 <View
                   style={{ backgroundColor: colors.secondary }}
                   className="flex-row items-center justify-between p-4 rounded-xl"

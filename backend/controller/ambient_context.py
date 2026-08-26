@@ -29,6 +29,14 @@ logger = logging.getLogger(__name__)
 AMBIENT_REFRESH_SEC = 30 * 60
 AMBIENT_RESOLVED_KEY = "_ambient_resolved_monotonic"
 
+# The location the LAST resolve actually used. The 30-minute window above is about
+# not paying a Tomorrow.io call every turn — weather drifts slowly, so re-resolving
+# per turn would be waste. A LOCATION CHANGE is different: the cached weather is not
+# stale, it is WRONG, and waiting up to half an hour for the user's own edit to take
+# effect is indistinguishable from the setting being broken. So the gate compares
+# this and re-resolves immediately when it moves, independently of the timer.
+AMBIENT_LOCATION_KEY = "_ambient_resolved_location"
+
 # How long a turn will wait for ambient context before proceeding without it.
 #
 # LIVES HERE, not on either door. The weather call underneath carries its own 10s httpx
@@ -57,6 +65,42 @@ def parse_location(query_params) -> str | None:
         return None
 
 
+def _resolve_location(user_id: str, location: str | None) -> str | None:
+    """Decide what to hand get_weather: the transport's location, else the city or
+    zip the user set in settings.
+
+    WHY THIS LIVES HERE and not in either route. refresh_ambient_if_stale is called
+    from two places — api/routes/conversation.py for text and api/routes/hume.py for
+    voice — and resolving in this one function means the stored setting reaches both
+    without either transport knowing about it. hume.py is the production CLM endpoint
+    and is deliberately not touched.
+
+    The transport's own value still wins when present, so a future GPS or
+    per-request override slots in ahead of the setting rather than fighting it. In
+    practice nothing supplies one today: expo-location was removed in audit F2, and
+    the coordinate cache the phone reads from never had a writer, so &lat=&lon= has
+    never been appended in the field. This lookup is what gives Eura weather at all.
+
+    Tomorrow.io accepts a city name or a postal code directly as its location query
+    (services/research/research_service.py:118), so a stored "Brooklyn" or "11201"
+    needs no geocoding and no format change downstream.
+
+    Never raises: a DB hiccup here must not cost the turn its ambient context.
+    """
+    if location:
+        return location
+
+    try:
+        from api.models import UserModel
+
+        stored = UserModel().get_weather_location(user_id)
+    except Exception as e:
+        logger.warning(f"[{user_id}] weather-location lookup failed (non-fatal): {e}")
+        return None
+
+    return stored or None
+
+
 async def load_ambient_context(controller, user_id: str, location: str | None) -> None:
     """Fire proactive ambient context and write it into controller.state.context.
 
@@ -66,13 +110,15 @@ async def load_ambient_context(controller, user_id: str, location: str | None) -
 
     - load_proactive_context returns raw tool dicts under "weather" / "current_season";
       the readers expect short STRINGS, so we flatten here ("52°F, light rain").
-    - location is a "lat,lon" string (or None). With None, get_weather no-ops and only
-      calendar_season fires.
+    - location is whatever the transport supplied — historically a "lat,lon" string
+      from the CLM query params, in practice always None (see _resolve_location).
+      With nothing resolvable, get_weather no-ops and only calendar_season fires.
     """
     try:
         from services.agent import load_proactive_context
 
-        ambient = await load_proactive_context(user_id, location=location)
+        resolved_location = _resolve_location(user_id, location)
+        ambient = await load_proactive_context(user_id, location=resolved_location)
 
         season_block = ambient.get("current_season") or {}
         season = season_block.get("season") if isinstance(season_block, dict) else None
@@ -90,6 +136,10 @@ async def load_ambient_context(controller, user_id: str, location: str | None) -
             elif temp is not None:
                 controller.state.context["weather"] = f"{round(temp)}°F"
 
+        # Both stamps written LAST, after the weather/season writes — see
+        # refresh_ambient_if_stale_budgeted on why a cancelled refresh must not
+        # look fresh.
+        controller.state.context[AMBIENT_LOCATION_KEY] = resolved_location
         controller.state.context[AMBIENT_RESOLVED_KEY] = time.monotonic()
         logger.info(
             f"[{user_id}] proactive ambient context loaded: "
@@ -106,11 +156,27 @@ async def refresh_ambient_if_stale(controller, user_id: str, location: str | Non
     Called on every live turn (voice + text). New controller -> no timestamp ->
     resolves. Reused controller within the window -> skips (cheap no-op). Reused past
     the window -> re-resolves (weather drifts over a long session).
+
+    ALSO re-resolves the moment the user's location changes, whatever the timer says.
+    The alternative — invalidating from the settings route — would have to reach into
+    two separate controller registries (conversation.py's TTLCache and hume.py's dict),
+    coupling a settings write to both transports and to a protected file, and it would
+    still miss under more than one worker process. Comparing here is correct under any
+    topology.
     """
+    resolved = _resolve_location(user_id, location)
+
     last = controller.state.context.get(AMBIENT_RESOLVED_KEY)
-    if last is not None and (time.monotonic() - last) <= AMBIENT_REFRESH_SEC:
+    within_window = last is not None and (time.monotonic() - last) <= AMBIENT_REFRESH_SEC
+
+    # A changed location beats the timer. Resolving it costs one indexed lookup on
+    # users, which is nothing beside the LLM call this turn is already making, and it
+    # is what makes "save a new city" take effect on the very next thing Eura says
+    # rather than up to thirty minutes later.
+    if within_window and resolved == controller.state.context.get(AMBIENT_LOCATION_KEY):
         return
-    await load_ambient_context(controller, user_id, location)
+
+    await load_ambient_context(controller, user_id, resolved)
 
 
 async def refresh_ambient_if_stale_budgeted(
