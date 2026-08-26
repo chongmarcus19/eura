@@ -14,6 +14,7 @@ only question is where the string comes from, which is what these tests pin.
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -387,3 +388,42 @@ def test_clearing_drops_the_label_too(client):
 
     assert r.json()["data"] == {"location": None, "label": None}
     users.set_weather_location.assert_called_once_with("u-1", None, None)
+
+
+CREDIT_TEXT = "City data © GeoNames, CC BY 4.0"
+
+
+def test_the_geonames_attribution_is_present_in_the_app():
+    """CC BY 4.0 makes attribution a CONDITION of using the city data, so this is
+    a licence check, not a style check. If the credit is deleted while the index
+    is still shipped, we are in breach — fail loudly rather than quietly."""
+    row = Path(__file__).parent.parent.parent / "frontend" / "src" / "components" / "profile" / "WeatherLocationRow.tsx"
+    if not row.exists():  # backend-only checkout
+        pytest.skip("frontend not present in this checkout")
+
+    source = row.read_text(encoding="utf-8")
+
+    # Strip comments first. An earlier version of this test passed on the
+    # explanatory comment ABOVE the credit while the rendered string had been
+    # deleted — which is precisely the state it exists to catch. Only text the
+    # user can actually see counts as attribution.
+    without_block_comments = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+    visible = re.sub(r"^\s*//.*$", "", without_block_comments, flags=re.M)
+
+    assert CREDIT_TEXT in visible, (
+        f"the rendered GeoNames credit ({CREDIT_TEXT!r}) is missing from the picker — "
+        "CC BY 4.0 makes it a condition of shipping the city index"
+    )
+
+
+def test_the_data_file_carries_its_own_provenance():
+    """Second copy of the attribution, so it survives the file being moved or
+    copied out of the repo."""
+    import gzip
+    import json
+
+    with gzip.open(city_index.DATA_PATH, "rt", encoding="utf-8") as fh:
+        payload = json.load(fh)
+
+    assert "GeoNames" in payload["_source"]
+    assert "CC BY 4.0" in payload["_license"]

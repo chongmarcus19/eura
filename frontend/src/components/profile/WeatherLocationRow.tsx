@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Linking,
   Modal,
   TextInput,
   TouchableOpacity,
@@ -257,8 +258,8 @@ export function WeatherLocationRow() {
             )}
           />
 
-          {label && (
-            <View className="px-5 pb-6">
+          <View className="px-5 pb-6 gap-4">
+            {label && (
               <TouchableOpacity
                 onPress={clear}
                 disabled={isSaving}
@@ -269,8 +270,25 @@ export function WeatherLocationRow() {
                   Remove location
                 </Text>
               </TouchableOpacity>
-            </View>
-          )}
+            )}
+
+            {/*
+              REQUIRED, not decorative. The city list is derived from GeoNames,
+              which is licensed CC BY 4.0 — attribution is a condition of using
+              the data, so this line is the difference between using it and
+              breaching the licence. Do not remove it without removing the data.
+            */}
+            <TouchableOpacity
+              onPress={() => Linking.openURL("https://creativecommons.org/licenses/by/4.0/")}
+              accessibilityRole="link"
+              accessibilityLabel="City data from GeoNames, licensed CC BY 4.0"
+              accessibilityHint="Opens the licence in your browser"
+            >
+              <Text style={{ color: colors.mutedForeground }} className="text-xs">
+                City data © GeoNames, CC BY 4.0
+              </Text>
+            </TouchableOpacity>
+          </View>
         </SafeAreaView>
       </Modal>
     </>

@@ -12,10 +12,10 @@ Where it is satisfied:
 
 - this file, alongside the data;
 - the `_source` and `_license` keys inside `cities.json.gz` itself;
-- **the app** — the location picker must carry a visible "City data ©
-  GeoNames, CC BY 4.0" credit. Not yet placed; it needs a home in the settings
-  sheet or an about screen, and that is a design decision rather than a
-  mechanical one.
+- **the app** — `frontend/src/components/profile/WeatherLocationRow.tsx` renders
+  "City data © GeoNames, CC BY 4.0" in the picker sheet, linking to the licence.
+  That line is a condition of using the data, not decoration. Removing it while
+  keeping the city index is a licence breach.
 
 Regenerate with `python scripts/build_city_index.py <geonames-dir>` after
 downloading `cities15000.zip`, `admin1CodesASCII.txt` and `countryInfo.txt` from
