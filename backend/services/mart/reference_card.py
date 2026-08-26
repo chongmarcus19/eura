@@ -60,6 +60,7 @@ estimate. One line, `[REFCARD] outcome=...`, on every call including the ones th
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import re
 from typing import Any
@@ -91,6 +92,11 @@ REFERENCE_CARD_FIELDS: tuple[str, ...] = (
 # what SessionState.add_to_history keeps, so 3 is a real window rather than the whole session:
 # a garment the user named six turns ago is fair to re-introduce as a recommendation.
 NOVELTY_WINDOW_TURNS = 3
+
+# How many prior CARDING turns' pictures suppress a repeat. Three, matching the novelty window
+# above and for the same reason: a picture she showed six turns ago is fair to show again, and a
+# session-long memory would empty a thin index on any conversation that circles back.
+CARD_MEMORY_TURNS = 3
 
 # Eura's replies come back with TYPOGRAPHIC apostrophes (U+2019), not ASCII ones — every
 # pattern below that spans a contraction has to see both or it silently never fires. Found in
@@ -269,6 +275,12 @@ class Outcome:
     INTERROGATIVE = "interrogative"
     RECAP = "recap"
     NOT_NOVEL = "not_novel"
+    # The three added on 2026-08-26. Every one of them is a card that would have illustrated the
+    # OPPOSITE of the sentence beside it, which is the failure this whole round is about.
+    NEGATED = "negated"
+    ALREADY_OWNED = "already_owned"
+    DESCRIBES_ANOTHER = "describes_another"
+    REPEATED = "repeated"
     INDEX_MISS = "index_miss"
     NO_IMAGE = "no_image"
     CARDED = "carded"
@@ -361,6 +373,89 @@ _SWAP_RE = re.compile(
     r"\b(?:swap|switch|trade|change|sub|substitute|replace)\b[^.!?]*?\b(?:for|to|with|out for)\b",
     re.IGNORECASE,
 )
+
+# ---------------------------------------------------------------------------
+# NEGATION AND ATTRIBUTED OWNERSHIP (2026-08-26). Both are the same defect in opposite
+# directions: a garment she NAMED is not necessarily a garment she RECOMMENDED, and a card is
+# only honest for the second kind.
+#
+# Measured against the live extractor before the fix:
+#
+#   "Lose the blazer. The shirt is doing the work."            -> ['blazer', 'shirt']
+#   "Skip the watch."                                          -> ['watch']
+#   "No blazer. A chore coat instead."                         -> ['no blazer', 'chore coat']
+#   "You've got the white oxford, the navy polo, brown loafers."-> all three
+#
+# The last one is not hypothetical: it is turn 4 of the directness re-baseline run
+# coach-directness-warm-e1608fe5, where she answered "do i need to buy anything" with
+# "Nothing." and the strip showed three cards for pieces she had just said he already owns.
+# Under illustration-only that stops being an upsell, but it is still the WRONG PICTURE — the
+# card illustrates the opposite of the sentence. "Lose the blazer" over a photograph of a
+# blazer is worse as an illustration than it ever was as an offer.
+#
+# `OWNERSHIP_CUES` already carried "got"/"have"/"own", and the possessive lookback in
+# `extract_garments` still missed all of it: the walk skips COLOUR words only, so "the" in
+# "you've got THE white oxford" ended it, and for the second and third items in a list the
+# cue is not in lookback range at all. A per-token walk cannot see a scope; these are scopes.
+#
+# TWO BOUNDARY SETS, deliberately.
+#
+#   The VERB cues ("lose the", "skip the") are unambiguous, so their scope runs to the end of
+#   the sentence or dash-clause and a COMMA DOES NOT END IT — "lose the blazer, the tie and the
+#   pocket square" negates all three.
+#
+#   The ADVERBIAL cues ("no", "not", "never", "don't") are ambiguous — "No question, the navy
+#   blazer works" is not a negated blazer — so their scope stops at the first comma too.
+#
+# Where the two disagree the failure is a MISSING card, which this module has said twice is the
+# correct direction to fail in: a card that argues with the advice is worse than no card.
+_CLAUSE_END = r"[^.!?:;\u2014\u2013]*"
+_CLAUSE_END_TIGHT = r"[^.!?:;,\u2014\u2013]*"
+
+_NEGATION_RE = re.compile(
+    # verb + determiner. The determiner is required: without it "drop" matches inside
+    # "drop-shoulder tee", which is a silhouette word and a real recommendation.
+    r"\b(?:lose|skip|ditch|forget|avoid|drop)\s+(?:the|that|those|your|it|a|an)\b"
+    + _CLAUSE_END
+    # "leave" is DELIBERATELY ABSENT. "Leave the top button undone" and "leave the jacket open"
+    # are instructions ABOUT a piece she is recommending, not instructions to omit it.
+    + r"|\b(?:no|not|never|without|nothing|don'?t|do not|won'?t|wouldn'?t)\b"
+    + _CLAUSE_END_TIGHT,
+    re.IGNORECASE,
+)
+
+# Her saying HE owns it. Distinct from `OWNERSHIP_CUES`, which is a token test — this is the
+# scope, so every item in a list is covered rather than only the one next to the cue.
+_ATTRIBUTED_OWNERSHIP_RE = re.compile(
+    r"\byou(?:'|\u2019)?(?:ve|re)?\s+(?:already\s+)?(?:got|own|owns|owned|have|had|wearing)\b"
+    + _CLAUSE_END
+    + r"|\byou\s+already\s+(?:own|have)\b"
+    + _CLAUSE_END,
+    re.IGNORECASE,
+)
+
+# The same claim as a POSTMODIFIER, which the forward scan above cannot see: "the chore coat in
+# your closet works here" puts the cue AFTER the garment, so a span that runs rightwards from
+# the cue covers nothing. This one runs leftwards from the cue to the start of its clause, and
+# uses the TIGHT boundary so it cannot reach back over a comma into a different piece — "you
+# need a jacket, and the chore coat in your closet works" must keep the jacket.
+_OWNED_POSTMODIFIER_RE = re.compile(
+    _CLAUSE_END_TIGHT
+    + r"\b(?:in\s+your\s+(?:closet|wardrobe|rotation)"
+    + r"|that\s+you\s+(?:already\s+)?(?:own|have))\b",
+    re.IGNORECASE,
+)
+
+# The copula that turns a second garment into a DESCRIPTION of the first. "Boots are the natural
+# shoe for all of it" names one piece, and the extractor lifted "shoe" as a second — which then
+# matched a MULE, because `shoe` is the umbrella category the mule was filed under. The card
+# illustrated a garment she was explicitly contrasting boots with.
+#
+# Scoped by SLOT rather than by position, which is what keeps it from eating real
+# recommendations: a post-copula garment is dropped only when it sits on the SAME PART OF THE
+# BODY as the pre-copula one, because that is what "is a description of the same piece" means.
+# "A tee is fine under the jacket" keeps the jacket — different slot, different piece.
+_COPULA_RE = re.compile(r"\b(?:is|are|was|were)\b|(?:\u2019|')(?:s|re)\b", re.IGNORECASE)
 
 
 # Words that end a modifier run to the left of the head noun. Articles, prepositions,
@@ -672,13 +767,33 @@ def extract_garments(response_text: str) -> list[str]:
     # is a recommendation — the other is what he is already wearing, and no possessive marks it.
     # Collect the token spans between each swap verb and its preposition; a garment whose head
     # falls inside one is the piece being replaced, and is dropped rather than carded back at him.
-    replaced: set[int] = set()
-    for m in _SWAP_RE.finditer(text):
+    def _token_span(m: re.Match) -> range:
+        """The token indices a regex match covers. Word-count arithmetic, not offsets, because
+        `toks` is the index space every rule below works in."""
         lo = len(_WORD_RE.findall(text[: m.start()]))
         hi = len(_WORD_RE.findall(text[: m.end()]))
-        replaced.update(range(lo, hi))
+        return range(lo, hi)
+
+    replaced: set[int] = set()
+    for m in _SWAP_RE.finditer(text):
+        replaced.update(_token_span(m))
+
+    # NOT A RECOMMENDATION: she told him to omit it, or she said he already owns it. Both are
+    # scopes rather than adjacency tests — see the pattern definitions for why a per-token
+    # lookback cannot see either one.
+    suppressed: dict[int, str] = {}
+    for m in _NEGATION_RE.finditer(text):
+        for t in _token_span(m):
+            suppressed.setdefault(t, "negated")
+    for m in _ATTRIBUTED_OWNERSHIP_RE.finditer(text):
+        for t in _token_span(m):
+            suppressed.setdefault(t, "already_owned")
+    for m in _OWNED_POSTMODIFIER_RE.finditer(text):
+        for t in _token_span(m):
+            suppressed.setdefault(t, "already_owned")
 
     out: list[str] = []
+    heads: list[int] = []
     seen: set[str] = set()
     i = 0
     while i < len(toks):
@@ -707,6 +822,11 @@ def extract_garments(response_text: str) -> list[str]:
             continue
 
         if head in replaced:
+            i = head + 1
+            continue
+
+        if head in suppressed:
+            _log(suppressed[head], " ".join(toks[max(0, head - 2) : head + 1]))
             i = head + 1
             continue
 
@@ -771,7 +891,32 @@ def extract_garments(response_text: str) -> list[str]:
                     break
 
         out.append(" ".join([*mods, low]))
+        heads.append(head)
         i = head + 1
+
+    # A GARMENT THAT DESCRIBES ANOTHER GARMENT. Last, because it needs the slots, and the slot
+    # of a phrase is only knowable once the phrase is assembled. See `_COPULA_RE`: within one
+    # clause, a garment on the far side of a copula from a garment on the SAME BODY SLOT is a
+    # description of that piece rather than a second piece. "Boots are the natural shoe for all
+    # of it" is one recommendation; the extractor read two and the index answered the second
+    # with a mule.
+    if len(out) > 1:
+        drop: set[int] = set()
+        for b in range(1, len(out)):
+            for a in range(b):
+                lo, hi = spans[heads[a]].end(), spans[heads[b]].start()
+                between = text[lo:hi]
+                if any(ch in _MODIFIER_BOUNDARY for ch in between):
+                    continue  # different clause — not a predicate about the first
+                if not _COPULA_RE.search(between):
+                    continue
+                if slot_of(out[a]) != slot_of(out[b]):
+                    continue  # a different part of the body is a different piece
+                drop.add(b)
+        if drop:
+            for b in sorted(drop):
+                _log(Outcome.DESCRIBES_ANOTHER, out[b])
+            out = [g for k, g in enumerate(out) if k not in drop]
     return out
 
 
@@ -823,8 +968,41 @@ def _spec_for(phrase: str) -> Any:
     )
 
 
+#: The outcomes of the turn currently being resolved, in order. Reset by
+#: `resolve_reference_cards` and appended to by `_log`.
+#:
+#: WHY THIS EXISTS. Every path already logged its outcome, and the module docstring says why:
+#: "a gate that silently declines is indistinguishable from a feature that is switched off".
+#: That was true of Railway and untrue of the harness — a run artifact showed cards or it showed
+#: nothing, so a turn where the index HAD NO ILLUSTRATION and a turn where a gate SUPPRESSED one
+#: read identically, and so did a turn where the whole feature was off. The visual channel was
+#: about to get five new suppression rules on top of that, which would have made every one of
+#: them unattributable the moment it fired.
+#:
+#: A ContextVar rather than a bare module global: `resolve_reference_cards` gathers its lookups,
+#: and the backend serves more than one user at a time. Each gathered task gets a COPY of the
+#: context, so the var cannot be re-bound from inside one — but the copies share the list
+#: OBJECT, which is why the reset assigns a fresh list and the appends mutate in place.
+_CARD_OUTCOMES: contextvars.ContextVar[list[tuple[str, str]]] = contextvars.ContextVar(
+    "reference_card_outcomes", default=[]
+)
+
+
+def card_outcomes() -> list[dict[str, str]]:
+    """What happened to every garment on the turn just resolved, as `[{outcome, phrase}]`.
+
+    Read by the harness capture path so a run artifact can say WHY a turn is quiet. Empty when
+    `resolve_reference_cards` has not run in this context.
+    """
+    return [{"outcome": o, "phrase": p} for o, p in _CARD_OUTCOMES.get()]
+
+
 def _log(outcome: str, phrase: str, extra: str = "") -> None:
     logger.info("[REFCARD] outcome=%s phrase=%r%s", outcome, (phrase or "")[:60], extra)
+    try:
+        _CARD_OUTCOMES.get().append((outcome, (phrase or "")[:60] + extra))
+    except Exception:  # pragma: no cover - a diagnostic must never cost a card
+        pass
 
 
 MAX_REFERENCE_CARDS = 6
@@ -843,6 +1021,7 @@ async def resolve_reference_cards(
     *,
     gender: str = "men",
     style: Any = None,
+    recent_card_images: list[list[str]] | None = None,
 ) -> list[dict]:
     """Cards for every piece she named, ordered head-to-toe. [] when nothing qualifies.
 
@@ -851,6 +1030,10 @@ async def resolve_reference_cards(
     together, bottoms sit together, and the strip reads down the body.
     """
     import utils.config as cfg
+
+    # Fresh list, not `.clear()` — see `_CARD_OUTCOMES`. Assigning re-binds the var in THIS
+    # context only, which is exactly the isolation wanted between concurrent turns.
+    _CARD_OUTCOMES.set([])
 
     if not getattr(cfg, "EURA_VISUAL_CARDS_ENABLED", False):
         _log(Outcome.FLAG_OFF, "")
@@ -895,7 +1078,13 @@ async def resolve_reference_cards(
     # ever stops serialising, this becomes parallel for free.
     import asyncio
 
-    results = await asyncio.gather(*(_lookup(p, gender, ctx) for p in survivors), return_exceptions=True)
+    seen_images = frozenset(
+        u
+        for turn in (recent_card_images or [])[-CARD_MEMORY_TURNS:]
+        for u in (turn or [])
+        if isinstance(u, str) and u.strip()
+    )
+    results = await asyncio.gather(*(_lookup(p, gender, ctx, seen_images) for p in survivors), return_exceptions=True)
 
     picked: list[dict] = []
     for phrase, card in zip(survivors, results, strict=False):
@@ -953,7 +1142,7 @@ def _search_tokens(phrase: str) -> list[str]:
     return mods
 
 
-async def _lookup(phrase: str, gender: str, ctx: Any = None) -> dict | None:
+async def _lookup(phrase: str, gender: str, ctx: Any = None, seen_images: frozenset[str] = frozenset()) -> dict | None:
     """One garment -> one card, or None. Every failure path is a None, never a raise."""
     phrase = refine_phrase(phrase, phrase)  # normalise spacing/casing; text-level work is done
 
@@ -1013,6 +1202,17 @@ async def _lookup(phrase: str, gender: str, ctx: Any = None) -> dict | None:
     if not rows:
         _log(Outcome.INDEX_MISS, phrase)
         return None
+
+    # A PICTURE HE HAS ALREADY SEEN IS NOT AN ILLUSTRATION, it is a repeat. Filtered before
+    # `_best_row` rather than after, so the SECOND-best row for the same phrase is carded and
+    # the garment keeps its picture — silencing the garment would punish the user for her
+    # having recommended the same thing twice, which is often the correct advice.
+    if seen_images:
+        fresh = [r for r in rows if str(r.get("image_url") or "").strip() not in seen_images]
+        if not fresh:
+            _log(Outcome.REPEATED, phrase, extra=f" rows={len(rows)}")
+            return None
+        rows = fresh
 
     row = _best_row(rows, phrase, ctx)
     if row is None:

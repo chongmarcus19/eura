@@ -1130,6 +1130,7 @@ Top colors: {color_summary}.
             _data: dict = {"question": user_input}
             if _cards:
                 _data["reference_cards"] = _cards
+            _data["reference_card_outcomes"] = self._reference_card_outcomes()
             return {"response": response_text, "data": _data}
 
         except Exception as e:
@@ -1406,6 +1407,7 @@ Top colors: {color_summary}.
         _data: dict = {"research": research}
         if _cards:
             _data["reference_cards"] = _cards
+        _data["reference_card_outcomes"] = self._reference_card_outcomes()
         return {"response": response_text, "data": _data}
 
     async def _handle_weather_check(self, params: dict, user_input: str, context: dict) -> dict:
@@ -1671,6 +1673,7 @@ Top colors: {color_summary}.
         _data: dict = {"research": research}
         if _cards:
             _data["reference_cards"] = _cards
+        _data["reference_card_outcomes"] = self._reference_card_outcomes()
         return {"response": response_text, "data": _data}
 
     def _maybe_arm_shop_offer(self, response_text: str) -> None:
@@ -1725,13 +1728,44 @@ Top colors: {color_summary}.
             # Read the gender already in memory; never trigger a tier-1 load for a card.
             kf = (getattr(self, "_tier1_memory", None) or {}).get("known_facts") or {}
             gender = normalize_gender(kf.get("clothing_gender")) or "men"
-            return await resolve_reference_cards(
+            cards = await resolve_reference_cards(
                 response_text,
                 recent_user_text(user_input, getattr(state, "conversation_history", None)),
                 gender=gender,
+                recent_card_images=getattr(state, "recent_card_images", None),
             )
+            # REMEMBER WHAT HE SAW. Written here rather than inside the resolver because the
+            # resolver is a pure function of one reply and the memory is a property of the
+            # session — the same split `last_shop_products` uses. Only carding turns push an
+            # entry, so the window counts turns that showed something rather than turns that
+            # happened, which is what "the same picture three turns running" actually means.
+            if cards and state is not None:
+                from services.mart.reference_card import CARD_MEMORY_TURNS
+
+                shown = [str(c.get("image_url") or "") for c in cards if isinstance(c, dict)]
+                state.recent_card_images = [
+                    *(getattr(state, "recent_card_images", None) or []),
+                    [u for u in shown if u],
+                ][-CARD_MEMORY_TURNS:]
+            return cards
         except Exception as e:
             logger.warning(f"reference cards skipped (non-fatal): {e}")
+            return []
+
+    @staticmethod
+    def _reference_card_outcomes() -> list[dict]:
+        """Why this turn's visual channel is as full or as empty as it is. Never raises.
+
+        Attached to `data` on EVERY carding turn including the ones that carded nothing, which
+        is the whole point: an empty strip means "no honest illustration exists", a suppressed
+        one means "a gate declined", and a missing key means the turn never ran the gate at all.
+        Those three were one indistinguishable silence before this.
+        """
+        try:
+            from services.mart.reference_card import card_outcomes
+
+            return card_outcomes()
+        except Exception:
             return []
 
     async def _handle_shop_for_item(self, params: dict, user_input: str, context: dict) -> dict:
