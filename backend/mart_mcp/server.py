@@ -3370,12 +3370,14 @@ def view_shop_results(name: str | None = None) -> list:
         return [
             f"no shop results{(' for ' + name) if name else ''} — run a shop_for_item turn, or call list_shop_results()."
         ]
+    from eura_mcp.build_loop import render_in_budget as _render_in_budget
+
     s = _json.loads(p.read_text(encoding="utf-8"))
     g = s.get("shop_grade") or {}
     board: list = [
         f"SHOP {p.name} — query {s.get('query')!r} · budget {s.get('budget_max')}\n"
         f"grade: count {g.get('count')} · all_image {g.get('all_have_image')} · all_url {g.get('all_have_url')} · "
-        f"in_budget {g.get('all_in_budget')} · brands {', '.join(g.get('brands') or [])}\n"
+        f"budget {_render_in_budget(g)} · brands {', '.join(g.get('brands') or [])}\n"
         f"{s.get('response') or ''}"
     ]
     for i, it in enumerate(s.get("products", []), 1):

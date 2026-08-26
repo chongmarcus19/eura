@@ -173,7 +173,13 @@ def grade_shop(products: list | None, budget_max: float | None = None) -> dict:
     The taste-fit and image<->item-match verdicts stay with CD eyeballing the board.
 
     `all_in_budget` is None when no budget was stated; a product with an unparseable
-    price counts as in-budget (we don't fail a pick on a missing price)."""
+    price counts as in-budget (we don't fail a pick on a missing price).
+
+    `budget_max` IS ON THE GRADE (2026-08-26), and the omission was load-bearing. A reader saw
+    `in_budget None` and had two readings with no way to choose between them — he named no
+    ceiling, or he named one and the parse dropped it. Those are a non-finding and a P0, and
+    for the whole 20-run batch they were the same three characters. Recording the number the
+    search was actually given settles it on the face of the report."""
     products = products or []
     in_budget: bool | None = None
     if budget_max is not None:
@@ -183,8 +189,25 @@ def grade_shop(products: list | None, budget_max: float | None = None) -> dict:
         "all_have_image": bool(products) and all(p.get("image_url") for p in products),
         "all_have_url": bool(products) and all(p.get("product_url") for p in products),
         "all_in_budget": in_budget,
+        "budget_max": budget_max,
         "brands": [p.get("brand") for p in products if p.get("brand")][:8],
     }
+
+
+def render_in_budget(grade: dict | None) -> str:
+    """How `all_in_budget` should READ, everywhere it is printed.
+
+    "in_budget None" is not a value a reader can act on. Shared rather than repeated because
+    it is printed in four places (the mart MCP, the coach transcript, the shop report and the
+    run report) and they must not drift into four different vocabularies for one fact.
+    """
+    g = grade or {}
+    v = g.get("all_in_budget")
+    if v is None:
+        return "no ceiling parsed"
+    ceiling = g.get("budget_max")
+    suffix = f" (${ceiling:g})" if isinstance(ceiling, (int, float)) else ""
+    return ("all within" if v else "SOME OVER") + suffix
 
 
 def grade(response: str, camera_invoked: bool = False) -> dict:

@@ -371,11 +371,46 @@ def test_grade_shop_no_budget_and_empty():
         "all_have_image": False,
         "all_have_url": False,
         "all_in_budget": None,
+        # THE CEILING THE SEARCH WAS ACTUALLY GIVEN (2026-08-26). Without it "in_budget None"
+        # has two readings — he named no ceiling, or he named one and the parse dropped it —
+        # and those are a non-finding and a P0.
+        "budget_max": None,
         "brands": [],
     }
     # unparseable price is NOT counted as over-budget
     g = build_loop.grade_shop([{"price": "", "image_url": "i", "product_url": "u"}], budget_max=100)
     assert g["all_in_budget"] is True
+    assert g["budget_max"] == 100
+
+
+def test_in_budget_none_reads_as_no_ceiling_parsed():
+    """Board Goal 6. `in_budget None` is not a value a reader can act on, and it was printed
+    verbatim in four places."""
+    assert build_loop.render_in_budget(build_loop.grade_shop([], None)) == "no ceiling parsed"
+    within = build_loop.grade_shop([{"price": "$50"}], budget_max=200)
+    assert build_loop.render_in_budget(within) == "all within ($200)"
+    over = build_loop.grade_shop([{"price": "$532"}], budget_max=200)
+    assert build_loop.render_in_budget(over) == "SOME OVER ($200)"
+    assert build_loop.render_in_budget(None) == "no ceiling parsed"
+
+
+def test_the_harness_mirror_of_the_budget_line_has_not_drifted():
+    """`harness/coach_loop._render_in_budget` mirrors this rather than importing it — the
+    harness takes no backend imports, the same rule the floor tokens follow. Mirrors drift;
+    this is the check that says so."""
+    import sys
+    from pathlib import Path as _P
+
+    sys.path.insert(0, str(_P(__file__).parent.parent.parent))
+    from harness.coach_loop import _render_in_budget
+
+    for g in (
+        None,
+        build_loop.grade_shop([], None),
+        build_loop.grade_shop([{"price": "$50"}], budget_max=200),
+        build_loop.grade_shop([{"price": "$532"}], budget_max=200),
+    ):
+        assert _render_in_budget(g) == build_loop.render_in_budget(g)
 
 
 def test_grade_shop_missing_url_flags():

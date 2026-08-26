@@ -315,6 +315,24 @@ PAYLOAD_SKIP: frozenset[str] = frozenset(
 )
 
 
+def _render_in_budget(grade) -> str:
+    """How `all_in_budget` reads in the transcript. Mirrors `eura_mcp.build_loop.render_in_budget`
+    rather than importing it — the harness deliberately takes no backend imports, the same reason
+    the floor tokens are mirrored here — and is drift-checked by a test.
+
+    "in_budget None" is not a value a reader can act on: it means either "he named no ceiling" or
+    "he named one and the parse dropped it", which are a non-finding and a P0. For the whole
+    20-run batch those were the same three characters.
+    """
+    g = grade or {}
+    v = g.get("all_in_budget")
+    if v is None:
+        return "no ceiling parsed"
+    ceiling = g.get("budget_max")
+    suffix = f" (${ceiling:g})" if isinstance(ceiling, (int, float)) else ""
+    return ("all within" if v else "SOME OVER") + suffix
+
+
 @dataclass
 class CoachRun:
     persona_id: str
@@ -365,7 +383,10 @@ class CoachRun:
             for oc in t.reference_card_outcomes or []:
                 if isinstance(oc, dict):
                     phrase = str(oc.get("phrase") or "").strip()
-                    out.append(f"  [CARD-GATE] {oc.get('outcome') or '?'}" + (f" · {phrase}" if phrase else ""))
+                    out.append(
+                        f"  [CARD-GATE] {oc.get('outcome') or '?'}"
+                        + (f" · {phrase}" if phrase else "")
+                    )
             # THE PRODUCTS SHE ACTUALLY RETURNED, in the artifact a reviewer opens.
             # Same argument as the [CARD] block above and a wider one: a commerce turn's
             # whole content is the list, and the transcript rendered only the sentence
@@ -384,7 +405,11 @@ class CoachRun:
                 # per-run note could not be right even in principle. Two people reached opposite
                 # conclusions about which lane the first commerce runs measured by reading a flag
                 # name and inferring; nobody has to infer now.
-                bits.append(_LANE_LABELS.get(str(prod.get("engine") or "").lower(), "lane unknown"))
+                bits.append(
+                    _LANE_LABELS.get(
+                        str(prod.get("engine") or "").lower(), "lane unknown"
+                    )
+                )
                 out.append(
                     f"  [PRODUCT {i}] {str(prod.get('title') or '?')[:70]}  ({' · '.join(bits)})"
                 )
@@ -404,14 +429,16 @@ class CoachRun:
             if g:
                 out.append(
                     f"  [SHOP] count {g.get('count')} · all_image {g.get('all_have_image')} · "
-                    f"all_url {g.get('all_have_url')} · in_budget {g.get('all_in_budget')}"
+                    f"all_url {g.get('all_have_url')} · budget {_render_in_budget(g)}"
                     + (f" · stash {t.shop_stash}" if t.shop_stash else "")
                 )
             # A commerce turn that ran with the gate OFF returned nothing BY CONSTRUCTION.
             # Saying so in the transcript is what stops a reviewer reading a config fact as
             # a product finding — the failure this whole channel exists to prevent.
             if t.shop_enabled is False and (t.intent or "").startswith("shop"):
-                out.append("  [SHOP] gate OFF — no search ran; a deflection here is the flag, not her judgement")
+                out.append(
+                    "  [SHOP] gate OFF — no search ran; a deflection here is the flag, not her judgement"
+                )
             # A1/A2 — surfaced only when something is wrong, so a clean transcript stays
             # readable and a broken turn cannot be read past.
             rw = t.rewrite or {}
@@ -681,7 +708,9 @@ async def run_coach_loop(
                 cards = result.get("reference_cards")
                 turn.reference_cards = cards if isinstance(cards, list) else []
                 outcomes = result.get("reference_card_outcomes")
-                turn.reference_card_outcomes = outcomes if isinstance(outcomes, list) else []
+                turn.reference_card_outcomes = (
+                    outcomes if isinstance(outcomes, list) else []
+                )
                 cstate = result.get("conversation_state")
                 turn.conversation_state = cstate if isinstance(cstate, dict) else {}
                 prods = result.get("products")

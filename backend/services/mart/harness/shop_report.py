@@ -242,11 +242,13 @@ def shop_html(stash: dict[str, Any]) -> str:
     ($query/$budget/$ts/$grade/$response/$cards, and per card $img/$url/$title/$brand/
     $price/$source).
     """
+    from eura_mcp.build_loop import render_in_budget as _render_in_budget
+
     doc_t, card_t = load_shop_template()
     g = stash.get("shop_grade") or {}
     grade = (
         f"grade: count {g.get('count')} · all_image {g.get('all_have_image')} · "
-        f"all_url {g.get('all_have_url')} · in_budget {g.get('all_in_budget')} · "
+        f"all_url {g.get('all_have_url')} · budget {_render_in_budget(g)} · "
         f"brands {_html.escape(', '.join(g.get('brands') or []))}"
     )
     cards = [_card_html(card_t, it) for it in stash.get("products", [])]
