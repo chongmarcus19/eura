@@ -29,8 +29,32 @@ mediapipe>=0.10.0  # For face detection in skin tone analysis
 # OpenAI Integration
 openai>=1.0.0
 
-# Anthropic Integration (coaching voice path runs Claude Haiku 4.5 via PersonaClient)
-anthropic>=0.40.0
+# Anthropic Integration (coaching voice path runs Claude Sonnet 4.6 via PersonaClient)
+#
+# CEILING ADDED 2026-08-26, AFTER AN UNBOUNDED PIN TOOK PRODUCTION DOWN. This read
+# `anthropic>=0.40.0` with no upper bound. Railway resolves fresh on every deploy, so it
+# walked across the 0.x -> 1.x major boundary on its own, with no human decision anywhere in
+# the loop, and every coaching turn began raising:
+#
+#   TypeError: AsyncMessages.create() got an unexpected keyword argument 'temperature'
+#
+# 1.x removes `temperature`, `top_p` and `top_k` from the client signature entirely — verified
+# against 1.1.0, not inferred. They did not move: there is no sampling parameter anywhere in
+# the 1.x create() signature, because sampling is rejected model-side on the Opus 4.7+/5
+# family. It is still accepted on claude-sonnet-4-6, which is what we run, so the API would
+# have taken our value; the break was purely the SDK.
+#
+# THE CEILING IS THE FIX FOR THE DEFECT THAT ACTUALLY HAPPENED, which was an unreviewed major
+# upgrade, not a wrong parameter. Three call sites pass a DELIBERATE temperature —
+# persona_client's 0.9 (Fix 14, chosen by a 4x6x3 sweep after coaching went verbatim-identical
+# across three sessions) and 0.2 on both reasoner phases — so dropping the argument is a
+# behavioural change on the voice path and a near-deterministic-to-stochastic change on the
+# verdict path. Neither should ride in on a hotfix.
+#
+# Moving to 1.x is its own piece of work: re-run the Fix 14 sweep against the 1.x surface,
+# find the successor to temperature (`output_config.effort` is the likely one), and treat all
+# three call sites as one decision. Raise this ceiling as part of that, never ahead of it.
+anthropic>=0.40.0,<1
 
 # Token-efficient LLM prompt encoding
 python-toon>=0.1.3
