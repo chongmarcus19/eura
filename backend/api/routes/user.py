@@ -13,6 +13,7 @@ from api.auth import get_current_user
 from api.models import UserModel
 from api.schemas import ApiResponse, UpdateProfileRequest, UpdateStyleProfileRequest
 from services.onboarding.quiz_taste import normalize_quiz_preferences, synthesize_onboarding_anchor
+from services.storage import s3_storage
 from services.storage.closet_db import ClosetDatabase
 from services.taste.confidence import ONBOARDING_SESSION, SOURCE_ONBOARDING_QUIZ
 
@@ -402,7 +403,27 @@ async def delete_account(current_user: dict = Depends(get_current_user)) -> dict
     Permanently removes the user and all associated data including
     closet items, outfits, and conversation history.
     """
-    deleted = user_model.delete_user(current_user["user_id"])
+    user_id = current_user["user_id"]
+
+    # S3 first, then the cascade. The closet_items rows carry the only record of
+    # which objects exist; once the users cascade runs, the crops are orphaned in
+    # the bucket with nothing pointing at them (audit F6).
+    #
+    # A failure here does NOT block the deletion. 5.1.1(v) requires account
+    # deletion to work, so a wedged bucket must not trap the user in the account
+    # — but it must not pass silently either, or the orphans are unrecoverable.
+    # Loud log, then proceed: the prefix is in the log line, so a human can
+    # finish the sweep by hand.
+    try:
+        removed = s3_storage.delete_user_objects(user_id)
+        logger.info(f"Deleted {removed} S3 object(s) for user {user_id}")
+    except Exception as e:
+        logger.error(
+            f"S3 CLEANUP FAILED for user {user_id} (prefix {s3_storage.user_prefix(user_id)}): {e}. "
+            f"Proceeding with account deletion — these objects are now orphaned and need a manual sweep."
+        )
+
+    deleted = user_model.delete_user(user_id)
 
     if not deleted:
         raise HTTPException(

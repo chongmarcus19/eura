@@ -634,11 +634,10 @@ Respond in JSON format:
                 if self.clipseg is None:
                     self.clipseg = CLIPSegClothingSegmentor()
 
-                temp_path = "/tmp/mira_temp_frame.jpg"
-                cv2.imwrite(temp_path, frame)
-
+                # frame_rgb, not frame: cv2 decodes BGR, and CLIPSeg wants RGB.
+                # In-memory rather than a temp file — see audit S4.
                 image_array, mask = self.clipseg.segment_with_prompt(
-                    image_path=temp_path, text_prompt=clipseg_prompt, threshold=0.4
+                    image_rgb=frame_rgb, text_prompt=clipseg_prompt, threshold=0.4
                 )
                 cutout = self.clipseg.crop_clothing_item(image_array, mask)
 
@@ -847,11 +846,10 @@ Respond in JSON format:
                 if self.clipseg is None:
                     self.clipseg = CLIPSegClothingSegmentor()
 
-                temp_path = "/tmp/mira_temp_frame.jpg"
-                cv2.imwrite(temp_path, frame)
-
+                # frame_rgb, not frame: cv2 decodes BGR, and CLIPSeg wants RGB.
+                # In-memory rather than a temp file — see audit S4.
                 image_array, mask = self.clipseg.segment_with_prompt(
-                    image_path=temp_path, text_prompt=clipseg_prompt, threshold=0.4
+                    image_rgb=frame_rgb, text_prompt=clipseg_prompt, threshold=0.4
                 )
                 cutout = self.clipseg.crop_clothing_item(image_array, mask)
 

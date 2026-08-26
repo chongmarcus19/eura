@@ -40,25 +40,48 @@ class CLIPSegClothingSegmentor:
         logger.info(f"✅ CLIPSeg model loaded on device: {self.device}")
 
     def segment_with_prompt(
-        self, image_path: str, text_prompt: str, threshold: float = 0.4
+        self,
+        image_path: str | None = None,
+        text_prompt: str = "",
+        threshold: float = 0.4,
+        *,
+        image_rgb: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """
         Segment clothing item using text prompt
 
+        Takes the image either as a path or as an already-decoded RGB array.
+        The array form exists so callers that already hold the frame in memory
+        do not have to round-trip it through the filesystem — see audit S4,
+        where a caller wrote every frame to a fixed shared path.
+
         Args:
-            image_path: Path to input image
+            image_path: Path to input image. Mutually exclusive with image_rgb.
             text_prompt: Text description of clothing item (e.g., "a shirt held up")
             threshold: Segmentation confidence threshold (0.0-1.0)
+            image_rgb: Decoded frame as an (H, W, 3) array in **RGB** order.
+                Callers holding an OpenCV frame must convert first — cv2 decodes
+                to BGR, and passing that straight through silently swaps the red
+                and blue channels.
 
         Returns:
             Tuple of (original_image_array, binary_mask)
         """
-        logger.info(f"Segmenting image: {image_path}")
+        if (image_path is None) == (image_rgb is None):
+            raise ValueError("segment_with_prompt requires exactly one of image_path or image_rgb")
+        if not text_prompt:
+            raise ValueError("segment_with_prompt requires a non-empty text_prompt")
+
+        logger.info(f"Segmenting image: {image_path if image_path is not None else '<in-memory frame>'}")
         logger.info(f"Text prompt: '{text_prompt}'")
 
         # Load image
-        image = Image.open(image_path).convert("RGB")
-        original_array = np.array(image)
+        if image_rgb is not None:
+            original_array = np.asarray(image_rgb)
+            image = Image.fromarray(original_array)
+        else:
+            image = Image.open(image_path).convert("RGB")
+            original_array = np.array(image)
 
         # Prepare inputs for CLIPSeg
         inputs = self.processor(text=[text_prompt], images=[image], padding=True, return_tensors="pt")
