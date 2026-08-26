@@ -250,6 +250,13 @@ class CoachTurn:
     # turn produced no card; the flag being off is one reason for that and the trigger
     # not matching is another, which is why the field is recorded rather than inferred.
     reference_cards: list[Any] = field(default_factory=list)
+    # WHY the strip above is as full or as empty as it is. `reference_cards: []` was the only
+    # signal, and it is the same value for three different facts — the feature is off, a gate
+    # declined, the index had no honest illustration. This round adds five suppression rules on
+    # top of that, so an unattributable silence would have made every one of them unreadable.
+    # Empty list = the gate ran and said nothing; the key is only empty when the turn never
+    # reached the gate. Grep-stable tokens, same vocabulary as the Railway log line.
+    reference_card_outcomes: list[Any] = field(default_factory=list)
     # A6/A7 — what the session believed about his wardrobe and his calendar at the END
     # of this turn. Recorded per turn rather than once at the end because the interesting
     # question is almost always WHEN a fact arrived: "she recommended buying his polo at
@@ -293,6 +300,7 @@ PAYLOAD_SKIP: frozenset[str] = frozenset(
         "latency_ms",
         "rewrite",
         "reference_cards",
+        "reference_card_outcomes",
         "conversation_state",
         "products",
         "shop_grade",
@@ -338,17 +346,26 @@ class CoachRun:
             for card in t.reference_cards or []:
                 if isinstance(card, dict):
                     name = card.get("item_name") or "?"
-                    brand = card.get("brand")
-                    out.append(f"  [CARD] {name}" + (f" — {brand}" if brand else ""))
+                    out.append(f"  [CARD] {name}")
                     # X2 — the URLs were captured in run.json and DROPPED from the
                     # human artifact, which made commerce curation — the widest
                     # competitive gap per the voice review — impossible to review
                     # from the thing a reviewer actually opens. A card you cannot
                     # see is a card nobody can judge.
-                    for label, key in (("img", "image_url"), ("buy", "product_url")):
-                        url = card.get(key)
-                        if isinstance(url, str) and url.strip():
-                            out.append(f"         {label}: {url.strip()}")
+                    # `buy` went with `product_url` on 2026-08-26 — a reference card is an
+                    # illustration and has no link to print. The picture is the only URL left,
+                    # and it is still printed because a card nobody can see is a card nobody
+                    # can judge.
+                    url = card.get("image_url")
+                    if isinstance(url, str) and url.strip():
+                        out.append(f"         img: {url.strip()}")
+            # AND WHY THE QUIET TURNS ARE QUIET. Rendered right under the cards so the two are
+            # read together: "she named a tan blazer, there was no picture, and the reason was
+            # index_miss" is one glance, where before it was a silence and a guess.
+            for oc in t.reference_card_outcomes or []:
+                if isinstance(oc, dict):
+                    phrase = str(oc.get("phrase") or "").strip()
+                    out.append(f"  [CARD-GATE] {oc.get('outcome') or '?'}" + (f" · {phrase}" if phrase else ""))
             # THE PRODUCTS SHE ACTUALLY RETURNED, in the artifact a reviewer opens.
             # Same argument as the [CARD] block above and a wider one: a commerce turn's
             # whole content is the list, and the transcript rendered only the sentence
@@ -663,6 +680,8 @@ async def run_coach_loop(
                 turn.rewrite = rewrite if isinstance(rewrite, dict) else {}
                 cards = result.get("reference_cards")
                 turn.reference_cards = cards if isinstance(cards, list) else []
+                outcomes = result.get("reference_card_outcomes")
+                turn.reference_card_outcomes = outcomes if isinstance(outcomes, list) else []
                 cstate = result.get("conversation_state")
                 turn.conversation_state = cstate if isinstance(cstate, dict) else {}
                 prods = result.get("products")

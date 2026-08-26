@@ -349,6 +349,16 @@ class CoachScorecard:
     # zero cards is the expected reading and must not fail a run.
     reference_cards: int = 0
     card_turns: list[int] = field(default_factory=list)
+    # WHY THE QUIET TURNS WERE QUIET. `reference_cards: 0` is the same number for a feature
+    # that is off, a gate that declined, and an index with no honest illustration — and this
+    # round adds five suppression rules, every one of which would land as an unattributable
+    # zero without this. `card_gate_outcomes` is the tally by token; `index_miss_rate` is the
+    # one number the index phase's exit criterion is stated in: of the garments that survived
+    # every text gate and actually reached the index, what share found nothing.
+    #
+    # REPORTED, never gated, for the same reason `reference_cards` is: an index miss is an
+    # honest empty, and an honest empty is a correct outcome.
+    card_gate_outcomes: dict = field(default_factory=dict)
     # V2 — RECAP FAILURES, which the existing "final recap completeness: 100%" could
     # not see because it grades only the recaps that EXIST. Run 9d99adfd T5: the user
     # asks "you're thinking of the white oxford with the brown loafers as the final
@@ -804,6 +814,32 @@ class CoachScorecard:
         """What this run's numbers may and may not be used to claim."""
         return self._MODE_CAVEATS.get(self.persona_mode, "")
 
+    #: The gate tokens that mean "this garment reached the index and the index had nothing".
+    #: `no_image` counts: a row with no picture is an index gap, not a suppression — the
+    #: picture IS the card.
+    _INDEX_GAP_TOKENS = ("index_miss", "no_image")
+    #: The tokens that mean "this garment reached the index and got a card".
+    _INDEX_HIT_TOKENS = ("carded",)
+
+    @property
+    def index_miss_rate(self) -> float | None:
+        """Of the garments that reached the index, what share found no honest illustration?
+
+        `None` when none did — the PRESENT-vs-ZERO rule this file uses everywhere. The
+        denominator is deliberately NOT every garment she named: the text gates (recap,
+        interrogative, not-novel, and this round's negation and dedup rules) decline garments
+        BEFORE the lookup, and folding those in would report a coverage gap every time a
+        suppression rule worked correctly. Which is the exact confusion this field exists to
+        end.
+        """
+        oc = self.card_gate_outcomes or {}
+        gaps = sum(int(oc.get(t) or 0) for t in self._INDEX_GAP_TOKENS)
+        hits = sum(int(oc.get(t) or 0) for t in self._INDEX_HIT_TOKENS)
+        reached = gaps + hits
+        if reached <= 0:
+            return None
+        return gaps / reached
+
     @property
     def recap_on_request_rate(self) -> float | None:
         """Of the times he ASKED for the outfit back, how often did he get it?
@@ -898,6 +934,8 @@ class CoachScorecard:
             "contradicted_rationale": self.contradicted_rationale,
             "reference_cards": self.reference_cards,
             "card_turns": self.card_turns,
+            "card_gate_outcomes": self.card_gate_outcomes,
+            "index_miss_rate": _round(self.index_miss_rate),
             "repeated_acks": self.repeated_acks,
             "memory_narration": self.memory_narration,
             "reopened_after_lock": self.reopened_after_lock,
@@ -982,6 +1020,21 @@ class CoachScorecard:
         # that gets skipped.
         if self.status_caveat():
             lines.append(f"  !! {self.status_caveat()}")
+        # THE VISUAL CHANNEL, on the face of the report. `reference_cards: 0` in run.json was
+        # the only reading and it is the same number for three unrelated facts. Rendered even
+        # when nothing carded, because a quiet channel with a stated reason is a result and a
+        # quiet channel with no reason is an open question.
+        if self.reference_cards or self.card_gate_outcomes:
+            rate = self.index_miss_rate
+            rate_s = "no garment reached the index" if rate is None else f"{rate:.0%}"
+            lines.append(
+                f"  reference cards    {self.reference_cards} card(s) on turns "
+                f"{self.card_turns or '-'} · index miss {rate_s}"
+            )
+            for tok, cnt in sorted(
+                self.card_gate_outcomes.items(), key=lambda kv: (-kv[1], kv[0])
+            ):
+                lines.append(f"                       {tok}: {cnt}")
         if self.restatements:
             lines.append(
                 f"  outfit restated    {len(self.restatements)} time(s) unasked "
@@ -1548,6 +1601,10 @@ def score_coach_run(
         if isinstance(cards, list) and cards:
             card.reference_cards += len(cards)
             card.card_turns.append(n)
+        for oc in getattr(turn, "reference_card_outcomes", None) or []:
+            if isinstance(oc, dict):
+                tok = str(oc.get("outcome") or "?")
+                card.card_gate_outcomes[tok] = card.card_gate_outcomes.get(tok, 0) + 1
         # J1 — read off the turn's own prose rather than a rewriter signal, because
         # what is being measured is a BEHAVIOUR she performed, not a string a
         # detector removed. Both branches count: the criterion is asked OR stated.

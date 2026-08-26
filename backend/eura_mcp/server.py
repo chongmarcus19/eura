@@ -729,6 +729,15 @@ async def send_message(
     # answer to half of A16. Flipping the flag is a product decision and not made here.
     cards = data.get("reference_cards") if isinstance(data, dict) else None
     out["reference_cards"] = cards if isinstance(cards, list) else []
+    # WHY THE STRIP IS AS FULL OR AS EMPTY AS IT IS. `reference_cards: []` answers half of
+    # A16 and the wrong half — it says a turn is quiet without saying whether the index had
+    # no honest illustration, a gate declined, or the feature is off. Every one of those
+    # already logged a grep-stable token on Railway; none of them reached an artifact. The
+    # key is ABSENT (rather than []) on a turn that never ran the gate at all, which is the
+    # third state and the one that used to look like the other two.
+    outcomes = data.get("reference_card_outcomes") if isinstance(data, dict) else None
+    if isinstance(outcomes, list):
+        out["reference_card_outcomes"] = outcomes
     # T4 — stage attribution for the turn that just ran, from the real path.
     out["context_timings"] = diagnostics.context_timings()
 

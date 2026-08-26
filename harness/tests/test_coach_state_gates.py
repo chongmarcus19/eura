@@ -873,26 +873,65 @@ class TestReferenceCardReporting:
         assert "reference_cards" not in CoachScorecard.GATE_FIELDS
         assert card.gate() != "FAIL"
 
-    def test_the_transcript_shows_the_urls(self):
-        """Commerce curation is the widest competitive gap and was invisible in every
-        transcript we produce. A card you cannot see is a card nobody can judge."""
+    def test_the_transcript_shows_the_picture(self):
+        """A card you cannot see is a card nobody can judge.
+
+        THE BUY LINK USED TO BE ASSERTED HERE, and it is asserted ABSENT now (2026-08-26).
+        A reference card carries no `product_url` and no `brand`, so a transcript that
+        printed either would be rendering a field the wire no longer sends — and a reviewer
+        reading "buy: ..." under an illustration would grade the wrong product."""
         from harness.coach_loop import CoachRun, CoachTurn
 
         turn = CoachTurn(n=1, said="hi", eura="A navy blazer works here.")
         turn.reference_cards = [
             {
                 "item_name": "navy blazer",
-                "brand": "ALD",
                 "image_url": "https://example.com/blazer.jpg",
-                "product_url": "https://example.com/buy",
             }
         ]
         text = CoachRun(
             persona_id="p", user_id="test_u", cold=True, turns=[turn]
         ).transcript()
-        assert "[CARD] navy blazer — ALD" in text
+        assert "[CARD] navy blazer" in text
         assert "https://example.com/blazer.jpg" in text
-        assert "https://example.com/buy" in text
+        assert "buy:" not in text
+
+    def test_the_index_miss_rate_counts_only_garments_that_reached_the_index(self):
+        """The denominator is the whole point. A text gate declining a garment is a
+        SUPPRESSION WORKING; counting it as an index miss would report a coverage gap
+        every time a rule this round adds fires correctly."""
+        from types import SimpleNamespace
+
+        from harness.coach_scorecard import score_coach_run
+
+        run = self._run_with_cards([])
+        run.turns[0].reference_card_outcomes = [
+            {"outcome": "carded", "phrase": "navy blazer"},
+            {"outcome": "index_miss", "phrase": "shearling coat"},
+            {"outcome": "not_novel", "phrase": "white oxford"},
+            {"outcome": "recap", "phrase": "grey trousers"},
+        ]
+        card = score_coach_run(run, owns=[])
+        assert card.card_gate_outcomes == {
+            "carded": 1,
+            "index_miss": 1,
+            "not_novel": 1,
+            "recap": 1,
+        }
+        assert card.index_miss_rate == 0.5, "1 miss of the 2 that reached the index"
+        assert "index miss 50%" in card.render()
+        assert SimpleNamespace  # (imported for symmetry with the other builders here)
+
+    def test_a_run_where_no_garment_reached_the_index_reports_none_not_zero(self):
+        """The PRESENT-vs-ZERO rule. 0% miss and "nothing was ever looked up" are
+        opposite readings and were the same number."""
+        from harness.coach_scorecard import score_coach_run
+
+        run = self._run_with_cards([])
+        run.turns[0].reference_card_outcomes = [{"outcome": "no_garment", "phrase": ""}]
+        card = score_coach_run(run, owns=[])
+        assert card.index_miss_rate is None
+        assert "no garment reached the index" in card.render()
 
 
 # ---------------------------------------------------------------------------

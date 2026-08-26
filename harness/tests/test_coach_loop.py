@@ -954,12 +954,41 @@ def test_the_transcript_shows_what_the_user_would_have_seen():
             n=1,
             said="what should i wear",
             eura="A tan blazer over a white oxford.",
-            reference_cards=[{"item_name": "tan blazer", "brand": "Spier & Mackay"}],
+            reference_cards=[{"item_name": "tan blazer", "image_url": "https://x/y.jpg"}],
         )
     ]
     out = run.transcript()
-    assert "[CARD] tan blazer — Spier & Mackay" in out
+    assert "[CARD] tan blazer" in out
+    assert "img: https://x/y.jpg" in out
     assert "A tan blazer over a white oxford." in out
+    # THE BRAND USED TO BE PRINTED HERE and this assertion is inverted on purpose
+    # (2026-08-26): a reference card carries no brand and no link any more, so a transcript
+    # that renders either is reading a field the wire no longer sends.
+    assert "—" not in out.split("[CARD]", 1)[1].split("\n", 1)[0]
+
+
+def test_a_quiet_turn_says_why_it_was_quiet():
+    """The three silences that used to look identical: the feature is off, a gate declined,
+    the index had nothing honest. `reference_cards: []` is the same value for all three."""
+    run = CoachRun(persona_id="p", user_id="test_p")
+    run.turns = [
+        CoachTurn(
+            n=1,
+            said="what should i wear",
+            eura="A tan blazer over a white oxford.",
+            reference_card_outcomes=[
+                {"outcome": "index_miss", "phrase": "tan blazer"},
+                {"outcome": "not_novel", "phrase": "white oxford"},
+            ],
+        )
+    ]
+    out = run.transcript()
+    assert "[CARD-GATE] index_miss · tan blazer" in out
+    assert "[CARD-GATE] not_novel · white oxford" in out
+
+
+def test_a_turn_that_never_reached_the_gate_records_no_outcomes():
+    assert asdict(CoachTurn(n=1))["reference_card_outcomes"] == []
 
 
 def test_the_transcript_refuses_to_be_read_past_a_broken_turn():
