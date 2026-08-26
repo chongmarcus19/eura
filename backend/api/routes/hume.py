@@ -651,6 +651,7 @@ def _strip_hume_emotions(text: str) -> str:
 # Bias is deliberately toward MISSING: a miss costs ~1.5s and she greets the user properly anyway,
 # whereas a false hit throws their actual sentence on the floor.
 _HUME_GREETING_PATTERNS = (
+    "speak your greeting to the user",
     "speak your greeting",
     "greet the user",
     "introduce yourself",
@@ -671,8 +672,16 @@ def _client_owns_opener(query_params) -> bool:
 
 def _is_hume_greeting_instruction(text: str) -> bool:
     """Is this Hume's own chat-start instruction, rather than something a human said?"""
-    normalized = text.lower().strip().lstrip("\"'")
-    return any(normalized.startswith(p) for p in _HUME_GREETING_PATTERNS)
+    # Hume normally sends the instruction as the entire message. On a physical
+    # device it can later prepend that same instruction to the user's actual
+    # transcript (for example, ``Speak your greeting to the user. Hello.``).
+    # A prefix match silently discarded those real turns. Ignore only harmless
+    # terminal punctuation and require the whole normalized message to match.
+    import re
+
+    normalized = text.lower().strip().strip("\"'")
+    normalized = re.sub(r"[\s.!?]+$", "", normalized)
+    return normalized in _HUME_GREETING_PATTERNS
 
 
 def _log_turn_latency(

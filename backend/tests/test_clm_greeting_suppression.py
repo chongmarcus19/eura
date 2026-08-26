@@ -87,6 +87,31 @@ async def test_without_the_hint_the_greeting_is_also_silent():
     assert _spoken(raw) == ""
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        f"{GREETING_INSTRUCTION}. Hello.",
+        f"{GREETING_INSTRUCTION}. Jeans and a hoodie mostly.",
+        f"{GREETING_INSTRUCTION}. Hello. {{slightly interested}}",
+    ],
+)
+@pytest.mark.asyncio
+async def test_greeting_prefix_does_not_swallow_real_user_speech(monkeypatch, content):
+    """A prepended chat-start instruction must not erase later device speech."""
+    monkeypatch.setattr(hume, "_controllers", {})
+    built = []
+    monkeypatch.setattr(
+        hume,
+        "_get_or_create_controller",
+        lambda *a, **k: built.append(a) or (_ for _ in ()).throw(RuntimeError("controller reached")),
+    )
+
+    with pytest.raises(RuntimeError, match="controller reached"):
+        await _drain(hume.generate_live_response([{"role": "user", "content": content}], "sess-device"))
+
+    assert built
+
+
 @pytest.mark.asyncio
 async def test_suppression_is_scoped_to_the_greeting_turn(monkeypatch):
     """The flag stays on the socket URL for the whole connection, so a first-turn-only

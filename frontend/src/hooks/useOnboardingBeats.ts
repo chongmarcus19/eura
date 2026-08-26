@@ -192,7 +192,7 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     })();
   }, [active, isDone, beat, playOrDwell]);
 
-  // --- Beat 5: pre-connect Hume, then the session opener. ---
+  // --- Beat 5: play the session opener, then connect Hume. ---
   //
   // No personalized readback anymore (board first-session-coaching #6: none of
   // the seven lines landed, and the call was to cut the beat rather than find
@@ -207,8 +207,11 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
   // connecting at Beat 4 would tear itself down for every user who actually
   // connects, which is precisely the group we most want to keep.
   //
-  // The session opener alone covers the handshake either way, and this also
-  // keeps the mic-permission prompt off the Pinterest screen.
+  // On a physical iPhone, starting Hume first lets its AudioHub take over the
+  // shared AVAudioSession while expo-audio is playing session_opener.mp3. The
+  // Simulator does not reproduce that contention, but the phone loses the
+  // opener. Let the bundled line finish before Hume takes the session. The
+  // first-session stage remains visible during the short connection handshake.
   useEffect(() => {
     if (!active || isDone || beat !== 5 || enteredRef.current.has(5)) return;
     enteredRef.current.add(5);
@@ -218,13 +221,16 @@ export function useOnboardingBeats({ active, setMicPaused, connectVoice }: Param
     // reads. Pausing first means the mic is muted the instant it exists.
     // Reversed, there is a live window where it hears Eura's own clips.
     setMicPaused(true);
-    connectVoice().catch((err) => {
-      // A failed pre-connect costs 2-3s at Beat 6, not the onboarding.
-      console.warn("[onboarding] Hume pre-connect failed; Beat 6 will connect on demand", err);
-    });
-
     (async () => {
       await playOrDwell(EURA_AUDIO.onboarding.sessionOpener(), ONBOARDING_TIMELINES.sessionOpener);
+      if (cancelledRef.current) return;
+      try {
+        await connectVoice();
+      } catch (err) {
+        // The first-session stage exposes the disconnected/retry state; audio
+        // onboarding itself is complete and must not be replayed.
+        console.warn("[onboarding] Hume connect failed; first session can retry on demand", err);
+      }
       if (cancelledRef.current) return;
       await finish();
     })();

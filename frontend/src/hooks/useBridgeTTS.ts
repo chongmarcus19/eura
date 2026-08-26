@@ -31,6 +31,10 @@ interface BundledPlaybackOptions {
 // past any legitimate clip length so a lost event can never hang onboarding
 // indefinitely (observed: a stall of ~26s with no native event ever arriving).
 const PLAYBACK_TIMEOUT_MS = 15000;
+// `replace()` swaps AVPlayerItem synchronously, but the new local asset becomes
+// ready asynchronously. Waiting matters on real devices: short cues could win
+// the race while the longer intro/opener remained silent.
+const LOAD_TIMEOUT_MS = 4000;
 // A short visual hold keeps the card from vanishing on the speaker's final
 // consonant. Current phrase gaps are at least 260ms, so this cannot clear the
 // following phrase after it has appeared.
@@ -191,9 +195,46 @@ export function useBridgeTTS() {
 
       player.pause();
       player.replace(source);
-      setIsSpeaking(true);
       audioLevel.value = 0;
 
+      const loaded = await new Promise<boolean>((resolve) => {
+        if (player.isLoaded) {
+          resolve(true);
+          return;
+        }
+        let settled = false;
+        let timeoutId: ReturnType<typeof setTimeout>;
+        const subscription = player.addListener("playbackStatusUpdate", (status: any) => {
+          if (settled) return;
+          if (status.isLoaded) {
+            settled = true;
+            clearTimeout(timeoutId);
+            subscription.remove();
+            resolve(true);
+          } else if (status.playbackState === "failed") {
+            settled = true;
+            clearTimeout(timeoutId);
+            subscription.remove();
+            resolve(false);
+          }
+        });
+        timeoutId = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          subscription.remove();
+          console.warn(
+            `[BridgeTTS] asset did not become ready within ${LOAD_TIMEOUT_MS}ms — skipping it.`,
+          );
+          resolve(false);
+        }, LOAD_TIMEOUT_MS);
+      });
+
+      if (!loaded || token !== runTokenRef.current) {
+        setIsSpeaking(false);
+        return false;
+      }
+
+      setIsSpeaking(true);
       await new Promise<void>((resolve) => {
         if (token !== runTokenRef.current) {
           resolve();
