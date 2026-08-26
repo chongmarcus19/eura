@@ -75,6 +75,7 @@ from controller.coaching_keywords import (
     states_purchase_restraint,
 )
 from controller.coaching_keywords import has_currency_qualification as _has_currency_qualification
+from controller.coaching_keywords import has_durability_promise as _has_durability_promise
 from controller.coaching_keywords import has_perishable_claim as _has_perishable_claim
 from controller.coaching_keywords import is_currency_query as _is_currency_query
 from controller import garment_facts as _garment_facts
@@ -1724,6 +1725,26 @@ class MiraController(
                 ):
                     _rw.LAST_REWRITE_CAPTURE.setdefault("unqualified_currency", []).append(final_response.strip()[:160])
                     logger.warning("[UNQUALIFIED_CURRENCY] static answer to a currency question")
+
+                # GOAL 3 (2026-08-26) — A PROMISE ABOUT A FUTURE SHE CANNOT SEE. The one rule
+                # in the prompt's `claim_register` section that had no detector, and the prompt's
+                # own NOT-exemplar is almost verbatim what shipped: it bans "The construction
+                # holds up in a way Uniqlo's outerwear doesn't" and she said "the duck canvas
+                # holds up in a way Dickies won't over a full season."
+                #
+                # DETECT-ONLY, and not out of caution. Cutting the span leaves "The duck
+                # canvas." — or "It's." from a copular frame — which trips `orphaned_copula`,
+                # and `_guard` then rolls the WHOLE STAGE back: the banned claim ships anyway
+                # AND it costs a `validity_fires`, which is a hard gate. Attribution is not
+                # repair.
+                #
+                # She keeps every fashion fact. "Duck canvas is heavier and more
+                # abrasion-resistant than standard twill" and "raw denim will bleed onto light
+                # shoes for the first few months" pass clean — see `has_durability_promise` for
+                # the scope rule and the corpus behind it.
+                if _has_durability_promise(final_response):
+                    _rw.LAST_REWRITE_CAPTURE.setdefault("durability_promises", []).append(final_response.strip()[:160])
+                    logger.warning("[DURABILITY_PROMISE] a falsifiable claim about how it will survive")
 
                 # E2 — SHE REOPENED A SETTLED OUTFIT. Measured on `endgame_combined`,
                 # visible only after the transport repair three commits ago:

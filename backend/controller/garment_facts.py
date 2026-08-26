@@ -190,18 +190,46 @@ _THICK_HELPS_LAYERING_RE = re.compile(
 )
 
 
-def contradicted_mechanics(response: str) -> list[str]:
-    """Clauses whose physical reasoning runs backwards. Never raises.
+#: WRONG FACTS ABOUT REPAIR (2026-08-26, board Goal 3 / CD's C4).
+#:
+#: "Worn elbows are replaceable, not repairable" shipped in the 20-run batch, and it is simply
+#: incorrect: elbow patching on duck canvas is standard practice — it is one of the oldest
+#: repairs there is, and Carhartt and Filson both sell garments designed to receive it.
+#:
+#: THIS IS A DIFFERENT CLASS FROM THE DURABILITY PROMISE and CD arbitrated the split: that one
+#: is a wrong PREDICTION and lives in `coaching_keywords.has_durability_promise`; this is a
+#: wrong FACT and belongs here, next to the layering mechanics, because it has the same shape —
+#: no garment needed, wrong for every instance, checkable by anyone who knows clothes.
+#:
+#: Narrow by construction. The claim being caught is the DENIAL of a repair that exists, not
+#: any sentence about repair: "that's not worth repairing" is a judgement about cost and is
+#: hers to make, and "a blown-out crotch seam is past saving" is often true.
+_UNREPAIRABLE_RE = re.compile(
+    r"\b(?:elbows?|knees?|cuffs?|hems?|collars?|seams?|holes?|tears?|button)\b[^.!?]{0,60}"
+    r"\b(?:not|aren'?t|isn'?t|can'?t\s+be|cannot\s+be)\s+(?:be\s+)?repair(?:ed|able)\b"
+    r"|\breplaceable,?\s+not\s+repairable\b"
+    r"|\b(?:can'?t|cannot|impossible\s+to)\s+(?:be\s+)?(?:patch(?:ed)?|darn(?:ed)?|reweav(?:e|ed)|mend(?:ed)?)\b"
+    r"|\b(?:elbows?|knees?)\b[^.!?]{0,40}\breplace(?:d|ment)?,?\s+not\s+repair",
+    re.I,
+)
 
-    Takes NO garments: this is not a claim about a particular piece, it is a claim about
-    what layering IS, and it is wrong for every piece.
+
+def contradicted_mechanics(response: str) -> list[str]:
+    """Clauses whose physical reasoning runs backwards, or whose material fact is wrong.
+
+    Takes NO garments: none of these is a claim about a particular piece, they are claims
+    about what layering IS and what repair IS, and they are wrong for every piece.
     """
     if not isinstance(response, str) or not response:
         return []
     out: list[str] = []
     try:
         for clause in re.split(r"(?<=[.!?;])\s+", response):
-            if _THIN_BLOCKS_LAYERING_RE.search(clause) or _THICK_HELPS_LAYERING_RE.search(clause):
+            if (
+                _THIN_BLOCKS_LAYERING_RE.search(clause)
+                or _THICK_HELPS_LAYERING_RE.search(clause)
+                or _UNREPAIRABLE_RE.search(clause)
+            ):
                 out.append(clause.strip()[:160])
     except Exception:
         return out[:6]
