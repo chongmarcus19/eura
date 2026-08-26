@@ -20,13 +20,83 @@
 // Typed as `number` because RN's require() returns opaque asset handles.
 export type EuraAudioAsset = number;
 
-export const ONBOARDING_CAPTIONS = {
-  intro:
-    "Hey — I’m Eura, your stylist. I can help you put outfits together, find new pieces, or answer pretty much anything about style. Let me see what you’re drawn to.",
-  reaction: "Okay, I can work with that.",
-  pinterestAsk: "Got Pinterest?",
-  sessionOpener: "So — what do you usually throw on most days?",
-} as const;
+export interface EuraCaptionCue {
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
+export interface EuraAudioTimeline {
+  /** Fixed-rate RMS samples generated from the shipped MP3, not guessed at runtime. */
+  envelopeStepMs: number;
+  envelope: readonly number[];
+  /** Phrase cues aligned to the same MP3 clock. */
+  captions: readonly EuraCaptionCue[];
+}
+
+// These envelopes are sampled from the actual checked-in MP3s at 20Hz. Keeping
+// them beside the asset registry makes the relationship reviewable: replacing a
+// take requires regenerating its envelope and retiming its phrases in the same
+// commit. Runtime audio sampling remains available for dynamic speech, but the
+// fixed onboarding experience no longer depends on device sampling support.
+export const ONBOARDING_TIMELINES = {
+  intro: {
+    envelopeStepMs: 50,
+    envelope: [
+      0, 0, 0.36, 0.45, 0.52, 0.36, 0.22, 0, 0.29, 0.47, 0.48, 0.5, 0.42, 0.63, 0.75, 0.6, 0.42,
+      0.38, 0.24, 0.12, 0, 0, 0, 0, 0.35, 0.25, 0.19, 0, 0.44, 0.61, 0.43, 0.29, 0.21, 0.19, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.15, 0.59, 0.21, 0.21, 0.35, 0.24, 0.22, 0.51, 0.21, 0,
+      0.22, 0.16, 0, 0.19, 0.19, 0, 0.32, 0.4, 0.3, 0, 0, 0.2, 0, 0, 0, 0.2, 0, 0.27, 0.15, 0, 0.17,
+      0, 0, 0, 0, 0, 0, 0.25, 0.59, 0.42, 0.31, 0, 0.17, 0.34, 0.28, 0, 0.12, 0.29, 0.18, 0.15, 0,
+      0.29, 0.25, 0, 0.11, 0, 0, 0, 0, 0, 0, 0.32, 0.29, 0.55, 0.49, 0.34, 0, 0.19, 0.16, 0, 0.12,
+      0.42, 0.13, 0.24, 0.4, 0.42, 0.16, 0.17, 0, 0.28, 0.43, 0.53, 0.2, 0, 0.25, 0.2, 0.22, 0,
+      0.35, 0.36, 0, 0, 0.11, 0.21, 0.37, 0.39, 0.32, 0.23, 0.16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0.55, 0.46, 0.23, 0.57, 0.26, 0.24, 0.14, 0.51, 0.46, 0.34, 0.52, 0.25, 0.25, 0.35, 0,
+      0, 0.34, 0.43, 0.4, 0.3, 0.13, 0, 0.14, 0.22, 0.17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0,
+    ],
+    captions: [
+      { startMs: 0, endMs: 2200, text: "Hey — I’m Eura, your stylist." },
+      {
+        startMs: 2440,
+        endMs: 7550,
+        text: "I can help you put outfits together, find new pieces, or answer pretty much anything about style.",
+      },
+      { startMs: 7985, endMs: 9270, text: "Let me see what you’re drawn to." },
+    ],
+  },
+  reaction: {
+    envelopeStepMs: 50,
+    envelope: [
+      0, 0.48, 0.52, 0, 0.1, 0.42, 0.53, 0.44, 0.36, 0.21, 0, 0, 0.21, 0.46, 0.14, 0.1, 0.51, 0.49,
+      0.5, 0.52, 0.09, 0, 0.22, 0.21, 0, 0.46, 0.47, 0.41, 0, 0, 0, 0, 0, 0,
+    ],
+    captions: [{ startMs: 0, endMs: 1410, text: "Okay, I can work with that." }],
+  },
+  pinterestAsk: {
+    envelopeStepMs: 50,
+    envelope: [
+      0, 0.49, 0.61, 0.1, 0, 0.32, 0.63, 0.53, 0.4, 0.36, 0.52, 0.65, 0.49, 0.03, 0.11, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    captions: [{ startMs: 0, endMs: 800, text: "Got Pinterest?" }],
+  },
+  sessionOpener: {
+    envelopeStepMs: 50,
+    envelope: [
+      0, 0.21, 0.58, 0.4, 0.19, 0.15, 0.37, 0.39, 0, 0.1, 0.52, 0.75, 0.57, 0.52, 0.4, 0.36, 0.51,
+      0.18, 0.15, 0.1, 0.18, 0.66, 0.49, 0.45, 0.38, 0.3, 0.34, 0.29, 0.27, 0.1, 0, 0.27, 0.11,
+      0.19, 0.27, 0, 0, 0.12, 0.23, 0.14, 0, 0, 0, 0, 0, 0, 0, 0.38, 0.4, 0, 0, 0.57, 0.68, 0.75,
+      0.53, 0.43, 0.54, 0.49, 0.33, 0.12, 0.34, 0.43, 0.41, 0, 0, 0.37, 0.5, 0.46, 0.38, 0.33, 0.27,
+      0.32, 0.39, 0.39, 0.35, 0, 0, 0, 0.29, 0.29, 0.25, 0.22, 0.14, 0, 0.12, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0,
+    ],
+    captions: [
+      { startMs: 0, endMs: 2015, text: "Let’s get to know your style a little better." },
+      { startMs: 2355, endMs: 4290, text: "What do you usually throw on most days?" },
+    ],
+  },
+} as const satisfies Record<string, EuraAudioTimeline>;
 
 // ---------------------------------------------------------------------------
 // Onboarding — Beats 2-6. Copy is signed off in
@@ -44,6 +114,7 @@ const ONBOARDING_SINGLES: Record<string, EuraAudioAsset> = {
   reaction: require("../../assets/audio/eura/onboarding/reaction.mp3"),
   pinterestAsk: require("../../assets/audio/eura/onboarding/pinterest_ask.mp3"),
   sessionOpener: require("../../assets/audio/eura/onboarding/session_opener.mp3"),
+  precisionLock: require("../../assets/audio/eura/onboarding/precision_lock.mp3"),
   // Not a voice line — a short sound-design cue (source + license in COPY.md).
   entrance: require("../../assets/audio/eura/onboarding/entrance.mp3"),
 };
@@ -57,6 +128,7 @@ export const EURA_AUDIO = {
     intro: (): EuraAudioAsset | null => ONBOARDING_SINGLES.intro ?? null,
     pinterestAsk: (): EuraAudioAsset | null => ONBOARDING_SINGLES.pinterestAsk ?? null,
     sessionOpener: (): EuraAudioAsset | null => ONBOARDING_SINGLES.sessionOpener ?? null,
+    precisionLock: (): EuraAudioAsset | null => ONBOARDING_SINGLES.precisionLock ?? null,
     // One reaction, not one per lane: chips cross lanes constantly, so a
     // lane-specific reaction was mostly firing the "mixed" variant anyway.
     reaction: (): EuraAudioAsset | null => ONBOARDING_SINGLES.reaction ?? null,

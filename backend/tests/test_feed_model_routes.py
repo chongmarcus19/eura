@@ -56,13 +56,15 @@ def test_feed_judge_default_completer_calls_its_own_task(monkeypatch):
     assert seen["kw"].get("temperature") == 0.0
 
 
-def test_task_completer_forwards_temperature_to_anthropic(monkeypatch):
-    # The anthropic branch must pass temperature through (parity with the openai branch).
+def test_task_completer_omits_temperature_for_anthropic(monkeypatch):
+    # New Anthropic SDKs removed sampling parameters from messages.create. This
+    # fake intentionally has a strict signature so forwarding temperature fails
+    # exactly as it did in Railway's first-Mart background build.
     captured = {}
 
     class _FakeMsgs:
-        async def create(self, **kw):
-            captured.update(kw)
+        async def create(self, *, model, max_tokens, messages):
+            captured.update(model=model, max_tokens=max_tokens, messages=messages)
 
             class _R:
                 content = [type("B", (), {"type": "text", "text": "ok"})()]
@@ -79,4 +81,5 @@ def test_task_completer_forwards_temperature_to_anthropic(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
     out = asyncio.run(tc.complete("feed_judge", "p", temperature=0.0, max_tokens=42))
     assert out == "ok"
-    assert captured.get("temperature") == 0.0 and captured.get("max_tokens") == 42
+    assert "temperature" not in captured
+    assert captured["max_tokens"] == 42

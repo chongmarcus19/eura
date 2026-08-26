@@ -430,14 +430,7 @@ export function OnboardingScreen() {
             >
               Eura
             </Text>
-            <Text
-              style={{ color: colors.mutedForeground, opacity: 0.7 }}
-              className="text-base text-center max-w-sm mb-8"
-            >
-              Eura remembers you — sign in so she can.
-            </Text>
-
-            <View className="w-full gap-3">
+            <View className="w-full gap-3 mt-5">
               {/* Social login buttons */}
               <Button
                 onPress={handleGoogleSignIn}

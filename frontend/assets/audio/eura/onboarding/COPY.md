@@ -15,10 +15,10 @@ and Pinterest ask rewritten + entrance cue added at first-session-coaching #6-7;
 Beat 5's readback removed the same round), registered in `src/assets/euraAudio.ts`.
 Measured durations below.
 
-A single user now hears Eura across a shorter flow: intro 9.3s + reaction 2.4s +
-Pinterest ask 1.3s + opener 3.7s + a 0.7s entrance cue on the handoff — 17.4s of
-her own voice/sound, down from ~22.3–24.0s before this round even with the
-readback (3.7–5.4s) included. No readback — Beat 5 was cut rather than rewritten.
+A single user now hears Eura across a shorter flow: a 3.3s Precision Lock cue +
+intro 10.0s + reaction 1.7s + Pinterest ask 1.3s + opener 4.8s + a 0.7s entrance
+cue on the handoff. No readback — Beat 5 was cut rather
+than rewritten.
 
 **Time-to-first-live-exchange:** the ≤45s criterion predates the Beat 5 cut and
 this round's picks. All clips are now final — worth a real device timing pass
@@ -26,8 +26,10 @@ rather than computing it from clip durations alone, since the criterion also
 counted StyleStep/Pinterest interaction time this doc never measured.
 
 ⚠️ **Beat 2 is over its ~8s budget again, knowingly.** The capability frame costs
-about five and a half seconds and is not compressible by re-rolling — 9.3s is the
-line's length, not a slow take. It was trimmed under that budget at #789 for a real
+about five and a half seconds and is not compressible by re-rolling. The selected
+take keeps the delivery connected while adding a brighter, more enthusiastic
+first impression, without manufacturing breathy pauses. It was trimmed under that
+budget at #789 for a real
 reason (nothing has happened yet and the user cannot act) and the frame was moved
 back onto it at #799 for a different real reason (she should introduce herself and
 what she does in one breath, not hand out a menu at the moment she should be
@@ -35,19 +37,27 @@ asking). Accepted with the number visible. If it has to come down, the frame get
 shorter — the take pool does not.
 
 ⚠️ **The pick now decides the criterion.** Everything outside these two clips is
-~30s, so intro + opener has to land under ~15s. The shipped pair is 13.0s. Longer
-takes of both would have totalled 15.1s and missed. Re-measure the pair, not each
+~30s, so intro + opener has to land around 15s. The shipped pair is 14.8s. Longer
+takes of both could miss. Re-measure the pair, not each
 clip alone, after any re-record.
 
 | # | File | Beat | Rendered |
 |---|---|---|---|
-| 1 | `intro.mp3` | 2 | 9.3s |
-| 1 | `reaction.mp3` | 3 | 2.4s |
+| 1 | `intro.mp3` | 2 | 10.0s |
+| 1 | `reaction.mp3` | 3 | 1.7s |
 | 1 | `pinterest_ask.mp3` | 4 | 1.3s |
-| 1 | `session_opener.mp3` | 6 | 3.7s |
+| 1 | `session_opener.mp3` | 6 | 4.8s |
 | 1 | `entrance.mp3` | 6 (handoff cue) | 0.7s |
+| 1 | `precision_lock.mp3` | Before Beat 2 | 3.3s |
 
 Beat 5 (readback) removed — no file, no row.
+
+`precision_lock.mp3` is the in-house **Warm Bloom** sound design selected for
+the Precision Lock arrival: one continuous A-major expansion with an A5 reveal
+at exactly 2.05s, aligned to the animation's lock frame. It contains no samples
+or third-party audio. Reproduce it with
+`frontend/scripts/generate-precision-lock-audio.js` and the ffmpeg command in
+that file.
 
 ## Standing constraints
 
@@ -80,7 +90,7 @@ The first impression. It needs to sound like a person showed up, not like an app
 loaded — and since #799 it is also where she says what she does, in the same breath
 as her name.
 
-**9.3s** (take 5 of five). See the Beat 2 budget note above: this is knowingly over
+**10.0s** (smooth, enthusiastic-direction take with no post-render tempo adjustment). See the Beat 2 budget note above: this is knowingly over
 the ~8s guideline, and the frame is what costs it.
 
 **The coaching prompt quotes this line verbatim** as one of the two things the user
@@ -102,7 +112,7 @@ Short, confident, moves forward. This clip is what makes Beat 3 feel like a
 conversation instead of a form — it should not sound like an acknowledgement
 receipt.
 
-**2.4s (take 4 of four)** — picked at first-session-coaching #6/#7 from the
+**1.7s (take 4 of four, trailing silence trimmed)** — picked at first-session-coaching #6/#7 from the
 energy-direction re-render batch, replacing the original take.
 
 ## Beat 4 — Pinterest ask
@@ -147,9 +157,9 @@ decision (what she says, whether it's still voice), not an un-delete of this.
 
 | File | Line |
 |---|---|
-| `session_opener.mp3` | "So — what do you usually throw on most days?" |
+| `session_opener.mp3` | "Let's get to know your style a little better. What do you usually throw on most days?" |
 
-A transition word and **Q1 of the guided first-session flow**. Nothing else.
+A short transition into **Q1 of the guided first-session flow**. Nothing else.
 
 Three versions deep: #779 offered a three-way fork ("want to put an outfit
 together, find something new, or just pick my brain?"), #788 replaced the fork with
@@ -157,13 +167,11 @@ a capability frame plus the question, and #799 moved the frame to the intro and 
 this as the question alone. Each step removed something the user had to decide about
 before they could answer.
 
-"So —" was written as the bridge off the readback's forward-ending line ("let's
-put that to work") — without it the seam sounded like two recordings spliced
-together. The readback is gone now (see Beat 5 above), but the word still earns
-its place: it reads fine as a bridge off Beat 4's Pinterest ask too, and
-re-testing that specifically is worth doing before assuming it still lands.
+"Let's get to know your style a little better" gives the question a reason to
+arrive. Without it, the dedicated first-session stage opened directly on a
+personal question and felt like an interview starting mid-sentence.
 
-**3.7s** (take 4 of five), down from 8.5s. The coaching model picks up from the
+**4.8s** (prefaced, enthusiastic-direction take; “most days” is intentionally unstressed). The coaching model picks up from the
 user's answer: it is told never to re-ask this and never to repeat the capability
 sentence from the intro. **Re-record this line and the prompt block changes in the
 same commit** — it quotes this string verbatim, and a test fails the build if the

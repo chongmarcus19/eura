@@ -28,11 +28,45 @@ interface OnboardingBeatsProps {
   subtitle: string | null;
   gender: string | null;
   chips: string[];
+  laneConfirmed: boolean;
   onSelectGender: (id: string) => void;
   onToggleChip: (id: string) => void;
   onConfirmLane: () => void;
   onLeavePinterest: () => void;
+  onArrivalStart: (onAudioStart: () => void) => void;
   onArrivalComplete: () => void;
+}
+
+/** A stable two-line rail: captions change inside it without covering the beat. */
+function CaptionRail({ subtitle }: { subtitle: string | null }) {
+  const { colors } = useTheme();
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityLiveRegion="polite"
+      accessibilityRole="text"
+      className="relative h-16 w-full justify-center items-center"
+    >
+      {subtitle && (
+        <Animated.View
+          key={subtitle}
+          entering={FadeIn.duration(150)}
+          exiting={FadeOut.duration(150)}
+          className="absolute items-center"
+          style={{ left: 24, right: 24 }}
+        >
+          <View
+            className="rounded-xl px-4 py-2"
+            style={{ backgroundColor: colors.secondary + "D9", maxWidth: 560 }}
+          >
+            <Text className="text-center text-base leading-6" style={{ color: colors.foreground }}>
+              {subtitle}
+            </Text>
+          </View>
+        </Animated.View>
+      )}
+    </View>
+  );
 }
 
 export function OnboardingBeats({
@@ -43,10 +77,12 @@ export function OnboardingBeats({
   subtitle,
   gender,
   chips,
+  laneConfirmed,
   onSelectGender,
   onToggleChip,
   onConfirmLane,
   onLeavePinterest,
+  onArrivalStart,
   onArrivalComplete,
 }: OnboardingBeatsProps) {
   const { colors } = useTheme();
@@ -62,13 +98,29 @@ export function OnboardingBeats({
         {/* Beat 2 — meeting her. She talks, the user watches. No controls on
             purpose: the first thing that happens is a person showing up. */}
         {beat === 2 && (
-          <View className="flex-1 items-center justify-center px-8">
-            {arrivalReady ? (
-              <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
-            ) : (
-              <EuraArrival onComplete={onArrivalComplete} />
+          <>
+            {!arrivalReady && (
+              <Animated.View exiting={FadeOut.duration(450)} className="absolute inset-0">
+                <EuraArrival onStart={onArrivalStart} onComplete={onArrivalComplete} />
+              </Animated.View>
             )}
-          </View>
+            {arrivalReady && (
+              <Animated.View
+                entering={FadeIn.duration(450)}
+                className="absolute inset-0 items-center justify-center px-8"
+              >
+                <MiraOrb
+                  state={isSpeaking ? "speaking" : "idle"}
+                  size="lg"
+                  audioLevel={audioLevel}
+                />
+                {/* Long intro captions grow beyond the fixed rail; reserve enough
+                    space that their top edge never crowds the orb. */}
+                <View className="h-8" />
+                <CaptionRail subtitle={subtitle} />
+              </Animated.View>
+            )}
+          </>
         )}
 
         {/* Beats 3 and 4 are the two beats the user DOES something on, and they were
@@ -77,13 +129,16 @@ export function OnboardingBeats({
             here in the shell rather than inside StyleStep / PinterestStep: both own
             their own scrolling layout, and neither should have to know it is being
             hosted by the beats. Small size — she is presiding, not performing. */}
-        {(beat === 3 || beat === 4) && (
-          <View className="items-center pt-2 pb-3">
-            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="sm" audioLevel={audioLevel} />
-          </View>
+        {((beat === 3 && !laneConfirmed) || beat === 4) && (
+          <>
+            <View className="items-center pt-2 pb-1">
+              <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="sm" audioLevel={audioLevel} />
+            </View>
+            <CaptionRail subtitle={subtitle} />
+          </>
         )}
 
-        {beat === 3 && (
+        {beat === 3 && !laneConfirmed && (
           <StyleStep
             gender={gender}
             chips={chips}
@@ -91,6 +146,19 @@ export function OnboardingBeats({
             onToggleChip={onToggleChip}
             onConfirm={onConfirmLane}
           />
+        )}
+
+        {/* The form leaves on tap, before audio or persistence can introduce a
+            silent pause. Eura owns the short reaction beat on a clean stage. */}
+        {beat === 3 && laneConfirmed && (
+          <Animated.View
+            entering={FadeIn.duration(220)}
+            className="absolute inset-0 items-center justify-center px-8"
+          >
+            <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
+            <View className="h-3" />
+            <CaptionRail subtitle={subtitle} />
+          </Animated.View>
         )}
 
         {/* Both paths land on Beat 5. Skipping costs no data — the flow past
@@ -103,28 +171,8 @@ export function OnboardingBeats({
         {beat === 5 && (
           <View className="flex-1 items-center justify-center px-8">
             <MiraOrb state={isSpeaking ? "speaking" : "idle"} size="lg" audioLevel={audioLevel} />
-          </View>
-        )}
-
-        {subtitle && (
-          <View
-            pointerEvents="none"
-            accessibilityLiveRegion="polite"
-            accessibilityRole="text"
-            className="absolute left-6 right-6 items-center"
-            style={{ bottom: beat === 3 || beat === 4 ? 92 : 28 }}
-          >
-            <View
-              className="rounded-2xl px-4 py-3"
-              style={{ backgroundColor: colors.foreground + "E8", maxWidth: 560 }}
-            >
-              <Text
-                className="text-center text-base leading-6"
-                style={{ color: colors.background }}
-              >
-                {subtitle}
-              </Text>
-            </View>
+            <View className="h-8" />
+            <CaptionRail subtitle={subtitle} />
           </View>
         )}
       </SafeAreaView>

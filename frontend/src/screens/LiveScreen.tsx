@@ -40,6 +40,7 @@ import type { LiveScreenParams } from "../types/navigation";
 import { useOnboardingBeats } from "../hooks/useOnboardingBeats";
 import { ONBOARDING_KEYS } from "../services/api/config";
 import { OnboardingBeats } from "../components/onboarding/OnboardingBeats";
+import { FirstSessionStage } from "../components/onboarding/FirstSessionStage";
 import { OutfitCarousel } from "../components/live/OutfitCarousel";
 import { ShopProductStrip } from "../components/live/ShopProductStrip";
 import { ReferenceCard } from "../components/ui/ReferenceCard";
@@ -138,20 +139,29 @@ export function LiveScreen() {
   // before the beats have played, so a cold kill mid-Beat-3 would otherwise strand
   // the user past them forever.
   const [beatsEligible, setBeatsEligible] = useState(!!liveParams.onboardingBeats);
+  // Starts behind the beats, then remains as their full-screen live handoff.
+  // Unlike BEATS_COMPLETED, this flag is created only by the new flow, so an
+  // existing onboarded user cannot be swept into a first-session stage.
+  const [firstSessionStageActive, setFirstSessionStageActive] = useState(
+    !!liveParams.onboardingBeats,
+  );
   useEffect(() => {
     (async () => {
       try {
-        const [pending, played] = await AsyncStorage.multiGet([
+        const [pending, played, firstSessionPending] = await AsyncStorage.multiGet([
           ONBOARDING_KEYS.BEATS_PENDING,
           ONBOARDING_KEYS.BEATS_COMPLETED,
+          ONBOARDING_KEYS.FIRST_SESSION_PENDING,
         ]);
         const isPending = pending[1] === "true";
         const hasPlayed = played[1] === "true";
+        const hasFirstSessionPending = firstSessionPending[1] === "true";
         // The nav param is a fast path, not the gate: params handed to a nested
         // tab navigator via replace() were not arriving here, which sent every
         // new user straight past the beats onto a bare Live screen.
         const eligible = (isPending || !!liveParams.onboardingBeats) && !hasPlayed;
         setBeatsEligible(eligible);
+        setFirstSessionStageActive(eligible || hasFirstSessionPending);
         if (__DEV__) {
           console.log(
             `[beats] eligible=${eligible} (pending=${isPending} played=${hasPlayed} navParam=${!!liveParams.onboardingBeats})`,
@@ -171,14 +181,15 @@ export function LiveScreen() {
     connectVoice,
   });
   const areBeatsActive = beatsEligible && !beats.isDone;
+  const isOnboardingExperienceActive = areBeatsActive || firstSessionStageActive;
   // Mirror into SidebarContext so the tab bar (outside this screen's bounds —
   // it's a Tab.Navigator sibling, not covered by the beats overlay) can hide
   // itself while beats run. Board first-session-coaching #1 issue 4.
   const { setBeatsActive } = sidebarContext;
   useEffect(() => {
-    setBeatsActive(areBeatsActive);
+    setBeatsActive(isOnboardingExperienceActive);
     return () => setBeatsActive(false);
-  }, [areBeatsActive, setBeatsActive]);
+  }, [isOnboardingExperienceActive, setBeatsActive]);
 
   // Eura asked to look. Ask for the camera at THIS moment if we've never asked — she's just given
   // the user a reason, which beats a cold permission prompt at launch. If it's denied, tell her so
@@ -474,6 +485,15 @@ export function LiveScreen() {
     // in a conversation, so the orb must hang up — not cheerfully start a second one on top.
     if (isSessionActive) {
       await disconnect();
+      if (firstSessionStageActive) {
+        // The user's hang-up is the intentionally simple first-session boundary.
+        // Reveal Home immediately; persistence only decides whether a killed app
+        // needs to restore the stage on its next launch.
+        setFirstSessionStageActive(false);
+        AsyncStorage.removeItem(ONBOARDING_KEYS.FIRST_SESSION_PENDING).catch((err) => {
+          console.warn("[onboarding] could not persist first-session completion", err);
+        });
+      }
     } else if (connectionStatus === "connecting") {
       // Don't toggle during connection — just wait
       return;
@@ -605,7 +625,7 @@ export function LiveScreen() {
             {interactionMode === "voice" && <ConstellationBackdrop variant="live" />}
 
             {/* Mode Toggle — Voice / Text + Auto lightning (top right) */}
-            {!areBeatsActive && (
+            {!isOnboardingExperienceActive && (
               <View
                 style={{
                   position: "absolute",
@@ -764,8 +784,8 @@ export function LiveScreen() {
 
             {/* ===== VOICE MODE UI ===== */}
             {/* Onboarding Beats 2-5 — full-bleed above everything. Unmounts
-                itself when the session opener finishes, leaving the user on a
-                Live screen whose socket is already connected. */}
+                after the opener, leaving the connected socket inside the
+                dedicated first-session stage. */}
             {areBeatsActive && (
               <OnboardingBeats
                 beat={beats.beat}
@@ -775,11 +795,34 @@ export function LiveScreen() {
                 subtitle={beats.subtitle}
                 gender={beats.gender}
                 chips={beats.chips}
+                laneConfirmed={beats.laneConfirmed}
                 onSelectGender={beats.selectGender}
                 onToggleChip={beats.toggleChip}
                 onConfirmLane={beats.confirmLane}
                 onLeavePinterest={beats.leavePinterest}
+                onArrivalStart={beats.startArrival}
                 onArrivalComplete={beats.markArrivalComplete}
+              />
+            )}
+
+            {/* The pre-recorded opener and live conversation share the same orb
+                stage. Home is revealed only when the user intentionally ends
+                this first call; the Hume and sidecar hooks never remount. */}
+            {firstSessionStageActive && !areBeatsActive && (
+              <FirstSessionStage
+                connectionStatus={connectionStatus}
+                agentState={agentState}
+                agentTranscript={agentTranscript}
+                audioLevel={audioLevel}
+                isSessionActive={isSessionActive}
+                isAudioEnabled={isAudioEnabled}
+                isSidecarConnected={isSidecarConnected}
+                isMicPermissionDenied={isMicPermissionDenied}
+                error={error}
+                isShowingEura={isShowingEura}
+                onOrbPress={handleConnect}
+                onToggleAudio={toggleAudio}
+                onOpenCamera={handleOpenCamera}
               />
             )}
 

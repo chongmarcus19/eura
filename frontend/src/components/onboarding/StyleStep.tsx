@@ -110,12 +110,9 @@ export function StyleStep({
           <Text className="font-display text-3xl mb-2" style={{ color: colors.foreground }}>
             Pick your lane
           </Text>
-          <Text className="text-base mb-8" style={{ color: colors.mutedForeground, opacity: 0.8 }}>
-            Tap what you&apos;re drawn to. Up to three — or none, and I&apos;ll figure it out.
-          </Text>
         </Animated.View>
 
-        <Animated.View entering={FadeInUp.duration(400).delay(100)}>
+        <Animated.View entering={FadeInUp.duration(400).delay(100)} className="mt-8">
           <Text className="text-lg font-semibold mb-3" style={{ color: colors.foreground }}>
             I want to be styled in...
           </Text>
@@ -166,11 +163,12 @@ export function StyleStep({
               {AESTHETICS.map((option) => {
                 const isSelected = chips.includes(option.id);
                 const atLimit = !isSelected && chips.length >= 3;
+                const isDisabled = atLimit;
                 return (
                   <TouchableOpacity
                     key={option.id}
                     onPress={() => onToggleChip(option.id)}
-                    disabled={atLimit}
+                    disabled={isDisabled}
                     className="rounded-full px-4 py-2.5"
                     style={{
                       backgroundColor: isSelected ? colors.primary + "18" : colors.secondary,
@@ -180,7 +178,7 @@ export function StyleStep({
                     }}
                     activeOpacity={0.7}
                     accessibilityRole="button"
-                    accessibilityState={{ selected: isSelected, disabled: atLimit }}
+                    accessibilityState={{ selected: isSelected, disabled: isDisabled }}
                   >
                     <Text
                       className="text-sm font-semibold"
@@ -201,18 +199,18 @@ export function StyleStep({
           onPress={() => {
             if (canContinue) onConfirm();
           }}
-          disabled={!canContinue}
+          disabled={!gender}
           className="w-full rounded-full h-12 items-center justify-center"
           style={{
-            backgroundColor: canContinue ? colors.primary : colors.secondary,
-            opacity: canContinue ? 1 : 0.5,
+            backgroundColor: gender ? colors.primary : colors.secondary,
+            opacity: gender ? 1 : 0.5,
           }}
           activeOpacity={0.8}
           accessibilityRole="button"
         >
           <Text
             className="font-semibold text-base"
-            style={{ color: canContinue ? colors.primaryForeground : colors.mutedForeground }}
+            style={{ color: gender ? colors.primaryForeground : colors.mutedForeground }}
           >
             Continue
           </Text>

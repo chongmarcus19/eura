@@ -49,7 +49,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   /**
    * Wipe every device-scoped onboarding flag.
    *
-   * There are three, and they must always move together. hasCompletedOnboarding
+   * These flags must always move together. hasCompletedOnboarding
    * gates navigation; onboardingBeatsCompleted stops the beats replaying;
    * hasSeenMiraGreeting stops the first-run welcome card. All are device-scoped,
    * so a stale one from a previous account on this device silently robs the next
@@ -61,6 +61,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ONBOARDING_KEYS.COMPLETED,
       ONBOARDING_KEYS.BEATS_PENDING,
       ONBOARDING_KEYS.BEATS_COMPLETED,
+      ONBOARDING_KEYS.FIRST_SESSION_PENDING,
       ONBOARDING_KEYS.GREETING_SEEN,
     ]);
     setHasCompletedOnboardingState(false);
