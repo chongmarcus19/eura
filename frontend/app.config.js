@@ -30,11 +30,12 @@ const PROFILE_SHIPS_A_BUNDLE = !["development", "development-simulator"].include
 
 // EXPO_PUBLIC_API_URL is absent from this list on purpose — config.ts falls back
 // to https://api.eura.style, so an unset value is harmless.
-const REQUIRED_ENV = [
-  "EXPO_PUBLIC_HUME_API_KEY",
-  "EXPO_PUBLIC_HUME_CONFIG_ID",
-  "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID",
-];
+//
+// EXPO_PUBLIC_HUME_API_KEY is absent because it no longer exists (audit S5). The
+// EVI socket now opens with a short-lived token minted by the backend, so the
+// account key lives only in Railway and never reaches a bundle. Do not add it
+// back — an EXPO_PUBLIC_* value is, by definition, shipped inside the app.
+const REQUIRED_ENV = ["EXPO_PUBLIC_HUME_CONFIG_ID", "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID"];
 
 const googleServicesFile = process.env.GOOGLE_SERVICES_PLIST || "./GoogleService-Info.plist";
 

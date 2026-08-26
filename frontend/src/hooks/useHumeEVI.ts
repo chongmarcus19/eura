@@ -18,6 +18,7 @@ import NativeAudio, {
   type AudioOutputLevelPayload,
 } from "../../modules/audio";
 import { readCachedLocation } from "./useEuraLocation";
+import { getHumeAccessToken, invalidateHumeAccessToken } from "../services/api/voice.service";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ONBOARDING_KEYS } from "../services/api/config";
 import { type SharedValue, useSharedValue, withTiming } from "react-native-reanimated";
@@ -25,7 +26,6 @@ import { type SharedValue, useSharedValue, withTiming } from "react-native-reani
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";
 export type AgentState = "idle" | "listening" | "thinking" | "speaking";
 
-const HUME_API_KEY = process.env.EXPO_PUBLIC_HUME_API_KEY || "";
 const HUME_CONFIG_ID = process.env.EXPO_PUBLIC_HUME_CONFIG_ID || "";
 const HUME_EVI_WS_URL = "wss://api.hume.ai/v0/evi/chat";
 
@@ -344,9 +344,9 @@ export function useHumeEVI(): UseHumeEVIReturn {
     setError(null);
 
     try {
-      if (!HUME_API_KEY || !HUME_CONFIG_ID) {
+      if (!HUME_CONFIG_ID) {
         throw new Error(
-          "Hume EVI is not configured. Set EXPO_PUBLIC_HUME_API_KEY and EXPO_PUBLIC_HUME_CONFIG_ID, then restart Metro.",
+          "Hume EVI is not configured. Set EXPO_PUBLIC_HUME_CONFIG_ID, then restart Metro.",
         );
       }
 
@@ -361,13 +361,20 @@ export function useHumeEVI(): UseHumeEVIReturn {
         throw new Error("Eura needs the microphone to talk");
       }
 
-      // Build WebSocket URL with API key and config. Hume forwards socket query
+      // A backend-minted access token, NOT the account API key (audit S5). The key
+      // used to be inlined into the bundle by EXPO_PUBLIC_* and sent in this URL,
+      // which made it extractable from any installed build. Cached in memory by
+      // voice.service, so this is usually not a network call — it is in front of
+      // the socket, and voice connect is the most latency-sensitive path we have.
+      const accessToken = await getHumeAccessToken();
+
+      // Build WebSocket URL with the token and config. Hume forwards socket query
       // params through to our custom language model endpoint, so append the cached
       // lat/lon — the backend CLM reads them (parse_location) to resolve weather.
       // Read imperatively (not via hook state) so the mount-time pre-connect doesn't
       // race the location cache's async hydration. Omitted when there's no fresh
       // cached fix (permission denied / not yet asked / stale).
-      let wsUrl = `${HUME_EVI_WS_URL}?api_key=${HUME_API_KEY}&config_id=${HUME_CONFIG_ID}`;
+      let wsUrl = `${HUME_EVI_WS_URL}?access_token=${accessToken}&config_id=${HUME_CONFIG_ID}`;
       const loc = await readCachedLocation();
       if (loc) {
         wsUrl += `&lat=${loc.latitude.toFixed(4)}&lon=${loc.longitude.toFixed(4)}`;
@@ -421,6 +428,11 @@ export function useHumeEVI(): UseHumeEVIReturn {
 
       ws.onerror = (err: any) => {
         console.error("[HumeEVI] WebSocket error:", err);
+        // A rejected socket may mean the access token is dead — revoked
+        // credentials, clock skew, a backend restart. We cannot tell which from
+        // here, so drop it and let the next connect mint a fresh one. Cheap: the
+        // worst case is one extra round-trip on a connect that already failed.
+        invalidateHumeAccessToken();
         setError("Connection error");
         setConnectionStatus("error");
       };
