@@ -436,6 +436,7 @@ def run_coach(
     onboarding: bool = False,
     shop: str = "default",
     shop_async: str = "immediate",
+    dry_run: bool = False,
 ) -> dict:
     """Run the BUILD LOOP on EC2 — Qwen plays the user, Eura coaches, auto-starting the box.
 
@@ -480,6 +481,24 @@ def run_coach(
                   first date outfit". That is why all 14 runs in the 2026-08-20 batch
                   opened on a dual occasion.
 
+        dry_run: VALIDATE AND STOP. Runs every argument check and returns what WOULD be
+                 fired — persona, pack, closet, gate, ref — without starting the instance,
+                 without vLLM, and without a coaching call. `{"dry_run": true}` in the
+                 return is the marker that nothing ran.
+
+                 WHY IT EXISTS (board NON-OUTFIT-SCENARIOS-2026-08-26, posts 7 and 8). This
+                 door validates its arguments and THEN boots a machine, with no way to reach
+                 the first half without paying for the second. A unit test written to check
+                 that nine new packs were reachable called it expecting a validation error,
+                 did not get one — a registered pack passes, and none of those packs bound a
+                 persona — and fired NINE detached runs at the box. They died in argparse on
+                 `main`, which did not have the packs, so nothing was spent; against a branch
+                 that HAD them it would have been nine full runs, one with commerce on. The
+                 saving grace was luck.
+
+                 So: anything that wants to know whether a call is well-formed asks with
+                 dry_run=True. Nothing else in the harness should have to guess.
+
     Returns immediately with a run handle; the run is detached and outlives the SSH
     session. Poll ec2_status(), then tail_run_log(log_path) for the scorecard —
     which counts the MCP's own per-turn build_loop grading (proposed / named a piece /
@@ -509,9 +528,9 @@ def run_coach(
         # gives: the run is detached, so a bad argument would otherwise start an
         # instance, report "started", and die on the box with the caller none the
         # wiser. A pack name is the easiest thing in this signature to typo.
-        if pack:
-            from harness.coach_drive import PACKS
+        from harness.coach_drive import PACKS
 
+        if pack:
             if pack not in PACKS:
                 return {
                     "error": f"unknown pack {pack!r} — choose from {', '.join(sorted(PACKS))}"
@@ -525,6 +544,25 @@ def run_coach(
                         "incoherent against any other, and measures nothing."
                     )
                 }
+        # EVERY CHECK ABOVE THIS LINE IS FREE; EVERYTHING BELOW IT COSTS MONEY. The boundary is
+        # deliberate and is the whole point of the flag — see the docstring.
+        if dry_run:
+            return {
+                "dry_run": True,
+                "would_run": {
+                    "persona": persona,
+                    "pack": pack or None,
+                    "turns": len(PACKS[pack]["replies"]) if pack else int(turns),
+                    "closet": "onboarded" if onboarding else ("cold" if cold else "warm"),
+                    "server": server,
+                    "shop": shop,
+                    "shop_async": shop_async,
+                    "ref": ref,
+                    "occasion": (PACKS[pack]["occasion"] if pack else occasion) or None,
+                },
+                "note": "validated only — no instance started, no vLLM, no coaching call, nothing spent.",
+            }
+
         cfg = _cfg()
         # See run_scenario: `state == running` is NOT proof the box is usable.
         boot = ec2_lifecycle.start(cfg, wait=True)

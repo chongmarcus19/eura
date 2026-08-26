@@ -151,6 +151,10 @@ class TestStashLifecycle:
 
         # `source_type` joined _SHOP_STASH_FIELDS in 225920a (Problem 8 R2 FIX 2) so a later turn
         # can still frame a pick as secondhand — it rides along, None when the pick isn't resale.
+        # `engine` joined it for the commerce batch (board NON-OUTFIT-SCENARIOS-2026-08-26 item 4):
+        # which lane served the row, catalog or serpapi. Same shape — present, None when the
+        # producer did not set it — because a stashed pick that cannot be attributed to a lane
+        # cannot answer the first question anyone asks of a commerce artifact.
         raw = [
             {
                 "title": "XX Chino",
@@ -180,6 +184,7 @@ class TestStashLifecycle:
                 "source_type": None,
                 "price": "$90",
                 "product_url": "http://x",
+                "engine": None,
             },
             {
                 "title": "Vintage 501",
@@ -188,6 +193,7 @@ class TestStashLifecycle:
                 "source_type": "resale",
                 "price": "$120",
                 "product_url": "http://y",
+                "engine": None,
             },
         ]
 

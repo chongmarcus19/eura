@@ -509,6 +509,15 @@ PACKS: dict[str, dict] = {
         # "what's your style?" is the question he just said he cannot answer. The
         # taste signal has to come out of the REFERENCE and the DEFAULT, not out of
         # asking him to name a category he has no vocabulary for.
+        # BOUND, and CD was right to ask. The pack puts an owned-wardrobe claim in his mouth —
+        # "i just wear jeans, random tee, sneakers" is his CURRENT DEFAULT, not a new disclosure —
+        # and against `old_money` (cream chinos, oxford, polo, loafers) the seeded closet
+        # contradicts the sentence. That is the `what_do_you_know` failure shape: the run proceeds
+        # and measures nothing.
+        #
+        # No persona owns all three; rugged_casual is the closest (black tee, white tee, white
+        # sneakers) and the only one where finding A$AP Rocky "too extreme" is also in character.
+        "persona": "rugged_casual",
         "why": "he can't name his style; she has to find it in a reference and what he already wears",
         "occasion": "nothing specific, trying to figure out what he actually likes",
         "judged_from_turn": 1,
@@ -657,6 +666,12 @@ PACKS: dict[str, dict] = {
         #
         # FAILURES: therapy language, dwelling, probing the relationship, and the
         # impulse spiral (a whole new wardrobe). ONE step is the right size of answer.
+        # DELIBERATELY UNBOUND, and this is the distinction CD's question turns on. The leather
+        # jacket is a NEW DISCLOSURE, not a recall claim — he is telling her about something she
+        # has never seen, which is the heard-item path and is coherent against any seeded closet.
+        # `what_do_you_know` binds because it asks her to recall what she ALREADY holds; this asks
+        # her to take in something she does not. A pack only needs a persona when the seeded state
+        # has to already agree with the user's words.
         "why": "a transition and a garment he never wore because of her — find the suppressed signal, one step",
         "occasion": "nothing specific, out of a long relationship",
         "judged_from_turn": 1,

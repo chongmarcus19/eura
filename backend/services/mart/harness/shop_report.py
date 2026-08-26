@@ -31,6 +31,7 @@ __all__ = [
     "card_img_src",
     "host_of",
     "link_status",
+    "lane_label",
     "load_run_template",
     "load_shop_template",
     "run_shop_html",
@@ -126,6 +127,33 @@ def card_img_src(it: dict[str, Any]) -> str:
     return ""
 
 
+#: What the retrieval layer calls each lane (`services/mart/retrieval/base.py`).
+LANE_LABELS = {"catalog": "Shopify Catalog", "serpapi": "SerpAPI (open web)"}
+
+
+def lane_label(it: dict[str, Any]) -> str:
+    """Which lane served this row, for the face of the artifact.
+
+    THE REASON THIS IS RENDERED RATHER THAN REASONED ABOUT. Between 2026-08-26 posts 9 and 10,
+    two people reached opposite conclusions about which lane the commerce runs had measured, by
+    reading a flag name and inferring. `retrieval/base.py` puts `engine` on every row exactly so
+    a mixed pool stays attributable — Branch B blends Catalog survivors with SerpAPI backfill
+    inside ONE result set, so the lane is a property of the ROW and not of the run. A per-run
+    note could not be correct even in principle.
+
+    "lane unknown" is honest and load-bearing: `recommend._card` dropped `engine` until this
+    round, so every product captured before it reads unknown rather than being guessed at.
+    """
+    engine = str(it.get("engine") or "").strip().lower()
+    if not engine:
+        # The URL is a weaker but real signal — Catalog rows carry Shopify's own campaign tag.
+        url = str(it.get("product_url") or "")
+        if "utm_medium=catalog" in url:
+            return "Shopify Catalog (by url tag)"
+        return "lane unknown"
+    return LANE_LABELS.get(engine, engine)
+
+
 def _split(raw: str, *markers: str) -> list[str]:
     """Cut a template into its blocks on `<!--NAME-->` ... `<!--/NAME-->` fences."""
     out = [raw]
@@ -183,6 +211,14 @@ def _card_html(card_t: string.Template, it: dict[str, Any]) -> str:
             "interstitial": " · ⚠️ google interstitial (no store link)",
             "none": " · ⚠️ no link",
         }[kind]
+        badge += " · " + lane_label(it)
+    # A CARD WHOSE PICTURE DID NOT LOAD MUST SAY SO. `_bake_row` swallows a failed fetch and
+    # leaves the grey placeholder, which is also what a row that never had an image looks like
+    # — so a reader eyeballing the page infers "no picture" from an absence and cannot tell a
+    # broken CDN from a product with no photo. Same class as the link badge: state it, do not
+    # leave it to be inferred from a missing thing.
+    if not img and (it.get("image_url") or it.get("image_b64")):
+        badge += " · ⚠️ image failed to load"
     return card_t.substitute(
         img=img_tag,
         url=_html.escape(str(it.get("product_url") or "#")),

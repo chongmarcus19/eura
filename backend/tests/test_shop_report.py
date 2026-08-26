@@ -159,3 +159,85 @@ def test_a_stash_missing_a_field_still_renders(missing):
     stash = {"query": "q", "budget_max": 100, "ts": "t", "response": "r", "products": [PRODUCT]}
     stash.pop(missing)
     assert sr.shop_html(stash)
+
+
+# --------------------------------------------------------------------------- #
+# lane provenance (board NON-OUTFIT-SCENARIOS-2026-08-26 item 4)               #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "row,expected",
+    [
+        ({"engine": "catalog"}, "Shopify Catalog"),
+        ({"engine": "serpapi"}, "SerpAPI (open web)"),
+        ({"product_url": "https://x.com/p?utm_medium=catalog"}, "Shopify Catalog (by url tag)"),
+        ({}, "lane unknown"),
+        ({"engine": "somethingnew"}, "somethingnew"),
+    ],
+)
+def test_lane_label_reads_the_row_not_a_flag(row, expected):
+    """Between board posts 9 and 10, two people reached OPPOSITE conclusions about which lane the
+    first commerce runs had measured, both by reading a flag name and inferring. Branch B blends
+    Catalog survivors with SerpAPI backfill inside ONE result set, so the lane is a property of the
+    row — a per-run note could not be correct even in principle."""
+    assert sr.lane_label(row) == expected
+
+
+def test_an_unknown_lane_says_unknown_rather_than_guessing():
+    """`recommend._card` dropped `engine` until this round, so every product captured before it
+    genuinely has no lane. Saying so beats defaulting to either one and being wrong half the time
+    in a report someone is about to draw a conclusion from."""
+    assert sr.lane_label({"engine": ""}) == "lane unknown"
+    assert "lane unknown" in sr.shop_html({"query": "q", "products": [{"title": "T"}]})
+
+
+def test_the_lane_is_on_the_face_of_the_report():
+    html = sr.shop_html({"query": "q", "products": [{**PRODUCT, "engine": "catalog"}]})
+    assert "Shopify Catalog" in html
+
+
+# --------------------------------------------------------------------------- #
+# the zero-product run — CD gates his review on this                           #
+# --------------------------------------------------------------------------- #
+
+
+def test_a_run_with_no_products_still_renders_its_reference_cards():
+    """Reference cards fire on ANY turn where she names a garment — the trigger is her own words,
+    not a shop intent — so six of nine wave-2 packs run at shop default and still have a visual
+    surface. A report that rendered only for commerce runs would leave those read blind, and the
+    reader would not know it."""
+    html = sr.run_shop_html(
+        "coach run",
+        [
+            {"n": 1, "user": "hi", "eura": "hey"},
+            {
+                "n": 2,
+                "user": "what should i wear",
+                "eura": "A camp collar shirt would work.",
+                "reference_cards": [
+                    {"item_name": "camp collar shirt", "brand": "Drake's", "image_b64": "data:image/jpeg;base64,AA"}
+                ],
+            },
+        ],
+    )
+    assert "camp collar shirt" in html
+    assert html.count('<div class="card">') == 1
+    assert "no cards or products on this turn" in html  # turn 1, stated rather than omitted
+
+
+def test_a_run_with_nothing_at_all_still_produces_a_page():
+    """An empty report says "this batch surfaced nothing", which is a finding. A MISSING report
+    says nothing at all, and after a batch the two get read identically."""
+    html = sr.run_shop_html("coach run", [{"n": 1, "user": "hi", "eura": "hey"}])
+    assert '<div class="turn">' in html and "no cards or products" in html
+
+
+def test_a_card_whose_image_failed_to_load_says_so():
+    """A failed fetch leaves the same grey placeholder as a row that never had an image, so a
+    reader eyeballing the page infers "no picture" from an absence and cannot tell a broken CDN
+    from a product with no photo. Same rule as the link badge: state it."""
+    broken = {"title": "T", "product_url": "https://s.com/p", "image_url": "https://cdn/gone.jpg"}
+    assert "image failed to load" in sr.shop_html({"query": "q", "products": [broken]})
+    # A row that never had one is NOT flagged — that is not a failure.
+    assert "image failed to load" not in sr.shop_html({"query": "q", "products": [{"title": "T"}]})

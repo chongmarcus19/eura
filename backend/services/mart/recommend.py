@@ -152,6 +152,19 @@ def _card(p: Any) -> dict[str, Any]:
         "product_url": p.product_url,
         "category": getattr(p, "category", "") or "",
         "immersive_token": getattr(p, "immersive_token", "") or "",
+        # WHICH LANE SERVED THIS ROW — "catalog" | "serpapi". `retrieval/base.py` puts `engine`
+        # on every row precisely so a mixed pool stays attributable ("Branch B mixes Catalog
+        # survivors with SerpAPI backfill"), and this trim dropped it, so by the time a product
+        # reached a card, a stash or a report, the lane was gone. The only way left to tell a
+        # vouched Catalog row from an open-web one was to remember which flags were set and
+        # reason about their names — which failed twice in two days, for two different people,
+        # on EURA_SHOP_OPENWEB_PRIMARY (board NON-OUTFIT-SCENARIOS-2026-08-26, posts 9 and 10).
+        #
+        # ADDITIVE AND INVISIBLE TO PRODUCTION: `card_contract.SHOP_CARD_FIELDS` whitelists what
+        # crosses either transport and does not include `engine`, so nothing new reaches the
+        # phone. It reaches the harness, the stash and the report, which is where the question
+        # gets asked.
+        "engine": getattr(p, "engine", "") or "",
     }
 
 

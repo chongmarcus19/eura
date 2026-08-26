@@ -691,7 +691,11 @@ def _parse_shop_count(text: str) -> tuple[int | None, bool]:
 # small: enough for Eura to read back retailer + price and for the future sidecar card to render,
 # without holding image bytes or the full SerpAPI payload in session state. `source_type`
 # (Problem 8 R2 FIX 2) rides along so a later turn can still frame a pick as secondhand.
-_SHOP_STASH_FIELDS = ("title", "brand", "source", "source_type", "price", "product_url")
+# `engine` rides along (board NON-OUTFIT-SCENARIOS-2026-08-26 item 4): which lane served the
+# row — catalog or serpapi. Without it a stashed pick cannot be attributed to a lane after the
+# fact, and "was this the vouched surface or the open web" is the first question asked of any
+# commerce artifact.
+_SHOP_STASH_FIELDS = ("title", "brand", "source", "source_type", "price", "product_url", "engine")
 
 
 def _compact_shop_products(products: list) -> list[dict]:

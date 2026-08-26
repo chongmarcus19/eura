@@ -189,6 +189,10 @@ REASONED_TURN_FIELDS: tuple[str, ...] = (
 #: ever disagree about what a store link is, those tests are where it shows.
 _GOOGLE_HOSTS = ("google.com", "google.co.uk", "googleadservices.com")
 
+#: Mirrors services/mart/harness/shop_report.LANE_LABELS — the harness cannot import it (stdio
+#: boundary), and both suites pin the same mapping.
+_LANE_LABELS = {"catalog": "Shopify Catalog", "serpapi": "SerpAPI (open web)"}
+
 
 def _link_status(prod: dict[str, Any]) -> tuple[str, str]:
     """Does this product's buy link go to a shop? -> (resolved|direct|interstitial|none, host).
@@ -358,6 +362,12 @@ class CoachRun:
                 bits = [str(prod.get("brand") or "?"), str(prod.get("price") or "?")]
                 if prod.get("source"):
                     bits.append(str(prod["source"]))
+                # WHICH LANE SERVED THIS ROW. Branch B blends Catalog survivors with SerpAPI
+                # backfill inside ONE result set, so the lane is a property of the row and a
+                # per-run note could not be right even in principle. Two people reached opposite
+                # conclusions about which lane the first commerce runs measured by reading a flag
+                # name and inferring; nobody has to infer now.
+                bits.append(_LANE_LABELS.get(str(prod.get("engine") or "").lower(), "lane unknown"))
                 out.append(
                     f"  [PRODUCT {i}] {str(prod.get('title') or '?')[:70]}  ({' · '.join(bits)})"
                 )
