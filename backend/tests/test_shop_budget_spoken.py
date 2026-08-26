@@ -138,3 +138,75 @@ def test_parsed_budget_drops_over_budget_product():
     under = SimpleNamespace(price_amount=90.0)
     assert _within_budget(over, budget) is False
     assert _within_budget(under, budget) is True
+
+
+# ---------------------------------------------------------------------------
+# A VOICE PRODUCT CANNOT REQUIRE A DOLLAR SIGN (2026-08-26, board Goal 5).
+#
+# Measured before the fix, and the pair is the whole finding:
+#
+#     "nothing over $200"  -> 200.0
+#     "nothing over 200"   -> None
+#
+# No cue covered the bare phrase and the bare-price fallback needs the sign, so nothing over
+# two hundred parsed to no ceiling at all. That is the root cause of P1-9 AND of the
+# `in_budget None` reading in the 20-run batch — one bug, not two paths with different
+# enforcement. Nothing filtered the $532 Stone Island because nothing was ever asked to.
+#
+# The false-positive half matters more than usual here: `_parse_shop_budget` runs on EVERY
+# turn, so a cue that over-fires turns an ordinary sentence into a price cap on a turn that
+# was never about money.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "utterance,expected",
+    [
+        ("nothing over 200", 200.0),
+        ("nothing over $200", 200.0),
+        ("nothing above 150", 150.0),
+        ("nothing past 300", 300.0),
+        ("nothing more than 120", 120.0),
+        ("keep it under 200", 200.0),
+        ("stay under two hundred", 200.0),
+        ("cap it at 180", 180.0),
+        ("my budget is 250", 250.0),
+        # Still working, unchanged — the cues this round did not touch.
+        ("under 200", 200.0),
+        ("200 max", 200.0),
+        ("no more than 200", 200.0),
+        ("400 dollars total", 400.0),
+        ("nothing over five bucks", 5.0),
+    ],
+)
+def test_a_budget_spoken_without_a_dollar_sign_is_still_a_budget(utterance, expected):
+    assert _parse_shop_budget(utterance) == expected
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        # The hazard the new cues create: "nothing over" in front of a non-money noun.
+        "nothing over 30 degrees",
+        "nothing over 3 hours",
+        # TWO OF THESE WERE ALREADY BROKEN before this round, on the OLD cues, and are fixed
+        # here rather than left because the new ones sit next to them: `_parse_shop_budget`
+        # runs on every turn and both parsed to a ceiling.
+        "keep it under 30 minutes",
+        "about 40 people",
+        # The money-signal guard cannot catch any of these and it is worth knowing why:
+        # `_MONEY_SIGNAL` itself contains "under", "max" and "about", so every one of them
+        # satisfies it by construction. The UNIT is the only discriminator.
+        "in the next 3 days",
+        "I am a 10 to 12",
+    ],
+)
+def test_an_ordinary_sentence_with_a_number_is_not_a_budget(utterance):
+    assert _parse_shop_budget(utterance) is None
+
+
+def test_a_currency_that_looks_like_a_unit_is_still_a_budget():
+    """ "pounds" is deliberately not in the non-money unit list. It is a currency as often as
+    a weight, and reading GBP as a unit would silently drop a real ceiling — which is the
+    exact failure this whole change exists to fix."""
+    assert _parse_shop_budget("under 200 pounds") == 200.0

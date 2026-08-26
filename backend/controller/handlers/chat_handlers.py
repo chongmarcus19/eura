@@ -176,8 +176,34 @@ _SHOP_INTENSIFIERS = re.compile(r"\b(?:damn|goddamn|freaking|frickin'?|bloody)\b
 # spend 200" / "spend up to 200" (board #4 Q1).
 _SHOP_BUDGET = re.compile(
     r"\b(?:under|below|less than|max(?:imum)?|up to|around|about|for under|no more than|cheaper than"
-    r"|can do|could do|spend(?:\s+up\s+to)?)\s*"
+    r"|can do|could do|spend(?:\s+up\s+to)?"
+    # A VOICE PRODUCT CANNOT REQUIRE A DOLLAR SIGN (2026-08-26, board Goal 5). Measured before
+    # the fix: "nothing over $200" parsed to 200 and "nothing over 200" parsed to NOTHING,
+    # because the bare-price fallback needs the sign and no cue covered the phrase. That single
+    # gap is the root cause of P1-9 AND of the `in_budget None` confusion in the batch — no
+    # ceiling ever reached the search, so nothing filtered the $532 Stone Island, and the report
+    # then said the budget was unset rather than that the parse had failed.
+    r"|nothing (?:over|above|past|more than)|no(?:t)? (?:over|above|past)"
+    r"|keep it (?:under|below|to)|stay (?:under|below)|cap it at|top(?:ping)? out at"
+    r"|budget (?:is|of)|my budget)\s*"
     r"\$?\s*(\d[\d,]*)\b",
+    re.IGNORECASE,
+)
+# NOT A BUDGET, WHATEVER THE CUE SAYS. `_parse_shop_budget` runs on EVERY turn
+# (mira_controller.py:1009), and `under`/`max`/`about` are ordinary English before ordinary
+# nouns. Two false positives were live before this round and are fixed by it rather than by the
+# new cues: "keep it under 30 minutes" parsed to 30.0 and "about 40 people" parsed to 40.0.
+#
+# The money-signal guard cannot catch either, and that is worth stating because it looks like it
+# should: `_MONEY_SIGNAL` itself contains "under" and "max", so an utterance with one of these
+# cues satisfies it by construction. The UNIT is the only thing that separates them.
+#
+# "pounds" is deliberately absent — it is a currency as often as a weight, and reading GBP as a
+# unit would silently drop a real ceiling. "lbs" is unambiguous and is here.
+_NON_MONEY_UNIT = re.compile(
+    r"^\s*(?:degrees?|°|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?"
+    r"|people|guests|folks|persons?|inches|inch|in\b|cm|feet|foot|ft|lbs|kg"
+    r"|percent|%|times|miles|km|steps|calories)\b",
     re.IGNORECASE,
 )
 # Range — "100 to 150", "between 100 and 150", "$100-150", "100 to 200 dollars". Takes the
@@ -363,23 +389,36 @@ def _parse_shop_budget(text: str) -> float | None:
     # Normalize spoken numbers to digits first (board #12 Problem 2) so voice
     # transcripts like "under a hundred bucks" reach the digit-based regexes below.
     text = _normalize_spoken_numbers(text)
+
+    def _amount(m: "re.Match", group: int = 1) -> float | None:
+        """The number a match found, or None when the thing after it is not money.
+
+        See `_NON_MONEY_UNIT`. Applied to every branch rather than only to the new cues,
+        because the two live false positives predate them."""
+        if _NON_MONEY_UNIT.match(text[m.end(group) :]):
+            return None
+        return _to_float(m.group(group))
+
     # Range — take the upper bound, but ONLY when the utterance carries a money signal
     # (board #12): a bare range like "90 to 100 degrees" / "100 to 150 people" must not be
     # read as a budget now that this runs on every turn. Also ignore implausibly-low ranges
     # (sizing, not budget).
     mr = _SHOP_BUDGET_RANGE.search(text)
     if mr and _MONEY_SIGNAL.search(text):
-        a, b = _to_float(mr.group(1)), _to_float(mr.group(2))
+        a, b = _to_float(mr.group(1)), _amount(mr, 2)
         if a is not None and b is not None and max(a, b) >= _MIN_PLAUSIBLE_BUDGET:
             return max(a, b)
-    # Post-positioned cue — "150 max".
+    # Post-positioned cue — "150 max". The unit can't follow the number here (the cue does),
+    # so this branch needs no unit guard.
     mp = _SHOP_BUDGET_POST_CUE.search(text)
     if mp:
         return _to_float(mp.group(1))
-    # Pre-positioned cue — "under 150".
+    # Pre-positioned cue — "under 150", "nothing over 200".
     m = _SHOP_BUDGET.search(text)
     if m:
-        return _to_float(m.group(1))
+        amt = _amount(m)
+        if amt is not None:
+            return amt
     # Bare price — "$200" / "200 dollars".
     m2 = _SHOP_PRICE_PLAIN.search(text)
     if m2:

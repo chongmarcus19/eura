@@ -505,7 +505,25 @@ _COLOUR_ALIASES: dict[str, tuple[str, ...]] = {"grey": ("grey", "gray"), "gray":
 # independently reverts to keep-everything when nothing matches — so an unpinned order makes the
 # surviving set depend on evaluation sequence ("red wool pants" differs depending on whether colour
 # or material runs first). Fixed order, most literal first: colour -> material/weight -> subtype.
-_CONSTRAINT_ORDER: tuple[str, ...] = ("colour", "materials", "subtype")
+# BODY SLOT RUNS FIRST (2026-08-26, board Goal 5: "out of category rows never reach her mouth").
+# A tee returned for a jacket ask is not an under-specified pick, it is a different garment.
+#
+# THE GRANULARITY IS THE WHOLE DESIGN AND MY FIRST ATTEMPT GOT IT WRONG. Comparing
+# `canonical_garment` keys directly looks obviously right and empties correct results: that key
+# is a TYPE, not a family, so "red pants" keys `pant` and a perfectly good "Khaki Chino" keys
+# `chino` and gets dropped. Same for a parka under a jacket ask. Caught by
+# `test_a_colour_no_product_carries_can_never_empty_the_result`, which is exactly the guard that
+# test exists to be.
+#
+# The slot is the level the user actually means. `slot_of` folds chino/jeans/trousers onto
+# `bottom` and parka/blazer/overshirt onto `outer`, so the constraint separates a top from a
+# bottom — which is the error the batch found — and stays silent about which kind of bottom.
+#
+# It reverts to keep-everything when nothing matches, exactly like the others, because a query
+# whose own garment will not resolve ("something for the wedding") must not empty the result.
+# `_SLOT_FALLBACK` is deliberately NOT treated as a constraint for the same reason: an unmapped
+# garment on either side means "I don't know", not "these differ".
+_CONSTRAINT_ORDER: tuple[str, ...] = ("slot", "colour", "materials", "subtype")
 
 
 # Inflections a product title legitimately adds to a stated attribute: "stripe" -> "Striped",
@@ -602,7 +620,13 @@ def _query_constraints(query: str) -> dict[str, Any]:
     from services.mart.garment_vocab import MATERIAL_MODIFIERS, WEIGHT_MODIFIERS
 
     words = [w.lower() for w in re.findall(r"[a-z][a-z\-]*", (query or "").lower())]
+    from services.mart.reference_card import _SLOT_FALLBACK, slot_of
+
+    _slot = slot_of(query or "")
     return {
+        # Where on the body she was asked for. '' when the garment does not resolve, which
+        # `_apply_constraints` reads as "no constraint" rather than as "match nothing".
+        "slot": "" if _slot == _SLOT_FALLBACK else _slot,
         "colour": detected_color(query or ""),
         "materials": [w for w in words if w in MATERIAL_MODIFIERS or w in WEIGHT_MODIFIERS],
         "subtype": _lossy_subtype(query),
@@ -623,8 +647,16 @@ def _apply_constraints(products: list[Any], cons: dict[str, Any]) -> tuple[list[
         wanted = cons.get(key)
         if not wanted:
             continue
-        words = wanted if isinstance(wanted, list) else [wanted]
-        matched = [p for p in kept if all(_title_has(getattr(p, "title", "") or "", w) for w in words)]
+        if key == "slot":
+            # NOT a title substring test — `slot_of` runs the title through `canonical_garment`
+            # and then the body map, so "Field Parka" and "chore jacket" both answer `outer`.
+            # A title that resolves to the fallback is UNKNOWN, not different, and is kept.
+            from services.mart.reference_card import _SLOT_FALLBACK, slot_of
+
+            matched = [p for p in kept if slot_of(getattr(p, "title", "") or "") in (wanted, _SLOT_FALLBACK)]
+        else:
+            words = wanted if isinstance(wanted, list) else [wanted]
+            matched = [p for p in kept if all(_title_has(getattr(p, "title", "") or "", w) for w in words)]
         if not matched:
             # Nothing satisfies it. Keep the list intact and SAY SO rather than emptying the
             # result on what may well be a title-detection failure.
