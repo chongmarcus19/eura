@@ -1631,6 +1631,49 @@ def folding_keys(candidate_keys, key: str, *, inclusive: bool) -> list[str]:
     return out
 
 
+def may_rename(row_key: str, row_name: str, incoming_key: str, incoming_name: str) -> bool:
+    """May `incoming_name` replace `row_name` on the row keyed `row_key`?
+
+    THE RULE, ONCE: a rename may ADD an identifying component and may never DELETE
+    one. Longer usually means better — "black chelsea boots" reads better in a recap
+    than the "chelseas" that opened the row — but longer is not the same as more
+    identified, and S1 defect 1 is what that difference costs:
+
+        T1  OWNS: brown flannel shirt                (seeded closet)
+        T3  USER: what about a heavier flannel from todd snyder
+            OWNS: heavier flannel from todd snyder   <- SAME ROW. Still `owned`.
+
+    The row kept its key, its provenance and its evidence ("seeded closet") and lost
+    its NAME to a garment he was asking whether to BUY. A recap reads the name, so she
+    now believes he owns a Todd Snyder flannel because he asked about one.
+
+    BOTH COMPONENTS, and the first version read only colour (board 43). CD's
+    proportions run renamed a seeded `denim jacket` to Eura's proposed `cropped
+    jacket` — `:denim:jacket` against `::jacket`, no colour on either side, so the
+    colour half had nothing to look at. `burgundy pants` -> `high-waist pants` was
+    covered the whole time only because burgundy happens to be a colour; that was luck
+    of which component the rename deleted, not coverage.
+
+    Colour and subtype are exactly the two components `_phrase_key` computes, so this
+    is the whole of the rule — a differing FAMILY is a different key and a different
+    row, and never reaches a rename at all.
+
+    ONE COPY, DELIBERATELY. This lived inline in `_touch` and a second, UNGUARDED copy
+    lived in `item_extractor.merge` — which is the path production actually takes, so
+    the fix that closed S1.1 on the harness path left it open on the live one and the
+    flannel kept renaming itself in real runs. Two sites, one rule, one function.
+    """
+    if not isinstance(incoming_name, str) or len(incoming_name) <= len(row_name or ""):
+        return False
+    row_colour, row_subtype, _ = _split_key(row_key or "")
+    in_colour, in_subtype, _ = _split_key(incoming_key or "")
+    if row_colour and not in_colour:
+        return False
+    if row_subtype and not in_subtype:
+        return False
+    return True
+
+
 def _touch(
     states: dict[str, ItemState],
     phrase: str,
@@ -1698,9 +1741,9 @@ def _touch(
         #   heavier flannel from todd snyder      :flannel:shirt   colour NONE  -> refuse
         #   navy blazer -> navy wool blazer  navy::blazer -> navy:wool:blazer   -> allow
         #   chelseas    -> black chelsea boots  :chelsea:boot -> black:chelsea:boot -> allow
-        _incoming_colour = _split_key(key)[0]
-        _row_colour = _split_key(st.key)[0]
-        if len(phrase) > len(st.name) and not (_row_colour and not _incoming_colour):
+        # See `may_rename`. Both axes, and the same function `item_extractor.merge`
+        # calls — the two used to be separate copies and only one of them was fixed.
+        if may_rename(st.key, st.name, key, phrase):
             st.name = phrase
         if occasion and not st.occasion:
             st.occasion = occasion

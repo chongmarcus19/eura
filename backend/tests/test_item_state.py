@@ -1490,6 +1490,98 @@ class TestARecommendationCannotRenameAPossession:
     def test_a_shorter_name_never_wins(self):
         assert self._fold("black chelsea boots", "chelseas") == ["black chelsea boots"]
 
+    # ---- the SUBTYPE half (board 43, 2026-08-26) --------------------------------
+    #
+    # CD's proportions run, and it is the same defect one axis over:
+    #
+    #     T1  OWNS: denim jacket                (seeded closet)
+    #     T3  EURA: ...a cropped jacket...
+    #         OWNS: cropped jacket              <- SAME ROW, still `owned`
+    #         USER: i'm not sure i own a cropped jacket
+    #
+    # Neither name carries a colour, so the colour-only guard had nothing to look at
+    # and the longer name won. `burgundy pants` -> `high-waist pants` was covered the
+    # whole time only because burgundy happens to be a colour — it was luck of which
+    # component the rename deleted, not coverage.
+
+    def test_the_denim_jacket_keeps_its_name(self):
+        assert self._fold("denim jacket", "cropped jacket", raised="eura") == ["denim jacket"]
+
+    def test_it_holds_from_the_user_path_too(self):
+        assert self._fold("denim jacket", "cropped jacket") == ["denim jacket"]
+
+    def test_the_colour_shape_that_was_already_covered_stays_covered(self):
+        """`burgundy pants` -> `high-waist pants`. Passing before board 43 and after."""
+        assert self._fold("burgundy pants", "high-waist pants", raised="eura") == ["burgundy pants"]
+
+    @pytest.mark.parametrize(
+        "seeded,then,expected",
+        [
+            # THE FALSE-POSITIVE HALF, and it is the half that matters: a rename may ADD
+            # an identifying component. A subtypeless row gaining one is detail arriving.
+            ("jacket", "denim jacket", "denim jacket"),
+            ("boots", "chelsea boots", "chelsea boots"),
+            # Both components already present and the incoming keeps them.
+            ("navy blazer", "navy wool blazer", "navy wool blazer"),
+            # NOT LISTED: "blazer" -> "navy wool blazer". That one does not fold at
+            # all — `_merge_target` opens a second row — so it never reaches the
+            # rename branch and asserting a name here would be measuring the merge,
+            # not the guard. Behaviour unchanged by this commit; see
+            # `test_a_colourless_row_still_gains_a_colour`, whose loose assertion is
+            # the same fact written down a round earlier.
+        ],
+    )
+    def test_a_rename_that_gains_a_subtype_is_allowed(self, seeded, then, expected):
+        assert self._fold(seeded, then) == [expected]
+
+    # ---- and the path production actually takes ---------------------------------
+    #
+    # S1.1 was closed in `_touch` and a SECOND, UNGUARDED copy of the longer-name rule
+    # sat in `item_extractor.merge` — which is where the LLM extractor's rows land, so
+    # every live run kept renaming while this fixture passed. Caught by re-running the
+    # `name_collision` pack after the board-43 widening and reading the row off
+    # run.json: key still `brown:flannel:shirt`, name "heavier flannel from todd
+    # snyder". One rule, one function, both call sites.
+
+    def _merge(self, seeded, extracted_name):
+        from controller.item_extractor import merge
+        from controller.item_state import ItemState, _phrase_key, seed_from_wardrobe
+
+        states = {}
+        seed_from_wardrobe(states, [{"text": seeded, "source": "closet", "confidence": 0.9}], turn=0)
+        row = ItemState(
+            name=extracted_name,
+            key=_phrase_key(extracted_name),
+            first_turn=3,
+            last_turn=3,
+            raised_by="user",
+        )
+        merge(states, [row], turn=3, utterance=f"what about {extracted_name}")
+        return [st.name for st in states.values()]
+
+    def test_the_extractor_path_refuses_the_flannel_too(self):
+        assert self._merge("brown flannel shirt", "heavier flannel from todd snyder") == ["brown flannel shirt"]
+
+    def test_the_extractor_path_refuses_the_jacket_too(self):
+        assert self._merge("denim jacket", "cropped jacket") == ["denim jacket"]
+
+    def test_the_extractor_path_still_accepts_added_detail(self):
+        assert self._merge("navy blazer", "navy wool blazer") == ["navy wool blazer"]
+
+    def test_the_rule_stated_once(self):
+        """A rename may ADD an identifying component; it may never DELETE one.
+
+        Colour and subtype are exactly the two `_phrase_key` computes, so that is the
+        whole of the rule — a differing FAMILY is a different key and a different row,
+        and never reaches this branch at all.
+        """
+        for seeded, then in (
+            ("brown flannel shirt", "flannel shirt from todd snyder"),  # colour deleted
+            ("denim jacket", "cropped jacket"),  # subtype deleted
+            ("navy wool blazer", "the unstructured blazer"),  # both deleted
+        ):
+            assert self._fold(seeded, then) == [seeded], (seeded, then)
+
 
 class TestAHedgedPurchaseDeclineIsADecline:
     """S1 defect 3. `to buy leather jacket` set at T2, declined at T3, still on the
